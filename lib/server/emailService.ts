@@ -21,6 +21,11 @@ import {
   type AlunoVinculadoConvite,
   type ConvitePrimeiroAcessoTemplateParams,
 } from '@/lib/utils/firstAccessEmailTemplate'
+import {
+  gerarHtmlAvisoOcorrenciaEmail,
+  gerarTextoPlanoAvisoOcorrenciaEmail,
+  type AvisoOcorrenciaEmailParams,
+} from '@/lib/utils/ocorrenciaEmailTemplate'
 
 export {
   DEFAULT_APP_STORE_URL,
@@ -29,6 +34,9 @@ export {
   gerarTextoPlanoConvitePrimeiroAcessoApp,
   type AlunoVinculadoConvite,
   type ConvitePrimeiroAcessoTemplateParams,
+  gerarHtmlAvisoOcorrenciaEmail,
+  gerarTextoPlanoAvisoOcorrenciaEmail,
+  type AvisoOcorrenciaEmailParams,
 }
 
 const IMPACTO_LOGO_BUFFER = Buffer.from(
@@ -2011,6 +2019,154 @@ export async function enviarCodigoOtpFormulario(params: {
     return {
       success: false,
       error: err.message,
+    }
+  }
+}
+
+/**
+ * Envia e-mail moderno avisando o responsável (sem celular/push ativo) sobre ocorrência(s)
+ * escolar(es) aguardando ciência na Agenda Digital.
+ */
+export async function enviarEmailAvisoOcorrencia(params: {
+  destinatario: string
+  nomeDestinatario: string
+  alunoNome: string
+  friendlyAlunoNome?: string
+  turmaNome?: string
+  pendingCount: number
+  latestData?: string
+  ocorrenciaUrl: string
+  customMessage?: string
+  googlePlayUrl?: string
+  appStoreUrl?: string
+  smtpConfigOverride?: SmtpConfig | null
+  useFreshConnection?: boolean
+  failFastOnRateLimit?: boolean
+}): Promise<{
+  success: boolean
+  simulated?: boolean
+  rateLimited?: boolean
+  smtpNotConfigured?: boolean
+  messageId?: string
+  error?: string
+}> {
+  const destLimpo = String(params.destinatario || '').trim().toLowerCase()
+  if (!destLimpo || !destLimpo.includes('@')) {
+    return { success: false, error: 'Destinatário de e-mail inválido.' }
+  }
+
+  if (isNonDeliverableTestEmail(destLimpo)) {
+    console.warn(`[EmailService] [SUPRIMIDO OCORRÊNCIA] Destinatário fictício interceptado: ${destLimpo}`)
+    return {
+      success: true,
+      simulated: true,
+      messageId: `suppressed-oc-notice-${Date.now()}`,
+    }
+  }
+
+  const cfg = params.smtpConfigOverride ?? (await getSmtpConfig())
+  const count = Math.max(1, Number(params.pendingCount || 1))
+  const friendlyAluno = (params.friendlyAlunoNome || params.alunoNome || 'Estudante').trim()
+
+  const htmlContent = gerarHtmlAvisoOcorrenciaEmail({
+    nomeDestinatario: params.nomeDestinatario,
+    alunoNome: params.alunoNome,
+    turmaNome: params.turmaNome,
+    pendingCount: count,
+    latestData: params.latestData,
+    ocorrenciaUrl: params.ocorrenciaUrl,
+    customMessage: params.customMessage,
+    googlePlayUrl: params.googlePlayUrl || DEFAULT_GOOGLE_PLAY_URL,
+    appStoreUrl: params.appStoreUrl || DEFAULT_APP_STORE_URL,
+  })
+
+  const plainText = gerarTextoPlanoAvisoOcorrenciaEmail({
+    nomeDestinatario: params.nomeDestinatario,
+    alunoNome: params.alunoNome,
+    turmaNome: params.turmaNome,
+    pendingCount: count,
+    latestData: params.latestData,
+    ocorrenciaUrl: params.ocorrenciaUrl,
+    customMessage: params.customMessage,
+    googlePlayUrl: params.googlePlayUrl || DEFAULT_GOOGLE_PLAY_URL,
+    appStoreUrl: params.appStoreUrl || DEFAULT_APP_STORE_URL,
+  })
+
+  const antiThreadToken = Date.now().toString().slice(-4)
+  const subject =
+    count > 1
+      ? `⚠️ Colégio Impacto: Há ${count} ocorrências de ${friendlyAluno} aguardando sua ciência [${antiThreadToken}]`
+      : `⚠️ Colégio Impacto: Há uma ocorrência de ${friendlyAluno} aguardando sua ciência [${antiThreadToken}]`
+
+  if (!cfg) {
+    if (isEmailMockMode()) {
+      const mockId = `mock-oc-notice-${Date.now()}`
+      capturedEmails.push({
+        id: mockId,
+        to: destLimpo,
+        from: 'direcao@colegioimpacto.net',
+        subject,
+        text: plainText,
+        html: htmlContent,
+        timestamp: new Date().toISOString(),
+        simulated: true,
+        reason: 'test_environment_mock',
+      })
+      return { success: true, simulated: true, messageId: mockId }
+    }
+    return {
+      success: false,
+      smtpNotConfigured: true,
+      error: 'Serviço de envio de e-mail SMTP não configurado no momento.',
+    }
+  }
+
+  try {
+    const msgId = `<oc-notice-${Date.now()}-${Math.random().toString(36).substring(2, 7)}@colegioimpacto.net>`
+    const info = await sendMailWithResilience(
+      cfg,
+      {
+        messageId: msgId,
+        from: `"Colégio Impacto • Agenda Digital" <${cfg.fromEmail || cfg.user}>`,
+        to: destLimpo,
+        subject,
+        text: plainText,
+        html: htmlContent,
+        headers: {
+          Importance: 'high',
+          'X-Entity-Ref-ID': `oc-notice-${Date.now()}`,
+        },
+      },
+      2,
+      {
+        useFreshConnection: params.useFreshConnection ?? false,
+        failFastOnRateLimit: params.failFastOnRateLimit ?? true,
+      }
+    )
+
+    return {
+      success: true,
+      simulated: Boolean(
+        (info as any)?.response?.includes('Mocked') || (info as any)?.response?.includes('Suppressed')
+      ),
+      messageId: info.messageId,
+    }
+  } catch (err: any) {
+    const msg = String(err?.message || '')
+    const isRateLimited =
+      Boolean(err?.isRateLimitError) ||
+      err?.responseCode === 452 ||
+      msg.includes('452') ||
+      msg.includes('4.7.1') ||
+      msg.toLowerCase().includes('too many') ||
+      msg.toLowerCase().includes('slow down') ||
+      msg.toLowerCase().includes('rate limit')
+
+    console.error('[EmailService] Erro ao enviar aviso de ocorrência por e-mail:', msg)
+    return {
+      success: false,
+      rateLimited: isRateLimited,
+      error: msg,
     }
   }
 }

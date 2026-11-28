@@ -464,10 +464,13 @@ export function avaliarGradeCompleta(
   let professoresComJanelaSet = new Set<string>()
   let trocasSedeNoDia = 0
 
+  const diasPorProf = new Map<string, Set<DiaSemanaId>>()
   for (const [key, list] of aulasPorProfDia.entries()) {
     const [pId] = key.split('__')
     const prof = profMap.get(pId)
     const sorted = [...list].sort((a, b) => a.inicioMin - b.inicioMin)
+    if (!diasPorProf.has(pId)) diasPorProf.set(pId, new Set())
+    if (sorted.length > 0) diasPorProf.get(pId)!.add(sorted[0].dia)
 
     // Limite diário
     if (prof && prof.maxAulasPorDia > 0 && sorted.length > prof.maxAulasPorDia) {
@@ -532,6 +535,23 @@ export function avaliarGradeCompleta(
             professoresComJanelaSet.add(pId)
           }
         }
+      }
+    }
+  }
+
+  // Verificar limite de dias semanais por professor (maxDiasSemana)
+  for (const [pId, diasSet] of diasPorProf.entries()) {
+    const prof = profMap.get(pId)
+    if (prof && prof.maxDiasSemana > 0 && diasSet.size > prof.maxDiasSemana) {
+      const aulasProf = aulasInput.filter(a => a.professoresIds.includes(pId))
+      const lastAula = aulasProf[aulasProf.length - 1]
+      if (lastAula) {
+        violacoesDistribuicao++
+        pushConflito(lastAula.id, {
+          tipo: 'limite_diario_professor',
+          severidade: 'aviso',
+          mensagem: `${prof.nome} está alocado em ${diasSet.size} dias (limite cadastrado: ${prof.maxDiasSemana} dias/sem).`,
+        })
       }
     }
   }
@@ -834,6 +854,41 @@ export function avaliarSlotParaAula(
   }
 }
 
+/** Avalia um slot vazio para inserção manual de uma aula pendente ou nova */
+export function avaliarSlotParaNovaAula(
+  projeto: HorarioProjeto,
+  aulasAtuais: AulaAlocada[],
+  alocacao: AlocacaoCurricular,
+  turma: TurmaHorarioConfig,
+  targetDia: DiaSemanaId,
+  targetFaixa: FaixaHorario
+): SlotAvaliacaoUI {
+  const disc = projeto.disciplinas.find(d => d.id === alocacao.disciplinaId)
+  const ambId = alocacao.ambienteId || disc?.ambientePadraoId || turma.salaBaseId
+  const ambNome = ambId ? projeto.ambientes.find(a => a.id === ambId)?.nome : undefined
+  const syntheticAula: AulaAlocada = {
+    id: '__probe__',
+    alocacaoId: alocacao.id,
+    turmaId: turma.id,
+    unidadeId: turma.unidadeId,
+    dia: targetDia,
+    faixaId: targetFaixa.id,
+    ordem: targetFaixa.ordem,
+    inicio: targetFaixa.inicio,
+    fim: targetFaixa.fim,
+    inicioMin: parseTimeToMinutes(targetFaixa.inicio),
+    fimMin: parseTimeToMinutes(targetFaixa.fim),
+    disciplinaId: alocacao.disciplinaId,
+    disciplinaNome: disc?.nome || 'Disciplina',
+    disciplinaSigla: disc?.sigla || 'DISC',
+    professoresIds: alocacao.professoresIds,
+    ambienteId: ambId,
+    ambienteNome: ambNome,
+    cor: alocacao.cor || disc?.cor || '#2563eb',
+  }
+  return avaliarSlotParaAula(projeto, aulasAtuais, syntheticAula, targetDia, targetFaixa)
+}
+
 // ─── Motor Matemático de Geração Automática (2 Fases: MRV+LCV + Simulated Annealing) ──
 
 interface SchedulingUnit {
@@ -1111,6 +1166,15 @@ export async function executarGeradorHorarioAsync(
 
       const profDayAulas = placed.filter(a => a.dia === slot.dia && a.professoresIds.includes(pId))
 
+      // Limite de dias na semana
+      if (prof && prof.maxDiasSemana > 0 && profDayAulas.length === 0) {
+        const distinctDays = new Set(placed.filter(a => a.professoresIds.includes(pId)).map(a => a.dia))
+        if (distinctDays.size >= prof.maxDiasSemana) {
+          if (!allowSoftBreaks) return { valid: false, penalty: 999999 }
+          penalty += 3500
+        }
+      }
+
       // Limite diário
       if (prof && prof.maxAulasPorDia > 0 && profDayAulas.length + unit.size > prof.maxAulasPorDia) {
         if (!allowSoftBreaks) return { valid: false, penalty: 999999 }
@@ -1128,8 +1192,13 @@ export async function executarGeradorHorarioAsync(
           if (gap < needed) {
             if (!allowSoftBreaks) return { valid: false, penalty: 999999 }
             penalty += 9000
-          } else if (projeto.parametros.minimizarTrocaSede) {
-            penalty += 220
+          } else {
+            const sameShift = getTurnoFaixaMacro(other.inicioMin) === getTurnoFaixaMacro(slot.inicioMin)
+            if (sameShift && prof?.evitarTrocaSedeMesmoTurno) {
+              penalty += 650
+            } else if (projeto.parametros.minimizarTrocaSede) {
+              penalty += 220
+            }
           }
         }
       }
@@ -1466,13 +1535,13 @@ export async function executarGeradorHorarioAsync(
     }
   }
 
-  // ── FASE 2: Otimização Local (Eliminação de Janelas, Trocas de Turma e Preferências) ──
+  // ── FASE 2: Otimização Local Direcionada (Eliminação de Janelas, Trocas de Turma e Preferências) ──
   const saIterations =
     projeto.parametros.esforcoOtimizacao === 'rapido'
-      ? 250
+      ? 450
       : projeto.parametros.esforcoOtimizacao === 'profundo'
-      ? 1200
-      : 600
+      ? 1600
+      : 950
 
   let current = [...bestSolution]
   let currentEval = avaliarGradeCompleta(projeto, current)
@@ -1486,7 +1555,8 @@ export async function executarGeradorHorarioAsync(
     m.violacoesDisponibilidade * 2500 -
     m.violacoesDeslocamento * 2500 -
     m.violacoesAmbiente * 2500 -
-    m.totalJanelasProfessores * (projeto.parametros.eliminarJanelas ? 180 : 20) -
+    m.totalJanelasProfessores * (projeto.parametros.eliminarJanelas ? 240 : 20) -
+    m.trocasSedeNoDia * (projeto.parametros.minimizarTrocaSede ? 140 : 15) -
     m.aulasTriplas * (projeto.parametros.eliminarAulasTriplas ? 150 : 15) +
     m.preferenciasAtendidasPct * 2
 
@@ -1501,18 +1571,56 @@ export async function executarGeradorHorarioAsync(
     return res
   }
 
+  const getWindowTeacherDaySet = (list: AulaAlocada[]): Set<string> => {
+    const byProfDay = new Map<string, AulaAlocada[]>()
+    for (const a of list) {
+      for (const pid of a.professoresIds) {
+        const k = `${pid}__${a.dia}`
+        const arr = byProfDay.get(k) || []
+        arr.push(a)
+        byProfDay.set(k, arr)
+      }
+    }
+    const winSet = new Set<string>()
+    for (const [k, dayAulas] of byProfDay.entries()) {
+      if (dayAulas.length < 2) continue
+      const sorted = [...dayAulas].sort((a, b) => a.inicioMin - b.inicioMin)
+      for (let i = 1; i < sorted.length; i++) {
+        const prev = sorted[i - 1]
+        const cur = sorted[i]
+        if (
+          (getTurnoFaixaMacro(prev.fimMin) === getTurnoFaixaMacro(cur.inicioMin) && cur.inicioMin - prev.fimMin > 25) ||
+          (prev.unidadeId && cur.unidadeId && prev.unidadeId !== cur.unidadeId)
+        ) {
+          winSet.add(k)
+          break
+        }
+      }
+    }
+    return winSet
+  }
+
   for (let iter = 0; iter < saIterations; iter++) {
     if (signal?.aborted) break
 
     const movable = nonPinnedIndices()
     if (movable.length < 2) break
 
-    // Selecionar aula A (priorizando aulas que causam janela ou conflito em 50% das iterações!)
+    // Selecionar aula A (priorizando aulas com conflito OU aulas de professores que possuem janela/troca de sede)
     let idxA = movable[Math.floor(Math.random() * movable.length)]
-    if (Math.random() < 0.55) {
+    const rChoice = Math.random()
+    if (rChoice < 0.72) {
       const problematic = movable.filter(i => (current[i].conflitos?.length || 0) > 0)
       if (problematic.length > 0) {
         idxA = problematic[Math.floor(Math.random() * problematic.length)]
+      } else {
+        const winKeys = getWindowTeacherDaySet(current)
+        const withWin = movable.filter(i =>
+          current[i].professoresIds.some(pid => winKeys.has(`${pid}__${current[i].dia}`))
+        )
+        if (withWin.length > 0) {
+          idxA = withWin[Math.floor(Math.random() * withWin.length)]
+        }
       }
     }
 
@@ -1520,7 +1628,23 @@ export async function executarGeradorHorarioAsync(
     const turmaSlots = slotsPorTurmaSize1.get(aulaA.turmaId) || []
     if (turmaSlots.length === 0) continue
 
-    const targetSlot = turmaSlots[Math.floor(Math.random() * turmaSlots.length)]
+    let targetSlot = turmaSlots[Math.floor(Math.random() * turmaSlots.length)]
+    // Em 45% dos lances, mira um horário adjacente a outra aula do mesmo professor
+    if (Math.random() < 0.45 && aulaA.professoresIds.length > 0) {
+      const pid = aulaA.professoresIds[0]
+      const profAulas = current.filter(a => a.id !== aulaA.id && a.professoresIds.includes(pid))
+      const adjSlots = turmaSlots.filter(ts =>
+        profAulas.some(
+          pa =>
+            pa.dia === ts.dia &&
+            (Math.abs(pa.fimMin - ts.inicioMin) <= 25 || Math.abs(ts.fimMin - pa.inicioMin) <= 25)
+        )
+      )
+      if (adjSlots.length > 0) {
+        targetSlot = adjSlots[Math.floor(Math.random() * adjSlots.length)]
+      }
+    }
+
     const targetFaixa = targetSlot.faixas[0]
     if (aulaA.dia === targetSlot.dia && aulaA.faixaId === targetFaixa.id) continue
 
@@ -1565,7 +1689,7 @@ export async function executarGeradorHorarioAsync(
     const nextObj = computeLocalObjective(nextEval.metricas)
 
     // Simulated Annealing acceptance
-    const temp = Math.max(1, 120 * (1 - iter / saIterations))
+    const temp = Math.max(1, 90 * (1 - iter / saIterations))
     const delta = nextObj - currentObj
     if (delta >= 0 || Math.exp(delta / temp) > Math.random()) {
       current = nextEval.aulasComConflitos
@@ -1577,10 +1701,10 @@ export async function executarGeradorHorarioAsync(
       }
     }
 
-    if (iter % 60 === 0) {
+    if (iter % 80 === 0) {
       onProgress?.({
         fase: 'otimizacao',
-        progressoPct: Math.min(96, 55 + Math.round(((iter + 1) / saIterations) * 41)),
+        progressoPct: Math.min(94, 55 + Math.round(((iter + 1) / saIterations) * 39)),
         mensagem: `Eliminando janelas e otimizando preferências (${iter + 1}/${saIterations})...`,
         melhorScore: bestOptMetricas.scoreGeral,
         aulasAlocadas: bestOptMetricas.totalAulasAlocadas,
@@ -1592,23 +1716,128 @@ export async function executarGeradorHorarioAsync(
     }
   }
 
-  // Consolidar aulas não alocadas
-  const naoAlocadasMap = new Map<
-    string,
-    { alocacaoId: string; turmaId: string; disciplinaNome: string; quantidadeFaltante: number; motivo: string }
-  >()
-  for (const u of bestUnplacedUnits) {
-    const existing = naoAlocadasMap.get(u.alocacao.id)
-    if (existing) {
-      existing.quantidadeFaltante += u.size
-    } else {
-      naoAlocadasMap.set(u.alocacao.id, {
-        alocacaoId: u.alocacao.id,
-        turmaId: u.turma.id,
-        disciplinaNome: u.disciplinaNome,
-        quantidadeFaltante: u.size,
+  // Varredura determinística final (Hill-Climbing nas aulas de docentes com janelas)
+  if (!signal?.aborted) {
+    let improved = true
+    let sweeps = 0
+    while (improved && sweeps < 3) {
+      improved = false
+      sweeps++
+      const winKeys = getWindowTeacherDaySet(bestOptAulas)
+      if (winKeys.size === 0) break
+
+      const candidatesIdx: number[] = []
+      for (let i = 0; i < bestOptAulas.length; i++) {
+        const a = bestOptAulas[i]
+        if (!a.fixa && !a.geminadaComId && !a.syncGroupId && a.professoresIds.some(pid => winKeys.has(`${pid}__${a.dia}`))) {
+          candidatesIdx.push(i)
+        }
+      }
+
+      for (const idxA of candidatesIdx) {
+        if (signal?.aborted) break
+        const aulaA = bestOptAulas[idxA]
+        if (!aulaA) continue
+        const turmaSlots = slotsPorTurmaSize1.get(aulaA.turmaId) || []
+
+        for (const targetSlot of turmaSlots) {
+          const targetFaixa = targetSlot.faixas[0]
+          if (aulaA.dia === targetSlot.dia && aulaA.faixaId === targetFaixa.id) continue
+          const idxB = bestOptAulas.findIndex(
+            a => a.turmaId === aulaA.turmaId && a.dia === targetSlot.dia && a.faixaId === targetFaixa.id
+          )
+          if (idxB !== -1 && (bestOptAulas[idxB].fixa || bestOptAulas[idxB].geminadaComId || bestOptAulas[idxB].syncGroupId)) {
+            continue
+          }
+          const aval = avaliarSlotParaAula(projeto, bestOptAulas, aulaA, targetSlot.dia, targetFaixa)
+          if (aval.status === 'conflito') continue
+
+          const cand = [...bestOptAulas]
+          cand[idxA] = {
+            ...aulaA,
+            dia: targetSlot.dia,
+            faixaId: targetFaixa.id,
+            ordem: targetFaixa.ordem,
+            inicio: targetFaixa.inicio,
+            fim: targetFaixa.fim,
+            inicioMin: parseTimeToMinutes(targetFaixa.inicio),
+            fimMin: parseTimeToMinutes(targetFaixa.fim),
+          }
+          if (idxB !== -1) {
+            const aulaB = bestOptAulas[idxB]
+            cand[idxB] = {
+              ...aulaB,
+              dia: aulaA.dia,
+              faixaId: aulaA.faixaId,
+              ordem: aulaA.ordem,
+              inicio: aulaA.inicio,
+              fim: aulaA.fim,
+              inicioMin: aulaA.inicioMin,
+              fimMin: aulaA.fimMin,
+            }
+          }
+          const nextEval = avaliarGradeCompleta(projeto, cand)
+          const nextObj = computeLocalObjective(nextEval.metricas)
+          if (nextObj > bestObj) {
+            bestObj = nextObj
+            bestOptAulas = nextEval.aulasComConflitos
+            bestOptMetricas = nextEval.metricas
+            improved = true
+            break
+          }
+        }
+      }
+    }
+  }
+
+  // Reparo final pós-SA caso ainda existam unidades não alocadas que agora caibam na grade otimizada
+  if (bestUnplacedUnits.length > 0 && !signal?.aborted) {
+    const working = [...bestOptAulas]
+    const remainingFinal: SchedulingUnit[] = []
+    for (const unit of bestUnplacedUnits) {
+      const pool = (unit.size === 2 ? slotsPorTurmaSize2 : slotsPorTurmaSize1).get(unit.turma.id) || []
+      let chosen: CandidateSlot | null = null
+      let bestP = Infinity
+      for (const s of pool) {
+        const chk = checkSlotValidity(unit, s, working, Boolean(projeto.parametros.modoFlexivelComMarcacao))
+        if (chk.valid && chk.penalty < bestP) {
+          bestP = chk.penalty
+          chosen = s
+        }
+      }
+      if (chosen) {
+        working.push(...createAulasFromUnitSlot(unit, chosen))
+      } else {
+        remainingFinal.push(unit)
+      }
+    }
+    if (remainingFinal.length < bestUnplacedUnits.length) {
+      const reEval = avaliarGradeCompleta(projeto, working)
+      bestOptAulas = reEval.aulasComConflitos
+      bestOptMetricas = reEval.metricas
+    }
+  }
+
+  // Consolidar aulas não alocadas diretamente comparando aulas alocadas vs matriz curricular
+  const placedCountByAloc = new Map<string, number>()
+  for (const a of bestOptAulas) {
+    placedCountByAloc.set(a.alocacaoId, (placedCountByAloc.get(a.alocacaoId) || 0) + 1)
+  }
+
+  const naoAlocadas: CenarioHorario['naoAlocadas'] = []
+  for (const aloc of projeto.alocacoes) {
+    if (!turmaMap.has(aloc.turmaId) || aloc.aulasSemana <= 0) continue
+    const qtd = placedCountByAloc.get(aloc.id) || 0
+    const faltante = Math.max(0, aloc.aulasSemana - qtd)
+    if (faltante > 0) {
+      const d = discMap.get(aloc.disciplinaId)
+      naoAlocadas.push({
+        alocacaoId: aloc.id,
+        turmaId: aloc.turmaId,
+        disciplinaNome: d?.nome || 'Disciplina',
+        quantidadeFaltante: faltante,
         motivo:
-          u.alocacao.professoresIds.length === 0
+          aloc.professoresIds.length === 0
             ? 'Sem professor atribuído'
             : 'Sem combinação livre sem choque de professor, disponibilidade ou ambiente',
       })
@@ -1628,7 +1857,7 @@ export async function executarGeradorHorarioAsync(
 
   return {
     aulas: bestOptAulas,
-    naoAlocadas: Array.from(naoAlocadasMap.values()),
+    naoAlocadas,
     metricas: bestOptMetricas,
   }
 }

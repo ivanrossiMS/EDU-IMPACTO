@@ -333,13 +333,17 @@ export default function GeradorHorarioPage() {
     const existingSedesIds = new Set(projeto.sedes.map(s => s.id))
     const existingProfIds = new Set(projeto.professores.map(p => p.id))
     const existingDiscIds = new Set(projeto.disciplinas.map(d => d.id))
+    const existingDiscNames = new Set(projeto.disciplinas.map(d => d.nome.trim().toLowerCase()))
     const existingTurmaIds = new Set(projeto.turmas.map(t => t.id))
 
     const merged: HorarioProjeto = sanitizeProjeto({
       ...projeto,
       sedes: [...projeto.sedes, ...fresh.sedes.filter(s => !existingSedesIds.has(s.id))],
       professores: [...projeto.professores, ...fresh.professores.filter(p => !existingProfIds.has(p.id))],
-      disciplinas: [...projeto.disciplinas, ...fresh.disciplinas.filter(d => !existingDiscIds.has(d.id))],
+      disciplinas: [
+        ...projeto.disciplinas,
+        ...fresh.disciplinas.filter(d => !existingDiscIds.has(d.id) && !existingDiscNames.has(d.nome.trim().toLowerCase())),
+      ],
       turmas: [...projeto.turmas, ...fresh.turmas.filter(t => !existingTurmaIds.has(t.id))],
     })
 
@@ -567,7 +571,12 @@ export default function GeradorHorarioPage() {
   if (loading || !projeto) return <PageSkeleton />
 
   const tabs: Array<{ id: TabId; label: string; icon: React.ReactNode; badge?: string }> = [
-    { id: 'estrutura', label: '1. Estrutura & Sedes', icon: <Building2 size={15} /> },
+    {
+      id: 'estrutura',
+      label: '1. Estrutura & Sedes',
+      icon: <Building2 size={15} />,
+      badge: `${projeto.turmas.filter(t => t.ativa).length}t`,
+    },
     {
       id: 'professores',
       label: '2. Professores & Restrições',
@@ -594,25 +603,50 @@ export default function GeradorHorarioPage() {
     },
   ]
 
+  const selectTabAndScroll = (tabId: TabId, el?: HTMLElement | null) => {
+    setActiveTab(tabId)
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
+    const order = tabs.map(t => t.id)
+    let nextIdx = -1
+    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % order.length
+    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + order.length) % order.length
+    else if (e.key === 'Home') nextIdx = 0
+    else if (e.key === 'End') nextIdx = order.length - 1
+    if (nextIdx >= 0) {
+      e.preventDefault()
+      const nextId = order[nextIdx]
+      const targetBtn = document.getElementById(`tab-${nextId}`)
+      targetBtn?.focus()
+      selectTabAndScroll(nextId, targetBtn)
+    }
+  }
+
+  const totalTurmasAtivas = projeto.turmas.filter(t => t.ativa).length
+  const totalAulasMatriz = projeto.alocacoes.reduce((a, b) => a + (b.aulasSemana || 0), 0)
+
   return (
-    <div className="animation-fade-in">
+    <div className="animation-fade-in horario-workspace">
       {/* Page Header */}
       <div className="page-header no-print" style={{ flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <CalendarClock size={24} style={{ color: '#3b82f6' }} />
+            <CalendarClock size={24} style={{ color: 'var(--h-accent-blue)' }} />
             Gerador Automático de Horário Escolar
             <span className="badge badge-purple" style={{ fontSize: 10 }}>PRO</span>
           </h1>
           <p className="page-subtitle">
-            Multi-sedes, restrições docentes, aulas em dupla, ambientes compartilhados, eliminação de janelas e links ao vivo
+            {totalTurmasAtivas} turma(s) ativa(s) • {projeto.professores.length} docente(s) • {totalAulasMatriz}h na matriz •{' '}
+            {projeto.publicadoEm ? 'Publicado no portal ao vivo' : 'Rascunho em configuração'}
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <select
             className="form-input"
-            style={{ width: 105, fontWeight: 700 }}
+            style={{ width: 100, fontWeight: 700 }}
             value={anoLetivo}
             onChange={e => setAnoLetivo(e.target.value)}
             aria-label="Ano Letivo"
@@ -645,19 +679,19 @@ export default function GeradorHorarioPage() {
 
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className={dirty ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
             disabled={saving}
             onClick={() => saveProjeto()}
           >
-            {saving ? <RefreshCw size={13} /> : dirty ? <Save size={13} /> : <Check size={13} />}
-            {saving ? 'Salvando...' : dirty ? 'Salvar Alterações*' : 'Salvo'}
+            {saving ? <RefreshCw size={13} /> : dirty ? <Save size={13} /> : <Check size={13} style={{ color: 'var(--h-accent-green)' }} />}
+            {saving ? 'Salvando...' : dirty ? 'Salvar Alterações*' : 'Salvo na nuvem'}
           </button>
         </div>
       </div>
 
       {/* Single-Row Scrollable Accessible Tablist */}
       <div role="tablist" aria-label="Etapas do Gerador de Horário" className="horario-tablist no-print" style={{ marginBottom: 18 }}>
-        {tabs.map(t => {
+        {tabs.map((t, idx) => {
           const selected = activeTab === t.id
           return (
             <button
@@ -665,9 +699,11 @@ export default function GeradorHorarioPage() {
               id={`tab-${t.id}`}
               role="tab"
               type="button"
+              tabIndex={selected ? 0 : -1}
               aria-selected={selected}
               className="horario-tab-btn"
-              onClick={() => setActiveTab(t.id)}
+              onClick={e => selectTabAndScroll(t.id, e.currentTarget)}
+              onKeyDown={e => handleTabKeyDown(e, idx)}
             >
               {t.icon}
               <span>{t.label}</span>
@@ -677,8 +713,8 @@ export default function GeradorHorarioPage() {
                     fontSize: 10,
                     padding: '1px 7px',
                     borderRadius: 99,
-                    background: selected ? 'rgba(59,130,246,0.2)' : 'rgba(255,255,255,0.08)',
-                    color: selected ? '#60a5fa' : 'hsl(var(--text-secondary))',
+                    background: selected ? 'var(--h-accent-blue-soft)' : 'var(--h-pill-bg)',
+                    color: selected ? 'var(--h-accent-blue)' : 'hsl(var(--text-secondary))',
                     fontWeight: 800,
                   }}
                 >
@@ -710,6 +746,12 @@ export default function GeradorHorarioPage() {
               setRedoStack([])
               setActiveTab('grade')
             }}
+            onRenameCenario={(id, nome) => {
+              updateProjeto({
+                ...projeto,
+                cenarios: projeto.cenarios.map(c => (c.id === id ? { ...c, nome, atualizadoEm: new Date().toISOString() } : c)),
+              })
+            }}
             onDeleteCenario={id => {
               const rem = projeto.cenarios.filter(c => c.id !== id)
               updateProjeto({
@@ -718,6 +760,7 @@ export default function GeradorHorarioPage() {
                 cenarioAtivoId: projeto.cenarioAtivoId === id ? rem[0]?.id || null : projeto.cenarioAtivoId,
               })
             }}
+            onNavigateTab={tab => setActiveTab(tab)}
           />
         )}
         {activeTab === 'grade' && (
@@ -740,6 +783,7 @@ export default function GeradorHorarioPage() {
       <dialog
         ref={deleteDemoDialogRef}
         aria-labelledby="delete-demo-title"
+        closedby="any"
         onClose={() => setConfirmDeleteDemoOpen(false)}
         style={{
           margin: 'auto',
@@ -749,12 +793,12 @@ export default function GeradorHorarioPage() {
           background: 'hsl(var(--bg-surface))',
           color: 'hsl(var(--text-primary))',
           width: 'min(92vw, 440px)',
-          boxShadow: '0 24px 80px rgba(0,0,0,0.55)',
+          boxShadow: '0 24px 80px rgba(0,0,0,0.45)',
         }}
       >
         <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h1 id="delete-demo-title" style={{ fontSize: 17, fontWeight: 800, margin: 0, color: '#f87171' }}>
+            <h1 id="delete-demo-title" style={{ fontSize: 17, fontWeight: 800, margin: 0, color: 'var(--h-accent-red)' }}>
               Excluir Dados de Demonstração?
             </h1>
             <button

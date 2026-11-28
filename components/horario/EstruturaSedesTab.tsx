@@ -1,19 +1,25 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Building2,
-  Clock,
-  Plus,
-  Trash2,
-  MapPin,
-  Layers,
-  FlaskConical,
   ArrowRightLeft,
+  Ban,
+  Building2,
   CalendarDays,
   Check,
+  Clock,
+  Copy,
   Edit2,
+  FlaskConical,
+  Layers,
+  MapPin,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   AmbienteRecurso,
   CampusSede,
@@ -43,21 +49,76 @@ const TIPOS_AMBIENTE: Array<{ value: TipoAmbiente; label: string }> = [
 
 export function EstruturaSedesTab({ projeto, onChange }: Props) {
   const [novaSedeNome, setNovaSedeNome] = useState('')
+  const [editingSedeId, setEditingSedeId] = useState<string | null>(null)
+  const [editingSedeNome, setEditingSedeNome] = useState('')
+
   const [novoAmbNome, setNovoAmbNome] = useState('')
   const [novoAmbTipo, setNovoAmbTipo] = useState<TipoAmbiente>('quadra')
   const [novoAmbSede, setNovoAmbSede] = useState(projeto.sedes[0]?.id || '')
   const [novoAmbCap, setNovoAmbCap] = useState(1)
+  const [ambLockModalId, setAmbLockModalId] = useState<string | null>(null)
+  const ambLockDialogRef = useRef<HTMLDialogElement>(null)
 
   const [modeloSelId, setModeloSelId] = useState<string>(projeto.modelosHorario[0]?.id || '')
   const [novoModeloNome, setNovoModeloNome] = useState('')
   const [novoModeloTurno, setNovoModeloTurno] = useState('Matutino')
+  const [duracaoCascade, setDuracaoCascade] = useState(50)
 
   const [novaTurmaNome, setNovaTurmaNome] = useState('')
   const [novaTurmaTurno, setNovaTurmaTurno] = useState('Matutino')
   const [novaTurmaSede, setNovaTurmaSede] = useState(projeto.sedes[0]?.id || '')
   const [novaTurmaModelo, setNovaTurmaModelo] = useState(projeto.modelosHorario[0]?.id || '')
 
+  // Filtros e ações em lote para turmas
+  const [turmaBusca, setTurmaBusca] = useState('')
+  const [turmaFiltroSede, setTurmaFiltroSede] = useState('todas')
+  const [turmaFiltroTurno, setTurmaFiltroTurno] = useState('todos')
+  const [turmaFiltroSeg, setTurmaFiltroSeg] = useState('todos')
+  const [turmaFiltroStatus, setTurmaFiltroStatus] = useState<'todas' | 'ativas' | 'inativas'>('todas')
+
+  // Manter IDs selecionados válidos quando o projeto muda (ex: troca de ano ou demo)
+  useEffect(() => {
+    const firstSede = projeto.sedes[0]?.id || ''
+    if (!projeto.sedes.some(s => s.id === novoAmbSede)) setNovoAmbSede(firstSede)
+    if (!projeto.sedes.some(s => s.id === novaTurmaSede)) setNovaTurmaSede(firstSede)
+  }, [projeto.sedes, novoAmbSede, novaTurmaSede])
+
+  useEffect(() => {
+    const firstMod = projeto.modelosHorario[0]?.id || ''
+    if (!projeto.modelosHorario.some(m => m.id === modeloSelId)) setModeloSelId(firstMod)
+    if (!projeto.modelosHorario.some(m => m.id === novaTurmaModelo)) setNovaTurmaModelo(firstMod)
+  }, [projeto.modelosHorario, modeloSelId, novaTurmaModelo])
+
+  useEffect(() => {
+    const dlg = ambLockDialogRef.current
+    if (!dlg) return
+    if (ambLockModalId && !dlg.open) dlg.showModal()
+    else if (!ambLockModalId && dlg.open) dlg.close()
+  }, [ambLockModalId])
+
   const modeloAtivo = projeto.modelosHorario.find(m => m.id === modeloSelId) || projeto.modelosHorario[0]
+  const ambEditLock = projeto.ambientes.find(a => a.id === ambLockModalId) || null
+
+  const turnosDisponiveis = useMemo(() => {
+    return Array.from(new Set(projeto.turmas.map(t => t.turno).filter(Boolean))).sort()
+  }, [projeto.turmas])
+
+  const segmentosDisponiveis = useMemo(() => {
+    return Array.from(new Set(projeto.turmas.map(t => t.segmento).filter(Boolean) as string[])).sort()
+  }, [projeto.turmas])
+
+  const turmasFiltradas = useMemo(() => {
+    const q = turmaBusca.trim().toLowerCase()
+    return projeto.turmas.filter(t => {
+      if (turmaFiltroSede !== 'todas' && t.unidadeId !== turmaFiltroSede) return false
+      if (turmaFiltroTurno !== 'todos' && t.turno !== turmaFiltroTurno) return false
+      if (turmaFiltroSeg !== 'todos' && (t.segmento || '') !== turmaFiltroSeg) return false
+      if (turmaFiltroStatus === 'ativas' && !t.ativa) return false
+      if (turmaFiltroStatus === 'inativas' && t.ativa) return false
+      if (q && !t.nome.toLowerCase().includes(q) && !(t.segmento || '').toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [projeto.turmas, turmaBusca, turmaFiltroSede, turmaFiltroTurno, turmaFiltroSeg, turmaFiltroStatus])
 
   // ── Sedes ──
   const addSede = () => {
@@ -70,6 +131,18 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
     }
     onChange({ ...projeto, sedes: [...projeto.sedes, nova] })
     setNovaSedeNome('')
+  }
+
+  const saveSedeRename = (id: string) => {
+    if (!editingSedeNome.trim()) {
+      setEditingSedeId(null)
+      return
+    }
+    onChange({
+      ...projeto,
+      sedes: projeto.sedes.map(s => (s.id === id ? { ...s, nome: editingSedeNome.trim() } : s)),
+    })
+    setEditingSedeId(null)
   }
 
   const removeSede = (id: string) => {
@@ -117,11 +190,55 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
     setNovoModeloNome('')
   }
 
+  const duplicateModelo = (modelo: ModeloHorario) => {
+    const id = `MOD-${Date.now().toString(36).toUpperCase()}`
+    const copia: ModeloHorario = {
+      ...modelo,
+      id,
+      nome: `${modelo.nome} (Cópia)`,
+      faixas: modelo.faixas.map((f, idx) => ({ ...f, id: `${id}-fx-${idx}` })),
+    }
+    onChange({ ...projeto, modelosHorario: [...projeto.modelosHorario, copia] })
+    setModeloSelId(id)
+    toast.success('Modelo duplicado! Ajuste os horários desejados.')
+  }
+
+  const removeModelo = (id: string) => {
+    if (projeto.modelosHorario.length <= 1) {
+      toast.error('É necessário manter pelo menos 1 modelo de horário.')
+      return
+    }
+    const remaining = projeto.modelosHorario.filter(m => m.id !== id)
+    const fallbackId = remaining[0].id
+    onChange({
+      ...projeto,
+      modelosHorario: remaining,
+      turmas: projeto.turmas.map(t => (t.modeloHorarioId === id ? { ...t, modeloHorarioId: fallbackId } : t)),
+    })
+    setModeloSelId(fallbackId)
+    toast.success('Modelo excluído (turmas vinculadas foram movidas para o modelo padrão).')
+  }
+
   const updateModelo = (id: string, patch: Partial<ModeloHorario>) => {
     onChange({
       ...projeto,
       modelosHorario: projeto.modelosHorario.map(m => (m.id === id ? { ...m, ...patch } : m)),
     })
+  }
+
+  const recalcularCascata = (modelo: ModeloHorario, duracaoAula: number) => {
+    if (modelo.faixas.length === 0) return
+    let cursor = modelo.faixas[0].inicio || '07:00'
+    const recalc = modelo.faixas.map(f => {
+      const oldDur = Math.max(10, diffMinutesStr(f.inicio, f.fim) || (f.tipo === 'intervalo' ? 20 : duracaoAula))
+      const dur = f.tipo === 'intervalo' ? oldDur : duracaoAula
+      const nextFim = addMinutesStr(cursor, dur)
+      const updated = { ...f, inicio: cursor, fim: nextFim }
+      cursor = nextFim
+      return updated
+    })
+    updateModelo(modelo.id, { faixas: renumberFaixas(recalc) })
+    toast.success(`Horários recalculados em sequência (${duracaoAula}min por aula)!`)
   }
 
   const toggleDiaModelo = (modelo: ModeloHorario, dia: DiaSemanaId) => {
@@ -136,7 +253,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
   const addFaixa = (modelo: ModeloHorario, tipo: 'aula' | 'intervalo') => {
     const last = modelo.faixas[modelo.faixas.length - 1]
     const inicio = last ? last.fim : '07:00'
-    const duracao = tipo === 'intervalo' ? 20 : 50
+    const duracao = tipo === 'intervalo' ? 20 : duracaoCascade || 50
     const fim = addMinutesStr(inicio, duracao)
     const aulaCount = modelo.faixas.filter(f => f.tipo === 'aula').length
     const nova: FaixaHorario = {
@@ -152,7 +269,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
 
   const updateFaixa = (modelo: ModeloHorario, faixaId: string, patch: Partial<FaixaHorario>) => {
     const updated = modelo.faixas.map(f => (f.id === faixaId ? { ...f, ...patch } : f))
-    updateModelo(modelo.id, { faixas: renumberFaixas(updated) })
+    updateModelo(modelo.id, { faixas: patch.inicio ? renumberFaixas(updated) : updated })
   }
 
   const removeFaixa = (modelo: ModeloHorario, faixaId: string) => {
@@ -174,7 +291,18 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
     setNovoAmbNome('')
   }
 
-  // ── Turmas ──
+  const toggleAmbBlock = (amb: AmbienteRecurso, dia: DiaSemanaId, inicio: string, fim: string) => {
+    const key = `${dia}_${inicio}-${fim}`
+    const nextInd = { ...(amb.indisponivel || {}) }
+    if (nextInd[key]) delete nextInd[key]
+    else nextInd[key] = true
+    onChange({
+      ...projeto,
+      ambientes: projeto.ambientes.map(a => (a.id === amb.id ? { ...a, indisponivel: nextInd } : a)),
+    })
+  }
+
+  // ── Turmas & Lote ──
   const addTurmaRapida = () => {
     if (!novaTurmaNome.trim()) return
     const id = `TUR-${Date.now().toString(36).toUpperCase()}`
@@ -196,25 +324,57 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
     setNovaTurmaNome('')
   }
 
+  const bulkSetTurmasAtivas = (ativar: boolean) => {
+    const ids = new Set(turmasFiltradas.map(t => t.id))
+    if (ids.size === 0) return
+    onChange({
+      ...projeto,
+      turmas: projeto.turmas.map(t => (ids.has(t.id) ? { ...t, ativa: ativar } : t)),
+    })
+    toast.success(`${ids.size} turma(s) ${ativar ? 'ativada(s)' : 'desativada(s)'}!`)
+  }
+
+  const bulkSetModeloTurmas = (modeloId: string) => {
+    if (!modeloId) return
+    const ids = new Set(turmasFiltradas.map(t => t.id))
+    if (ids.size === 0) return
+    onChange({
+      ...projeto,
+      turmas: projeto.turmas.map(t => (ids.has(t.id) ? { ...t, modeloHorarioId: modeloId } : t)),
+    })
+    const mNome = projeto.modelosHorario.find(m => m.id === modeloId)?.nome || ''
+    toast.success(`Modelo "${mNome}" aplicado em ${ids.size} turma(s) filtrada(s)!`)
+  }
+
+  const bulkSetSedeTurmas = (sedeId: string) => {
+    if (!sedeId) return
+    const ids = new Set(turmasFiltradas.map(t => t.id))
+    if (ids.size === 0) return
+    onChange({
+      ...projeto,
+      turmas: projeto.turmas.map(t => (ids.has(t.id) ? { ...t, unidadeId: sedeId } : t)),
+    })
+    const sNome = projeto.sedes.find(s => s.id === sedeId)?.nome || ''
+    toast.success(`${ids.size} turma(s) vinculada(s) à sede "${sNome}"!`)
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {/* ROW 1: Sedes & Deslocamento + Ambientes */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
         {/* Sedes e Matriz de Deslocamento */}
         <div className="card" style={{ padding: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-            <div>
-              <h3 style={{ fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
-                <Building2 size={17} style={{ color: '#3b82f6' }} />
-                Sedes / Unidades & Deslocamento
-              </h3>
-              <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
-                Gerencie múltiplas sedes e o tempo mínimo de deslocamento entre elas
-              </p>
-            </div>
+          <div style={{ marginBottom: 14 }}>
+            <h3 style={{ fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
+              <Building2 size={17} style={{ color: 'var(--h-accent-blue)' }} />
+              Sedes / Unidades & Deslocamento
+            </h3>
+            <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
+              Defina as unidades escolares e o tempo mínimo de deslocamento docente entre sedes
+            </p>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
             <input
               className="form-input"
               placeholder="Nova sede (ex: Unidade Sul)"
@@ -227,7 +387,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
             </button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
             {projeto.sedes.map(sede => (
               <div
                 key={sede.id}
@@ -239,30 +399,67 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                   borderRadius: 10,
                   background: 'hsl(var(--bg-elevated))',
                   border: '1px solid hsl(var(--border-subtle))',
+                  gap: 8,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ width: 10, height: 10, borderRadius: '50%', background: sede.cor }} />
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>{sede.nome}</div>
-                    {sede.endereco && (
-                      <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <MapPin size={10} /> {sede.endereco}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                  <span style={{ width: 10, height: 10, borderRadius: '50%', background: sede.cor, flexShrink: 0 }} />
+                  {editingSedeId === sede.id ? (
+                    <div style={{ display: 'flex', gap: 6, flex: 1 }}>
+                      <input
+                        autoFocus
+                        className="form-input"
+                        style={{ padding: '4px 8px', fontSize: 13 }}
+                        value={editingSedeNome}
+                        onChange={e => setEditingSedeNome(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') saveSedeRename(sede.id)
+                          if (e.key === 'Escape') setEditingSedeId(null)
+                        }}
+                      />
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => saveSedeRename(sede.id)}>
+                        <Check size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {sede.nome}
                       </div>
-                    )}
-                  </div>
+                      {sede.endereco && (
+                        <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <MapPin size={10} /> {sede.endereco}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                {projeto.sedes.length > 1 && (
+
+                <div style={{ display: 'flex', gap: 2 }}>
                   <button
                     type="button"
                     className="btn btn-ghost btn-icon btn-sm"
-                    style={{ color: '#ef4444' }}
-                    onClick={() => removeSede(sede.id)}
-                    aria-label={`Remover ${sede.nome}`}
+                    onClick={() => {
+                      setEditingSedeId(sede.id)
+                      setEditingSedeNome(sede.nome)
+                    }}
+                    title="Renomear sede"
+                    aria-label={`Renomear ${sede.nome}`}
                   >
-                    <Trash2 size={14} />
+                    <Edit2 size={13} />
                   </button>
-                )}
+                  {projeto.sedes.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon btn-sm"
+                      style={{ color: 'var(--h-accent-red)' }}
+                      onClick={() => removeSede(sede.id)}
+                      aria-label={`Remover ${sede.nome}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -272,12 +469,12 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
               style={{
                 padding: 12,
                 borderRadius: 10,
-                background: 'rgba(59,130,246,0.06)',
-                border: '1px solid rgba(59,130,246,0.2)',
+                background: 'var(--h-accent-blue-soft)',
+                border: '1px solid var(--h-accent-blue-border)',
               }}
             >
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6, color: '#60a5fa' }}>
-                <ArrowRightLeft size={14} /> Tempo de Deslocamento entre Sedes (minutos)
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--h-accent-blue)' }}>
+                <ArrowRightLeft size={14} /> Tempo de Deslocamento entre Sedes (min)
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {projeto.sedes.map((sA, idxA) =>
@@ -297,7 +494,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                             min={0}
                             max={180}
                             className="form-input"
-                            style={{ width: 78, padding: '6px 10px', textAlign: 'center' }}
+                            style={{ width: 76, padding: '5px 8px', textAlign: 'center' }}
                             value={val}
                             onChange={e => updateDeslocamento(sA.id, sB.id, parseInt(e.target.value || '0', 10))}
                           />
@@ -316,15 +513,15 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
         <div className="card" style={{ padding: 20 }}>
           <div style={{ marginBottom: 14 }}>
             <h3 style={{ fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
-              <FlaskConical size={17} style={{ color: '#8b5cf6' }} />
-              Ambientes Especiais (Quadras, Labs, Salas)
+              <FlaskConical size={17} style={{ color: 'var(--h-accent-purple)' }} />
+              Ambientes Especiais (Quadras, Labs, Auditórios)
             </h3>
             <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
-              Controle a capacidade simultânea de quadras, laboratórios e auditórios
+              Defina capacidade simultânea e horários bloqueados de cada espaço
             </p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1.3fr 1.2fr 72px auto', gap: 8, marginBottom: 14, alignItems: 'end' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1.2fr 1.2fr 68px auto', gap: 8, marginBottom: 14, alignItems: 'end' }}>
             <div>
               <label className="form-label">Nome</label>
               <input
@@ -332,6 +529,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                 placeholder="Ex: Quadra 1, Lab. Química"
                 value={novoAmbNome}
                 onChange={e => setNovoAmbNome(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && addAmbiente()}
               />
             </div>
             <div>
@@ -361,14 +559,15 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                 onChange={e => setNovoAmbCap(parseInt(e.target.value || '1', 10))}
               />
             </div>
-            <button type="button" className="btn btn-primary btn-sm" style={{ height: 40 }} onClick={addAmbiente}>
+            <button type="button" className="btn btn-primary btn-sm" style={{ height: 40 }} onClick={addAmbiente} aria-label="Adicionar ambiente">
               <Plus size={14} />
             </button>
           </div>
 
-          <div style={{ display: 'grid', gridAutoRows: 'max-content', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 4 }}>
+          <div style={{ display: 'grid', gridAutoRows: 'max-content', gap: 8, maxHeight: 270, overflowY: 'auto', paddingRight: 4 }}>
             {projeto.ambientes.map(amb => {
               const sedeNome = projeto.sedes.find(s => s.id === amb.unidadeId)?.nome || 'Sede'
+              const bloqueiosCount = Object.values(amb.indisponivel || {}).filter(Boolean).length
               return (
                 <div
                   key={amb.id}
@@ -380,27 +579,44 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                     borderRadius: 10,
                     background: 'hsl(var(--bg-elevated))',
                     border: '1px solid hsl(var(--border-subtle))',
+                    gap: 8,
                   }}
                 >
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>{amb.nome}</div>
-                    <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', display: 'flex', gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span>{amb.nome}</span>
+                      {bloqueiosCount > 0 && (
+                        <span className="badge badge-danger" style={{ fontSize: 10 }}>
+                          {bloqueiosCount} bloq.
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <span>{TIPOS_AMBIENTE.find(t => t.value === amb.tipo)?.label}</span>
                       <span>•</span>
                       <span>{sedeNome}</span>
                       <span>•</span>
-                      <span style={{ color: '#a78bfa', fontWeight: 600 }}>
-                        {amb.capacidadeSimultanea} turma(s) simultânea(s)
+                      <span style={{ color: 'var(--h-accent-purple)', fontWeight: 700 }}>
+                        {amb.capacidadeSimultanea} turma(s)
                       </span>
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '4px 8px', fontSize: 11 }}
+                      onClick={() => setAmbLockModalId(amb.id)}
+                      title="Bloquear horários deste ambiente"
+                    >
+                      <Ban size={12} /> Horários
+                    </button>
                     <input
                       type="number"
                       min={1}
                       max={10}
                       className="form-input"
-                      style={{ width: 58, padding: '4px 8px', textAlign: 'center', fontSize: 12 }}
+                      style={{ width: 54, padding: '4px 6px', textAlign: 'center', fontSize: 12 }}
                       title="Capacidade simultânea"
                       value={amb.capacidadeSimultanea}
                       onChange={e =>
@@ -415,10 +631,11 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon btn-sm"
-                      style={{ color: '#ef4444' }}
+                      style={{ color: 'var(--h-accent-red)' }}
                       onClick={() =>
                         onChange({ ...projeto, ambientes: projeto.ambientes.filter(a => a.id !== amb.id) })
                       }
+                      aria-label={`Remover ${amb.nome}`}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -430,27 +647,28 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
         </div>
       </div>
 
-      {/* ROW 2: Modelos de Horário (Início/Término personalizados) */}
+      {/* ROW 2: Modelos de Horário */}
       <div className="card" style={{ padding: 20 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
           <div>
             <h3 style={{ fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
-              <Clock size={17} style={{ color: '#10b981' }} />
-              Modelos de Horários (Início, Término e Intervalos por Turma/Turno)
+              <Clock size={17} style={{ color: 'var(--h-accent-green)' }} />
+              Modelos de Horários (Entrada, Duração das Aulas & Recreio)
             </h3>
             <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
-              Crie quantos modelos quiser para turmas com horários diferentes de entrada, saída ou recreio
+              Configure os horários de sinal por segmento ou turno e aplique em lote às turmas abaixo
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <input
               className="form-input"
-              style={{ width: 220 }}
+              style={{ width: 210 }}
               placeholder="Novo modelo (ex: Fund I 07:30)"
               value={novoModeloNome}
               onChange={e => setNovoModeloNome(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && addModelo()}
             />
-            <select className="form-input" style={{ width: 130 }} value={novoModeloTurno} onChange={e => setNovoModeloTurno(e.target.value)}>
+            <select className="form-input" style={{ width: 125 }} value={novoModeloTurno} onChange={e => setNovoModeloTurno(e.target.value)}>
               <option value="Matutino">Matutino</option>
               <option value="Vespertino">Vespertino</option>
               <option value="Noturno">Noturno</option>
@@ -463,10 +681,11 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
         </div>
 
         {/* Selector pills */}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
           {projeto.modelosHorario.map(mod => {
             const active = mod.id === modeloAtivo?.id
             const aulasCount = mod.faixas.filter(f => f.tipo === 'aula').length
+            const linkedTurmas = projeto.turmas.filter(t => t.ativa && t.modeloHorarioId === mod.id).length
             return (
               <button
                 key={mod.id}
@@ -475,7 +694,10 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                 className={active ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
               >
                 <Clock size={13} />
-                {mod.nome} ({aulasCount}×{mod.diasAtivos.length}={aulasCount * mod.diasAtivos.length})
+                <span>{mod.nome}</span>
+                <span style={{ opacity: 0.85, fontSize: 11 }}>
+                  ({aulasCount}×{mod.diasAtivos.length}={aulasCount * mod.diasAtivos.length}h • {linkedTurmas}t)
+                </span>
               </button>
             )
           })}
@@ -490,15 +712,26 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
               border: '1px solid hsl(var(--border-subtle))',
             }}
           >
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <input
                   className="form-input"
-                  style={{ width: 280, fontWeight: 700 }}
+                  style={{ width: 250, fontWeight: 700 }}
                   value={modeloAtivo.nome}
                   onChange={e => updateModelo(modeloAtivo.id, { nome: e.target.value })}
                 />
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <select
+                  className="form-input"
+                  style={{ width: 120 }}
+                  value={modeloAtivo.turno}
+                  onChange={e => updateModelo(modeloAtivo.id, { turno: e.target.value })}
+                >
+                  <option value="Matutino">Matutino</option>
+                  <option value="Vespertino">Vespertino</option>
+                  <option value="Noturno">Noturno</option>
+                  <option value="Integral">Integral</option>
+                </select>
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                   <CalendarDays size={14} style={{ color: 'hsl(var(--text-muted))' }} />
                   {([1, 2, 3, 4, 5, 6] as DiaSemanaId[]).map(dia => {
                     const on = modeloAtivo.diasAtivos.includes(dia)
@@ -508,14 +741,14 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                         type="button"
                         onClick={() => toggleDiaModelo(modeloAtivo, dia)}
                         style={{
-                          padding: '5px 10px',
+                          padding: '5px 9px',
                           borderRadius: 8,
                           fontSize: 11,
                           fontWeight: 700,
                           cursor: 'pointer',
-                          border: on ? '1px solid rgba(16,185,129,0.5)' : '1px solid hsl(var(--border-subtle))',
-                          background: on ? 'rgba(16,185,129,0.16)' : 'transparent',
-                          color: on ? '#34d399' : 'hsl(var(--text-muted))',
+                          border: on ? '1px solid var(--h-accent-green-border)' : '1px solid hsl(var(--border-subtle))',
+                          background: on ? 'var(--h-accent-green-soft)' : 'transparent',
+                          color: on ? 'var(--h-accent-green)' : 'hsl(var(--text-muted))',
                         }}
                       >
                         {DIAS_SEMANA_LABELS[dia].curto}
@@ -524,49 +757,90 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                   })}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 6px', borderRadius: 8, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-surface))' }}>
+                  <input
+                    type="number"
+                    min={20}
+                    max={90}
+                    value={duracaoCascade}
+                    onChange={e => setDuracaoCascade(Math.max(20, parseInt(e.target.value || '50', 10)))}
+                    style={{ width: 44, background: 'transparent', border: 'none', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'inherit' }}
+                    title="Duração padrão da aula em minutos"
+                  />
+                  <span style={{ fontSize: 10, color: 'hsl(var(--text-muted))' }}>min</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 6px', fontSize: 11, color: 'var(--h-accent-blue)' }}
+                    onClick={() => recalcularCascata(modeloAtivo, duracaoCascade)}
+                    title="Recalcular todos os horários em sequência a partir do início da 1ª faixa"
+                  >
+                    <Sparkles size={11} /> Cascata
+                  </button>
+                </div>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => addFaixa(modeloAtivo, 'aula')}>
-                  <Plus size={13} /> + Aula
+                  <Plus size={13} /> Aula
                 </button>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => addFaixa(modeloAtivo, 'intervalo')}>
-                  <Plus size={13} /> + Intervalo
+                  <Plus size={13} /> Intervalo
                 </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => duplicateModelo(modeloAtivo)} title="Duplicar este modelo">
+                  <Copy size={13} /> Duplicar
+                </button>
+                {projeto.modelosHorario.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon btn-sm"
+                    style={{ color: 'var(--h-accent-red)' }}
+                    onClick={() => removeModelo(modeloAtivo.id)}
+                    title="Excluir modelo"
+                    aria-label="Excluir modelo"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: 10 }}>
               {modeloAtivo.faixas.map(faixa => (
                 <div
                   key={faixa.id}
                   style={{
                     padding: 10,
                     borderRadius: 10,
-                    background: faixa.tipo === 'intervalo' ? 'rgba(245,158,11,0.08)' : 'hsl(var(--bg-surface))',
+                    background: faixa.tipo === 'intervalo' ? 'var(--h-accent-amber-soft)' : 'hsl(var(--bg-surface))',
                     border:
                       faixa.tipo === 'intervalo'
-                        ? '1px dashed rgba(245,158,11,0.45)'
+                        ? '1px dashed var(--h-accent-amber-border)'
                         : '1px solid hsl(var(--border-subtle))',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 8,
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <input
+                      className="form-input"
                       style={{
+                        padding: '2px 6px',
                         fontSize: 11,
                         fontWeight: 800,
-                        color: faixa.tipo === 'intervalo' ? '#f59e0b' : '#60a5fa',
-                        textTransform: 'uppercase',
+                        border: 'none',
+                        background: 'transparent',
+                        color: faixa.tipo === 'intervalo' ? 'var(--h-accent-amber)' : 'var(--h-accent-blue)',
                       }}
-                    >
-                      {faixa.tipo === 'intervalo' ? '☕ Intervalo' : `${faixa.ordem}ª Aula`}
-                    </span>
+                      value={faixa.label || (faixa.tipo === 'intervalo' ? 'Intervalo' : `${faixa.ordem}ª Aula`)}
+                      onChange={e => updateFaixa(modeloAtivo, faixa.id, { label: e.target.value })}
+                    />
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon btn-sm"
-                      style={{ padding: 4, color: '#ef4444' }}
+                      style={{ padding: 4, color: 'var(--h-accent-red)' }}
                       onClick={() => removeFaixa(modeloAtivo, faixa.id)}
+                      aria-label="Remover faixa"
                     >
                       <Trash2 size={12} />
                     </button>
@@ -595,27 +869,28 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
         )}
       </div>
 
-      {/* ROW 3: Turmas Participantes (Sede + Modelo de Horário + Sala Base) */}
+      {/* ROW 3: Turmas Participantes + Filtros & Lote */}
       <div className="card" style={{ padding: 20 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
           <div>
             <h3 style={{ fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
-              <Layers size={17} style={{ color: '#f59e0b' }} />
-              Turmas & Vinculação de Sede / Horário ({projeto.turmas.filter(t => t.ativa).length} ativas)
+              <Layers size={17} style={{ color: 'var(--h-accent-amber)' }} />
+              Turmas Participantes ({projeto.turmas.filter(t => t.ativa).length} ativas de {projeto.turmas.length})
             </h3>
             <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
-              Cada turma pode pertencer a uma sede diferente e ter seu próprio horário de início/término
+              Filtre por segmento ou turno e aplique modelos de horário, sedes ou ativação em lote com 1 clique
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <input
               className="form-input"
-              style={{ width: 170 }}
-              placeholder="Adicionar turma..."
+              style={{ width: 165 }}
+              placeholder="Nova turma..."
               value={novaTurmaNome}
               onChange={e => setNovaTurmaNome(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && addTurmaRapida()}
             />
-            <select className="form-input" style={{ width: 140 }} value={novaTurmaSede} onChange={e => setNovaTurmaSede(e.target.value)}>
+            <select className="form-input" style={{ width: 135 }} value={novaTurmaSede} onChange={e => setNovaTurmaSede(e.target.value)}>
               {projeto.sedes.map(s => (
                 <option key={s.id} value={s.id}>{s.nome}</option>
               ))}
@@ -631,26 +906,124 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
           </div>
         </div>
 
-        <div tabIndex={0} role="region" aria-label="Configuração das turmas" className="table-container">
+        {/* Barra de Filtros + Ações em Lote */}
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: 12,
+            borderRadius: 12,
+            background: 'hsl(var(--bg-elevated))',
+            border: '1px solid hsl(var(--border-subtle))',
+            marginBottom: 12,
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <div style={{ position: 'relative' }}>
+              <Search size={13} style={{ position: 'absolute', left: 10, top: 10, color: 'hsl(var(--text-muted))' }} />
+              <input
+                className="form-input"
+                style={{ paddingLeft: 30, width: 175, fontSize: 12 }}
+                placeholder="Filtrar turma..."
+                value={turmaBusca}
+                onChange={e => setTurmaBusca(e.target.value)}
+              />
+            </div>
+            {projeto.sedes.length > 1 && (
+              <select className="form-input" style={{ width: 145, fontSize: 12 }} value={turmaFiltroSede} onChange={e => setTurmaFiltroSede(e.target.value)}>
+                <option value="todas">Todas Sedes</option>
+                {projeto.sedes.map(s => (
+                  <option key={s.id} value={s.id}>{s.nome}</option>
+                ))}
+              </select>
+            )}
+            <select className="form-input" style={{ width: 140, fontSize: 12 }} value={turmaFiltroTurno} onChange={e => setTurmaFiltroTurno(e.target.value)}>
+              <option value="todos">Todos Turnos</option>
+              {turnosDisponiveis.map(tr => (
+                <option key={tr} value={tr}>{tr}</option>
+              ))}
+            </select>
+            {segmentosDisponiveis.length > 0 && (
+              <select className="form-input" style={{ width: 165, fontSize: 12 }} value={turmaFiltroSeg} onChange={e => setTurmaFiltroSeg(e.target.value)}>
+                <option value="todos">Todos Segmentos</option>
+                {segmentosDisponiveis.map(seg => (
+                  <option key={seg} value={seg}>{seg}</option>
+                ))}
+              </select>
+            )}
+            <select className="form-input" style={{ width: 120, fontSize: 12 }} value={turmaFiltroStatus} onChange={e => setTurmaFiltroStatus(e.target.value as any)}>
+              <option value="todas">Todas ({projeto.turmas.length})</option>
+              <option value="ativas">Ativas</option>
+              <option value="inativas">Inativas</option>
+            </select>
+          </div>
+
+          {/* Ações em Lote nas Filtradas */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))' }}>
+              Em lote ({turmasFiltradas.length}):
+            </span>
+            <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: 11 }} onClick={() => bulkSetTurmasAtivas(true)}>
+              Ativar todas
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: 11 }} onClick={() => bulkSetTurmasAtivas(false)}>
+              Desativar todas
+            </button>
+            <select
+              className="form-input"
+              style={{ width: 170, fontSize: 11 }}
+              value=""
+              onChange={e => {
+                if (e.target.value) bulkSetModeloTurmas(e.target.value)
+              }}
+            >
+              <option value="">Aplicar modelo em lote...</option>
+              {projeto.modelosHorario.map(m => (
+                <option key={m.id} value={m.id}>{m.nome}</option>
+              ))}
+            </select>
+            {projeto.sedes.length > 1 && (
+              <select
+                className="form-input"
+                style={{ width: 145, fontSize: 11 }}
+                value=""
+                onChange={e => {
+                  if (e.target.value) bulkSetSedeTurmas(e.target.value)
+                }}
+              >
+                <option value="">Mover para sede...</option>
+                {projeto.sedes.map(s => (
+                  <option key={s.id} value={s.id}>{s.nome}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
+
+        <div tabIndex={0} role="region" aria-label="Configuração das turmas" className="horario-sticky-table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Ativa</th>
-                <th>Turma</th>
-                <th>Turno</th>
-                <th>Sede / Unidade</th>
-                <th>Modelo de Horário (Entrada/Saída)</th>
-                <th>Sala Fixa (Opcional)</th>
-                <th style={{ width: 60 }}>Ação</th>
+                <th style={{ width: 58, textAlign: 'center', padding: '10px 8px' }}>Ativa</th>
+                <th className="horario-sticky-corner" style={{ minWidth: 190, textAlign: 'left', padding: '10px 12px' }}>Turma</th>
+                <th style={{ minWidth: 120, textAlign: 'left', padding: '10px 8px' }}>Turno</th>
+                <th style={{ minWidth: 150, textAlign: 'left', padding: '10px 8px' }}>Sede / Unidade</th>
+                <th style={{ minWidth: 210, textAlign: 'left', padding: '10px 8px' }}>Modelo de Horário</th>
+                <th style={{ minWidth: 145, textAlign: 'left', padding: '10px 8px' }}>Sala Fixa</th>
+                <th style={{ width: 54, textAlign: 'center', padding: '10px 8px' }}>Ação</th>
               </tr>
             </thead>
             <tbody>
-              {projeto.turmas.map(t => (
+              {turmasFiltradas.map(t => (
                 <tr key={t.id} style={{ opacity: t.ativa ? 1 : 0.55 }}>
-                  <td>
+                  <td style={{ textAlign: 'center', padding: '8px' }}>
                     <input
                       type="checkbox"
                       checked={t.ativa}
+                      aria-label={`Ativar turma ${t.nome}`}
                       onChange={e =>
                         onChange({
                           ...projeto,
@@ -659,11 +1032,16 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                       }
                     />
                   </td>
-                  <td style={{ fontWeight: 700 }}>{t.nome}</td>
-                  <td>
+                  <th className="horario-sticky-col" style={{ textAlign: 'left', padding: '8px 12px', fontWeight: 700 }}>
+                    <div style={{ fontSize: 13 }}>{t.nome}</div>
+                    {t.segmento && (
+                      <div style={{ fontSize: 10, color: 'hsl(var(--text-muted))', fontWeight: 600 }}>{t.segmento}</div>
+                    )}
+                  </th>
+                  <td style={{ padding: '6px 8px' }}>
                     <input
                       className="form-input"
-                      style={{ padding: '5px 8px', width: 115, fontSize: 12 }}
+                      style={{ padding: '5px 8px', width: 125, fontSize: 12 }}
                       value={t.turno}
                       onChange={e =>
                         onChange({
@@ -673,7 +1051,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                       }
                     />
                   </td>
-                  <td>
+                  <td style={{ padding: '6px 8px' }}>
                     <select
                       className="form-input"
                       style={{ padding: '5px 8px', fontSize: 12 }}
@@ -690,7 +1068,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                       ))}
                     </select>
                   </td>
-                  <td>
+                  <td style={{ padding: '6px 8px' }}>
                     <select
                       className="form-input"
                       style={{ padding: '5px 8px', fontSize: 12 }}
@@ -707,7 +1085,7 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                       ))}
                     </select>
                   </td>
-                  <td>
+                  <td style={{ padding: '6px 8px' }}>
                     <select
                       className="form-input"
                       style={{ padding: '5px 8px', fontSize: 12 }}
@@ -725,11 +1103,11 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                       ))}
                     </select>
                   </td>
-                  <td>
+                  <td style={{ textAlign: 'center', padding: '6px 8px' }}>
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon btn-sm"
-                      style={{ color: '#ef4444' }}
+                      style={{ color: 'var(--h-accent-red)' }}
                       onClick={() =>
                         onChange({
                           ...projeto,
@@ -737,16 +1115,124 @@ export function EstruturaSedesTab({ projeto, onChange }: Props) {
                           alocacoes: projeto.alocacoes.filter(al => al.turmaId !== t.id),
                         })
                       }
+                      aria-label={`Remover turma ${t.nome}`}
                     >
                       <Trash2 size={14} />
                     </button>
                   </td>
                 </tr>
               ))}
+              {turmasFiltradas.length === 0 && (
+                <tr>
+                  <td colSpan={7} style={{ padding: 28, textAlign: 'center', fontSize: 13, color: 'hsl(var(--text-muted))' }}>
+                    Nenhuma turma encontrada para os filtros selecionados.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Modal de Bloqueio de Horários do Ambiente */}
+      <dialog
+        ref={ambLockDialogRef}
+        aria-labelledby="amb-lock-title"
+        closedby="any"
+        onClose={() => setAmbLockModalId(null)}
+        style={{
+          margin: 'auto',
+          padding: 0,
+          borderRadius: 18,
+          border: '1px solid hsl(var(--border-default))',
+          background: 'hsl(var(--bg-surface))',
+          color: 'hsl(var(--text-primary))',
+          width: 'min(95vw, 680px)',
+          maxHeight: '90vh',
+          boxShadow: '0 24px 80px rgba(0,0,0,0.45)',
+        }}
+      >
+        {ambEditLock && modeloAtivo && (
+          <div style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h1 id="amb-lock-title" style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                  Horários Bloqueados • {ambEditLock.nome}
+                </h1>
+                <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '3px 0 0' }}>
+                  Clique nos horários em que este espaço não pode ser utilizado
+                </p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => setAmbLockModalId(null)} aria-label="Fechar">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>Modelo de referência:</span>
+              <select className="form-input" style={{ maxWidth: 280, fontSize: 12 }} value={modeloAtivo.id} onChange={e => setModeloSelId(e.target.value)}>
+                {projeto.modelosHorario.map(m => (
+                  <option key={m.id} value={m.id}>{m.nome}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="horario-sticky-table-wrap" style={{ maxHeight: 360 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th style={{ padding: 8, textAlign: 'left' }}>Horário</th>
+                    {modeloAtivo.diasAtivos.map(d => (
+                      <th key={d} style={{ padding: 8, textAlign: 'center' }}>{DIAS_SEMANA_LABELS[d].curto}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {modeloAtivo.faixas
+                    .filter(f => f.tipo === 'aula')
+                    .map(f => (
+                      <tr key={f.id}>
+                        <td style={{ padding: 8, fontSize: 12, fontWeight: 700 }}>
+                          {f.inicio}–{f.fim}
+                        </td>
+                        {modeloAtivo.diasAtivos.map(d => {
+                          const blocked = Boolean(ambEditLock.indisponivel?.[`${d}_${f.inicio}-${f.fim}`])
+                          return (
+                            <td key={d} style={{ padding: 5, textAlign: 'center' }}>
+                              <button
+                                type="button"
+                                onClick={() => toggleAmbBlock(ambEditLock, d, f.inicio, f.fim)}
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 6px',
+                                  borderRadius: 8,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  background: blocked ? 'var(--h-accent-red-soft)' : 'var(--h-accent-green-soft)',
+                                  border: blocked ? '1px solid var(--h-accent-red-border)' : '1px solid var(--h-accent-green-border)',
+                                  color: blocked ? 'var(--h-accent-red)' : 'var(--h-accent-green)',
+                                }}
+                              >
+                                {blocked ? 'Bloqueado' : 'Livre'}
+                              </button>
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" autoFocus className="btn btn-primary btn-sm" onClick={() => setAmbLockModalId(null)}>
+                <Check size={14} /> Concluir
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   )
 }
@@ -759,12 +1245,25 @@ function addMinutesStr(hhmm: string, mins: number): string {
   return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`
 }
 
+function diffMinutesStr(a: string, b: string): number {
+  const [ha, ma] = (a || '').split(':').map(Number)
+  const [hb, mb] = (b || '').split(':').map(Number)
+  if ([ha, ma, hb, mb].some(Number.isNaN)) return 0
+  return hb * 60 + mb - (ha * 60 + ma)
+}
+
 function renumberFaixas(faixas: FaixaHorario[]): FaixaHorario[] {
   const sorted = [...faixas].sort((a, b) => a.inicio.localeCompare(b.inicio))
   let aulaIdx = 1
-  return sorted.map(f =>
-    f.tipo === 'aula'
-      ? { ...f, ordem: aulaIdx, label: `${aulaIdx++}ª Aula` }
-      : { ...f, ordem: 99, label: 'Intervalo' }
-  )
+  return sorted.map(f => {
+    if (f.tipo !== 'aula') {
+      return { ...f, ordem: 99, label: f.label || 'Intervalo' }
+    }
+    const num = aulaIdx++
+    return {
+      ...f,
+      ordem: num,
+      label: f.label && !/^\d+ª Aula$/.test(f.label) ? f.label : `${num}ª Aula`,
+    }
+  })
 }

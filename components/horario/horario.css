@@ -1,16 +1,68 @@
-/* Modern Web Guidance: Native Modal Scroll Containment */
+/* Gerador de Horário — CSS Temático (Light + Dark), Tabs Acessíveis, Tabelas Sticky e Impressão */
+
 dialog:modal {
   overscroll-behavior: contain;
 }
 
 dialog::backdrop {
-  background: rgba(2, 6, 23, 0.72);
+  background: rgba(15, 23, 42, 0.65);
   backdrop-filter: blur(4px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
 
-/* Modern Web Guidance: Tablist single-row horizontal scroll + non-color-only selected indicator */
+/* Tokens de contraste adaptáveis a Light e Dark */
+.horario-workspace {
+  --h-accent-blue: #2563eb;
+  --h-accent-blue-soft: rgba(37, 99, 235, 0.1);
+  --h-accent-blue-border: rgba(37, 99, 235, 0.35);
+  --h-accent-green: #059669;
+  --h-accent-green-soft: rgba(5, 150, 105, 0.1);
+  --h-accent-green-border: rgba(5, 150, 105, 0.35);
+  --h-accent-amber: #b45309;
+  --h-accent-amber-soft: rgba(217, 119, 6, 0.12);
+  --h-accent-amber-border: rgba(217, 119, 6, 0.38);
+  --h-accent-red: #dc2626;
+  --h-accent-red-soft: rgba(220, 38, 38, 0.1);
+  --h-accent-red-border: rgba(220, 38, 38, 0.35);
+  --h-accent-purple: #7c3aed;
+  --h-accent-purple-soft: rgba(124, 58, 237, 0.1);
+  --h-track-bg: rgba(15, 23, 42, 0.08);
+  --h-pill-bg: rgba(15, 23, 42, 0.06);
+}
+
+:root:not([data-theme='light']) .horario-workspace {
+  --h-accent-blue: #60a5fa;
+  --h-accent-blue-soft: rgba(59, 130, 246, 0.14);
+  --h-accent-blue-border: rgba(59, 130, 246, 0.45);
+  --h-accent-green: #34d399;
+  --h-accent-green-soft: rgba(16, 185, 129, 0.14);
+  --h-accent-green-border: rgba(16, 185, 129, 0.42);
+  --h-accent-amber: #fbbf24;
+  --h-accent-amber-soft: rgba(245, 158, 11, 0.14);
+  --h-accent-amber-border: rgba(245, 158, 11, 0.45);
+  --h-accent-red: #f87171;
+  --h-accent-red-soft: rgba(239, 68, 68, 0.14);
+  --h-accent-red-border: rgba(239, 68, 68, 0.45);
+  --h-accent-purple: #a78bfa;
+  --h-accent-purple-soft: rgba(139, 92, 246, 0.16);
+  --h-track-bg: rgba(255, 255, 255, 0.1);
+  --h-pill-bg: rgba(255, 255, 255, 0.08);
+}
+
+/* Modern Web Guidance: Tablist single-row horizontal scroll + shape indicator (WCAG 1.4.1) */
+@property --fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .horario-tablist {
   display: flex;
   overflow-x: auto;
@@ -18,6 +70,33 @@ dialog::backdrop {
   border-bottom: 1px solid hsl(var(--border-subtle));
   padding-bottom: 2px;
   scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  scroll-padding-inline: 2rem;
+  --fade-size: 2rem;
+}
+
+@supports (animation-timeline: scroll()) {
+  .horario-tablist {
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: h-reveal-fade-start linear both, h-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@keyframes h-reveal-fade-start {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes h-hide-fade-end {
+  from {
+    --fade-end: var(--fade-size);
+  }
 }
 
 .horario-tablist::-webkit-scrollbar {
@@ -27,6 +106,7 @@ dialog::backdrop {
 .horario-tab-btn {
   flex: none;
   position: relative;
+  scroll-snap-align: start;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -44,19 +124,67 @@ dialog::backdrop {
 
 .horario-tab-btn:hover {
   color: hsl(var(--text-primary));
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--h-pill-bg);
 }
 
-.horario-tab-btn[aria-selected="true"] {
-  color: #60a5fa;
-  background: rgba(59, 130, 246, 0.08);
+.horario-tab-btn[aria-selected='true'] {
+  color: var(--h-accent-blue);
+  background: var(--h-accent-blue-soft);
 }
 
-.horario-tab-btn[aria-selected="true"]::after {
-  content: "";
+.horario-tab-btn[aria-selected='true']::after {
+  content: '';
   position: absolute;
   inset: auto 0 0;
-  border-block-end: 3px solid #3b82f6;
+  border-block-end: 3px solid var(--h-accent-blue);
+}
+
+/* Modern Web Guidance: Responsive sticky table wrapper */
+.horario-sticky-table-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(68vh, 660px);
+  border-radius: 14px;
+  border: 1px solid hsl(var(--border-subtle));
+  background: hsl(var(--bg-surface));
+}
+
+.horario-sticky-table-wrap table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.horario-sticky-table-wrap thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  background: hsl(var(--bg-elevated));
+  border-bottom: 1px solid hsl(var(--border-default));
+}
+
+.horario-sticky-table-wrap thead th.horario-sticky-corner {
+  inset-inline-start: 0;
+  z-index: 4;
+}
+
+.horario-sticky-table-wrap tbody th.horario-sticky-col {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 2;
+  background: hsl(var(--bg-surface));
+  border-right: 1px solid hsl(var(--border-default));
+}
+
+.horario-sticky-table-wrap tbody tr:hover td,
+.horario-sticky-table-wrap tbody tr:hover th.horario-sticky-col {
+  background: hsl(var(--bg-elevated) / 0.65);
+}
+
+/* Desabilita seleção de texto ao pintar disponibilidade por clique e arraste */
+.horario-paint-grid {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Modern Web Guidance: Containment for complex timetable grids */
@@ -67,7 +195,7 @@ dialog::backdrop {
 
 .horario-prof-layout {
   display: grid;
-  grid-template-columns: minmax(270px, 320px) 1fr;
+  grid-template-columns: minmax(270px, 330px) 1fr;
   gap: 16px;
   align-items: start;
 }
@@ -87,5 +215,16 @@ dialog::backdrop {
 @media print {
   .no-print {
     display: none !important;
+  }
+  .horario-sticky-table-wrap {
+    max-block-size: none !important;
+    overflow: visible !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+  .card,
+  .timetable-column {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
   }
 }

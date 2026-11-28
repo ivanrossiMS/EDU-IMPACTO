@@ -172,11 +172,13 @@ export async function POST(request: Request) {
 
       // 3. Sincronizar opcionalmente com rotina_items e cfgHorariosGrade (Grade Oficial do ERP)
       let rotinaSynced = 0
+      let rotinaWarning: string | null = null
       if (syncRotina) {
         const turmaIds = projeto.turmas.filter(t => t.ativa).map(t => t.id)
         if (turmaIds.length > 0) {
           // Limpar rotina anterior dessas turmas para evitar duplicatas antigas
-          await supabase.from('rotina_items').delete().in('turma', turmaIds)
+          const { error: delErr } = await supabase.from('rotina_items').delete().in('turma', turmaIds)
+          if (delErr) rotinaWarning = delErr.message
 
           const rotinaRows = cenario.aulas.map(a => ({
             id: a.id,
@@ -193,7 +195,8 @@ export async function POST(request: Request) {
 
           if (rotinaRows.length > 0) {
             const { error: rotErr } = await supabase.from('rotina_items').upsert(rotinaRows)
-            if (!rotErr) rotinaSynced = rotinaRows.length
+            if (rotErr) rotinaWarning = rotErr.message
+            else rotinaSynced = rotinaRows.length
           }
 
           // Atualizar cfgHorariosGrade para refletir faixas de horário personalizadas por turma
@@ -228,6 +231,7 @@ export async function POST(request: Request) {
         ok: true,
         projeto: updatedProjeto,
         rotinaSynced,
+        rotinaWarning,
         publicoAno: projeto.anoLetivo,
       })
     }

@@ -553,8 +553,10 @@ export default function SecretariaDocumentosPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         aluno_id: alunoSel.id,
+        aluno_nome: alunoSel.nome || '',
         documento_tipo: docTitulo,
-        emitido_por: 'Secretaria'
+        emitido_por: 'Secretaria',
+        conteudo_html: textoHTML,
       })
     }).catch(console.error)
 

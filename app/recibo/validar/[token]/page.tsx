@@ -1,7 +1,12 @@
 import { Metadata } from 'next'
-import { notFound } from 'next/navigation'
-import { createClient } from '@supabase/supabase-js'
-import { createHash } from 'crypto'
+import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import {
+  crossCheckReceiptBaixa,
+  maskReceiptDocument,
+  verifyReceiptHashIntegrity,
+} from '@/lib/server/reciboValidation'
+
+export const dynamic = 'force-dynamic'
 
 interface Props {
   params: Promise<{ token: string }>
@@ -10,36 +15,13 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params
   return {
-    title: 'Validação de Recibo | IMPACTO EDU',
+    title: `Validação de Recibo ${token.slice(0, 8)} | IMPACTO EDU`,
     description: 'Verifique a autenticidade deste recibo emitido pelo Sistema ERP IMPACTO EDU',
     robots: 'noindex',
   }
 }
 
-function getSupabase() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  )
-}
-
-function generateHash(data: {
-  id: string; validation_token: string; baixa_id: string
-  paid_amount: number; payment_date: string | null
-}): string {
-  const content = `${data.id}|${data.validation_token}|${data.baixa_id}|${data.paid_amount}|${data.payment_date || ''}`
-  return createHash('sha256').update(content).digest('hex')
-}
-
-function maskDocument(doc: string | null): string {
-  if (!doc) return '—'
-  if (doc.includes('*')) return doc
-  const clean = doc.replace(/\D/g, '')
-  if (clean.length === 11) return `***.***.${ clean.slice(6, 9)}-**`
-  if (clean.length === 14) return `**.***.${ clean.slice(5, 8)}/${clean.slice(8, 12)}-**`
-  return doc.slice(0, 3) + '***'
-}
-const maskDoc = maskDocument
+const maskDoc = maskReceiptDocument
 
 function fmtDate(d: string | null): string {
   if (!d) return '—'
@@ -112,45 +94,34 @@ const STATUS_CONFIG: Record<string, { label: string; icon: string; color: string
 
 export default async function PublicValidationPage({ params }: Props) {
   const { token } = await params
-  const supabase = getSupabase()
+  const supabase = getAdminClient()
 
   let status = 'nao_encontrado'
   let receipt: any = null
-  let errorMessage = ''
 
   try {
     const { data: r } = await supabase
       .from('financial_receipts')
       .select('*')
       .eq('validation_token', token)
-      .single()
+      .maybeSingle()
 
     if (!r) {
       status = 'nao_encontrado'
     } else {
-      const expectedHash = generateHash({
-        id: r.id,
-        validation_token: r.validation_token,
-        baixa_id: r.baixa_id,
-        paid_amount: r.paid_amount,
-        payment_date: r.payment_date,
-      })
+      const hashCheck = verifyReceiptHashIntegrity(r)
 
-      if (r.validation_hash !== expectedHash) {
+      if (!hashCheck.valid) {
         status = 'invalido'
         receipt = r
-      } else if (['cancelado', 'estornado', 'substituido'].includes(r.receipt_status)) {
-        status = r.receipt_status
+      } else if (['cancelado', 'estornado', 'substituido'].includes(r.receipt_status) || r.is_active === false) {
+        status = ['cancelado', 'estornado', 'substituido'].includes(r.receipt_status) ? r.receipt_status : 'estornado'
         receipt = r
       } else {
-        // Verificar a baixa
-        const { data: titulo } = await supabase
-          .from('titulos')
-          .select('status')
-          .eq('id', r.baixa_id)
-          .single()
-
-        if (!titulo || titulo.status !== 'pago') {
+        const check = await crossCheckReceiptBaixa(supabase as any, r.baixa_id)
+        if (check.found && !check.consistent) {
+          status = 'inconsistente'
+        } else if (!check.found && r.receipt_status !== 'valido') {
           status = 'inconsistente'
         } else {
           status = 'valido'
@@ -311,7 +282,7 @@ export default async function PublicValidationPage({ params }: Props) {
                   { label: '💳 Forma de Pagamento', value: receipt.payment_method || '—' },
                   { label: '📋 Evento Financeiro', value: receipt.event_description || '—' },
                   { label: '🔑 ID da Baixa', value: receipt.baixa_id || '—' },
-                  { label: '🪪 CPF/CNPJ', value: maskDocument(receipt.payer_document) },
+                  { label: '🪪 CPF/CNPJ', value: maskDoc(receipt.payer_document) },
                 ].map(item => (
                   <div key={item.label} style={{
                     background: 'rgba(30,41,59,0.5)',

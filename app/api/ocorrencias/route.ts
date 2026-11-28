@@ -4,7 +4,10 @@ import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { getLoggedUserAccessStartDate } from '@/lib/server/visibility'
 import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
 import { getResponsavelIdsForTargets } from '@/lib/server/notificationHelper'
-import { notifyOcorrenciaToColaboradores } from '@/lib/server/ocorrenciasPushHelper'
+import {
+  notifyOcorrenciaToColaboradores,
+  resolveAlunoRecordForOcorrencia,
+} from '@/lib/server/ocorrenciasPushHelper'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
 export const dynamic = 'force-dynamic'
@@ -160,11 +163,17 @@ export async function POST(request: Request) {
         const allPushPromises: Promise<any>[] = []
         const { supabaseServer } = await import('@/lib/supabaseServer')
         for (const row of rows) {
-          let nomeAluno = (row.dados as any)?.alunoNome || ''
-          if (!nomeAluno && row.aluno_id) {
-            const { data: aluno } = await supabaseServer.from('alunos').select('nome').eq('id', row.aluno_id).maybeSingle()
-            nomeAluno = aluno?.nome || ''
+          const alunoInfo = row.aluno_id
+            ? await resolveAlunoRecordForOcorrencia(String(row.aluno_id), supabaseServer)
+            : null
+          if (!alunoInfo?.alunoAtivo) {
+            console.info(
+              `[Ocorrencias] Push ignorado no lançamento em lote: aluno ${row.aluno_id || 'sem ID'} não está ativo (${alunoInfo?.alunoStatus || 'inativo'}).`
+            )
+            continue
           }
+
+          let nomeAluno = (row.dados as any)?.alunoNome || alunoInfo.alunoNome || ''
           if (!nomeAluno) nomeAluno = 'o aluno'
           const rowDados = (row.dados || {}) as any
           const rowSenderName =
@@ -231,6 +240,23 @@ export async function POST(request: Request) {
     }
 
     let row = buildRow(body, isStaff ? senderName : undefined, isStaff ? effectiveSenderId : undefined)
+    if (isStaff && body.id && !(row.dados as any)?.push_historico) {
+      const { data: existingForHistory } = await supabase
+        .from('ocorrencias')
+        .select('dados')
+        .eq('id', body.id)
+        .maybeSingle()
+      const existingPushHist = existingForHistory?.dados?.push_historico
+      if (Array.isArray(existingPushHist) && existingPushHist.length > 0) {
+        row = {
+          ...row,
+          dados: {
+            ...(row.dados || {}),
+            push_historico: existingPushHist,
+          },
+        }
+      }
+    }
     if (!isStaff && isCienciaAction) {
       // Família/Responsável só pode registrar ciência em ocorrência já existente, sem adulterar texto/tipo/status
       const { data: existingOc } = await supabase.from('ocorrencias').select('*').eq('id', body.id).maybeSingle()
@@ -263,13 +289,19 @@ export async function POST(request: Request) {
     after(async () => {
       const { supabaseServer } = await import('@/lib/supabaseServer')
       const singleDados = (data.dados || {}) as any
-      let nomeAluno = singleDados.alunoNome || ''
-      if (!nomeAluno && data.aluno_id) {
-        const { data: aluno } = await supabaseServer.from('alunos').select('nome').eq('id', data.aluno_id).maybeSingle()
-        nomeAluno = aluno?.nome || ''
+      const alunoInfo = data.aluno_id
+        ? await resolveAlunoRecordForOcorrencia(String(data.aluno_id), supabaseServer)
+        : null
+      if (!alunoInfo?.alunoAtivo) {
+        console.info(
+          `[Ocorrencias] Push ignorado: aluno ${data.aluno_id || 'sem ID'} não está ativo (${alunoInfo?.alunoStatus || 'inativo'}).`
+        )
+        return
       }
+
+      let nomeAluno = singleDados.alunoNome || alunoInfo.alunoNome || ''
       if (!nomeAluno) nomeAluno = 'o aluno'
-      const turmaLabel = singleDados.turmaNome || singleDados.turma || ''
+      const turmaLabel = singleDados.turmaNome || singleDados.turma || alunoInfo.turmaRef || ''
 
       // Se for apenas registro de ciência da família, não assusta os pais com novo aviso — notifica apenas os colaboradores configurados
       if (isCienciaAction) {

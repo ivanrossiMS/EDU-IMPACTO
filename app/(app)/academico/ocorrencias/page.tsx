@@ -15,9 +15,11 @@ import {
   Trash2, Search, ArrowLeft, Pencil, X, Undo,
   BookOpen, Users, Printer, FileText, Sparkles, ChevronRight, Filter,
   BarChart, Clock, Paperclip, Loader2, ImageIcon, Eye, ExternalLink,
-  ArrowUpDown, ShieldAlert, CheckCircle2, Layers, Settings, Bell
+  ArrowUpDown, ShieldAlert, CheckCircle2, Layers, Settings, Bell, BellRing
 } from 'lucide-react'
 import OcorrenciasPushConfigSection from '@/components/ocorrencias/OcorrenciasPushConfigSection'
+import ReenviarPushModal from '@/components/ocorrencias/ReenviarPushModal'
+import ReenviarPushLoteModal from '@/components/ocorrencias/ReenviarPushLoteModal'
 
 const cleanAlunoId = (id: any) => String(id || '').replace(/^a_?/, '').trim()
 
@@ -1215,6 +1217,8 @@ export default function OcorrenciasPage() {
 
   const [validationErrors, setValidationErrors] = useState<{ field: string; label: string }[]>([])
   const [isValidationModalOpen, setIsValidationModalOpen] = useState(false)
+  const [resendPushOc, setResendPushOc] = useState<any | null>(null)
+  const [bulkResendState, setBulkResendState] = useState<{ open: boolean; turma?: string } | null>(null)
 
   useEffect(() => {
     setCurrentPage(1)
@@ -2010,6 +2014,28 @@ export default function OcorrenciasPage() {
             <button
               type="button"
               className="btn-action-icon"
+              onClick={() => setResendPushOc(oc)}
+              style={{
+                border: `1px solid ${isConfirmed ? '#e2e8f0' : '#fde68a'}`,
+                background: isConfirmed ? '#fff' : '#fffbeb',
+                width: '30px',
+                height: '30px',
+                borderRadius: '8px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: isConfirmed ? '#64748b' : '#d97706',
+              }}
+              title="Reenviar notificação push"
+              aria-label="Reenviar notificação push"
+            >
+              <BellRing size={13} />
+            </button>
+
+            <button
+              type="button"
+              className="btn-action-icon"
               onClick={() => openEdit(oc.id)}
               style={{
                 border: '1px solid #e2e8f0',
@@ -2395,47 +2421,67 @@ export default function OcorrenciasPage() {
                     )}
 
                     {/* Trilha de Auditoria */}
-                    {(parsed.lancado || parsed.editado || parsed.confirmado) && (
-                      <div
-                        style={{
-                          padding: '16px',
-                          borderRadius: 14,
-                          background: '#f8fafc',
-                          border: '1px solid #e2e8f0',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 8,
-                        }}
-                      >
-                        <div style={{ fontSize: 11, fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                          Histórico de Auditoria
+                    {(() => {
+                      const pushHist: any[] = Array.isArray(activeOc.push_historico || activeOc.dados?.push_historico)
+                        ? (activeOc.push_historico || activeOc.dados?.push_historico)
+                        : []
+                      if (!parsed.lancado && !parsed.editado && !parsed.confirmado && pushHist.length === 0) {
+                        return null
+                      }
+                      const lastPush = pushHist[0]
+                      return (
+                        <div
+                          style={{
+                            padding: '16px',
+                            borderRadius: 14,
+                            background: '#f8fafc',
+                            border: '1px solid #e2e8f0',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8,
+                          }}
+                        >
+                          <div style={{ fontSize: 11, fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                            Histórico de Auditoria
+                          </div>
+                          {parsed.lancado && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
+                              <Clock size={13} style={{ color: '#2563eb', flexShrink: 0 }} />
+                              <span>
+                                Registrado por <strong>{parsed.lancado}</strong>
+                              </span>
+                            </div>
+                          )}
+                          {parsed.editado && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
+                              <Pencil size={13} style={{ color: '#059669', flexShrink: 0 }} />
+                              <span>
+                                Editado por <strong>{parsed.editado}</strong>
+                              </span>
+                            </div>
+                          )}
+                          {parsed.confirmado && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
+                              <CheckCircle size={13} style={{ color: '#059669', flexShrink: 0 }} />
+                              <span>
+                                Ciência confirmada por <strong>{parsed.confirmado}</strong>
+                              </span>
+                            </div>
+                          )}
+                          {lastPush && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
+                              <BellRing size={13} style={{ color: '#d97706', flexShrink: 0 }} />
+                              <span>
+                                Push reenviado para <strong>{lastPush.audienceLabel || lastPush.audience}</strong> por{' '}
+                                <strong>{lastPush.sentByName || 'Equipe'}</strong> em{' '}
+                                {new Date(lastPush.sentAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                                {pushHist.length > 1 ? ` (${pushHist.length} reenvios)` : ''}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                        {parsed.lancado && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
-                            <Clock size={13} style={{ color: '#2563eb', flexShrink: 0 }} />
-                            <span>
-                              Registrado por <strong>{parsed.lancado}</strong>
-                            </span>
-                          </div>
-                        )}
-                        {parsed.editado && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
-                            <Pencil size={13} style={{ color: '#059669', flexShrink: 0 }} />
-                            <span>
-                              Editado por <strong>{parsed.editado}</strong>
-                            </span>
-                          </div>
-                        )}
-                        {parsed.confirmado && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
-                            <CheckCircle size={13} style={{ color: '#059669', flexShrink: 0 }} />
-                            <span>
-                              Ciência confirmada por <strong>{parsed.confirmado}</strong>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                      )
+                    })()}
                   </div>
 
                   {/* Footer de Ações Diretas */}
@@ -2492,6 +2538,27 @@ export default function OcorrenciasPage() {
                         }}
                       >
                         <Printer size={14} /> Imprimir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResendPushOc(activeOc)}
+                        style={{
+                          height: 38,
+                          padding: '0 14px',
+                          borderRadius: 10,
+                          border: isConfirmed ? '1px solid #cbd5e1' : '1px solid #fcd34d',
+                          background: isConfirmed ? '#fff' : '#fffbeb',
+                          color: isConfirmed ? '#1e40af' : '#b45309',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                        title="Reenviar notificação push desta ocorrência"
+                      >
+                        <BellRing size={14} /> Reenviar Push
                       </button>
                       <button
                         type="button"
@@ -2924,6 +2991,30 @@ export default function OcorrenciasPage() {
                   <X size={18} />
                 </button>
               </div>
+              {quickDrawer.statusFilter === 'pendentes' && drawerStatusOcorrencias.length > 0 && (
+                <div style={{ marginTop: 14 }}>
+                  <button
+                    type="button"
+                    onClick={() => setBulkResendState({ open: true, turma: 'todas' })}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: 10,
+                      border: '1px solid rgba(251, 191, 36, 0.45)',
+                      background: 'linear-gradient(135deg, #d97706, #f59e0b)',
+                      color: '#fff',
+                      fontSize: 12,
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      boxShadow: '0 4px 12px rgba(217, 119, 6, 0.3)',
+                    }}
+                  >
+                    <BellRing size={14} /> Reenviar Push para Alunos Sem Ciência
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="ocorrencias-drawer-body" style={{ padding: '20px 24px', overflowY: 'auto', flex: 1, background: '#f8fafc' }}>
@@ -3237,7 +3328,32 @@ export default function OcorrenciasPage() {
               </div>
             </div>
 
-            <div className="banner-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <div className="banner-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation()
+                  setBulkResendState({ open: true, turma: 'todas' })
+                }}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 800,
+                  color: '#ffffff',
+                  background: 'linear-gradient(135deg, #1d4ed8, #2563eb)',
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  boxShadow: '0 4px 10px rgba(37, 99, 235, 0.24)',
+                  whiteSpace: 'nowrap',
+                }}
+                title="Reenviar notificação push para os responsáveis dos alunos sem ciência"
+              >
+                <BellRing size={14} /> Reenviar Push (Sem Ciência)
+              </button>
               <button
                 type="button"
                 onClick={e => {
@@ -4384,9 +4500,39 @@ export default function OcorrenciasPage() {
                     })}
                   </div>
 
-                  <span style={{ fontSize: 13, color: '#64748b' }}>
-                    Mostrando <strong style={{ color: '#0f172a' }}>{ocorrenciasDiretasFiltradas.length}</strong> registro(s)
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {pendentes > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBulkResendState({
+                            open: true,
+                            turma: filtroTurmaDireta !== 'todas' ? filtroTurmaDireta : 'todas',
+                          })
+                        }
+                        style={{
+                          height: 34,
+                          padding: '0 13px',
+                          borderRadius: 10,
+                          border: '1px solid #fcd34d',
+                          background: '#fffbeb',
+                          color: '#b45309',
+                          fontSize: 12,
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <BellRing size={13} /> Reenviar Push (Sem Ciência)
+                      </button>
+                    )}
+                    <span style={{ fontSize: 13, color: '#64748b' }}>
+                      Mostrando <strong style={{ color: '#0f172a' }}>{ocorrenciasDiretasFiltradas.length}</strong> registro(s)
+                    </span>
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -5085,6 +5231,29 @@ export default function OcorrenciasPage() {
           />
         )}
 
+        {/* Modal Reenviar Notificação Push */}
+        <ReenviarPushModal
+          isOpen={!!resendPushOc}
+          ocorrencia={resendPushOc}
+          currentUserName={currentUser?.nome}
+          onClose={() => setResendPushOc(null)}
+          onSuccess={(updatedHist) => {
+            setResendPushOc((prev: any) =>
+              prev ? { ...prev, push_historico: updatedHist, dados: { ...(prev.dados || {}), push_historico: updatedHist } } : prev
+            )
+            refetchOcorrencias()
+          }}
+        />
+
+        {/* Modal Reenviar Notificação Push em Lote (Sem Ciência) */}
+        <ReenviarPushLoteModal
+          isOpen={Boolean(bulkResendState?.open)}
+          initialAno={filtroAno}
+          initialTurma={bulkResendState?.turma || 'todas'}
+          onClose={() => setBulkResendState(null)}
+          onSuccess={() => refetchOcorrencias()}
+        />
+
         {/* Modal Erros de Validação */}
         {isValidationModalOpen && (
           <div
@@ -5299,7 +5468,29 @@ export default function OcorrenciasPage() {
             </p>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 12 }}>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          {ocDaTurma.some(o => !o.ciencia_responsavel) && (
+            <button
+              type="button"
+              style={{
+                height: '42px',
+                padding: '0 16px',
+                background: '#fffbeb',
+                border: '1px solid #fcd34d',
+                borderRadius: '12px',
+                color: '#b45309',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+              onClick={() => setBulkResendState({ open: true, turma: turmaSel })}
+            >
+              <BellRing size={16} color="#d97706" /> Reenviar Push (Sem Ciência)
+            </button>
+          )}
           <button
             type="button"
             style={{
@@ -5615,6 +5806,27 @@ export default function OcorrenciasPage() {
           isEditing={!!editingId}
         />
       )}
+
+      <ReenviarPushModal
+        isOpen={!!resendPushOc}
+        ocorrencia={resendPushOc}
+        currentUserName={currentUser?.nome}
+        onClose={() => setResendPushOc(null)}
+        onSuccess={(updatedHist) => {
+          setResendPushOc((prev: any) =>
+            prev ? { ...prev, push_historico: updatedHist, dados: { ...(prev.dados || {}), push_historico: updatedHist } } : prev
+          )
+          refetchOcorrencias()
+        }}
+      />
+
+      <ReenviarPushLoteModal
+        isOpen={Boolean(bulkResendState?.open)}
+        initialAno={filtroAno}
+        initialTurma={bulkResendState?.turma || turmaSel || 'todas'}
+        onClose={() => setBulkResendState(null)}
+        onSuccess={() => refetchOcorrencias()}
+      />
     </div>
   )
 }

@@ -1,18 +1,19 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
-  UserCheck,
-  Search,
-  Plus,
-  Trash2,
-  Star,
   Ban,
-  CheckCircle2,
   Building2,
+  CheckCircle2,
   Clock,
-  Sliders,
+  Copy,
+  Plus,
+  Search,
+  Star,
+  Trash2,
+  UserCheck,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   DiaSemanaId,
   DIAS_SEMANA_LABELS,
@@ -33,20 +34,40 @@ const NEXT_STATUS: Record<StatusDisponibilidade, StatusDisponibilidade> = {
   indisponivel: 'disponivel',
 }
 
+type ProfFiltroModo = 'todos' | 'alocados' | 'restricoes' | 'excesso'
+
 export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
   const [busca, setBusca] = useState('')
+  const [filtroModo, setFiltroModo] = useState<ProfFiltroModo>('todos')
   const [profSelId, setProfSelId] = useState<string>(projeto.professores[0]?.id || '')
   const [novoNome, setNovoNome] = useState('')
   const [pincel, setPincel] = useState<StatusDisponibilidade | 'ciclo'>('ciclo')
   const [modeloGradeId, setModeloGradeId] = useState<string>(projeto.modelosHorario[0]?.id || '')
+  const [copyFromId, setCopyFromId] = useState('')
+  const [paintingStatus, setPaintingStatus] = useState<StatusDisponibilidade | null>(null)
 
-  const profsFiltrados = useMemo(() => {
-    const q = busca.trim().toLowerCase()
-    return projeto.professores.filter(p => !q || p.nome.toLowerCase().includes(q))
-  }, [projeto.professores, busca])
+  useEffect(() => {
+    if (!projeto.professores.some(p => p.id === profSelId)) {
+      setProfSelId(projeto.professores[0]?.id || '')
+    }
+  }, [projeto.professores, profSelId])
 
-  const profSel = projeto.professores.find(p => p.id === profSelId) || projeto.professores[0]
-  const modeloAtivo = projeto.modelosHorario.find(m => m.id === modeloGradeId) || projeto.modelosHorario[0]
+  useEffect(() => {
+    if (!projeto.modelosHorario.some(m => m.id === modeloGradeId)) {
+      setModeloGradeId(projeto.modelosHorario[0]?.id || '')
+    }
+  }, [projeto.modelosHorario, modeloGradeId])
+
+  useEffect(() => {
+    if (!paintingStatus) return
+    const stop = () => setPaintingStatus(null)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    return () => {
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+    }
+  }, [paintingStatus])
 
   const cargasPorProf = useMemo(() => {
     const map = new Map<string, number>()
@@ -59,6 +80,23 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
     }
     return map
   }, [projeto.alocacoes, projeto.turmas])
+
+  const profsFiltrados = useMemo(() => {
+    const q = busca.trim().toLowerCase()
+    return projeto.professores.filter(p => {
+      if (q && !p.nome.toLowerCase().includes(q) && !(p.apelido || '').toLowerCase().includes(q)) return false
+      const carga = cargasPorProf.get(p.id) || 0
+      const vals = Object.values(p.disponibilidade || {})
+      const temRestricao = vals.some(v => v === 'indisponivel' || v === 'preferencial')
+      if (filtroModo === 'alocados' && carga === 0) return false
+      if (filtroModo === 'restricoes' && !temRestricao) return false
+      if (filtroModo === 'excesso' && !(p.maxAulasSemana > 0 && carga > p.maxAulasSemana)) return false
+      return true
+    })
+  }, [projeto.professores, busca, filtroModo, cargasPorProf])
+
+  const profSel = projeto.professores.find(p => p.id === profSelId) || projeto.professores[0]
+  const modeloAtivo = projeto.modelosHorario.find(m => m.id === modeloGradeId) || projeto.modelosHorario[0]
 
   const updateProf = (id: string, patch: Partial<ProfessorHorarioConfig>) => {
     onChange({
@@ -90,18 +128,29 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
     setNovoNome('')
   }
 
-  const toggleSlot = (prof: ProfessorHorarioConfig, dia: DiaSemanaId, inicio: string, fim: string) => {
+  const applySlotStatus = (prof: ProfessorHorarioConfig, dia: DiaSemanaId, inicio: string, fim: string, status: StatusDisponibilidade) => {
+    const key = `${dia}_${inicio}-${fim}`
+    const nextDisp = { ...prof.disponibilidade }
+    delete nextDisp[`${dia}_${inicio}`]
+    if (status === 'disponivel') {
+      delete nextDisp[key]
+    } else {
+      nextDisp[key] = status
+    }
+    updateProf(prof.id, { disponibilidade: nextDisp })
+  }
+
+  const handleSlotPointerDown = (prof: ProfessorHorarioConfig, dia: DiaSemanaId, inicio: string, fim: string) => {
     const key = `${dia}_${inicio}-${fim}`
     const current = prof.disponibilidade[key] || prof.disponibilidade[`${dia}_${inicio}`] || 'disponivel'
     const nextVal = pincel === 'ciclo' ? NEXT_STATUS[current] : pincel
-    const nextDisp = { ...prof.disponibilidade }
-    delete nextDisp[`${dia}_${inicio}`]
-    if (nextVal === 'disponivel') {
-      delete nextDisp[key]
-    } else {
-      nextDisp[key] = nextVal
-    }
-    updateProf(prof.id, { disponibilidade: nextDisp })
+    setPaintingStatus(nextVal)
+    applySlotStatus(prof, dia, inicio, fim, nextVal)
+  }
+
+  const handleSlotPointerEnter = (prof: ProfessorHorarioConfig, dia: DiaSemanaId, inicio: string, fim: string) => {
+    if (!paintingStatus) return
+    applySlotStatus(prof, dia, inicio, fim, paintingStatus)
   }
 
   const marcarDiaInteiro = (prof: ProfessorHorarioConfig, dia: DiaSemanaId, status: StatusDisponibilidade) => {
@@ -117,9 +166,34 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
     updateProf(prof.id, { disponibilidade: nextDisp })
   }
 
+  const marcarModeloInteiro = (prof: ProfessorHorarioConfig, status: StatusDisponibilidade) => {
+    if (!modeloAtivo) return
+    const nextDisp = { ...prof.disponibilidade }
+    for (const dia of modeloAtivo.diasAtivos) {
+      for (const f of modeloAtivo.faixas) {
+        if (f.tipo !== 'aula') continue
+        const key = `${dia}_${f.inicio}-${f.fim}`
+        delete nextDisp[`${dia}_${f.inicio}`]
+        if (status === 'disponivel') delete nextDisp[key]
+        else nextDisp[key] = status
+      }
+    }
+    updateProf(prof.id, { disponibilidade: nextDisp })
+  }
+
+  const copiarDisponibilidadeDe = (sourceId: string) => {
+    if (!profSel || !sourceId) return
+    const src = projeto.professores.find(p => p.id === sourceId)
+    if (!src) return
+    updateProf(profSel.id, {
+      disponibilidade: { ...(src.disponibilidade || {}) },
+    })
+    setCopyFromId('')
+    toast.success(`Disponibilidade copiada de ${src.nome}!`)
+  }
+
   const toggleSedePermitida = (prof: ProfessorHorarioConfig, sedeId: string) => {
     const cur = prof.sedesPermitidas || []
-    // Se vazio significa "todas"; ao clicar em uma sede pela 1ª vez, inicializa com todas exceto ou só a clicada
     if (cur.length === 0) {
       const next = projeto.sedes.map(s => s.id).filter(id => id !== sedeId)
       updateProf(prof.id, { sedesPermitidas: next })
@@ -134,20 +208,56 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
     <div className="horario-prof-layout">
       {/* Lista de Professores */}
       <div className="card" style={{ padding: 16, minWidth: 0 }}>
-        <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <UserCheck size={16} style={{ color: '#3b82f6' }} />
-          Docentes ({projeto.professores.length})
+        <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <UserCheck size={16} style={{ color: 'var(--h-accent-blue)' }} />
+            Docentes ({projeto.professores.length})
+          </span>
+          <span style={{ fontSize: 11, color: 'hsl(var(--text-muted))', fontWeight: 600 }}>
+            {profsFiltrados.length} exibidos
+          </span>
         </div>
 
-        <div style={{ position: 'relative', marginBottom: 10 }}>
+        <div style={{ position: 'relative', marginBottom: 8 }}>
           <Search size={14} style={{ position: 'absolute', left: 10, top: 11, color: 'hsl(var(--text-muted))' }} />
           <input
             className="form-input"
             style={{ paddingLeft: 32, fontSize: 12 }}
-            placeholder="Buscar professor..."
+            placeholder="Buscar nome ou apelido..."
             value={busca}
             onChange={e => setBusca(e.target.value)}
           />
+        </div>
+
+        {/* Filtros rápidos */}
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 10 }}>
+          {[
+            { id: 'todos', label: 'Todos' },
+            { id: 'alocados', label: 'Com aulas' },
+            { id: 'restricoes', label: 'Com bloq./pref.' },
+            { id: 'excesso', label: 'Excesso' },
+          ].map(opt => {
+            const on = filtroModo === opt.id
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setFiltroModo(opt.id as ProfFiltroModo)}
+                style={{
+                  padding: '4px 8px',
+                  borderRadius: 7,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: on ? '1px solid var(--h-accent-blue-border)' : '1px solid hsl(var(--border-subtle))',
+                  background: on ? 'var(--h-accent-blue-soft)' : 'transparent',
+                  color: on ? 'var(--h-accent-blue)' : 'hsl(var(--text-muted))',
+                }}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
         </div>
 
         <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
@@ -159,15 +269,16 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
             onChange={e => setNovoNome(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && addProfessor()}
           />
-          <button type="button" className="btn btn-primary btn-sm" onClick={addProfessor}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={addProfessor} aria-label="Adicionar docente">
             <Plus size={14} />
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridAutoRows: 'max-content', gap: 8, maxHeight: 540, overflowY: 'auto', paddingRight: 4 }}>
+        <div style={{ display: 'grid', gridAutoRows: 'max-content', gap: 8, maxHeight: 520, overflowY: 'auto', paddingRight: 4 }}>
           {profsFiltrados.map(p => {
             const active = p.id === profSel?.id
             const carga = cargasPorProf.get(p.id) || 0
+            const over = p.maxAulasSemana > 0 && carga > p.maxAulasSemana
             const restricoes = Object.values(p.disponibilidade || {}).filter(v => v === 'indisponivel').length
             const prefs = Object.values(p.disponibilidade || {}).filter(v => v === 'preferencial').length
             return (
@@ -184,8 +295,8 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                   padding: '10px 12px',
                   borderRadius: 10,
                   cursor: 'pointer',
-                  background: active ? 'rgba(59,130,246,0.14)' : 'hsl(var(--bg-elevated))',
-                  border: active ? '1.5px solid rgba(59,130,246,0.65)' : '1px solid hsl(var(--border-subtle))',
+                  background: active ? 'var(--h-accent-blue-soft)' : 'hsl(var(--bg-elevated))',
+                  border: active ? '1.5px solid var(--h-accent-blue-border)' : '1px solid hsl(var(--border-subtle))',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -199,16 +310,23 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                     <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {p.nome}
                     </div>
-                    <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', display: 'flex', gap: 6 }}>
-                      <span>{carga} aulas/sem</span>
-                      {restricoes > 0 && <span style={{ color: '#f87171' }}>• {restricoes} bloq.</span>}
-                      {prefs > 0 && <span style={{ color: '#fbbf24' }}>• {prefs} pref.</span>}
+                    <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ color: over ? 'var(--h-accent-red)' : undefined, fontWeight: over ? 800 : 600 }}>
+                        {carga}/{p.maxAulasSemana}h
+                      </span>
+                      {restricoes > 0 && <span style={{ color: 'var(--h-accent-red)', fontWeight: 700 }}>• {restricoes} bloq.</span>}
+                      {prefs > 0 && <span style={{ color: 'var(--h-accent-amber)', fontWeight: 700 }}>• {prefs} pref.</span>}
                     </div>
                   </div>
                 </div>
               </button>
             )
           })}
+          {profsFiltrados.length === 0 && (
+            <div style={{ padding: 20, textAlign: 'center', fontSize: 12, color: 'hsl(var(--text-muted))' }}>
+              Nenhum professor corresponde ao filtro.
+            </div>
+          )}
         </div>
       </div>
 
@@ -221,11 +339,11 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <div
                   style={{
-                    width: 40,
-                    height: 40,
+                    width: 42,
+                    height: 42,
                     borderRadius: 12,
                     background: `${profSel.cor}22`,
-                    border: `1px solid ${profSel.cor}55`,
+                    border: `1.5px solid ${profSel.cor}66`,
                     color: profSel.cor,
                     display: 'flex',
                     alignItems: 'center',
@@ -239,10 +357,11 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                 <div>
                   <h3 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>{profSel.nome}</h3>
                   <div style={{ fontSize: 12, color: 'hsl(var(--text-muted))' }}>
-                    Carga atribuída na matriz: <strong>{cargasPorProf.get(profSel.id) || 0}</strong> aula(s)/semana
+                    Carga atribuída na matriz: <strong>{cargasPorProf.get(profSel.id) || 0}</strong> de {profSel.maxAulasSemana} aula(s)/sem
                   </div>
                 </div>
               </div>
+
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
@@ -263,7 +382,16 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label className="form-label">Nome Curto (Grade)</label>
+                <input
+                  className="form-input"
+                  value={profSel.apelido || ''}
+                  placeholder={profSel.nome.split(' ')[0]}
+                  onChange={e => updateProf(profSel.id, { apelido: e.target.value })}
+                />
+              </div>
               <div>
                 <label className="form-label">Máx. Aulas / Dia</label>
                 <input
@@ -287,18 +415,29 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                 />
               </div>
               <div>
-                <label className="form-label">Máx. Dias na Semana</label>
+                <label className="form-label">Máx. Dias / Semana</label>
                 <input
                   type="number"
                   min={1}
                   max={6}
                   className="form-input"
                   value={profSel.maxDiasSemana}
-                  onChange={e => updateProf(profSel.id, { maxDiasSemana: Math.max(1, parseInt(e.target.value || '5', 10)) })}
+                  onChange={e => updateProf(profSel.id, { maxDiasSemana: Math.max(1, Math.min(6, parseInt(e.target.value || '5', 10))) })}
                 />
               </div>
               <div>
-                <label className="form-label">Deslocamento Pessoal (min)</label>
+                <label className="form-label">Máx. Janelas / Dia</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  className="form-input"
+                  value={profSel.maxJanelasDia}
+                  onChange={e => updateProf(profSel.id, { maxJanelasDia: Math.max(0, parseInt(e.target.value || '0', 10)) })}
+                />
+              </div>
+              <div>
+                <label className="form-label">Deslocamento (min)</label>
                 <input
                   type="number"
                   min={0}
@@ -310,44 +449,51 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
               </div>
             </div>
 
-            {projeto.sedes.length > 1 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', paddingTop: 10, borderTop: '1px solid hsl(var(--border-subtle))' }}>
-                <span style={{ fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Building2 size={14} style={{ color: '#60a5fa' }} /> Sedes Permitidas:
-                </span>
-                {projeto.sedes.map(s => {
-                  const allowed = profSel.sedesPermitidas.length === 0 || profSel.sedesPermitidas.includes(s.id)
-                  return (
-                    <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={allowed}
-                        onChange={() => toggleSedePermitida(profSel, s.id)}
-                      />
-                      {s.nome}
-                    </label>
-                  )
-                })}
-              </div>
-            )}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', paddingTop: 10, borderTop: '1px solid hsl(var(--border-subtle))' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={profSel.evitarTrocaSedeMesmoTurno}
+                  onChange={e => updateProf(profSel.id, { evitarTrocaSedeMesmoTurno: e.target.checked })}
+                />
+                Evitar trocar de sede dentro do mesmo turno
+              </label>
+
+              {projeto.sedes.length > 1 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--h-accent-blue)' }}>
+                    <Building2 size={14} /> Sedes Permitidas:
+                  </span>
+                  {projeto.sedes.map(s => {
+                    const allowed = profSel.sedesPermitidas.length === 0 || profSel.sedesPermitidas.includes(s.id)
+                    return (
+                      <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+                        <input type="checkbox" checked={allowed} onChange={() => toggleSedePermitida(profSel, s.id)} />
+                        {s.nome}
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Grade de Disponibilidade Clicável */}
+          {/* Grade de Disponibilidade Clicável / Arrastável */}
           <div className="card" style={{ padding: 20 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
               <div>
                 <h4 style={{ fontSize: 14, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Clock size={15} style={{ color: '#10b981' }} />
+                  <Clock size={15} style={{ color: 'var(--h-accent-green)' }} />
                   Disponibilidade & Preferências por Horário
                 </h4>
                 <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '3px 0 0' }}>
-                  Clique nas células para alternar entre Disponível, Preferencial (⭐) e Indisponível (🚫)
+                  Clique ou <strong>clique e arraste</strong> para pintar horários rapidamente
                 </p>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select
                   className="form-input"
-                  style={{ width: 230, fontSize: 12, padding: '6px 10px' }}
+                  style={{ width: 215, fontSize: 12, padding: '6px 10px' }}
                   value={modeloAtivo?.id || ''}
                   onChange={e => setModeloGradeId(e.target.value)}
                 >
@@ -355,12 +501,42 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                     <option key={m.id} value={m.id}>{m.nome}</option>
                   ))}
                 </select>
+                <select
+                  className="form-input"
+                  style={{ width: 175, fontSize: 12, padding: '6px 10px' }}
+                  value={copyFromId}
+                  onChange={e => copiarDisponibilidadeDe(e.target.value)}
+                >
+                  <option value="">Copiar de docente...</option>
+                  {projeto.professores
+                    .filter(p => p.id !== profSel.id)
+                    .map(p => (
+                      <option key={p.id} value={p.id}>{p.nome}</option>
+                    ))}
+                </select>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => updateProf(profSel.id, { disponibilidade: {} })}
+                  onClick={() => marcarModeloInteiro(profSel, 'disponivel')}
+                  title="Liberar todos os horários deste turno/modelo"
                 >
-                  Liberar Tudo
+                  Liberar Turno
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => marcarModeloInteiro(profSel, 'indisponivel')}
+                  title="Bloquear todos os horários deste turno/modelo"
+                >
+                  Bloquear Turno
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => updateProf(profSel.id, { disponibilidade: {} })}
+                  title="Remover todas as restrições em todos os turnos"
+                >
+                  Resetar Tudo
                 </button>
               </div>
             </div>
@@ -368,46 +544,49 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
             {/* Pincel de marcação rápida */}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
               {[
-                { id: 'ciclo', label: 'Modo Alternar (Clique)', color: '#3b82f6' },
-                { id: 'disponivel', label: '🟢 Pintar Disponível', color: '#10b981' },
-                { id: 'preferencial', label: '⭐ Pintar Preferencial', color: '#f59e0b' },
-                { id: 'indisponivel', label: '🔴 Pintar Indisponível', color: '#ef4444' },
-              ].map(opt => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setPincel(opt.id as any)}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 8,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: pincel === opt.id ? `2px solid ${opt.color}` : '1px solid hsl(var(--border-subtle))',
-                    background: pincel === opt.id ? `${opt.color}18` : 'hsl(var(--bg-elevated))',
-                    color: pincel === opt.id ? opt.color : 'hsl(var(--text-secondary))',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              ))}
+                { id: 'ciclo', label: 'Alternar (Clique)', color: 'var(--h-accent-blue)', bg: 'var(--h-accent-blue-soft)', border: 'var(--h-accent-blue-border)' },
+                { id: 'disponivel', label: 'Pintar Disponível', color: 'var(--h-accent-green)', bg: 'var(--h-accent-green-soft)', border: 'var(--h-accent-green-border)' },
+                { id: 'preferencial', label: 'Pintar Preferencial', color: 'var(--h-accent-amber)', bg: 'var(--h-accent-amber-soft)', border: 'var(--h-accent-amber-border)' },
+                { id: 'indisponivel', label: 'Pintar Indisponível', color: 'var(--h-accent-red)', bg: 'var(--h-accent-red-soft)', border: 'var(--h-accent-red-border)' },
+              ].map(opt => {
+                const selected = pincel === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPincel(opt.id as any)}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 8,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      border: selected ? `2px solid ${opt.border}` : '1px solid hsl(var(--border-subtle))',
+                      background: selected ? opt.bg : 'hsl(var(--bg-elevated))',
+                      color: selected ? opt.color : 'hsl(var(--text-secondary))',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
             </div>
 
             {modeloAtivo && (
-              <div tabIndex={0} role="region" aria-label="Grade de disponibilidade do professor" className="table-container">
+              <div tabIndex={0} role="region" aria-label="Grade de disponibilidade do professor" className="horario-sticky-table-wrap horario-paint-grid">
                 <table>
                   <thead>
                     <tr>
-                      <th style={{ width: 130 }}>Horário</th>
+                      <th className="horario-sticky-corner" style={{ width: 130, padding: 10, textAlign: 'left' }}>Horário</th>
                       {modeloAtivo.diasAtivos.map(dia => (
-                        <th key={dia} style={{ textAlign: 'center' }}>
+                        <th key={dia} style={{ textAlign: 'center', padding: 8 }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
-                            <span>{DIAS_SEMANA_LABELS[dia].curto}</span>
+                            <span style={{ fontWeight: 800, fontSize: 12 }}>{DIAS_SEMANA_LABELS[dia].curto}</span>
                             <div style={{ display: 'flex', gap: 4 }}>
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
-                                style={{ padding: '2px 6px', fontSize: 10, color: '#34d399' }}
+                                style={{ padding: '2px 6px', fontSize: 10, color: 'var(--h-accent-green)' }}
                                 onClick={() => marcarDiaInteiro(profSel, dia, 'disponivel')}
                                 title="Liberar dia inteiro"
                               >
@@ -416,7 +595,16 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
-                                style={{ padding: '2px 6px', fontSize: 10, color: '#f87171' }}
+                                style={{ padding: '2px 6px', fontSize: 10, color: 'var(--h-accent-amber)' }}
+                                onClick={() => marcarDiaInteiro(profSel, dia, 'preferencial')}
+                                title="Preferir dia inteiro"
+                              >
+                                Pref.
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '2px 6px', fontSize: 10, color: 'var(--h-accent-red)' }}
                                 onClick={() => marcarDiaInteiro(profSel, dia, 'indisponivel')}
                                 title="Bloquear dia inteiro"
                               >
@@ -433,12 +621,12 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                       .filter(f => f.tipo === 'aula')
                       .map(faixa => (
                         <tr key={faixa.id}>
-                          <td style={{ fontWeight: 700, fontSize: 12 }}>
+                          <th className="horario-sticky-col" style={{ fontWeight: 700, fontSize: 12, padding: 8, textAlign: 'left' }}>
                             <div>{faixa.label || `${faixa.ordem}ª Aula`}</div>
                             <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>
                               {faixa.inicio} – {faixa.fim}
                             </div>
-                          </td>
+                          </th>
                           {modeloAtivo.diasAtivos.map(dia => {
                             const status: StatusDisponibilidade =
                               profSel.disponibilidade[`${dia}_${faixa.inicio}-${faixa.fim}`] ||
@@ -447,21 +635,29 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
 
                             const ui =
                               status === 'indisponivel'
-                                ? { bg: 'rgba(239,68,68,0.16)', border: 'rgba(239,68,68,0.45)', color: '#f87171', label: 'Indisponível', icon: <Ban size={13} /> }
+                                ? { bg: 'var(--h-accent-red-soft)', border: 'var(--h-accent-red-border)', color: 'var(--h-accent-red)', label: 'Indisponível', icon: <Ban size={13} /> }
                                 : status === 'preferencial'
-                                ? { bg: 'rgba(245,158,11,0.16)', border: 'rgba(245,158,11,0.45)', color: '#fbbf24', label: 'Preferencial', icon: <Star size={13} /> }
-                                : { bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.35)', color: '#34d399', label: 'Disponível', icon: <CheckCircle2 size={13} /> }
+                                ? { bg: 'var(--h-accent-amber-soft)', border: 'var(--h-accent-amber-border)', color: 'var(--h-accent-amber)', label: 'Preferencial', icon: <Star size={13} /> }
+                                : { bg: 'var(--h-accent-green-soft)', border: 'var(--h-accent-green-border)', color: 'var(--h-accent-green)', label: 'Disponível', icon: <CheckCircle2 size={13} /> }
 
                             return (
-                              <td key={dia} style={{ padding: 6, textAlign: 'center' }}>
+                              <td key={dia} style={{ padding: 5, textAlign: 'center' }}>
                                 <button
                                   type="button"
                                   className="no-click-anim"
                                   data-no-ripple="true"
-                                  onClick={() => toggleSlot(profSel, dia, faixa.inicio, faixa.fim)}
+                                  onPointerDown={() => handleSlotPointerDown(profSel, dia, faixa.inicio, faixa.fim)}
+                                  onPointerEnter={() => handleSlotPointerEnter(profSel, dia, faixa.inicio, faixa.fim)}
+                                  onKeyDown={e => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault()
+                                      handleSlotPointerDown(profSel, dia, faixa.inicio, faixa.fim)
+                                      setPaintingStatus(null)
+                                    }
+                                  }}
                                   style={{
                                     width: '100%',
-                                    padding: '10px 8px',
+                                    padding: '9px 6px',
                                     borderRadius: 10,
                                     background: ui.bg,
                                     border: `1px solid ${ui.border}`,
@@ -473,7 +669,6 @@ export function ProfessoresRestricoesTab({ projeto, onChange }: Props) {
                                     alignItems: 'center',
                                     justifyContent: 'center',
                                     gap: 5,
-                                    transition: 'transform 0.12s',
                                   }}
                                 >
                                   {ui.icon}

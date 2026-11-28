@@ -189,6 +189,19 @@ export async function POST(request: Request) {
       }
     }
 
+    const hasTermoTexto = Object.prototype.hasOwnProperty.call(body, 'termoTexto')
+    let nextTermoTexto: string = autorizacao.termoTexto
+    if (hasTermoTexto) {
+      const rawTermo = String(body.termoTexto || '').trim()
+      if (!rawTermo) {
+        return NextResponse.json(
+          { error: 'O texto do termo de consentimento não pode ficar vazio.' },
+          { status: 400 }
+        )
+      }
+      nextTermoTexto = rawTermo
+    }
+
     const nextEncerrada = typeof encerrada === 'boolean' ? encerrada : Boolean(autorizacao.encerrada)
 
     if (!nextEncerrada && nextDataLimite && isDeadlineInPast(nextDataLimite)) {
@@ -202,6 +215,7 @@ export async function POST(request: Request) {
       ...autorizacao,
       encerrada: nextEncerrada,
       dataLimite: nextDataLimite,
+      termoTexto: nextTermoTexto,
       atualizadoEm: new Date().toISOString()
     }
 
@@ -217,6 +231,15 @@ export async function POST(request: Request) {
 
     if (updateErr) {
       return NextResponse.json({ error: updateErr.message }, { status: 500 })
+    }
+
+    // Sincronizar réplicas de alunos caso este comunicado seja o consolidado de colaboradores
+    if (String(comunicadoId).startsWith('AD-COM-REL-COLAB-')) {
+      const colabTs = String(comunicadoId).replace('AD-COM-REL-COLAB-', '')
+      await adminClient
+        .from('comunicados')
+        .update({ dados: updatedDados })
+        .ilike('id', `AD-COM-REL-STU-${colabTs}%`)
     }
 
     return NextResponse.json({

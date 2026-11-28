@@ -17,6 +17,8 @@ import { NextResponse } from 'next/server'
 import { resolveUserRole, getAuthorizedAlunoIdsForUser, getAuthorizedResponsavelIdsForUser } from '@/lib/server/authGuard'
 import { checkResponsavelRelationship } from '@/lib/server/notificationHelper'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
+import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import { calculateSha256, extractClientIp } from '@/lib/contracts/cryptoSignature'
 import { isaacRequest, formatIsaacAmount, getEffectiveAmount, getEffectiveDueDate, IsaacInstallment } from '@/lib/isaac'
 import { getOrFetchYearCache } from '@/lib/isaacCache'
 import { valorPorExtenso } from '@/lib/numeroPorExtenso'
@@ -898,6 +900,65 @@ export async function GET(request: Request) {
   const dataEmissaoExtenso = getDataExtenso(now)
   const cidadeDataEmissao = `Campo Grande - MS, ${dataEmissaoExtenso}`
 
+  const irpfHashSha256 = calculateSha256(
+    JSON.stringify({
+      authCode,
+      ano,
+      alunoId: alunoInfo.id,
+      responsavelNome: responsavelInfo.nome,
+      responsavelCpf: cleanDigits(responsavelInfo.cpf),
+      totalPagoCentavos,
+      quantidadeMensalidades: itensFormatados.length,
+    })
+  )
+
+  // Persistir registro de emissão real (idempotente por código+hash) para conferência na Central de Validação
+  if (itensFormatados.length > 0 && alunoInfo.id) {
+    try {
+      const admin = getAdminClient()
+      const { data: existingLog } = await admin
+        .from('logs_auditoria')
+        .select('id, dados_novos')
+        .eq('tabela_nome', 'declaracao_irpf_emitida')
+        .eq('registro_id', authCode)
+        .order('data_hora', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (!existingLog || existingLog?.dados_novos?.hashSha256 !== irpfHashSha256) {
+        await admin.from('logs_auditoria').insert({
+          tabela_nome: 'declaracao_irpf_emitida',
+          registro_id: authCode,
+          acao: 'EMITIR_DECLARACAO_IRPF',
+          dados_novos: {
+            codigoAutenticidade: authCode,
+            hashSha256: irpfHashSha256,
+            anoCalendario: ano,
+            exercicio: String(Number(ano) + 1),
+            alunoId: alunoInfo.id,
+            alunoNome: alunoInfo.nome,
+            alunoTurma: alunoInfo.turma,
+            responsavelNome: responsavelInfo.nome,
+            responsavelCpfMascarado: responsavelInfo.cpf
+              ? `***.***.${cleanDigits(responsavelInfo.cpf).slice(6, 9) || '***'}-**`
+              : '***',
+            quantidadeMensalidades: itensFormatados.length,
+            totalPago: totalPagoReais,
+            totalPagoFormatado,
+            escolaCnpj: escolaInfo.cnpj,
+            escolaRazaoSocial: escolaInfo.razaoSocial,
+            dataEmissao: now.toISOString(),
+            ip: extractClientIp(request.headers),
+          },
+          usuario_id: user?.id || null,
+          data_hora: now.toISOString(),
+        })
+      }
+    } catch (err) {
+      console.warn('[IRPF] Falha não-bloqueante ao registrar autenticidade:', err)
+    }
+  }
+
   return NextResponse.json({
     escola: escolaInfo,
     responsavel: responsavelInfo,
@@ -910,6 +971,7 @@ export async function GET(request: Request) {
     totalPagoFormatado,
     totalPagoPorExtenso,
     codigoAutenticidade: authCode,
+    hashSha256: irpfHashSha256,
     dataEmissao: now.toISOString(),
     dataEmissaoExtenso,
     cidadeDataEmissao,

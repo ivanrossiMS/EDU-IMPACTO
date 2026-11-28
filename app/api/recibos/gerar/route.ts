@@ -3,8 +3,12 @@ import { requireAuth } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { createClient } from '@supabase/supabase-js'
 import { randomUUID } from 'crypto'
-import { createHash } from 'crypto'
 import { z } from 'zod'
+import {
+  generateReceiptValidationHash,
+  maskReceiptDocument,
+  normalizePaymentDateIso,
+} from '@/lib/server/reciboValidation'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,17 +42,6 @@ function generateToken(): string {
   return randomUUID()
 }
 
-function generateHash(data: {
-  id: string
-  validation_token: string
-  baixa_id: string
-  paid_amount: number
-  payment_date: string | null
-}): string {
-  const content = `${data.id}|${data.validation_token}|${data.baixa_id}|${data.paid_amount}|${data.payment_date || ''}`
-  return createHash('sha256').update(content).digest('hex')
-}
-
 async function getNextReceiptNumber(supabase: ReturnType<typeof createClient>): Promise<string> {
   const year = new Date().getFullYear()
   const { count } = await supabase
@@ -69,17 +62,18 @@ export async function POST(req: NextRequest) {
     const supabase = await createProtectedClient()
     const body = await req.json()
     const payload = GerarReciboSchema.parse(body)
+    const normalizedPaymentDate = normalizePaymentDateIso(payload.payment_date)
 
     // Verificar se já existe recibo ativo para esta baixa
     const { data: existente } = await supabase
       .from('financial_receipts')
-      .select('id, receipt_number, validation_token, receipt_status')
+      .select('id, receipt_number, receipt_version, receipt_status, validation_token, validation_hash, public_validation_url, payment_date, paid_amount')
       .eq('baixa_id', payload.baixa_id)
       .eq('receipt_status', 'valido')
       .eq('is_active', true)
       .maybeSingle()
 
-    // Se já existe e não é reemissão, retornar o existente
+    // Se já existe e não é reemissão, retornar o existente completo
     if (existente && !payload.replaces_receipt_id) {
       return NextResponse.json({ ok: true, data: existente, existing: true })
     }
@@ -102,8 +96,11 @@ export async function POST(req: NextRequest) {
     }
 
     // URL pública de validação
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SUPABASE_URL?.replace('/supabase', '') || ''
-    const publicUrl = `${baseUrl}/recibo/validar/${token}`
+    const baseUrl =
+      process.env.NEXT_PUBLIC_APP_URL ||
+      req.headers.get('origin') ||
+      'https://www.impacto-edu.net'
+    const publicUrl = `${baseUrl.replace(/\/$/, '')}/recibo/validar/${token}`
 
     // Preparar registro (sem hash ainda — precisamos do ID primeiro)
     const receiptInsert: Record<string, any> = {
@@ -118,7 +115,7 @@ export async function POST(req: NextRequest) {
       aluno_id: payload.aluno_id,
       unidade_id: payload.unidade_id,
       caixa_id: payload.caixa_id,
-      payment_date: payload.payment_date || null,
+      payment_date: normalizedPaymentDate,
       original_amount: payload.original_amount,
       discount_amount: payload.discount_amount,
       interest_amount: payload.interest_amount,
@@ -126,7 +123,7 @@ export async function POST(req: NextRequest) {
       paid_amount: payload.paid_amount,
       payment_method: payload.payment_method,
       payer_name: payload.payer_name,
-      payer_document: maskDocument(payload.payer_document),
+      payer_document: maskReceiptDocument(payload.payer_document),
       aluno_nome: payload.aluno_nome,
       aluno_turma: payload.aluno_turma,
       responsavel_nome: payload.responsavel_nome,
@@ -134,7 +131,7 @@ export async function POST(req: NextRequest) {
       event_description: payload.event_description,
       notes: payload.notes,
       is_active: true,
-      created_by: payload.created_by,
+      created_by: payload.created_by || user?.email || '',
       replaces_receipt_id: payload.replaces_receipt_id || null,
     }
 
@@ -150,12 +147,12 @@ export async function POST(req: NextRequest) {
     }
 
     // Calcular e persistir hash real com o ID definitivo
-    const hash = generateHash({
+    const hash = generateReceiptValidationHash({
       id: inserted.id,
       validation_token: token,
       baixa_id: payload.baixa_id,
-      paid_amount: payload.paid_amount,
-      payment_date: payload.payment_date || null,
+      paid_amount: Number(inserted.paid_amount ?? payload.paid_amount),
+      payment_date: normalizedPaymentDate,
     })
 
     await supabase
@@ -187,12 +184,4 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ error: err.message }, { status: 500 })
   }
-}
-
-function maskDocument(doc: string | null | undefined): string {
-  if (!doc) return ''
-  const clean = doc.replace(/\D/g, '')
-  if (clean.length === 11) return `***.***.${ clean.slice(6, 9)}-**`
-  if (clean.length === 14) return `**.***.${ clean.slice(5, 8)}/${clean.slice(8, 12)}-**`
-  return doc.slice(0, 3) + '***'
 }

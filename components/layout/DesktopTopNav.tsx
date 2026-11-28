@@ -118,6 +118,9 @@ export function DesktopTopNav() {
       if (href === '/administrativo/gerador-horario' && (userPerms.includes('administrativo') || userPerms.includes('/configuracoes/pedagogico/horario') || userPerms.includes('/academico/turmas'))) {
         return true
       }
+      if (href === '/administrativo/validacao' && (userPerms.includes('/administrativo/validacao') || userPerms.includes('administrativo') || userPerms.includes('/configuracoes/logs') || userPerms.includes('financeiro') || userPerms.includes('/secretaria/documentos'))) {
+        return true
+      }
       return userPerms.some(perm => href === perm || href.startsWith(perm + '/'))
     }
     return true
@@ -247,6 +250,7 @@ export function DesktopTopNav() {
       columns: 1,
       items: [
         { id: 'adm-gerador-horario', label: 'Gerador de Horário', href: '/administrativo/gerador-horario', icon: <CalendarClock size={15} />, badge: 'NOVO', badgeColor: 'green' },
+        { id: 'adm-validacao', label: 'Validação & Hashes', href: '/administrativo/validacao', icon: <ShieldCheck size={15} />, badge: 'NOVO', badgeColor: 'green' },
         { id: 'adm-irpf', label: 'Declaração IRPF', href: '/administrativo/declaracao-irpf', icon: <FileCheck2 size={15} /> },
         { id: 'adm-docs', label: 'Docs Escolares', href: '/secretaria/documentos', icon: <FileStack size={15} /> },
         { id: 'adm-livros', label: 'Pedido Livros/Apost.', href: '/administrativo/pedidos-livros', icon: <Library size={15} /> },

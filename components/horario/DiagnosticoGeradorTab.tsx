@@ -1,12 +1,14 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
+  Check,
   CheckCircle2,
   Cpu,
-  Play,
+  Edit2,
   Sliders,
   Sparkles,
   Square,
@@ -26,7 +28,9 @@ interface Props {
   onGenerate: () => void
   onStopGenerate: () => void
   onSelectCenario: (id: string) => void
+  onRenameCenario: (id: string, nome: string) => void
   onDeleteCenario: (id: string) => void
+  onNavigateTab: (tab: 'estrutura' | 'professores' | 'curriculo') => void
 }
 
 export function DiagnosticoGeradorTab({
@@ -38,26 +42,72 @@ export function DiagnosticoGeradorTab({
   onGenerate,
   onStopGenerate,
   onSelectCenario,
+  onRenameCenario,
   onDeleteCenario,
+  onNavigateTab,
 }: Props) {
   const p = projeto.parametros
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameText, setRenameText] = useState('')
 
   const toggleParam = (k: keyof ParametrosOtimizador) => {
     onChangeParams({ ...p, [k]: !p[k] })
   }
 
+  const applyPreset = (preset: 'equilibrado' | 'zero_janelas' | 'flexivel') => {
+    if (preset === 'equilibrado') {
+      onChangeParams({
+        ...p,
+        eliminarJanelas: true,
+        pesoJanelas: 90,
+        eliminarAulasTriplas: true,
+        priorizarGeminadas: true,
+        respeitarPreferenciasProfessor: true,
+        pesoPreferencias: 70,
+        minimizarTrocaSede: true,
+        modoFlexivelComMarcacao: false,
+        esforcoOtimizacao: 'equilibrado',
+      })
+    } else if (preset === 'zero_janelas') {
+      onChangeParams({
+        ...p,
+        eliminarJanelas: true,
+        pesoJanelas: 100,
+        concentrarDiasProfessor: true,
+        minimizarTrocaSede: true,
+        modoFlexivelComMarcacao: false,
+        esforcoOtimizacao: 'profundo',
+      })
+    } else {
+      onChangeParams({
+        ...p,
+        eliminarJanelas: true,
+        pesoJanelas: 75,
+        modoFlexivelComMarcacao: true,
+        permitirGeminadaAposIntervalo: true,
+        esforcoOtimizacao: 'equilibrado',
+      })
+    }
+  }
+
+  const mapEscopoToTab = (escopo: string): 'estrutura' | 'professores' | 'curriculo' => {
+    if (escopo === 'professor') return 'professores'
+    if (escopo === 'curriculo') return 'curriculo'
+    return 'estrutura'
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* ROW 1: Diagnóstico Pré-Geração (Lira Pro Style) */}
+      {/* ROW 1: Diagnóstico Pré-Geração */}
       <div className="card" style={{ padding: 20 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 16 }}>
           <div>
             <h3 style={{ fontSize: 15, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Activity size={17} style={{ color: '#10b981' }} />
+              <Activity size={17} style={{ color: 'var(--h-accent-green)' }} />
               Diagnóstico de Viabilidade Pré-Geração
             </h3>
             <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
-              Análise matemática em tempo real antes de executar o gerador — detecta gargalos e sugere ajustes
+              Conferência matemática em tempo real antes de executar o gerador — clique para ir direto ao ajuste
             </p>
           </div>
           <div
@@ -70,9 +120,9 @@ export function DiagnosticoGeradorTab({
             }`}
             style={{ fontSize: 12, padding: '6px 14px', fontWeight: 800 }}
           >
-            {diagnostico.status === 'viavel' && '✅ Configuração Viável'}
-            {diagnostico.status === 'atencao' && '⚠️ Atenção — Ajustes Recomendados'}
-            {diagnostico.status === 'inviavel' && '🚨 Inviável — Conflitos Detectados'}
+            {diagnostico.status === 'viavel' && 'Configuração Viável'}
+            {diagnostico.status === 'atencao' && 'Atenção — Ajustes Recomendados'}
+            {diagnostico.status === 'inviavel' && 'Inviável — Conflitos Detectados'}
             {' • '}
             {diagnostico.scoreViabilidade}%
           </div>
@@ -80,10 +130,11 @@ export function DiagnosticoGeradorTab({
 
         {/* Barras por Turno */}
         {diagnostico.porTurno.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(215px, 1fr))', gap: 12, marginBottom: 16 }}>
             {diagnostico.porTurno.map(t => {
               const pct = t.capacidade > 0 ? Math.min(100, Math.round((t.demanda / t.capacidade) * 100)) : 0
-              const color = t.nivel === 'viavel' ? '#10b981' : t.nivel === 'atencao' ? '#f59e0b' : '#ef4444'
+              const color = t.nivel === 'viavel' ? 'var(--h-accent-green)' : t.nivel === 'atencao' ? 'var(--h-accent-amber)' : 'var(--h-accent-red)'
+              const border = t.nivel === 'viavel' ? 'var(--h-accent-green-border)' : t.nivel === 'atencao' ? 'var(--h-accent-amber-border)' : 'var(--h-accent-red-border)'
               return (
                 <div
                   key={t.turno}
@@ -91,16 +142,16 @@ export function DiagnosticoGeradorTab({
                     padding: 14,
                     borderRadius: 12,
                     background: 'hsl(var(--bg-elevated))',
-                    border: `1px solid ${color}40`,
+                    border: `1px solid ${border}`,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <span style={{ fontWeight: 800, fontSize: 13 }}>Turno {t.turno}</span>
                     <span style={{ fontSize: 11, fontWeight: 800, color }}>
-                      {t.nivel === 'viavel' ? '● Viável' : t.nivel === 'atencao' ? '▲ Atenção' : '✖ Inviável'}
+                      {t.nivel === 'viavel' ? 'Viável' : t.nivel === 'atencao' ? 'Atenção' : 'Inviável'}
                     </span>
                   </div>
-                  <div style={{ height: 7, borderRadius: 99, background: 'rgba(255,255,255,0.08)', overflow: 'hidden', marginBottom: 6 }}>
+                  <div style={{ height: 7, borderRadius: 99, background: 'var(--h-track-bg)', overflow: 'hidden', marginBottom: 6 }}>
                     <div style={{ width: `${pct}%`, height: '100%', background: color, borderRadius: 99, transition: 'width 0.3s' }} />
                   </div>
                   <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>{t.mensagem}</div>
@@ -111,9 +162,11 @@ export function DiagnosticoGeradorTab({
         )}
 
         {/* Itens de Diagnóstico */}
-        <div style={{ display: 'grid', gridAutoRows: 'max-content', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 4 }}>
+        <div style={{ display: 'grid', gridAutoRows: 'max-content', gap: 8, maxHeight: 270, overflowY: 'auto', paddingRight: 4 }}>
           {diagnostico.itens.map(item => {
-            const color = item.nivel === 'viavel' ? '#10b981' : item.nivel === 'atencao' ? '#f59e0b' : '#ef4444'
+            const color = item.nivel === 'viavel' ? 'var(--h-accent-green)' : item.nivel === 'atencao' ? 'var(--h-accent-amber)' : 'var(--h-accent-red)'
+            const bg = item.nivel === 'viavel' ? 'var(--h-accent-green-soft)' : item.nivel === 'atencao' ? 'var(--h-accent-amber-soft)' : 'var(--h-accent-red-soft)'
+            const border = item.nivel === 'viavel' ? 'var(--h-accent-green-border)' : item.nivel === 'atencao' ? 'var(--h-accent-amber-border)' : 'var(--h-accent-red-border)'
             const Icon = item.nivel === 'viavel' ? CheckCircle2 : item.nivel === 'atencao' ? AlertTriangle : XCircle
             return (
               <div
@@ -121,76 +174,107 @@ export function DiagnosticoGeradorTab({
                 style={{
                   padding: '10px 14px',
                   borderRadius: 10,
-                  background: `${color}10`,
-                  border: `1px solid ${color}33`,
+                  background: bg,
+                  border: `1px solid ${border}`,
                   display: 'flex',
                   gap: 12,
-                  alignItems: 'flex-start',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
                 }}
               >
-                <Icon size={16} style={{ color, flexShrink: 0, marginTop: 2 }} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: 'hsl(var(--text-primary))' }}>{item.titulo}</div>
-                  <div style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', marginTop: 2 }}>{item.detalhe}</div>
-                  {item.sugestao && (
-                    <div style={{ fontSize: 11, color, fontWeight: 700, marginTop: 4 }}>💡 Sugestão: {item.sugestao}</div>
-                  )}
+                <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flex: 1 }}>
+                  <Icon size={16} style={{ color, flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: 'hsl(var(--text-primary))' }}>{item.titulo}</div>
+                    <div style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', marginTop: 2 }}>{item.detalhe}</div>
+                    {item.sugestao && (
+                      <div style={{ fontSize: 11, color, fontWeight: 700, marginTop: 4 }}>Sugestão: {item.sugestao}</div>
+                    )}
+                  </div>
                 </div>
+                {item.nivel !== 'viavel' && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontSize: 11, flexShrink: 0 }}
+                    onClick={() => onNavigateTab(mapEscopoToTab(item.escopo))}
+                  >
+                    Ajustar <ArrowRight size={12} />
+                  </button>
+                )}
               </div>
             )
           })}
         </div>
       </div>
 
-      {/* ROW 2: Parâmetros do Otimizador + Painel de Geração */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
+      {/* ROW 2: Parâmetros do Otimizador + Motor de Execução */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: 16 }}>
         <div className="card" style={{ padding: 20 }}>
-          <h3 style={{ fontSize: 15, fontWeight: 800, margin: '0 0 14px', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Sliders size={17} style={{ color: '#8b5cf6' }} />
-            Parâmetros Inteligentes do Otimizador
-          </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+            <h3 style={{ fontSize: 15, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Sliders size={17} style={{ color: 'var(--h-accent-purple)' }} />
+              Parâmetros do Otimizador
+            </h3>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: 11 }} onClick={() => applyPreset('equilibrado')}>
+                Padrão Escola
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: 11 }} onClick={() => applyPreset('zero_janelas')}>
+                Zero Janelas
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: 11 }} onClick={() => applyPreset('flexivel')}>
+                Modo Flexível
+              </button>
+            </div>
+          </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {[
               {
                 key: 'eliminarJanelas' as const,
                 title: 'Eliminação Máxima de Janelas',
-                desc: 'Agrupa as aulas de cada professor no mesmo turno sem horários vagos intermediários',
+                desc: 'Agrupa as aulas de cada professor no mesmo turno sem tempos vagos',
               },
               {
                 key: 'eliminarAulasTriplas' as const,
                 title: 'Eliminar Aulas Triplas (3+ seguidas)',
-                desc: 'Limita automaticamente a no máximo 2 aulas da mesma disciplina por dia na turma',
+                desc: 'Limita automaticamente a no máximo 2 aulas da mesma disciplina por dia',
               },
               {
                 key: 'priorizarGeminadas' as const,
                 title: 'Priorizar Aulas Geminadas',
-                desc: 'Mantém pares consecutivos para disciplinas configuradas com aulas duplas',
+                desc: 'Mantém pares consecutivos para disciplinas configuradas com duplas',
               },
               {
                 key: 'permitirGeminadaAposIntervalo' as const,
                 title: 'Permitir Geminadas Cruzando o Recreio',
-                desc: 'Ex: 3ª aula antes do intervalo + 4ª aula logo após o intervalo',
+                desc: 'Ex: 3ª aula antes do intervalo + 4ª aula logo após',
               },
               {
                 key: 'respeitarPreferenciasProfessor' as const,
-                title: 'Otimizar Preferências dos Professores (⭐)',
-                desc: 'Prioriza alocar nos horários marcados como preferenciais pelos docentes',
+                title: 'Otimizar Preferências dos Professores',
+                desc: 'Prioriza os horários marcados com estrela pelos docentes',
               },
               {
                 key: 'minimizarTrocaSede' as const,
                 title: 'Minimizar Deslocamento Entre Sedes',
-                desc: 'Concentra cada docente em uma única sede por turno sempre que possível',
+                desc: 'Concentra cada docente em uma única sede por turno',
+              },
+              {
+                key: 'concentrarDiasProfessor' as const,
+                title: 'Concentrar Dias do Professor',
+                desc: 'Reduz a quantidade de dias na semana para docentes com poucas aulas',
               },
               {
                 key: 'preferirPesadasPrimeirosHorarios' as const,
                 title: 'Disciplinas Cognitivas nos Primeiros Horários',
-                desc: 'Prioriza Matemática/Português nos primeiros tempos do turno',
+                desc: 'Prioriza Matemática e Português nos primeiros tempos',
               },
               {
                 key: 'modoFlexivelComMarcacao' as const,
-                title: 'Modo Flexível com Marcação Colorida (WebHorário)',
-                desc: 'Se alguma restrição impedir 100% de encaixe, aloca marcando em vermelho/âmbar para ajuste manual',
+                title: 'Modo Flexível com Marcação Colorida',
+                desc: 'Se alguma restrição impedir 100% de encaixe, aloca marcando conflitos para ajuste manual',
               },
             ].map(item => (
               <label
@@ -199,7 +283,7 @@ export function DiagnosticoGeradorTab({
                   display: 'flex',
                   alignItems: 'flex-start',
                   gap: 10,
-                  padding: '10px 12px',
+                  padding: '9px 12px',
                   borderRadius: 10,
                   background: 'hsl(var(--bg-elevated))',
                   border: '1px solid hsl(var(--border-subtle))',
@@ -208,7 +292,7 @@ export function DiagnosticoGeradorTab({
               >
                 <input type="checkbox" checked={Boolean(p[item.key])} onChange={() => toggleParam(item.key)} style={{ marginTop: 2 }} />
                 <div>
-                  <div style={{ fontSize: 13, fontWeight: 700 }}>{item.title}</div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>{item.title}</div>
                   <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>{item.desc}</div>
                 </div>
               </label>
@@ -224,7 +308,7 @@ export function DiagnosticoGeradorTab({
                 >
                   <option value="rapido">Rápido (~1–2s)</option>
                   <option value="equilibrado">Equilibrado (~3–5s)</option>
-                  <option value="profundo">Profundo (~8–12s, máx. qualidade)</option>
+                  <option value="profundo">Profundo (~8–12s)</option>
                 </select>
               </div>
               <div>
@@ -249,9 +333,9 @@ export function DiagnosticoGeradorTab({
           <div
             className="card"
             style={{
-              padding: 24,
-              background: 'linear-gradient(145deg, rgba(59,130,246,0.12), rgba(139,92,246,0.10))',
-              border: '1px solid rgba(59,130,246,0.3)',
+              padding: 22,
+              background: 'var(--h-accent-blue-soft)',
+              border: '1px solid var(--h-accent-blue-border)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
@@ -260,7 +344,7 @@ export function DiagnosticoGeradorTab({
                   width: 44,
                   height: 44,
                   borderRadius: 14,
-                  background: 'linear-gradient(135deg, #3b82f6, #8b5cf6)',
+                  background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
                   color: 'white',
                   display: 'flex',
                   alignItems: 'center',
@@ -272,35 +356,35 @@ export function DiagnosticoGeradorTab({
               <div>
                 <h3 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>Motor Combinatório + Otimizador</h3>
                 <p style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', margin: '3px 0 0' }}>
-                  Backtracking MRV/LCV + Simulated Annealing preservando aulas travadas (🔒)
+                  Backtracking MRV/LCV + Simulated Annealing preservando aulas travadas
                 </p>
               </div>
             </div>
 
             {isGenerating && progress ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 700 }}>
                   <span>{progress.mensagem}</span>
                   <span>{progress.progressoPct}%</span>
                 </div>
-                <div style={{ height: 10, borderRadius: 99, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+                <div style={{ height: 10, borderRadius: 99, background: 'var(--h-track-bg)', overflow: 'hidden' }}>
                   <div
                     style={{
                       width: `${progress.progressoPct}%`,
                       height: '100%',
-                      background: 'linear-gradient(90deg, #3b82f6, #10b981)',
+                      background: 'linear-gradient(90deg, #2563eb, #059669)',
                       transition: 'width 0.2s',
                     }}
                   />
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, fontSize: 11 }}>
                   <div className="badge badge-primary">Score: {progress.melhorScore}%</div>
-                  <div className="badge badge-success">Alocadas: {progress.aulasAlocadas}/{progress.totalAulas}</div>
+                  <div className="badge badge-success">Aloc.: {progress.aulasAlocadas}/{progress.totalAulas}</div>
                   <div className="badge badge-warning">Janelas: {progress.janelas}</div>
                   <div className="badge badge-danger">Choques: {progress.choques}</div>
                 </div>
                 <button type="button" className="btn btn-danger" onClick={onStopGenerate}>
-                  <Square size={14} /> Parar e Aplicar Melhor Solução Encontrada
+                  <Square size={14} /> Parar e Aplicar Melhor Solução
                 </button>
               </div>
             ) : (
@@ -318,13 +402,13 @@ export function DiagnosticoGeradorTab({
           {/* Cenários Gerados */}
           <div className="card" style={{ padding: 20 }}>
             <h4 style={{ fontSize: 14, fontWeight: 800, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={15} style={{ color: '#f59e0b' }} />
+              <Sparkles size={15} style={{ color: 'var(--h-accent-amber)' }} />
               Cenários & Versões Salvas ({projeto.cenarios.length})
             </h4>
 
             {projeto.cenarios.length === 0 ? (
               <div style={{ padding: 24, textAlign: 'center', fontSize: 12, color: 'hsl(var(--text-muted))' }}>
-                Nenhum cenário gerado ainda. Clique em <strong>Gerar Novo Horário Automático</strong> acima!
+                Nenhum cenário gerado ainda. Clique em <strong>Gerar Novo Horário Automático</strong> acima.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -336,17 +420,47 @@ export function DiagnosticoGeradorTab({
                       style={{
                         padding: 12,
                         borderRadius: 12,
-                        background: active ? 'rgba(59,130,246,0.12)' : 'hsl(var(--bg-elevated))',
-                        border: active ? '1px solid rgba(59,130,246,0.5)' : '1px solid hsl(var(--border-subtle))',
+                        background: active ? 'var(--h-accent-blue-soft)' : 'hsl(var(--bg-elevated))',
+                        border: active ? '1.5px solid var(--h-accent-blue-border)' : '1px solid hsl(var(--border-subtle))',
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         gap: 10,
                       }}
                     >
-                      <div style={{ minWidth: 0 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 13, fontWeight: 800 }}>{cen.nome}</span>
+                          {renamingId === cen.id ? (
+                            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                              <input
+                                autoFocus
+                                className="form-input"
+                                style={{ padding: '3px 8px', fontSize: 12, width: 175 }}
+                                value={renameText}
+                                onChange={e => setRenameText(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter' && renameText.trim()) {
+                                    onRenameCenario(cen.id, renameText.trim())
+                                    setRenamingId(null)
+                                  }
+                                  if (e.key === 'Escape') setRenamingId(null)
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ padding: '3px 6px' }}
+                                onClick={() => {
+                                  if (renameText.trim()) onRenameCenario(cen.id, renameText.trim())
+                                  setRenamingId(null)
+                                }}
+                              >
+                                <Check size={12} />
+                              </button>
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: 13, fontWeight: 800 }}>{cen.nome}</span>
+                          )}
                           {active && <span className="badge badge-primary" style={{ fontSize: 10 }}>Em Edição</span>}
                           {cen.publicado && <span className="badge badge-success" style={{ fontSize: 10 }}>Publicado</span>}
                         </div>
@@ -357,7 +471,7 @@ export function DiagnosticoGeradorTab({
                           <span>• {cen.metricas.totalJanelasProfessores} janelas</span>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 4 }}>
                         {!active && (
                           <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSelectCenario(cen.id)}>
                             Abrir
@@ -366,7 +480,18 @@ export function DiagnosticoGeradorTab({
                         <button
                           type="button"
                           className="btn btn-ghost btn-icon btn-sm"
-                          style={{ color: '#ef4444' }}
+                          onClick={() => {
+                            setRenamingId(cen.id)
+                            setRenameText(cen.nome)
+                          }}
+                          title="Renomear cenário"
+                        >
+                          <Edit2 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon btn-sm"
+                          style={{ color: 'var(--h-accent-red)' }}
                           onClick={() => onDeleteCenario(cen.id)}
                           title="Excluir cenário"
                         >

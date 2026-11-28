@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { 
   AlertTriangle, AlertCircle, CheckCircle2, ShieldCheck, FileText, 
   Filter, Search, Users, X, Clock, Sparkles, ChevronRight, Calendar, 
-  ArrowRight, Eye, Check, Layers, UserCheck, ShieldAlert, MessageSquare
+  ArrowRight, Eye, Check, Layers, UserCheck, ShieldAlert, MessageSquare, BellRing
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useApiQuery } from '@/hooks/useApi'
@@ -15,6 +15,7 @@ import { UserAvatar } from '@/components/UserAvatar'
 import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import { useCollaboratorTurmas } from '../hooks/useCollaboratorTurmas'
 import { TurmaDropdown } from '../components/TurmaDropdown'
+import ReenviarPushModal from '@/components/ocorrencias/ReenviarPushModal'
 
 export default function ColaboradorOcorrenciasPage() {
   const {
@@ -41,6 +42,7 @@ export default function ColaboradorOcorrenciasPage() {
   const [selectedStudentForModal, setSelectedStudentForModal] = useState<any | null>(null)
   const [modalAno, setModalAno] = useState<string>('')
   const [expandedDescIds, setExpandedDescIds] = useState<Record<string, boolean>>({})
+  const [resendPushOc, setResendPushOc] = useState<any | null>(null)
 
   useEffect(() => {
     setMounted(true)
@@ -49,7 +51,7 @@ export default function ColaboradorOcorrenciasPage() {
   // Lock body scroll and handle escape when modal is open
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !resendPushOc) {
         setSelectedStudentForModal(null)
       }
     }
@@ -64,7 +66,7 @@ export default function ColaboradorOcorrenciasPage() {
       document.body.style.overflow = ''
       window.removeEventListener('keydown', handleKeyDown)
     }
-  }, [selectedStudentForModal])
+  }, [selectedStudentForModal, resendPushOc])
 
   // 1. Fetch Students
   const { data: rawAlunos, isLoading: isLoadingAlunos } = useApiQuery<any>(
@@ -826,7 +828,28 @@ export default function ColaboradorOcorrenciasPage() {
                               </div>
                             </div>
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => setResendPushOc({ ...o, alunoNome: o.alunoNome || aluno?.nome })}
+                                title="Reenviar notificação push"
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  padding: '4px 9px',
+                                  borderRadius: 8,
+                                  background: o.ciencia_responsavel ? '#f8fafc' : '#fffbeb',
+                                  color: o.ciencia_responsavel ? '#475569' : '#b45309',
+                                  border: `1px solid ${o.ciencia_responsavel ? '#e2e8f0' : '#fde68a'}`,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <BellRing size={12} />
+                                <span>Reenviar Push</span>
+                              </button>
                               {o.ciencia_responsavel ? (
                                 <span style={{
                                   fontSize: 11,
@@ -1236,7 +1259,34 @@ export default function ColaboradorOcorrenciasPage() {
                                 </div>
                               </div>
 
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setResendPushOc({
+                                      ...o,
+                                      alunoNome: o.alunoNome || selectedStudentForModal?.nome,
+                                      turmaNome: o.turmaNome || selectedStudentForModal?.turmaDisplay,
+                                    })
+                                  }
+                                  title="Reenviar notificação push"
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    background: o.ciencia_responsavel ? '#f8fafc' : '#fffbeb',
+                                    color: o.ciencia_responsavel ? '#475569' : '#b45309',
+                                    border: `1px solid ${o.ciencia_responsavel ? '#e2e8f0' : '#fde68a'}`,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <BellRing size={11} />
+                                  <span>Reenviar Push</span>
+                                </button>
                                 {o.ciencia_responsavel ? (
                                   <span style={{
                                     fontSize: 10.5,
@@ -1409,6 +1459,21 @@ export default function ColaboradorOcorrenciasPage() {
         </AnimatePresence>,
         document.body
       )}
+
+      {/* Modal Reenviar Notificação Push */}
+      <ReenviarPushModal
+        isOpen={!!resendPushOc}
+        ocorrencia={resendPushOc}
+        currentUserName={effectiveUser?.nome}
+        onClose={() => setResendPushOc(null)}
+        onSuccess={(updatedHist) => {
+          setResendPushOc((prev: any) =>
+            prev ? { ...prev, push_historico: updatedHist, dados: { ...(prev.dados || {}), push_historico: updatedHist } } : prev
+          )
+          queryClient.invalidateQueries({ queryKey: ['ocorrencias-colaborador'] })
+          refetchOcorrencias()
+        }}
+      />
 
       {/* Responsive Styles */}
       <style dangerouslySetInnerHTML={{__html:`

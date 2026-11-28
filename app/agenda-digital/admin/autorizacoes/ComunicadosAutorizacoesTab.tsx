@@ -811,7 +811,7 @@ export function ComunicadosAutorizacoesTab({
     rowsToPrint: RelatorioAutorizacaoAlunoItem[],
     activeFilterLabel: string
   ) => {
-    const win = window.open('', '_blank', 'width=980,height=760')
+    const win = window.open('', '_blank', 'width=1100,height=820')
     if (!win) {
       toast.error('Permita pop-ups para imprimir ou salvar a lista em PDF.')
       return
@@ -821,126 +821,662 @@ export function ComunicadosAutorizacoesTab({
       .map((a, idx) => {
         const badgeClass =
           a.statusResposta === 'aprova'
-            ? 'b-ok'
+            ? 'badge-aprova'
             : a.statusResposta === 'recusa'
-              ? 'b-no'
+              ? 'badge-recusa'
               : a.statusResposta === 'neutro'
-                ? 'b-neu'
-                : 'b-pend'
+                ? 'badge-neutro'
+                : 'badge-pendente'
         const statusText =
           a.statusResposta === 'pendente'
             ? 'PENDENTE'
             : escapeHtml(a.opcaoTexto || a.statusResposta.toUpperCase())
         const signerInfo =
           a.statusResposta === 'pendente'
-            ? `<span class="muted">${escapeHtml(a.responsavelPrincipalNome || 'Sem contato')} ${
-                a.responsavelPrincipalTelefone ? `• ${escapeHtml(a.responsavelPrincipalTelefone)}` : ''
-              }</span>`
-            : `<strong>${escapeHtml(a.assinanteNome)}</strong>${
-                a.assinanteCpf ? `<br/><span class="muted">CPF ${escapeHtml(a.assinanteCpf)}</span>` : ''
+            ? `<div class="signer-name">${escapeHtml(a.responsavelPrincipalNome || 'Pendente de resposta')}</div>${
+                a.assinanteCpf
+                  ? `<div class="signer-doc">CPF: ${escapeHtml(a.assinanteCpf.replace(/^cpf:?\s*/i, ''))}</div>`
+                  : a.responsavelPrincipalTelefone
+                    ? `<div class="signer-doc">${escapeHtml(a.responsavelPrincipalTelefone)}</div>`
+                    : ''
+              }`
+            : `<div class="signer-name"><strong>${escapeHtml(a.assinanteNome)}</strong></div>${
+                a.assinanteCpf ? `<div class="signer-doc">CPF: ${escapeHtml(a.assinanteCpf.replace(/^cpf:?\s*/i, ''))}</div>` : ''
               }`
 
+        const payBadgeClass = a.pagamentoStatus === 'pago' ? 'badge-pago' : 'badge-pendente'
+
         return `<tr>
-          <td class="c">${idx + 1}</td>
-          <td><strong>${escapeHtml(a.alunoNome)}</strong><br/><span class="muted">#${escapeHtml(a.alunoMatricula)}</span></td>
-          <td>${escapeHtml(a.alunoTurma)}</td>
-          <td><span class="badge ${badgeClass}">${statusText}</span></td>
+          <td class="col-center idx-cell">${idx + 1}</td>
+          <td>
+            <div class="stu-name">${escapeHtml(a.alunoNome)}</div>
+            <div class="stu-mat">Matrícula: #${escapeHtml(a.alunoMatricula)}</div>
+          </td>
+          <td class="turma-cell"><strong>${escapeHtml(a.alunoTurma)}</strong></td>
+          <td class="col-center">
+            <span class="badge ${badgeClass}">${statusText}</span>
+          </td>
           ${
             com.metricas.hasCobranca
-              ? `<td class="c"><span class="badge ${
-                  a.pagamentoStatus === 'pago' ? 'b-ok' : 'b-pend'
-                }">${a.pagamentoStatus === 'pago' ? 'PAGO' : 'PENDENTE'}</span></td>`
+              ? `<td class="col-center"><span class="badge ${payBadgeClass}">${
+                  a.pagamentoStatus === 'pago' ? 'PAGO' : 'NÃO PAGO'
+                }</span></td>`
               : ''
           }
           <td>${signerInfo}</td>
           <td>${
             a.respondidoEmFormatado
-              ? `${escapeHtml(a.respondidoEmFormatado)}<br/><span class="mono">${escapeHtml(
-                  a.protocoloToken || ''
-                )}</span>`
-              : `<span class="muted">${a.leuComunicado ? 'Leu comunicado' : 'Não visualizou'}</span>`
+              ? `<div class="sig-date">${escapeHtml(a.respondidoEmFormatado)}</div>${
+                  a.protocoloToken ? `<div class="sig-proto">${escapeHtml(a.protocoloToken)}</div>` : ''
+                }`
+              : `<div class="sig-muted">${a.leuComunicado ? '👁️ Leu comunicado' : '⏳ Não visualizou'}</div>`
           }</td>
           <td>${
             a.observacoes
-              ? `<div class="obs">${escapeHtml(a.observacoes)}</div>`
-              : '<span class="muted">—</span>'
+              ? `<div class="obs-box">⚠️ <strong>Atenção:</strong> ${escapeHtml(a.observacoes)}</div>`
+              : '<span class="muted-dash">—</span>'
           }</td>
         </tr>`
       })
       .join('')
 
+    const emissionTime = formatDateTimeSchoolBR(new Date().toISOString())
+    const termoConsentimentoHtml = formatAutorizacaoTermoHtml(
+      com.autorizacao.termoTexto || com.comunicadoTexto || ''
+    )
+
     const html = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
-  <title>Relatório - ${escapeHtml(com.autorizacao.titulo)}</title>
+  <title>Relatório de Autorização Digital - ${escapeHtml(com.autorizacao.titulo)}</title>
   <style>
-    @page { size: A4 landscape; margin: 10mm; }
-    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif; color: #0f172a; margin: 0; padding: 16px; background: #fff; }
-    @media print { body { padding: 0; } }
-    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 12px; gap: 16px; }
-    .hdr h1 { margin: 0; font-size: 16px; font-weight: 800; }
-    .hdr p { margin: 3px 0 0; font-size: 11px; color: #475569; }
-    .meta { font-size: 10px; color: #64748b; text-align: right; white-space: nowrap; }
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin-bottom: 12px; }
-    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 7px 10px; background: #f8fafc; font-size: 10px; font-weight: 700; color: #475569; }
-    .kpi b { display: block; font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px; }
-    table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
-    th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: middle; }
-    th { background: #f1f5f9; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.03em; font-weight: 800; color: #334155; }
-    tbody tr:nth-child(even) td { background: #f8fafc; }
-    .c { text-align: center; }
-    .muted { color: #64748b; font-size: 9.5px; }
-    .mono { font-family: monospace; font-size: 9px; color: #475569; }
-    .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 9px; font-weight: 800; }
-    .b-ok { background: #dcfce7; color: #166534; }
-    .b-no { background: #fee2e2; color: #991b1b; }
-    .b-neu { background: #e0e7ff; color: #3730a3; }
-    .b-pend { background: #fef3c7; color: #92400e; }
-    .obs { background: #fffbeb; border-left: 3px solid #f59e0b; padding: 3px 6px; font-size: 9.5px; font-weight: 700; color: #92400e; border-radius: 3px; }
+    @page {
+      size: A4 landscape;
+      margin: 8mm 8mm 10mm 8mm;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: #0f172a;
+      margin: 0;
+      padding: 20px 24px;
+      background: #ffffff;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    @media print {
+      body {
+        padding: 0;
+        margin: 0;
+      }
+      .no-print-bar {
+        display: none !important;
+      }
+    }
+    .no-print-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: #0f172a;
+      color: #ffffff;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
+    }
+    .no-print-info {
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .no-print-btn {
+      padding: 7px 16px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: none;
+      transition: all 0.2s;
+    }
+    .btn-print-primary {
+      background: #10b981;
+      color: #ffffff;
+    }
+    .btn-print-primary:hover {
+      background: #059669;
+    }
+    .btn-print-secondary {
+      background: #334155;
+      color: #f1f5f9;
+    }
+    .btn-print-secondary:hover {
+      background: #475569;
+    }
+
+    /* CABEÇALHO DO DOCUMENTO */
+    .doc-header {
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+    .top-meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 8px;
+    }
+    .brand-block {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-tag {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+    }
+    .brand-titles h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 900;
+      color: #0f172a;
+      letter-spacing: -0.01em;
+    }
+    .brand-titles p {
+      margin: 1px 0 0;
+      font-size: 10px;
+      font-weight: 700;
+      color: #475569;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .doc-meta {
+      font-size: 10px;
+      color: #475569;
+      text-align: right;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+    .doc-meta strong {
+      color: #0f172a;
+    }
+
+    /* TÍTULO E DETALHES DO EVENTO */
+    .activity-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: #047857;
+      margin: 0 0 4px 0;
+    }
+    .activity-chips {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .chip-accent {
+      background: #eff6ff;
+      border-color: #bfdbfe;
+      color: #1d4ed8;
+    }
+    .chip-green {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+      color: #166534;
+    }
+    .chip-amber {
+      background: #fffbeb;
+      border-color: #fde68a;
+      color: #92400e;
+    }
+
+    /* KPIS CARDS */
+    .kpis-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .kpi-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 7px 10px;
+      background: #f8fafc;
+    }
+    .kpi-lbl {
+      font-size: 9.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #64748b;
+    }
+    .kpi-val {
+      font-size: 16px;
+      font-weight: 900;
+      color: #0f172a;
+      margin-top: 2px;
+    }
+    .kpi-val small {
+      font-size: 11px;
+      font-weight: 700;
+      opacity: 0.85;
+    }
+    .kpi-ok {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+      color: #166534;
+    }
+    .kpi-ok .kpi-lbl { color: #166534; }
+    .kpi-ok .kpi-val { color: #15803d; }
+    .kpi-no {
+      background: #fef2f2;
+      border-color: #fecaca;
+      color: #991b1b;
+    }
+    .kpi-no .kpi-lbl { color: #991b1b; }
+    .kpi-no .kpi-val { color: #b91c1c; }
+    .kpi-pend {
+      background: #fffbeb;
+      border-color: #fde68a;
+      color: #92400e;
+    }
+    .kpi-pend .kpi-lbl { color: #92400e; }
+    .kpi-pend .kpi-val { color: #b45309; }
+    .kpi-paid {
+      background: #ecfdf5;
+      border-color: #a7f3d0;
+      color: #065f46;
+    }
+    .kpi-paid .kpi-lbl { color: #065f46; }
+    .kpi-paid .kpi-val { color: #047857; }
+
+    /* BOX OFICIAL DO TERMO DE CONSENTIMENTO */
+    .termo-box {
+      border: 1px solid #cbd5e1;
+      border-left: 4.5px solid #059669;
+      background: #f8fafc;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+      overflow: hidden;
+    }
+    .termo-header-bar {
+      background: #f1f5f9;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .termo-header-title {
+      font-size: 10.5px;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #0f172a;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .termo-header-badge {
+      font-size: 9px;
+      font-weight: 800;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #bbf7d0;
+      padding: 1px 7px;
+      border-radius: 4px;
+      text-transform: uppercase;
+    }
+    .termo-content-body {
+      padding: 9px 12px;
+      font-size: 10.5px;
+      line-height: 1.55;
+      color: #1e293b;
+      text-align: justify;
+    }
+    .termo-content-body p {
+      margin: 0 0 6px 0;
+    }
+    .termo-content-body p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* TABELA DE ALUNOS & RESPOSTAS */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 10px;
+      margin-bottom: 16px;
+    }
+    thead {
+      display: table-header-group;
+    }
+    tr {
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: 5px 7px;
+      text-align: left;
+      vertical-align: middle;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    th {
+      background: #f1f5f9;
+      font-weight: 900;
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #334155;
+    }
+    tbody tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+    .col-center {
+      text-align: center;
+    }
+    .idx-cell {
+      font-weight: 800;
+      color: #64748b;
+    }
+    .stu-name {
+      font-weight: 800;
+      color: #0f172a;
+      font-size: 10.5px;
+    }
+    .stu-mat {
+      font-size: 9px;
+      color: #64748b;
+      font-family: monospace;
+      margin-top: 1px;
+    }
+    .turma-cell {
+      font-size: 9.5px;
+      color: #334155;
+    }
+    .signer-name {
+      color: #0f172a;
+      font-size: 10px;
+    }
+    .signer-doc {
+      font-size: 9px;
+      color: #475569;
+      font-weight: 600;
+      margin-top: 1.5px;
+    }
+    .sig-date {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .sig-proto {
+      font-family: monospace;
+      font-size: 8.5px;
+      color: #475569;
+      margin-top: 1px;
+    }
+    .sig-muted {
+      font-size: 9px;
+      color: #94a3b8;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 9px;
+      font-weight: 800;
+      white-space: nowrap;
+      text-align: center;
+    }
+    .badge-aprova {
+      color: #166534;
+      background: #dcfce7;
+      border: 1px solid #86efac;
+    }
+    .badge-recusa {
+      color: #991b1b;
+      background: #fee2e2;
+      border: 1px solid #fca5a5;
+    }
+    .badge-pendente {
+      color: #92400e;
+      background: #fef3c7;
+      border: 1px solid #fde68a;
+    }
+    .badge-neutro {
+      color: #3730a3;
+      background: #e0e7ff;
+      border: 1px solid #c7d2fe;
+    }
+    .badge-pago {
+      color: #065f46;
+      background: #d1fae5;
+      border: 1px solid #6ee7b7;
+    }
+    .obs-box {
+      background: #fffbeb;
+      border-left: 3px solid #f59e0b;
+      padding: 3px 6px;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #92400e;
+      border-radius: 3px;
+    }
+    .muted-dash {
+      color: #94a3b8;
+      font-size: 10px;
+    }
+
+    /* RODAPÉ DO DOCUMENTO */
+    .doc-footer {
+      page-break-inside: avoid;
+      break-inside: avoid;
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1.5px solid #cbd5e1;
+    }
+    .legal-notice {
+      font-size: 9px;
+      color: #64748b;
+      line-height: 1.4;
+      text-align: justify;
+      margin-bottom: 18px;
+    }
+    .signatures-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 20px;
+      margin-top: 24px;
+    }
+    .sig-field {
+      text-align: center;
+    }
+    .sig-line {
+      border-top: 1px solid #475569;
+      margin-bottom: 5px;
+    }
+    .sig-field-title {
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .sig-field-sub {
+      font-size: 8.5px;
+      color: #64748b;
+    }
   </style>
 </head>
 <body>
-  <div class="hdr">
-    <div>
-      <h1>Colégio Impacto — Relatório de Autorização Digital (${escapeHtml(com.autorizacao.titulo)})</h1>
-      <p>
-        <strong>Comunicado:</strong> ${escapeHtml(com.comunicadoTitulo)} • <strong>Autor:</strong> ${escapeHtml(com.comunicadoAutor)}
-        ${com.autorizacao.localEvento ? ` • <strong>Local:</strong> ${escapeHtml(com.autorizacao.localEvento)}` : ''}
-        ${com.autorizacao.dataEventoFormatada ? ` • <strong>Data do Evento:</strong> ${escapeHtml(com.autorizacao.dataEventoFormatada)}` : ''}
-        ${com.autorizacao.valor ? ` • <strong>Valor:</strong> ${escapeHtml(com.autorizacao.valor)}` : ''}
-      </p>
-      <p><strong>Recorte impresso:</strong> ${escapeHtml(activeFilterLabel)} (${rowsToPrint.length} aluno(s))</p>
+  <div class="no-print-bar">
+    <div class="no-print-info">
+      <span>📄 Relatório de Autorização Digital — Pré-visualização de Impressão</span>
     </div>
-    <div class="meta">
-      Emitido em ${escapeHtml(formatDateTimeSchoolBR(new Date().toISOString()))}<br/>
-      Agenda Digital • Controle Oficial
+    <div style="display: flex; gap: 8px;">
+      <button class="no-print-btn btn-print-primary" onclick="window.print()">
+        🖨️ Imprimir / Salvar em PDF
+      </button>
+      <button class="no-print-btn btn-print-secondary" onclick="window.close()">
+        ✕ Fechar Janela
+      </button>
     </div>
   </div>
-  <div class="kpis">
-    <div class="kpi">Público-Alvo<b>${com.metricas.totalDestinatarios}</b></div>
-    <div class="kpi" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534;">Autorizados<b style="color:#166534;">${com.metricas.totalAprovados} (${com.metricas.percentAprovadosSobreTotal}%)</b></div>
-    <div class="kpi" style="background:#fef2f2;border-color:#fecaca;color:#991b1b;">Não Autorizados<b style="color:#991b1b;">${com.metricas.totalRecusados}</b></div>
-    <div class="kpi" style="background:#fffbeb;border-color:#fde68a;color:#92400e;">Pendentes<b style="color:#92400e;">${com.metricas.totalPendentes}</b></div>
-    <div class="kpi">Com Observações<b>${com.metricas.totalComObservacoes}</b></div>
+
+  <div class="doc-header">
+    <div class="top-meta-row">
+      <div class="brand-block">
+        <div class="brand-tag">IMPACTO</div>
+        <div class="brand-titles">
+          <h1>Colégio Impacto — Relatório de Autorização Digital</h1>
+          <p>Agenda Digital • Controle Oficial &amp; Pedagógico</p>
+        </div>
+      </div>
+      <div class="doc-meta">
+        Emitido em: <strong>${escapeHtml(emissionTime)}</strong><br/>
+        Recorte impresso: <strong>${escapeHtml(activeFilterLabel)}</strong> (${rowsToPrint.length} aluno(s))<br/>
+        Status: <strong>${com.autorizacao.isClosed ? 'Encerrada' : 'Em andamento'}</strong>
+      </div>
+    </div>
+
+    <div class="activity-title">${escapeHtml(com.autorizacao.titulo)}</div>
+    <div style="font-size: 10.5px; color: #475569;">
+      <strong>Comunicado:</strong> ${escapeHtml(com.comunicadoTitulo)} • <strong>Autor:</strong> ${escapeHtml(com.comunicadoAutor)}
+    </div>
+
+    <div class="activity-chips">
+      ${com.autorizacao.localEvento ? `<span class="chip">📍 <strong>Local:</strong> ${escapeHtml(com.autorizacao.localEvento)}</span>` : ''}
+      ${com.autorizacao.dataEventoFormatada ? `<span class="chip chip-accent">📅 <strong>Data do Evento:</strong> ${escapeHtml(com.autorizacao.dataEventoFormatada)}</span>` : ''}
+      ${com.autorizacao.valor ? `<span class="chip chip-green">💰 <strong>Valor:</strong> ${escapeHtml(com.autorizacao.valor)}</span>` : ''}
+      ${com.autorizacao.dataLimiteFormatada ? `<span class="chip chip-amber">⏰ <strong>Prazo Limite:</strong> ${escapeHtml(com.autorizacao.dataLimiteFormatada)}</span>` : ''}
+    </div>
   </div>
+
+  <div class="kpis-grid">
+    <div class="kpi-card">
+      <div class="kpi-lbl">Público-Alvo</div>
+      <div class="kpi-val">${com.metricas.totalDestinatarios} <small>alunos</small></div>
+    </div>
+    <div class="kpi-card kpi-ok">
+      <div class="kpi-lbl">Autorizados (Sim)</div>
+      <div class="kpi-val">${com.metricas.totalAprovados} <small>(${com.metricas.percentAprovadosSobreTotal}%)</small></div>
+    </div>
+    <div class="kpi-card kpi-no">
+      <div class="kpi-lbl">Não Autorizados</div>
+      <div class="kpi-val">${com.metricas.totalRecusados}</div>
+    </div>
+    <div class="kpi-card kpi-pend">
+      <div class="kpi-lbl">Pendentes</div>
+      <div class="kpi-val">${com.metricas.totalPendentes}</div>
+    </div>
+    ${
+      com.metricas.hasCobranca
+        ? `
+      <div class="kpi-card kpi-paid">
+        <div class="kpi-lbl">Pagamentos Confirmados</div>
+        <div class="kpi-val">${com.metricas.totalPagos} <small>/ ${com.metricas.totalDestinatarios}</small></div>
+      </div>
+    `
+        : ''
+    }
+    <div class="kpi-card">
+      <div class="kpi-lbl">Com Observações</div>
+      <div class="kpi-val">${com.metricas.totalComObservacoes}</div>
+    </div>
+  </div>
+
+  ${
+    termoConsentimentoHtml
+      ? `
+    <div class="termo-box">
+      <div class="termo-header-bar">
+        <span class="termo-header-title">
+          📋 Termo de Consentimento &amp; Especificações da Atividade
+        </span>
+        <span class="termo-header-badge">Documento Oficial Aceito / Registrado</span>
+      </div>
+      <div class="termo-content-body">
+        ${termoConsentimentoHtml}
+      </div>
+    </div>
+  `
+      : ''
+  }
+
   <table>
     <thead>
       <tr>
-        <th class="c" style="width:34px;">#</th>
-        <th style="width:20%;">Aluno(a)</th>
-        <th style="width:12%;">Turma</th>
-        <th style="width:13%;">Decisão / Status</th>
-        ${com.metricas.hasCobranca ? '<th class="c" style="width:8%;">Pagto.</th>' : ''}
-        <th style="width:18%;">Responsável</th>
-        <th style="width:15%;">Assinatura / Protocolo</th>
+        <th class="col-center" style="width: 32px;">#</th>
+        <th style="width: 20%;">Aluno(a)</th>
+        <th style="width: 13%;">Turma</th>
+        <th class="col-center" style="width: 12%;">Decisão / Status</th>
+        ${com.metricas.hasCobranca ? '<th class="col-center" style="width: 8%;">Pagto.</th>' : ''}
+        <th style="width: 18%;">Responsável Assinante</th>
+        <th style="width: 15%;">Assinatura / Protocolo</th>
         <th>Observações / Alergias</th>
       </tr>
     </thead>
     <tbody>${rowsHtml}</tbody>
   </table>
-  <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };</script>
+
+  <div class="doc-footer">
+    <div class="legal-notice">
+      <strong>Autenticidade e Controle Oficial:</strong> Relatório consolidado emitido eletronicamente pela Plataforma Impacto Edu — Agenda Digital. As manifestações de aceite ou recusa foram registradas digitalmente mediante autenticação de responsável legal cadastrado, com registro de data/hora e hash de protocolo em conformidade com as normas institucionais.
+    </div>
+
+    <div class="signatures-row">
+      <div class="sig-field">
+        <div class="sig-line"></div>
+        <div class="sig-field-title">Coordenação Pedagógica / Direção</div>
+        <div class="sig-field-sub">Colégio Impacto</div>
+      </div>
+      <div class="sig-field">
+        <div class="sig-line"></div>
+        <div class="sig-field-title">Responsável pela Atividade / Excursão</div>
+        <div class="sig-field-sub">Conferência de Saída e Transporte</div>
+      </div>
+      <div class="sig-field">
+        <div class="sig-line"></div>
+        <div class="sig-field-title">Data e Horário de Conferência</div>
+        <div class="sig-field-sub">____/____/________ às ____:____</div>
+      </div>
+    </div>
+  </div>
+
+  <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 350); };</script>
 </body>
 </html>`
 
@@ -954,7 +1490,7 @@ export function ComunicadosAutorizacoesTab({
     com: RelatorioAutorizacaoComunicadoItem,
     aluno: RelatorioAutorizacaoAlunoItem
   ) => {
-    const win = window.open('', '_blank', 'width=820,height=740')
+    const win = window.open('', '_blank', 'width=880,height=780')
     if (!win) {
       toast.error('Permita pop-ups para imprimir o comprovante individual.')
       return
@@ -970,25 +1506,65 @@ export function ComunicadosAutorizacoesTab({
   <meta charset="utf-8" />
   <title>Comprovante ${escapeHtml(aluno.protocoloToken || '')} - Colégio Impacto</title>
   <style>
-    body { font-family: 'Inter', system-ui, sans-serif; color: #0f172a; margin: 0; padding: 28px; background: #fff; }
-    .sheet { max-width: 720px; margin: 0 auto; border: 1.5px solid #cbd5e1; border-radius: 16px; overflow: hidden; }
-    .top { background: linear-gradient(135deg, #065f46 0%, #059669 100%); color: #fff; padding: 20px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-    .top h1 { margin: 0; font-size: 17px; font-weight: 800; }
-    .top p { margin: 4px 0 0; font-size: 12px; opacity: 0.92; }
-    .proto { font-family: monospace; font-size: 11.5px; background: rgba(255,255,255,0.18); padding: 6px 10px; border-radius: 8px; font-weight: 700; }
-    .body { padding: 22px 24px; }
-    .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 800; color: ${statusColor}; background: ${statusBg}; border: 1px solid ${statusColor}33; margin-bottom: 16px; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #f8fafc; }
+    @media print {
+      body { padding: 0; background: #fff; }
+      .no-print-bar { display: none !important; }
+    }
+    .no-print-bar {
+      max-width: 740px;
+      margin: 0 auto 16px auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: #0f172a;
+      color: #ffffff;
+      border-radius: 10px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
+    }
+    .no-print-btn {
+      padding: 7px 16px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: none;
+    }
+    .btn-primary { background: #10b981; color: #fff; }
+    .btn-secondary { background: #334155; color: #f1f5f9; }
+    .sheet { max-width: 740px; margin: 0 auto; border: 1.5px solid #cbd5e1; border-radius: 16px; overflow: hidden; background: #fff; box-shadow: 0 4px 16px rgba(0,0,0,0.04); }
+    .top { background: linear-gradient(135deg, #065f46 0%, #059669 100%); color: #fff; padding: 22px 26px; display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+    .top h1 { margin: 0; font-size: 17px; font-weight: 900; letter-spacing: -0.01em; }
+    .top p { margin: 4px 0 0; font-size: 12px; opacity: 0.94; }
+    .proto { font-family: monospace; font-size: 11.5px; background: rgba(255,255,255,0.18); padding: 6px 12px; border-radius: 8px; font-weight: 800; border: 1px solid rgba(255,255,255,0.25); }
+    .body { padding: 22px 26px; }
+    .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 800; color: ${statusColor}; background: ${statusBg}; border: 1px solid ${statusColor}44; margin-bottom: 16px; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
-    .cell { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 13px; }
+    .cell { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; }
     .lbl { font-size: 10px; font-weight: 800; text-transform: uppercase; color: #64748b; letter-spacing: 0.04em; }
     .val { font-size: 13px; font-weight: 700; color: #0f172a; margin-top: 3px; }
-    .termo { font-size: 12px; line-height: 1.55; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #059669; padding: 12px 14px; border-radius: 8px; margin-bottom: 18px; }
-    .sig { border: 1px dashed #94a3b8; border-radius: 12px; padding: 14px; text-align: center; background: #f8fafc; }
+    .termo { font-size: 12px; line-height: 1.6; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #059669; padding: 12px 14px; border-radius: 8px; margin-bottom: 18px; text-align: justify; }
+    .sig { border: 1.5px dashed #94a3b8; border-radius: 12px; padding: 14px; text-align: center; background: #f8fafc; }
     .foot { font-size: 10.5px; color: #64748b; margin-top: 16px; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 10px; }
-    @media print { body { padding: 0; } }
   </style>
 </head>
 <body>
+  <div class="no-print-bar">
+    <div style="font-size: 12px; font-weight: 600;">
+      📄 Comprovante Individual de Assinatura Digital
+    </div>
+    <div style="display: flex; gap: 8px;">
+      <button class="no-print-btn btn-primary" onclick="window.print()">🖨️ Imprimir / Salvar em PDF</button>
+      <button class="no-print-btn btn-secondary" onclick="window.close()">✕ Fechar</button>
+    </div>
+  </div>
+
   <div class="sheet">
     <div class="top">
       <div>
@@ -2262,6 +2838,151 @@ export function ComunicadosAutorizacoesTab({
                           <span>Excel deste Comunicado</span>
                         </button>
                       </div>
+                    </div>
+
+                    {/* CARD MODERNO DO TERMO DE CONSENTIMENTO NO RELATÓRIO DIGITAL */}
+                    <div
+                      style={{
+                        background: '#ffffff',
+                        border: '1px solid #e2e8f0',
+                        borderLeft: '4.5px solid #4f46e5',
+                        borderRadius: 14,
+                        padding: '14px 18px',
+                        boxShadow: '0 1px 4px rgba(0,0,0,0.03)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <div
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 10,
+                              background: '#eef2ff',
+                              color: '#4f46e5',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <FileText size={17} aria-hidden="true" />
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0f172a' }}>
+                              Termo de Consentimento &amp; Especificações da Atividade
+                            </div>
+                            <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>
+                              Texto oficial aprovado e assinado digitalmente pelos pais ou responsáveis legais
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {com.autorizacao.localEvento && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                padding: '3px 9px',
+                                borderRadius: 8,
+                                background: '#f1f5f9',
+                                color: '#334155',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <MapPin size={11.5} color="#64748b" />
+                              <span>{com.autorizacao.localEvento}</span>
+                            </span>
+                          )}
+                          {com.autorizacao.dataEventoFormatada && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                padding: '3px 9px',
+                                borderRadius: 8,
+                                background: '#eff6ff',
+                                color: '#1d4ed8',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <Calendar size={11.5} color="#3b82f6" />
+                              <span>{com.autorizacao.dataEventoFormatada}</span>
+                            </span>
+                          )}
+                          {com.autorizacao.valor && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                padding: '3px 9px',
+                                borderRadius: 8,
+                                background: '#ecfdf5',
+                                color: '#065f46',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <DollarSign size={11.5} color="#10b981" />
+                              <span>{com.autorizacao.valor}</span>
+                            </span>
+                          )}
+                          {com.autorizacao.dataLimiteFormatada && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                padding: '3px 9px',
+                                borderRadius: 8,
+                                background: '#fffbeb',
+                                color: '#92400e',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <Clock size={11.5} color="#d97706" />
+                              <span>Prazo: {com.autorizacao.dataLimiteFormatada}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: 10,
+                          padding: '12px 16px',
+                          fontSize: 12.5,
+                          lineHeight: 1.65,
+                          color: '#334155',
+                          maxHeight: 240,
+                          overflowY: 'auto',
+                        }}
+                        dangerouslySetInnerHTML={{
+                          __html: formatAutorizacaoTermoHtml(
+                            com.autorizacao.termoTexto || com.comunicadoTexto || ''
+                          ),
+                        }}
+                      />
                     </div>
 
                     {/* Distribuição por Opção de Resposta configurada no Comunicado */}

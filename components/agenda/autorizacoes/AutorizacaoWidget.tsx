@@ -5,7 +5,8 @@ import {
   FileCheck2, Check, Lock, Unlock, Clock, Users, RefreshCw, 
   AlertCircle, CheckCircle2, XCircle, X, Shield, Sparkles, 
   MapPin, Calendar, DollarSign, HeartPulse, ShieldCheck, 
-  Printer, Search, ChevronRight, Loader2, Filter
+  Printer, Search, ChevronRight, Loader2, Filter, FileText,
+  ChevronDown, ChevronUp, Pencil
 } from 'lucide-react'
 import Portal from '@/components/Portal'
 import { AutorizacaoData, AutorizacaoResposta } from '@/lib/autorizacoes/types'
@@ -116,6 +117,7 @@ export function AutorizacaoWidget({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isChangingResposta, setIsChangingResposta] = useState(false)
   const [showDetailsModal, setShowDetailsModal] = useState(false)
+  const [showTermoInDetailsModal, setShowTermoInDetailsModal] = useState(false)
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'aprova' | 'recusa' | 'obs'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null)
@@ -133,6 +135,13 @@ export function AutorizacaoWidget({
   const prazoDateInputId = useId()
   const prazoNoDeadlineId = useId()
   const prazoErrorId = useId()
+
+  const [draftTermoTexto, setDraftTermoTexto] = useState<string>('')
+  const [editTermoError, setEditTermoError] = useState<string | null>(null)
+  const [isSavingTermo, setIsSavingTermo] = useState<boolean>(false)
+  const editTermoDialogRef = useRef<HTMLDialogElement>(null)
+  const pressedOutsideEditTermoRef = useRef<boolean>(false)
+  const editTermoDialogTitleId = useId()
   const [fetchedCobrancas, setFetchedCobrancas] = useState<any[]>([])
   const [fetchedAlunosDir, setFetchedAlunosDir] = useState<Record<string, any>>({})
   const channelRef = useRef<any>(null)
@@ -525,7 +534,7 @@ export function AutorizacaoWidget({
   const todayYmd = getLocalYmd(0)
 
   const updateAutorizacaoStatus = async (
-    payload: { encerrada: boolean; dataLimite?: string | null },
+    payload: { encerrada?: boolean; dataLimite?: string | null; termoTexto?: string },
     successText?: string
   ): Promise<boolean> => {
     if (!canManagePrazo) return false
@@ -621,6 +630,205 @@ export function AutorizacaoWidget({
     }
   }
 
+  const openEditTermoDialog = () => {
+    if (!canManagePrazo) return
+    setDraftTermoTexto(autorizacao.termoTexto || '')
+    setEditTermoError(null)
+    const d = editTermoDialogRef.current
+    if (d && !d.open) {
+      if (typeof d.showModal === 'function') {
+        d.showModal()
+      } else {
+        d.setAttribute('open', '')
+      }
+    }
+  }
+
+  const closeEditTermoDialog = () => {
+    const d = editTermoDialogRef.current
+    if (d && d.open) {
+      if (typeof d.close === 'function') {
+        d.close()
+      } else {
+        d.removeAttribute('open')
+      }
+    }
+    setEditTermoError(null)
+  }
+
+  const handleSaveTermo = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
+    if (!canManagePrazo || isSavingTermo) return
+
+    const trimmed = draftTermoTexto.trim()
+    if (!trimmed) {
+      setEditTermoError('O texto da autorização não pode ficar vazio.')
+      return
+    }
+
+    setIsSavingTermo(true)
+    setEditTermoError(null)
+
+    try {
+      const res = await apiFetch('/api/agenda/autorizacoes/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          comunicadoId,
+          termoTexto: trimmed
+        })
+      })
+
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.ok) {
+        setEditTermoError(json.error || 'Erro ao atualizar texto da autorização.')
+        return
+      }
+
+      const updatedAut: AutorizacaoData = {
+        ...autorizacao,
+        termoTexto: trimmed,
+        ...(json.autorizacao || {})
+      }
+
+      setAutorizacao(updatedAut)
+      if (onUpdateSuccess) {
+        onUpdateSuccess(updatedAut)
+      }
+      broadcastUpdate(updatedAut, 'status_update')
+
+      setFeedbackMessage({
+        type: 'success',
+        text: 'Texto da autorização atualizado com sucesso!'
+      })
+      setTimeout(() => setFeedbackMessage(null), 4000)
+
+      closeEditTermoDialog()
+    } catch (err: any) {
+      setEditTermoError(err?.message || 'Falha ao salvar texto da autorização.')
+    } finally {
+      setIsSavingTermo(false)
+    }
+  }
+
+  const resolveMatricula = useCallback((alunoId?: string | null, alunoNome?: string | null): string => {
+    const allAlunos = [
+      ...(alunosProp || []),
+      ...(contextAlunos || []),
+      ...Object.values(fetchedAlunosDir || {})
+    ]
+
+    let found: any = null
+    if (alunoId) {
+      const cleanAid = String(alunoId).trim().replace(/^(a_|_ALU|_)/i, '').trim()
+      found = allAlunos.find((a: any) => {
+        if (!a) return false
+        const id = String(a.id || '').trim().replace(/^(a_|_ALU|_)/i, '').trim()
+        const alunoIdVal = String(a.aluno_id || a.alunoId || '').trim()
+        const mat = String(a.matricula || a.dados?.matricula || '').trim()
+        return id === cleanAid || alunoIdVal === cleanAid || mat === cleanAid
+      })
+    }
+
+    if (!found && alunoNome) {
+      const cleanName = String(alunoNome).trim().toLowerCase()
+      found = allAlunos.find((a: any) => {
+        if (!a) return false
+        const n = String(a.nome || a.nome_completo || a.dados?.nome || '').trim().toLowerCase()
+        return n && n === cleanName
+      })
+    }
+
+    if (found) {
+      const mat = found.matricula || found.dados?.matricula || found.codigo || found.dados?.codigo
+      if (mat) return String(mat).trim()
+    }
+
+    if (alunoId && /^\d{3,}$/.test(String(alunoId).trim())) {
+      return String(alunoId).trim()
+    }
+
+    return ''
+  }, [alunosProp, contextAlunos, fetchedAlunosDir])
+
+  const resolveResponsavelCpf = useCallback((r: AutorizacaoResposta): string => {
+    // 1. Campos diretos na resposta
+    const direct =
+      r.cpfResponsavel ||
+      r.documentoResponsavel ||
+      (r as any).cpf ||
+      (r as any).responsavel_cpf ||
+      (r as any).responsavelDoc ||
+      r.assinaturaDigital?.responsavelCpf ||
+      r.assinaturaDigital?.responsavelDoc
+
+    if (direct && String(direct).trim()) {
+      const clean = String(direct).trim().replace(/^cpf:?\s*/i, '').trim()
+      return formatarCPF(clean)
+    }
+
+    // 2. Busca nos registros do aluno/responsáveis
+    const allAlunos = [
+      ...(alunosProp || []),
+      ...(contextAlunos || []),
+      ...Object.values(fetchedAlunosDir || {})
+    ]
+
+    let found: any = null
+    if (r.alunoId) {
+      const cleanAid = String(r.alunoId).trim().replace(/^(a_|_ALU|_)/i, '').trim()
+      found = allAlunos.find((a: any) => {
+        if (!a) return false
+        const id = String(a.id || '').trim().replace(/^(a_|_ALU|_)/i, '').trim()
+        const alunoIdVal = String(a.aluno_id || a.alunoId || '').trim()
+        const mat = String(a.matricula || a.dados?.matricula || '').trim()
+        return id === cleanAid || alunoIdVal === cleanAid || mat === cleanAid
+      })
+    }
+
+    if (!found && r.alunoNome) {
+      const cleanName = String(r.alunoNome).trim().toLowerCase()
+      found = allAlunos.find((a: any) => {
+        if (!a) return false
+        const n = String(a.nome || a.nome_completo || a.dados?.nome || '').trim().toLowerCase()
+        return n && n === cleanName
+      })
+    }
+
+    if (found) {
+      const d = found.dados || {}
+      const stCpf =
+        d.cpfResponsavel ||
+        d.cpf_responsavel ||
+        d.cpf_financeiro ||
+        d.cpf_mae ||
+        d.cpf_pai ||
+        d.cpf ||
+        found.cpf_responsavel ||
+        found.cpfResponsavel ||
+        found.cpf_financeiro ||
+        found.cpf_mae ||
+        found.cpf_pai ||
+        found.cpf
+
+      if (stCpf && String(stCpf).trim()) {
+        const clean = String(stCpf).trim().replace(/^cpf:?\s*/i, '').trim()
+        return formatarCPF(clean)
+      }
+    }
+
+    // 3. Fallback de usuário atual se for quem assinou
+    if (currentUser && (r.usuarioId === currentUser.id || r.usuarioNome === currentUser.nome)) {
+      const userCpf = currentUser.cpf || currentUser.dados?.cpf || currentUser.documento
+      if (userCpf && String(userCpf).trim()) {
+        const clean = String(userCpf).trim().replace(/^cpf:?\s*/i, '').trim()
+        return formatarCPF(clean)
+      }
+    }
+
+    return ''
+  }, [alunosProp, contextAlunos, fetchedAlunosDir, currentUser])
+
   // Filtered responses list for Admin Detailed Modal
   const filteredRespostas = useMemo(() => {
     let list = stats.respostasList
@@ -650,9 +858,9 @@ export function AutorizacaoWidget({
     return list
   }, [stats.respostasList, selectedFilter, searchQuery, resolveTurmaNome])
 
-  // Print summary sheet for excursion bus
+  // Print summary sheet for excursion bus / pedagogical conference
   const handlePrintSummary = () => {
-    const printWindow = window.open('', '_blank')
+    const printWindow = window.open('', '_blank', 'width=1100,height=820')
     if (!printWindow) return
 
     const escapeHtml = (val?: string | null) =>
@@ -674,27 +882,30 @@ export function AutorizacaoWidget({
     const colgroupHtml = hasCobranca
       ? `
         <colgroup>
-          <col style="width: 3.5%;" />
-          <col style="width: 21.5%;" />
-          <col style="width: 11%;" />
-          <col style="width: 9.5%;" />
-          <col style="width: 9.5%;" />
-          <col style="width: 19%;" />
-          <col style="width: 11%;" />
+          <col style="width: 32px;" />
+          <col style="width: 20%;" />
+          <col style="width: 13%;" />
+          <col style="width: 12%;" />
+          <col style="width: 8%;" />
+          <col style="width: 18%;" />
           <col style="width: 15%;" />
+          <col style="width: 14%;" />
         </colgroup>
       `
       : `
         <colgroup>
-          <col style="width: 3.5%;" />
-          <col style="width: 23.5%;" />
-          <col style="width: 12%;" />
-          <col style="width: 10.5%;" />
-          <col style="width: 21.5%;" />
-          <col style="width: 12%;" />
-          <col style="width: 17%;" />
+          <col style="width: 32px;" />
+          <col style="width: 24%;" />
+          <col style="width: 14%;" />
+          <col style="width: 13%;" />
+          <col style="width: 20%;" />
+          <col style="width: 15%;" />
+          <col style="width: 14%;" />
         </colgroup>
       `
+
+    const emissionTime = new Date().toLocaleString('pt-BR')
+    const termoConsentimentoHtml = formatAutorizacaoTermoHtml(autorizacao.termoTexto || '')
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -705,7 +916,7 @@ export function AutorizacaoWidget({
         <style>
           @page {
             size: A4 landscape;
-            margin: 10mm;
+            margin: 8mm 8mm 10mm 8mm;
           }
           * {
             box-sizing: border-box;
@@ -713,67 +924,256 @@ export function AutorizacaoWidget({
             print-color-adjust: exact !important;
           }
           body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            padding: 16px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            padding: 20px 24px;
             margin: 0;
-            color: #1e293b;
+            color: #0f172a;
             background: #ffffff;
+            font-size: 11px;
+            line-height: 1.45;
           }
           @media print {
             body {
               padding: 0;
               margin: 0;
             }
+            .no-print-bar {
+              display: none !important;
+            }
           }
-          .header {
+          .no-print-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 16px;
+            background: #0f172a;
+            color: #ffffff;
+            border-radius: 10px;
+            margin-bottom: 16px;
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
+          }
+          .no-print-info {
+            font-size: 12px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+          }
+          .no-print-btn {
+            padding: 7px 16px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            border: none;
+            transition: all 0.2s;
+          }
+          .btn-print-primary {
+            background: #10b981;
+            color: #ffffff;
+          }
+          .btn-print-primary:hover {
+            background: #059669;
+          }
+          .btn-print-secondary {
+            background: #334155;
+            color: #f1f5f9;
+          }
+          .btn-print-secondary:hover {
+            background: #475569;
+          }
+
+          /* CABEÇALHO */
+          .doc-header {
+            border-bottom: 2px solid #0f172a;
+            padding-bottom: 10px;
+            margin-bottom: 12px;
+          }
+          .top-meta-row {
             display: flex;
             justify-content: space-between;
-            align-items: flex-end;
-            gap: 12px;
-            border-bottom: 2px solid #0f172a;
-            padding-bottom: 8px;
-            margin-bottom: 10px;
+            align-items: flex-start;
+            gap: 16px;
+            margin-bottom: 8px;
           }
-          h1 {
-            font-size: 16px;
-            margin: 0 0 3px 0;
-            color: #0f172a;
+          .brand-block {
+            display: flex;
+            align-items: center;
+            gap: 10px;
           }
-          .subtitle {
+          .brand-tag {
+            background: #0f172a;
+            color: #ffffff;
+            padding: 5px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 900;
+            letter-spacing: 0.05em;
+          }
+          .brand-titles h1 {
             margin: 0;
-            font-size: 11px;
-            color: #475569;
+            font-size: 16px;
+            font-weight: 900;
+            color: #0f172a;
+            letter-spacing: -0.01em;
           }
-          .generated {
+          .brand-titles p {
+            margin: 1px 0 0;
             font-size: 10px;
-            color: #64748b;
+            font-weight: 700;
+            color: #475569;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+          }
+          .doc-meta {
+            font-size: 10px;
+            color: #475569;
             text-align: right;
+            line-height: 1.4;
             white-space: nowrap;
           }
+          .doc-meta strong {
+            color: #0f172a;
+          }
+
+          .activity-title {
+            font-size: 15px;
+            font-weight: 800;
+            color: #047857;
+            margin: 0 0 4px 0;
+          }
+          .activity-chips {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-top: 6px;
+          }
+          .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 8px;
+            background: #f1f5f9;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 700;
+            color: #334155;
+          }
+          .chip-accent {
+            background: #eff6ff;
+            border-color: #bfdbfe;
+            color: #1d4ed8;
+          }
+          .chip-green {
+            background: #f0fdf4;
+            border-color: #bbf7d0;
+            color: #166534;
+          }
+          .chip-amber {
+            background: #fffbeb;
+            border-color: #fde68a;
+            color: #92400e;
+          }
+
+          /* KPIS */
           .metrics {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
             gap: 8px;
             margin-bottom: 12px;
           }
           .metric-card {
-            border: 1px solid #e2e8f0;
+            border: 1px solid #cbd5e1;
             background: #f8fafc;
             padding: 7px 10px;
             border-radius: 8px;
-            font-size: 10.5px;
-            font-weight: 700;
+          }
+          .metric-lbl {
+            font-size: 9.5px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #64748b;
           }
           .metric-value {
             font-size: 16px;
-            font-weight: 800;
+            font-weight: 900;
+            color: #0f172a;
             margin-top: 2px;
           }
+          .metric-value small {
+            font-size: 11px;
+            font-weight: 700;
+            opacity: 0.85;
+          }
+
+          /* BOX OFICIAL DO TERMO */
+          .termo-box {
+            border: 1px solid #cbd5e1;
+            border-left: 4.5px solid #059669;
+            background: #f8fafc;
+            border-radius: 8px;
+            margin-bottom: 14px;
+            page-break-inside: avoid;
+            break-inside: avoid;
+            overflow: hidden;
+          }
+          .termo-header-bar {
+            background: #f1f5f9;
+            border-bottom: 1px solid #e2e8f0;
+            padding: 6px 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+          }
+          .termo-header-title {
+            font-size: 10.5px;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #0f172a;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+          }
+          .termo-header-badge {
+            font-size: 9px;
+            font-weight: 800;
+            background: #dcfce7;
+            color: #166534;
+            border: 1px solid #bbf7d0;
+            padding: 1px 7px;
+            border-radius: 4px;
+            text-transform: uppercase;
+          }
+          .termo-content-body {
+            padding: 9px 12px;
+            font-size: 10.5px;
+            line-height: 1.55;
+            color: #1e293b;
+            text-align: justify;
+          }
+          .termo-content-body p {
+            margin: 0 0 6px 0;
+          }
+          .termo-content-body p:last-child {
+            margin-bottom: 0;
+          }
+
+          /* TABELA */
           table {
             width: 100%;
             border-collapse: collapse;
             table-layout: fixed;
-            font-size: 10.5px;
+            font-size: 10px;
+            margin-bottom: 16px;
           }
           thead {
             display: table-header-group;
@@ -792,10 +1192,10 @@ export function AutorizacaoWidget({
           }
           th {
             background: #f1f5f9;
-            font-weight: 800;
-            font-size: 9.5px;
+            font-weight: 900;
+            font-size: 9px;
             text-transform: uppercase;
-            letter-spacing: 0.3px;
+            letter-spacing: 0.04em;
             color: #334155;
           }
           tbody tr:nth-child(even) td {
@@ -804,114 +1204,312 @@ export function AutorizacaoWidget({
           .col-center {
             text-align: center;
           }
+          .idx-cell {
+            font-weight: 800;
+            color: #64748b;
+          }
+          .stu-name {
+            font-weight: 800;
+            color: #0f172a;
+            font-size: 10.5px;
+          }
+          .stu-mat {
+            font-size: 9px;
+            color: #64748b;
+            font-weight: 600;
+            margin-top: 1px;
+          }
+          .turma-cell {
+            font-size: 9.5px;
+            color: #334155;
+          }
+          .signer-name {
+            font-size: 10px;
+            color: #0f172a;
+          }
+          .signer-doc {
+            font-size: 9px;
+            color: #475569;
+            font-weight: 600;
+            margin-top: 1.5px;
+          }
+          .sig-date {
+            font-size: 9.5px;
+            font-weight: 700;
+            color: #0f172a;
+            white-space: nowrap;
+          }
+          .sig-proto {
+            font-size: 8.5px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: #64748b;
+            margin-top: 1px;
+            letter-spacing: 0.02em;
+          }
+          .muted-dash {
+            color: #cbd5e1;
+            font-weight: 700;
+          }
           .badge {
             display: inline-block;
             padding: 2px 7px;
             border-radius: 999px;
-            font-size: 9.5px;
+            font-size: 9px;
             font-weight: 800;
             white-space: nowrap;
+            text-align: center;
           }
           .badge-aprova {
             color: #166534;
             background: #dcfce7;
+            border: 1px solid #86efac;
           }
           .badge-recusa {
             color: #991b1b;
             background: #fee2e2;
+            border: 1px solid #fca5a5;
           }
           .badge-pago {
             color: #065f46;
             background: #d1fae5;
+            border: 1px solid #6ee7b7;
           }
           .badge-pendente {
             color: #92400e;
             background: #fef3c7;
+            border: 1px solid #fde68a;
+          }
+          .badge-neutro {
+            color: #1e40af;
+            background: #dbeafe;
+            border: 1px solid #93c5fd;
           }
           .obs-box {
-            background: #fef3c7;
+            background: #fffbeb;
             border-left: 3px solid #f59e0b;
-            padding: 2px 6px;
-            font-size: 10px;
-            color: #92400e;
+            padding: 3px 6px;
+            font-size: 9.5px;
             font-weight: 700;
+            color: #92400e;
             border-radius: 3px;
           }
           .muted {
             color: #94a3b8;
-            font-size: 10px;
+            font-size: 9.5px;
+          }
+
+          /* RODAPÉ */
+          .doc-footer {
+            page-break-inside: avoid;
+            break-inside: avoid;
+            margin-top: 14px;
+            padding-top: 10px;
+            border-top: 1.5px solid #cbd5e1;
+          }
+          .legal-notice {
+            font-size: 9px;
+            color: #64748b;
+            line-height: 1.4;
+            text-align: justify;
+            margin-bottom: 18px;
+          }
+          .signatures-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 20px;
+            margin-top: 24px;
+          }
+          .sig-field {
+            text-align: center;
+          }
+          .sig-line {
+            border-top: 1px solid #475569;
+            margin-bottom: 5px;
+          }
+          .sig-field-title {
+            font-size: 9.5px;
+            font-weight: 800;
+            color: #0f172a;
+          }
+          .sig-field-sub {
+            font-size: 8.5px;
+            color: #64748b;
           }
         </style>
       </head>
       <body>
-        <div class="header">
-          <div>
-            <h1>Colégio Impacto — Lista de Autorizações</h1>
-            <p class="subtitle">
-              <strong>Atividade:</strong> ${escapeHtml(autorizacao.titulo)}
-              ${autorizacao.localEvento ? ` | <strong>Local:</strong> ${escapeHtml(autorizacao.localEvento)}` : ''}
-              ${autorizacao.dataEvento ? ` | <strong>Data:</strong> ${escapeHtml(formatDataEventoBR(autorizacao.dataEvento))}` : ''}
-            </p>
+        <div class="no-print-bar">
+          <div class="no-print-info">
+            <span>📄 Lista de Autorizações — Pré-visualização de Impressão</span>
           </div>
-          <div class="generated">
-            Gerado em ${escapeHtml(new Date().toLocaleString('pt-BR'))}<br/>
-            Conferência pedagógica
+          <div style="display: flex; gap: 8px;">
+            <button class="no-print-btn btn-print-primary" onclick="window.print()">
+              🖨️ Imprimir / Salvar em PDF
+            </button>
+            <button class="no-print-btn btn-print-secondary" onclick="window.close()">
+              ✕ Fechar Janela
+            </button>
           </div>
         </div>
-        
+
+        <div class="doc-header">
+          <div class="top-meta-row">
+            <div class="brand-block">
+              <div class="brand-tag">IMPACTO</div>
+              <div class="brand-titles">
+                <h1>Colégio Impacto — Lista Oficial de Autorizações</h1>
+                <p>Controle Pedagógico &amp; Saída Escolar</p>
+              </div>
+            </div>
+            <div class="doc-meta">
+              Gerado em: <strong>${escapeHtml(emissionTime)}</strong><br/>
+              Total listado: <strong>${stats.totalRespostas} confirmações</strong>
+            </div>
+          </div>
+
+          <div class="activity-title">${escapeHtml(autorizacao.titulo)}</div>
+
+          <div class="activity-chips">
+            ${autorizacao.localEvento ? `<span class="chip">📍 <strong>Local:</strong> ${escapeHtml(autorizacao.localEvento)}</span>` : ''}
+            ${autorizacao.dataEvento ? `<span class="chip chip-accent">📅 <strong>Data do Evento:</strong> ${escapeHtml(formatDataEventoBR(autorizacao.dataEvento))}</span>` : ''}
+            ${autorizacao.valor ? `<span class="chip chip-green">💰 <strong>Valor:</strong> ${escapeHtml(autorizacao.valor)}</span>` : ''}
+            ${autorizacao.dataLimite ? `<span class="chip chip-amber">⏰ <strong>Prazo:</strong> ${escapeHtml(formatDataEventoBR(autorizacao.dataLimite))}</span>` : ''}
+          </div>
+        </div>
+
         <div class="metrics">
-          <div class="metric-card">Total Respondidos: <div class="metric-value">${stats.totalRespostas}</div></div>
-          <div class="metric-card" style="color: #166534; background: #f0fdf4; border-color: #bbf7d0;">Autorizados (Sim): <div class="metric-value">${stats.totalAprovados} (${stats.percentAprovados}%)</div></div>
-          <div class="metric-card" style="color: #991b1b; background: #fef2f2; border-color: #fecaca;">Não Autorizados: <div class="metric-value">${stats.totalRecusados} (${stats.percentRecusados}%)</div></div>
-          ${hasCobranca ? `<div class="metric-card" style="color: #047857; background: #ecfdf5; border-color: #a7f3d0;">Pagos: <div class="metric-value">${totalPagosAut} (${percentPagosAut}%)</div></div>` : ''}
-          <div class="metric-card" style="color: #b45309; background: #fffbeb; border-color: #fde68a;">Com Alergias/Obs: <div class="metric-value">${stats.respostasComObservacoes.length}</div></div>
+          <div class="metric-card">
+            <div class="metric-lbl">Total Respondidos</div>
+            <div class="metric-value">${stats.totalRespostas}</div>
+          </div>
+          <div class="metric-card" style="color: #166534; background: #f0fdf4; border-color: #bbf7d0;">
+            <div class="metric-lbl" style="color: #166534;">Autorizados (Sim)</div>
+            <div class="metric-value" style="color: #15803d;">${stats.totalAprovados} <small>(${stats.percentAprovados}%)</small></div>
+          </div>
+          <div class="metric-card" style="color: #991b1b; background: #fef2f2; border-color: #fecaca;">
+            <div class="metric-lbl" style="color: #991b1b;">Não Autorizados</div>
+            <div class="metric-value" style="color: #b91c1c;">${stats.totalRecusados} <small>(${stats.percentRecusados}%)</small></div>
+          </div>
+          ${
+            hasCobranca
+              ? `
+            <div class="metric-card" style="color: #047857; background: #ecfdf5; border-color: #a7f3d0;">
+              <div class="metric-lbl" style="color: #047857;">Pagamentos Confirmados</div>
+              <div class="metric-value" style="color: #047857;">${totalPagosAut} <small>(${percentPagosAut}%)</small></div>
+            </div>
+          `
+              : ''
+          }
+          <div class="metric-card" style="color: #b45309; background: #fffbeb; border-color: #fde68a;">
+            <div class="metric-lbl" style="color: #b45309;">Com Alergias / Obs.</div>
+            <div class="metric-value" style="color: #b45309;">${stats.respostasComObservacoes.length}</div>
+          </div>
         </div>
+
+        ${
+          termoConsentimentoHtml
+            ? `
+          <div class="termo-box">
+            <div class="termo-header-bar">
+              <span class="termo-header-title">
+                📋 Termo de Consentimento &amp; Especificações da Atividade
+              </span>
+              <span class="termo-header-badge">Documento Oficial Aceito / Registrado</span>
+            </div>
+            <div class="termo-content-body">
+              ${termoConsentimentoHtml}
+            </div>
+          </div>
+        `
+            : ''
+        }
 
         <table>
           ${colgroupHtml}
           <thead>
             <tr>
-              <th class="col-center">#</th>
-              <th>Aluno</th>
-              <th>Turma</th>
-              <th class="col-center">Decisão</th>
-              ${hasCobranca ? '<th class="col-center">Pagamento</th>' : ''}
-              <th>Responsável Assinante</th>
-              <th>Data/Hora</th>
-              <th>Observações Médicas / Restrições</th>
+              <th class="col-center" style="width: 32px;">#</th>
+              <th>ALUNO(A)</th>
+              <th>TURMA</th>
+              <th class="col-center">DECISÃO / STATUS</th>
+              ${hasCobranca ? '<th class="col-center">PAGTO.</th>' : ''}
+              <th>RESPONSÁVEL ASSINANTE</th>
+              <th>ASSINATURA / PROTOCOLO</th>
+              <th>OBSERVAÇÕES / ALERGIAS</th>
             </tr>
           </thead>
           <tbody>
             ${stats.respostasList.map((r, i) => {
               const payStatus = getRespostaPaymentStatus(r)
-              const cpfDoc = r.cpfResponsavel || r.documentoResponsavel
+              const cpfDoc = resolveResponsavelCpf(r)
+              const matricula = resolveMatricula(r.alunoId, r.alunoNome)
+              const turmaDisplay = resolveTurmaNome(r.alunoTurma, r.alunoId) || '-'
+              const sigDate = r.respondidoEm ? formatDateTimeBR(r.respondidoEm) : ''
+              const sigToken = r.assinaturaDigital?.token || (r as any).protocoloToken || (r as any).token || ''
+              const statusText = escapeHtml(r.opcaoTexto || (r.tipoDecisao === 'aprova' ? 'Sim, autorizo' : r.tipoDecisao === 'recusa' ? 'Não autorizo' : 'Pendente'))
+              const badgeClass = r.tipoDecisao === 'aprova' ? 'badge-aprova' : r.tipoDecisao === 'recusa' ? 'badge-recusa' : 'badge-neutro'
+              const payBadgeClass = payStatus === 'paid' ? 'badge-pago' : 'badge-pendente'
+
               return `
               <tr>
-                <td class="col-center">${i + 1}</td>
-                <td><strong>${escapeHtml(r.alunoNome || 'Não informado')}</strong></td>
-                <td style="font-size: 10px;">${escapeHtml(resolveTurmaNome(r.alunoTurma, r.alunoId) || '-')}</td>
+                <td class="col-center idx-cell">${i + 1}</td>
+                <td>
+                  <div class="stu-name">${escapeHtml(r.alunoNome || 'Não informado')}</div>
+                  ${matricula ? `<div class="stu-mat">Matrícula: #${escapeHtml(matricula)}</div>` : ''}
+                </td>
+                <td class="turma-cell"><strong>${escapeHtml(turmaDisplay)}</strong></td>
                 <td class="col-center">
-                  <span class="badge ${r.tipoDecisao === 'aprova' ? 'badge-aprova' : r.tipoDecisao === 'recusa' ? 'badge-recusa' : ''}">
-                    ${escapeHtml(r.opcaoTexto)}
+                  <span class="badge ${badgeClass}">
+                    ${statusText}
                   </span>
                 </td>
                 ${hasCobranca ? `
                   <td class="col-center">
-                    <span class="badge ${payStatus === 'paid' ? 'badge-pago' : 'badge-pendente'}">
-                      ${payStatus === 'paid' ? 'Pago' : 'Não pago'}
+                    <span class="badge ${payBadgeClass}">
+                      ${payStatus === 'paid' ? 'PAGO' : 'NÃO PAGO'}
                     </span>
                   </td>
                 ` : ''}
-                <td>${escapeHtml(r.usuarioNome)}${cpfDoc ? `<br/><small style="color:#64748b;">CPF: ${escapeHtml(cpfDoc)}</small>` : ''}</td>
-                <td style="font-size: 10px;">${escapeHtml(formatDateTimeBR(r.respondidoEm))}</td>
                 <td>
-                  ${r.observacoes ? `<div class="obs-box">⚠️ ${escapeHtml(r.observacoes)}</div>` : '<span class="muted">Nenhuma</span>'}
+                  <div class="signer-name"><strong>${escapeHtml(r.usuarioNome || 'Responsável')}</strong></div>
+                  ${cpfDoc ? `<div class="signer-doc">CPF: ${escapeHtml(cpfDoc)}</div>` : ''}
+                </td>
+                <td>
+                  ${sigDate ? `<div class="sig-date">${escapeHtml(sigDate)}</div>` : ''}
+                  ${sigToken ? `<div class="sig-proto">${escapeHtml(sigToken)}</div>` : ''}
+                </td>
+                <td>
+                  ${r.observacoes ? `<div class="obs-box">⚠️ <strong>Atenção:</strong> ${escapeHtml(r.observacoes)}</div>` : '<span class="muted-dash">—</span>'}
                 </td>
               </tr>
               `
             }).join('')}
           </tbody>
         </table>
+
+        <div class="doc-footer">
+          <div class="legal-notice">
+            <strong>Autenticidade e Controle Oficial:</strong> Relatório consolidado emitido eletronicamente pela Plataforma Impacto Edu — Agenda Digital. As manifestações de aceite ou recusa foram registradas digitalmente mediante autenticação de responsável legal cadastrado, com registro de data/hora e hash de protocolo em conformidade com as normas institucionais.
+          </div>
+
+          <div class="signatures-row">
+            <div class="sig-field">
+              <div class="sig-line"></div>
+              <div class="sig-field-title">Coordenação Pedagógica / Direção</div>
+              <div class="sig-field-sub">Colégio Impacto</div>
+            </div>
+            <div class="sig-field">
+              <div class="sig-line"></div>
+              <div class="sig-field-title">Responsável pela Atividade / Excursão</div>
+              <div class="sig-field-sub">Conferência de Saída e Transporte</div>
+            </div>
+            <div class="sig-field">
+              <div class="sig-line"></div>
+              <div class="sig-field-title">Data e Horário da Conferência</div>
+              <div class="sig-field-sub">____/____/________ às ____:____</div>
+            </div>
+          </div>
+        </div>
       </body>
       </html>
     `
@@ -1050,29 +1648,75 @@ export function AutorizacaoWidget({
 
             {canManagePrazo && (
               isClosed ? (
-                <button
-                  type="button"
-                  onClick={() => openPrazoDialog('reopen')}
-                  disabled={isUpdatingStatus}
-                  style={{
-                    background: '#F0FDF4',
-                    border: '1px solid #86EFAC',
-                    color: '#15803D',
-                    borderRadius: 10,
-                    padding: '6px 12px',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    cursor: isUpdatingStatus ? 'wait' : 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5
-                  }}
-                >
-                  <Unlock size={13} />
-                  <span>Reabrir e Definir Prazo</span>
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={openEditTermoDialog}
+                    disabled={isUpdatingStatus || isSavingTermo}
+                    style={{
+                      background: '#F8FAFC',
+                      border: '1px solid #CBD5E1',
+                      color: '#0F172A',
+                      borderRadius: 10,
+                      padding: '5px 10px',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: isUpdatingStatus || isSavingTermo ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5
+                    }}
+                    title="Editar texto da autorização"
+                  >
+                    <Pencil size={12} color="#059669" />
+                    <span>Editar Texto</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openPrazoDialog('reopen')}
+                    disabled={isUpdatingStatus}
+                    style={{
+                      background: '#F0FDF4',
+                      border: '1px solid #86EFAC',
+                      color: '#15803D',
+                      borderRadius: 10,
+                      padding: '6px 12px',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: isUpdatingStatus ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5
+                    }}
+                  >
+                    <Unlock size={13} />
+                    <span>Reabrir e Definir Prazo</span>
+                  </button>
+                </div>
               ) : (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={openEditTermoDialog}
+                    disabled={isUpdatingStatus || isSavingTermo}
+                    style={{
+                      background: '#F8FAFC',
+                      border: '1px solid #CBD5E1',
+                      color: '#0F172A',
+                      borderRadius: 10,
+                      padding: '5px 10px',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: isUpdatingStatus || isSavingTermo ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5
+                    }}
+                    title="Editar texto da autorização"
+                  >
+                    <Pencil size={12} color="#059669" />
+                    <span>Editar Texto</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => openPrazoDialog('deadline')}
@@ -1188,6 +1832,32 @@ export function AutorizacaoWidget({
             outline: 2px solid #10B981;
             outline-offset: 2px;
           }
+          .autorizacao-edit-termo-dialog {
+            border: 1px solid #E2E8F0;
+            border-radius: 20px;
+            padding: 0;
+            width: min(680px, calc(100vw - 32px));
+            max-width: 100%;
+            background: #FFFFFF;
+            box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.28);
+            margin: auto;
+            color: #0F172A;
+            overflow: hidden;
+          }
+          .autorizacao-edit-termo-dialog:modal {
+            overscroll-behavior: contain;
+          }
+          .autorizacao-edit-termo-dialog::backdrop {
+            background: rgba(15, 23, 42, 0.65);
+            backdrop-filter: blur(4px);
+            overflow: hidden;
+            overscroll-behavior: contain;
+          }
+          .autorizacao-edit-termo-dialog button:focus-visible,
+          .autorizacao-edit-termo-dialog textarea:focus-visible {
+            outline: 2px solid #10B981;
+            outline-offset: 2px;
+          }
           .autorizacao-termo-content {
             white-space: pre-wrap;
             word-break: break-word;
@@ -1242,21 +1912,79 @@ export function AutorizacaoWidget({
         `}</style>
         {/* TERMO JURÍDICO FORMATADO */}
         <div style={{
-          background: '#F8FAFC',
+          background: '#FFFFFF',
           border: '1px solid #E2E8F0',
+          borderLeft: '4.5px solid #10B981',
           borderRadius: 14,
-          padding: '14px 16px',
+          padding: '16px 18px',
           fontSize: 13,
-          lineHeight: 1.6,
+          lineHeight: 1.65,
           color: '#334155',
           marginBottom: 16,
+          boxShadow: '0 1px 4px rgba(0,0,0,0.03)',
           position: 'relative'
         }}>
-          <div style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#64748B', marginBottom: 6 }}>
-            Termo de Consentimento
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: '#ECFDF5',
+                color: '#059669',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <FileText size={15} aria-hidden="true" />
+              </div>
+              <span style={{ fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#0F172A' }}>
+                Termo de Consentimento &amp; Regulamento
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {canManagePrazo && (
+                <button
+                  type="button"
+                  onClick={openEditTermoDialog}
+                  disabled={isSavingTermo}
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid #CBD5E1',
+                    color: '#0F172A',
+                    borderRadius: 7,
+                    padding: '3px 8px',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
+                  }}
+                  title="Editar texto do termo de autorização"
+                >
+                  <Pencil size={11} color="#059669" />
+                  <span>Editar Texto</span>
+                </button>
+              )}
+              <span style={{
+                fontSize: 10,
+                fontWeight: 800,
+                color: '#047857',
+                background: '#ECFDF5',
+                border: '1px solid #A7F3D0',
+                padding: '2px 8px',
+                borderRadius: 6
+              }}>
+                Assinatura Eletrônica
+              </span>
+            </div>
           </div>
           <div
             className="autorizacao-termo-content"
+            style={{ textAlign: 'justify' }}
             dangerouslySetInnerHTML={{ __html: formatAutorizacaoTermoHtml(autorizacao.termoTexto) }}
           />
         </div>
@@ -2150,6 +2878,65 @@ export function AutorizacaoWidget({
                 </div>
               </div>
 
+              {/* BANNER DO TERMO DE CONSENTIMENTO DENTRO DO MODAL DA LISTA */}
+              {autorizacao.termoTexto && (
+                <div style={{
+                  margin: '12px 18px 0',
+                  background: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                  borderLeft: '4px solid #10B981',
+                  borderRadius: 12,
+                  padding: '10px 14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <FileText size={15} color="#059669" aria-hidden="true" />
+                      <span style={{ fontSize: 12, fontWeight: 800, color: '#0F172A' }}>
+                        Termo de Consentimento da Atividade
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowTermoInDetailsModal(prev => !prev)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#059669',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '2px 6px'
+                      }}
+                    >
+                      <span>{showTermoInDetailsModal ? 'Recolher Termo' : 'Ler Termo Completo'}</span>
+                      {showTermoInDetailsModal ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+                  </div>
+                  {showTermoInDetailsModal && (
+                    <div
+                      style={{
+                        padding: '10px 12px',
+                        background: '#FFFFFF',
+                        border: '1px solid #E2E8F0',
+                        borderRadius: 8,
+                        fontSize: 12,
+                        lineHeight: 1.6,
+                        color: '#334155',
+                        maxHeight: 180,
+                        overflowY: 'auto'
+                      }}
+                      dangerouslySetInnerHTML={{ __html: formatAutorizacaoTermoHtml(autorizacao.termoTexto) }}
+                    />
+                  )}
+                </div>
+              )}
+
               {/* FILTROS COMPACTOS EM PILLS + BUSCA FULL-WIDTH */}
               <div className="aut-details-toolbar">
                 <div className="aut-filter-strip" role="group" aria-label="Filtrar respostas">
@@ -2284,7 +3071,7 @@ export function AutorizacaoWidget({
                             <div style={{ fontSize: 12, color: '#64748B', lineHeight: 1.4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 6px' }}>
                               <span>
                                 Resp: <strong style={{ color: '#334155' }}>{r.usuarioNome}</strong>
-                                {(r.cpfResponsavel || r.documentoResponsavel) ? ` (${r.cpfResponsavel || r.documentoResponsavel})` : ''}
+                                {resolveResponsavelCpf(r) ? ` (CPF: ${resolveResponsavelCpf(r)})` : ''}
                               </span>
                               <span style={{ whiteSpace: 'nowrap', color: '#94A3B8', fontSize: 11.5 }}>
                                 • {formatDateTimeBR(r.respondidoEm)}
@@ -2694,6 +3481,244 @@ export function AutorizacaoWidget({
           </div>
         </form>
       </dialog>
+
+        {/* DIALOG NATIVO: EDITAR TEXTO DA AUTORIZAÇÃO / TERMO */}
+        <dialog
+          ref={editTermoDialogRef}
+          className="autorizacao-edit-termo-dialog"
+          aria-labelledby={editTermoDialogTitleId}
+          {...({ closedby: 'any' } as any)}
+          onClick={e => e.stopPropagation()}
+          onPointerDown={e => {
+            e.stopPropagation()
+            const dialog = editTermoDialogRef.current
+            if (!dialog) return
+            const r = dialog.getBoundingClientRect()
+            pressedOutsideEditTermoRef.current =
+              e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+          }}
+          onPointerUp={e => {
+            e.stopPropagation()
+            const dialog = editTermoDialogRef.current
+            if (!dialog || isSavingTermo) {
+              pressedOutsideEditTermoRef.current = false
+              return
+            }
+            const r = dialog.getBoundingClientRect()
+            const releasedOutside =
+              e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+            if (pressedOutsideEditTermoRef.current && releasedOutside) {
+              closeEditTermoDialog()
+            }
+            pressedOutsideEditTermoRef.current = false
+          }}
+          onCancel={e => {
+            if (isSavingTermo) {
+              e.preventDefault()
+              return
+            }
+            closeEditTermoDialog()
+          }}
+          onClose={() => {
+            if (editTermoDialogRef.current) {
+              editTermoDialogRef.current.returnValue = ''
+            }
+            closeEditTermoDialog()
+          }}
+        >
+          <form onSubmit={handleSaveTermo} style={{ padding: 0, margin: 0 }}>
+            <div style={{
+              padding: '18px 22px',
+              borderBottom: '1px solid #F1F5F9',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(6, 182, 212, 0.06) 100%)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 11,
+                  background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#FFFFFF',
+                  flexShrink: 0
+                }}>
+                  <Pencil size={18} />
+                </div>
+                <div>
+                  <h2 id={editTermoDialogTitleId} style={{ fontSize: 16, fontWeight: 800, color: '#0F172A', margin: 0 }}>
+                    Editar Texto da Autorização
+                  </h2>
+                  <p style={{ fontSize: 12, color: '#64748B', margin: '2px 0 0 0' }}>
+                    {autorizacao.titulo}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                aria-label="Fechar janela de edição"
+                disabled={isSavingTermo}
+                onClick={closeEditTermoDialog}
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 10,
+                  background: '#F1F5F9',
+                  border: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: isSavingTermo ? 'not-allowed' : 'pointer',
+                  color: '#64748B'
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{
+                fontSize: 12,
+                color: '#475569',
+                background: '#F8FAFC',
+                border: '1px solid #E2E8F0',
+                borderRadius: 10,
+                padding: '8px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6
+              }}>
+                <FileText size={14} color="#059669" />
+                <span>
+                  Altere o termo de consentimento e regulamento que é exibido no comunicado e no relatório impresso oficial.
+                </span>
+              </div>
+
+              <div>
+                <label
+                  style={{ fontSize: 13, fontWeight: 700, color: '#1E293B', display: 'block', marginBottom: 6 }}
+                >
+                  Termo de Consentimento &amp; Regulamento da Atividade
+                </label>
+
+                <textarea
+                  value={draftTermoTexto}
+                  onChange={e => {
+                    setDraftTermoTexto(e.target.value)
+                    if (editTermoError) setEditTermoError(null)
+                  }}
+                  rows={9}
+                  placeholder="Ex: Eu, na qualidade de pai, mãe ou responsável legal pelo(a) aluno(a), AUTORIZO sua participação..."
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: 12,
+                    border: `1.5px solid ${editTermoError ? '#FCA5A5' : '#CBD5E1'}`,
+                    fontSize: 13,
+                    lineHeight: 1.6,
+                    color: '#0F172A',
+                    fontFamily: 'inherit',
+                    resize: 'vertical',
+                    boxSizing: 'border-box',
+                    background: '#FFFFFF'
+                  }}
+                />
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, fontSize: 11, color: '#94A3B8' }}>
+                  <span>Quebras de linha e parágrafos serão preservados na visualização das famílias.</span>
+                  <span>{draftTermoTexto.length} caracteres</span>
+                </div>
+              </div>
+
+              {editTermoError && (
+                <div
+                  role="alert"
+                  style={{
+                    background: '#FEF2F2',
+                    border: '1px solid #FCA5A5',
+                    borderRadius: 10,
+                    padding: '9px 12px',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: '#B91C1C',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8
+                  }}
+                >
+                  <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                  <span>{editTermoError}</span>
+                </div>
+              )}
+            </div>
+
+            <div style={{
+              padding: '14px 22px',
+              borderTop: '1px solid #F1F5F9',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: 10,
+              background: '#F8FAFC'
+            }}>
+              <button
+                type="button"
+                disabled={isSavingTermo}
+                onClick={closeEditTermoDialog}
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: 10,
+                  border: '1px solid #CBD5E1',
+                  background: '#FFFFFF',
+                  color: '#475569',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: isSavingTermo ? 'not-allowed' : 'pointer'
+                }}
+              >
+                Cancelar
+              </button>
+
+              <button
+                type="submit"
+                disabled={isSavingTermo || !draftTermoTexto.trim()}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
+                  color: '#FFFFFF',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: isSavingTermo || !draftTermoTexto.trim() ? 'not-allowed' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)',
+                  opacity: isSavingTermo || !draftTermoTexto.trim() ? 0.6 : 1
+                }}
+              >
+                {isSavingTermo ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} />
+                    <span>Salvar Alterações</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </dialog>
       </Portal>
     </div>
   )

@@ -1091,13 +1091,82 @@ export function ReceiptModal({
     }
   }, [parcelas])
 
-  const rNum = useMemo(() => receiptNumber(ref), [ref])
+  const fallbackRNum = useMemo(() => receiptNumber(ref), [ref])
   const emissao = useMemo(() => today(), [])
-  const hashVal = useMemo(() => generateUUID(), [])
-  const validationUrl = `https://impacto-edu.com/validar/${hashVal}`
-  const idFatura = ref.codBaixa || ref.comprovante || `#${rNum}`
+  const idFatura = ref.codBaixa || ref.comprovante || `#${fallbackRNum}`
   const dtPagtoBR = fmtDateBR(dtPagtoISO)
   const extensoStr = useMemo(() => valorPorExtenso(totais.liquido), [totais.liquido])
+
+  const [persistedReceipt, setPersistedReceipt] = useState<{
+    id?: string
+    receipt_number: string
+    validation_token: string
+    validation_hash: string
+  } | null>(null)
+
+  const baixaKey = useMemo(() => {
+    const raw = ref.codBaixa ? String(ref.codBaixa).trim() : ''
+    if (raw) return raw
+    const partBase = `${natureza}-${aluno.id || aluno.nome}-${dtPagtoISO}-${totais.liquido.toFixed(2)}`
+    return partBase.replace(/\s+/g, '_').slice(0, 120)
+  }, [ref.codBaixa, natureza, aluno.id, aluno.nome, dtPagtoISO, totais.liquido])
+
+  useEffect(() => {
+    let cancelled = false
+    const registerReceipt = async () => {
+      try {
+        const res = await fetch('/api/recibos/gerar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            baixa_id: baixaKey,
+            caixa_id: caixaOrigem || '',
+            aluno_id: aluno.id || '',
+            aluno_nome: aluno.nome || '',
+            aluno_turma: vinculoLabel || '',
+            responsavel_nome: parteNome || '',
+            payer_name: parteNome || '',
+            payer_document: parteDocumento || '',
+            unidade_nome: unidadeInfo.nomeEscola || '',
+            event_description: parcelas.map((p) => p.evento || 'Lançamento').slice(0, 4).join(', '),
+            paid_amount: totais.liquido,
+            original_amount: totais.bruto,
+            discount_amount: totais.descontos,
+            interest_amount: totais.encargos,
+            penalty_amount: 0,
+            payment_method: formaPagto || 'PIX',
+            payment_date: dtPagtoISO,
+            notes: observacao || '',
+            created_by: issuerName || '',
+          }),
+        })
+        if (!res.ok) return
+        const json = await res.json()
+        if (!cancelled && json?.data?.validation_token) {
+          setPersistedReceipt({
+            id: json.data.id,
+            receipt_number: json.data.receipt_number || fallbackRNum,
+            validation_token: json.data.validation_token,
+            validation_hash: json.data.validation_hash || '',
+          })
+        }
+      } catch (err) {
+        console.warn('[ReceiptModal] Não foi possível registrar recibo no servidor:', err)
+      }
+    }
+    registerReceipt()
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baixaKey])
+
+  const rNum = persistedReceipt?.receipt_number || fallbackRNum
+  const hashVal = persistedReceipt?.validation_hash || persistedReceipt?.validation_token || 'SINCRONIZANDO'
+  const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://www.impacto-edu.net'
+  const validationUrl = persistedReceipt?.validation_token
+    ? `${originBase}/recibo/validar/${persistedReceipt.validation_token}`
+    : `${originBase}/recibo/validar/${encodeURIComponent(baixaKey)}`
 
   const declaracaoTexto = useMemo(() => {
     const resumoItens = parcelas

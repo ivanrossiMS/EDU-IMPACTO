@@ -1,21 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
-import { createHash } from 'crypto'
+import {
+  crossCheckReceiptBaixa,
+  maskReceiptDocument,
+  verifyReceiptHashIntegrity,
+} from '@/lib/server/reciboValidation'
 
 // Rota pública — NÃO requer autenticação
 // Usada pelo QR Code e página pública de validação
 export const dynamic = 'force-dynamic'
-
-function generateHash(data: {
-  id: string
-  validation_token: string
-  baixa_id: string
-  paid_amount: number
-  payment_date: string | null
-}): string {
-  const content = `${data.id}|${data.validation_token}|${data.baixa_id}|${data.paid_amount}|${data.payment_date || ''}`
-  return createHash('sha256').update(content).digest('hex')
-}
 
 export async function GET(
   req: NextRequest,
@@ -67,15 +60,9 @@ export async function GET(
     }
 
     // 2. Verificar integridade do hash
-    const expectedHash = generateHash({
-      id: receipt.id,
-      validation_token: receipt.validation_token,
-      baixa_id: receipt.baixa_id,
-      paid_amount: receipt.paid_amount,
-      payment_date: receipt.payment_date,
-    })
+    const hashCheck = verifyReceiptHashIntegrity(receipt)
 
-    if (receipt.validation_hash !== expectedHash) {
+    if (!hashCheck.valid) {
       await logValidation(receipt.id, receipt.baixa_id, 'invalido', 'Hash de integridade divergente')
       return NextResponse.json({
         status: 'invalido',
@@ -115,42 +102,24 @@ export async function GET(
       }, { status: 200 })
     }
 
-    // 4. Verificar a baixa associada (título ou movimentação/codBaixa)
-    const { data: titulo } = await supabase
-      .from('titulos')
-      .select('id, status, valor, pagamento, metodo, aluno')
-      .eq('id', receipt.baixa_id)
-      .maybeSingle()
-
-    if (titulo) {
-      if (String(titulo.status || '').toLowerCase() !== 'pago') {
-        await logValidation(receipt.id, receipt.baixa_id, 'inconsistente', `Baixa associada com status '${titulo.status}' (esperado: pago)`)
+    // 4. Verificar a baixa associada (títulos, movimentações de caixa ou contas a pagar)
+    if (receipt.baixa_id) {
+      const check = await crossCheckReceiptBaixa(supabase, receipt.baixa_id)
+      if (check.found && !check.consistent) {
+        await logValidation(receipt.id, receipt.baixa_id, 'inconsistente', check.details || 'Baixa inconsistente')
         return NextResponse.json({
           status: 'inconsistente',
           message: 'O recibo foi localizado, mas o pagamento associado está com status inconsistente.',
           receipt: buildPublicPayload(receipt),
         }, { status: 200 })
       }
-    } else if (receipt.baixa_id) {
-      const safeBaixaId = String(receipt.baixa_id).replace(/[^A-Za-z0-9_-]/g, '')
-      const { data: movs } = safeBaixaId
-        ? await supabase
-            .from('movimentacoes')
-            .select('id')
-            .or(`id.eq.${safeBaixaId},id.like.${safeBaixaId}-%`)
-            .limit(1)
-        : { data: null }
-
-      if (!movs || movs.length === 0) {
-        // Se também não houver em movimentacoes, verifica se o próprio recibo está ativo e válido
-        if (receipt.receipt_status !== 'valido' && receipt.status !== 'valido') {
-          await logValidation(receipt.id, receipt.baixa_id, 'inconsistente', 'Baixa associada não encontrada no sistema')
-          return NextResponse.json({
-            status: 'inconsistente',
-            message: 'O recibo existe, mas a baixa associada não foi localizada.',
-            receipt: buildPublicPayload(receipt),
-          }, { status: 200 })
-        }
+      if (!check.found && receipt.receipt_status !== 'valido' && receipt.status !== 'valido') {
+        await logValidation(receipt.id, receipt.baixa_id, 'inconsistente', check.details || 'Baixa não localizada')
+        return NextResponse.json({
+          status: 'inconsistente',
+          message: 'O recibo existe, mas a baixa associada não foi localizada.',
+          receipt: buildPublicPayload(receipt),
+        }, { status: 200 })
       }
     }
 
@@ -187,24 +156,9 @@ function buildPublicPayload(receipt: any) {
     responsavel_nome: receipt.responsavel_nome,
     payer_name: receipt.payer_name,
     // CPF mascarado (ex: ***.***.123-**)
-    payer_document: maskDocument(receipt.payer_document),
+    payer_document: maskReceiptDocument(receipt.payer_document),
     unidade_nome: receipt.unidade_nome,
     event_description: receipt.event_description,
     baixa_id: receipt.baixa_id,
   }
-}
-
-function maskDocument(doc: string | null): string {
-  if (!doc) return '***'
-  if (doc.includes('*')) return doc
-  const clean = doc.replace(/\D/g, '')
-  if (clean.length === 11) {
-    // CPF
-    return `***.***.${ clean.slice(6, 9)}-**`
-  }
-  if (clean.length === 14) {
-    // CNPJ
-    return `**.***.${ clean.slice(5, 8)}/${clean.slice(8, 12)}-**`
-  }
-  return '***'
 }

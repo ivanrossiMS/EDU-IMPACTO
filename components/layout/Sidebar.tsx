@@ -135,6 +135,7 @@ export const ALL_NAV_GROUPS: NavGroup[] = [
     collapsible: true,
     items: [
       { label: 'GERADOR DE HORÁRIO', href: '/administrativo/gerador-horario', icon: <CalendarClock size={16} />, badge: 'NOVO', badgeColor: 'green' },
+      { label: 'VALIDAÇÃO & HASHES', href: '/administrativo/validacao', icon: <ShieldCheck size={16} />, badge: 'NOVO', badgeColor: 'green' },
       { label: 'DECLARAÇÃO IRPF', href: '/administrativo/declaracao-irpf', icon: <FileCheck2 size={16} /> },
       { label: 'DOCS ESCOLARES', href: '/secretaria/documentos', icon: <FileStack size={16} /> },
       { label: 'PEDIDO LIVROS/APOST', href: '/administrativo/pedidos-livros', icon: <Library size={16} /> },

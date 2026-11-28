@@ -282,6 +282,79 @@ async function fetchAllOneSignalPlayers(appId: string, apiKey: string): Promise<
   }
 }
 
+let _activeTargetKeysCache: {
+  isMockMode: boolean
+  activeKeys: Set<string>
+  expiresAt: number
+} | null = null
+const ACTIVE_KEYS_TTL_MS = 30_000
+
+/**
+ * Retorna um conjunto O(1) com todos os identificadores (external_user_id e tags)
+ * que possuem pelo menos 1 aparelho inscrito e ativo no OneSignal.
+ */
+export async function getActiveOneSignalTargetKeysCached(): Promise<{
+  isMockMode: boolean
+  activeKeys: Set<string>
+}> {
+  const appId = process.env.ONESIGNAL_APP_ID || process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID || ''
+  const apiKey = process.env.ONESIGNAL_REST_API_KEY || ''
+  if (!appId || !apiKey) {
+    return { isMockMode: true, activeKeys: new Set() }
+  }
+
+  if (_activeTargetKeysCache && Date.now() < _activeTargetKeysCache.expiresAt) {
+    return {
+      isMockMode: _activeTargetKeysCache.isMockMode,
+      activeKeys: _activeTargetKeysCache.activeKeys,
+    }
+  }
+
+  const players = await fetchAllOneSignalPlayers(appId, apiKey)
+  const activeKeys = new Set<string>()
+
+  const addKey = (val: unknown) => {
+    if (!val) return
+    const s = String(val).trim()
+    if (!s) return
+    activeKeys.add(s)
+    activeKeys.add(s.toLowerCase())
+    const unpadded = s.replace(/^0+/, '')
+    if (unpadded) activeKeys.add(unpadded)
+  }
+
+  for (const p of players) {
+    const notifTypes = typeof p.notification_types === 'number' ? p.notification_types : null
+    const invalidIdentifier = Boolean(p.invalid_identifier)
+    const hasToken = Boolean(p.identifier && String(p.identifier).trim().length > 0 && !invalidIdentifier)
+    const isSubscribed = Boolean(hasToken && (notifTypes === null || notifTypes > 0) && p.enabled !== false)
+    if (!isSubscribed) continue
+
+    addKey(p.external_user_id)
+    const tags = p.tags && typeof p.tags === 'object' ? p.tags : {}
+    addKey(tags.responsavel_id)
+    addKey(tags.aluno_id)
+    addKey(tags.aluno_db_id)
+    addKey(tags.colaborador_id)
+    addKey(tags.system_user_id)
+    addKey(tags.email)
+
+    for (const k of Object.keys(tags)) {
+      if (k.startsWith('aluno_') && k !== 'aluno_id' && k !== 'aluno_db_id' && String(tags[k]) === 'true') {
+        addKey(k.replace(/^aluno_/, ''))
+      }
+    }
+  }
+
+  _activeTargetKeysCache = {
+    isMockMode: false,
+    activeKeys,
+    expiresAt: Date.now() + ACTIVE_KEYS_TTL_MS,
+  }
+
+  return { isMockMode: false, activeKeys }
+}
+
 /**
  * Gera o raio-X completo de todos os aparelhos registrados no OneSignal cruzados com o banco da escola.
  */

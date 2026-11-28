@@ -21,6 +21,7 @@ import {
   formatDateTimeBR,
   formatDataEventoBR,
   getAutorizacaoTermoPlainText,
+  formatarCPF,
 } from '@/lib/autorizacoes/autorizacaoUtils'
 
 export const dynamic = 'force-dynamic'
@@ -101,6 +102,7 @@ function extractFallbackStudentGuardian(a: any): {
   nome: string | null
   parentesco: string | null
   telefone: string | null
+  cpf: string | null
 } {
   const d = a?.dados || {}
   const list = Array.isArray(a?.responsaveis)
@@ -164,7 +166,33 @@ function extractFallbackStudentGuardian(a: any): {
     }
   }
 
-  return { nome, parentesco, telefone }
+  const cpfCandidates = [
+    primary?.cpf,
+    primary?.documento,
+    primary?.dados?.cpf,
+    primary?.dados?.documento,
+    primary?.dados?.cpfResponsavel,
+    d.cpfResponsavel,
+    d.cpf_responsavel,
+    d.cpf_financeiro,
+    d.cpf_mae,
+    d.cpf_pai,
+    d.cpf,
+    a?.cpf_responsavel,
+    a?.cpf_financeiro,
+    a?.cpf_mae,
+    a?.cpf_pai,
+    a?.cpf,
+  ]
+  let cpf: string | null = null
+  for (const c of cpfCandidates) {
+    if (c && String(c).trim()) {
+      cpf = formatarCPF(String(c).trim())
+      break
+    }
+  }
+
+  return { nome, parentesco, telefone, cpf }
 }
 
 function extractExplicitStudentIdsFromComunicado(comId: string, com: any, dados: any): Set<string> {
@@ -271,6 +299,7 @@ export interface RelatorioAutorizacaoTurmaResumo {
 export interface RelatorioAutorizacaoComunicadoItem {
   comunicadoId: string
   comunicadoTitulo: string
+  comunicadoTexto?: string
   comunicadoAutor: string
   comunicadoAutorCargo: string | null
   comunicadoDataEnvio: string
@@ -334,7 +363,7 @@ export async function GET(request: Request) {
     // 1. Buscar apenas comunicados que efetivamente possuem objeto `autorizacao` não nulo em `dados`
     const { data: rawComunicados, error: comError } = await supabaseServer
       .from('comunicados')
-      .select('id, titulo, autor, data, destino, dados, created_at')
+      .select('id, titulo, texto, autor, data, destino, dados, created_at')
       .not('dados->>autorizacao', 'is', null)
       .order('created_at', { ascending: false })
       .limit(250)
@@ -797,6 +826,7 @@ export async function GET(request: Request) {
         nome: string | null
         parentesco: string | null
         telefone: string | null
+        cpf: string | null
         respTokens: Set<string>
       }
     >()
@@ -812,7 +842,7 @@ export async function GET(request: Request) {
 
       let entry = guardianInfoByStudent.get(stuKey)
       if (!entry) {
-        entry = { nome: null, parentesco: null, telefone: null, respTokens: new Set() }
+        entry = { nome: null, parentesco: null, telefone: null, cpf: null, respTokens: new Set() }
         guardianInfoByStudent.set(stuKey, entry)
       }
 
@@ -827,6 +857,15 @@ export async function GET(request: Request) {
         const phone = formatPhone(
           respRow.celular || respRow.telefone || respRow.dados?.celular || respRow.dados?.telefone
         )
+        const rawCpf =
+          (respRow as any).cpf ||
+          respRow.dados?.cpf ||
+          respRow.dados?.documento ||
+          respRow.dados?.cpfResponsavel ||
+          respRow.dados?.cpf_responsavel ||
+          (v as any).dados?.cpf ||
+          null
+
         const shouldPromote =
           !entry.nome ||
           (!entry.telefone && Boolean(phone)) ||
@@ -836,6 +875,9 @@ export async function GET(request: Request) {
           entry.nome = String(respRow.nome || entry.nome || 'Responsável').trim()
           entry.parentesco = String(v.parentesco || entry.parentesco || 'Responsável').trim()
           if (phone) entry.telefone = phone
+        }
+        if (rawCpf && !entry.cpf) {
+          entry.cpf = formatarCPF(String(rawCpf).trim())
         }
       }
     })
@@ -1016,10 +1058,11 @@ export async function GET(request: Request) {
         const alunoFoto = isValidStudentPhoto(rawFoto) ? rawFoto : null
 
         const gInfo = guardianInfoByStudent.get(stuKey)
-        const fallbackG = aluno ? extractFallbackStudentGuardian(aluno) : { nome: null, parentesco: null, telefone: null }
+        const fallbackG = aluno ? extractFallbackStudentGuardian(aluno) : { nome: null, parentesco: null, telefone: null, cpf: null }
         const responsavelNome = gInfo?.nome || fallbackG.nome
         const responsavelParentesco = gInfo?.parentesco || fallbackG.parentesco
         const responsavelTelefone = gInfo?.telefone || fallbackG.telefone
+        const responsavelCpf = gInfo?.cpf || fallbackG.cpf
 
         const leuComunicado =
           Boolean(resp) ||
@@ -1037,12 +1080,16 @@ export async function GET(request: Request) {
         }
 
         if (resp) {
-          const cpf =
+          const rawCpf =
             resp.cpfResponsavel ||
             resp.documentoResponsavel ||
             resp.assinaturaDigital?.responsavelCpf ||
             resp.assinaturaDigital?.responsavelDoc ||
+            (resp as any).cpf ||
+            (resp as any).responsavel_cpf ||
+            responsavelCpf ||
             null
+          const cpf = rawCpf ? formatarCPF(String(rawCpf).trim()) : null
           itensAlunos.push({
             key: `stu-${stuKey}`,
             alunoId: String(aluno?.id || stuKey),
@@ -1085,7 +1132,7 @@ export async function GET(request: Request) {
             respondidoEmFormatado: null,
             assinanteId: null,
             assinanteNome: null,
-            assinanteCpf: null,
+            assinanteCpf: responsavelCpf ? String(responsavelCpf).trim() : null,
             protocoloToken: null,
             responsavelPrincipalNome: responsavelNome,
             responsavelPrincipalParentesco: responsavelParentesco,
@@ -1267,6 +1314,7 @@ export async function GET(request: Request) {
       comunicadosResult.push({
         comunicadoId: comId,
         comunicadoTitulo: String(row.titulo || aut.titulo || 'Comunicado com Autorização').trim(),
+        comunicadoTexto: String(row.texto || dados.texto || dados.descricao || '').trim(),
         comunicadoAutor: String(row.autor || dados.autorNome || aut.criadoPor?.nome || 'Equipe Escolar').trim(),
         comunicadoAutorCargo: dados.autorCargo || aut.criadoPor?.cargo || null,
         comunicadoDataEnvio: dataEnvio,

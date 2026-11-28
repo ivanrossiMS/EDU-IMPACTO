@@ -11,15 +11,57 @@ import {
 } from './types'
 
 const PALETTE = [
-  '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899',
-  '#06b6d4', '#ef4444', '#6366f1', '#14b8a6', '#f97316',
-  '#84cc16', '#a855f7', '#0ea5e9', '#e11d48',
+  '#2563eb', '#059669', '#7c3aed', '#d97706', '#db2777',
+  '#0891b2', '#dc2626', '#4f46e5', '#0d9488', '#ea580c',
+  '#65a30d', '#9333ea', '#0284c7', '#e11d48',
 ]
 
 export function pickColor(seed: string): string {
   let h = 0
   for (let i = 0; i < seed.length; i++) h = seed.charCodeAt(i) + ((h << 5) - h)
   return PALETTE[Math.abs(h) % PALETTE.length]
+}
+
+const SIGLAS_PEDAGOGICAS: Array<[RegExp, string]> = [
+  [/l[ií]ngua portuguesa|portugu[eê]s/i, 'PORT'],
+  [/matem[aá]tica/i, 'MAT'],
+  [/educa[cç][aã]o f[ií]sica/i, 'EDF'],
+  [/educa[cç][aã]o financeira/i, 'EFIN'],
+  [/ensino religioso|religi[aã]o/i, 'EREL'],
+  [/l[ií]ngua inglesa|ingl[eê]s/i, 'ING'],
+  [/l[ií]ngua espanhola|espanhol/i, 'ESP'],
+  [/produ[cç][aã]o de texto/i, 'PTEX'],
+  [/projeto de vida/i, 'PVID'],
+  [/ci[eê]ncias/i, 'CIÊN'],
+  [/biologia/i, 'BIO'],
+  [/f[ií]sica/i, 'FÍS'],
+  [/qu[ií]mica/i, 'QUÍM'],
+  [/hist[oó]ria/i, 'HIST'],
+  [/geografia/i, 'GEO'],
+  [/filosofia/i, 'FILO'],
+  [/sociologia/i, 'SOCI'],
+  [/reda[cç][aã]o/i, 'RED'],
+  [/artes?/i, 'ART'],
+  [/inform[aá]tica|rob[oó]tica|tecnologia|pensamento computacional/i, 'TEC'],
+  [/m[uú]sica/i, 'MÚS'],
+  [/literatura/i, 'LIT'],
+]
+
+export function gerarSiglaDisciplina(nome: string): string {
+  const clean = String(nome || '').trim()
+  if (!clean) return 'DISC'
+  for (const [pattern, sigla] of SIGLAS_PEDAGOGICAS) {
+    if (pattern.test(clean)) return sigla
+  }
+  const words = clean
+    .replace(/\b(de|da|do|das|dos|e|para|com)\b/gi, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (words.length >= 2) {
+    return (words[0].slice(0, 2) + words[1].slice(0, 2)).toUpperCase()
+  }
+  return clean.replace(/\s+/g, '').slice(0, 4).toUpperCase() || 'DISC'
 }
 
 export function dedupeById<T extends { id: string }>(items: T[]): T[] {
@@ -36,13 +78,27 @@ export function dedupeById<T extends { id: string }>(items: T[]): T[] {
 }
 
 export function sanitizeProjeto(projeto: HorarioProjeto): HorarioProjeto {
+  const disciplinas = dedupeById(projeto.disciplinas || []).map(d => {
+    const rawSigla = String(d.sigla || '').trim()
+    const needsFix = !rawSigla || rawSigla === 'ED.' || rawSigla === 'ENSI' || rawSigla === 'REDA' || rawSigla === 'ART.'
+    return {
+      ...d,
+      sigla: needsFix ? gerarSiglaDisciplina(d.nome) : rawSigla,
+    }
+  })
+
   return {
     ...projeto,
     sedes: dedupeById(projeto.sedes || []),
     modelosHorario: dedupeById(projeto.modelosHorario || []),
     ambientes: dedupeById(projeto.ambientes || []),
-    professores: dedupeById(projeto.professores || []),
-    disciplinas: dedupeById(projeto.disciplinas || []),
+    professores: dedupeById(projeto.professores || []).map(p => ({
+      ...p,
+      maxJanelasDia: typeof p.maxJanelasDia === 'number' ? p.maxJanelasDia : 1,
+      maxDiasSemana: typeof p.maxDiasSemana === 'number' ? p.maxDiasSemana : 5,
+      evitarTrocaSedeMesmoTurno: p.evitarTrocaSedeMesmoTurno !== false,
+    })),
+    disciplinas,
     turmas: dedupeById(projeto.turmas || []),
     alocacoes: dedupeById(projeto.alocacoes || []),
     cenarios: dedupeById(projeto.cenarios || []),
@@ -147,31 +203,32 @@ export function buildProjetoFromSchoolData(params: {
     { id: 'AMB-INFO-1', nome: 'Sala de Informática', tipo: 'informatica', unidadeId: sedes[0].id, capacidadeSimultanea: 1 },
   ]
 
-  // 3. Disciplinas
-  const disciplinas: DisciplinaHorarioConfig[] = (disciplinasRaw || [])
-    .filter((d: any) => d && d.nome && d.situacao !== 'inativa')
-    .map((d: any) => {
-      const nomeLower = String(d.nome).toLowerCase()
-      const isQuadra = nomeLower.includes('física') || nomeLower.includes('fisica') || nomeLower.includes('esport')
-      const isPesada =
-        nomeLower.includes('matem') ||
-        nomeLower.includes('portugu') ||
-        nomeLower.includes('física') ||
-        nomeLower.includes('química')
-      return {
-        id: String(d.id || d.codigo || d.nome),
-        nome: d.nome,
-        sigla: (d.nome as string)
-          .replace(/língua\s+/i, '')
-          .replace(/educação\s+/i, 'Ed. ')
-          .slice(0, 4)
-          .toUpperCase(),
-        cor: pickColor(d.nome),
-        ambientePadraoId: isQuadra ? 'AMB-QUADRA-1' : undefined,
-        pesoCognitivo: isPesada ? 'alto' : 'medio',
-        evitarUltimosHorarios: isPesada,
-      }
+  // 3. Disciplinas (deduplicadas por nome normalizado)
+  const seenDiscNames = new Set<string>()
+  const disciplinas: DisciplinaHorarioConfig[] = []
+  for (const d of disciplinasRaw || []) {
+    if (!d || !d.nome || d.situacao === 'inativa') continue
+    const nomeNorm = String(d.nome).trim().toLowerCase()
+    if (!nomeNorm || seenDiscNames.has(nomeNorm)) continue
+    seenDiscNames.add(nomeNorm)
+    const isQuadra = nomeNorm.includes('física') || nomeNorm.includes('fisica') || nomeNorm.includes('esport')
+    const isPesada =
+      nomeNorm.includes('matem') ||
+      nomeNorm.includes('portugu') ||
+      nomeNorm === 'física' ||
+      nomeNorm === 'fisica' ||
+      nomeNorm.includes('química') ||
+      nomeNorm.includes('quimica')
+    disciplinas.push({
+      id: String(d.id || d.codigo || d.nome),
+      nome: String(d.nome).trim(),
+      sigla: gerarSiglaDisciplina(d.nome),
+      cor: pickColor(d.nome),
+      ambientePadraoId: isQuadra ? 'AMB-QUADRA-1' : undefined,
+      pesoCognitivo: isPesada ? 'alto' : 'medio',
+      evitarUltimosHorarios: isPesada,
     })
+  }
 
   // 4. Professores (prioriza cargos docentes; se nenhum cargo explícito, inclui ativos para fácil seleção)
   const activeFuncs = (funcionariosRaw || []).filter(
