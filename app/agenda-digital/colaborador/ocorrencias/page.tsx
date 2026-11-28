@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { 
   AlertTriangle, AlertCircle, CheckCircle2, ShieldCheck, FileText, 
   Filter, Search, Users, X, Clock, Sparkles, ChevronRight, Calendar, 
-  ArrowRight, Eye, Check, Layers, UserCheck, ShieldAlert, MessageSquare, BellRing
+  ArrowRight, Eye, Check, Layers, UserCheck, ShieldAlert, MessageSquare, BellRing, Paperclip 
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useApiQuery } from '@/hooks/useApi'
@@ -16,6 +16,9 @@ import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import { useCollaboratorTurmas } from '../hooks/useCollaboratorTurmas'
 import { TurmaDropdown } from '../components/TurmaDropdown'
 import ReenviarPushModal from '@/components/ocorrencias/ReenviarPushModal'
+import { OcorrenciaAnexoCard } from '@/components/ocorrencias/OcorrenciaAnexoCard'
+import { OcorrenciaAssinaturaComprovante } from '@/components/ocorrencias/OcorrenciaAssinaturaComprovante'
+import { getOcorrenciaAnexo, normalizeOcorrenciaRecord } from '@/lib/utils/ocorrenciaAnexo'
 
 export default function ColaboradorOcorrenciasPage() {
   const {
@@ -116,27 +119,37 @@ export default function ColaboradorOcorrenciasPage() {
   const allOcorrencias: any[] = useMemo(() => {
     if (!rawOcorrencias) return []
     const list = Array.isArray(rawOcorrencias) ? rawOcorrencias : (rawOcorrencias.data || [])
-    return list.map((o: any) => {
+    return list.map((rawItem: any) => {
+      const o = normalizeOcorrenciaRecord(rawItem)
       const ano = o.ano || (o.data ? o.data.substring(0, 4) : new Date(o.created_at || Date.now()).getFullYear().toString())
 
-      // Extrair linhas de lançamento
+      // Extrair linhas de lançamento e confirmação
       const lines = (o.descricao || '').split('\n')
       let lancadoPor = ''
+      let confirmadoResumo = ''
       const descLines: string[] = []
       lines.forEach((line: string) => {
         if (line.startsWith('[Lançado por:')) {
           lancadoPor = line.replace('[Lançado por: ', '').replace(']', '')
-        } else if (!line.startsWith('[Editado por:') && !line.startsWith('[Confirmado por:')) {
+        } else if (line.startsWith('[Confirmado por:')) {
+          confirmadoResumo = line.replace('[Confirmado por:', '').replace(/\]$/, '').trim()
+        } else if (!line.startsWith('[Editado por:')) {
           descLines.push(line)
         }
       })
       const cleanedDesc = descLines.join('\n').trim()
+      if (!confirmadoResumo && (o.responsavel_ciencia || o.data_ciencia)) {
+        const dtStr = o.data_ciencia ? new Date(o.data_ciencia).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''
+        confirmadoResumo = [o.responsavel_ciencia, dtStr ? `em ${dtStr}` : ''].filter(Boolean).join(' ')
+      }
 
       return {
         ...o,
         anoStr: String(ano),
         cleanedDesc: cleanedDesc || o.descricao || '',
         lancadoPor: lancadoPor || o.responsavel || 'Coordenação',
+        confirmadoResumo,
+        hasAnexo: Boolean(getOcorrenciaAnexo(o)),
         alunoIdStr: String(o.aluno_id || o.alunoId || '')
       }
     })
@@ -829,6 +842,23 @@ export default function ColaboradorOcorrenciasPage() {
                             </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              {o.hasAnexo && (
+                                <span style={{
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  padding: '4px 8px',
+                                  borderRadius: 8,
+                                  background: '#eff6ff',
+                                  color: '#2563eb',
+                                  border: '1px solid #bfdbfe',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4
+                                }}>
+                                  <Paperclip size={11} />
+                                  <span>Anexo</span>
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setResendPushOc({ ...o, alunoNome: o.alunoNome || aluno?.nome })}
@@ -906,7 +936,7 @@ export default function ColaboradorOcorrenciasPage() {
                           </div>
 
                           {/* Descrição */}
-                          <div style={{ fontSize: 14, color: '#334155', lineHeight: 1.6, background: '#ffffff', padding: '4px 0' }}>
+                          <div style={{ fontSize: 14, color: '#334155', lineHeight: 1.6, background: '#ffffff', padding: '4px 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                             {shouldTruncate ? descText.slice(0, 120).trim() + '...' : descText}
                             {descText.length > 120 && (
                               <button
@@ -925,6 +955,16 @@ export default function ColaboradorOcorrenciasPage() {
                               </button>
                             )}
                           </div>
+
+                          {/* Anexo / Evidência */}
+                          {o.hasAnexo && (
+                            <OcorrenciaAnexoCard
+                              ocorrencia={o}
+                              variant="clean"
+                              compact
+                              label="Arquivo / Evidência Anexa"
+                            />
+                          )}
                         </div>
                       </motion.div>
                     )
@@ -1370,6 +1410,16 @@ export default function ColaboradorOcorrenciasPage() {
                               </p>
                             </div>
 
+                            {/* Anexo / Evidência no Drilldown */}
+                            {o.hasAnexo && (
+                              <OcorrenciaAnexoCard
+                                ocorrencia={o}
+                                variant="clean"
+                                compact
+                                label="Arquivo / Evidência Anexa"
+                              />
+                            )}
+
                             {/* Status de ciência do responsável */}
                             <div style={{
                               marginTop: 10,
@@ -1387,7 +1437,11 @@ export default function ColaboradorOcorrenciasPage() {
                               {o.ciencia_responsavel ? (
                                 <>
                                   <CheckCircle2 size={13} strokeWidth={2.5} style={{ flexShrink: 0 }} />
-                                  <span>Responsável ciente deste registro</span>
+                                  <span>
+                                    {o.confirmadoResumo
+                                      ? `Responsável ciente (${o.confirmadoResumo})`
+                                      : 'Responsável ciente deste registro'}
+                                  </span>
                                 </>
                               ) : (
                                 <>
@@ -1396,6 +1450,11 @@ export default function ColaboradorOcorrenciasPage() {
                                 </>
                               )}
                             </div>
+
+                            {/* Comprovante de Assinatura Digital (quando cientificado com anexo) */}
+                            {o.assinatura_digital && (
+                              <OcorrenciaAssinaturaComprovante ocorrencia={o} compact />
+                            )}
                           </div>
                         </div>
                       )

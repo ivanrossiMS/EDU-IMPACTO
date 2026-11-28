@@ -9,6 +9,16 @@ import {
   resolveAlunoRecordForOcorrencia,
 } from '@/lib/server/ocorrenciasPushHelper'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
+import {
+  getOcorrenciaAnexo,
+  normalizeOcorrenciaRecord,
+  parseOcorrenciaDados,
+} from '@/lib/utils/ocorrenciaAnexo'
+import { validarCPF } from '@/lib/contracts/sealUtils'
+import {
+  buildOcorrenciaAssinaturaDigital,
+  verifyOcorrenciaAssinaturaDigital,
+} from '@/lib/server/ocorrenciaAssinatura'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -50,7 +60,11 @@ export async function GET(request: Request) {
     if (!isStaff && !isAllowedStudent(alunoId)) {
       return NextResponse.json({ error: 'Acesso negado.' }, { status: 403 })
     }
-    query = query.or(`aluno_id.eq.${alunoId},dados->>aluno_id.eq.${alunoId},dados->>alunoId.eq.${alunoId}`)
+    const cleanId = String(alunoId).replace(/^a_?/, '').trim()
+    const unpaddedId = cleanId.replace(/^0+/, '')
+    const idTokens = Array.from(new Set([alunoId.trim(), cleanId, unpaddedId].filter(Boolean)))
+    const inTokens = `(${idTokens.map(t => `"${t.replace(/"/g, '')}"`).join(',')})`
+    query = query.or(`aluno_id.in.${inTokens},dados->>aluno_id.in.${inTokens},dados->>alunoId.in.${inTokens}`)
   } else if (alunoIds) {
     let ids = alunoIds.split(',').map(id => id.trim()).filter(Boolean)
     if (!isStaff) {
@@ -118,19 +132,19 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.json(ocorrencias.map(row => {
-    const turmaId = row.dados?.turma_id || row.dados?.turma;
-    const resolvedAlunoId = String(row.aluno_id || row.dados?.alunoId || row.dados?.aluno_id || '').replace(/^a_?/, '').trim();
-    const resolvedAno = String(row.dados?.ano || row.dados?.ano_letivo || row.dados?.anoLetivo || (row.data ? String(row.data).slice(0, 4) : '') || '').trim();
-    return { 
-      ...row, 
-      ...(row.dados || {}),
-      ano: resolvedAno || undefined,
-      alunoId: resolvedAlunoId,
-      aluno_id: resolvedAlunoId,
-      turmaNome: turmaId && turmasDict[turmaId] ? turmasDict[turmaId] : (row.dados?.turmaNome || row.dados?.turma || row.turma || turmaId)
-    };
-  }))
+  return NextResponse.json(
+    ocorrencias.map(row => {
+      const normalized = normalizeOcorrenciaRecord(row, turmasDict)
+      if (normalized.assinatura_digital) {
+        const check = verifyOcorrenciaAssinaturaDigital(normalized)
+        return {
+          ...normalized,
+          assinatura_integridade_ok: check.valid,
+        }
+      }
+      return normalized
+    })
+  )
 }
 
 export async function POST(request: Request) {
@@ -141,7 +155,7 @@ export async function POST(request: Request) {
     dbUser?.nome ||
     user.user_metadata?.nome ||
     user.user_metadata?.name ||
-    (user.email ? user.email.split('@')[0] : 'Colaborador')
+    (user.email && !user.email.endsWith('@impactoedu.local') ? user.email.split('@')[0] : (isStaff ? 'Colaborador' : 'Responsável'))
   const senderCargo = cargo || perfil || dbUser?.cargo || dbUser?.perfil || (isStaff ? 'Colaborador(a)' : 'Responsável')
   const senderFoto = dbUser?.dados?.foto || dbUser?.dados?.avatar || user.user_metadata?.foto || null
   const effectiveSenderId = dbUser?.id || user.id
@@ -240,44 +254,134 @@ export async function POST(request: Request) {
     }
 
     let row = buildRow(body, isStaff ? senderName : undefined, isStaff ? effectiveSenderId : undefined)
-    if (isStaff && body.id && !(row.dados as any)?.push_historico) {
+    if (isStaff && body.id) {
       const { data: existingForHistory } = await supabase
         .from('ocorrencias')
         .select('dados')
         .eq('id', body.id)
         .maybeSingle()
-      const existingPushHist = existingForHistory?.dados?.push_historico
-      if (Array.isArray(existingPushHist) && existingPushHist.length > 0) {
-        row = {
-          ...row,
-          dados: {
-            ...(row.dados || {}),
-            push_historico: existingPushHist,
-          },
-        }
+      const existingDados = parseOcorrenciaDados(existingForHistory?.dados)
+      const existingPushHist = existingDados.push_historico
+      const currentDados = parseOcorrenciaDados(row.dados)
+      row = {
+        ...row,
+        dados: {
+          ...currentDados,
+          ...(Array.isArray(existingPushHist) && existingPushHist.length > 0 && !currentDados.push_historico
+            ? { push_historico: existingPushHist }
+            : {}),
+          ...(existingDados.leituras && !currentDados.leituras ? { leituras: existingDados.leituras } : {}),
+          ...(isUndoCiencia
+            ? {
+                ciencia_responsavel: false,
+                data_ciencia: null,
+                responsavel_ciencia: null,
+                assinatura_digital: null,
+              }
+            : {
+                ...(existingDados.data_ciencia && !currentDados.data_ciencia
+                  ? { data_ciencia: existingDados.data_ciencia }
+                  : {}),
+                ...(existingDados.responsavel_ciencia && !currentDados.responsavel_ciencia
+                  ? { responsavel_ciencia: existingDados.responsavel_ciencia }
+                  : {}),
+                ...(existingDados.assinatura_digital && !currentDados.assinatura_digital
+                  ? { assinatura_digital: existingDados.assinatura_digital }
+                  : {}),
+              }),
+        },
       }
     }
     if (!isStaff && isCienciaAction) {
+      const metaPerfil = String(user.user_metadata?.perfil || '').trim().toLowerCase()
+      const metaCargo = String(user.user_metadata?.cargo || '').trim().toLowerCase()
+      const isAlunoSignAttempt =
+        cargo.toLowerCase() === 'aluno' ||
+        metaPerfil === 'aluno' ||
+        metaCargo === 'aluno' ||
+        (Boolean(user.user_metadata?.aluno_id) && !user.user_metadata?.responsavel_id && metaCargo !== 'responsável')
+      if (isAlunoSignAttempt) {
+        return NextResponse.json(
+          { error: 'Apenas responsáveis podem assinar ciência de ocorrências.' },
+          { status: 403 }
+        )
+      }
+
       // Família/Responsável só pode registrar ciência em ocorrência já existente, sem adulterar texto/tipo/status
       const { data: existingOc } = await supabase.from('ocorrencias').select('*').eq('id', body.id).maybeSingle()
       if (!existingOc) {
         return NextResponse.json({ error: 'Ocorrência não encontrada.' }, { status: 404 })
       }
       const allowedAlunoIds = await getAuthorizedAlunoIdsForUser(user)
-      const ocAlunoId = String(existingOc.aluno_id || existingOc.dados?.alunoId || existingOc.dados?.aluno_id || '').replace(/^a_?/, '').trim()
+      const existingDados = parseOcorrenciaDados(existingOc.dados)
+      const ocAlunoId = String(existingOc.aluno_id || existingDados.alunoId || existingDados.aluno_id || '').replace(/^a_?/, '').trim()
       const ocAlunoUnpadded = ocAlunoId.replace(/^0+/, '')
       if (!ocAlunoId || (!allowedAlunoIds.has(ocAlunoId) && (!ocAlunoUnpadded || !allowedAlunoIds.has(ocAlunoUnpadded)))) {
         return NextResponse.json({ error: 'Acesso negado para registrar ciência nesta ocorrência.' }, { status: 403 })
       }
-      const existingDados = typeof existingOc.dados === 'object' && existingOc.dados ? existingOc.dados : {}
-      const incomingDados = typeof body.dados === 'object' && body.dados ? body.dados : {}
+
+      // Idempotência: se já foi assinada digitalmente, preserva o registro criptográfico original
+      if (existingDados.ciencia_responsavel && existingDados.assinatura_digital) {
+        const existingNorm = normalizeOcorrenciaRecord(existingOc)
+        const check = verifyOcorrenciaAssinaturaDigital(existingNorm)
+        return NextResponse.json({ ...existingNorm, assinatura_integridade_ok: check.valid }, { status: 200 })
+      }
+
+      const incomingDados = parseOcorrenciaDados(body.dados)
+      const resolvedRespCiencia = String(
+        body.responsavel_ciencia ||
+          incomingDados.responsavel_ciencia ||
+          existingDados.responsavel_ciencia ||
+          senderName ||
+          'Responsável'
+      ).trim()
+
+      const anexo = getOcorrenciaAnexo(existingOc)
+      let assinaturaDigital: any = existingDados.assinatura_digital || null
+      let signedTimestamp =
+        body.data_ciencia ?? incomingDados.data_ciencia ?? existingDados.data_ciencia ?? new Date().toISOString()
+
+      if (anexo) {
+        const rawCpf =
+          body.cpf_ciencia ??
+          body.cpfResponsavel ??
+          body.cpf ??
+          incomingDados.cpf_ciencia ??
+          incomingDados.cpfResponsavel
+
+        if (!rawCpf || !String(rawCpf).trim()) {
+          return NextResponse.json(
+            { error: 'O CPF do responsável é obrigatório para assinar ciência de ocorrência com arquivo anexo.' },
+            { status: 400 }
+          )
+        }
+        if (!validarCPF(String(rawCpf))) {
+          return NextResponse.json(
+            { error: 'O CPF informado é inválido. Certifique-se de preencher os 11 dígitos corretamente.' },
+            { status: 400 }
+          )
+        }
+
+        assinaturaDigital = await buildOcorrenciaAssinaturaDigital({
+          existingOc,
+          anexo,
+          cpfRaw: String(rawCpf),
+          signatarioNome: resolvedRespCiencia,
+          signatarioUsuarioId: user.id,
+          signatarioEmail: user.email || null,
+          requestHeaders: request.headers,
+        })
+        signedTimestamp = assinaturaDigital.assinadoEm
+      }
+
       row = {
         ...existingOc,
         dados: {
           ...existingDados,
-          ciencia_responsavel: body.ciencia_responsavel ?? incomingDados.ciencia_responsavel ?? true,
-          data_ciencia: body.data_ciencia ?? incomingDados.data_ciencia ?? new Date().toISOString(),
-          responsavel_ciencia: body.responsavel_ciencia ?? incomingDados.responsavel_ciencia ?? existingDados.responsavel_ciencia,
+          ciencia_responsavel: true,
+          data_ciencia: signedTimestamp,
+          responsavel_ciencia: resolvedRespCiencia,
+          ...(assinaturaDigital ? { assinatura_digital: assinaturaDigital } : {}),
         },
       }
     }
@@ -378,9 +482,12 @@ export async function POST(request: Request) {
       await Promise.allSettled(pushTasks)
     })
 
-    const resolvedId = String(data.aluno_id || (data.dados as any)?.alunoId || '').replace(/^a_?/, '').trim()
-    const resolvedAno = String((data.dados as any)?.ano || (data.dados as any)?.ano_letivo || (data.data ? String(data.data).slice(0, 4) : '') || '').trim()
-    return NextResponse.json({ ...data, ...(data.dados || {}), ano: resolvedAno || undefined, alunoId: resolvedId, aluno_id: resolvedId }, { status: 201 })
+    const normalizedResp = normalizeOcorrenciaRecord(data)
+    if (normalizedResp.assinatura_digital) {
+      const check = verifyOcorrenciaAssinaturaDigital(normalizedResp)
+      return NextResponse.json({ ...normalizedResp, assinatura_integridade_ok: check.valid }, { status: 201 })
+    }
+    return NextResponse.json(normalizedResp, { status: 201 })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 400 })
   }
@@ -401,13 +508,27 @@ export async function DELETE(request: Request) {
 }
 
 function buildRow(o: any, senderName?: string, senderId?: string) {
-  const { id, alunoId, aluno_id, tipoId, tipo_id, descricao, data, status, ...rest } = o
+  const {
+    id,
+    alunoId,
+    aluno_id,
+    tipoId,
+    tipo_id,
+    descricao,
+    data,
+    status,
+    dados: _ignoredDados,
+    created_at: _ignoredCreatedAt,
+    createdAt: _ignoredCreatedAtCamel,
+    ...rest
+  } = o
   const resolvedAlunoId = String(alunoId || aluno_id || '').replace(/^a_?/, '').trim()
   const effectiveResponsavel =
     rest.responsavel && rest.responsavel !== 'Colaborador'
       ? rest.responsavel
       : (senderName || rest.responsavel || 'Colaborador')
   const resolvedAno = String(rest.ano || rest.anoLetivo || rest.ano_letivo || (data ? String(data).slice(0, 4) : '') || '').trim()
+  const anexoUrl = String(rest.anexoUrl ?? rest.anexo_url ?? '').trim()
   return {
     id: id || `OC-${Date.now()}-${Math.random().toString(36).slice(2,6)}`,
     aluno_id: resolvedAlunoId,
@@ -417,6 +538,10 @@ function buildRow(o: any, senderName?: string, senderId?: string) {
     status: status || 'aberta',
     dados: {
       ...rest,
+      anexoUrl,
+      anexoNome: anexoUrl ? String(rest.anexoNome ?? rest.anexo_nome ?? '').trim() : '',
+      anexoTipo: anexoUrl ? String(rest.anexoTipo ?? rest.anexo_tipo ?? '').trim() : '',
+      anexoTamanho: anexoUrl ? Number(rest.anexoTamanho ?? rest.anexo_tamanho ?? 0) : 0,
       ano: resolvedAno || rest.ano,
       responsavel: effectiveResponsavel,
       registradoPor: rest.registradoPor || effectiveResponsavel,

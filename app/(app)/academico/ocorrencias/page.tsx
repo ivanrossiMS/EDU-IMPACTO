@@ -5,8 +5,12 @@ import { isAlunoCursandoTurma, getAlunoTurmaCursando } from '@/lib/studentTurmaU
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useApiQuery } from '@/hooks/useApi'
 import { useApp } from '@/lib/context'
-import { compressImage, compressVideo } from '@/lib/mediaCompressor'
+import { compressImage, compressVideo, compressPDF } from '@/lib/mediaCompressor'
 import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
+import { resolveMimeType } from '@/lib/upload/mimeUtils'
+import { OcorrenciaAnexoCard } from '@/components/ocorrencias/OcorrenciaAnexoCard'
+import { OcorrenciaAssinaturaComprovante } from '@/components/ocorrencias/OcorrenciaAssinaturaComprovante'
+import { getOcorrenciaAnexo, normalizeOcorrenciaRecord, openOcorrenciaAnexoExternally } from '@/lib/utils/ocorrenciaAnexo'
 import { Skeleton } from '@/components/skeletons/Skeleton'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
@@ -869,37 +873,61 @@ function OcorrenciaModal({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {form.anexoNome}
+                        {form.anexoNome || 'Arquivo Anexo'}
                       </div>
                       <div style={{ fontSize: '11px', color: '#64748b' }}>
                         {form.anexoTamanho ? (form.anexoTamanho / 1024).toFixed(1) : 0} KB
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      s('anexoUrl', '')
-                      s('anexoNome', '')
-                      s('anexoTipo', '')
-                      s('anexoTamanho', 0)
-                    }}
-                    style={{
-                      border: 'none',
-                      background: '#fee2e2',
-                      color: '#ef4444',
-                      width: 30,
-                      height: 30,
-                      borderRadius: '8px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => openOcorrenciaAnexoExternally(form.anexoUrl || '', form.anexoNome, false)}
+                      title="Visualizar anexo"
+                      style={{
+                        border: '1px solid #cbd5e1',
+                        background: '#fff',
+                        color: '#2563eb',
+                        height: 30,
+                        padding: '0 10px',
+                        borderRadius: '8px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <ExternalLink size={13} /> Abrir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        s('anexoUrl', '')
+                        s('anexoNome', '')
+                        s('anexoTipo', '')
+                        s('anexoTamanho', 0)
+                      }}
+                      title="Remover anexo"
+                      style={{
+                        border: 'none',
+                        background: '#fee2e2',
+                        color: '#ef4444',
+                        width: 30,
+                        height: 30,
+                        borderRadius: '8px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <label
@@ -926,7 +954,7 @@ function OcorrenciaModal({
                     <>
                       <Paperclip size={15} style={{ color: '#64748b' }} />
                       <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#475569' }}>
-                        Clique para anexar documento ou foto (Máx: 10MB)
+                        Clique para anexar documento ou foto (Máx: 50MB)
                       </span>
                     </>
                   )}
@@ -937,17 +965,21 @@ function OcorrenciaModal({
                     onChange={async e => {
                       const file = e.target.files?.[0]
                       if (!file) return
-                      if (file.size > 100 * 1024 * 1024) {
-                        alert('Arquivo muito grande! Máximo 100MB.')
+                      if (file.size > 50 * 1024 * 1024) {
+                        alert('Arquivo muito grande! Máximo 50MB.')
+                        e.target.value = ''
                         return
                       }
                       setIsUploading(true)
                       try {
                         let fileToUpload: File = file
-                        if (file.type.startsWith('image/')) {
+                        const detectedMime = resolveMimeType(file.name, file.type)
+                        if (detectedMime.startsWith('image/')) {
                           fileToUpload = await compressImage(file, { quality: 0.8, format: 'image/webp' })
-                        } else if (file.type.startsWith('video/')) {
+                        } else if (detectedMime.startsWith('video/')) {
                           fileToUpload = (await compressVideo(file, () => {})) as File
+                        } else if (detectedMime === 'application/pdf' && file.size > 300 * 1024) {
+                          fileToUpload = await compressPDF(file)
                         }
 
                         const uploadRes = await uploadFileToSupabase({
@@ -962,9 +994,10 @@ function OcorrenciaModal({
                           return
                         }
 
+                        const finalMime = resolveMimeType(fileToUpload.name, fileToUpload.type)
                         s('anexoUrl', uploadRes.url)
                         s('anexoNome', fileToUpload.name)
-                        s('anexoTipo', fileToUpload.type)
+                        s('anexoTipo', finalMime)
                         s('anexoTamanho', fileToUpload.size)
                       } catch {
                         alert('Erro na conexão ao enviar anexo.')
@@ -981,6 +1014,7 @@ function OcorrenciaModal({
 
           <div style={{ display: 'flex', gap: 12, marginTop: 24, justifyContent: 'flex-end' }}>
             <button
+              type="button"
               style={{
                 height: '42px',
                 padding: '0 20px',
@@ -997,25 +1031,27 @@ function OcorrenciaModal({
               Cancelar
             </button>
             <button
+              type="button"
+              disabled={isUploading}
               style={{
                 height: '42px',
                 padding: '0 24px',
-                background: 'linear-gradient(135deg, #1e40af, #2563eb)',
+                background: isUploading ? '#94a3b8' : 'linear-gradient(135deg, #1e40af, #2563eb)',
                 color: '#fff',
                 border: 'none',
                 borderRadius: '12px',
                 fontSize: '13px',
                 fontWeight: 700,
-                cursor: 'pointer',
+                cursor: isUploading ? 'not-allowed' : 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
-                boxShadow: '0 8px 20px -4px rgba(37, 99, 235, 0.35)',
+                boxShadow: isUploading ? 'none' : '0 8px 20px -4px rgba(37, 99, 235, 0.35)',
               }}
               onClick={onSave}
             >
-              <CheckCircle size={16} />
-              <span>Salvar Ocorrência</span>
+              {isUploading ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle size={16} />}
+              <span>{isUploading ? 'Enviando anexo...' : 'Salvar Ocorrência'}</span>
             </button>
           </div>
         </div>
@@ -1048,7 +1084,10 @@ export default function OcorrenciasPage() {
     `/api/alunos?all=true&lightweight=true`
   )
 
-  const ocorrencias = rawOcorrencias || []
+  const ocorrencias = useMemo(
+    () => (Array.isArray(rawOcorrencias) ? rawOcorrencias.map(o => normalizeOcorrenciaRecord(o)) : []),
+    [rawOcorrencias]
+  )
   const turmas = (rawTurmas as any)?.data || []
   const alunos = (rawAlunos as any)?.data || rawAlunos || []
 
@@ -1441,9 +1480,12 @@ export default function OcorrenciasPage() {
       now.toLocaleDateString('pt-BR') + ' às ' + now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
     const confirmInfo = `[Confirmado por: ${currentUser?.nome || 'Usuário'} em ${dataHora}]`
 
+    const { dados: _d, created_at: _ca, createdAt: _cac, ...cleanOc } = oc
     const payload = {
-      ...oc,
+      ...cleanOc,
       ciencia_responsavel: true,
+      data_ciencia: now.toISOString(),
+      responsavel_ciencia: currentUser?.nome || 'Equipe Escolar',
       descricao: oc.descricao ? `${oc.descricao}\n${confirmInfo}` : confirmInfo,
     }
     try {
@@ -1464,12 +1506,15 @@ export default function OcorrenciasPage() {
     const oc = ocorrencias.find(o => o.id === id)
     if (!oc) return
 
-    const lines = oc.descricao.split('\n')
+    const lines = String(oc.descricao || '').split('\n')
     const filteredLines = lines.filter((l: string) => !l.startsWith('[Confirmado por:'))
 
+    const { dados: _d, created_at: _ca, createdAt: _cac, ...cleanOc } = oc
     const payload = {
-      ...oc,
+      ...cleanOc,
       ciencia_responsavel: false,
+      data_ciencia: null,
+      responsavel_ciencia: null,
       descricao: filteredLines.join('\n').trim(),
     }
     try {
@@ -1507,17 +1552,27 @@ export default function OcorrenciasPage() {
     const win = window.open('', '_blank')
     if (!win) return
     const parsed = parseOcorrenciaDescricao(oc.descricao)
+    const anexo = getOcorrenciaAnexo(oc)
+    const sig = oc.assinatura_digital || oc.dados?.assinatura_digital
     win.document.write(
-      `<html><head><title>Ocorrência — ${oc.alunoNome}</title><style>body{font-family:Arial,sans-serif;padding:32px;color:#0f172a;line-height:1.6}h1{font-size:20px;margin-bottom:4px}.meta{color:#475569;font-size:13px;margin-bottom:20px}.box{border:1px solid #cbd5e1;border-radius:8px;padding:16px;background:#f8fafc;margin-bottom:20px}.sig{margin-top:60px;display:flex;justify-content:space-between;gap:40px}.sig div{flex:1;border-top:1px solid #334155;padding-top:8px;text-align:center;font-size:12px}</style></head><body>`
+      `<html><head><title>Ocorrência — ${oc.alunoNome}</title><style>body{font-family:Arial,sans-serif;padding:32px;color:#0f172a;line-height:1.6}h1{font-size:20px;margin-bottom:4px}.meta{color:#475569;font-size:13px;margin-bottom:20px}.box{border:1px solid #cbd5e1;border-radius:8px;padding:16px;background:#f8fafc;margin-bottom:20px}.sig{margin-top:60px;display:flex;justify-content:space-between;gap:40px}.sig div{flex:1;border-top:1px solid #334155;padding-top:8px;text-align:center;font-size:12px}.dig{border:1px solid #a7f3d0;background:#f0fdf4;border-radius:8px;padding:12px 16px;font-size:12px;margin-top:16px}.hash{font-family:monospace;font-size:10.5px;word-break:break-all;color:#065f46}</style></head><body>`
     )
     win.document.write(`<h1>Registro de Ocorrência Disciplinar</h1>`)
     win.document.write(
       `<div class="meta"><strong>Aluno(a):</strong> ${oc.alunoNome} &nbsp;|&nbsp; <strong>Turma:</strong> ${oc.turmaNome || oc.turma || '—'} &nbsp;|&nbsp; <strong>Data:</strong> ${formatDateBR(oc.data)}</div>`
     )
     win.document.write(`<div class="box"><strong>Descrição da Ocorrência:</strong><br/>${parsed.textoLimpo}</div>`)
+    if (anexo) {
+      win.document.write(`<p style="font-size:13px"><strong>Arquivo / Evidência Anexa:</strong> ${anexo.name}${anexo.sizeLabel ? ` (${anexo.sizeLabel})` : ''}</p>`)
+    }
     win.document.write(
       `<p style="font-size:13px"><strong>Responsável pelo registro:</strong> ${oc.responsavel || '—'}<br/><strong>Status de Ciência:</strong> ${oc.ciencia_responsavel ? 'Confirmada pelos responsáveis' : 'Aguardando ciência dos responsáveis'}</p>`
     )
+    if (sig) {
+      win.document.write(
+        `<div class="dig"><strong>Assinatura Digital Comprovada (${sig.protocolo})</strong><br/>Signatário: ${sig.signatarioNome} • CPF: ${sig.signatarioCpfMascarado} • Data/Hora: ${sig.dataHoraFormatada || sig.assinadoEm}<br/><div class="hash">SHA-256 Assinatura: ${sig.assinaturaHashSha256}</div><div class="hash">SHA-256 Anexo: ${sig.anexoHashSha256}</div></div>`
+      )
+    }
     win.document.write(
       `<div class="sig"><div>Assinatura da Coordenação / Escola</div><div>Assinatura do Responsável Legal</div></div>`
     )
@@ -2351,73 +2406,17 @@ export default function OcorrenciasPage() {
                     </div>
 
                     {/* Anexo se existir */}
-                    {activeOc.anexoUrl && (
-                      <div
-                        style={{
-                          padding: '16px',
-                          borderRadius: 14,
-                          background: '#f0f9ff',
-                          border: '1px solid #bae6fd',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 12,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                          <div
-                            style={{
-                              width: 38,
-                              height: 38,
-                              borderRadius: 10,
-                              background: '#e0f2fe',
-                              color: '#0284c7',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Paperclip size={18} />
-                          </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontSize: 13,
-                                fontWeight: 700,
-                                color: '#0c4a6e',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {activeOc.anexoNome || 'Documento Anexo'}
-                            </div>
-                            <div style={{ fontSize: 11, color: '#0369a1' }}>Clique para visualizar o arquivo em nova aba</div>
-                          </div>
-                        </div>
+                    {getOcorrenciaAnexo(activeOc) && (
+                      <OcorrenciaAnexoCard
+                        ocorrencia={activeOc}
+                        variant="clean"
+                        label="Arquivo / Evidência Anexa"
+                      />
+                    )}
 
-                        <a
-                          href={activeOc.anexoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            padding: '8px 14px',
-                            borderRadius: 10,
-                            background: '#0284c7',
-                            color: '#fff',
-                            fontSize: 12,
-                            fontWeight: 700,
-                            textDecoration: 'none',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            flexShrink: 0,
-                          }}
-                        >
-                          Abrir <ExternalLink size={13} />
-                        </a>
-                      </div>
+                    {/* Comprovante de Assinatura Digital */}
+                    {activeOc.assinatura_digital && (
+                      <OcorrenciaAssinaturaComprovante ocorrencia={activeOc} />
                     )}
 
                     {/* Trilha de Auditoria */}
@@ -2425,7 +2424,19 @@ export default function OcorrenciasPage() {
                       const pushHist: any[] = Array.isArray(activeOc.push_historico || activeOc.dados?.push_historico)
                         ? (activeOc.push_historico || activeOc.dados?.push_historico)
                         : []
-                      if (!parsed.lancado && !parsed.editado && !parsed.confirmado && pushHist.length === 0) {
+                      const confirmadoAudit =
+                        parsed.confirmado ||
+                        (activeOc.ciencia_responsavel
+                          ? [
+                              activeOc.responsavel_ciencia,
+                              activeOc.data_ciencia
+                                ? `em ${new Date(activeOc.data_ciencia).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`
+                                : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ') || 'Responsável'
+                          : '')
+                      if (!parsed.lancado && !parsed.editado && !confirmadoAudit && pushHist.length === 0) {
                         return null
                       }
                       const lastPush = pushHist[0]
@@ -2460,11 +2471,11 @@ export default function OcorrenciasPage() {
                               </span>
                             </div>
                           )}
-                          {parsed.confirmado && (
+                          {confirmadoAudit && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#475569' }}>
                               <CheckCircle size={13} style={{ color: '#059669', flexShrink: 0 }} />
                               <span>
-                                Ciência confirmada por <strong>{parsed.confirmado}</strong>
+                                Ciência confirmada por <strong>{confirmadoAudit}</strong>
                               </span>
                             </div>
                           )}
