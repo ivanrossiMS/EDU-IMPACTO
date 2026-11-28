@@ -830,77 +830,58 @@ export default function ADOcorrenciasPage() {
                           }}
                         />
 
-                        {/* Card Header: Status Badge + Title + Time + Collapse */}
-                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginTop: 4, marginBottom: 12 }}>
-                          <div style={{ minWidth: 0 }}>
-                            <span
-                              style={{
-                                display: 'inline-block',
-                                fontSize: 10,
-                                fontWeight: 800,
-                                textTransform: 'uppercase',
-                                padding: '3px 9px',
-                                borderRadius: 999,
-                                background: isConfirmada ? '#ecfdf5' : '#fef3c7',
-                                color: isConfirmada ? '#059669' : '#d97706',
-                                border: isConfirmada ? '1px solid #a7f3d0' : '1px solid #fde68a',
-                                letterSpacing: '0.04em',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {isConfirmada ? 'Ciência Confirmada' : 'Aguardando Ciência'}
-                            </span>
-                            <h3 style={{ fontSize: 18, fontWeight: 800, margin: '6px 0 0 0', color: '#0f172a', letterSpacing: '-0.01em', lineHeight: 1.2 }}>
-                              Ocorrência Disciplinar
-                            </h3>
-                          </div>
-
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
-                            <span
-                              style={{
-                                fontSize: 11.5,
-                                fontWeight: 700,
-                                color: '#7c3aed',
-                                background: '#f3e8ff',
-                                padding: '4px 10px',
-                                borderRadius: 999,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              <Calendar size={11} color="#7c3aed" />
-                              {dataStr}
-                            </span>
-
-                            {timeStr && (
+                        {/* Card Header: Status + Collapse na linha superior; Título + Data/Hora abaixo (zero sobreposição) */}
+                        <div style={{ marginTop: 4, marginBottom: collapsedIds[o.id] ? 0 : 12 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <span
                                 style={{
-                                  fontSize: 11.5,
-                                  fontWeight: 700,
-                                  color: '#7c3aed',
-                                  background: '#f3e8ff',
-                                  padding: '4px 10px',
-                                  borderRadius: 999,
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: 4,
+                                  fontSize: 10.5,
+                                  fontWeight: 800,
+                                  textTransform: 'uppercase',
+                                  padding: '3px 10px',
+                                  borderRadius: 999,
+                                  background: isConfirmada ? '#ecfdf5' : '#fef3c7',
+                                  color: isConfirmada ? '#059669' : '#d97706',
+                                  border: isConfirmada ? '1px solid #a7f3d0' : '1px solid #fde68a',
+                                  letterSpacing: '0.04em',
                                   whiteSpace: 'nowrap',
                                 }}
                               >
-                                <Clock size={11} color="#7c3aed" />
-                                {timeStr}
+                                {isConfirmada ? 'Ciência Confirmada' : 'Aguardando Ciência'}
                               </span>
-                            )}
+
+                              {collapsedIds[o.id] && hasAnexo && (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    padding: '3px 8px',
+                                    borderRadius: 999,
+                                    background: '#eff6ff',
+                                    border: '1px solid #bfdbfe',
+                                    color: '#1d4ed8',
+                                  }}
+                                >
+                                  <Paperclip size={11} />
+                                  Anexo
+                                </span>
+                              )}
+                            </div>
 
                             <button
                               type="button"
                               aria-label={collapsedIds[o.id] ? 'Expandir ocorrência' : 'Recolher ocorrência'}
                               onClick={() => setCollapsedIds(p => ({ ...p, [o.id]: !p[o.id] }))}
                               style={{
-                                width: 28,
-                                height: 28,
+                                width: 30,
+                                height: 30,
                                 borderRadius: '50%',
                                 background: '#f8fafc',
                                 border: '1px solid #e2e8f0',
@@ -909,6 +890,7 @@ export default function ADOcorrenciasPage() {
                                 justifyContent: 'center',
                                 cursor: 'pointer',
                                 color: '#64748b',
+                                flexShrink: 0,
                               }}
                             >
                               <svg
@@ -924,27 +906,55 @@ export default function ADOcorrenciasPage() {
                               </svg>
                             </button>
                           </div>
+
+                          <h3 style={{ fontSize: 17.5, fontWeight: 800, margin: 0, color: '#0f172a', letterSpacing: '-0.015em', lineHeight: 1.25 }}>
+                            Ocorrência Disciplinar
+                          </h3>
+
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: 10,
+                              marginTop: 6,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              color: '#64748b',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#6d28d9' }}>
+                              <Calendar size={12} color="#7c3aed" />
+                              {dataStr}
+                            </span>
+                            {timeStr && (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <Clock size={12} color="#94a3b8" />
+                                {timeStr}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {!collapsedIds[o.id] && (
                           <div style={{ animation: 'adFadeIn 0.15s ease' }}>
-                            {/* Floating Aurora Badges: Turma, Autor & Anexo */}
-                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 14 }}>
+                            {/* Metadados leves: Turma & Autor */}
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 12 }}>
                               <span
                                 style={{
-                                  background: '#fdf4ff',
-                                  border: '1px solid #f0abfc',
-                                  color: '#86198f',
+                                  background: '#faf5ff',
+                                  border: '1px solid #e9d5ff',
+                                  color: '#6b21a8',
                                   fontSize: 11.5,
                                   fontWeight: 700,
-                                  padding: '4px 10px',
-                                  borderRadius: 10,
+                                  padding: '3px 9px',
+                                  borderRadius: 999,
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: 5,
                                 }}
                               >
-                                <GraduationCap size={13} color="#a21caf" />
+                                <GraduationCap size={12} color="#7c3aed" />
                                 {turmaStr}
                               </span>
 
@@ -952,63 +962,43 @@ export default function ADOcorrenciasPage() {
                                 style={{
                                   background: '#f8fafc',
                                   border: '1px solid #e2e8f0',
-                                  color: '#334155',
+                                  color: '#475569',
                                   fontSize: 11.5,
                                   fontWeight: 600,
-                                  padding: '4px 10px',
-                                  borderRadius: 10,
+                                  padding: '3px 9px',
+                                  borderRadius: 999,
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: 5,
                                 }}
                               >
-                                <User size={13} color="#64748b" />
+                                <User size={12} color="#64748b" />
                                 {autorStr}
                               </span>
-
-                              {hasAnexo && (
-                                <span
-                                  style={{
-                                    background: '#eff6ff',
-                                    border: '1px solid #bfdbfe',
-                                    color: '#1d4ed8',
-                                    fontSize: 11.5,
-                                    fontWeight: 700,
-                                    padding: '4px 10px',
-                                    borderRadius: 10,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 5,
-                                  }}
-                                >
-                                  <Paperclip size={12} color="#2563eb" />
-                                  Com Anexo
-                                </span>
-                              )}
                             </div>
 
-                            {/* Motivo / Descrição Pedagógica com Aurora Glow sutil */}
+                            {/* Relato Pedagógico leve e legível */}
                             <div
                               style={{
-                                background: 'linear-gradient(135deg, #faf5ff 0%, #ffffff 100%)',
-                                border: '1px solid #f3e8ff',
+                                background: '#f8fafc',
+                                border: '1px solid #e2e8f0',
                                 borderRadius: 14,
                                 padding: '12px 14px',
-                                marginBottom: hasAnexo ? 12 : 16,
-                                fontSize: 13.5,
-                                color: '#475569',
-                                lineHeight: 1.6,
+                                marginBottom: hasAnexo ? 12 : 14,
+                                fontSize: 14,
+                                color: '#1e293b',
+                                lineHeight: 1.55,
                               }}
                             >
-                              <strong style={{ color: '#581c87', display: 'block', fontSize: 11, marginBottom: 4 }}>
-                                Relato Pedagógico:
-                              </strong>
+                              <div style={{ color: '#64748b', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
+                                Relato Pedagógico
+                              </div>
                               <p style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                                 {displayText}
                                 {shouldTruncate && (
                                   <span
                                     onClick={() => setExpandedIds(p => ({ ...p, [o.id]: true }))}
-                                    style={{ color: '#7c3aed', fontWeight: 700, cursor: 'pointer', marginLeft: 4 }}
+                                    style={{ color: '#6d28d9', fontWeight: 700, cursor: 'pointer', marginLeft: 4 }}
                                   >
                                     Ver mais
                                   </span>
@@ -1016,17 +1006,21 @@ export default function ADOcorrenciasPage() {
                               </p>
                             </div>
 
-                            {/* Arquivo / Evidência Anexa (visível antes da assinatura de ciência) */}
+                            {/* Arquivo / Evidência Anexa (abre modal in-app com zoom, download, compartilhar e assinar) */}
                             {hasAnexo && (
                               <OcorrenciaAnexoCard
                                 ocorrencia={o}
                                 variant="aurora"
-                                label="Arquivo / Evidência Anexa"
+                                label="Anexo"
+                                canSign={!isMirroring && !isAlunoLogado && !isConfirmada}
+                                isSigned={isConfirmada}
+                                isSigning={Boolean(signingIds[o.id])}
+                                onRequestSign={() => handleAssinar(o.id)}
                               />
                             )}
 
-                            {/* Botão de Assinar Ciência com Gradiente Aurora */}
-                            {!isMirroring && (!isAlunoLogado || isConfirmada) && (
+                            {/* Botão de Assinar Ciência (exibido quando pendente OU quando confirmada sem certificado digital) */}
+                            {!isMirroring && (!isAlunoLogado || isConfirmada) && (!isConfirmada || !o.assinatura_digital) && (
                               <div>
                                 <button
                                   type="button"
@@ -1039,7 +1033,7 @@ export default function ADOcorrenciasPage() {
                                     border: isConfirmada ? '1px solid #a7f3d0' : 'none',
                                     background: isConfirmada
                                       ? '#ecfdf5'
-                                      : 'linear-gradient(135deg, #7c3aed 0%, #4f46e5 50%, #f59e0b 100%)',
+                                      : 'linear-gradient(135deg, #6366f1 0%, #7c3aed 55%, #ec4899 100%)',
                                     color: isConfirmada ? '#059669' : '#ffffff',
                                     fontWeight: 800,
                                     fontSize: 13.5,
@@ -1050,7 +1044,7 @@ export default function ADOcorrenciasPage() {
                                     cursor: signingIds[o.id] || isConfirmada ? 'default' : 'pointer',
                                     boxShadow: isConfirmada
                                       ? 'none'
-                                      : '0 8px 20px rgba(124, 58, 237, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35)',
+                                      : '0 8px 20px rgba(99, 102, 241, 0.25)',
                                   }}
                                 >
                                   {signingIds[o.id] ? (

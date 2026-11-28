@@ -207,3 +207,24 @@ test('Assinatura Digital com CPF - geração de hashes, protocolo, selo HMAC e d
   const acadPage = readRepoFile('app/(app)/academico/ocorrencias/page.tsx')
   assert.ok(acadPage.includes('OcorrenciaAssinaturaComprovante'))
 })
+
+test('modal in-app do anexo suporta PDF canvas com zoom, download, compartilhamento e assinatura na própria tela', () => {
+  const modal = readRepoFile('components/ocorrencias/OcorrenciaAnexoModal.tsx')
+  assert.ok(modal.includes('PdfCanvasViewer'))
+  assert.ok(modal.includes('enableGestures={true}'))
+  assert.ok(modal.includes('navigator.share'))
+  assert.ok(modal.includes('Baixar'))
+  assert.ok(modal.includes('Compartilhar'))
+  assert.ok(modal.includes('Assinar Ciência Digital (CPF)'))
+  assert.ok(modal.includes('onRequestSign'))
+
+  const card = readRepoFile('components/ocorrencias/OcorrenciaAnexoCard.tsx')
+  assert.ok(card.includes('OcorrenciaAnexoModal'))
+  assert.ok(card.includes('onRequestSign'))
+
+  const cpfModal = readRepoFile('components/ocorrencias/OcorrenciaAssinaturaModal.tsx')
+  assert.ok(cpfModal.includes('zIndex: 100020'))
+
+  const familyPage = readRepoFile('app/agenda-digital/[slug]/ocorrencias/page.tsx')
+  assert.ok(familyPage.includes('onRequestSign={() => handleAssinar(o.id)}'))
+})

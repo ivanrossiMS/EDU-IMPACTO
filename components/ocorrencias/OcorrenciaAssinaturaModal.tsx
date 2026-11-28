@@ -63,11 +63,11 @@ export function OcorrenciaAssinaturaModal({
           background: 'rgba(15, 23, 42, 0.65)',
           backdropFilter: 'blur(8px)',
           WebkitBackdropFilter: 'blur(8px)',
-          zIndex: 100000,
+          zIndex: 100020,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 'max(16px, env(safe-area-inset-top, 0px)) 16px max(16px, env(safe-area-inset-bottom, 0px)) 16px',
+          padding: 'max(54px, calc(env(safe-area-inset-top, 0px) + 16px)) 16px max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px)) 16px',
         }}
       >
         <div
