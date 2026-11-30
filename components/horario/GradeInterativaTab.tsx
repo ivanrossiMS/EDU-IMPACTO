@@ -1,7 +1,6 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import * as XLSX from 'xlsx'
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -316,7 +315,8 @@ export function GradeInterativaTab({
     toast.success(lock ? `Todas as aulas de ${turmaAtual.nome} foram travadas!` : `Aulas de ${turmaAtual.nome} destravadas!`)
   }
 
-  const exportarExcel = () => {
+  const exportarExcel = async () => {
+    const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
 
     const rowsTurmas = aulas.map(a => {

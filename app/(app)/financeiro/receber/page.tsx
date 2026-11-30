@@ -6,7 +6,6 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useQueryClient } from '@tanstack/react-query'
 import { useDebounce } from 'use-debounce'
 import { toast } from 'sonner'
-import * as XLSX from 'xlsx'
 import {
   Plus, Search, Filter, X, Download, CheckCircle, Pencil, Trash2,
   AlertTriangle, DollarSign, Check, FileText, Tag, Layers, RotateCcw,
@@ -17,7 +16,7 @@ import {
 
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { useApp } from '@/lib/context'
-import { useData, Titulo, newId, newEventoId, newParcelaId } from '@/lib/dataContext'
+import { useFinanceiroData, useGlobalData, Titulo, newId, newEventoId, newParcelaId } from '@/lib/dataContext'
 import { formatCurrency, formatCurrencyInput, handleCurrencyInputChange, parseCurrencyNumeric } from '@/lib/utils'
 import { resolveCentrosCustoEscolares, resolveMetodosPagamentoEscolares, resolveCaixasEscolares } from '../pagar/types'
 import { useApiQuery, useApiMutation } from '@/hooks/useApi'
@@ -151,7 +150,8 @@ const BLANK: Omit<Titulo, 'id'> & {
 }
 
 export default function ContasReceberPage() {
-  const { cfgEventos, cfgMetodosPagamento, cfgCentrosCusto, cfgCaixas, setMovimentacoesManuais, logSystemAction } = useData()
+  const { cfgEventos, cfgMetodosPagamento, cfgCentrosCusto, cfgCaixas, setMovimentacoesManuais } = useFinanceiroData()
+  const { logSystemAction } = useGlobalData()
   const { currentUser } = useApp()
   const [alunos] = useSupabaseArray<any>('alunos')
   const [ctxTitulos] = useSupabaseArray<any>('titulos')
@@ -1291,6 +1291,7 @@ export default function ContasReceberPage() {
     const file = e.target.files?.[0]
     if (!file) return
     try {
+      const XLSX = await import('xlsx')
       const buf = await file.arrayBuffer()
       const wb = XLSX.read(buf, { type: 'array' })
       const firstSheet = wb.Sheets[wb.SheetNames[0]]
@@ -1436,7 +1437,8 @@ export default function ContasReceberPage() {
     win.document.close()
   }
 
-  const handleExportExcel = (onlySelected = false) => {
+  const handleExportExcel = async (onlySelected = false) => {
+    const XLSX = await import('xlsx')
     const source = onlySelected && selectedObjects.length > 0 ? selectedObjects : filtered
     const rows = source.map(t => ({
       Código: t.codigo || t.id,

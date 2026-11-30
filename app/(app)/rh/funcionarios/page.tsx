@@ -8,7 +8,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useData, Funcionario, newId } from '@/lib/dataContext'
 import { formatCurrency, getInitials } from '@/lib/utils'
 import { ConfirmModal, EmptyState } from '@/components/ui/CrudModal'
-import * as XLSX from 'xlsx'
 import {
   UserPlus, Download, Search, Pencil, Trash2, X, Check,
   User, Briefcase, FileText, Phone, BadgeCheck, Building2, ChevronDown, Upload, Shield
@@ -147,8 +146,9 @@ export default function FuncionariosPage() {
 
   const totalFolha = funcionarios.reduce((s, f) => s + f.salario, 0)
 
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     if (!filtered || filtered.length === 0) return
+    const XLSX = await import('xlsx')
     const rows = filtered.map(f => ({
       'Código': (f as any).codigo || '',
       'Nome': f.nome || '',
@@ -323,7 +323,8 @@ export default function FuncionariosPage() {
     }
   }
 
-  const downloadModelo = () => {
+  const downloadModelo = async () => {
+    const XLSX = await import('xlsx')
     const ws = XLSX.utils.json_to_sheet([{
       'Nome': 'João da Silva',
       'Cargo': 'Professor',
@@ -358,9 +359,10 @@ export default function FuncionariosPage() {
     if (!file) return
 
     const reader = new FileReader()
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       const data = evt.target?.result
       if (!data) return
+      const XLSX = await import('xlsx')
       const wb = XLSX.read(data, { type: 'binary' })
       const wsname = wb.SheetNames[0]
       const rows: any[] = XLSX.utils.sheet_to_json(wb.Sheets[wsname])

@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useMemo, useRef, useId, useCallback } from 'react'
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
-import * as XLSX from 'xlsx'
 import { toast } from 'sonner'
 import {
   ShieldCheck,
@@ -402,7 +401,7 @@ export default function ADAdminAutorizacoesPage() {
     }, 2200)
   }
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (filteredList.length === 0) {
       toast.info('Nenhum registro encontrado para exportar.')
       return
@@ -422,6 +421,7 @@ export default function ADAdminAutorizacoesPage() {
       Observacao: r.observacoes || '',
       HashVerificacao: r.hashVerificacao,
     }))
+    const XLSX = await import('xlsx')
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'AutorizacoesSaida')

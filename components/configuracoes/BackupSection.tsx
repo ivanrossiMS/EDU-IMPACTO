@@ -10,8 +10,6 @@ import {
   Folder, Laptop, Zap, CheckCircle2, Calendar, Key, Code, HelpCircle, Copy,
   UploadCloud, FileUp, FileCheck, FolderUp, Upload
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
-import JSZip from 'jszip'
 
 // Definição completa das tabelas do sistema divididas por módulo
 const CATEGORIES = [
@@ -185,6 +183,7 @@ export default function BackupSection() {
 
     try {
       if (file.name.endsWith('.zip')) {
+        const JSZip = (await import('jszip')).default
         const zip = await JSZip.loadAsync(file)
 
         // Ler manifesto se existir
@@ -788,6 +787,7 @@ function json(obj) {
       if (exportFormat === 'zip') {
         finalFileName = `${baseFileName}.zip`
         fileMime = 'application/zip'
+        const JSZip = (await import('jszip')).default
         const zip = new JSZip()
         
         // Dados em JSON no ZIP (Minificado — sem SQL dump para evitar duplicação e arquivo gigante)
@@ -817,6 +817,7 @@ function json(obj) {
       } else if (exportFormat === 'xlsx') {
         finalFileName = `${baseFileName}.xlsx`
         fileMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        const XLSX = await import('xlsx')
         const wb = XLSX.utils.book_new()
         const resumoData = [
           { Propriedade: 'Sistema', Valor: 'IMPACTO EDU' },
@@ -974,6 +975,7 @@ function json(obj) {
       a.click()
       URL.revokeObjectURL(url)
     } else {
+      const XLSX = await import('xlsx')
       const wb = XLSX.utils.book_new()
       const sheetData = data.length ? sanitizeForExcel(data) : [{ info: 'Sem dados cadastrados' }]
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetData), item.sheetName)

@@ -7,7 +7,6 @@ import { SaidaProvider, useSaida } from '@/lib/saidaContext'
 import { DataProvider, useData } from '@/lib/dataContext'
 import { useVoice } from '@/lib/hooks/useVoice'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
-import * as XLSX from 'xlsx'
 import {
   Settings, TestTube2, BarChart3, ShieldOff, UserCheck,
   Wifi, WifiOff, Filter, Download, Search, ChevronDown,
@@ -1749,7 +1748,7 @@ function TabRelatorios() {
 
   const { data: apiResponse } = useApiQuery<any>(
     ['alunos-report'],
-    '/api/alunos?limit=1000'
+    '/api/alunos?lightweight=true&limit=1000'
   )
   const alunos = apiResponse?.data || []
 
@@ -1835,7 +1834,8 @@ function TabRelatorios() {
   }), [rows])
 
   // ── Export Excel ────────────────────────────────────────────────────────────
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    const XLSX = await import('xlsx')
     const rows = filtered.map(r => {
       const row: any = {
         'ID Aluno':          r.id,

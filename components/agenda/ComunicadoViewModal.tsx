@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, useId } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, Paperclip, FileText, CheckCircle2, ShieldAlert, Calendar, Mic, Send, Share, Bookmark, MoreHorizontal, Edit2, Trash2, Loader2, CreditCard, Info, ExternalLink, Vote, Smile, MessageSquare, ChevronRight, Users, Maximize2, Printer, Search, RefreshCw, Copy, Check, Phone, MessageCircle, UserCheck, RotateCcw, Clock, FileSpreadsheet, DollarSign, ShieldCheck, BellRing, AlertTriangle } from 'lucide-react'
-import * as XLSX from 'xlsx'
 import Image from 'next/image'
 import Portal from '@/components/Portal'
 import { UserAvatar } from '@/components/UserAvatar'
@@ -356,8 +355,8 @@ export function ComunicadoViewModal({
     }
   }, [selectedCobrancaModalId])
 
-  const fetchCobrancas = useCallback(async () => {
-    if (!comunicado?.id) return;
+  const fetchCobrancas = useCallback(async (): Promise<boolean> => {
+    if (!comunicado?.id) return false;
 
     // Em modo Admin ou Colaborador, utiliza a API enriquecida (que também faz auto-sync de destinatários)
     if (isAdminMode || isStaff) {
@@ -383,7 +382,7 @@ export function ComunicadoViewModal({
                 setStudentPhotosMap(prev => ({ ...prev, ...photos }));
               }).catch(() => {});
             }
-            return;
+            return true;
           }
         }
       } catch (_) {}
@@ -435,29 +434,39 @@ export function ComunicadoViewModal({
           });
           setPaymentLinksMap(prev => ({ ...prev, ...newLinks }));
         }
+        return true;
       }
     } catch (_) {}
+    return false;
   }, [comunicado?.id, currentUserSlug, isAdminMode, isStaff]);
 
   useEffect(() => {
-    if (comunicado?.id) {
-      fetchCobrancas();
-      const handleVisibilityOrFocus = () => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-          fetchCobrancas();
-        }
-      };
+    if (!comunicado?.id) return;
+
+    let isMounted = true;
+    let cobInterval: ReturnType<typeof setInterval> | null = null;
+    let realtimeChannel: any = null;
+    let listenersAttached = false;
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchCobrancas();
+      }
+    };
+
+    fetchCobrancas().then((hasCobrancas) => {
+      if (!isMounted || !hasCobrancas) return;
+
+      listenersAttached = true;
       document.addEventListener('visibilitychange', handleVisibilityOrFocus);
       window.addEventListener('focus', handleVisibilityOrFocus);
       // Poll every 15 seconds while visible to catch webhook updates
-      const cobInterval = setInterval(() => {
+      cobInterval = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
           fetchCobrancas();
         }
       }, 15000);
 
-      let realtimeChannel: any = null;
-      let isMounted = true;
       import('@/lib/supabase').then(({ supabase }) => {
         if (!isMounted) return;
         realtimeChannel = supabase
@@ -474,19 +483,21 @@ export function ComunicadoViewModal({
           )
           .subscribe();
       }).catch(() => {});
+    });
 
-      return () => {
-        isMounted = false;
+    return () => {
+      isMounted = false;
+      if (listenersAttached) {
         document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
         window.removeEventListener('focus', handleVisibilityOrFocus);
-        clearInterval(cobInterval);
-        if (realtimeChannel) {
-          import('@/lib/supabase').then(({ supabase }) => {
-            supabase.removeChannel(realtimeChannel);
-          }).catch(() => {});
-        }
-      };
-    }
+      }
+      if (cobInterval) clearInterval(cobInterval);
+      if (realtimeChannel) {
+        import('@/lib/supabase').then(({ supabase }) => {
+          supabase.removeChannel(realtimeChannel);
+        }).catch(() => {});
+      }
+    };
   }, [comunicado?.id, fetchCobrancas])
 
   // Pré-carrega fotos dos alunos caso o comunicado possua anexos de relatórios individuais
@@ -1986,11 +1997,12 @@ export function ComunicadoViewModal({
     window.open(`https://wa.me/${phoneDigits}?text=${encodeURIComponent(msg)}`, '_blank');
   };
 
-  const handleExportCobXlsx = (cob: any, resolvedRows: Array<{ dest: any; info: ReturnType<typeof resolveCobDestInfo> }>) => {
+  const handleExportCobXlsx = async (cob: any, resolvedRows: Array<{ dest: any; info: ReturnType<typeof resolveCobDestInfo> }>) => {
     if (!cob || resolvedRows.length === 0) {
       alert('Não há registros para exportar.');
       return;
     }
+    const XLSX = await import('xlsx');
     const valorUnit = Number(cob.valor || 0);
     const vencFmt = cob.vencimento ? new Date(cob.vencimento).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '-';
 

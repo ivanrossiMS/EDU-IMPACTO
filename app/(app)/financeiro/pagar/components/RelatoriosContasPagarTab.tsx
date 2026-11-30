@@ -9,7 +9,6 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
   PieChart, Pie, Cell, Legend, ComposedChart, Line
 } from 'recharts'
-import * as XLSX from 'xlsx'
 import { formatCurrency } from '@/lib/utils'
 import {
   type ContaPagarRecord,
@@ -379,7 +378,8 @@ export function RelatoriosContasPagarTab({
   }, [contasBase])
 
   // Exportação Universal para Excel (.xlsx) do Relatório Ativo
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx')
     let sheetData: Record<string, any>[] = []
     let sheetName = 'Relatorio_Contas_Pagar'
 

@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { SidebarProvasOnline } from '@/components/layout/SidebarProvasOnline'
 import { usePathname, useRouter } from 'next/navigation'
 import { useApp } from '@/lib/context'
-import { DataProvider, useData } from '@/lib/dataContext'
+import { DataProvider, useGlobalData } from '@/lib/dataContext'
 
 export default function ProvasOnlineLayout({ children }: { children: React.ReactNode }) {
   const { currentUser, hydrated } = useApp()
@@ -55,7 +55,7 @@ export default function ProvasOnlineLayout({ children }: { children: React.React
 
 function ProvasOnlineLayoutInner({ children }: { children: React.ReactNode }) {
   const { currentUser, hydrated, setLoadingPath } = useApp()
-  const { perfis, perfisLoading } = useData()
+  const { perfis, perfisLoading } = useGlobalData()
   const router = useRouter()
   const pathname = usePathname()
   const [mounted, setMounted] = useState(false)

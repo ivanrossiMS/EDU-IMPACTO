@@ -9,30 +9,41 @@ export async function GET(request: Request) {
     const { user, errorResponse } = await requireAuth(request)
     if (errorResponse) return errorResponse
 
-    // Busca leve para determinar o próximo código/matrícula sequencial de aluno
-    const { data, error } = await supabase
-      .from('alunos')
-      .select('id, matricula')
-
-    if (error) {
-      console.error('[API alunos/proxima-matricula] Error:', error)
-      return NextResponse.json({ error: error.message }, { status: 500 })
-    }
-
+    // Busca paginada leve para determinar o próximo código/matrícula sequencial sem teto de 1.000 linhas do PostgREST
+    const PAGE_SIZE = 1000
+    let from = 0
     let maxId = 0
-    for (const a of data || []) {
-      const candidates = [
-        String(a.matricula || '').trim(),
-        String(a.id || '').trim()
-      ]
-      for (const raw of candidates) {
-        if (/^\d{1,7}$/.test(raw)) {
-          const num = parseInt(raw, 10)
-          if (num > maxId && num < 1000000) {
-            maxId = num
+
+    while (true) {
+      const { data, error } = await supabase
+        .from('alunos')
+        .select('id, matricula')
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1)
+
+      if (error) {
+        console.error('[API alunos/proxima-matricula] Error:', error)
+        return NextResponse.json({ error: error.message }, { status: 500 })
+      }
+
+      const batch = data || []
+      for (const a of batch) {
+        const candidates = [
+          String(a.matricula || '').trim(),
+          String(a.id || '').trim()
+        ]
+        for (const raw of candidates) {
+          if (/^\d{1,7}$/.test(raw)) {
+            const num = parseInt(raw, 10)
+            if (num > maxId && num < 1000000) {
+              maxId = num
+            }
           }
         }
       }
+
+      if (batch.length < PAGE_SIZE) break
+      from += PAGE_SIZE
     }
 
     const proximaMatricula = maxId > 0 ? String(maxId + 1) : '1001'

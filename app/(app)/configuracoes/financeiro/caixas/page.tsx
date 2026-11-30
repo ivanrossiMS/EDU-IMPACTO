@@ -60,7 +60,6 @@ import {
   Eye,
   PenLine,
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
 
 const TIPOS_CAIXA: TipoCaixaConfig[] = [
   'Caixa – Movimento Diário',
@@ -1197,7 +1196,8 @@ export default function ConfigCaixasPage() {
   }
 
   // Exportação / Template / Importação XLSX
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
+    const XLSX = await import('xlsx')
     const ws = XLSX.utils.json_to_sheet([
       {
         Codigo: '109',
@@ -1221,7 +1221,8 @@ export default function ConfigCaixasPage() {
     showToast('Template XLSX baixado com sucesso!')
   }
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx')
     const rows = filteredCaixas.map(cx => {
       const m = getCaixaMetrics(cx)
       return {
@@ -1253,8 +1254,9 @@ export default function ConfigCaixasPage() {
     const file = e.target.files?.[0]
     if (!file) return
     const reader = new FileReader()
-    reader.onload = evt => {
+    reader.onload = async evt => {
       try {
+        const XLSX = await import('xlsx')
         const data = new Uint8Array(evt.target?.result as ArrayBuffer)
         const wb = XLSX.read(data, { type: 'array' })
         const sheet = wb.Sheets[wb.SheetNames[0]]

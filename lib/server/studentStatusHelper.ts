@@ -162,6 +162,25 @@ export async function checkResponsavelHasActiveStudent(
  * Retorna o conjunto de IDs de responsáveis que possuem APENAS alunos inativos (nenhum aluno ativo),
  * ou que estão explicitamente marcados como acesso inativo.
  */
+const INACTIVE_RESP_CACHE_TTL_MS = 45 * 1000
+const gStatusHelper = globalThis as unknown as {
+  __inactiveOnlyRespCache?: {
+    data: {
+      inactiveRespIds: Set<string>
+      activeRespIds: Set<string>
+      activeFinOrPedRespIds: Set<string>
+      inactiveAlunoIds: Set<string>
+      activeAlunoIds: Set<string>
+    }
+    expires: number
+  } | null
+  __inactiveOnlyRespInflight?: Promise<any> | null
+}
+
+export function invalidateInactiveOnlyRespCache() {
+  gStatusHelper.__inactiveOnlyRespCache = null
+}
+
 export async function getInactiveOnlyResponsavelIds(
   supabaseClient?: any
 ): Promise<{
@@ -171,6 +190,16 @@ export async function getInactiveOnlyResponsavelIds(
   inactiveAlunoIds: Set<string>
   activeAlunoIds: Set<string>
 }> {
+  const now = Date.now()
+  if (!supabaseClient && gStatusHelper.__inactiveOnlyRespCache && gStatusHelper.__inactiveOnlyRespCache.expires > now) {
+    return gStatusHelper.__inactiveOnlyRespCache.data
+  }
+
+  if (!supabaseClient && gStatusHelper.__inactiveOnlyRespInflight) {
+    return gStatusHelper.__inactiveOnlyRespInflight
+  }
+
+  const run = async () => {
   const client = supabaseClient || getAdminClient() || supabaseServer
 
   const fetchAll = async (table: string, selectStr: string) => {
@@ -187,11 +216,41 @@ export async function getInactiveOnlyResponsavelIds(
     return all
   }
 
-  const [alunos, links, responsaveis] = await Promise.all([
-    fetchAll('alunos', 'id, matricula, status, dados'),
+  const [alunosRaw, links, responsaveisRaw] = await Promise.all([
+    fetchAll(
+      'alunos',
+      'id, matricula, status, dados_inativo:dados->>inativo, dados_status:dados->>status, dados_ativo:dados->>ativo, dados_codigo:dados->>codigo, dados_codigoAluno:dados->>codigoAluno, dados_id:dados->>id'
+    ),
     fetchAll('aluno_responsavel', 'aluno_id, responsavel_id, resp_financeiro, resp_pedagogico, tipo'),
-    fetchAll('responsaveis', 'id, dados'),
+    fetchAll(
+      'responsaveis',
+      'id, dados_acesso_inativo:dados->>acesso_inativo, dados_acesso_bloqueado:dados->>acesso_bloqueado, dados_status:dados->>status, dados_auth_status:dados->>auth_status'
+    ),
   ])
+
+  const alunos = alunosRaw.map((a: any) => ({
+    id: a.id,
+    matricula: a.matricula,
+    status: a.status,
+    dados: {
+      inativo: a.dados_inativo === 'true' || a.dados_inativo === true,
+      status: a.dados_status,
+      ativo: a.dados_ativo === 'true' ? true : a.dados_ativo === 'false' ? false : a.dados_ativo,
+      codigo: a.dados_codigo,
+      codigoAluno: a.dados_codigoAluno,
+      id: a.dados_id,
+    },
+  }))
+
+  const responsaveis = responsaveisRaw.map((r: any) => ({
+    id: r.id,
+    dados: {
+      acesso_inativo: r.dados_acesso_inativo === 'true' || r.dados_acesso_inativo === true,
+      acesso_bloqueado: r.dados_acesso_bloqueado === 'true' || r.dados_acesso_bloqueado === true,
+      status: r.dados_status,
+      auth_status: r.dados_auth_status,
+    },
+  }))
 
   const studentByToken = new Map<string, any>()
   const inactiveAlunoIds = new Set<string>()
@@ -260,13 +319,26 @@ export async function getInactiveOnlyResponsavelIds(
     }
   }
 
-  return {
+  const result = {
     inactiveRespIds,
     activeRespIds,
     activeFinOrPedRespIds,
     inactiveAlunoIds,
     activeAlunoIds,
   }
+  if (!supabaseClient) {
+    gStatusHelper.__inactiveOnlyRespCache = { data: result, expires: Date.now() + INACTIVE_RESP_CACHE_TTL_MS }
+  }
+  return result
+  }
+
+  if (!supabaseClient) {
+    gStatusHelper.__inactiveOnlyRespInflight = run().finally(() => {
+      gStatusHelper.__inactiveOnlyRespInflight = null
+    })
+    return gStatusHelper.__inactiveOnlyRespInflight
+  }
+  return run()
 }
 
 /**

@@ -11,23 +11,24 @@ export async function GET(request: Request) {
   try {
     const supabase = await createProtectedClient()
     
-    // Contar Atendimentos em Aberto
-    const { count: atendimentosCount, error: errAtd } = await supabase
-      .from('gp_atendimentos')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'aberto')
-      
-    // Contar Planos de Ação em Aberto
-    const { count: planoAcaoCount, error: errPla } = await supabase
-      .from('gp_plano_acao')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'aberta')
-
-    // Contar Checklists em Aberto
-    const { count: checklistsCount, error: errChk } = await supabase
-      .from('gp_checklists')
-      .select('*', { count: 'exact', head: true })
-      .eq('status', 'aberto')
+    const [
+      { count: atendimentosCount, error: errAtd },
+      { count: planoAcaoCount, error: errPla },
+      { count: checklistsCount, error: errChk },
+    ] = await Promise.all([
+      supabase
+        .from('gp_atendimentos')
+        .select('*', { count: 'exact', head: true })
+        .in('status', ['novo', 'em andamento']),
+      supabase
+        .from('gp_plano_acao')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'aberta'),
+      supabase
+        .from('gp_checklists')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'aberto'),
+    ])
 
     let total = 0
     if (!errAtd) total += (atendimentosCount || 0)

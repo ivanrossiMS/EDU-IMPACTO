@@ -50,6 +50,188 @@ export function unpackMasksAndFormulas(html: string): string {
   }
 }
 
+const MAX_HTML_RENDER_CACHE = 400
+const htmlRenderCache = new Map<string, string>()
+
+function renderProcessedHtml(rawHtml: string): string {
+  if (!rawHtml) return ''
+  const cleanedHtml = cleanEnunciadoHtml(rawHtml)
+  if (typeof window === 'undefined') return cleanedHtml
+
+  const cached = htmlRenderCache.get(cleanedHtml)
+  if (cached !== undefined) {
+    // Refresh LRU order
+    htmlRenderCache.delete(cleanedHtml)
+    htmlRenderCache.set(cleanedHtml, cached)
+    return cached
+  }
+
+  let output = cleanedHtml
+  try {
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(cleanedHtml, 'text/html')
+
+    // 0. Normalize imported inline styles that would force horizontal overflow across boxes/pages
+    doc.body.querySelectorAll<HTMLElement>('*').forEach(el => {
+      if (el.closest('.ql-formula') || el.closest('.katex') || el.closest('.tag-mask')) return
+      const ws = el.style.whiteSpace
+      if (ws === 'nowrap') {
+        el.style.whiteSpace = 'normal'
+      } else if (ws === 'pre') {
+        el.style.whiteSpace = 'pre-wrap'
+      }
+      if (el.tagName !== 'IMG') {
+        if (el.style.width && /\d+(?:px|pt|cm|mm)$/i.test(el.style.width.trim())) {
+          el.style.maxWidth = '100%'
+        }
+        if (el.style.minWidth && /\d+(?:px|pt|cm|mm)$/i.test(el.style.minWidth.trim())) {
+          el.style.minWidth = '0'
+        }
+      }
+    })
+
+    // 1. Render all .ql-formula elements (and auto-heal any currency spans previously misparsed)
+    const formulaSpans = doc.querySelectorAll('.ql-formula')
+    formulaSpans.forEach(span => {
+      const formula = span.getAttribute('data-value') || span.textContent
+      if (formula) {
+        if (isCorruptedCurrencyFormula(formula)) {
+          span.parentNode?.replaceChild(doc.createTextNode(`$${formula}$`), span)
+          return
+        }
+        try {
+          const rendered = katex.renderToString(formula, { throwOnError: false })
+          span.innerHTML = rendered
+          span.setAttribute('contenteditable', 'false')
+          if (!span.hasAttribute('data-value')) {
+            span.setAttribute('data-value', formula)
+          }
+        } catch (e) {
+          console.error('KaTeX render error:', e)
+        }
+      }
+    })
+
+    // 2. Render any inline/display LaTeX patterns: \(...\), \[...\], $$...$$, and currency-safe $...$
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null)
+    const textNodes: Text[] = []
+    let currentNode = walker.nextNode()
+    while (currentNode) {
+      // Skip text nodes that are already inside a .ql-formula span or katex element
+      const parent = (currentNode as Text).parentElement
+      if (!parent || (!parent.closest('.ql-formula') && !parent.closest('.katex'))) {
+        textNodes.push(currentNode as Text)
+      }
+      currentNode = walker.nextNode()
+    }
+
+    for (const node of textNodes) {
+      const rawVal = node.nodeValue || ''
+      const val = sanitizeNonBreakingSpaces(rawVal)
+      if (val !== rawVal) {
+        node.nodeValue = val
+      }
+      if (/\\[\(\[]|\$/.test(val)) {
+        const segments = splitMathSegments(val)
+        if (segments.some(seg => seg.type === 'math')) {
+          const frag = doc.createDocumentFragment()
+          for (const seg of segments) {
+            if (seg.type === 'text') {
+              frag.appendChild(doc.createTextNode(seg.content))
+            } else {
+              try {
+                const rendered = katex.renderToString(seg.content, {
+                  displayMode: Boolean(seg.displayMode),
+                  throwOnError: false,
+                })
+                const formulaSpan = doc.createElement('span')
+                formulaSpan.className = 'ql-formula'
+                formulaSpan.setAttribute('data-value', seg.content)
+                formulaSpan.setAttribute('contenteditable', 'false')
+                formulaSpan.innerHTML = rendered
+                frag.appendChild(formulaSpan)
+              } catch {
+                const delim = seg.displayMode ? '$$' : '$'
+                frag.appendChild(doc.createTextNode(`${delim}${seg.content}${delim}`))
+              }
+            }
+          }
+          node.parentNode?.replaceChild(frag, node)
+        }
+      }
+    }
+
+    // 3. Render masks: [IMAGEM N], [LINHAS_PAUTADAS:N], [ESPACO_BRANCO:N] as bold colorful badges
+    const maskWalker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null)
+    const maskTextNodes: Text[] = []
+    let mNode = maskWalker.nextNode()
+    while (mNode) {
+      const parent = (mNode as Text).parentElement
+      if (!parent || (!parent.closest('.ql-formula') && !parent.closest('.katex') && !parent.closest('.tag-mask'))) {
+        maskTextNodes.push(mNode as Text)
+      }
+      mNode = maskWalker.nextNode()
+    }
+
+    const maskPattern = /\[(IMAGEM\s*\d+|LINHAS_PAUTADAS\s*:\s*\d+|ESPACO_BRANCO\s*:\s*\d+)\]/gi
+    for (const node of maskTextNodes) {
+      const val = node.nodeValue || ''
+      maskPattern.lastIndex = 0
+      if (maskPattern.test(val)) {
+        maskPattern.lastIndex = 0
+        const frag = doc.createDocumentFragment()
+        let lastIdx = 0
+        let m: RegExpExecArray | null
+        while ((m = maskPattern.exec(val)) !== null) {
+          if (m.index > lastIdx) {
+            frag.appendChild(doc.createTextNode(val.slice(lastIdx, m.index)))
+          }
+          const tagText = m[0]
+          const upper = tagText.toUpperCase()
+          const span = doc.createElement('span')
+          span.setAttribute('data-mask', tagText)
+          span.setAttribute('contenteditable', 'false')
+          let icon = '📄'
+          let variant = 'tag-mask-espaco'
+          if (upper.includes('IMAGEM')) {
+            icon = '🖼️'
+            variant = 'tag-mask-imagem'
+          } else if (upper.includes('LINHAS_PAUTADAS')) {
+            icon = '📝'
+            variant = 'tag-mask-linhas'
+          }
+          span.className = `tag-mask ${variant}`
+          const iconSpan = doc.createElement('span')
+          iconSpan.className = 'tag-mask-icon'
+          iconSpan.textContent = icon
+          const strongEl = doc.createElement('strong')
+          strongEl.textContent = tagText
+          span.appendChild(iconSpan)
+          span.appendChild(strongEl)
+          frag.appendChild(span)
+          lastIdx = m.index + tagText.length
+        }
+        if (lastIdx < val.length) {
+          frag.appendChild(doc.createTextNode(val.slice(lastIdx)))
+        }
+        node.parentNode?.replaceChild(frag, node)
+      }
+    }
+
+    output = doc.body.innerHTML
+  } catch (e) {
+    console.error('HtmlContent parsing error:', e)
+    output = cleanedHtml
+  }
+
+  if (htmlRenderCache.size >= MAX_HTML_RENDER_CACHE) {
+    const oldestKey = htmlRenderCache.keys().next().value
+    if (oldestKey !== undefined) htmlRenderCache.delete(oldestKey)
+  }
+  htmlRenderCache.set(cleanedHtml, output)
+  return output
+}
+
 export function HtmlContent({ html, onBlurHtml, onBackspaceAtStart, editable, onPasteImage, ...props }: HtmlContentProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   
@@ -140,168 +322,7 @@ export function HtmlContent({ html, onBlurHtml, onBackspaceAtStart, editable, on
     }
   }
 
-  const renderedHtml = useMemo(() => {
-    if (!html) return ''
-    const cleanedHtml = cleanEnunciadoHtml(html)
-    if (typeof window === 'undefined') return cleanedHtml
-
-    try {
-      const parser = new DOMParser()
-      const doc = parser.parseFromString(cleanedHtml, 'text/html')
-
-      // 0. Normalize imported inline styles that would force horizontal overflow across boxes/pages
-      doc.body.querySelectorAll<HTMLElement>('*').forEach(el => {
-        if (el.closest('.ql-formula') || el.closest('.katex') || el.closest('.tag-mask')) return
-        const ws = el.style.whiteSpace
-        if (ws === 'nowrap') {
-          el.style.whiteSpace = 'normal'
-        } else if (ws === 'pre') {
-          el.style.whiteSpace = 'pre-wrap'
-        }
-        if (el.tagName !== 'IMG') {
-          if (el.style.width && /\d+(?:px|pt|cm|mm)$/i.test(el.style.width.trim())) {
-            el.style.maxWidth = '100%'
-          }
-          if (el.style.minWidth && /\d+(?:px|pt|cm|mm)$/i.test(el.style.minWidth.trim())) {
-            el.style.minWidth = '0'
-          }
-        }
-      })
-
-      // 1. Render all .ql-formula elements (and auto-heal any currency spans previously misparsed)
-      const formulaSpans = doc.querySelectorAll('.ql-formula')
-      formulaSpans.forEach(span => {
-        const formula = span.getAttribute('data-value') || span.textContent
-        if (formula) {
-          if (isCorruptedCurrencyFormula(formula)) {
-            span.parentNode?.replaceChild(doc.createTextNode(`$${formula}$`), span)
-            return
-          }
-          try {
-            const rendered = katex.renderToString(formula, { throwOnError: false })
-            span.innerHTML = rendered
-            span.setAttribute('contenteditable', 'false')
-            if (!span.hasAttribute('data-value')) {
-              span.setAttribute('data-value', formula)
-            }
-          } catch (e) {
-            console.error('KaTeX render error:', e)
-          }
-        }
-      })
-
-      // 2. Render any inline/display LaTeX patterns: \(...\), \[...\], $$...$$, and currency-safe $...$
-      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null)
-      const textNodes: Text[] = []
-      let currentNode = walker.nextNode()
-      while (currentNode) {
-        // Skip text nodes that are already inside a .ql-formula span or katex element
-        const parent = (currentNode as Text).parentElement
-        if (!parent || (!parent.closest('.ql-formula') && !parent.closest('.katex'))) {
-          textNodes.push(currentNode as Text)
-        }
-        currentNode = walker.nextNode()
-      }
-
-      for (const node of textNodes) {
-        const rawVal = node.nodeValue || ''
-        const val = sanitizeNonBreakingSpaces(rawVal)
-        if (val !== rawVal) {
-          node.nodeValue = val
-        }
-        if (/\\[\(\[]|\$/.test(val)) {
-          const segments = splitMathSegments(val)
-          if (segments.some(seg => seg.type === 'math')) {
-            const frag = doc.createDocumentFragment()
-            for (const seg of segments) {
-              if (seg.type === 'text') {
-                frag.appendChild(doc.createTextNode(seg.content))
-              } else {
-                try {
-                  const rendered = katex.renderToString(seg.content, {
-                    displayMode: Boolean(seg.displayMode),
-                    throwOnError: false,
-                  })
-                  const formulaSpan = doc.createElement('span')
-                  formulaSpan.className = 'ql-formula'
-                  formulaSpan.setAttribute('data-value', seg.content)
-                  formulaSpan.setAttribute('contenteditable', 'false')
-                  formulaSpan.innerHTML = rendered
-                  frag.appendChild(formulaSpan)
-                } catch {
-                  const delim = seg.displayMode ? '$$' : '$'
-                  frag.appendChild(doc.createTextNode(`${delim}${seg.content}${delim}`))
-                }
-              }
-            }
-            node.parentNode?.replaceChild(frag, node)
-          }
-        }
-      }
-
-      // 3. Render masks: [IMAGEM N], [LINHAS_PAUTADAS:N], [ESPACO_BRANCO:N] as bold colorful badges
-      const maskWalker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null)
-      const maskTextNodes: Text[] = []
-      let mNode = maskWalker.nextNode()
-      while (mNode) {
-        const parent = (mNode as Text).parentElement
-        if (!parent || (!parent.closest('.ql-formula') && !parent.closest('.katex') && !parent.closest('.tag-mask'))) {
-          maskTextNodes.push(mNode as Text)
-        }
-        mNode = maskWalker.nextNode()
-      }
-
-      const maskPattern = /\[(IMAGEM\s*\d+|LINHAS_PAUTADAS\s*:\s*\d+|ESPACO_BRANCO\s*:\s*\d+)\]/gi
-      for (const node of maskTextNodes) {
-        const val = node.nodeValue || ''
-        maskPattern.lastIndex = 0
-        if (maskPattern.test(val)) {
-          maskPattern.lastIndex = 0
-          const frag = doc.createDocumentFragment()
-          let lastIdx = 0
-          let m: RegExpExecArray | null
-          while ((m = maskPattern.exec(val)) !== null) {
-            if (m.index > lastIdx) {
-              frag.appendChild(doc.createTextNode(val.slice(lastIdx, m.index)))
-            }
-            const tagText = m[0]
-            const upper = tagText.toUpperCase()
-            const span = doc.createElement('span')
-            span.setAttribute('data-mask', tagText)
-            span.setAttribute('contenteditable', 'false')
-            let icon = '📄'
-            let variant = 'tag-mask-espaco'
-            if (upper.includes('IMAGEM')) {
-              icon = '🖼️'
-              variant = 'tag-mask-imagem'
-            } else if (upper.includes('LINHAS_PAUTADAS')) {
-              icon = '📝'
-              variant = 'tag-mask-linhas'
-            }
-            span.className = `tag-mask ${variant}`
-            const iconSpan = doc.createElement('span')
-            iconSpan.className = 'tag-mask-icon'
-            iconSpan.textContent = icon
-            const strongEl = doc.createElement('strong')
-            strongEl.textContent = tagText
-            span.appendChild(iconSpan)
-            span.appendChild(strongEl)
-            frag.appendChild(span)
-            lastIdx = m.index + tagText.length
-          }
-          if (lastIdx < val.length) {
-            frag.appendChild(doc.createTextNode(val.slice(lastIdx)))
-          }
-          node.parentNode?.replaceChild(frag, node)
-        }
-      }
-
-      return doc.body.innerHTML
-    } catch (e) {
-      console.error('HtmlContent parsing error:', e)
-      return cleanedHtml
-    }
-  }, [html])
+  const renderedHtml = useMemo(() => renderProcessedHtml(html), [html])
 
   useEffect(() => {
     if (containerRef.current && document.activeElement !== containerRef.current) {

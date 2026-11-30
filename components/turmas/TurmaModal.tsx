@@ -254,7 +254,7 @@ export default function TurmaModal({ open, onClose, editingId }: Props) {
         ? { ...payload, id: editingId }
         : t
       ))
-      await fetch(`/api/turmas/${editingId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({...payload, id: editingId}) })
+      await fetch(`/api/turmas`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({...payload, id: editingId}) })
         .catch(console.error)
       logSystemAction('Acadêmico (Turmas)', 'Edição', `Atualização da turma ${payload.nome}`, { registroId: payload.codigo, nomeRelacionado: payload.nome, detalhesDepois: payload })
     } else {

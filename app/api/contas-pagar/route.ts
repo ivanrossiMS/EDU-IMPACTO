@@ -1479,6 +1479,34 @@ export async function POST(request: Request) {
       })
 
       const saved = await persistContas(admin, contas, touched)
+      if (touched.length > 0 && body.registrarNoCaixa !== false) {
+        const movRows = touched.map((atual, idx) => {
+          const movId = `mov-cp-${atual.id}-${Date.now().toString(36)}-${idx}`
+          return {
+            id: movId,
+            tipo: 'saida',
+            categoria: atual.categoria,
+            descricao: `Pgto Lote: ${atual.descricao} (${atual.fornecedorNome})`,
+            valor: atual.valorPago ?? atual.valor,
+            data: dataPagamento,
+            dados: {
+              id: movId,
+              origem: 'baixa_pagar',
+              referenciaId: atual.id,
+              fornecedorNome: atual.fornecedorNome,
+              formaPagamento,
+              caixaOrigem,
+              planoContasId: atual.planoContasId || '',
+              eventoId: atual.eventoId || '',
+              numeroDocumento: atual.numeroDocumento || '',
+            },
+          }
+        })
+        await admin
+          .from('movimentacoes')
+          .upsert(movRows, { onConflict: 'id' })
+          .then(() => {}, () => {})
+      }
       return NextResponse.json({ ok: true, data: saved, count: touched.length })
     }
 
@@ -1554,11 +1582,11 @@ export async function POST(request: Request) {
       try {
         await admin.from('movimentacoes').delete().like('id', `mov-cp-${id}%`)
         const { data: cfgRows } = await admin
-          .from('configuracoes_sistema')
-          .select('chave, dados')
+          .from('configuracoes')
+          .select('chave, valor')
           .in('chave', ['fin_movimentacoes_caixa_v1', 'fin_movimentacoes_overrides_v1'])
         const mapCfg = new Map<string, any>()
-        ;(cfgRows || []).forEach((r: any) => mapCfg.set(r.chave, r.dados))
+        ;(cfgRows || []).forEach((r: any) => mapCfg.set(r.chave, r.valor))
         const movsCaixa = Array.isArray(mapCfg.get('fin_movimentacoes_caixa_v1'))
           ? mapCfg.get('fin_movimentacoes_caixa_v1')
           : []
@@ -1567,8 +1595,8 @@ export async function POST(request: Request) {
         )
         if (filteredCaixa.length !== movsCaixa.length) {
           await admin
-            .from('configuracoes_sistema')
-            .upsert({ chave: 'fin_movimentacoes_caixa_v1', dados: filteredCaixa }, { onConflict: 'chave' })
+            .from('configuracoes')
+            .upsert({ chave: 'fin_movimentacoes_caixa_v1', valor: filteredCaixa }, { onConflict: 'chave' })
         }
         const overrides = (mapCfg.get('fin_movimentacoes_overrides_v1') && typeof mapCfg.get('fin_movimentacoes_overrides_v1') === 'object')
           ? { ...mapCfg.get('fin_movimentacoes_overrides_v1') }
@@ -1576,8 +1604,8 @@ export async function POST(request: Request) {
         overrides[`CP-${id}`] = { ...(overrides[`CP-${id}`] || {}), estornado: true, estornadoEm: nowISO, motivoEstorno: body.motivo || 'Baixa revertida' }
         overrides[id] = { ...(overrides[id] || {}), estornado: true, estornadoEm: nowISO, motivoEstorno: body.motivo || 'Baixa revertida' }
         await admin
-          .from('configuracoes_sistema')
-          .upsert({ chave: 'fin_movimentacoes_overrides_v1', dados: overrides }, { onConflict: 'chave' })
+          .from('configuracoes')
+          .upsert({ chave: 'fin_movimentacoes_overrides_v1', valor: overrides }, { onConflict: 'chave' })
       } catch {}
       return NextResponse.json({ ok: true, data: saved })
     }

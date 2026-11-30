@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -15,7 +15,7 @@ import {
   Tablet, FileStack, FileCheck2, Calculator, Library, Check, X, Clock3, FileText, Wallet, CalendarClock
 } from 'lucide-react'
 import { useApp } from '@/lib/context'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData, usePedagogicoData } from '@/lib/dataContext'
 import { performLogout } from '@/lib/auth/logout'
 import { UserAvatar } from '@/components/UserAvatar'
 import { NotificationPopover } from '@/components/layout/NotificationPopover'
@@ -54,7 +54,8 @@ export function DesktopTopNav() {
   const router = useRouter()
   const pathname = usePathname()
   const { currentUser, currentUserPerfil } = useApp()
-  const { cfgCalendarioLetivo = [], perfis = [] } = useData() as any
+  const { perfis = [] } = useGlobalData()
+  const { cfgCalendarioLetivo = [] } = usePedagogicoData()
 
   const anoVigente = cfgCalendarioLetivo?.find((c: any) => c.isVigente)?.ano || '2026'
 
@@ -96,7 +97,7 @@ export function DesktopTopNav() {
   }, [currentUserPerfil, currentUser, perfis])
 
   // Checagem de rota individual
-  const isRouteAllowed = (href: string) => {
+  const isRouteAllowed = useCallback((href: string) => {
     if (!href || href === '#') return false
     if (href === '/dashboard' || href === '/tarefas' || href === '/calendario' || href === '/meu-perfil') return true
     if (isGestaoEscolarBlocked) return false
@@ -124,7 +125,7 @@ export function DesktopTopNav() {
       return userPerms.some(perm => href === perm || href.startsWith(perm + '/'))
     }
     return true
-  }
+  }, [isGestaoEscolarBlocked, isGestaoPessoasBlocked, isAgendaBlocked, isCredImpactoBlocked, isPrivilegedAdmin, userPerms])
 
   // ── 2. Configuração dos 8 Módulos Horizontais ────────────────────────────
   const NAV_MODULES: DesktopNavModule[] = useMemo(() => [
@@ -392,8 +393,12 @@ export function DesktopTopNav() {
   }, [searchQuery, allSearchableDestinations])
 
   // ── 4. Tratamento de Cliques Externos e Teclado ───────────────────────────
+  const searchStateRef = useRef({ isSearchFocused, searchResults, searchSelectedIndex })
+  searchStateRef.current = { isSearchFocused, searchResults, searchSelectedIndex }
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const { isSearchFocused: focused, searchResults: results, searchSelectedIndex: selIdx } = searchStateRef.current
       // ESC fecha todos os menus abertos
       if (e.key === 'Escape') {
         setActiveDropdown(null)
@@ -404,23 +409,23 @@ export function DesktopTopNav() {
       }
 
       // Atalho global ⌘K ou / para focar a busca
-      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !isSearchFocused && document.activeElement?.tagName !== 'INPUT')) {
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !focused && document.activeElement?.tagName !== 'INPUT')) {
         e.preventDefault()
         searchInputRef.current?.focus()
         setIsSearchFocused(true)
       }
 
       // Navegação por setas na busca
-      if (isSearchFocused && searchResults.length > 0) {
+      if (focused && results.length > 0) {
         if (e.key === 'ArrowDown') {
           e.preventDefault()
-          setSearchSelectedIndex(prev => (prev + 1) % searchResults.length)
+          setSearchSelectedIndex(prev => (prev + 1) % results.length)
         } else if (e.key === 'ArrowUp') {
           e.preventDefault()
-          setSearchSelectedIndex(prev => (prev - 1 + searchResults.length) % searchResults.length)
+          setSearchSelectedIndex(prev => (prev - 1 + results.length) % results.length)
         } else if (e.key === 'Enter') {
           e.preventDefault()
-          const selected = searchResults[searchSelectedIndex]
+          const selected = results[selIdx]
           if (selected) {
             router.push(selected.href)
             setIsSearchFocused(false)
@@ -445,7 +450,7 @@ export function DesktopTopNav() {
       window.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [isSearchFocused, searchResults, searchSelectedIndex, router])
+  }, [router])
 
   // Fecha dropdowns ao mudar de página
   useEffect(() => {

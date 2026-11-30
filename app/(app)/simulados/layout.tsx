@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { SidebarSimulados } from '@/components/layout/SidebarSimulados'
 import { usePathname, useRouter } from 'next/navigation'
 import { useApp } from '@/lib/context'
-import { DataProvider, useData } from '@/lib/dataContext'
+import { useGlobalData } from '@/lib/dataContext'
 
 export default function SimuladosLayout({ children }: { children: React.ReactNode }) {
   const { currentUser, hydrated } = useApp()
@@ -21,17 +21,15 @@ export default function SimuladosLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <DataProvider>
-      <SimuladosLayoutInner>
-        {children}
-      </SimuladosLayoutInner>
-    </DataProvider>
+    <SimuladosLayoutInner>
+      {children}
+    </SimuladosLayoutInner>
   )
 }
 
 function SimuladosLayoutInner({ children }: { children: React.ReactNode }) {
   const { currentUser, hydrated, loadingPath, setLoadingPath } = useApp()
-  const { perfis, perfisLoading } = useData()
+  const { perfis, perfisLoading } = useGlobalData()
   const router = useRouter()
   const pathname = usePathname()
   const [mounted, setMounted] = React.useState(false)

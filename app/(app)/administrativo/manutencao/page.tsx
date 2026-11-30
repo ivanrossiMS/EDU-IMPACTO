@@ -5,7 +5,7 @@ import { useState, useMemo } from 'react'
 import { Wrench, Plus, AlertTriangle, CheckCircle, Clock, Calendar, User, Trash2, X, Save, RotateCcw, Search, Briefcase, Building, Check } from 'lucide-react'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { PageSkeleton } from '@/components/skeletons/PageSkeleton'
-import { useData, newId, Tarefa } from '@/lib/dataContext'
+import { useOperacionalData, newId, Tarefa } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 
 type Status = 'aberto' | 'em_andamento' | 'concluido'
@@ -39,7 +39,7 @@ const S_CONFIG: Record<Status, { badge: string; label: string; icon: React.React
 export default function ManutencaoPage() {
   const [chamados, setChamados, { loading: l1 }] = useSupabaseArray<Chamado>('administrativo/manutencao', [])
   const [funcionarios, setFuncionarios, { loading: l2 }] = useSupabaseArray<any>('rh/funcionarios', [])
-  const { setTarefas } = useData()
+  const { setTarefas } = useOperacionalData()
   const { currentUser } = useApp()
 
   const [filtro, setFiltro] = useState<Status | 'todos'>('todos')

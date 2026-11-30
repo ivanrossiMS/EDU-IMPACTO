@@ -7,6 +7,7 @@ import {
   FileText, Image as ImageIcon, Loader2, Sparkles, Calendar
 } from 'lucide-react'
 import { createPortal } from 'react-dom'
+import { apiFetch } from '@/lib/api/apiClient'
 
 interface EnviarRelatorioColaboradorModalProps {
   isOpen: boolean
@@ -151,7 +152,7 @@ export function EnviarRelatorioColaboradorModal({
     setErrorMsg(null)
 
     try {
-      const res = await fetch('/api/agenda/relatorio-frequencia/enviar', {
+      const res = await apiFetch('/api/agenda/relatorio-frequencia/enviar', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'

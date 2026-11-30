@@ -35,7 +35,6 @@ import {
   Layers,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import * as XLSX from 'xlsx'
 import { useApp } from '@/lib/context'
 import { apiFetch } from '@/lib/api/apiClient'
 import { useConfigDb, invalidateConfigCache } from '@/lib/useConfigDb'
@@ -1147,12 +1146,13 @@ export default function MovimentacaoFinanceiraPage() {
     })
   }
 
-  const handleExportExcel = (customList?: UnifiedMovimentacaoItem[]) => {
+  const handleExportExcel = async (customList?: UnifiedMovimentacaoItem[]) => {
     const target = customList || lancamentosFiltrados
     if (target.length === 0) {
       toast.warning('Não há lançamentos para exportar.')
       return
     }
+    const XLSX = await import('xlsx')
     const rows = target.map((item) => ({
       'Cód. Lcto': item.codigoLcto,
       Data: formatDateBR(item.dataLcto),

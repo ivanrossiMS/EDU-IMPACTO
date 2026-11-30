@@ -1,5 +1,5 @@
 'use client'
-import { useData, Ocorrencia } from '@/lib/dataContext'
+import { usePedagogicoData, Ocorrencia } from '@/lib/dataContext'
 import { getInitials } from '@/lib/utils'
 import { isAlunoCursandoTurma, getAlunoTurmaCursando } from '@/lib/studentTurmaUtils'
 import { useState, useRef, useEffect, useMemo } from 'react'
@@ -1074,7 +1074,7 @@ export default function OcorrenciasPage() {
     isLoading: isLoadingOcorrencias,
     isFetching: isFetchingOcorrencias,
   } = useApiQuery<any[]>(['ocorrencias'], `/api/ocorrencias`, {}, { noCache: true })
-  const { cfgCalendarioLetivo = [], cfgNiveisEnsino = [] } = useData()
+  const { cfgCalendarioLetivo = [], cfgNiveisEnsino = [] } = usePedagogicoData()
   const { currentUser: authUser } = useApp()
   const currentUser: any = authUser || {}
 

@@ -31,8 +31,22 @@ export default function EditarAdiantamento() {
     return d.toISOString().split('T')[0]
   })
   const [tipo, setTipo] = useState<any>(item?.tipoLancamento || 'salarial')
-  const [motivo, setMotivo] = useState(item?.motivo || '')
+  const [motivo, setMotivo] = useState<string>(item?.motivo || '')
   const [formaQuitacao, setFormaQuitacao] = useState<any>(item?.formaQuitacao || 'desconto_folha')
+  const [syncedItemId, setSyncedItemId] = useState<string | null>(item?.id || null)
+
+  useEffect(() => {
+    if (item && item.id !== syncedItemId) {
+      setFuncId(item.funcionarioId || '')
+      setValorTotalStr((item.valorTotal || '').toString())
+      setQtdParcelas(item.quantidadeParcelas || 1)
+      if (item.primeiraData) setPrimeiraData(item.primeiraData)
+      setTipo(item.tipoLancamento || 'salarial')
+      setMotivo(item.motivo || '')
+      setFormaQuitacao(item.formaQuitacao || 'desconto_folha')
+      setSyncedItemId(item.id)
+    }
+  }, [item, syncedItemId])
 
   // Validation
   const valorTotal = parseFloat(valorTotalStr.replace(/\./g, '').replace(',', '.')) || 0

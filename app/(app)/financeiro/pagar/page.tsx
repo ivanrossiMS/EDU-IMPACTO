@@ -5,7 +5,6 @@ import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { useDebounce } from 'use-debounce'
 import { toast } from 'sonner'
-import * as XLSX from 'xlsx'
 import {
   TrendingDown, Plus, Search, Upload, Printer,
   AlertTriangle, Calendar, BarChart3, Target,
@@ -795,11 +794,12 @@ export default function ContasPagarPage() {
   }
 
   // Exportar Lista Filtrada para Excel (.xlsx)
-  const handleExportListExcel = () => {
+  const handleExportListExcel = async () => {
     if (activeTab === 'fornecedores') {
-      exportFornecedoresExcel(fornecedores)
+      await exportFornecedoresExcel(fornecedores)
       return
     }
+    const XLSX = await import('xlsx')
     const rows = contasFiltradas.map((c) => ({
       Código: c.codigo || c.id,
       Fornecedor: c.fornecedorNome,
@@ -834,6 +834,7 @@ export default function ContasPagarPage() {
     const file = e.target.files?.[0]
     if (!file) return
     try {
+      const XLSX = await import('xlsx')
       const buf = await file.arrayBuffer()
       const wb = XLSX.read(buf, { type: 'array' })
       const firstSheet = wb.Sheets[wb.SheetNames[0]]

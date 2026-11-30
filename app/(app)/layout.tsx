@@ -7,7 +7,6 @@ import { RouteGuard } from '@/components/layout/RouteGuard'
 import { useApp } from '@/lib/context'
 import { DataProvider } from '@/lib/dataContext'
 import { DialogProvider } from '@/lib/dialogContext'
-import { AgendaDigitalProvider } from '@/lib/agendaDigitalContext'
 import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { WebVitalsReporter } from '@/lib/webVitals'
@@ -551,12 +550,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               </div>
             )}
             <RouteGuard>
-              <AgendaDigitalProvider>
-                <main className="page-content">
-                  {children}
-                </main>
-
-              </AgendaDigitalProvider>
+              <main className="page-content">
+                {children}
+              </main>
             </RouteGuard>
           </div>
         </div>

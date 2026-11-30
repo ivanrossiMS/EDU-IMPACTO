@@ -5,7 +5,6 @@ import {
   X, Upload, Check, AlertTriangle, 
   FileSpreadsheet, Loader2, Download, Trash2
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
 import { motion, AnimatePresence } from 'framer-motion'
 
 interface ImportarTurmasModalProps {
@@ -48,7 +47,8 @@ export default function ImportarTurmasModal({ isOpen, onClose, onSuccess }: Impo
 
     setFile(uploadedFile)
     const reader = new FileReader()
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
+      const XLSX = await import('xlsx')
       const bstr = evt.target?.result
       const wb = XLSX.read(bstr, { type: 'binary' })
       const wsname = wb.SheetNames[0]
@@ -115,6 +115,7 @@ export default function ImportarTurmasModal({ isOpen, onClose, onSuccess }: Impo
     try {
       const reader = new FileReader()
       reader.onload = async (evt) => {
+        const XLSX = await import('xlsx')
         const bstr = evt.target?.result
         const wb = XLSX.read(bstr, { type: 'binary' })
         const wsname = wb.SheetNames[0]

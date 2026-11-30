@@ -7,7 +7,7 @@ import {
   User, Sparkles
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useData } from '@/lib/dataContext'
+import { usePedagogicoData } from '@/lib/dataContext'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { isAlunoCursandoTurma, compareTurmasBySerie, getTurmaSerieWeight } from '@/lib/studentTurmaUtils'
 import { AgendaLuxuryLoader } from '@/components/agenda/AgendaLuxuryLoader'
@@ -374,17 +374,18 @@ export function DestinatariosModal({
     ensureDestStyles()
   }, [])
 
-  const data = useData()
-  const [directTurmas = [], _setT, { loading: loadingTurmas }] = useSupabaseArray<any>('turmas')
+  const data = usePedagogicoData()
+  const hasContextTurmas = Boolean(data?.turmas && data.turmas.length > 0)
+  const [directTurmas = [], _setT, { loading: loadingTurmas }] = useSupabaseArray<any>('turmas', [], { enabled: isOpen && !hasContextTurmas })
 
   const rawTurmas = useMemo(() => {
     if (data?.turmas && data.turmas.length > 0) return data.turmas
     return directTurmas
   }, [data?.turmas, directTurmas])
 
-  const [gruposManuais = [], _setG, { loading: loadingGrupos }] = useSupabaseArray<any>('agenda/grupos')
-  const [alunos = [], _setA, { loading: loadingAlunos }] = useSupabaseArray<any>('alunos/lightweight?limit=2000')
-  const [colaboradores = [], _setC, { loading: loadingColabs }] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000')
+  const [gruposManuais = [], _setG, { loading: loadingGrupos }] = useSupabaseArray<any>('agenda/grupos', [], { enabled: isOpen })
+  const [alunos = [], _setA, { loading: loadingAlunos }] = useSupabaseArray<any>('alunos/lightweight?limit=2000', [], { enabled: isOpen })
+  const [colaboradores = [], _setC, { loading: loadingColabs }] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000', [], { enabled: isOpen })
 
   // As turmas da Agenda Digital são estritamente os grupos ativos da Gestão de Turmas (Imagem 2)
   const turmas = useMemo(() => {

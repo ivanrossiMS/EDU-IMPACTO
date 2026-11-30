@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useConfigDb } from '@/lib/useConfigDb'
 import { useData, ConfigPlanoContas, newId } from '@/lib/dataContext'
 import { useState, useMemo, useRef } from 'react'
-import * as XLSX from 'xlsx'
 import { Plus, Edit2, Trash2, Check, ChevronRight, ChevronDown, FileText, Search, Eye, X, Upload, Download, AlertCircle } from 'lucide-react'
 
 const BLANK: Omit<ConfigPlanoContas, 'id' | 'createdAt'> = {
@@ -190,7 +189,8 @@ export default function PlanoContasPage() {
   const totalReceitas = cfgPlanoContas.filter(p => p.grupoConta === 'receitas').length
   const totalDespesas = cfgPlanoContas.filter(p => p.grupoConta === 'despesas').length
 
-  const downloadTemplate = () => {
+  const downloadTemplate = async () => {
+    const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
 
     // ── Aba principal: Modelo de importação ──────────────────────────
@@ -234,7 +234,8 @@ export default function PlanoContasPage() {
   }
 
   // ── Exportar dados XLSX ──────────────────────────────────────────
-  const exportarPlano = () => {
+  const exportarPlano = async () => {
+    const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
     const header = [['Codigo', 'Descricao', 'Tipo', 'Grupo', 'Situacao', 'Conta pai (hierarquia)']]
     const sorted = [...cfgPlanoContas].sort((a, b) => a.codPlano.localeCompare(b.codPlano, undefined, { numeric: true }))
@@ -258,8 +259,9 @@ export default function PlanoContasPage() {
     setShowImportResult(false)
 
     const reader = new FileReader()
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
+        const XLSX = await import('xlsx')
         const data = new Uint8Array(evt.target!.result as ArrayBuffer)
         const wb = XLSX.read(data, { type: 'array' })
         const ws = wb.Sheets[wb.SheetNames[0]]

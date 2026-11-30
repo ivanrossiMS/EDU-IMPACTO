@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import './globals.css'
-import 'katex/dist/katex.min.css'
 import { AppProvider } from '@/lib/context'
 import { ReactQueryProvider } from '@/components/ReactQueryProvider'
 import { GlobalAccessGuard } from '@/components/layout/GlobalAccessGuard'

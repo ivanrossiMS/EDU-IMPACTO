@@ -1106,13 +1106,16 @@ export default function RegimentoInternoPage() {
 
   // Helper to render matching query text highlights
   const highlightText = (text: string, search: string) => {
-    if (!search.trim()) return <span>{text}</span>;
-    const regex = new RegExp(`(${search.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')})`, 'gi');
-    const parts = text.split(regex);
+    const clean = search.trim();
+    if (!clean) return <span>{text}</span>;
+    const escaped = clean.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+    const splitRegex = new RegExp(`(${escaped})`, 'gi');
+    const matchRegex = new RegExp(`^${escaped}$`, 'i');
+    const parts = text.split(splitRegex);
     return (
       <>
         {parts.map((part, i) => 
-          regex.test(part) ? (
+          matchRegex.test(part) ? (
             <mark key={i} className="bg-amber-100 dark:bg-amber-900/50 text-slate-900 dark:text-amber-100 px-0.5 rounded font-medium transition-colors">
               {part}
             </mark>

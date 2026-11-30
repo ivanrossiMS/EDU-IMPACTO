@@ -26,15 +26,15 @@ export default function AdiantamentosPage() {
   const ativosCount = adiantamentos.filter(a => a.status === 'em_andamento' || a.status === 'aprovado' || a.status === 'pendente').length
   
   // Parcela vencida check:
-  const hasVencida = adiantamentos.filter((a: any) => a.parcelas.some((p: any) => p.status === 'vencida')).length
+  const hasVencida = adiantamentos.filter((a: any) => Array.isArray(a.parcelas) && a.parcelas.some((p: any) => p.status === 'vencida')).length
 
   const filtered = adiantamentos.filter(a => {
     const s = searchTerm.toLowerCase()
-    const matchSearch = a.funcionarioNome.toLowerCase().includes(s) || a.matricula.includes(s)
+    const matchSearch = (a.funcionarioNome || '').toLowerCase().includes(s) || (a.matricula || '').includes(s)
     const matchStatus = statusFilter === 'todos' ? true : a.status === statusFilter
     
     // Filtro de datas pela data de liberaçao (se houver) ou data de criacão do adiantamento
-    const refDate = a.dataLiberacao ? a.dataLiberacao.split('T')[0] : a.createdAt.split('T')[0]
+    const refDate = a.dataLiberacao ? a.dataLiberacao.split('T')[0] : (a.createdAt || '').split('T')[0]
     const matchDataInicio = !dataInicio || refDate >= dataInicio
     const matchDataFim = !dataFim || refDate <= dataFim
     
@@ -186,10 +186,10 @@ export default function AdiantamentosPage() {
           </thead>
           <tbody>
             {isLoading ? (
-              <TableSkeleton rows={6} cols={7} />
+              <TableSkeleton rows={6} cols={6} />
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={7}>
+                <td colSpan={6}>
                   <div style={{ padding: '40px 20px', textAlign: 'center', color: 'hsl(var(--text-muted))' }}>
                     <div style={{ width: 48, height: 48, background: 'hsl(var(--bg-elevated))', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
                       <Banknote size={24} style={{ opacity: 0.5 }} />

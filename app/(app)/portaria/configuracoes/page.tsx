@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useApiQuery } from '@/hooks/useApi'
 import {
   Settings, Save, RefreshCw, CheckCircle, XCircle, Clock, Shield, Users,
@@ -42,6 +42,16 @@ export default function PortariaConfigPage() {
   const [showAcessosModal, setShowAcessosModal] = useState(false)
 
   const [showSyncModal, setShowSyncModal] = useState(false)
+  const syncPollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (syncPollIntervalRef.current) {
+        clearInterval(syncPollIntervalRef.current)
+        syncPollIntervalRef.current = null
+      }
+    }
+  }, [])
   const [affectedCount, setAffectedCount] = useState(0)
   const [syncStep, setSyncStep] = useState<'preview' | 'syncing' | 'completed' | 'error'>('preview')
   const [syncProcessed, setSyncProcessed] = useState(0)
@@ -388,6 +398,7 @@ export default function PortariaConfigPage() {
       if (!res.ok) throw new Error(data.error || 'Erro ao iniciar sincronização')
       
       // Monitoramento em tempo real do progresso via polling (800ms)
+      if (syncPollIntervalRef.current) clearInterval(syncPollIntervalRef.current)
       const interval = setInterval(async () => {
         try {
           const progRes = await fetch('/api/portaria/sync-fotos')
@@ -399,6 +410,7 @@ export default function PortariaConfigPage() {
           
           if (progData.status === 'error') {
             clearInterval(interval)
+            syncPollIntervalRef.current = null
             setToast({ msg: progData.error || 'Erro desconhecido na sincronização.', type: 'error' })
             setSyncStep('error')
             return
@@ -409,10 +421,12 @@ export default function PortariaConfigPage() {
           
           if (isDone) {
             clearInterval(interval)
+            syncPollIntervalRef.current = null
             setSyncStep('completed')
           }
         } catch { /* ignorar erro de rede pontual no pooling */ }
       }, 800)
+      syncPollIntervalRef.current = interval
     } catch (err: any) {
       setToast({ msg: err.message, type: 'error' })
       setSyncStep('error')

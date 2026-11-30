@@ -5,7 +5,7 @@ import React from 'react'
 import { motion } from 'framer-motion'
 import { usePathname, useRouter } from 'next/navigation'
 import { useApp } from '@/lib/context'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData } from '@/lib/dataContext'
 import { resolveUserPerfil, isPlataformaShaiBlocked } from '@/lib/auth/moduleRouting'
 import {
   Users, Activity, ShieldAlert,
@@ -54,7 +54,7 @@ export function PeopleSidebar() {
   const pathname = usePathname()
   const router = useRouter()
   const { currentUser, currentUserPerfil } = useApp()
-  const { perfis } = useData()
+  const { perfis } = useGlobalData()
   const isMobile = useIsMobile()
   const [isDrawerOpen, setIsDrawerOpen] = React.useState(false)
   const [isTrocarModuloOpen, setIsTrocarModuloOpen] = React.useState(false)

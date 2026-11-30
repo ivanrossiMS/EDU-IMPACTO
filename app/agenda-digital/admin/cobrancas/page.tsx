@@ -27,7 +27,6 @@ import {
   Users
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import * as XLSX from 'xlsx'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import {
@@ -656,9 +655,10 @@ export default function ADAdminCobrancas() {
   }
 
   // Exportar Detalhes de uma Cobrança específica em XLSX
-  const handleExportModalXlsx = (groupId: string, respectFilter = false, customList?: any[]) => {
+  const handleExportModalXlsx = async (groupId: string, respectFilter = false, customList?: any[]) => {
     const selectedGroup = groupedCharges[groupId]
     if (!selectedGroup) return
+    const XLSX = await import('xlsx')
 
     const cobrancaObj = selectedGroup.cobranca || { titulo: 'Cobrança', valor: 0 }
     const valorUnitario = Number(cobrancaObj.valor || 0)
@@ -753,11 +753,12 @@ export default function ADAdminCobrancas() {
   }
 
   // Exportar Relatório Consolidado de todas as Cobranças Rápidas em XLSX
-  const handleExportAllXlsx = () => {
+  const handleExportAllXlsx = async () => {
     if (filteredGroupedArray.length === 0) {
       toast.error('Nenhuma cobrança disponível para exportar.')
       return
     }
+    const XLSX = await import('xlsx')
 
     const resumoCobrancas = filteredGroupedArray.map(group => {
       const cob = group.cobranca || { titulo: 'Sem Título', valor: 0 }

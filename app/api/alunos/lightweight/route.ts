@@ -110,6 +110,8 @@ export async function GET(req: Request) {
       query = query.or(`nome.ilike.%${search}%,matricula.ilike.%${search}%`)
     }
 
+    query = query.abortSignal(controller.signal)
+
     let data: any, error: any, count: number | null
     try {
       ;({ data, error, count } = await query)

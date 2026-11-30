@@ -35,7 +35,6 @@ import {
   Wallet,
   Activity,
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
 
 const TIPO_META: Record<
   ConfigCentroCusto['tipo'],
@@ -854,7 +853,8 @@ export default function CentroCustoPage() {
   }, [centrosCusto, usoFinanceiro])
 
   // ─── XLSX Export / Template / Import ─────────────────────────────
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
+    const XLSX = await import('xlsx')
     const rows = [
       {
         CODIGO: 'CC009',
@@ -902,8 +902,9 @@ export default function CentroCustoPage() {
     XLSX.writeFile(wb, 'template_centros_de_custo.xlsx')
   }
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (centrosCusto.length === 0) return
+    const XLSX = await import('xlsx')
     const rows = centrosCusto.map(c => {
       const uso = usoFinanceiro[c.nome] || { qtdPagar: 0, valorPagar: 0, qtdReceber: 0, valorReceber: 0 }
       return {
@@ -953,8 +954,9 @@ export default function CentroCustoPage() {
     e.target.value = ''
 
     const reader = new FileReader()
-    reader.onload = evt => {
+    reader.onload = async evt => {
       try {
+        const XLSX = await import('xlsx')
         const data = new Uint8Array(evt.target?.result as ArrayBuffer)
         const wb = XLSX.read(data, { type: 'array' })
         const ws = wb.Sheets[wb.SheetNames[0]]

@@ -9,7 +9,6 @@ import {
   ArrowUpDown, ArrowUp, ArrowDown, Database, Pencil, X
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
-import * as XLSX from 'xlsx'
 import { useApp } from '@/lib/context'
 import { toast } from 'sonner'
 
@@ -408,8 +407,9 @@ export default function ShaiPage() {
     setIsProcessing(true)
     const reader = new FileReader()
 
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
+        const XLSX = await import('xlsx')
         const data = new Uint8Array(e.target?.result as ArrayBuffer)
         const workbook = XLSX.read(data, { type: 'array' })
         const sheetName = workbook.SheetNames[0]
@@ -682,12 +682,13 @@ export default function ShaiPage() {
   }
 
   // Export current status to CSV/Excel
-  const handleExportStatus = () => {
+  const handleExportStatus = async () => {
     if (colaboradores.length === 0) {
       toast.info('Não há dados para exportar.')
       return
     }
 
+    const XLSX = await import('xlsx')
     const dataToExport = colaboradores.map(c => ({
       'UNIDADE': c.unidade,
       'NOME COMPLETO': c.nome,

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { useData } from '@/lib/dataContext'
+import { usePedagogicoData, useGlobalData } from '@/lib/dataContext'
 import { useApiQuery } from '@/hooks/useApi'
 import { useApp } from '@/lib/context'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
@@ -57,7 +57,8 @@ const SEG_NAMES: Record<string,string> = {
 
 export default function ConteudosTarefasPage() {
   const isMobile = useIsMobile()
-  const { turmas: rawTurmas, cfgCalendarioLetivo = [], cfgNiveisEnsino = [], logSystemAction } = useData()
+  const { turmas: rawTurmas, cfgCalendarioLetivo = [], cfgNiveisEnsino = [] } = usePedagogicoData()
+  const { logSystemAction } = useGlobalData()
   const turmas = rawTurmas || []
 
   const { currentUser: authUser } = useApp()

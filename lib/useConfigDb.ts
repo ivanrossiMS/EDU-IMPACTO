@@ -22,10 +22,20 @@ let configCache: ConfigCacheState = {
   hadError: false,
 }
 
+const reconnectHandlers = new Set<() => void>()
+
 if (typeof window !== 'undefined') {
   window.addEventListener('edu:logout-start', () => {
     configCache = { data: {}, timestamp: 0, promise: null, resolved: false, hadError: false }
   })
+  const notifyReconnectHandlers = () => {
+    reconnectHandlers.forEach(fn => {
+      try { fn() } catch {}
+    })
+  }
+  window.addEventListener('online', notifyReconnectHandlers)
+  window.addEventListener('edu:auth-recovered', notifyReconnectHandlers)
+  window.addEventListener('edu:network-reconnected', notifyReconnectHandlers)
 }
 
 function isConfigCacheFresh(): boolean {
@@ -216,17 +226,13 @@ export function useConfigDb<T>(chave: string, defaultValue: T[] = []) {
     }
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', handleReconnect)
-      window.addEventListener('edu:auth-recovered', handleReconnect)
-      window.addEventListener('edu:network-reconnected', handleReconnect)
+      reconnectHandlers.add(handleReconnect)
     }
 
     return () => {
       cancelled = true
       if (typeof window !== 'undefined') {
-        window.removeEventListener('online', handleReconnect)
-        window.removeEventListener('edu:auth-recovered', handleReconnect)
-        window.removeEventListener('edu:network-reconnected', handleReconnect)
+        reconnectHandlers.delete(handleReconnect)
       }
     }
   }, [chave]) // eslint-disable-line react-hooks/exhaustive-deps

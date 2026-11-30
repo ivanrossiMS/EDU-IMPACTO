@@ -1,7 +1,6 @@
 'use client'
 
 import React, { useState, useMemo, useRef } from 'react'
-import * as XLSX from 'xlsx'
 import {
   Target, Save, Plus, Trash2, Building2, Repeat, Copy, Check,
   Sparkles, Edit3, Search, X, Upload, Download, FileSpreadsheet,
@@ -587,11 +586,12 @@ export function parseFornecedoresRows(
   return { items, errors }
 }
 
-export function downloadTemplateFornecedores(context: {
+export async function downloadTemplateFornecedores(context: {
   planoContas?: PlanoContasEscolarOption[]
   centrosCusto?: any[]
   unidades?: UnidadeEmpresaEscolarOption[]
 }) {
+  const XLSX = await import('xlsx')
   const listaCentrosCusto =
     Array.isArray(context.centrosCusto) && context.centrosCusto.length > 0
       ? context.centrosCusto
@@ -704,7 +704,8 @@ export function downloadTemplateFornecedores(context: {
   XLSX.writeFile(wb, 'Modelo_Importacao_Fornecedores.xlsx')
 }
 
-export function exportFornecedoresExcel(fornecedores: FornecedorEscolar[]) {
+export async function exportFornecedoresExcel(fornecedores: FornecedorEscolar[]) {
+  const XLSX = await import('xlsx')
   const hojeStr = new Date().toISOString().split('T')[0]
   const rows = fornecedores.map((f) => ({
     'Razão Social / Nome *': f.nome || '',
@@ -925,6 +926,7 @@ export function FornecedoresEscolaresTab({
     setImportingExcel(true)
 
     try {
+      const XLSX = await import('xlsx')
       const buf = await file.arrayBuffer()
       const wb = XLSX.read(buf, { type: 'array' })
       const firstSheet = wb.Sheets[wb.SheetNames[0]]

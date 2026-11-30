@@ -38,6 +38,7 @@ export default function AtualizarSenha() {
     if (typeof window === 'undefined') return;
 
     let isMounted = true;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
     markExplicitLogin();
 
     const rawHash =
@@ -186,16 +187,20 @@ export default function AtualizarSenha() {
         // E. Aguarda brevemente caso o GoTrueClient ainda esteja processando o hash em background
         if (rawHash.includes('access_token=')) {
           let attempts = 0;
-          const interval = setInterval(async () => {
+          pollInterval = setInterval(async () => {
+            if (!isMounted) {
+              if (pollInterval) clearInterval(pollInterval);
+              return;
+            }
             const {
               data: { session: currentSession },
             } = await supabase.auth.getSession();
             attempts++;
             if (currentSession) {
-              clearInterval(interval);
+              if (pollInterval) clearInterval(pollInterval);
               await finalizeValidSession(currentSession);
             } else if (attempts >= 10) {
-              clearInterval(interval);
+              if (pollInterval) clearInterval(pollInterval);
               clearRecoveryTempFlags();
               if (isMounted) {
                 setErro('A validação do token de acesso falhou ou expirou. Solicite um novo link.');
@@ -226,6 +231,7 @@ export default function AtualizarSenha() {
 
     return () => {
       isMounted = false;
+      if (pollInterval) clearInterval(pollInterval);
     };
   }, []);
 

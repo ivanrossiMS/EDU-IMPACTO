@@ -622,16 +622,13 @@ export const StudentCallButton = React.memo(function StudentCallButton({
           boxSizing: 'border-box',
           userSelect: 'none',
         }} 
-        title="Você está proibido de retirar este aluno."
+        title="Retirada Restrita"
       >
         <div style={{ width: 38, height: 38, borderRadius: 12, background: 'rgba(239, 68, 68, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: '#ef4444' }}>
           <AlertTriangle size={20} strokeWidth={2.4} />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', flex: 1, minWidth: 0, overflow: 'hidden' }}>
-          <span style={{ lineHeight: 1.2, fontSize: 14.5, fontWeight: 800, color: '#ef4444' }}>Retirada Proibida</span>
-          <span style={{ fontSize: 11, opacity: 0.9, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', width: '100%', textAlign: 'left', fontWeight: 600, color: '#ef4444', marginTop: 2 }}>
-            Liberado: {diasPermitidos.length > 0 ? diasPermitidos.join(', ') : 'Nenhum dia'}
-          </span>
+          <span style={{ lineHeight: 1.2, fontSize: 14.5, fontWeight: 800, color: '#ef4444' }}>Retirada Restrita</span>
         </div>
       </div>
     )

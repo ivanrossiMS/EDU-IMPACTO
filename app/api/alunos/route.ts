@@ -2391,12 +2391,13 @@ export async function DELETE(request: Request) {
       await supabaseAdmin.from('academico_notas_aluno').delete().eq('aluno_id', studentId)
 
       // 4. Remover registros do aluno de frequencias e lancamentos_nota
-      // Usa filtro por aluno_id nas linhas JSONB para evitar full table scan
-      const { data: freqs } = await supabaseAdmin
+      let freqQuery = supabaseAdmin
         .from('frequencias')
         .select('id, registros')
-        .or(`dados->>turmaId.eq.${student?.turma ?? ''},id.neq.NONE`)
-        .limit(500)
+      if (student?.turma) {
+        freqQuery = freqQuery.or(`turma_id.eq.${student.turma},dados->>turmaId.eq.${student.turma}`)
+      }
+      const { data: freqs } = await freqQuery.limit(500)
       if (freqs) {
         const updates = freqs
           .filter(freq => {
@@ -2414,11 +2415,13 @@ export async function DELETE(request: Request) {
         }
       }
 
-      const { data: gradebooks } = await supabaseAdmin
+      let gradeQuery = supabaseAdmin
         .from('lancamentos_nota')
         .select('id, notas')
-        .or(`dados->>turmaId.eq.${student?.turma ?? ''},id.neq.NONE`)
-        .limit(500)
+      if (student?.turma) {
+        gradeQuery = gradeQuery.eq('turma_id', student.turma)
+      }
+      const { data: gradebooks } = await gradeQuery.limit(500)
       if (gradebooks) {
         const updates = gradebooks
           .filter(book => {

@@ -13,11 +13,16 @@ const DATA_VERSION = '17'
 // ─── System Logs Batching Queue ───────────────────────────────────
 let systemLogQueue: any[] = [];
 let isFlushingLogs = false;
+let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 // ─── Boot flag — true durante os primeiros segundos após mount ─────
 let isDataContextBooting = true;
 
 const flushSystemLogs = async () => {
+  if (logFlushTimer) {
+    clearTimeout(logFlushTimer);
+    logFlushTimer = null;
+  }
   if (systemLogQueue.length === 0 || isFlushingLogs) return;
   isFlushingLogs = true;
   const logsToSend = [...systemLogQueue];
@@ -32,13 +37,21 @@ const flushSystemLogs = async () => {
     console.error('Failed to flush logs', err);
     // Put them back on failure (bounded to 200 items to prevent unbounded memory growth)
     systemLogQueue = [...logsToSend, ...systemLogQueue].slice(-200);
+    scheduleLogFlush();
   } finally {
     isFlushingLogs = false;
   }
 };
 
+const scheduleLogFlush = () => {
+  if (typeof window === 'undefined' || logFlushTimer) return;
+  logFlushTimer = setTimeout(() => {
+    logFlushTimer = null;
+    void flushSystemLogs();
+  }, 10000);
+};
+
 if (typeof window !== 'undefined') {
-  setInterval(flushSystemLogs, 10000); // flush every 10 seconds
   window.addEventListener('beforeunload', () => {
     if (systemLogQueue.length > 0) {
       navigator.sendBeacon('/api/system-logs/batch', JSON.stringify(systemLogQueue));
@@ -1662,14 +1675,34 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   // ── DADOS PRIMÁRIOS — persistidos no Supabase ──────────────────────
   // (alunos, titulos, contas-pagar, caixas, funcionários foram desacoplados para SWR Regional nas próprias telas para não travar Context global)
+  const pathname = usePathname()
+  const isTarefasRoute = Boolean(
+    pathname &&
+      (pathname.startsWith('/dashboard') ||
+        pathname.startsWith('/tarefas') ||
+        pathname.startsWith('/administrativo/manutencao'))
+  )
+  const isEventosAgendaRoute = Boolean(
+    pathname &&
+      (pathname.startsWith('/dashboard') ||
+        pathname.startsWith('/calendario') ||
+        pathname.startsWith('/agenda-digital/admin'))
+  )
+  const isOcorrenciasRoute = Boolean(
+    pathname &&
+      (pathname.startsWith('/dashboard') ||
+        pathname.startsWith('/agenda-digital/admin'))
+  )
+  const isRhOrConfigRoute = Boolean(pathname && (pathname.startsWith('/rh') || pathname.startsWith('/configuracoes')))
+
   const [turmas, setTurmas, { loading: turmasLoading }] = useSupabaseArray<Turma>('turmas')
   const [leads, setLeads] = useState<Lead[]>([])
   
   const [comunicados, setComunicados] = useState<Comunicado[]>([])
-  const [tarefas, setTarefas] = useSupabaseArray<Tarefa>('tarefas')
+  const [tarefas, setTarefas] = useSupabaseArray<Tarefa>('tarefas', [], { enabled: isTarefasRoute })
   const [mantenedores, setMantenedores] = useSupabaseArray<Mantenedor>('configuracoes/mantenedores')
-  const [eventosAgenda, setEventosAgenda, { setLocal: setLocalEventosAgenda }] = useSupabaseArray<EventoAgenda>('agenda/eventos')
-  const [ocorrencias, setOcorrencias] = useSupabaseArray<Ocorrencia>('ocorrencias')
+  const [eventosAgenda, setEventosAgenda, { setLocal: setLocalEventosAgenda }] = useSupabaseArray<EventoAgenda>('agenda/eventos', [], { enabled: isEventosAgendaRoute })
+  const [ocorrencias, setOcorrencias] = useSupabaseArray<Ocorrencia>('ocorrencias', [], { enabled: isOcorrenciasRoute })
   const [transferencias, setTransferencias] = useState<Transferencia[]>([])
   const [frequencias, setFrequencias] = useState<RegistroFrequencia[]>([])
   const [lancamentosNota, setLancamentosNota] = useState<LancamentoNota[]>([])
@@ -1760,8 +1793,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const { data: cfgCalendarioLetivo, setData: setCfgCalendarioLetivo } = useConfigDb<ConfigCalendarioLetivo>('cfgCalendarioLetivo')
   // ── OPERAÇÕES FINANCEIRAS — persistidas no Supabase ────────────────
-  const pathname = usePathname()
-  const isRhOrConfigRoute = Boolean(pathname && (pathname.startsWith('/rh') || pathname.startsWith('/configuracoes')))
   const [movimentacoesManuais, setMovimentacoesManuais] = useState<MovimentacaoManual[]>([])
   const [unidadesFiscais, setUnidadesFiscais] = useState<UnidadeFiscal[]>([])
   const [notasFiscais, setNotasFiscais] = useState<NotaFiscal[]>([])
@@ -1824,6 +1855,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
     // Persist log to Supabase asynchronously via batch queue
     systemLogQueue.push(newLog);
+    scheduleLogFlush();
   }, [])
 
   const createTrackedSetter = useCallback(<T extends Record<string, any>>(
@@ -1897,6 +1929,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
               const withIds = newLogs.map((l, i) => ({ ...l, id: `LOG-${ts}-${i}` }))
               // Persist log to Supabase asynchronously via batch queue
               systemLogQueue.push(...withIds);
+              scheduleLogFlush();
             }
           })
         }

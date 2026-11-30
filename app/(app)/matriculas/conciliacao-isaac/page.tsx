@@ -1,8 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { useData } from '@/lib/dataContext'
-import * as XLSX from 'xlsx'
+import { usePedagogicoData } from '@/lib/dataContext'
 import type {
   ProdutoCategoria,
   MesAuditItem,
@@ -141,7 +140,7 @@ const getCategoryBadgeStyle = (categoria: ProdutoCategoria) => {
 }
 
 export default function ConciliacaoIsaacPage() {
-  const { cfgCalendarioLetivo = [] } = useData()
+  const { cfgCalendarioLetivo = [] } = usePedagogicoData()
 
   const anoPadrao = useMemo(() => {
     const vigente = cfgCalendarioLetivo?.find((c: any) => c.isVigente)?.ano
@@ -744,8 +743,9 @@ export default function ConciliacaoIsaacPage() {
   }, [filtroCategoriaProduto])
 
   // ─── Multi-Sheet Excel Export (.xlsx) ───────────────────────────────────────
-  const exportarExcelCompleto = () => {
+  const exportarExcelCompleto = async () => {
     if (!data) return
+    const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
 
     // Aba 1: Auditoria de Produtos (respeitando o Modo Foco se ativo)
@@ -855,7 +855,8 @@ export default function ConciliacaoIsaacPage() {
   }
 
   // Export single student's installments to Excel
-  const exportarAlunoExcel = (aluno: AlunoConciliacaoItem) => {
+  const exportarAlunoExcel = async (aluno: AlunoConciliacaoItem) => {
+    const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
     const rows = (aluno.parcelas || []).map(p => ({
       'ID Parcela': p.id,

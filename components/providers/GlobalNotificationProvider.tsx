@@ -595,6 +595,11 @@ export function GlobalNotificationProvider() {
     }
   }
 
+  const showForegroundPushBannerRef = useRef(showForegroundPushBanner)
+  useEffect(() => {
+    showForegroundPushBannerRef.current = showForegroundPushBanner
+  }, [showForegroundPushBanner])
+
   // 1. Inicialização segura via NotificationService e listeners de clique IMEDIATOS
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -634,7 +639,7 @@ export function GlobalNotificationProvider() {
                 targetUrl: addData.targetUrl || addData.url || launchURL,
               }
 
-              showForegroundPushBanner({
+              showForegroundPushBannerRef.current({
                 id: notif.notificationId || String(Date.now()),
                 title,
                 body,
@@ -684,7 +689,7 @@ export function GlobalNotificationProvider() {
             console.log('🌐 [WebPush] Notificação recebida em foreground:', event)
             try {
               const notif = event?.notification || {}
-              showForegroundPushBanner({
+              showForegroundPushBannerRef.current({
                 id: notif.notificationId || String(Date.now()),
                 title: notif.title || 'Nova Notificação',
                 body: notif.body || '',
@@ -704,7 +709,7 @@ export function GlobalNotificationProvider() {
     notificationService.initialize().catch(err => {
       console.warn('[GlobalPush] Aviso na inicialização do serviço:', err)
     })
-  }, [showForegroundPushBanner])
+  }, [])
 
   // 2. Gerenciamento Global de Usuário no OneSignal via NotificationService
   useEffect(() => {
@@ -758,8 +763,9 @@ export function GlobalNotificationProvider() {
   // 3. Listener em tempo real para Notificações de Autorização Especial da Portaria
   // Escuta tanto via BroadcastChannel local quanto via Supabase Realtime (rede entre múltiplos aparelhos)
   const { on: onRealtime } = useBroadcastRealtime()
+  const activeUserId = currentUser?.id ? String(currentUser.id) : ''
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || !hydrated || !activeUserId) return
 
     const handleSpecialAuthPayload = (payload: any) => {
       try {
@@ -787,7 +793,7 @@ export function GlobalNotificationProvider() {
           const authorizedPerson = d.guardianName || d.authorizedPerson || 'Pessoa autorizada'
           const targetTime = d.targetTime && d.targetTime !== 'Indefinido' ? ` às ${d.targetTime}` : ''
 
-          showForegroundPushBanner({
+          showForegroundPushBannerRef.current({
             id: `spec_auth_banner_${d.id || Date.now()}`,
             title: d.isTest ? '🔔 Teste: Autorização Especial' : '📝 Nova Autorização Especial do Dia',
             body: `${studentName}${studentClass} liberado(a) para ${authorizedPerson}${targetTime}.`,
@@ -853,7 +859,7 @@ export function GlobalNotificationProvider() {
           (d.recipientRole === 'admin' && isMyUserAdmin)
 
         if (isRecipient) {
-          showForegroundPushBanner({
+          showForegroundPushBannerRef.current({
             id: d.id || `credimpacto_banner_${Date.now()}`,
             title: d.title,
             body: d.message || '',
@@ -896,7 +902,7 @@ export function GlobalNotificationProvider() {
           (myColabId && targetUserIds.includes(myColabId))
 
         if (isRecipient) {
-          showForegroundPushBanner({
+          showForegroundPushBannerRef.current({
             id: d.id || `ocorrencia_banner_${Date.now()}`,
             title: d.title,
             body: d.message || '',
@@ -1111,7 +1117,7 @@ export function GlobalNotificationProvider() {
         ocorrenciasChannel = null
       }
     }
-  }, [onRealtime, showForegroundPushBanner])
+  }, [onRealtime, hydrated, activeUserId])
 
   return (
     <>

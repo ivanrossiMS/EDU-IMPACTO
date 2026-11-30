@@ -12,8 +12,6 @@ import {
   Pie,
   Cell,
 } from 'recharts'
-import * as XLSX from 'xlsx'
-import JSZip from 'jszip'
 import {
   BarChart3,
   PieChart as PieChartIcon,
@@ -306,6 +304,7 @@ export function FormAnalyticsDashboard({
     if (entries.length === 0 || zipProgress) return
     setZipProgress({ done: 0, total: entries.length })
     try {
+      const JSZip = (await import('jszip')).default
       const zip = new JSZip()
       const usedNames = new Map<string, number>()
 
@@ -457,7 +456,8 @@ export function FormAnalyticsDashboard({
   // ---------------------------------------------------------------------------
   // EXPORT TO EXCEL (.XLSX) & CSV
   // ---------------------------------------------------------------------------
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx')
     const rows = responses.map(r => {
       const base: Record<string, any> = {
         Protocolo: r.protocol,
@@ -559,6 +559,7 @@ export function FormAnalyticsDashboard({
     if (!file) return
     setImporting(true)
     try {
+      const XLSX = await import('xlsx')
       const buffer = await file.arrayBuffer()
       const wb = XLSX.read(buffer, { type: 'array' })
       const firstSheet = wb.Sheets[wb.SheetNames[0]]

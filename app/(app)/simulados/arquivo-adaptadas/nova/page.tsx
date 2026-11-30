@@ -2,7 +2,6 @@
 
 import React, { useState, useRef, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { PDFDocument } from 'pdf-lib'
 import { useApp } from '@/lib/context'
 import { useRouter } from 'next/navigation'
 import { Camera, ImagePlus, FileDown, Loader2, ArrowLeft, Trash2, FolderArchive, X } from 'lucide-react'
@@ -168,6 +167,7 @@ export default function ScannerPage() {
   const generatePDFBlob = async (): Promise<Blob | null> => {
     if (pages.length === 0) return null
     try {
+      const { PDFDocument } = await import('pdf-lib')
       const pdfDoc = await PDFDocument.create()
       for (let i = 0; i < pages.length; i++) {
         const page = pages[i]

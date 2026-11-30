@@ -198,7 +198,8 @@ export function CadastroResponsavelModal({ isOpen, onClose, onSaved, onDeleted, 
         endereco: { cep: form.cep, logradouro: form.logradouro, numero: form.numero, complemento: form.complemento, bairro: form.bairro, cidade: form.cidade, estado: form.estado },
         alunos_vinculados: vinculos.map(v => ({ aluno_id: v.aluno_id, parentesco: v.parentesco, resp_pedagogico: v.resp_pedagogico, resp_financeiro: v.resp_financeiro })),
       }
-      const res = await fetch('/api/responsaveis', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      const method = form.id ? 'PUT' : 'POST'
+      const res = await fetch('/api/responsaveis', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const json = await res.json()
       if (!res.ok) { setError(json.error || 'Erro ao salvar.'); return }
       onSaved(json); onClose()

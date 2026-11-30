@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useApp } from '@/lib/context'
-import { useData } from '@/lib/dataContext'
+import { usePedagogicoData } from '@/lib/dataContext'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { compareTurmasBySerie } from '@/lib/studentTurmaUtils'
@@ -22,7 +22,7 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
   const includeGroups = options?.includeGroups ?? false
   const { currentUser } = useApp()
   const searchParams = useSearchParams()
-  const { turmas = [], turmasLoading = false, cfgCalendarioLetivo = [] } = useData()
+  const { turmas = [], turmasLoading = false, cfgCalendarioLetivo = [] } = usePedagogicoData()
   const { chatGroups = [] } = useAgendaDigital()
   const [colaboradores, , { loading: loadingColabs }] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000')
   const [equipes = [], , { loading: loadingEquipes }] = useSupabaseArray<any>('agenda/equipes')

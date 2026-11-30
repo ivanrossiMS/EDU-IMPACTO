@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useMemo, useRef, useId, useCallback } from 'react'
 import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
-import * as XLSX from 'xlsx'
 import { toast } from 'sonner'
 import {
   FileCheck2,
@@ -661,11 +660,12 @@ export function ComunicadosAutorizacoesTab({
   }
 
   // Exportação Excel Consolidada Geral (Todos os Comunicados filtrados)
-  const handleExportGlobalExcel = () => {
+  const handleExportGlobalExcel = async () => {
     if (filteredComunicados.length === 0) {
       toast.info('Nenhum comunicado encontrado para exportar.')
       return
     }
+    const XLSX = await import('xlsx')
 
     const resumoRows = filteredComunicados.map((c) => ({
       Autorizacao: c.autorizacao.titulo,
@@ -734,7 +734,8 @@ export function ComunicadosAutorizacoesTab({
   }
 
   // Exportação Excel Individual de UM Comunicado (Múltiplas Abas Úteis)
-  const handleExportSingleComunicadoExcel = (com: RelatorioAutorizacaoComunicadoItem) => {
+  const handleExportSingleComunicadoExcel = async (com: RelatorioAutorizacaoComunicadoItem) => {
+    const XLSX = await import('xlsx')
     const mapStudentRow = (a: RelatorioAutorizacaoAlunoItem) => ({
       Turma: a.alunoTurma,
       Aluno: a.alunoNome,

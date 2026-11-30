@@ -167,7 +167,7 @@ export async function GET(request: Request) {
 
     // Lightweight: campos essenciais para seleção de funcionários em dropdowns e envio de WhatsApp
     // NOTA: coluna 'foto' não existe na tabela funcionarios; usar dados->>'foto' como fallback
-    const queryFields = lightweight ? 'id, nome, status, email, cpf, cargo, unidade, salario, telefone, celular, codigo, dados' : '*'
+    const queryFields = lightweight ? 'id, nome, status, email, cpf, cargo, unidade, salario, telefone, celular, codigo, data_nascimento, dados' : '*'
     let query = supabase.from('funcionarios').select(queryFields as any).order('nome')
     
     if (status && status !== 'Todos') query = query.eq('status', status)
@@ -197,6 +197,8 @@ export async function GET(request: Request) {
           matricula: r.codigo || r.dados?.matricula || r.dados?.codigo || '',
           telefone: r.celular || r.telefone || r.dados?.celular || r.dados?.telefone || '',
           celular: r.celular || r.dados?.celular || r.telefone || r.dados?.telefone || '',
+          dataNascimento: r.data_nascimento || r.dados?.dataNascimento || r.dados?.data_nascimento || '',
+          data_nascimento: r.data_nascimento || r.dados?.dataNascimento || r.dados?.data_nascimento || '',
           salario: r.salario ? Number(r.salario) : (r.dados?.salario ? Number(r.dados.salario) : undefined),
           foto: r.dados?.foto || r.dados?.fotoUrl || r.dados?.avatarUrl || null
         }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useData } from '@/lib/dataContext'
+import { useGlobalData } from '@/lib/dataContext'
 import { useState, useEffect, useRef } from 'react'
 import { 
   FileText, Search, Plus, Trash2, Printer, Sparkles, Upload, 
@@ -59,7 +59,7 @@ function normalizeMargins(m?: Partial<TimbradoMargens> | null): TimbradoMargens 
 }
 
 export default function SecretariaDocumentosPage() {
-  const { logSystemAction } = useData()
+  const { logSystemAction } = useGlobalData()
 
   // Tabs: 'emitir' | 'modelos' | 'timbrados' | 'historico'
   const [activeTab, setActiveTab] = useState<'emitir' | 'modelos' | 'timbrados' | 'historico'>('emitir')

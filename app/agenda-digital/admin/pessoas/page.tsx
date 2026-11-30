@@ -2,14 +2,14 @@
 import { useSupabaseArray, invalidateCache } from '@/lib/useSupabaseCollection';
 
 import { useState, useEffect, useCallback } from 'react'
-import { useData } from '@/lib/dataContext'
+import { usePedagogicoData } from '@/lib/dataContext'
 import { Search, Filter, Mail, MessageSquare, User, Smartphone, AlertTriangle, Settings, Key, Lock, X, CheckCircle, Loader, Loader2, ChevronLeft, ChevronRight } from 'lucide-react'
 import Link from 'next/link'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { UserAvatar } from '@/components/UserAvatar'
 
 export default function ADAdminPessoas() {
-  const { turmas = [] } = useData();
+  const { turmas = [] } = usePedagogicoData();
   const [alunos, setAlunos, { loading: isAlunosLoading }] = useSupabaseArray<any>('alunos?limit=10000&lightweight=true&withPhoto=true');
   const { adAlert, adConfirm, comunicados = [] } = useAgendaDigital()
   const [search, setSearch] = useState('')

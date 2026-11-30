@@ -11,14 +11,14 @@ import {
   Lightbulb, CloudSun, CircleDot, Clock, CheckCircle, GraduationCap,
   UserCheck, UserX, Copy, EyeOff
 } from 'lucide-react'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData, usePedagogicoData, useFinanceiroData } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { resolveUserPerfil, isAlunosCardHidden, isAnyAlunosCardHidden } from '@/lib/auth/moduleRouting'
 import ImportarAlunosModal from '@/components/alunos/ImportarAlunosModal'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { useApiQuery } from '@/hooks/useApi'
+import { useDebounce } from 'use-debounce'
 import { useQueryClient } from '@tanstack/react-query'
-import * as XLSX from 'xlsx'
 import { formatPhone, isValidStudentPhoto } from '@/lib/utils'
 import { isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { supabase } from '@/lib/supabase'
@@ -113,7 +113,9 @@ export interface ObservacaoItem {
 }
 
 export default function AlunosPage() {
-  const { cfgNiveisEnsino, cfgCalendarioLetivo, cfgPadroesPagamento, logSystemAction, perfis, perfisLoading } = useData()
+  const { cfgNiveisEnsino, cfgCalendarioLetivo } = usePedagogicoData()
+  const { cfgPadroesPagamento } = useFinanceiroData()
+  const { logSystemAction, perfis, perfisLoading } = useGlobalData()
   const { currentUser, currentUserPerfil, hydrated } = useApp()
   const queryClient = useQueryClient()
 
@@ -835,6 +837,7 @@ export default function AlunosPage() {
       let mimeType = 'text/csv;charset=utf-8;'
       
       if (exportFormat === 'xlsx') {
+        const XLSX = await import('xlsx')
         const tableData = data.map((item: any) => {
           const row: Record<string, string> = {}
           headers.forEach((h, i) => {
@@ -1012,6 +1015,8 @@ export default function AlunosPage() {
     }
   }
 
+  const [debouncedBusca] = useDebounce(busca, 300)
+
   // Query para buscar alunos (Cache via React Query)
   const { data: apiResponse, isLoading: loading, isFetching } = useApiQuery<{ data: any[], total: number }>(
     ['alunos'],
@@ -1019,7 +1024,7 @@ export default function AlunosPage() {
     { 
       page: paginaAtual, 
       limit: itensPorPagina, 
-      search: busca, 
+      search: debouncedBusca, 
       status: statusFiltro,
       sortField,
       sortOrder,
@@ -1923,7 +1928,6 @@ export default function AlunosPage() {
 
     setIsSubmitting(true)
     try {
-      await new Promise(r => setTimeout(r, 1200)) // Artificial delay for animation
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
@@ -3271,8 +3275,10 @@ export default function AlunosPage() {
                     return 0
                   })()
 
+                  const isAlunoAtivo = ['ativo', 'matriculado'].includes(String(aluno.status || '').trim().toLowerCase())
+
                   return (
-                    <tr key={aluno.id} style={{ background: !(aluno.status === 'Ativo' || aluno.status === 'matriculado') ? '#fee2e2' : undefined }}>
+                    <tr key={aluno.id} style={{ background: !isAlunoAtivo ? '#fee2e2' : undefined }}>
                       <td style={{ padding: '4px 12px' }}>
                         {(() => {
                           const hasValidFoto = isValidStudentPhoto(aluno.foto)
@@ -3465,8 +3471,8 @@ export default function AlunosPage() {
                           fontSize: 10, 
                           fontWeight: 700, 
                           textTransform: 'uppercase',
-                          background: (aluno.status === 'Ativo' || aluno.status === 'matriculado') ? '#dcfce7' : '#fee2e2',
-                          color: (aluno.status === 'Ativo' || aluno.status === 'matriculado') ? '#166534' : '#991b1b'
+                          background: isAlunoAtivo ? '#dcfce7' : '#fee2e2',
+                          color: isAlunoAtivo ? '#166534' : '#991b1b'
                         }}>
                           {aluno.status}
                         </span>
@@ -3518,9 +3524,9 @@ export default function AlunosPage() {
                             onClick={() => toggleStatus(aluno)} 
                             className="neo-btn neo-btn-secondary" 
                             style={{ padding: '6px 8px', borderRadius: '8px' }} 
-                            title={(aluno.status === 'Ativo' || aluno.status === 'matriculado') ? 'Inativar' : 'Ativar'}
+                            title={isAlunoAtivo ? 'Inativar' : 'Ativar'}
                           >
-                            {(aluno.status === 'Ativo' || aluno.status === 'matriculado') ? <Shield size={13} color="#166534" /> : <Shield size={13} color="#94a3b8" />}
+                            {isAlunoAtivo ? <Shield size={13} color="#166534" /> : <Shield size={13} color="#94a3b8" />}
                           </button>
                           
 

@@ -2,7 +2,7 @@
 import { performLogout } from "@/lib/auth/logout";
 
 import { usePathname, useRouter } from 'next/navigation'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { ALL_NAV_GROUPS } from './Sidebar'
 import { useEffect, useState } from 'react'
@@ -286,7 +286,7 @@ function AccessDeniedPage({ pathname, isFamilyOrStudent }: { pathname: string, i
 
 export function RouteGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const { perfis, perfisLoading } = useData()
+  const { perfis, perfisLoading } = useGlobalData()
   const { currentUserPerfil, currentUser, hydrated } = useApp()
   const [showDenied, setShowDenied] = useState(false)
   const [isPerfisLoadingTimeout, setIsPerfisLoadingTimeout] = useState(false)

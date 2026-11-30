@@ -9,9 +9,12 @@ import {
 } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { generateFrequencyReportImage } from '@/lib/reportCanvasGenerator'
+import { apiFetch } from '@/lib/api/apiClient'
 
 interface ColaboradorItem {
   id?: string
+  auth_id?: string | null
+  uid_legacy?: string | null
   nome: string
   cargo?: string
   perfil?: string
@@ -19,6 +22,8 @@ interface ColaboradorItem {
 }
 
 interface AuthorStats {
+  id?: string | null
+  authId?: string | null
   nome: string
   cargo: string
   foto: string | null
@@ -33,6 +38,16 @@ interface AuthorStats {
     relatorios: number
     momentos: number
   }>
+}
+
+function normalizeAuthorName(str?: string | null): string {
+  return String(str || '')
+    .replace(/\u00a0/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
 }
 
 interface EnviarRelatorioEmLoteModalProps {
@@ -72,8 +87,11 @@ export function EnviarRelatorioEmLoteModal({
   // Estado da lista enriquecida de colaboradores
   const enrichedColabs = useMemo(() => {
     return colaboradores.map(c => {
-      const matchReport = autoresReport.find(
-        a => a.nome.trim().toLowerCase() === c.nome.trim().toLowerCase()
+      const normColab = normalizeAuthorName(c.nome)
+      const matchReport = autoresReport.find(a =>
+        (c.id && a.id && String(a.id) === String(c.id)) ||
+        (c.auth_id && a.authId && String(a.authId) === String(c.auth_id)) ||
+        (normColab && normalizeAuthorName(a.nome) === normColab)
       )
       return {
         id: c.id,
@@ -341,7 +359,7 @@ Colégio Impacto`
         const tituloMsg = `📊 Relatório Oficial de Frequência e Envios - ${mesNome}/${ano}`
 
         // 4. Disparar chamada de envio via API
-        const res = await fetch('/api/agenda/relatorio-frequencia/enviar', {
+        const res = await apiFetch('/api/agenda/relatorio-frequencia/enviar', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'

@@ -12,13 +12,34 @@ import { createPortal } from 'react-dom'
 import { EnviarRelatorioColaboradorModal } from './EnviarRelatorioColaboradorModal'
 import { EnviarRelatorioEmLoteModal } from './EnviarRelatorioEmLoteModal'
 import { generateFrequencyReportImage } from '@/lib/reportCanvasGenerator'
+import { apiFetch } from '@/lib/api/apiClient'
+
+interface ColaboradorOption {
+  id?: string
+  auth_id?: string | null
+  uid_legacy?: string | null
+  nome: string
+  cargo?: string
+  perfil?: string
+  foto?: string | null
+}
 
 interface RelatorioFrequenciaMensalModalProps {
   isOpen: boolean
   onClose: () => void
-  colaboradores: { id?: string; nome: string; cargo?: string; perfil?: string; foto?: string }[]
+  colaboradores: ColaboradorOption[]
   onSelectComunicado?: (comunicado: ADComunicado) => void
   initialAuthorFilter?: string
+}
+
+function normalizeAuthorName(str?: string | null): string {
+  return String(str || '')
+    .replace(/\u00a0/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
 }
 
 type ItemReport = {
@@ -90,6 +111,8 @@ export function RelatorioFrequenciaMensalModal({
     }
     dias: Record<number, DiaData>
     autores: Array<{
+      id?: string | null
+      authId?: string | null
       nome: string
       cargo: string
       foto: string | null
@@ -116,8 +139,34 @@ export function RelatorioFrequenciaMensalModal({
   const [showSendModal, setShowSendModal] = useState(false)
   const [isGeneratingImage, setIsGeneratingImage] = useState(false)
   const [generatedImageBase64, setGeneratedImageBase64] = useState<string>('')
+  const [sendSummarySnapshot, setSendSummarySnapshot] = useState<{
+    totalGeral: number
+    totalComunicados: number
+    totalRelatorios: number
+    totalMomentos: number
+    diasComEnvios: number
+    diasNoMes: number
+    mediaPorDiaAtivo: string
+  } | null>(null)
   const [sendSuccessToast, setSendSuccessToast] = useState<string | null>(null)
   const [showBatchSendModal, setShowBatchSendModal] = useState(false)
+  const [isLoadingBatchData, setIsLoadingBatchData] = useState(false)
+  const [batchAutoresReport, setBatchAutoresReport] = useState<any[]>([])
+  const [batchDiasNoMes, setBatchDiasNoMes] = useState<number>(30)
+  const [loadingDetailId, setLoadingDetailId] = useState<string | number | null>(null)
+
+  const findMatchingColab = useCallback((authorName: string) => {
+    const norm = normalizeAuthorName(authorName)
+    if (!norm || norm === 'todos') return undefined
+    return colaboradores.find(c => normalizeAuthorName(c.nome) === norm)
+  }, [colaboradores])
+
+  // Sincroniza o filtro inicial quando o modal é aberto com outro filtro na tela principal
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedAuthor(initialAuthorFilter || 'todos')
+    }
+  }, [isOpen, initialAuthorFilter])
 
   // Fetch report data
   const fetchReport = useCallback(async () => {
@@ -128,6 +177,11 @@ export function RelatorioFrequenciaMensalModal({
       params.set('ano', String(selectedYear))
       if (selectedAuthor && selectedAuthor !== 'todos') {
         params.set('autor', selectedAuthor)
+        const matchedColab = findMatchingColab(selectedAuthor)
+        const colabTargetId = matchedColab?.auth_id || matchedColab?.id
+        if (colabTargetId) {
+          params.set('autor_id', String(colabTargetId))
+        }
       }
       if (selectedType && selectedType !== 'todos') {
         params.set('tipo', selectedType)
@@ -136,7 +190,7 @@ export function RelatorioFrequenciaMensalModal({
         params.set('anexo', selectedAttachment)
       }
 
-      const res = await fetch(`/api/agenda/relatorio-frequencia?${params.toString()}`)
+      const res = await apiFetch(`/api/agenda/relatorio-frequencia?${params.toString()}`)
       if (res.ok) {
         const json = await res.json()
         setReportData(json)
@@ -148,7 +202,7 @@ export function RelatorioFrequenciaMensalModal({
     } finally {
       setIsLoading(false)
     }
-  }, [selectedMonth, selectedYear, selectedAuthor, selectedType, selectedAttachment])
+  }, [selectedMonth, selectedYear, selectedAuthor, selectedType, selectedAttachment, findMatchingColab])
 
   useEffect(() => {
     if (isOpen) {
@@ -191,9 +245,16 @@ export function RelatorioFrequenciaMensalModal({
   // Find info about selected user
   const selectedUserObj = useMemo(() => {
     if (!selectedAuthor || selectedAuthor === 'todos') return null
-    const foundColab = colaboradores.find(c => c.nome?.trim().toLowerCase() === selectedAuthor.trim().toLowerCase())
-    const foundInReport = reportData?.autores.find(a => a.nome?.trim().toLowerCase() === selectedAuthor.trim().toLowerCase())
+    const normSelected = normalizeAuthorName(selectedAuthor)
+    const foundColab = colaboradores.find(c => normalizeAuthorName(c.nome) === normSelected)
+    const foundInReport = reportData?.autores.find(a =>
+      (foundColab?.id && a.id && String(a.id) === String(foundColab.id)) ||
+      (foundColab?.auth_id && a.authId && String(a.authId) === String(foundColab.auth_id)) ||
+      normalizeAuthorName(a.nome) === normSelected
+    )
     return {
+      id: foundColab?.id || foundInReport?.id || undefined,
+      authId: foundColab?.auth_id || foundInReport?.authId || null,
       nome: foundColab?.nome || foundInReport?.nome || selectedAuthor,
       cargo: foundColab?.cargo || foundColab?.perfil || foundInReport?.cargo || 'Colaborador',
       foto: foundColab?.foto || foundInReport?.foto || null,
@@ -233,14 +294,53 @@ export function RelatorioFrequenciaMensalModal({
     if (!selectedUserObj || !reportData) return
     setIsGeneratingImage(true)
     try {
-      const userStats = selectedUserObj.stats || {
-        total: reportData.summary.totalGeral,
-        comunicados: reportData.summary.totalComunicados,
-        relatorios: reportData.summary.totalRelatorios,
-        momentos: reportData.summary.totalMomentos,
-        diasComEnvios: reportData.summary.diasComEnvios,
-        diasNoMes: reportData.diasNoMes,
-        mediaPorDiaAtivo: reportData.summary.mediaPorDiaAtivo
+      let targetDias = reportData.dias
+      let targetDiasNoMes = reportData.diasNoMes
+      let targetStats = selectedUserObj.stats
+
+      // Se houver filtro de tipo ou anexo ativo, buscar os dados completos do colaborador no mês
+      if (selectedType !== 'todos' || selectedAttachment !== 'todos') {
+        const params = new URLSearchParams()
+        params.set('mes', String(selectedMonth))
+        params.set('ano', String(selectedYear))
+        params.set('autor', selectedUserObj.nome)
+        const targetId = selectedUserObj.authId || selectedUserObj.id
+        if (targetId) params.set('autor_id', String(targetId))
+
+        const fullRes = await apiFetch(`/api/agenda/relatorio-frequencia?${params.toString()}`)
+        if (fullRes.ok) {
+          const fullJson = await fullRes.json()
+          targetDias = fullJson.dias || targetDias
+          targetDiasNoMes = fullJson.diasNoMes || targetDiasNoMes
+          const fullUserMatch = (fullJson.autores || []).find((a: any) =>
+            (selectedUserObj.id && a.id && String(a.id) === String(selectedUserObj.id)) ||
+            normalizeAuthorName(a.nome) === normalizeAuthorName(selectedUserObj.nome)
+          )
+          targetStats = fullUserMatch || {
+            total: fullJson.summary?.totalGeral ?? 0,
+            comunicados: fullJson.summary?.totalComunicados ?? 0,
+            relatorios: fullJson.summary?.totalRelatorios ?? 0,
+            momentos: fullJson.summary?.totalMomentos ?? 0,
+            diasComEnvios: fullJson.summary?.diasComEnvios ?? 0,
+          }
+        }
+      }
+
+      const totalGeral = targetStats?.total ?? reportData.summary.totalGeral
+      const totalComunicados = targetStats?.comunicados ?? reportData.summary.totalComunicados
+      const totalRelatorios = targetStats?.relatorios ?? reportData.summary.totalRelatorios
+      const totalMomentos = targetStats?.momentos ?? reportData.summary.totalMomentos
+      const diasComEnvios = targetStats?.diasComEnvios ?? reportData.summary.diasComEnvios
+      const mediaPorDiaAtivo = diasComEnvios > 0 ? (totalGeral / diasComEnvios).toFixed(1) : '0'
+
+      const summarySnapshot = {
+        totalGeral,
+        totalComunicados,
+        totalRelatorios,
+        totalMomentos,
+        diasComEnvios,
+        diasNoMes: targetDiasNoMes,
+        mediaPorDiaAtivo
       }
 
       const img = await generateFrequencyReportImage({
@@ -248,18 +348,11 @@ export function RelatorioFrequenciaMensalModal({
         colaboradorCargo: selectedUserObj.cargo,
         mes: selectedMonth,
         ano: selectedYear,
-        summary: {
-          totalGeral: userStats.total,
-          totalComunicados: userStats.comunicados,
-          totalRelatorios: userStats.relatorios,
-          totalMomentos: userStats.momentos,
-          diasComEnvios: reportData.summary.diasComEnvios,
-          diasNoMes: reportData.diasNoMes,
-          mediaPorDiaAtivo: reportData.summary.mediaPorDiaAtivo
-        },
-        dias: reportData.dias
+        summary: summarySnapshot,
+        dias: targetDias
       })
 
+      setSendSummarySnapshot(summarySnapshot)
       setGeneratedImageBase64(img)
       setShowSendModal(true)
     } catch (err) {
@@ -268,6 +361,70 @@ export function RelatorioFrequenciaMensalModal({
     } finally {
       setIsGeneratingImage(false)
     }
+  }
+
+  // Abre o envio em lote sempre com os dados completos (sem filtros de usuário/tipo/anexo)
+  const handleOpenBatchSendModal = async () => {
+    const hasFilters = selectedAuthor !== 'todos' || selectedType !== 'todos' || selectedAttachment !== 'todos'
+    if (!hasFilters && reportData) {
+      setBatchAutoresReport(reportData.autores || [])
+      setBatchDiasNoMes(reportData.diasNoMes || new Date(selectedYear, selectedMonth, 0).getDate())
+      setShowBatchSendModal(true)
+      return
+    }
+
+    setIsLoadingBatchData(true)
+    try {
+      const params = new URLSearchParams()
+      params.set('mes', String(selectedMonth))
+      params.set('ano', String(selectedYear))
+      const res = await apiFetch(`/api/agenda/relatorio-frequencia?${params.toString()}`)
+      if (res.ok) {
+        const json = await res.json()
+        setBatchAutoresReport(json.autores || [])
+        setBatchDiasNoMes(json.diasNoMes || new Date(selectedYear, selectedMonth, 0).getDate())
+      } else {
+        setBatchAutoresReport(reportData?.autores || [])
+        setBatchDiasNoMes(reportData?.diasNoMes || new Date(selectedYear, selectedMonth, 0).getDate())
+      }
+      setShowBatchSendModal(true)
+    } catch (err) {
+      console.error('Erro ao carregar dados completos para envio em lote:', err)
+      setBatchAutoresReport(reportData?.autores || [])
+      setBatchDiasNoMes(reportData?.diasNoMes || new Date(selectedYear, selectedMonth, 0).getDate())
+      setShowBatchSendModal(true)
+    } finally {
+      setIsLoadingBatchData(false)
+    }
+  }
+
+  const handleViewComunicadoDetail = async (item: ItemReport) => {
+    if (!onSelectComunicado) return
+    const itemId = String(item.id)
+    if (!item.raw?.needsFullFetch) {
+      onSelectComunicado(item.raw)
+      onClose()
+      return
+    }
+    setLoadingDetailId(item.id)
+    try {
+      const res = await apiFetch(`/api/comunicados?scope=admin&id=${encodeURIComponent(itemId)}`)
+      if (res.ok) {
+        const json = await res.json()
+        const fullItem = Array.isArray(json) ? json[0] : json
+        if (fullItem && fullItem.id) {
+          onSelectComunicado(fullItem)
+          onClose()
+          return
+        }
+      }
+    } catch (err) {
+      console.warn('Falha ao buscar detalhes completos do comunicado, usando resumo local:', err)
+    } finally {
+      setLoadingDetailId(null)
+    }
+    onSelectComunicado(item.raw)
+    onClose()
   }
 
   // Bloqueio rigoroso de rolagem vertical no fundo (body, html e container .ad-main-scroll)
@@ -598,6 +755,9 @@ export function RelatorioFrequenciaMensalModal({
                       {c.nome} {c.cargo ? `(${c.cargo})` : ''}
                     </option>
                   ))}
+                  {selectedAuthor !== 'todos' && !findMatchingColab(selectedAuthor) && (
+                    <option value={selectedAuthor}>{selectedAuthor}</option>
+                  )}
                 </select>
               </div>
 
@@ -664,7 +824,8 @@ export function RelatorioFrequenciaMensalModal({
               {/* Botão de Envio em Lote para Múltiplos Usuários */}
               <button
                 type="button"
-                onClick={() => setShowBatchSendModal(true)}
+                onClick={handleOpenBatchSendModal}
+                disabled={isLoadingBatchData}
                 title="Enviar relatórios personalizados para múltiplos colaboradores de uma vez"
                 style={{
                   height: 34,
@@ -675,19 +836,20 @@ export function RelatorioFrequenciaMensalModal({
                   color: '#ffffff',
                   fontSize: 12,
                   fontWeight: 800,
-                  cursor: 'pointer',
+                  cursor: isLoadingBatchData ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
                   boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)',
                   transition: 'all 0.2s',
-                  whiteSpace: 'nowrap'
+                  whiteSpace: 'nowrap',
+                  opacity: isLoadingBatchData ? 0.75 : 1
                 }}
-                onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-1px)'}
+                onMouseEnter={e => { if (!isLoadingBatchData) e.currentTarget.style.transform = 'translateY(-1px)' }}
                 onMouseLeave={e => e.currentTarget.style.transform = 'translateY(0)'}
               >
-                <Users size={14} />
-                <span>Enviar para Vários</span>
+                {isLoadingBatchData ? <Loader2 size={14} className="animate-spin" /> : <Users size={14} />}
+                <span>{isLoadingBatchData ? 'Preparando...' : 'Enviar para Vários'}</span>
               </button>
             </div>
           </div>
@@ -1561,10 +1723,8 @@ export function RelatorioFrequenciaMensalModal({
                             {onSelectComunicado && item.tipo !== 'momento' && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  onSelectComunicado(item.raw)
-                                  onClose()
-                                }}
+                                disabled={loadingDetailId === item.id}
+                                onClick={() => handleViewComunicadoDetail(item)}
                                 style={{
                                   padding: '6px 12px',
                                   borderRadius: 10,
@@ -1573,18 +1733,19 @@ export function RelatorioFrequenciaMensalModal({
                                   color: '#4f46e5',
                                   fontSize: 12,
                                   fontWeight: 700,
-                                  cursor: 'pointer',
+                                  cursor: loadingDetailId === item.id ? 'wait' : 'pointer',
                                   display: 'flex',
                                   alignItems: 'center',
                                   gap: 5,
                                   whiteSpace: 'nowrap',
-                                  transition: 'all 0.15s'
+                                  transition: 'all 0.15s',
+                                  opacity: loadingDetailId === item.id ? 0.7 : 1
                                 }}
                                 onMouseEnter={e => { e.currentTarget.style.background = '#4f46e5'; e.currentTarget.style.color = '#ffffff'; e.currentTarget.style.borderColor = '#4f46e5'; }}
                                 onMouseLeave={e => { e.currentTarget.style.background = '#ffffff'; e.currentTarget.style.color = '#4f46e5'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
                               >
-                                <Eye size={13} />
-                                <span>Ver Detalhes</span>
+                                {loadingDetailId === item.id ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />}
+                                <span>{loadingDetailId === item.id ? 'Abrindo...' : 'Ver Detalhes'}</span>
                               </button>
                             )}
                           </div>
@@ -1649,21 +1810,21 @@ export function RelatorioFrequenciaMensalModal({
       {/* Modal de envio do relatório para o colaborador selecionado */}
         {selectedUserObj && showSendModal && (
           <EnviarRelatorioColaboradorModal
-            key={`send-modal-${selectedUserObj.nome}-${selectedMonth}-${selectedYear}-${selectedUserObj.stats?.total ?? reportData?.summary.totalGeral ?? 0}`}
+            key={`send-modal-${selectedUserObj.nome}-${selectedMonth}-${selectedYear}-${sendSummarySnapshot?.totalGeral ?? selectedUserObj.stats?.total ?? reportData?.summary.totalGeral ?? 0}`}
             isOpen={showSendModal}
             onClose={() => setShowSendModal(false)}
             colaboradorNome={selectedUserObj.nome}
-            colaboradorId={colaboradores.find(c => c.nome?.trim().toLowerCase() === selectedUserObj.nome.trim().toLowerCase())?.id}
+            colaboradorId={selectedUserObj.id || findMatchingColab(selectedUserObj.nome)?.id}
             colaboradorCargo={selectedUserObj.cargo}
             colaboradorFoto={selectedUserObj.foto}
             mes={selectedMonth}
             ano={selectedYear}
-            summary={{
+            summary={sendSummarySnapshot || {
               totalGeral: selectedUserObj.stats?.total ?? reportData?.summary.totalGeral ?? 0,
               totalComunicados: selectedUserObj.stats?.comunicados ?? reportData?.summary.totalComunicados ?? 0,
               totalRelatorios: selectedUserObj.stats?.relatorios ?? reportData?.summary.totalRelatorios ?? 0,
               totalMomentos: selectedUserObj.stats?.momentos ?? reportData?.summary.totalMomentos ?? 0,
-              diasComEnvios: reportData?.summary.diasComEnvios ?? 0,
+              diasComEnvios: selectedUserObj.stats?.diasComEnvios ?? reportData?.summary.diasComEnvios ?? 0,
               diasNoMes: reportData?.diasNoMes ?? 30,
               mediaPorDiaAtivo: reportData?.summary.mediaPorDiaAtivo ?? '0'
             }}
@@ -1681,10 +1842,10 @@ export function RelatorioFrequenciaMensalModal({
             isOpen={showBatchSendModal}
             onClose={() => setShowBatchSendModal(false)}
             colaboradores={colaboradores}
-            autoresReport={reportData?.autores || []}
+            autoresReport={batchAutoresReport}
             mes={selectedMonth}
             ano={selectedYear}
-            diasNoMes={reportData?.diasNoMes || 30}
+            diasNoMes={batchDiasNoMes}
             onSuccessBatch={(totalEnviados) => {
               setSendSuccessToast(`Envio em lote concluído com sucesso para ${totalEnviados} colaboradores!`)
               setTimeout(() => setSendSuccessToast(null), 5000)

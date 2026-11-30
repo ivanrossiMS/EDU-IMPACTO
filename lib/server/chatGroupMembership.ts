@@ -1,4 +1,5 @@
 import { checkIsAdmin, checkIsStaffManagement, checkIsCollaboratorOrTeacher } from '@/lib/chatPermissions'
+import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
 export interface GroupMembershipStatus {
   isMember: boolean
@@ -36,12 +37,17 @@ export async function syncAndResolveGroupMemberships(
     return { isEquipeEscolar, activeGroupIds, activeTurmaIds, groupStatusByConvId }
   }
 
-  // 1. Carregar todos os grupos e turmas onde o usuário é atualmente colaborador ativo
-  const { data: allGrupos } = await supabase
-    .from('agenda_grupos')
-    .select('id, dados')
+  // 1. Carregar todos os grupos via cache compartilhado (evita scan em cada polling de 60s)
+  let allGrupos: any[] = []
+  try {
+    const cached = await getCachedTurmasAndGrupos()
+    allGrupos = cached.allGrupos || []
+  } catch {
+    const { data } = await supabase.from('agenda_grupos').select('id, dados')
+    allGrupos = data || []
+  }
 
-  if (allGrupos) {
+  if (allGrupos.length > 0) {
     allGrupos.forEach((g: any) => {
       const cIds = Array.isArray(g.dados?.colaboradoresIds) ? g.dados.colaboradoresIds.map(String) : []
       if (userIds.some(uid => cIds.includes(String(uid)))) {
@@ -68,46 +74,59 @@ export async function syncAndResolveGroupMemberships(
     return { isEquipeEscolar, activeGroupIds, activeTurmaIds, groupStatusByConvId }
   }
 
+  const restoreIds: string[] = []
+  const zeroUnreadIds: string[] = []
+  const needLastMsgParts: any[] = []
+
   for (const part of myGroupParts) {
     const conv = part.chat_conversations
     if (!conv) continue
 
-    // Ignora e limpa qualquer left_at caso esta participação seja com perfil de família/aluno
     const partPerfil = (part.user_perfil || '').toLowerCase().trim()
     const isFamilyPart = ['família', 'familia', 'responsável', 'responsavel', 'aluno'].some(k => partPerfil.includes(k))
     if (isFamilyPart) {
-      if (part.left_at) {
-        await supabase.from('chat_participants').update({ left_at: null }).eq('id', part.id)
-      }
+      if (part.left_at) restoreIds.push(part.id)
       continue
     }
 
-    const isMemberNow = 
+    const isMemberNow =
       (conv.grupo_id && activeGroupIds.has(String(conv.grupo_id))) ||
       (conv.turma_id && (activeTurmaIds.has(String(conv.turma_id)) || activeGroupIds.has(String(conv.turma_id))))
 
     if (isMemberNow) {
-      // Usuário está ativo no grupo
-      if (part.left_at) {
-        // Se tinha sido marcado como left_at anteriormente mas voltou para a turma, restaura
-        await supabase
-          .from('chat_participants')
-          .update({ left_at: null })
-          .eq('id', part.id)
-      }
-
+      if (part.left_at) restoreIds.push(part.id)
       groupStatusByConvId.set(conv.id, {
         isMember: true,
         hasLeft: false,
         leftAt: null
       })
+    } else if (part.left_at) {
+      if (part.unread_count > 0) {
+        zeroUnreadIds.push(part.id)
+        part.unread_count = 0
+      }
+      groupStatusByConvId.set(conv.id, {
+        isMember: false,
+        hasLeft: true,
+        leftAt: part.left_at
+      })
     } else {
-      // O colaborador NÃO está mais no grupo da turma!
-      let effectiveLeftAt = part.left_at
+      needLastMsgParts.push(part)
+    }
+  }
 
-      if (!effectiveLeftAt) {
-        // Determinar o momento exato em que ele saiu:
-        // Busca a última mensagem enviada por ele nesta conversa
+  const batchWrites: Promise<any>[] = []
+  if (restoreIds.length > 0) {
+    batchWrites.push(supabase.from('chat_participants').update({ left_at: null }).in('id', restoreIds))
+  }
+  if (zeroUnreadIds.length > 0) {
+    batchWrites.push(supabase.from('chat_participants').update({ unread_count: 0 }).in('id', zeroUnreadIds))
+  }
+
+  if (needLastMsgParts.length > 0) {
+    await Promise.all(
+      needLastMsgParts.map(async (part) => {
+        const conv = part.chat_conversations
         const { data: lastMyMsg } = await supabase
           .from('chat_messages')
           .select('created_at')
@@ -117,8 +136,8 @@ export async function syncAndResolveGroupMemberships(
           .limit(1)
           .maybeSingle()
 
+        let effectiveLeftAt: string
         if (lastMyMsg?.created_at) {
-          // Acrescenta 1 segundo após a última mensagem para garantir que ela fique incluída
           const d = new Date(lastMyMsg.created_at)
           d.setSeconds(d.getSeconds() + 1)
           effectiveLeftAt = d.toISOString()
@@ -128,32 +147,26 @@ export async function syncAndResolveGroupMemberships(
           effectiveLeftAt = new Date().toISOString()
         }
 
-        // Persistir no banco de dados para evitar reprocessamento futuro
-        await supabase
-          .from('chat_participants')
-          .update({
-            left_at: effectiveLeftAt,
-            unread_count: 0
-          })
-          .eq('id', part.id)
-
+        batchWrites.push(
+          supabase
+            .from('chat_participants')
+            .update({ left_at: effectiveLeftAt, unread_count: 0 })
+            .eq('id', part.id)
+        )
         part.left_at = effectiveLeftAt
         part.unread_count = 0
-      } else if (part.unread_count > 0) {
-        // Zerar unread_count caso tenha ficado resquício
-        await supabase
-          .from('chat_participants')
-          .update({ unread_count: 0 })
-          .eq('id', part.id)
-        part.unread_count = 0
-      }
 
-      groupStatusByConvId.set(conv.id, {
-        isMember: false,
-        hasLeft: true,
-        leftAt: effectiveLeftAt
+        groupStatusByConvId.set(conv.id, {
+          isMember: false,
+          hasLeft: true,
+          leftAt: effectiveLeftAt
+        })
       })
-    }
+    )
+  }
+
+  if (batchWrites.length > 0) {
+    await Promise.all(batchWrites)
   }
 
   return { isEquipeEscolar, activeGroupIds, activeTurmaIds, groupStatusByConvId }

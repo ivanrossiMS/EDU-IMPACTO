@@ -121,12 +121,12 @@ export default function AdvertenciasPage() {
     if (busca) {
       const q = busca.toLowerCase()
       list = list.filter(a =>
-        a.funcionarioNome.toLowerCase().includes(q) ||
-        a.motivo.toLowerCase().includes(q) ||
-        a.departamento.toLowerCase().includes(q)
+        (a.funcionarioNome || '').toLowerCase().includes(q) ||
+        (a.motivo || '').toLowerCase().includes(q) ||
+        (a.departamento || '').toLowerCase().includes(q)
       )
     }
-    return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    return [...list].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
   }, [advertencias, filtroTipo, filtroStatus, busca])
 
   const viewAdv = viewId ? (advertencias || []).find(a => a.id === viewId) : null

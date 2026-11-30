@@ -126,9 +126,9 @@ function RootInner() {
       }
 
       if (!pendingPushRoute && Capacitor.isNativePlatform()) {
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < 2; i++) {
           if (!isSubscribed) return
-          await new Promise(r => setTimeout(r, 100))
+          if (i > 0) await new Promise(r => setTimeout(r, 80))
           try {
             pendingPushRoute = (window as any).__EDU_PENDING_PUSH_ROUTE__ || localStorage.getItem(PENDING_PUSH_ROUTE_KEY)
             if (pendingPushRoute) break

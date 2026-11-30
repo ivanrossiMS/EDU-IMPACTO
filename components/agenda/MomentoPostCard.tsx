@@ -14,7 +14,7 @@ import {
   GraduationCap,
 } from 'lucide-react'
 import { ADMomento, useAgendaDigital } from '@/lib/agendaDigitalContext'
-import { useData } from '@/lib/dataContext'
+import { usePedagogicoData } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { formatDateTime } from '@/lib/utils'
@@ -466,8 +466,9 @@ export function MomentoPostCard({ post, index, onDelete, alunos: propAlunos, tur
   const [showLightbox, setShowLightbox] = useState(false)
 
   const { adConfirm, chatGroups = [] } = useAgendaDigital()
-  const { turmas: contextTurmas = [] } = useData()
-  const [fallbackAlunos = []] = useSupabaseArray<any>('alunos/lightweight?limit=2000', [])
+  const { turmas: contextTurmas = [] } = usePedagogicoData()
+  const shouldFetchFallbackAlunos = !propAlunos || propAlunos.length === 0
+  const [fallbackAlunos = []] = useSupabaseArray<any>('alunos/lightweight?limit=2000', [], { enabled: shouldFetchFallbackAlunos })
   const { currentUser } = useApp()
 
   const effectiveTurmas = propTurmas && propTurmas.length > 0 ? propTurmas : contextTurmas

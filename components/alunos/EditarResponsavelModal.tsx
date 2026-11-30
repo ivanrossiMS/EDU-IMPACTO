@@ -215,7 +215,7 @@ export function EditarResponsavelModal({ responsavelId, isOpen, onClose, onSaved
     setSaving(true); setError(null)
     try {
       const r = await fetch('/api/responsaveis', {
-        method: 'POST',
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: responsavelId,

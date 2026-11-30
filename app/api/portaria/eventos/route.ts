@@ -47,7 +47,7 @@ async function getPortariaLookupIndex(): Promise<PortariaLookupIndex> {
     }
 
     const [studentsData, responsaveisData, linksData, turmasData] = await Promise.all([
-      fetchAllPages('alunos', 'id, nome, matricula, turma, turno, status'),
+      fetchAllPages('alunos', 'id, nome, matricula, turma, turno, status, foto, foto_url, dados'),
       fetchAllPages('responsaveis', 'id, nome, codigo, rfid, dados'),
       fetchAllPages('aluno_responsavel', 'aluno_id, responsavel_id, parentesco'),
       supabase.from('turmas').select('id, nome').then(r => r.data || []),
@@ -325,7 +325,7 @@ export async function GET(req: NextRequest) {
               user_id_equipamento: realEqId || e.user_id_equipamento,
               aluno_id: student.id,
               aluno_nome: student.nome,
-              aluno_foto: student.foto || null,
+              aluno_foto: student.foto || student.foto_url || null,
               aluno_turma: turmaFormatada || null,
               aluno_turno: student.turno || null,
               status: currentStatus,

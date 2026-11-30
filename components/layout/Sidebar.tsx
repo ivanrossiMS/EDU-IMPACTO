@@ -4,7 +4,7 @@ import { performLogout } from "@/lib/auth/logout";
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useApp } from '@/lib/context'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData, usePedagogicoData } from '@/lib/dataContext'
 import { useState, useEffect, useRef } from 'react'
 import {
   LayoutDashboard, Users, GraduationCap, BookOpen, ClipboardList, ChevronDown, ChevronRight,
@@ -373,7 +373,8 @@ export function Sidebar() {
   const isMobile = useIsMobile()
   const effectiveCollapsed = isMobile ? false : collapsed
   
-  const { cfgCalendarioLetivo = [], perfis } = useData()
+  const { perfis } = useGlobalData()
+  const { cfgCalendarioLetivo = [] } = usePedagogicoData()
   const anoVigente = cfgCalendarioLetivo?.find((c: any) => c.isVigente)?.ano || '2026'
   const [openGroup, setOpenGroup] = useState<string | null>('ACADÊMICO')
   const [isTrocarModuloOpen, setIsTrocarModuloOpen] = useState(false)
@@ -478,7 +479,7 @@ export function Sidebar() {
             const isCredImpactoBlocked = !!userPerfilObj?.bloqueadoCredImpacto
 
             const filteredGroups = ALL_NAV_GROUPS.map(group => {
-              if (group.title === 'PRINCIPAL') {
+              if (group.title.toUpperCase() === 'PRINCIPAL') {
                 return {
                   ...group,
                   items: group.items.filter(item => {

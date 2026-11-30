@@ -75,28 +75,35 @@ export async function fetchStudentPhotos(ids: (string | number)[]): Promise<Reco
 
   const promise = (async () => {
     try {
-      const res = await apiFetch('/api/alunos/fotos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: missingIds })
-      });
+      const mergedPhotos: Record<string, string | null> = {};
+      const CHUNK_SIZE = 100;
 
-      if (!res.ok) {
-        console.warn('[studentPhotoCache] Erro ao buscar fotos:', res.status);
-        return {};
+      for (let i = 0; i < missingIds.length; i += CHUNK_SIZE) {
+        const chunk = missingIds.slice(i, i + CHUNK_SIZE);
+        const res = await apiFetch('/api/alunos/fotos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: chunk })
+        });
+
+        if (!res.ok) {
+          console.warn('[studentPhotoCache] Erro ao buscar fotos:', res.status);
+          continue;
+        }
+
+        const data = await res.json();
+        const photos = data?.photos || {};
+
+        chunk.forEach(id => {
+          const photo = photos[id] || photos[`a_${id}`] || null;
+          photoCache.set(id, photo);
+          result[id] = photo;
+          mergedPhotos[id] = photo;
+        });
       }
-
-      const data = await res.json();
-      const photos = data?.photos || {};
-
-      missingIds.forEach(id => {
-        const photo = photos[id] || photos[`a_${id}`] || null;
-        photoCache.set(id, photo);
-        result[id] = photo;
-      });
       enforceCacheLimit();
 
-      return photos;
+      return mergedPhotos;
     } catch (e) {
       console.warn('[studentPhotoCache] Falha na requisição de fotos:', e);
       return {};

@@ -11,7 +11,8 @@ import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
 import { useApiQuery } from '@/hooks/useApi'
 import { useQueryClient } from '@tanstack/react-query'
-import { useData } from '@/lib/dataContext'
+import { useDebounce } from 'use-debounce'
+import { useGlobalData } from '@/lib/dataContext'
 import { formatPhone } from '@/lib/utils'
 
 const ESTADOS_BRASIL = [
@@ -80,7 +81,7 @@ const createEmptyResponsavel = () => ({
 
 export default function ResponsaveisPage() {
   const queryClient = useQueryClient()
-  const { logSystemAction } = useData()
+  const { logSystemAction } = useGlobalData()
   
   const [search, setSearch] = useState('')
   const [statusFiltro, setStatusFiltro] = useState<'ativo' | 'inativo' | 'todos_com_inativos'>('ativo')
@@ -153,30 +154,39 @@ export default function ResponsaveisPage() {
     }
   }
 
-  // Query para buscar responsáveis (Cache via React Query)
+  // Query para buscar responsáveis (Cache via React Query com debounce na busca)
+  const [debouncedSearch] = useDebounce(search, 300)
   const { data: apiResponse, isLoading: loadingList, isFetching } = useApiQuery<{ data: any[], total: number }>(
-    ['responsaveis', String(paginaAtual), String(itensPorPagina), search, statusFiltro],
+    ['responsaveis', String(paginaAtual), String(itensPorPagina), debouncedSearch, statusFiltro],
     '/api/responsaveis',
-    { page: paginaAtual, limit: itensPorPagina, search: search, status: statusFiltro }
+    { page: paginaAtual, limit: itensPorPagina, search: debouncedSearch, status: statusFiltro }
   )
 
   const responsaveis = apiResponse?.data || []
   const total = apiResponse?.total || 0
 
   useEffect(() => {
-    if (buscaAluno.length >= 3) {
-      const fetchAlunos = async () => {
-        try {
-          const res = await fetch(`/api/alunos?search=${buscaAluno}`)
-          const json = await res.json()
-          setResultadosAlunos(json.data || [])
-        } catch (e) {
+    if (buscaAluno.length < 3) {
+      setResultadosAlunos([])
+      return
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/alunos?search=${encodeURIComponent(buscaAluno)}&lightweight=true&limit=20`, {
+          signal: controller.signal
+        })
+        const json = await res.json()
+        setResultadosAlunos(json.data || [])
+      } catch (e: any) {
+        if (e?.name !== 'AbortError') {
           console.error('Error searching students:', e)
         }
       }
-      fetchAlunos()
-    } else {
-      setResultadosAlunos([])
+    }, 300)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
     }
   }, [buscaAluno])
 

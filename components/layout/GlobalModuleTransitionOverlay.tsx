@@ -26,9 +26,9 @@ function isRouteMatching(currentPath: string | null, targetHref: string): boolea
 }
 
 const MAX_WAIT_ROUTE_CHANGE_MS = 18000
-const MAX_WAIT_AFTER_ROUTE_ENTER_MS = 8000
-const MIN_SETTLE_AFTER_ENTER_MS = 240
-const NETWORK_QUIET_WINDOW_MS = 160
+const MAX_WAIT_AFTER_ROUTE_ENTER_MS = 2000
+const MIN_SETTLE_AFTER_ENTER_MS = 40
+const NETWORK_QUIET_WINDOW_MS = 40
 
 export function GlobalModuleTransitionOverlay() {
   const pathname = usePathname()
@@ -161,7 +161,7 @@ export function GlobalModuleTransitionOverlay() {
     }
 
     const unsubscribe = subscribeToNetworkActivity(evaluateReadiness)
-    const interval = setInterval(evaluateReadiness, 60)
+    const interval = setInterval(evaluateReadiness, 150)
 
     return () => {
       unsubscribe()
@@ -189,7 +189,7 @@ export function GlobalModuleTransitionOverlay() {
       isLoading={isLoading}
       subtitle={activeTransition.subtitle || activeTransition.title.toUpperCase()}
       statusText={activeTransition.statusText || `Acessando ${activeTransition.title}...`}
-      minDisplayTimeMs={650}
+      minDisplayTimeMs={0}
       maxDisplayTimeMs={MAX_WAIT_ROUTE_CHANGE_MS}
       onFinished={handleFinished}
     />

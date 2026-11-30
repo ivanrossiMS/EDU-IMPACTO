@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useApp } from '@/lib/context'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData } from '@/lib/dataContext'
 import { supabase } from '@/lib/supabase'
 import { CredImpactoHeader } from '@/components/credimpacto/CredImpactoHeader'
 import { CredImpactoSidebar, CredImpactoBottomBar, TabId } from '@/components/credimpacto/CredImpactoNavigation'
@@ -37,7 +37,7 @@ export default function CredImpactoPage() {
 
 function CredImpactoContent() {
   const { currentUser, currentUserPerfil } = useApp()
-  const { perfis, perfisLoading } = useData()
+  const { perfis, perfisLoading } = useGlobalData()
   const router = useRouter()
   const searchParams = useSearchParams()
   const tabParam = searchParams.get('tab') as TabId | null
@@ -564,13 +564,15 @@ function CredImpactoContent() {
     window.addEventListener('edu:network-reconnected', handleVisibilityOrFocus)
     document.addEventListener('visibilitychange', handleVisibilityOrFocus)
 
-    // Heartbeat silencioso a cada 15s enquanto a página estiver visível (contingência p/ firewalls restritos)
+    // Heartbeat silencioso apenas se o canal Realtime não estiver conectado (contingência p/ firewalls restritos)
     const heartbeatInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        if (!activeChannel || (activeChannel.state !== 'joined' && activeChannel.state !== 'joining')) {
-          setupCredRealtime()
+        if (!activeChannel || activeChannel.state !== 'joined') {
+          if (activeChannel?.state !== 'joining') {
+            setupCredRealtime()
+          }
+          loadDataRef.current({ silent: true })
         }
-        loadDataRef.current({ silent: true })
       }
     }, 15000)
 

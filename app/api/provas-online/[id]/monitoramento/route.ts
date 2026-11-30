@@ -96,15 +96,25 @@ export async function GET(
 
     if (ocorrenciasDb.length === 0) {
       try {
-        const { data: recData } = await adminClient
-          .from('relatorios_records')
-          .select('dados')
-          .like('id', `provas_online_ocorrencias:%`)
-        if (recData) {
-          ocorrenciasDb = recData
-            .map((r: any) => r.dados)
-            .filter((o: any) => o && tentativaIds.includes(o.tentativaId))
+        const CHUNK = 30
+        const batches: PromiseLike<any>[] = []
+        for (let i = 0; i < tentativaIds.length; i += CHUNK) {
+          const orFilter = tentativaIds
+            .slice(i, i + CHUNK)
+            .map((tid) => `id.like.provas_online_ocorrencias:${tid}:%`)
+            .join(',')
+          batches.push(
+            adminClient
+              .from('relatorios_records')
+              .select('dados')
+              .or(orFilter)
+          )
         }
+        const results = await Promise.all(batches)
+        const recs = results.flatMap((r) => r?.data || [])
+        ocorrenciasDb = recs
+          .map((r: any) => r.dados)
+          .filter((o: any) => o && tentativaIds.includes(o.tentativaId))
       } catch {}
     }
   }

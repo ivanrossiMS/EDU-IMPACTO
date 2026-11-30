@@ -30,10 +30,11 @@ export async function GET(
   const { searchParams } = new URL(request.url)
   const requestedAlunoId = searchParams.get('aluno_id') || searchParams.get('slug')
 
-  const tentativas = await dbGetTentativasByProvaId(prova.id)
-
   if (!isStaff || isFamilyOrStudent) {
-    const allowedAlunoIds = await getAuthorizedAlunoIdsForUser(user)
+    const [tentativas, allowedAlunoIds] = await Promise.all([
+      dbGetTentativasByProvaId(prova.id),
+      getAuthorizedAlunoIdsForUser(user)
+    ])
     const matricula = String(user.user_metadata?.matricula || '')
     const selfCandidateIds = new Set<string>([
       String(user.id),

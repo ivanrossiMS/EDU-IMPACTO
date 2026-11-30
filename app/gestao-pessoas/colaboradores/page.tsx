@@ -5,7 +5,7 @@ import { Search, UserPlus, Filter, Clock, Calendar, CheckCircle2, AlertTriangle,
 import { SidePanel } from '@/components/ui/SidePanel'
 
 type Funcionario = { id: string; nome: string; cpf: string; email: string; telefone: string; status: string; cargo: string; data_nascimento?: string; dataNascimento?: string; foto?: string }
-type Ausencia = { id: string; funcionario_id: string; tipo: string; data_inicio: string; dataInicio?: string; data_fim: string; dataFim?: string; status: string; motivo?: string; obs?: string; dados?: any }
+type Ausencia = { id: string; funcionario_id: string; funcionarioId?: string; tipo: string; data_inicio: string; dataInicio?: string; data_fim: string; dataFim?: string; status: string; motivo?: string; obs?: string; dados?: any }
 
 export default function GestaoPessoasColaboradores() {
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>([])
@@ -47,16 +47,21 @@ export default function GestaoPessoasColaboradores() {
     )
   )
 
-  const getAusenciasFuncionario = (id: string) => ausencias.filter(a => a.funcionario_id === id)
+  const getAusenciasFuncionario = (id: string) => ausencias.filter(a => (a.funcionario_id || a.funcionarioId) === id)
   const getStatusAusencia = (id: string) => {
     const aus = getAusenciasFuncionario(id)
     const hoje = new Date().toISOString().split('T')[0]
-    const emAusencia = aus.find(a => a.data_inicio <= hoje && a.data_fim >= hoje && a.status !== 'recusado')
+    const emAusencia = aus.find(a => {
+      const inicio = a.data_inicio || a.dataInicio || ''
+      const fim = a.data_fim || a.dataFim || ''
+      return inicio && fim && inicio <= hoje && fim >= hoje && a.status !== 'recusado'
+    })
     
     if (emAusencia) {
+      const fimData = emAusencia.data_fim || emAusencia.dataFim || ''
       return (
         <span style={{ display:'inline-flex', alignItems:'center', gap:4, padding:'6px 12px', borderRadius:100, background:'#fef3c7', color:'#d97706', fontSize:12, fontWeight:700 }}>
-          <Clock size={14}/> {emAusencia.tipo} (até {new Date(emAusencia.data_fim).toLocaleDateString('pt-BR')})
+          <Clock size={14}/> {emAusencia.tipo} (até {new Date(fimData).toLocaleDateString('pt-BR')})
         </span>
       )
     }

@@ -202,13 +202,55 @@ export async function GET(req: Request) {
           return all
         }
 
-        const [sysUsers, allAuthUsers, alunosData, respData, linksData] = await Promise.all([
+        const [sysUsers, allAuthUsers, alunosRaw, respRaw, linksData] = await Promise.all([
           fetchAll('system_users', 'id, auth_id, nome, email, cargo, perfil, status, dados'),
           getAllAuthUsersCached(),
-          fetchAll('alunos', 'id, nome, email, matricula, status, dados'),
-          fetchAll('responsaveis', 'id, nome, email, auth_id, dados'),
+          fetchAll(
+            'alunos',
+            'id, nome, email, matricula, status, dados_codigo:dados->>codigo, dados_codigoAluno:dados->>codigoAluno, dados_email:dados->>email, dados_auth_id:dados->>auth_id, dados_inativo:dados->>inativo, dados_status:dados->>status, dados_ativo:dados->>ativo, dados_acesso_inativo:dados->>acesso_inativo, dados_acesso_bloqueado:dados->>acesso_bloqueado, dados_auth_status:dados->>auth_status'
+          ),
+          fetchAll(
+            'responsaveis',
+            'id, nome, email, auth_id, dados_email:dados->>email, dados_auth_id:dados->>auth_id, dados_user_id:dados->>user_id, dados_acesso_inativo:dados->>acesso_inativo, dados_acesso_bloqueado:dados->>acesso_bloqueado, dados_status:dados->>status, dados_auth_status:dados->>auth_status'
+          ),
           fetchAll('aluno_responsavel', 'aluno_id, responsavel_id, resp_financeiro, resp_pedagogico')
         ])
+
+        const alunosData = (alunosRaw || []).map((a: any) => ({
+          id: a.id,
+          nome: a.nome,
+          email: a.email,
+          matricula: a.matricula,
+          status: a.status,
+          dados: {
+            codigo: a.dados_codigo,
+            codigoAluno: a.dados_codigoAluno,
+            email: a.dados_email,
+            auth_id: a.dados_auth_id,
+            inativo: a.dados_inativo === 'true' || a.dados_inativo === true,
+            status: a.dados_status,
+            ativo: a.dados_ativo === 'true' ? true : a.dados_ativo === 'false' ? false : a.dados_ativo,
+            acesso_inativo: a.dados_acesso_inativo === 'true' || a.dados_acesso_inativo === true,
+            acesso_bloqueado: a.dados_acesso_bloqueado === 'true' || a.dados_acesso_bloqueado === true,
+            auth_status: a.dados_auth_status,
+          },
+        }))
+
+        const respData = (respRaw || []).map((r: any) => ({
+          id: r.id,
+          nome: r.nome,
+          email: r.email,
+          auth_id: r.auth_id,
+          dados: {
+            email: r.dados_email,
+            auth_id: r.dados_auth_id,
+            user_id: r.dados_user_id,
+            acesso_inativo: r.dados_acesso_inativo === 'true' || r.dados_acesso_inativo === true,
+            acesso_bloqueado: r.dados_acesso_bloqueado === 'true' || r.dados_acesso_bloqueado === true,
+            status: r.dados_status,
+            auth_status: r.dados_auth_status,
+          },
+        }))
 
         const activeAlunosData = (alunosData || []).filter((a: any) => !isStudentInactiveStatus(a))
         const activeAlunoRefs = new Set<string>()

@@ -161,12 +161,12 @@ export async function POST(request: NextRequest) {
     // ── 6. Sincronizar overrides e movimentações manuais de caixa ────────────
     try {
       const { data: cfgRows } = await supabase
-        .from('configuracoes_sistema')
-        .select('chave, dados')
+        .from('configuracoes')
+        .select('chave, valor')
         .in('chave', ['fin_movimentacoes_caixa_v1', 'fin_movimentacoes_overrides_v1', 'cfgMovimentacoesManuais'])
 
       const mapCfg = new Map<string, any>()
-      ;(cfgRows || []).forEach((r: any) => mapCfg.set(r.chave, r.dados))
+      ;(cfgRows || []).forEach((r: any) => mapCfg.set(r.chave, r.valor))
 
       const movsCaixa = Array.isArray(mapCfg.get('fin_movimentacoes_caixa_v1'))
         ? mapCfg.get('fin_movimentacoes_caixa_v1')
@@ -177,8 +177,8 @@ export async function POST(request: NextRequest) {
       })
       if (filteredCaixa.length !== movsCaixa.length) {
         await supabase
-          .from('configuracoes_sistema')
-          .upsert({ chave: 'fin_movimentacoes_caixa_v1', dados: filteredCaixa }, { onConflict: 'chave' })
+          .from('configuracoes')
+          .upsert({ chave: 'fin_movimentacoes_caixa_v1', valor: filteredCaixa }, { onConflict: 'chave' })
       }
 
       const cfgManuais = Array.isArray(mapCfg.get('cfgMovimentacoesManuais'))
@@ -190,8 +190,8 @@ export async function POST(request: NextRequest) {
       })
       if (filteredManuais.length !== cfgManuais.length) {
         await supabase
-          .from('configuracoes_sistema')
-          .upsert({ chave: 'cfgMovimentacoesManuais', dados: filteredManuais }, { onConflict: 'chave' })
+          .from('configuracoes')
+          .upsert({ chave: 'cfgMovimentacoesManuais', valor: filteredManuais }, { onConflict: 'chave' })
       }
 
       if (parcela_id) {
@@ -201,11 +201,11 @@ export async function POST(request: NextRequest) {
         overrides[`REC-${parcela_id}`] = { ...(overrides[`REC-${parcela_id}`] || {}), estornado: true, estornadoEm: reversedAt, motivoEstorno: motivo }
         overrides[parcela_id] = { ...(overrides[parcela_id] || {}), estornado: true, estornadoEm: reversedAt, motivoEstorno: motivo }
         await supabase
-          .from('configuracoes_sistema')
-          .upsert({ chave: 'fin_movimentacoes_overrides_v1', dados: overrides }, { onConflict: 'chave' })
+          .from('configuracoes')
+          .upsert({ chave: 'fin_movimentacoes_overrides_v1', valor: overrides }, { onConflict: 'chave' })
       }
     } catch (syncEx) {
-      console.warn('[estornar-baixa] Aviso ao sincronizar configuracoes_sistema:', syncEx)
+      console.warn('[estornar-baixa] Aviso ao sincronizar configuracoes:', syncEx)
     }
 
     return NextResponse.json({

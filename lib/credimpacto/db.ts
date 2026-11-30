@@ -298,6 +298,7 @@ export async function dbGetEmprestimos(filtros?: {
   colaboradorCpf?: string
   status?: string
   competencia?: string
+  omitHeavyBlobs?: boolean
 }): Promise<CredImpactoEmprestimo[]> {
   const sb = getAdminClient()
 
@@ -322,9 +323,12 @@ export async function dbGetEmprestimos(filtros?: {
   let dedicatedSucceeded = false
   if (isCredImpactoDedicatedAvailable !== false) {
     try {
+      const empCols = (filtros?.omitHeavyBlobs
+        ? 'id,codigo_operacao,colaborador_id,colaborador_nome,colaborador_cpf,colaborador_email,colaborador_cargo,colaborador_matricula,colaborador_salario_base,valor_solicitado,valor_aprovado,quantidade_parcelas,taxa_mensal,metodo_calculo,total_juros,total_a_pagar,saldo_devedor_atual,total_amortizado,status,criado_por_tipo,created_at,updated_at,dados'
+        : '*') as '*'
       let query = sb
         .from('credimpacto_emprestimos')
-        .select('*')
+        .select(empCols)
         .order('created_at', { ascending: false })
 
       if (filtros?.status && filtros.status !== 'todos') {
@@ -336,18 +340,25 @@ export async function dbGetEmprestimos(filtros?: {
       if (!error && Array.isArray(emprestimos)) {
         isCredImpactoDedicatedAvailable = true
         dedicatedSucceeded = true
-        const empIds = emprestimos.map((e) => e.id)
-        let parcelasMap: Record<string, CredImpactoParcela[]> = {}
+        const empIds = emprestimos.map((e: any) => e.id)
+        const parcelasMap: Record<string, CredImpactoParcela[]> = {}
 
         if (empIds.length > 0) {
-          const { data: parcs } = await sb
-            .from('credimpacto_parcelas')
-            .select('*')
-            .in('emprestimo_id', empIds)
-            .order('numero', { ascending: true })
+          const CHUNK = 100
+          const parcelBatches: PromiseLike<any>[] = []
+          for (let i = 0; i < empIds.length; i += CHUNK) {
+            parcelBatches.push(
+              sb
+                .from('credimpacto_parcelas')
+                .select('*')
+                .in('emprestimo_id', empIds.slice(i, i + CHUNK))
+                .order('numero', { ascending: true })
+            )
+          }
+          const parcelResults = await Promise.all(parcelBatches)
+          const parcs = parcelResults.flatMap((r) => (Array.isArray(r?.data) ? r.data : []))
 
-          if (Array.isArray(parcs)) {
-            parcs.forEach((p) => {
+          parcs.forEach((p: any) => {
               const parsedParcela: CredImpactoParcela = {
                 id: p.id,
                 emprestimoId: p.emprestimo_id,
@@ -372,7 +383,6 @@ export async function dbGetEmprestimos(filtros?: {
               if (!parcelasMap[p.emprestimo_id]) parcelasMap[p.emprestimo_id] = []
               parcelasMap[p.emprestimo_id].push(parsedParcela)
             })
-          }
         }
 
         for (const e of emprestimos) {
@@ -819,7 +829,7 @@ export async function dbGetParcelasFolha(competencia?: string): Promise<
     }
   >
 > {
-  const emprestimos = await dbGetEmprestimos()
+  const emprestimos = await dbGetEmprestimos({ omitHeavyBlobs: true, competencia })
   const result: Array<
     CredImpactoParcela & {
       colaboradorNome: string

@@ -793,10 +793,13 @@ export default function RegulamentoInternoPage() {
   };
 
   const renderTextWithHighlights = (text: string) => {
-    if (!searchTerm.trim()) return text;
-    const parts = text.split(new RegExp(`(${searchTerm})`, 'gi'));
+    const clean = searchTerm.trim();
+    if (!clean) return text;
+    const escaped = clean.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+    const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+    const lower = clean.toLowerCase();
     return parts.map((part, idx) =>
-      part.toLowerCase() === searchTerm.toLowerCase() ? (
+      part.toLowerCase() === lower ? (
         <mark key={idx} className={styles.highlightText}>{part}</mark>
       ) : (
         part

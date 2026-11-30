@@ -110,15 +110,16 @@ export function PushPermissionBanner() {
     const handleRecheck = () => {
       refresh().catch(() => {})
     }
-    window.addEventListener('focus', handleRecheck)
-    document.addEventListener('visibilitychange', () => {
+    const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         handleRecheck()
       }
-    })
+    }
+    window.addEventListener('focus', handleRecheck)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       window.removeEventListener('focus', handleRecheck)
-      document.removeEventListener('visibilitychange', handleRecheck)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [refresh, isLoggingOut, loadingPath])
 

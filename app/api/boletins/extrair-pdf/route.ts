@@ -225,27 +225,33 @@ Mantenha o formato original exatamente como impresso no PDF (números como "9,50
     } catch (parseError: any) {
       console.warn("Erro no parse inicial, tentando recuperação bruta devido a possível corte por limite de tokens...");
 
-      // Tentativa de recuperação de JSON cortado pela metade
-      const suffixes = ['', '}', ']}', ']}]}', '}]}', '"]}', '"]}]}', '""}]}', '""}]}']
+      // Tentativa de recuperação de JSON cortado pela metade saltando apenas para fechamentos de objeto ('}')
+      const suffixes = [']}', ']}]}', '}', '}]}']
+      const minBound = Math.max(10, cleanJson.length - 6000)
+      let cursor = cleanJson.length
+      let attempts = 0
 
-      for (let i = cleanJson.length; i > Math.max(0, cleanJson.length - 3000); i--) {
-        const sub = cleanJson.substring(0, i)
-        if (sub.length < 10) break
+      while (cursor >= minBound && attempts < 40) {
+        const closeBraceIdx = cleanJson.lastIndexOf('}', cursor - 1)
+        if (closeBraceIdx < minBound) break
+        cursor = closeBraceIdx
+        attempts++
 
+        const sub = cleanJson.substring(0, closeBraceIdx + 1)
         for (const suffix of suffixes) {
           try {
             const parsed = JSON.parse(sub + suffix)
             const alunosArray = parsed.alunos
             if (Array.isArray(alunosArray)) {
               console.log("JSON recuperado com sucesso com", alunosArray.length, "alunos.")
-              return NextResponse.json({ 
-                success: true, 
+              return NextResponse.json({
+                success: true,
                 data: alunosArray,
                 warning: 'Alguns dados podem ter sido truncados devido ao tamanho da página.'
               })
             }
-          } catch (e) {
-            // Continua tentando
+          } catch {
+            // Continua para o próximo fechamento
           }
         }
       }

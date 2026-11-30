@@ -194,17 +194,12 @@ export default function LoginPage() {
 
   // ── animations
   const [typedText, setTypedText]       = useState('')
-  const [testimonialIdx, setTestimonialIdx] = useState(0)
   const headline = 'Bem-vindo de volta!'
 
   useEffect(() => {
     let i = 0; setTypedText('')
     const iv = setInterval(() => { if (i <= headline.length) { setTypedText(headline.slice(0, i)); i++ } else clearInterval(iv) }, 55)
     return () => clearInterval(iv)
-  }, [])
-  useEffect(() => {
-    const t = setInterval(() => setTestimonialIdx(p => (p + 1) % TESTIMONIALS.length), 4000)
-    return () => clearInterval(t)
   }, [])
   const [isSystemEmpty, setIsSystemEmpty] = useState(false)
   const [setupNome, setSetupNome]   = useState('Administrador do Sistema')

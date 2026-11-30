@@ -9,7 +9,7 @@ import { DataProvider } from '@/lib/dataContext'
 import { FormulariosProvider } from '@/lib/formulariosContext'
 import { RelatoriosProvider } from '@/lib/relatoriosContext'
 import { useApp } from '@/lib/context'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData } from '@/lib/dataContext'
 import { useRouter, usePathname } from 'next/navigation'
 import { ADSidebar } from './components/Sidebar'
 import { FloatingChat } from '@/components/chat/FloatingChat'
@@ -199,7 +199,7 @@ export default function AgendaDigitalLayout({ children }: { children: React.Reac
 function AgendaDigitalLayoutInner({ children }: { children: React.ReactNode }) {
   const { bannerUrl, adLoading, isLoaded, pageLoading, pageLoadingLabel, adConfig } = useAgendaDigital()
   const { currentUser, hydrated, loadingPath, setLoadingPath, moduleTransition } = useApp()
-  const { perfis, perfisLoading } = useData()
+  const { perfis, perfisLoading } = useGlobalData()
   const router = useRouter()
   const pathname = usePathname()
   const [mounted, setMounted] = React.useState(false)

@@ -7,7 +7,6 @@ import { useIsMobile } from '@/lib/hooks/useIsMobile'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { useApiQuery } from '@/hooks/useApi'
 import { supabase } from '@/lib/supabase'
-import * as XLSX from 'xlsx'
 import {
   Download, FileText, Filter, Calendar, Clock, GraduationCap,
   Users, WifiOff, UserCheck, ShieldOff, AlertTriangle, XCircle,
@@ -479,7 +478,8 @@ function TabHistoricoChamadas() {
     }
   }
 
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    const XLSX = await import('xlsx')
     const rows = filtered.map(c => {
       const orig = resolveOriginDetails(c)
       return {
@@ -963,7 +963,7 @@ function TabAutorizacoesAlunos() {
 
   const { data: apiResponse } = useApiQuery<any>(
     ['alunos-report'],
-    '/api/alunos?limit=1000'
+    '/api/alunos?lightweight=true&limit=1000'
   )
   const alunos = apiResponse?.data || []
 
@@ -1046,7 +1046,8 @@ function TabAutorizacoesAlunos() {
   }), [rows])
 
   // ── Export Excel ──
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    const XLSX = await import('xlsx')
     const rows = filtered.map(r => {
       const row: any = {
         'ID Aluno':          r.id,

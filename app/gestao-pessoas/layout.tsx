@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { useApp } from '@/lib/context'
-import { DataProvider, useData } from '@/lib/dataContext'
+import { DataProvider, useGlobalData } from '@/lib/dataContext'
 import { PeopleSidebar } from '@/components/gestao-pessoas/layout/PeopleSidebar'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
 import { resolveUserPerfil, isPlataformaShaiBlocked } from '@/lib/auth/moduleRouting'
@@ -33,7 +33,7 @@ export default function GestaoPessoasLayout({ children }: { children: React.Reac
 
 function GestaoPessoasLayoutInner({ children }: { children: React.ReactNode }) {
   const { currentUser, currentUserPerfil, hydrated, loadingPath, setLoadingPath, setCurrentUser } = useApp()
-  const { perfis, perfisLoading } = useData()
+  const { perfis, perfisLoading } = useGlobalData()
   const router = useRouter()
   const pathname = usePathname()
   const isMobile = useIsMobile()

@@ -1,7 +1,7 @@
 'use client'
 
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
-import { useData, newId } from '@/lib/dataContext'
+import { usePedagogicoData, useGlobalData, newId } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { getInitials } from '@/lib/utils'
 import { useState, useMemo, useEffect, useRef } from 'react'
@@ -15,7 +15,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
-import { PDFDocument } from 'pdf-lib'
 
 // Cores para os segmentos
 const SEG_COLORS: Record<string,string> = { EI:'#10b981', EF1:'#3b82f6', EF2:'#8b5cf6', EM:'#f59e0b', EJA:'#ec4899' }
@@ -46,7 +45,8 @@ function stringSimilarity(s1: string, s2: string): number {
 }
 
 export default function NotasPage() {
-  const { turmas = [], cfgCalendarioLetivo = [], cfgNiveisEnsino = [], logSystemAction } = useData()
+  const { turmas = [], cfgCalendarioLetivo = [], cfgNiveisEnsino = [] } = usePedagogicoData()
+  const { logSystemAction } = useGlobalData()
   
   const { data: apiResponse, isLoading: loadingAlunosCore, isFetching: fetchingAlunosCore } = useApiQuery<{data: any[], meta: any}>(
     ['alunos-core-notas'], 
@@ -763,6 +763,7 @@ export default function NotasPage() {
     
     try {
       let allAlunosDetectados: any[] = []
+      const { PDFDocument } = await import('pdf-lib')
       const filesArray = Array.from(files)
       
       for (let f = 0; f < filesArray.length; f++) {

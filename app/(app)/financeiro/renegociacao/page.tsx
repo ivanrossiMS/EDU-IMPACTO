@@ -3,7 +3,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useQueryClient } from '@tanstack/react-query'
-import * as XLSX from 'xlsx'
 import { toast } from 'sonner'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { useConfigDb } from '@/lib/useConfigDb'
@@ -1623,7 +1622,8 @@ export default function RenegociacaoPage() {
   }
 
   // Exportar Acordos para Excel (.xlsx)
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx')
     const rows = filtered.map((a) => {
       const prog = detalhesPorAcordo.get(a.id)
       return {

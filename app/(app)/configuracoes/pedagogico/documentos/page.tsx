@@ -10,7 +10,6 @@ import {
   Trash2, Pencil, Clock, AlertTriangle, BookOpen,
   Tag, RefreshCw, Shield, Link2, Wand2, ChevronDown, Zap
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
 
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -1430,8 +1429,9 @@ export default function DocumentosEscolares() {
   const handleImportXlsxMascaras = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]; if (!f) return
     const reader = new FileReader()
-    reader.onload = ev => {
+    reader.onload = async ev => {
       try {
+        const XLSX = await import('xlsx')
         const data = ev.target?.result
         const wb = XLSX.read(data, { type: 'binary' })
         const ws = wb.Sheets[wb.SheetNames[0]]

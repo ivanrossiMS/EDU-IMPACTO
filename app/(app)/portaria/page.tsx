@@ -42,10 +42,10 @@ export default function PortariaDashboardPage() {
   )
   const dispositivos = dispositivosRes?.data || []
 
-  // 3. Buscar alunos ativos (para cruzar fotos oficiais do ERP e dados de turmas)
+  // 3. Buscar alunos ativos (lightweight — fotos oficiais já vêm em /api/portaria/eventos)
   const { data: alunosRes } = useApiQuery<any>(
     ['portaria-alunos-dash'],
-    '/api/alunos',
+    '/api/alunos?lightweight=true',
     undefined,
     { staleTime: 30000 }
   )

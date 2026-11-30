@@ -6,7 +6,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAgendaDigital, ADComunicado } from '@/lib/agendaDigitalContext'
 import { useQueryComunicadosPaginated } from '@/lib/hooks/useAgendaQueries'
-import { useData } from '@/lib/dataContext'
+import { usePedagogicoData } from '@/lib/dataContext'
 import { useFormularios } from '@/lib/formulariosContext'
 import { useRelatorios } from '@/lib/relatoriosContext'
 import { useLocalStorage } from '@/lib/useLocalStorage'
@@ -82,7 +82,7 @@ export default function ADAdminComunicados() {
   const queryClient = useQueryClient()
   const { currentUser } = useApp()
   const { setComunicados, setComunicadosLocally, adAlert, adConfirm, isDataLoading: isGlobalDataLoading, chatGroups, adConfig } = useAgendaDigital()
-  const { turmas = [] } = useData();
+  const { turmas = [] } = usePedagogicoData();
   const [hasSettled, setHasSettled] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setHasSettled(true), 350)
@@ -327,7 +327,7 @@ export default function ADAdminComunicados() {
   const [reportAuthorFilter, setReportAuthorFilter] = useState<string>('todos');
   const [showMonthlyReport, setShowMonthlyReport] = useState(false);
   const [showEngagementDashboard, setShowEngagementDashboard] = useState(false);
-  const [colaboradores, setColaboradores] = useState<{id?: string, nome: string, cargo?: string, perfil?: string}[]>([]);
+  const [colaboradores, setColaboradores] = useState<{id?: string, auth_id?: string | null, uid_legacy?: string | null, nome: string, cargo?: string, perfil?: string, foto?: string | null}[]>([]);
   const [colabsLoading, setColabsLoading] = useState(true);
   const [dbAuthors, setDbAuthors] = useState<string[]>([]);
   const [dbRoles, setDbRoles] = useState<string[]>([]);
@@ -3032,7 +3032,13 @@ export default function ADAdminComunicados() {
         onClose={() => setShowMonthlyReport(false)}
         colaboradores={colaboradores}
         onSelectComunicado={(com) => setViewingCom(com)}
-        initialAuthorFilter={authorFilter !== 'todos' ? authorFilter.replace(/^(autor:|cargo:)/, '') : 'todos'}
+        initialAuthorFilter={
+          authorFilter === 'meus'
+            ? (currentUser?.nome || 'todos')
+            : authorFilter.startsWith('autor:')
+              ? authorFilter.replace('autor:', '')
+              : 'todos'
+        }
       />
     </div>
   )

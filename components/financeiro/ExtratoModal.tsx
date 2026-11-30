@@ -7,7 +7,7 @@ import {
   DollarSign, AlertCircle, Clock, CheckCircle, XCircle,
   BarChart2, FileSpreadsheet, Send, Shield, Zap, Search, ChevronRight, Check
 } from 'lucide-react'
-import { useData } from '@/lib/dataContext'
+import { useFinanceiroData } from '@/lib/dataContext'
 import { useApiQuery } from '@/hooks/useApi'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -147,7 +147,7 @@ function CheckItem({ label, checked, onClick }: any) {
 export default function ExtratoModal({ aberto, onFechar, aluno, parcelas: legacyParcelas, todosResp, mat, turmas, cfgEventos }: ExtratoModalProps) {
   const hoje = new Date().toISOString().slice(0, 10)
   const anoAtual = new Date().getFullYear()
-  const { mantenedores } = useData()
+  const { mantenedores } = useFinanceiroData()
 
   // ── Query O(1) Banco Relacional ────────────────────────────────────────────
   // Tenta puxar do banco SQL diretamente (Garantia ACID de Pagamento Vivo). 

@@ -150,11 +150,11 @@ function extractLinkText(anchor: HTMLAnchorElement | null): string | null {
 // Fase 1: Tempo máximo aguardando o Next.js compilar/baixar e trocar a rota (pathname)
 const MAX_WAIT_ROUTE_CHANGE_MS = 18000
 // Fase 2: Tempo máximo aguardando APIs/skeletons após a rota nova já ter montado
-const MAX_WAIT_AFTER_ROUTE_ENTER_MS = 8000
+const MAX_WAIT_AFTER_ROUTE_ENTER_MS = 2000
 // Janela mínima após a montagem da nova rota para que todos os useEffects disparem seus fetches
-const MIN_SETTLE_AFTER_ENTER_MS = 240
+const MIN_SETTLE_AFTER_ENTER_MS = 40
 // Janela de silêncio após a última requisição /api/ terminar para garantir commit do DOM
-const NETWORK_QUIET_WINDOW_MS = 160
+const NETWORK_QUIET_WINDOW_MS = 40
 
 export function GlobalNavigationLoader() {
   const pathname = usePathname()
@@ -353,7 +353,7 @@ export function GlobalNavigationLoader() {
     }
 
     const unsubscribe = subscribeToNetworkActivity(evaluateReadiness)
-    const interval = setInterval(evaluateReadiness, 60)
+    const interval = setInterval(evaluateReadiness, 150)
 
     return () => {
       unsubscribe()
@@ -384,7 +384,7 @@ export function GlobalNavigationLoader() {
       isLoading={isLoading}
       subtitle={navInfo.subtitle}
       statusText={`Acessando ${navInfo.title}...`}
-      minDisplayTimeMs={520}
+      minDisplayTimeMs={0}
       maxDisplayTimeMs={MAX_WAIT_ROUTE_CHANGE_MS}
       onFinished={handleFinished}
     />

@@ -12,8 +12,8 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   const updates = await request.json()
 
   const { data: existing } = await supabase
-    .from('boletins')
-    .select('*')
+    .from('lancamentos_nota')
+    .select('id, turma_id, disciplina, bimestre, notas, criado_por')
     .eq('id', id)
     .maybeSingle()
 
@@ -22,21 +22,15 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   }
 
   const payload: Record<string, any> = {
-    aluno_id: updates.aluno_id ?? updates.alunoId ?? existing.aluno_id,
     turma_id: updates.turma_id ?? updates.turmaId ?? existing.turma_id,
-    ano: updates.ano ?? existing.ano,
-    bimestre: updates.bimestre ?? existing.bimestre,
     disciplina: updates.disciplina ?? existing.disciplina,
-    av1: updates.av1 !== undefined ? updates.av1 : existing.av1,
-    av2: updates.av2 !== undefined ? updates.av2 : existing.av2,
-    rec: updates.rec !== undefined ? updates.rec : existing.rec,
-    media: updates.media !== undefined ? updates.media : existing.media,
-    faltas: updates.faltas !== undefined ? updates.faltas : existing.faltas,
-    status: updates.status ?? existing.status,
+    bimestre: updates.bimestre !== undefined ? updates.bimestre : existing.bimestre,
+    notas: updates.notas !== undefined ? updates.notas : existing.notas,
+    criado_por: updates.criado_por ?? updates.criadoPor ?? existing.criado_por,
   }
 
   const { data, error } = await supabase
-    .from('boletins')
+    .from('lancamentos_nota')
     .update(payload)
     .eq('id', id)
     .select()
@@ -51,7 +45,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (errorResponse) return errorResponse
 
   const { id } = await context.params
-  const { error } = await supabase.from('boletins').delete().eq('id', id)
+  const { error } = await supabase.from('lancamentos_nota').delete().eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 400 })
   return NextResponse.json({ ok: true, id })
 }

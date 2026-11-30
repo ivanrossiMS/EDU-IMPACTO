@@ -145,16 +145,6 @@ interface UserProfile {
   foto: string
 }
 
-// ── Senha storage (mesmo do login) ─────────────────────────────────────────────
-const PASS_KEY = 'edu-user-passwords'
-function getSenhas(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(PASS_KEY) ?? '{}') } catch { return {} }
-}
-function setSenha(uid: string, senha: string) {
-  const all = getSenhas(); all[uid] = senha; localStorage.setItem(PASS_KEY, JSON.stringify(all))
-}
-function verificarSenha(uid: string, senha: string): boolean { return getSenhas()[uid] === senha }
-
 // ── Extra profile storage (por userId) ─────────────────────────────────────────
 function getProfileExtra(userId: string): UserProfile {
   try { return JSON.parse(localStorage.getItem(`edu-profile-extra-${userId}`) ?? 'null') ?? { bio: '', telefone: '', unidade: '', foto: '' } } catch { return { bio: '', telefone: '', unidade: '', foto: '' } }
@@ -206,7 +196,6 @@ const PasswordChangeCard = React.memo(function PasswordChangeCard({ userId }: { 
         return
       }
 
-      setSenha(userId, pwForm.nova)
       setPwSuccess(true)
       setPwForm({ atual: '', nova: '', confirmar: '' })
       if (pwTimerRef.current) clearTimeout(pwTimerRef.current)
@@ -395,13 +384,29 @@ export default function MeuPerfilPage(props?: any) {
     setExtra(loaded)
     setForm(loaded)
 
+    const rawPerfil = String(effectiveUser.perfil || '').trim().toLowerCase()
+    const rawCargo = String(effectiveUser.cargo || '').trim().toLowerCase()
+    const isFamilyAccount =
+      !isMirroring &&
+      (rawPerfil === 'família' ||
+        rawPerfil === 'familia' ||
+        rawCargo === 'aluno' ||
+        rawCargo === 'responsável' ||
+        rawCargo === 'responsavel')
+    if (isFamilyAccount) return
+
     const controller = new AbortController()
-    // Buscar dados completos da API de usuários
-    fetch('/api/configuracoes/usuarios', { signal: controller.signal })
-      .then(r => r.json())
-      .then(users => {
-        if (controller.signal.aborted) return
-        if (Array.isArray(users)) {
+    const searchHint = effectiveUser.email || effectiveUser.nome || ''
+    // Busca direcionada em system_users sem varredura completa de alunos/responsáveis/Auth
+    fetch(
+      `/api/configuracoes/usuarios?type=colaboradores&limit=500&includeInactive=true&search=${encodeURIComponent(searchHint)}`,
+      { signal: controller.signal }
+    )
+      .then(r => (r.ok ? r.json() : null))
+      .then(payload => {
+        if (controller.signal.aborted || !payload) return
+        const users = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : [])
+        if (Array.isArray(users) && users.length > 0) {
           // Procurar pelo ID (prioridade), Email ou Nome (como último recurso)
           const me = users.find(u => 
             u.id === effectiveUser.id || 
@@ -609,7 +614,8 @@ export default function MeuPerfilPage(props?: any) {
                       }
                       
                       setSaved(true)
-                      setTimeout(() => setSaved(false), 3000)
+                      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
+                      savedTimerRef.current = setTimeout(() => setSaved(false), 3000)
                     } catch (err: any) {
                       alert('Erro ao atualizar foto: ' + err.message)
                     } finally {

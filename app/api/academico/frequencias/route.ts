@@ -166,6 +166,41 @@ export async function GET(request: Request) {
     }
   }
 
+  // Fallback seguro quando a turma possui > 100 alunos (inclui alunos transferidos que tinham turma_id anterior)
+  if ((turmaId || turmaIds.length > 0) && !alunoId && studentIds.length > 100) {
+    const applyDateFilters = (qb: any) => {
+      let q = qb
+      if (data) q = q.eq('data', data)
+      if (dataInicioVal) q = q.gte('data', dataInicioVal)
+      if (dataFimVal) q = q.lte('data', dataFimVal)
+      if (!isStaff && allowedAlunoIds) {
+        q = q.in('aluno_id', Array.from(allowedAlunoIds))
+      }
+      return q
+    }
+
+    const CHUNK = 100
+    const extraPromises: Promise<any[]>[] = []
+    for (let i = 0; i < studentIds.length; i += CHUNK) {
+      const chunk = studentIds.slice(i, i + CHUNK)
+      extraPromises.push(
+        applyDateFilters(
+          supabase
+            .from('frequencias')
+            .select('*')
+            .in('aluno_id', chunk)
+            .order('data', { ascending: false })
+            .order('id', { ascending: true })
+            .limit(Math.min(limit, 5000))
+        ).then((res: any) => (res.error ? [] : (res.data || [])))
+      )
+    }
+    const extraResults = await Promise.all(extraPromises)
+    for (const extraRows of extraResults) {
+      rows.push(...extraRows)
+    }
+  }
+
   // Deduplicate records keeping the most recent update per student per date
   const map = new Map<string, any>()
   rows.forEach(row => {

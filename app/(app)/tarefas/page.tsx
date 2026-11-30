@@ -1,6 +1,6 @@
 'use client'
 
-import { Tarefa, useData, newId } from '@/lib/dataContext'
+import { Tarefa, useOperacionalData, newId } from '@/lib/dataContext'
 import { useState, useMemo } from 'react'
 import { Plus, CheckCircle, Clock, AlertTriangle, Brain, X, Undo, Calendar, User, Trash2 } from 'lucide-react'
 import { useApiQuery } from '@/hooks/useApi'
@@ -32,11 +32,11 @@ const BLANK: Omit<Tarefa, 'id'> = {
 }
 
 export default function TarefasPage() {
-  const { tarefas = [], setTarefas } = useData()
+  const { tarefas = [], setTarefas } = useOperacionalData()
   const { currentUser: authUser } = useApp()
   const currentUser: any = authUser || {}
   
-  const { data: usersData } = useApiQuery<any>(['system-users'], '/api/configuracoes/usuarios', [])
+  const { data: usersData } = useApiQuery<any>(['system-users', 'colaboradores'], '/api/configuracoes/usuarios', { type: 'colaboradores', limit: 1000 })
   const colaboradores = useMemo(() => {
     const list: any[] = Array.isArray(usersData) ? usersData : (Array.isArray((usersData as any)?.data) ? (usersData as any).data : [])
     return list.filter((u: any) => u.perfil !== 'Família' && u.status === 'ativo')
@@ -271,8 +271,8 @@ export default function TarefasPage() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {filtered.map(t => {
-            const pc = P_CONFIG[t.prioridade as Priority]
-            const sc = S_CONFIG[t.status as Status]
+            const pc = P_CONFIG[t.prioridade as Priority] || P_CONFIG.media
+            const sc = S_CONFIG[t.status as Status] || S_CONFIG.pendente
             return (
               <div 
                 key={t.id} 

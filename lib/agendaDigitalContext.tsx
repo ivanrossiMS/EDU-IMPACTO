@@ -578,8 +578,13 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
     return () => { isSubscribed = false }
   }, [])
 
-  // Auto-Publish Cron Client-Side
+  // Auto-Publish Cron Client-Side (somente painel admin/colaborador da Agenda Digital)
+  const canAutoPublish =
+    !isFamilyFetch &&
+    (pathname.startsWith('/agenda-digital/admin') || pathname.startsWith('/agenda-digital/colaborador'))
+
   useEffect(() => {
+    if (!canAutoPublish) return
     const interval = setInterval(() => {
       const now = new Date();
       setComunicadosState((prev: ADComunicado[]) => {
@@ -616,7 +621,7 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
       });
     }, 60000); // Verifica a cada 60 segundos
     return () => clearInterval(interval);
-  }, [setComunicadosState]);
+  }, [canAutoPublish, setComunicadosState]);
 
   const setComunicados = useCallback((updater: (prev: ADComunicado[]) => ADComunicado[]) => {
     setComunicadosState(updater)

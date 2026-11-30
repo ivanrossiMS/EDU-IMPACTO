@@ -457,8 +457,6 @@ export default function CadastroAlunoModal({ open, onClose, editingId }: Props) 
     setAlunos((prev: any[]) => [...prev, novoAluno as any])
     
     try {
-      // Pequeno delay artificial para exibir a animacao ultra moderna
-      await new Promise(r => setTimeout(r, 1200))
       // Dispara POST para banco de dados oficial (Supabase)
       await fetch('/api/alunos', {
         method: 'POST',

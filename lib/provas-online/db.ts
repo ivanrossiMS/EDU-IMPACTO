@@ -807,6 +807,69 @@ export async function dbGetTentativasByProvaId(provaId: string): Promise<Tentati
   }
 }
 
+export async function dbGetTentativasByProvaIds(provaIds: string[]): Promise<Record<string, TentativaAluno[]>> {
+  const result: Record<string, TentativaAluno[]> = {}
+  if (!provaIds || provaIds.length === 0) return result
+  provaIds.forEach(id => { result[id] = [] })
+
+  const sb = getAdminClient()
+
+  try {
+    const CHUNK = 100
+    const rows: any[] = []
+    for (let i = 0; i < provaIds.length; i += CHUNK) {
+      const chunk = provaIds.slice(i, i + CHUNK)
+      const { data, error } = await sb
+        .from('provas_online_tentativas')
+        .select('*')
+        .in('prova_id', chunk)
+        .order('iniciada_em', { ascending: false })
+      if (error) throw error
+      if (Array.isArray(data)) rows.push(...data)
+    }
+
+    for (const row of rows) {
+      const mapped: TentativaAluno = {
+        ...row,
+        ...(row.dados || {}),
+        id: row.id,
+        provaId: row.prova_id,
+        alunoId: row.aluno_id,
+        alunoNome: row.aluno_nome,
+        alunoMatricula: row.aluno_matricula,
+        turmaId: row.turma_id,
+        status: row.status,
+        iniciadaEm: row.iniciada_em,
+        prazoLimite: row.prazo_limite,
+        tempoAdicionalMinutos: Number(row.tempo_adicional_minutos || 0),
+        entregueEm: row.entregue_em,
+        ultimaAtividade: row.ultima_atividade,
+        ordemQuestoes: row.ordem_questoes || row.dados?.ordemQuestoes || [],
+        respostas: row.respostas || row.dados?.respostas || {},
+        versaoRespostas: Number(row.versao_respostas || 0),
+        pontuacaoObjetiva: Number(row.pontuacao_objetiva || 0),
+        pontuacaoDissertativa: Number(row.pontuacao_dissertativa || 0),
+        notaFinal: Number(row.nota_final || 0),
+        statusCorrecao: row.status_correcao || 'pendente',
+        comprovanteCodigo: row.comprovante_codigo || row.dados?.comprovanteCodigo || ''
+      }
+      if (!result[mapped.provaId]) result[mapped.provaId] = []
+      result[mapped.provaId].push(mapped)
+    }
+    return result
+  } catch (err: any) {
+    if (!isTableMissingError(err)) console.error('[dbGetTentativasByProvaIds dedicated error]', err)
+  }
+
+  // Fallback
+  await Promise.all(
+    provaIds.map(async (pId) => {
+      result[pId] = await dbGetTentativasByProvaId(pId)
+    })
+  )
+  return result
+}
+
 export async function dbGetTentativaById(tentativaId: string): Promise<TentativaAluno | null> {
   const sb = getAdminClient()
 

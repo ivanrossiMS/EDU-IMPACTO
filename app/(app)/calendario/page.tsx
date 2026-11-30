@@ -1,6 +1,6 @@
 'use client'
 import { motion, AnimatePresence } from 'framer-motion';
-import { useData, EventoAgenda, newId } from '@/lib/dataContext'
+import { useOperacionalData, usePedagogicoData, EventoAgenda, newId } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { useLocalStorage } from '@/lib/useLocalStorage'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
@@ -265,8 +265,9 @@ function computeEventDateRange(start?: string, end?: string) {
 
 export default function CalendarioPage() {
   const { currentUser } = useApp()
-  const { eventosAgenda = [], setEventosAgenda, setLocalEventosAgenda, cfgCalendarioLetivo = [] } = useData()
-  const [turmas = []] = useSupabaseArray<any>('turmas')
+  const { eventosAgenda = [], setEventosAgenda, setLocalEventosAgenda } = useOperacionalData()
+  const { turmas: rawTurmas = [], cfgCalendarioLetivo = [] } = usePedagogicoData()
+  const turmas = rawTurmas as any[]
   const [gruposManuais = []] = useSupabaseArray<any>('agenda/grupos')
   const [sysUsers] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000')
   const usuariosAtivos = sysUsers || []

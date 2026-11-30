@@ -7,8 +7,6 @@ import {
   Image as ImageIcon, Shield, History, RotateCcw, Download,
   CheckCircle2, AlertCircle, Edit2, Plus, Sparkles, Filter, ChevronDown
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
-import JSZip from 'jszip'
 import { motion, AnimatePresence } from 'framer-motion'
 
 import { SYSTEM_FIELDS } from '@/lib/importacao/systemFields'
@@ -122,8 +120,9 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
     setFile(uploadedFile)
 
     const reader = new FileReader()
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
+        const XLSX = await import('xlsx')
         const bstr = evt.target?.result
         const wb = XLSX.read(bstr, { type: 'binary' })
         const ws = wb.Sheets[wb.SheetNames[0]]
@@ -375,8 +374,9 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
   }
 
   // Baixar Planilha com Apenas os Alunos Rejeitados
-  const handleDownloadRejeitados = () => {
+  const handleDownloadRejeitados = async () => {
     if (!importSummary || importSummary.erroDetails.length === 0) return
+    const XLSX = await import('xlsx')
 
     const exportRows = importSummary.erroDetails.map(err => {
       const originalRow = err.rawRow ? err.rawRow : []
@@ -437,6 +437,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
     for (let i = 0; i < files.length; i++) {
       const f = files[i]
       if (f.type === 'application/zip' || f.name.endsWith('.zip')) {
+        const JSZip = (await import('jszip')).default
         const zip = await JSZip.loadAsync(f)
         const entries = Object.keys(zip.files).filter(name => !zip.files[name].dir && /\.(png|jpe?g|webp)$/i.test(name))
         for (const name of entries) {

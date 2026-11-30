@@ -173,7 +173,7 @@ export async function POST(request: Request) {
           diarioId,
           anoLetivo,
           origem: 'totem', // identifica que o registro veio do BAT/catraca
-          tempos: { '1': false, '2': false, '3': false, '4': false, '5': false },
+          tempos: { '1': 'F', '2': 'F', '3': 'F', '4': 'F', '5': 'F' },
         },
       }
     })

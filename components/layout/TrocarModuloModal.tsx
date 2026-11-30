@@ -20,7 +20,7 @@ import {
   Loader2
 } from 'lucide-react'
 import { useApp } from '@/lib/context'
-import { useData } from '@/lib/dataContext'
+import { useGlobalData } from '@/lib/dataContext'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
 
 interface TrocarModuloModalProps {
@@ -46,7 +46,7 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
   const router = useRouter()
   const pathname = usePathname()
   const { currentUserPerfil, currentUser, startModuleTransition } = useApp()
-  const { perfis } = useData()
+  const { perfis } = useGlobalData()
   const [navigatingId, setNavigatingId] = useState<string | null>(null)
   const isMobile = useIsMobile(768)
 

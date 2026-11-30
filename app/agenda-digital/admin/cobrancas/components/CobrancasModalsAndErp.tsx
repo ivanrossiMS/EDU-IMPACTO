@@ -21,7 +21,6 @@ import {
   Send,
   Check
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
 import { toast } from 'sonner'
 
 function formatBRL(val: number): string {
@@ -879,11 +878,12 @@ export function ErpMensalidadesView({ titulos, alunosDirectory, resolveTurmaName
     return { total, pago, pendente, atrasado }
   }, [enrichedTitulos])
 
-  const handleExportErpXlsx = () => {
+  const handleExportErpXlsx = async () => {
     if (filtered.length === 0) {
       toast.error('Nenhum título ERP para exportar.')
       return
     }
+    const XLSX = await import('xlsx')
     const rows = filtered.map(t => ({
       Aluno: t.alunoNome,
       Turma: t.turma,

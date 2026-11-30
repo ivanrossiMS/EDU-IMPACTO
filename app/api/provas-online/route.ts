@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireAuth, requireStaff } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { checkResponsavelRelationship } from '@/lib/server/notificationHelper'
-import { dbGetProvas, dbSaveProva, dbGetTentativasByProvaId, dbGetTentativasStatsByProvaIds } from '@/lib/provas-online/db'
+import { dbGetProvas, dbSaveProva, dbGetTentativasByProvaId, dbGetTentativasByProvaIds, dbGetTentativasStatsByProvaIds } from '@/lib/provas-online/db'
 import { sanitizeExamForParticipant, shouldPublishResults, selectTentativaByPolicy } from '@/lib/provas-online/engine'
 import { ProvaOnline } from '@/types/provas-online'
 
@@ -254,10 +254,10 @@ export async function GET(request: Request) {
       return matchesTurma || matchesSerie
     })
 
-    // Fetch attempts for this student to attach attempt status
-    const studentProvasWithAttempt = await Promise.all(
-      filteredProvas.map(async prova => {
-        const tentativas = await dbGetTentativasByProvaId(prova.id)
+    // Fetch attempts in a single batch query instead of N+1
+    const tentativasByProva = await dbGetTentativasByProvaIds(filteredProvas.map(p => p.id))
+    const studentProvasWithAttempt = filteredProvas.map(prova => {
+        const tentativas = tentativasByProva[prova.id] || []
         const myTentativas = tentativas
           .filter(t => t.alunoId === alunoId || (dbAluno.matricula && t.alunoMatricula === dbAluno.matricula))
           .sort((a, b) => new Date(b.iniciadaEm || b.createdAt || 0).getTime() - new Date(a.iniciadaEm || a.createdAt || 0).getTime())
@@ -301,7 +301,6 @@ export async function GET(request: Request) {
           }
         }
       })
-    )
 
     return NextResponse.json(studentProvasWithAttempt)
   }
@@ -315,12 +314,11 @@ export async function GET(request: Request) {
       .eq('responsavel_id', dbResp.id)
 
     const alunoIds = (links || []).map((l: any) => l.aluno_id)
+    const visibleRespProvas = filteredProvas.filter(p => p.status === 'publicada' || p.status === 'encerrada')
+    const respTentativasByProva = await dbGetTentativasByProvaIds(visibleRespProvas.map(p => p.id))
 
-    const respProvas = await Promise.all(
-      filteredProvas
-        .filter(p => p.status === 'publicada' || p.status === 'encerrada')
-        .map(async prova => {
-          const tentativas = await dbGetTentativasByProvaId(prova.id)
+    const respProvas = visibleRespProvas.map(prova => {
+          const tentativas = respTentativasByProva[prova.id] || []
           const filhosTentativas = tentativas.filter(t => alunoIds.includes(t.alunoId))
           if (filhosTentativas.length === 0) return null
 
@@ -339,7 +337,6 @@ export async function GET(request: Request) {
             }))
           }
         })
-    )
 
     return NextResponse.json(respProvas.filter(Boolean))
   }

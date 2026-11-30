@@ -209,14 +209,16 @@ export function isMainContentStillLoading(): boolean {
       return true
     }
 
-    // 3. Spinners de página inteira (Loader2 grande >= 28px ou div com animation: spin de tamanho >= 28px)
+    // 3. Spinners de página inteira (sem forçar layout reflow via getBoundingClientRect)
     const spinningLoaders = container.querySelectorAll<SVGElement | HTMLElement>(
       'svg.lucide-loader-2.animate-spin, svg.lucide-loader-circle.animate-spin, [style*="animation: spin"]'
     )
     for (let j = 0; j < spinningLoaders.length; j++) {
       const el = spinningLoaders[j]
-      const rect = el.getBoundingClientRect()
-      if (rect.width >= 26 && rect.height >= 26) {
+      const attrW = Number(el.getAttribute('width') || 0)
+      const attrH = Number(el.getAttribute('height') || 0)
+      const cls = typeof el.className === 'string' ? el.className : (el.getAttribute('class') || '')
+      if ((attrW >= 26 && attrH >= 26) || /\b(w|h)-(7|8|9|10|11|12|14|16)\b/.test(cls)) {
         return true
       }
     }

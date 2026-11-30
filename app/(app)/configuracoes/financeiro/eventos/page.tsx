@@ -3,7 +3,6 @@ import { ConfigEvento, ConfigPlanoContas, newId } from '@/lib/dataContext'
 import { useConfigDb } from '@/lib/useConfigDb'
 import { useState, useMemo } from 'react'
 import { Plus, Edit2, Trash2, Check, Tag, Search, Upload, X, Download } from 'lucide-react'
-import * as XLSX from 'xlsx'
 
 const BLANK: Omit<ConfigEvento, 'id' | 'createdAt'> = {
   codigo: '',
@@ -42,7 +41,8 @@ export default function EventosPage() {
     return list
   }, [cfgEventos, filtroTipo, filtroSit, busca])
 
-  const downloadModelo = () => {
+  const downloadModelo = async () => {
+    const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
     const header = [['Codigo', 'Descricao', 'Tipo', 'PlanoDeContas', 'CentroDeCusto', 'Situacao']]
     const examples = [
@@ -73,8 +73,9 @@ export default function EventosPage() {
     const file = e.target.files?.[0]
     if (!file) return
     const reader = new FileReader()
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
+        const XLSX = await import('xlsx')
         const data = ev.target?.result
         const wb = XLSX.read(data, { type: 'binary' })
         const ws = wb.Sheets[wb.SheetNames[0]]

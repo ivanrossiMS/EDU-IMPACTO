@@ -1,4 +1,5 @@
 import { Metadata } from 'next'
+import { cache } from 'react'
 import { notFound } from 'next/navigation'
 import {
   buscarContratoPorToken,
@@ -10,17 +11,15 @@ import { SigningPortalClient } from './SigningPortalClient'
 import { ShieldAlert, Phone } from 'lucide-react'
 import { getWhatsAppShareUrl } from '@/lib/whatsapp'
 
-import { PDFDocument } from 'pdf-lib'
-
 interface Props {
   params: Promise<{ token: string }>
 }
 
-async function resolverContratoAssinatura(rawToken: string) {
+const resolverContratoAssinatura = cache(async function resolverContratoAssinatura(rawToken: string) {
   const clean = decodeURIComponent(rawToken || '').trim()
   if (!clean || /^IMP-\d{4}-/i.test(clean)) return null
   return await buscarContratoPorToken(clean)
-}
+})
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params

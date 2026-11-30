@@ -19,7 +19,7 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { useData } from '@/lib/dataContext'
+import { useFinanceiroData } from '@/lib/dataContext'
 import {
   resolveMetodosPagamentoEscolares,
   resolveUnidadesEscolares,
@@ -675,7 +675,7 @@ export function ReceiptModal({
   turmaUnidade,
   onClose,
 }: ReceiptProps) {
-  const { mantenedores, cfgMetodosPagamento, cfgCaixas } = useData()
+  const { mantenedores, cfgMetodosPagamento, cfgCaixas } = useFinanceiroData()
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
 
   // Carrega dados reais de Multi-Unidades e Caixas do banco como garantia caso o contexto ainda esteja hidratando
