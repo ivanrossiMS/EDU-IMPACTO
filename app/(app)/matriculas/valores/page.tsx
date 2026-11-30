@@ -13,586 +13,31 @@ import {
   Users, UserCheck, Settings, Save, Edit3, Plus, Trash2, CheckSquare,
   Camera, Download, FileText, Utensils, CreditCard
 } from 'lucide-react'
+import { useApp } from '@/lib/context'
 import { useConfigDb } from '@/lib/useConfigDb'
 import AmpliacaoPeriodoTab from './components/AmpliacaoPeriodoTab'
-
-// --- Tipagens de Dados ---
-interface SeriePricing {
-  id: string
-  nome: string
-  detalhe?: string
-  segmento: 'Villa Baby' | 'Educação Infantil' | 'Fundamental I' | 'Fundamental II' | 'Ensino Médio' | 'Período Estendido'
-  mensalidadeBase: number
-  anuidadeBase: number
-  taxaMaterial?: number
-  taxaMaterialDesc?: string
-}
-
-export interface ResponsavelOption {
-  id: string
-  tipo: string
-  nome: string
-  telefone: string
-}
-
-export interface StudentSearchResult {
-  id: string
-  rawId?: string
-  nomeAluno: string
-  turma: string
-  origem: 'aluno' | 'responsavel'
-  responsaveis: ResponsavelOption[]
-}
-
-export interface ValoresWhatsAppTemplate {
-  id: string
-  titulo: string
-  descricao?: string
-  conteudo: string
-}
-
-// Modelos Oficiais de WhatsApp
-const DEFAULT_VALORES_TEMPLATES: ValoresWhatsAppTemplate[] = [
-  {
-    id: 'proposta-valores',
-    titulo: 'PROPOSTA NOVOS ALUNOS (2027)',
-    descricao: 'Orçamento com mensalidade promocional, matrícula e benefícios pedagógicos.',
-    conteudo: `🏫 *COLÉGIO IMPACTO • ANO LETIVO 2027*
-📋 *Proposta de Matrícula & Valores*
-
-Olá! Tudo bem?
-Seguem as informações e valores detalhados para o Colégio Impacto:
-
-💰 *MENSALIDADES & BENEFÍCIOS:*
-• Formação de excelência com acompanhamento pedagógico individualizado
-• Condições promocionais de campanha com desconto especial por pontualidade
-• Projetos socioemocionais, metodologia ativa e estrutura moderna
-
-🎁 *MATRÍCULA ANTECIPADA:*
-• Condições especiais de campanha por tempo limitado
-💳 *Parcelamento facilitado da matrícula em até 5x sem juros no cartão de crédito.*
-
-Estamos à inteira disposição para agendar uma visita guiada e formalizar a matrícula!
-📍 *Colégio Impacto* – Educação que transforma! ✨`
-  },
-  {
-    id: 'rematriculas',
-    titulo: 'REMATRÍCULAS VETERANOS (2027)',
-    descricao: 'Condições exclusivas e prioritárias para renovação de alunos da casa.',
-    conteudo: `🎒 *COLÉGIO IMPACTO • REMATRÍCULAS 2027*
-🌟 *Condições Exclusivas para Alunos Veteranos*
-
-Olá! Tudo bem?
-Apresentamos as condições especiais de Rematrícula para o Ano Letivo 2027:
-
-💰 *MENSALIDADES & VANTAGENS:*
-• Tabela promocional com condições prioritárias para famílias parceiras
-• Continuidade pedagógica, projetos socioemocionais e inovação constante
-
-🎁 *REMATRÍCULA ANTECIPADA:*
-• Condições com descontos exclusivos de antecipação
-💳 *Parcelamento facilitado em até 5x no cartão de crédito sem juros.*
-
-As condições promocionais e a garantia da vaga no turno atual são exclusivas durante a campanha. Vamos garantir a vaga para 2027?
-📍 *Colégio Impacto* – Onde o futuro começa hoje! 💙`
-  },
-  {
-    id: 'documentacao',
-    titulo: 'DOCUMENTAÇÃO PARA MATRÍCULA',
-    descricao: 'Checklist completo de documentos do aluno e responsáveis.',
-    conteudo: `📋 *COLÉGIO IMPACTO • DOCUMENTAÇÃO DE MATRÍCULA 2027*
-
-Olá! Tudo bem?
-Para efetivar a matrícula, segue a relação de documentos necessários:
-
-👤 *Do Aluno:*
-• Certidão de Nascimento / RG e CPF do aluno
-• 1 Foto 3x4 recente
-• Declaração de Transferência ou Histórico Escolar original
-• Declaração de Quitação da escola anterior
-• Cópia da Carteira de Vacinação atualizada
-• Laudo médico ou relatório de saúde (quando aplicável)
-
-👥 *Dos Responsáveis (Financeiro e Pedagógico):*
-• Cópia do RG e CPF
-• Comprovante de Residência recente (água, luz ou gás)
-
-📍 *Atendimento Secretaria:* Segunda a Sexta, das 07h30 às 18h00.
-Dúvidas ou envio de documentos digitais: basta nos responder por este WhatsApp! 🏫✨`
-  },
-  {
-    id: 'extras',
-    titulo: 'AULAS EXTRACURRICULARES',
-    descricao: 'Modalidades esportivas e artísticas disponíveis no contraturno escolar.',
-    conteudo: `⚽🎨 *COLÉGIO IMPACTO • AULAS EXTRACURRICULARES 2027*
-
-Desenvolvimento motor, criatividade, disciplina e muita integração para os estudantes!
-
-🌟 *Modalidades Disponíveis:*
-🩰 *Ballet*
-💃 *Jazz*
-⚽ *Futsal*
-🥋 *Judô*
-🤸‍♀️ *Ginástica Rítmica*
-
-💰 *Investimento:* *R$ 180,00 / mês*
-⏰ *Frequência:* 2 aulas por semana
-📌 *Observação:* Os horários de cada turma serão alinhados e confirmados no início do ano letivo.
-
-Deseja garantir a pré-inscrição do seu filho(a) em alguma das modalidades? Ficamos à disposição! 💙`
-  },
-  {
-    id: 'inicio-aulas',
-    titulo: 'INÍCIO DAS AULAS 2027',
-    descricao: 'Cronograma oficial de volta às aulas separado por segmento.',
-    conteudo: `🗓️🔔 *COLÉGIO IMPACTO • INÍCIO DAS AULAS 2027*
-
-Confira o calendário oficial de início do Ano Letivo 2027 para cada segmento:
-
-👶 *Villa Baby (Níveis 1 e 2):*
-📅 Início: *12/01/2027*
-
-🧸 *Educação Infantil (Níveis 3 a 5) & Fundamental I (1º ao 5º ano):*
-📅 Início: *26/01/2027*
-
-📚 *Ensino Fundamental II (6º ao 9º ano):*
-📅 Início: *28/01/2027*
-
-🎓 *Ensino Médio (1ª a 3ª série - Terceirão):*
-📅 Início: *02/02/2027*
-
-Estamos preparando um ano letivo repleto de aprendizado, descobertas e conquistas! Sejam muito bem-vindos! 🏫🎒✨`
-  },
-  {
-    id: 'horarios',
-    titulo: 'HORÁRIOS DE ENTRADA E SAÍDA',
-    descricao: 'Horários dos turnos da manhã, tarde, integral e períodos de tolerância.',
-    conteudo: `⏰🚪 *COLÉGIO IMPACTO • HORÁRIOS DE ENTRADA E SAÍDA*
-
-Organize a rotina da sua família com os horários de funcionamento das aulas:
-
-🧸 *Educação Infantil:*
-• Matutino: *07h00 às 11h00*
-• Vespertino: *13h00 às 17h00*
-
-📘 *Ensino Fundamental I (1º ao 5º ano):*
-• Matutino: *07h00 às 11h20*
-• Vespertino: *13h00 às 17h20*
-
-🌟 *Período Integral (Infantil e Fundamental):*
-• Horário: *07h00 às 17h20*
-
-📗 *Ensino Fundamental II (6º ao 9º ano):*
-• Matutino: *07h00 às 11h30*
-• Vespertino: *13h00 às 17h30*
-
-🎓 *Ensino Médio:*
-• Turno Manhã: *07h00 às 12h30*
-
-⏳ *Tolerância de Saída:*
-• Turno Matutino: *até às 12h20*
-• Turno Vespertino e Integral: *até às 18h20*
-
-A pontualidade contribui diretamente com o rendimento e a segurança de todos os alunos! 🏫💙`
-  },
-  {
-    id: 'descontos',
-    titulo: 'DESCONTOS PARA FAMÍLIAS',
-    descricao: 'Benefícios para irmãos, servidores públicos e diálogo com a direção.',
-    conteudo: `🎉💙 *COLÉGIO IMPACTO • DESCONTOS ESPECIAIS PARA SUA FAMÍLIA!*
-
-Oferecemos condições especiais para você fazer parte da nossa comunidade escolar:
-
-👨‍👩‍👧‍👦 *Desconto Irmãos:*
-• *10% de desconto* na mensalidade para um dos irmãos!
-
-👩‍💼 *Funcionários Públicos:*
-• *11% de desconto* nas mensalidades para *todos os filhos!*
-
-🏫✨ *Visita Presencial:*
-Venha conhecer de perto nossa estrutura e descobrir tudo o que nossa proposta pedagógica oferece para o pleno desenvolvimento do seu filho!
-
-💬 *Na visita, converse pessoalmente com a direção sobre a possibilidade de um desconto especial para sua família!*
-
-📲 Agende sua visita e venha fazer parte da família Colégio Impacto! 💙`
-  },
-  {
-    id: 'garantia-vaga',
-    titulo: 'GARANTIA DE VAGA (REMATRÍCULAS)',
-    descricao: 'Aviso sobre prioridade de vaga até 30/11 e abertura para externos.',
-    conteudo: `📢💙 *COLÉGIO IMPACTO • GARANTA A VAGA DO SEU FILHO!*
-
-📅 *Até 30/11*, nossos alunos têm prioridade exclusiva para renovar a matrícula com vaga e turno garantidos!
-
-⚠️ *Atenção:* Após essa data, abriremos as matrículas para *novos alunos*, que poderão ocupar as vagas dos estudantes que ainda não tiverem concluído a rematrícula.
-
-💳 *Facilite seu planejamento:*
-• Parcelamento facilitado da matrícula em até *5x sem juros no cartão de crédito!*
-
-✍️ *Importante:*
-A rematrícula só será efetivada e a vaga garantida após a confirmação do pagamento e a assinatura do contrato.
-
-Não deixe para a última hora! Queremos continuar construindo momentos e grandes conquistas com sua família! 🏫🎒💙`
-  },
-  {
-    id: 'integral',
-    titulo: 'ATIVIDADES NO INTEGRAL',
-    descricao: 'Grade pedagógica, lúdica e de apoio nas atividades do contraturno.',
-    conteudo: `🌟🏫 *COLÉGIO IMPACTO • ATIVIDADES NO PERÍODO INTEGRAL*
-
-Uma rotina enriquecedora, acolhedora e segura com diversas atividades inclusas:
-
-♟️ *Xadrez:* Estímulo ao raciocínio lógico, foco e tomada de decisões
-🇬🇧 *Inglês:* Vivência do idioma de forma natural e interativa
-📚 *Reforço & Tarefas:* Supervisão diária e acompanhamento nos deveres de casa
-🏃 *Recreação & Atividades Físicas:* Esportes, expressão corporal e convivência
-🍎 *Alimentação:* Cardápio equilibrado com almoço e lanches nutritivos
-
-Mais tranquilidade para o seu dia a dia e um desenvolvimento pleno para o seu filho! Venha conhecer! 💙`
-  },
-  {
-    id: 'transferencia',
-    titulo: 'ORIENTAÇÕES DE TRANSFERÊNCIA',
-    descricao: 'Procedimentos regimentais para solicitação de transferência.',
-    conteudo: `📄🏛️ *COLÉGIO IMPACTO • INFORMAÇÕES DE TRANSFERÊNCIA*
-
-Para a formalização de transferência escolar, seguem as orientações da nossa secretaria:
-
-1️⃣ *Requerimento Formal:*
-O pedido de transferência deverá ser formalizado por escrito através de requerimento solicitado presencialmente na secretaria da escola.
-
-2️⃣ *Regularização Financeira:*
-O contratante deverá realizar o pagamento das parcelas vencidas, a do mês da rescisão, bem como a quitação da taxa rescisória prevista no contrato de prestação de serviços educacionais.
-
-3️⃣ *Prazos de Documentação:*
-• *Declaração Provisória de Transferência:* Emitida de imediato no ato do requerimento.
-• *Guia Original de Transferência / Histórico:* Prazo de até *15 dias* para expedição.
-
-Qualquer dúvida, nossa secretaria está à disposição para orientar! 🏫`
-  },
-  {
-    id: 'provas-2ch',
-    titulo: '2ª CHAMADA DE PROVAS',
-    descricao: 'Normas, taxa por matéria e agendamento de avaliação substitutiva.',
-    conteudo: `📝📌 *COLÉGIO IMPACTO • 2ª CHAMADA DE PROVAS*
-
-Olá! Para solicitar a 2ª chamada de prova por ausência justificada, confira o procedimento:
-
-📱 *Como Solicitar:*
-O requerimento pode ser solicitado diretamente por aqui no WhatsApp (enviamos o documento para assinatura digital) ou presencialmente na secretaria da escola.
-
-💰 *Taxa de Avaliação:*
-• *R$ 40,00 por matéria*, a ser quitado no ato do requerimento.
-
-📅 *Agendamento:*
-Após a confirmação da taxa e do pedido, a coordenadora pedagógica agendará a data e o horário da avaliação substitutiva.
-
-Fique atento aos prazos escolares para requerer sua prova! Ficamos à disposição. 🏫📚`
-  },
-  {
-    id: 'ensino',
-    titulo: 'ENSINO DO COLÉGIO IMPACTO',
-    descricao: 'Apresentação da proposta pedagógica, valores e compromisso com o futuro.',
-    conteudo: `💙✨ *COLÉGIO IMPACTO • APRENDER COM PROFUNDIDADE*
-
-*Aprender com profundidade. Crescer com confiança. Preparar-se para a vida.*
-
-No *Colégio Impacto*, o futuro começa com uma base sólida de conhecimento. Valorizamos o ensino estruturado com metodologia que:
-🧠 Estimula o raciocínio lógico e o pensamento crítico
-💡 Fortalece a autonomia e as habilidades socioemocionais
-🎯 Prepara cada estudante com excelência para os grandes vestibulares e para o mundo
-
-Nossa missão vai além dos conteúdos: buscamos formar pessoas preparadas para pensar por si mesmas, tomar decisões conscientes e liderar seus caminhos.
-
-🏫 Venha nos visitar e descobrir como podemos fazer parte da história de conquistas do seu filho! 🚀`
-  },
-  {
-    id: 'material',
-    titulo: 'LIVROS E SISTEMAS DIDÁTICOS',
-    descricao: 'Materiais pedagógicos: Sistema BRINCANDO (Brasil) e Sistema pH.',
-    conteudo: `📚✨ *COLÉGIO IMPACTO • LIVROS E SISTEMAS DIDÁTICOS*
-
-Cada etapa do aprendizado merece uma base forte para impulsionar novas conquistas!
-
-🧩 *Educação Infantil e Fundamental I (Nível 2 ao 5º ano):*
-Adotamos o *Sistema de Ensino BRINCANDO, da Editora Brasil*, com proposta pedagógica moderna que conecta o aprendizado às necessidades da criança, despertando o prazer de aprender!
-
-🎓 *Ensino Fundamental II e Ensino Médio (6º ano ao Terceirão):*
-Contamos com o prestigiado *Sistema de Ensino pH*, reconhecido nacionalmente pelos conteúdos de excelência e resultados de destaque no *ENEM e principais vestibulares*.
-
-💙 Unimos aluno no centro, capacitação docente e material de excelência para transformar potencial em aprovação e sucesso! 🚀`
-  },
-  {
-    id: 'visita',
-    titulo: 'AGENDAMENTO DE VISITA GUIADA',
-    descricao: 'Convite acolhedor para a família conhecer as instalações e a coordenação.',
-    conteudo: `🏫☕ *COLÉGIO IMPACTO • AGENDAMENTO DE VISITA GUIADA*
-
-Olá! É uma alegria imensa receber o seu contato com o *Colégio Impacto*! ✨
-
-Aqui unimos excelência acadêmica, acolhimento socioemocional e estrutura completa para o pleno desenvolvimento do seu filho(a).
-
-Gostaríamos de convidá-los para um café especial e uma *Visita Guiada Personalizada* com a nossa Equipe de Coordenação:
-🗓 *Disponibilidade:* Segunda a Sexta-feira
-⏰ *Horários flexíveis:* Manhã ou Tarde
-
-Qual seria o melhor dia e horário para recebê-los com carinho? Ficamos à disposição! 💙🎒`
-  },
-  {
-    id: 'contrato-online',
-    titulo: 'ASSINATURA DIGITAL DO CONTRATO',
-    descricao: 'Instruções para conclusão rápida e digital da matrícula.',
-    conteudo: `📱✍️ *COLÉGIO IMPACTO • ASSINATURA DIGITAL DO CONTRATO*
-
-Olá! Parabéns por dar esse passo tão importante no futuro do seu filho(a)! 🎉📚
-
-Para sua total comodidade e segurança, a efetivação da matrícula é 100% online:
-
-📲 *Como Concluir em Poucos Minutos:*
-1️⃣ Acesse o link enviado no seu WhatsApp/E-mail
-2️⃣ Confira os dados cadastrais e as condições do plano contratado
-3️⃣ Clique em "Assinar Digitalmente" na própria tela do seu smartphone
-4️⃣ Conclua o pagamento da matrícula (PIX, Boleto ou em até 5x no Cartão sem juros)
-
-Nossa secretaria segue à disposição para auxiliá-lo em qualquer etapa! 🏫✨`
-  },
-  {
-    id: 'vivencia',
-    titulo: 'DIA DE VIVÊNCIA & AULA EXPERIMENTAL',
-    descricao: 'Convite para o aluno participar de um dia de oficinas práticas gratuitas.',
-    conteudo: `🎨🔬 *COLÉGIO IMPACTO • DIA DE VIVÊNCIA & AULA EXPERIMENTAL*
-
-Olá! Que tal proporcionar uma experiência inesquecível para o seu filho(a)? ✨
-
-Convidamos ele(a) para passar uma manhã ou tarde conosco em um *Dia de Vivência no Colégio Impacto*!
-
-Nesse dia especial, ele(a) poderá:
-✅ Participar de oficinas práticas (Laboratório de Ciências, Robótica e Maker)
-✅ Conhecer a nossa metodologia de perto e interagir com os professores
-✅ Fazer novos amigos em um ambiente acolhedor e estimulante
-
-Tudo 100% gratuito e sem compromisso! Qual dia da próxima semana seria ideal para agendarmos? 📅🎒✨`
-  }
-]
-
-
-
-
-const DEFAULT_SERIES_2027: SeriePricing[] = [
-  {
-    id: 'integral',
-    nome: 'Integral',
-    detalhe: 'Almoço cortesia',
-    segmento: 'Período Estendido',
-    mensalidadeBase: 2195.00,
-    anuidadeBase: 26340.00,
-    taxaMaterial: 480.00,
-    taxaMaterialDesc: 'Taxa de Material (anual)'
-  },
-  {
-    id: 'intermediario',
-    nome: 'Intermediário',
-    detalhe: 'Almoço cortesia',
-    segmento: 'Período Estendido',
-    mensalidadeBase: 1895.00,
-    anuidadeBase: 22740.00,
-    taxaMaterial: 480.00,
-    taxaMaterialDesc: 'Taxa de Material (anual)'
-  },
-  {
-    id: 'villa-baby-n1',
-    nome: 'Nível 1/Nivel 2 (Meio Período)',
-    detalhe: '',
-    segmento: 'Villa Baby',
-    mensalidadeBase: 1395.00,
-    anuidadeBase: 16740.00,
-    taxaMaterial: 480.00,
-    taxaMaterialDesc: 'Taxa N1 (R$ 480) ou Livros N2 (R$ 600)'
-  },
-  {
-    id: 'ed-infantil',
-    nome: 'Nível 3 ao Nível 5 (Meio Período)',
-    detalhe: '',
-    segmento: 'Educação Infantil',
-    mensalidadeBase: 1230.00,
-    anuidadeBase: 14760.00,
-    taxaMaterial: 1365.00,
-    taxaMaterialDesc: 'Livros didáticos + LIV (Nível 3 ao Nível 5)'
-  },
-  {
-    id: 'fund-1',
-    nome: '1º ao 5º ano (Meio Período)',
-    detalhe: '',
-    segmento: 'Fundamental I',
-    mensalidadeBase: 1230.00,
-    anuidadeBase: 14760.00,
-    taxaMaterial: 1665.00,
-    taxaMaterialDesc: 'Livros didáticos + LIV (1º ao 5º ano)'
-  },
-  {
-    id: 'fund-2',
-    nome: '6º ao 9º ano (Meio Período)',
-    detalhe: '',
-    segmento: 'Fundamental II',
-    mensalidadeBase: 1330.00,
-    anuidadeBase: 15960.00,
-    taxaMaterial: 1985.00,
-    taxaMaterialDesc: 'Apostilas (6º ao 9º ano)'
-  },
-  {
-    id: 'em-1-2',
-    nome: 'Ensino Médio 1ª e 2ª séries',
-    detalhe: '',
-    segmento: 'Ensino Médio',
-    mensalidadeBase: 1545.00,
-    anuidadeBase: 18540.00,
-    taxaMaterial: 2150.00,
-    taxaMaterialDesc: 'Apostilas (1ª a 3ª série - Ensino Médio)'
-  },
-  {
-    id: 'em-3',
-    nome: 'Ensino Médio 3ª série',
-    detalhe: '',
-    segmento: 'Ensino Médio',
-    mensalidadeBase: 1625.00,
-    anuidadeBase: 19500.00,
-    taxaMaterial: 2150.00,
-    taxaMaterialDesc: 'Apostilas (1ª a 3ª série - Ensino Médio)'
-  }
-]
-
-const CONVENIOS = [
-  { nome: 'Funcionário público', desconto: 11, desc: 'Servidores municipais, estaduais e federais' },
-  { nome: 'Sebrae', desconto: 11, desc: 'Colaboradores e dependentes Sebrae' },
-  { nome: 'Tendência', desconto: 11, desc: 'Parceria corporativa Tendência' },
-  { nome: 'Brasil Telecom / Oi', desconto: 11, desc: 'Convênio corporativo de telecomunicações' },
-  { nome: 'Forças Armadas em geral', desconto: 11, desc: 'Exército, Marinha e Aeronáutica' },
-  { nome: 'Irmãos / Familiar (2º filho)', desconto: 10, desc: 'Desconto a partir do segundo filho matriculado' },
-  { nome: 'Irmãos / Familiar (3º filho+)', desconto: 15, desc: 'Desconto a partir do terceiro filho matriculado' },
-]
-
-const ANTECIPACAO_REGRAS = [
-  {
-    mes: 'Outubro',
-    tag: 'Campanha de Ouro',
-    aVistaPct: 20,
-    parceladoPct: 15,
-    maxParcelas: 5,
-    destaque: 'Até 20% OFF',
-    corBg: '#ecfdf5',
-    corBorder: '#a7f3d0',
-    corText: '#065f46',
-    descricao: '20% à vista ou 15% em até 5x'
-  },
-  {
-    mes: 'Novembro',
-    tag: 'Condição Especial',
-    aVistaPct: 15,
-    parceladoPct: 10,
-    maxParcelas: 5,
-    destaque: 'Até 15% OFF',
-    corBg: '#eff6ff',
-    corBorder: '#bfdbfe',
-    corText: '#1e40af',
-    descricao: '15% à vista ou 10% em até 5x'
-  },
-  {
-    mes: 'Dezembro',
-    tag: 'Última Chance',
-    aVistaPct: 10,
-    parceladoPct: 5,
-    maxParcelas: 5,
-    destaque: 'Até 10% OFF',
-    corBg: '#fffbeb',
-    corBorder: '#fde68a',
-    corText: '#92400e',
-    descricao: '10% à vista ou 5% em até 5x'
-  },
-  {
-    mes: 'Regular',
-    tag: 'Tabela Padrão',
-    aVistaPct: 0,
-    parceladoPct: 0,
-    maxParcelas: 1,
-    destaque: 'Sem desconto',
-    corBg: '#f8fafc',
-    corBorder: '#e2e8f0',
-    corText: '#475569',
-    descricao: 'Valor integral'
-  },
-  {
-    mes: 'Todas',
-    tag: 'Cronograma Geral',
-    aVistaPct: 20,
-    parceladoPct: 15,
-    maxParcelas: 5,
-    destaque: 'Todas as Opções',
-    corBg: '#fdf4ff',
-    corBorder: '#f0abfc',
-    corText: '#86198f',
-    descricao: 'Out, Nov, Dez e Regular'
-  }
-]
-
-export interface MaterialOption {
-  id: string
-  nome: string
-  segmento: string
-  valor: number
-  tipo?: string
-}
-
-const MAX_PARCELAS_MATERIAL = 10
-
-const OPCOES_MATERIAIS: MaterialOption[] = [
-  { id: 'mat-n1', nome: 'Taxa de Material (Nível 1)', segmento: 'Nível 1 - Villa Baby', valor: 480.00, tipo: 'anual' },
-  { id: 'mat-n2', nome: 'Livros didáticos (Nível 2)', segmento: 'Nível 2 - Villa Baby', valor: 600.00, tipo: 'anual' },
-  { id: 'mat-n3-n5', nome: 'Livros didáticos + LIV (Nível 3 ao Nível 5)', segmento: 'Nível 3 ao Nível 5 (Educação Infantil)', valor: 1365.00, tipo: 'anual' },
-  { id: 'mat-fund1', nome: 'Livros didáticos + LIV (1º ao 5º ano)', segmento: '1º ao 5º ano (Ensino Fundamental I)', valor: 1665.00, tipo: 'anual' },
-  { id: 'mat-fund2', nome: 'Apostilas (6º ao 9º ano)', segmento: '6º ao 9º ano (Ensino Fundamental II)', valor: 1985.00, tipo: 'anual' },
-  { id: 'mat-medio', nome: 'Apostilas (1ª a 3ª série - Ensino Médio)', segmento: 'Ensino Médio (1ª a 3ª série)', valor: 2150.00, tipo: 'anual' },
-]
-
-function getDefaultMaterialIdsForSeries(series: SeriePricing[]): string[] {
-  const ids: string[] = []
-  for (const s of series) {
-    if (s.id === 'villa-baby-n1' || s.id === 'villa-baby-n2' || s.id === 'integral' || s.id === 'intermediario') {
-      if (!ids.includes('mat-n1')) ids.push('mat-n1')
-    } else if (s.id === 'ed-infantil') {
-      if (!ids.includes('mat-n3-n5')) ids.push('mat-n3-n5')
-    } else if (s.id === 'fund-1') {
-      if (!ids.includes('mat-fund1')) ids.push('mat-fund1')
-    } else if (s.id === 'fund-2') {
-      if (!ids.includes('mat-fund2')) ids.push('mat-fund2')
-    } else if (s.id === 'em-1-2' || s.id === 'em-3') {
-      if (!ids.includes('mat-medio')) ids.push('mat-medio')
-    }
-  }
-  return ids.length > 0 ? ids : ['mat-n1']
-}
-
-const SERVICOS_ADICIONAIS = {
-  diariaComAlmoco: 100.00,
-  diariaSemAlmoco: 75.00,
-  dpPorMateria: 300.00,
-  extracurricularMensal: 180.00,
-  atividadesExtracurriculares: ['Ballet', 'Jazz', 'Futsal', 'Ginástica Rítmica'],
-  // Serviços de Material e Livros Didáticos Oficiais
-  taxaMaterialNivel1: 480.00,
-  livrosDidaticosNivel2: 600.00,
-  livrosDidaticosLIVNivel3a5: 1365.00,
-  livrosDidaticosLIVFund1: 1665.00,
-  apostilasFund2: 1985.00,
-  apostilasEnsinoMedio: 2150.00,
-  tabelaServicosMateriais: OPCOES_MATERIAIS
-}
-
-const IDADES_POR_NIVEL = [
-  { nivel: 'Nível II', idade: '2 anos', obs: 'Idade completa até 31 de março de 2027' },
-  { nivel: 'Nível III', idade: '3 anos', obs: 'Idade completa até 31 de março de 2027' },
-  { nivel: 'Nível IV', idade: '4 anos', obs: 'Idade completa até 31 de março de 2027' },
-  { nivel: 'Nível V', idade: '5 anos', obs: 'Idade completa até 31 de março de 2027' },
-]
+import ConfiguracoesAnoTab from './components/ConfiguracoesAnoTab'
+import {
+  CampanhaEtapaConfig,
+  ResponsavelOption,
+  SerieConfig,
+  StudentSearchResult,
+  ValoresAnoConfig,
+  ValoresWhatsAppTemplate,
+} from './types'
+import {
+  CAMPANHA_TEMAS,
+  DEFAULT_VALORES_TEMPLATES,
+  buildDefaultConfig2027,
+  buildEmptyAnoConfig,
+  getDefaultMaterialIdsForSeriesDynamic,
+  interpolateWhatsAppTemplate,
+  resolveCampanhaDefaultMeses,
+} from './defaults'
+
+export type { ResponsavelOption, StudentSearchResult, ValoresWhatsAppTemplate }
+
+type SeriePricing = SerieConfig
 
 function formatPhoneNumber(val: any): string {
   if (!val) return ''
@@ -604,27 +49,33 @@ function formatPhoneNumber(val: any): string {
   return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`
 }
 
-function detectSerieIdFromTurma(turmaOrSerie: string): string | null {
+function detectSerieIdFromTurma(turmaOrSerie: string, seriesList: SeriePricing[] = []): string | null {
   if (!turmaOrSerie) return null
   const t = turmaOrSerie.toLowerCase()
-  if (t.includes('integral')) return 'integral'
-  if (t.includes('intermed')) return 'intermediario'
-  // Ensino Médio
+
+  // 1. Tenta palavras-chave configuradas em cada série do ano letivo
+  for (const s of seriesList) {
+    if (Array.isArray(s.keywordsAutoDetect) && s.keywordsAutoDetect.length > 0) {
+      if (s.keywordsAutoDetect.some(kw => kw && t.includes(kw.toLowerCase()))) {
+        return s.id
+      }
+    }
+  }
+
+  // 2. Fallback por padrão de nomenclatura legado
+  if (t.includes('integral')) return seriesList.find(s => s.id === 'integral' || s.nome.toLowerCase().includes('integral'))?.id || 'integral'
+  if (t.includes('intermed')) return seriesList.find(s => s.id === 'intermediario' || s.nome.toLowerCase().includes('intermed'))?.id || 'intermediario'
   if (t.includes('3ª série') || t.includes('3a serie') || t.includes('terceir') || t.includes('3º em') || t.includes('3º médio') || t.includes('vestibular')) return 'em-3'
   if (t.includes('1ª série') || t.includes('1a serie') || t.includes('1º em') || t.includes('1º médio') ||
       t.includes('2ª série') || t.includes('2a serie') || t.includes('2º em') || t.includes('2º médio') ||
       t.includes('1ª e 2ª') || t.includes('1a e 2a') || t.includes('médio') || t.includes('medio')) return 'em-1-2'
-  // 6º ao 9º ano (Fundamental II)
   if (t.includes('6º') || t.includes('7º') || t.includes('8º') || t.includes('9º') ||
       t.includes('6o') || t.includes('7o') || t.includes('8o') || t.includes('9o') ||
       t.includes('fund 2') || t.includes('fundamental 2') || t.includes('fundamental ii')) return 'fund-2'
-  // 1º ao 5º ano (Fundamental I)
   if (t.includes('1º') || t.includes('2º') || t.includes('3º') || t.includes('4º') || t.includes('5º') ||
       t.includes('1o') || t.includes('2o') || t.includes('3o') || t.includes('4o') || t.includes('5o') ||
       t.includes('fund 1') || t.includes('fundamental 1') || t.includes('fundamental i')) return 'fund-1'
-  // Nível 3 ao Nível 5 (Educação Infantil)
   if (t.includes('infantil') || t.includes('n3') || t.includes('n4') || t.includes('n5') || t.includes('nível 3') || t.includes('nível 4') || t.includes('nível 5')) return 'ed-infantil'
-  // Nível 1/Nivel 2 (Villa Baby)
   if (t.includes('n1') || t.includes('n2') || t.includes('maternal') || t.includes('berçario') || t.includes('bercario') || t.includes('baby') || t.includes('berçário') || t.includes('nível 1') || t.includes('nível 2')) return 'villa-baby-n1'
   return null
 }
@@ -718,11 +169,19 @@ function PropostaBadge({
 }
 
 export default function ValoresPage() {
-  const [activeTab, setActiveTab] = useState<'simulador' | 'tabela-matriculas' | 'matriz-mensalidades' | 'ampliacao-periodo' | 'servicos'>('simulador')
+  const { currentUser } = useApp()
+  const currentUserName = currentUser?.nome || currentUser?.email || 'Administrador'
+
+  const [activeTab, setActiveTab] = useState<'simulador' | 'tabela-matriculas' | 'matriz-mensalidades' | 'ampliacao-periodo' | 'servicos' | 'configuracoes'>('simulador')
   const [anoLetivo, setAnoLetivo] = useState<string>('2027')
+  const [configIsDirty, setConfigIsDirty] = useState<boolean>(false)
 
   // Anos Letivos criados no sistema (Supabase) via useConfigDb
   const { data: dbCalendario = [] } = useConfigDb<any>('cfgCalendarioLetivo')
+  const { data: dbValoresPorAno = [], setData: setDbValoresPorAno, loading: loadingValoresAno } = useConfigDb<ValoresAnoConfig>('cfgValoresPorAno')
+  const { data: dbTemplatesLegacy = [], loading: loadingTemplatesLegacy } = useConfigDb<ValoresWhatsAppTemplate>('cfgWhatsAppValores')
+  const { data: globalConvenios = [] } = useConfigDb<any>('cfgConvenios')
+
   const anosDisponiveis = useMemo(() => {
     if (!dbCalendario || dbCalendario.length === 0) {
       return ['2027', '2026'] // Fallback seguro caso banco esteja carregando
@@ -748,22 +207,152 @@ export default function ValoresPage() {
     }
   }, [anosDisponiveis, anoLetivo])
 
-  // Dados exclusivos do Ano Letivo 2027 (os outros anos letivos devem aparecer sem dados)
-  const seriesList = useMemo<SeriePricing[]>(() => {
-    if (String(anoLetivo) === '2027') {
-      return DEFAULT_SERIES_2027
+  // Migração / Seed único e seguro para 2027 preservando templates legados de cfgWhatsAppValores
+  const seeded2027Ref = useRef(false)
+  useEffect(() => {
+    if (loadingValoresAno || loadingTemplatesLegacy || seeded2027Ref.current) return
+    const has2027 = dbValoresPorAno.some(c => String(c.ano) === '2027')
+    seeded2027Ref.current = true
+    if (!has2027) {
+      const seed = buildDefaultConfig2027(dbTemplatesLegacy.length > 0 ? dbTemplatesLegacy : undefined)
+      setDbValoresPorAno(prev => {
+        if (prev.some(c => String(c.ano) === '2027')) return prev
+        return [...prev, seed]
+      })
     }
-    return []
-  }, [anoLetivo])
+  }, [loadingValoresAno, loadingTemplatesLegacy, dbValoresPorAno, dbTemplatesLegacy, setDbValoresPorAno])
+
+  const allConfigs = useMemo<ValoresAnoConfig[]>(() => {
+    const has2027 = dbValoresPorAno.some(c => String(c.ano) === '2027')
+    if (has2027) return dbValoresPorAno
+    return [...dbValoresPorAno, buildDefaultConfig2027(dbTemplatesLegacy.length > 0 ? dbTemplatesLegacy : undefined)]
+  }, [dbValoresPorAno, dbTemplatesLegacy])
+
+  const currentAnoConfig = useMemo<ValoresAnoConfig | null>(() => {
+    const found = dbValoresPorAno.find(c => String(c.ano) === String(anoLetivo))
+    if (found) return found
+    if (String(anoLetivo) === '2027') {
+      return buildDefaultConfig2027(dbTemplatesLegacy.length > 0 ? dbTemplatesLegacy : undefined)
+    }
+    return null
+  }, [dbValoresPorAno, anoLetivo, dbTemplatesLegacy])
+
+  const handleSaveAnoConfig = (newCfg: ValoresAnoConfig) => {
+    setDbValoresPorAno(prev => {
+      const exists = prev.some(c => String(c.ano) === String(newCfg.ano))
+      if (exists) {
+        return prev.map(c => (String(c.ano) === String(newCfg.ano) ? newCfg : c))
+      }
+      return [...prev, newCfg]
+    })
+  }
+
+  const handleSelectAnoLetivo = (nextAno: string) => {
+    if (nextAno === anoLetivo) return
+    if (configIsDirty && activeTab === 'configuracoes') {
+      if (!confirm(`Existem alterações não salvas nas configurações de ${anoLetivo}. Deseja trocar para ${nextAno} e descartar essas alterações?`)) {
+        return
+      }
+      setConfigIsDirty(false)
+    }
+    setAnoLetivo(nextAno)
+  }
+
+  const handleSelectMainTab = (tabId: typeof activeTab) => {
+    if (tabId === activeTab) return
+    if (configIsDirty && activeTab === 'configuracoes') {
+      if (!confirm(`Existem alterações não salvas nas configurações de ${anoLetivo}. Deseja sair da aba e descartar essas alterações?`)) {
+        return
+      }
+      setConfigIsDirty(false)
+    }
+    setActiveTab(tabId)
+  }
+
+  // Entidades derivadas dinamicamente do Ano Letivo selecionado
+  const seriesList = useMemo<SeriePricing[]>(() => {
+    return [...(currentAnoConfig?.series || [])]
+      .filter(s => s.ativo !== false)
+      .sort((a, b) => (a.ordem ?? 99) - (b.ordem ?? 99))
+  }, [currentAnoConfig])
 
   const hasData = seriesList.length > 0
 
-  // Sincronização e Persistência no Banco de Dados (Supabase) via useConfigDb
-  const { data: dbTemplates = [], setData: setDbTemplates, loading: loadingTemplates } = useConfigDb<ValoresWhatsAppTemplate>('cfgWhatsAppValores', DEFAULT_VALORES_TEMPLATES)
+  const etapasAtivas = useMemo<CampanhaEtapaConfig[]>(() => {
+    return [...(currentAnoConfig?.campanha?.etapas || [])]
+      .filter(e => e.ativo !== false)
+      .sort((a, b) => a.ordem - b.ordem)
+  }, [currentAnoConfig])
+
+  const maxParcelasCampanha = currentAnoConfig?.campanha?.maxParcelasGeral || 5
+  const nomeCampanha = currentAnoConfig?.campanha?.nomeCampanha || 'Campanha de Matrícula Antecipada'
+  const desmarcarMesesPassados = currentAnoConfig?.campanha?.desmarcarMesesPassados !== false
+
+  const ANTECIPACAO_REGRAS = useMemo(() => {
+    if (etapasAtivas.length === 0) return []
+    const maxAVista = Math.max(...etapasAtivas.map(e => e.aVistaPct), 0)
+    const maxParc = Math.max(...etapasAtivas.map(e => e.parceladoPct), 0)
+    const mapped = etapasAtivas.map(e => {
+      const tema = CAMPANHA_TEMAS[e.corTema] || CAMPANHA_TEMAS.slate
+      return {
+        ...e,
+        corBg: tema.corBg,
+        corBorder: tema.corBorder,
+        corText: tema.corText,
+      }
+    })
+    if (etapasAtivas.length > 1) {
+      mapped.push({
+        id: 'etapa-todas',
+        mes: 'Todas',
+        labelProposta: 'Todas',
+        mesCalendario: null,
+        tag: 'Cronograma Geral',
+        aVistaPct: maxAVista,
+        parceladoPct: maxParc,
+        maxParcelas: maxParcelasCampanha,
+        destaque: 'Todas as Opções',
+        descricao: etapasAtivas.map(e => e.mes.slice(0, 3)).join(', '),
+        corTema: 'slate',
+        ordem: 999,
+        ativo: true,
+        corBg: '#fdf4ff',
+        corBorder: '#f0abfc',
+        corText: '#86198f',
+      })
+    }
+    return mapped
+  }, [etapasAtivas, maxParcelasCampanha])
+
+  const OPCOES_MATERIAIS = useMemo(() => {
+    return (currentAnoConfig?.servicos?.materiais || []).filter(m => m.ativo !== false)
+  }, [currentAnoConfig])
+
+  const MAX_PARCELAS_MATERIAL = currentAnoConfig?.servicos?.maxParcelasMaterial || 10
+  const CONVENIOS = useMemo(() => {
+    return (currentAnoConfig?.descontos?.convenios || []).filter(c => c.ativo !== false)
+  }, [currentAnoConfig])
+  const descontoAtalhos = currentAnoConfig?.descontos?.atalhos || []
+  const maxSliderPct = currentAnoConfig?.descontos?.maxSliderPct ?? 50
+  const gradeColunas = currentAnoConfig?.descontos?.gradeColunas || []
+  const diariasList = useMemo(() => (currentAnoConfig?.servicos?.diarias || []).filter(d => d.ativo !== false), [currentAnoConfig])
+  const dpConfig = currentAnoConfig?.servicos?.dp || { ativo: true, valorPorMateria: 300, maxMaterias: 3, descricao: 'Dependência curricular' }
+  const extrasConfig = currentAnoConfig?.servicos?.extracurriculares || { ativo: true, valorMensal: 180, frequenciaTexto: '2 aulas por semana', observacao: '', modalidades: [] }
+  const idadesCorteConfig = currentAnoConfig?.servicos?.idadesCorte || { dataCorteTexto: `31/03/${anoLetivo}`, itens: [] }
+  const propostaConfig = currentAnoConfig?.proposta || {
+    nomeInstituicao: 'Colégio Impacto',
+    subtituloProposta: 'Orçamento Comercial',
+    seloProposta: 'Proposta Oficial',
+    observacaoTabelaMatriculas: 'COMO LER A TABELA: Anuidade = 12 mensalidades. Descontos sobre uma mensalidade, usada como base da matrícula.',
+    observacaoGradeMensalidades: 'Cada percentual é aplicado separadamente sobre a mensalidade original. Valores válidos para pagamento até o vencimento.',
+  }
+
   const templates = useMemo(() => {
-    if (!dbTemplates || dbTemplates.length === 0) return DEFAULT_VALORES_TEMPLATES
-    return dbTemplates
-  }, [dbTemplates])
+    if (currentAnoConfig?.templatesWhatsApp && currentAnoConfig.templatesWhatsApp.length > 0) {
+      return currentAnoConfig.templatesWhatsApp
+    }
+    return DEFAULT_VALORES_TEMPLATES
+  }, [currentAnoConfig])
 
   // Mapa de Turmas (Código/ID -> Nome) carregado do banco
   const [turmasMap, setTurmasMap] = useState<Record<string, string>>({})
@@ -789,13 +378,38 @@ export default function ValoresPage() {
   const [selectedSerieIds, setSelectedSerieIds] = useState<string[]>(['integral'])
   const [descontoPercent, setDescontoPercent] = useState<number>(0)
   const [convenioSelecionado, setConvenioSelecionado] = useState<string>('')
-  const [selectedMeses, setSelectedMeses] = useState<string[]>(['Outubro', 'Novembro', 'Dezembro', 'Regular'])
-  const [selectedMesReferencia, setSelectedMesReferencia] = useState<string>('Outubro')
+  const [selectedMeses, setSelectedMeses] = useState<string[]>(() =>
+    resolveCampanhaDefaultMeses(anoLetivo, etapasAtivas, desmarcarMesesPassados).selectedMeses
+  )
+  const [selectedMesReferencia, setSelectedMesReferencia] = useState<string>(() =>
+    resolveCampanhaDefaultMeses(anoLetivo, etapasAtivas, desmarcarMesesPassados).selectedMesReferencia
+  )
   const [formaMatricula, setFormaMatricula] = useState<'avista' | 'parcelado' | 'ambos'>('ambos')
   const [numParcelasMatricula, setNumParcelasMatricula] = useState<number>(5)
 
+  // Atualiza meses, referência e limites ao mudar Ano Letivo ou etapas da campanha configuradas
+  const campanhaSignature = useMemo(
+    () => `${anoLetivo}::${desmarcarMesesPassados}::${etapasAtivas.map(e => e.mes).join(',')}`,
+    [anoLetivo, desmarcarMesesPassados, etapasAtivas]
+  )
+  const prevCampanhaSigRef = useRef<string>(campanhaSignature)
+  useEffect(() => {
+    if (prevCampanhaSigRef.current !== campanhaSignature) {
+      prevCampanhaSigRef.current = campanhaSignature
+      const defaults = resolveCampanhaDefaultMeses(anoLetivo, etapasAtivas, desmarcarMesesPassados)
+      setSelectedMeses(defaults.selectedMeses)
+      setSelectedMesReferencia(defaults.selectedMesReferencia)
+    }
+  }, [campanhaSignature, anoLetivo, etapasAtivas, desmarcarMesesPassados])
+
+  useEffect(() => {
+    if (numParcelasMatricula > maxParcelasCampanha) {
+      setNumParcelasMatricula(maxParcelasCampanha)
+    }
+  }, [maxParcelasCampanha, numParcelasMatricula])
+
   // Status de Seleção de Etapas da Campanha
-  const isAllMeses = selectedMeses.length === 4
+  const isAllMeses = etapasAtivas.length > 0 && selectedMeses.length === etapasAtivas.length
   const isMultiMeses = selectedMeses.length > 1
   const mesAntecipacao = isAllMeses ? 'Todas' : (selectedMeses.length === 1 ? selectedMeses[0] : selectedMeses.join(', '))
 
@@ -824,9 +438,18 @@ export default function ValoresPage() {
   const [incluirMaterial, setIncluirMaterial] = useState<boolean>(false)
   const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>(['mat-n1'])
   const [incluirExtracurricular, setIncluirExtracurricular] = useState<boolean>(false)
-  const selectedAtividadesExtras = SERVICOS_ADICIONAIS.atividadesExtracurriculares
+  const selectedAtividadesExtras = extrasConfig.modalidades
   const [incluirDP, setIncluirDP] = useState<boolean>(false)
   const [numMateriasDP, setNumMateriasDP] = useState<number>(1)
+
+  useEffect(() => {
+    if (!dpConfig.ativo && incluirDP) setIncluirDP(false)
+    if (numMateriasDP > dpConfig.maxMaterias) setNumMateriasDP(Math.max(1, dpConfig.maxMaterias))
+  }, [dpConfig.ativo, dpConfig.maxMaterias, incluirDP, numMateriasDP])
+
+  useEffect(() => {
+    if (!extrasConfig.ativo && incluirExtracurricular) setIncluirExtracurricular(false)
+  }, [extrasConfig.ativo, incluirExtracurricular])
 
   const handleToggleMaterial = (matId: string) => {
     setSelectedMaterialIds(prev => {
@@ -841,7 +464,7 @@ export default function ValoresPage() {
   const handleToggleIncluirMaterial = (checked: boolean) => {
     setIncluirMaterial(checked)
     if (checked && selectedMaterialIds.length === 0) {
-      setSelectedMaterialIds(getDefaultMaterialIdsForSeries(selectedSeries))
+      setSelectedMaterialIds(getDefaultMaterialIdsForSeriesDynamic(selectedSeries, OPCOES_MATERIAIS))
     }
   }
 
@@ -1044,8 +667,10 @@ export default function ValoresPage() {
     setNomeAluno(student.nomeAluno)
     setAvailableResponsaveis(student.responsaveis)
 
-    const detectedSerie = detectSerieIdFromTurma(student.turma)
-    if (detectedSerie) setSelectedSerieIds([detectedSerie])
+    const detectedSerie = detectSerieIdFromTurma(student.turma, seriesList)
+    if (detectedSerie && seriesList.some(s => s.id === detectedSerie)) {
+      setSelectedSerieIds([detectedSerie])
+    }
 
     const targetResp = specificResp || student.responsaveis.find(r => !!r.telefone) || student.responsaveis[0]
     if (targetResp) {
@@ -1109,16 +734,18 @@ export default function ValoresPage() {
     setStudentSearchInput('')
     setAvailableResponsaveis([])
     setSelectedResponsavelId(null)
-    setSelectedSerieIds(['integral'])
+    setSelectedSerieIds(seriesList.length > 0 ? [seriesList[0].id] : [])
     setIncluirMaterial(false)
-    setSelectedMaterialIds(['mat-n1'])
+    setSelectedMaterialIds(getDefaultMaterialIdsForSeriesDynamic(seriesList.slice(0, 1), OPCOES_MATERIAIS))
     setIncluirDP(false)
     setNumMateriasDP(1)
   }
 
   // Ordem de apresentação nos textos e propostas:
-  // Primeiro as séries de Meio Período (Educação Infantil ao Ensino Médio), depois Intermediário e depois Integral
-  const getSerieOrderPriority = (id: string): number => {
+  // Usa a ordem configurada pelo usuário na aba Configurações (com fallback legado)
+  const getSerieOrderPriority = (serie: SeriePricing): number => {
+    if (typeof serie.ordem === 'number') return serie.ordem
+    const id = serie.id
     if (id === 'villa-baby-n1' || id === 'villa-baby-n2' || id === 'villa-baby') return 10
     if (id === 'ed-infantil') return 20
     if (id === 'fund-1') return 30
@@ -1139,7 +766,7 @@ export default function ValoresPage() {
       (selectedSerieIds.includes('villa-baby') && s.id === 'villa-baby-n1') ||
       (selectedSerieIds.includes('villa-baby-n2') && s.id === 'villa-baby-n1')
     )
-    const sorted = [...list].sort((a, b) => getSerieOrderPriority(a.id) - getSerieOrderPriority(b.id))
+    const sorted = [...list].sort((a, b) => getSerieOrderPriority(a) - getSerieOrderPriority(b))
     return sorted.length > 0 ? sorted : (seriesList.length > 0 ? [seriesList[0]] : [])
   }, [seriesList, selectedSerieIds])
 
@@ -1159,9 +786,9 @@ export default function ValoresPage() {
 
   useEffect(() => {
     if (!incluirMaterial) {
-      setSelectedMaterialIds(getDefaultMaterialIdsForSeries(selectedSeries))
+      setSelectedMaterialIds(getDefaultMaterialIdsForSeriesDynamic(selectedSeries, OPCOES_MATERIAIS))
     }
-  }, [selectedSeries, incluirMaterial])
+  }, [selectedSeries, incluirMaterial, OPCOES_MATERIAIS])
 
   const handleToggleSerie = (id: string) => {
     setSelectedSerieIds(prev => {
@@ -1179,13 +806,19 @@ export default function ValoresPage() {
   }
 
   const handleToggleMes = (mes: string) => {
+    const order = etapasAtivas.map(e => e.mes)
     if (mes === 'Todas') {
-      if (selectedMeses.length === 4) {
-        setSelectedMeses(['Outubro'])
-        setSelectedMesReferencia('Outubro')
+      if (etapasAtivas.length > 0 && selectedMeses.length === etapasAtivas.length) {
+        const def = resolveCampanhaDefaultMeses(anoLetivo, etapasAtivas, desmarcarMesesPassados)
+        const refToKeep = selectedMeses.includes(selectedMesReferencia) ? selectedMesReferencia : def.selectedMesReferencia
+        setSelectedMeses([refToKeep])
+        setSelectedMesReferencia(refToKeep)
       } else {
-        setSelectedMeses(['Outubro', 'Novembro', 'Dezembro', 'Regular'])
-        setSelectedMesReferencia('Outubro')
+        setSelectedMeses(order)
+        if (!selectedMesReferencia || !order.includes(selectedMesReferencia)) {
+          const def = resolveCampanhaDefaultMeses(anoLetivo, etapasAtivas, desmarcarMesesPassados)
+          setSelectedMesReferencia(def.selectedMesReferencia)
+        }
       }
       return
     }
@@ -1197,7 +830,6 @@ export default function ValoresPage() {
     }
 
     setSelectedMeses(prev => {
-      const order = ['Outubro', 'Novembro', 'Dezembro', 'Regular']
       if (prev.includes(mes)) {
         if (prev.length <= 1) {
           showToast('⚠️ Mantenha ao menos uma etapa selecionada.')
@@ -1205,7 +837,7 @@ export default function ValoresPage() {
         }
         const updated = prev.filter(m => m !== mes)
         if (selectedMesReferencia === mes) {
-          const nextRef = order.find(m => updated.includes(m)) || updated[0] || 'Outubro'
+          const nextRef = order.find(m => updated.includes(m)) || updated[0] || 'Regular'
           setSelectedMesReferencia(nextRef)
         }
         return updated
@@ -1218,10 +850,10 @@ export default function ValoresPage() {
   }
 
   const handleSelectMesReferencia = (mes: string) => {
+    const order = etapasAtivas.map(e => e.mes)
     setSelectedMesReferencia(mes)
     if (!selectedMeses.includes(mes)) {
       setSelectedMeses(prev => {
-        const order = ['Outubro', 'Novembro', 'Dezembro', 'Regular']
         const next = [...prev, mes]
         return order.filter(m => next.includes(m))
       })
@@ -1229,14 +861,35 @@ export default function ValoresPage() {
   }
 
   const currentAntecipacao = useMemo(() => {
-    const order = ['Outubro', 'Novembro', 'Dezembro', 'Regular']
+    const order = etapasAtivas.map(e => e.mes)
     const effectiveMes = (selectedMesReferencia && selectedMeses.includes(selectedMesReferencia))
       ? selectedMesReferencia
-      : (order.find(m => selectedMeses.includes(m)) || selectedMeses[0] || 'Outubro')
-    return ANTECIPACAO_REGRAS.find(r => r.mes === effectiveMes) || ANTECIPACAO_REGRAS[0]
-  }, [selectedMeses, selectedMesReferencia])
+      : (order.find(m => selectedMeses.includes(m)) || selectedMeses[0] || order[0] || 'Regular')
+    return (
+      ANTECIPACAO_REGRAS.find(r => r.mes === effectiveMes) ||
+      ANTECIPACAO_REGRAS[0] || {
+        id: 'fallback-regular',
+        mes: 'Regular',
+        labelProposta: 'A partir de Jan',
+        mesCalendario: null,
+        tag: 'Tabela Padrão',
+        aVistaPct: 0,
+        parceladoPct: 0,
+        maxParcelas: 1,
+        destaque: 'Sem desconto',
+        descricao: 'Valor integral',
+        corTema: 'slate' as const,
+        ordem: 1,
+        ativo: true,
+        corBg: '#f8fafc',
+        corBorder: '#e2e8f0',
+        corText: '#475569',
+      }
+    )
+  }, [selectedMeses, selectedMesReferencia, etapasAtivas, ANTECIPACAO_REGRAS])
 
   const primeiroMesNome = useMemo(() => {
+    if (currentAntecipacao.labelProposta) return currentAntecipacao.labelProposta
     return currentAntecipacao.mes === 'Regular' ? 'A partir de Jan' : currentAntecipacao.mes
   }, [currentAntecipacao])
 
@@ -1250,7 +903,7 @@ export default function ValoresPage() {
       const mensalidadeOrig = serie.mensalidadeBase
       const descMensal = mensalidadeOrig * (descontoPercent / 100)
       const mensalidadeLiq = mensalidadeOrig - descMensal
-      const anuidadeOrig = mensalidadeOrig * 12
+      const anuidadeOrig = serie.anuidadeAutomatica !== false ? mensalidadeOrig * 12 : (serie.anuidadeBase || mensalidadeOrig * 12)
       const anuidadeLiq = mensalidadeLiq * 12
       const econAnualMensalidades = descMensal * 12
 
@@ -1350,7 +1003,7 @@ export default function ValoresPage() {
       valorMatriculaFinal = valorMatriculaFinalParcelado
     }
 
-    // Totais por etapa da campanha de antecipação (Outubro, Novembro, Dezembro, Regular)
+    // Totais por etapa da campanha de antecipação
     const campanhaEtapasTotais = ANTECIPACAO_REGRAS.filter(r => r.mes !== 'Todas').map(regra => {
       const aVistaTot = seriesCalc.reduce((acc, c) => {
         const item = c.matCampanha.find(m => m.mes === regra.mes)
@@ -1385,8 +1038,8 @@ export default function ValoresPage() {
 
     const selectedMats = OPCOES_MATERIAIS.filter(m => selectedMaterialIds.includes(m.id))
     const valorMaterial = incluirMaterial ? selectedMats.reduce((acc, m) => acc + m.valor, 0) : 0
-    const valorExtracurricular = 0 // Demonstrativo apenas (R$ 180,00/mês cada avulso, não soma na mensalidade)
-    const valorDP = incluirDP ? (numMateriasDP * SERVICOS_ADICIONAIS.dpPorMateria) : 0
+    const valorExtracurricular = 0 // Demonstrativo apenas (não soma na mensalidade)
+    const valorDP = incluirDP && dpConfig.ativo ? (numMateriasDP * dpConfig.valorPorMateria) : 0
 
     const mensalidadeTotalFinal = mensalidadeComDesconto + valorExtracurricular
     const economiaTotalGeral = economiaAnualMensalidades + valorDescontoMatricula
@@ -1434,7 +1087,11 @@ export default function ValoresPage() {
     selectedAtividadesExtras,
     incluirDP,
     numMateriasDP,
-    currentAntecipacao
+    currentAntecipacao,
+    ANTECIPACAO_REGRAS,
+    OPCOES_MATERIAIS,
+    dpConfig.ativo,
+    dpConfig.valorPorMateria
   ])
 
   const handleSelectConvenio = (nome: string) => {
@@ -1447,7 +1104,43 @@ export default function ValoresPage() {
     return templates.find(t => t.id === selectedTemplateId) || templates[0] || DEFAULT_VALORES_TEMPLATES[0]
   }, [templates, selectedTemplateId])
 
-  const activeMessage = customMsgOverride !== '' ? customMsgOverride : (activeTemplate?.conteudo || '')
+  const rawTemplateMessage = customMsgOverride !== '' ? customMsgOverride : (activeTemplate?.conteudo || '')
+  const activeMessage = useMemo(() => {
+    if (customMsgOverride !== '') return customMsgOverride
+    const seriesLabel = selectedSeries.map(s => s.nome).join(', ')
+    const mensalLabel = hasData ? fmt(calculations.mensalidadeComDesconto) : ''
+    const matLabel = hasData ? fmt(calculations.valorMatriculaFinalAVista) : ''
+    return interpolateWhatsAppTemplate(rawTemplateMessage, {
+      ano: String(anoLetivo),
+      aluno: nomeAluno,
+      responsavel: nomeResponsavel,
+      series: seriesLabel,
+      mensalidade: mensalLabel,
+      matricula: matLabel,
+    })
+  }, [
+    customMsgOverride,
+    rawTemplateMessage,
+    anoLetivo,
+    nomeAluno,
+    nomeResponsavel,
+    selectedSeries,
+    hasData,
+    calculations.mensalidadeComDesconto,
+    calculations.valorMatriculaFinalAVista
+  ])
+
+  const setDbTemplates = async (updated: ValoresWhatsAppTemplate[]) => {
+    const baseCfg = currentAnoConfig
+      ? { ...currentAnoConfig }
+      : buildEmptyAnoConfig(anoLetivo, currentUserName)
+    handleSaveAnoConfig({
+      ...baseCfg,
+      atualizadoEm: new Date().toISOString(),
+      atualizadoPor: currentUserName,
+      templatesWhatsApp: updated,
+    })
+  }
 
   const handleSaveCurrentAsDefault = async () => {
     if (!customMsgOverride.trim()) return
@@ -2178,10 +1871,12 @@ export default function ValoresPage() {
               <div style={{ display: 'flex', alignItems: 'center', background: '#ffffff', padding: '4px', borderRadius: 12, border: '1px solid #cbd5e1', gap: 4, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
                 {anosDisponiveis.map(ano => {
                   const isCur = anoLetivo === ano
+                  const hasCfg = allConfigs.some(c => String(c.ano) === String(ano) && c.series.length > 0)
                   return (
                     <button
                       key={ano}
-                      onClick={() => setAnoLetivo(ano)}
+                      onClick={() => handleSelectAnoLetivo(ano)}
+                      title={hasCfg ? `Ano Letivo ${ano} configurado` : `Ano Letivo ${ano} sem configuração`}
                       style={{
                         padding: '6px 14px',
                         borderRadius: 8,
@@ -2223,26 +1918,34 @@ export default function ValoresPage() {
             {[
               { id: 'simulador', label: 'Simulador & WhatsApp', icon: <Sparkles size={16} /> },
               { id: 'tabela-matriculas', label: `Tabela de Matrículas (Antecipação ${anoLetivo})`, icon: <FileSpreadsheet size={16} /> },
-              { id: 'matriz-mensalidades', label: 'Grade de Mensalidades (5% a 15%)', icon: <Percent size={16} /> },
+              { id: 'matriz-mensalidades', label: 'Grade de Mensalidades', icon: <Percent size={16} /> },
               { id: 'ampliacao-periodo', label: 'Ampliação de Período (2x e 3x)', icon: <Clock size={16} /> },
               { id: 'servicos', label: 'Serviços & Convênios', icon: <Layers size={16} /> },
+              { id: 'configuracoes', label: `Configurações (${anoLetivo})`, icon: <Settings size={16} /> },
             ].map(tab => {
               const isActive = activeTab === tab.id
+              const isCfgTab = tab.id === 'configuracoes'
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
+                  onClick={() => handleSelectMainTab(tab.id as any)}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 8,
                     padding: '10px 18px', borderRadius: 12, fontSize: 13, fontWeight: 700,
-                    cursor: 'pointer', border: 'none', transition: 'all 0.2s ease',
-                    background: isActive ? '#2563eb' : '#f1f5f9',
-                    color: isActive ? '#ffffff' : '#475569',
-                    boxShadow: isActive ? '0 4px 12px rgba(37, 99, 235, 0.25)' : 'none'
+                    cursor: 'pointer',
+                    border: isCfgTab && !isActive ? '1px solid #cbd5e1' : 'none',
+                    transition: 'all 0.2s ease',
+                    background: isActive ? (isCfgTab ? '#0f172a' : '#2563eb') : (isCfgTab ? '#f8fafc' : '#f1f5f9'),
+                    color: isActive ? '#ffffff' : (isCfgTab ? '#0f172a' : '#475569'),
+                    boxShadow: isActive ? '0 4px 12px rgba(37, 99, 235, 0.25)' : 'none',
+                    marginLeft: isCfgTab ? 'auto' : 0
                   }}
                 >
                   {tab.icon}
                   <span>{tab.label}</span>
+                  {isCfgTab && configIsDirty && (
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f59e0b' }} />
+                  )}
                 </button>
               )
             })}
@@ -2579,14 +2282,14 @@ export default function ValoresPage() {
                           Nenhuma tabela de valores cadastrada para {anoLetivo}
                         </h4>
                         <p style={{ fontSize: 13, color: '#64748b', margin: 0, maxWidth: 440 }}>
-                          Os valores e regras comerciais atualmente configurados no sistema são exclusivos do <strong>Ano Letivo 2027</strong>.
+                          Configure as séries, mensalidades e campanhas deste ano letivo ou puxe de outro ano cadastrado.
                         </p>
                       </div>
-                      {anosDisponiveis.includes('2027') && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
                         <button
-                          onClick={() => setAnoLetivo('2027')}
+                          onClick={() => handleSelectMainTab('configuracoes')}
                           style={{
-                            marginTop: 6,
+                            display: 'inline-flex', alignItems: 'center', gap: 6,
                             padding: '8px 18px',
                             borderRadius: 10,
                             background: '#2563eb',
@@ -2598,9 +2301,27 @@ export default function ValoresPage() {
                             boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)'
                           }}
                         >
-                          Ir para Ano Letivo 2027
+                          <Settings size={14} />
+                          Configurar Ano {anoLetivo}
                         </button>
-                      )}
+                        {anosDisponiveis.includes('2027') && anoLetivo !== '2027' && (
+                          <button
+                            onClick={() => handleSelectAnoLetivo('2027')}
+                            style={{
+                              padding: '8px 18px',
+                              borderRadius: 10,
+                              background: '#ffffff',
+                              color: '#1e293b',
+                              fontWeight: 700,
+                              fontSize: 12,
+                              border: '1px solid #cbd5e1',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Ir para 2027
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -2695,23 +2416,14 @@ export default function ValoresPage() {
 
                     {/* Atalhos */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {[
-                        { label: '0% (Integral)', val: 0 },
-                        { label: '5%', val: 5 },
-                        { label: '8%', val: 8 },
-                        { label: '10%', val: 10 },
-                        { label: '11% (Convênio)', val: 11 },
-                        { label: '13%', val: 13 },
-                        { label: '15% (Máx Padrão)', val: 15 },
-                        { label: '20% (Bolsa)', val: 20 },
-                      ].map(btn => {
+                      {descontoAtalhos.map(btn => {
                         const isSel = descontoPercent === btn.val
                         return (
                           <button
-                            key={btn.val}
+                            key={btn.id || btn.val}
                             onClick={() => {
                               setDescontoPercent(btn.val)
-                              if (btn.val !== 11) setConvenioSelecionado('')
+                              if (!btn.isConvenio) setConvenioSelecionado('')
                             }}
                             style={{
                               padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 800,
@@ -2727,14 +2439,44 @@ export default function ValoresPage() {
                       })}
                     </div>
 
+                    {/* Seletor rápido de Convênio (quando houver convênios cadastrados) */}
+                    {CONVENIOS.length > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>Convênio:</span>
+                        <select
+                          value={convenioSelecionado}
+                          onChange={e => {
+                            const nome = e.target.value
+                            if (!nome) {
+                              setConvenioSelecionado('')
+                            } else {
+                              handleSelectConvenio(nome)
+                            }
+                          }}
+                          style={{
+                            flex: 1, minWidth: 180, padding: '6px 10px', borderRadius: 8,
+                            border: '1px solid #cbd5e1', background: '#f8fafc',
+                            fontSize: 11.5, fontWeight: 700, color: '#1e293b', outline: 'none'
+                          }}
+                        >
+                          <option value="">Sem convênio específico selecionado</option>
+                          {CONVENIOS.map(c => (
+                            <option key={c.id} value={c.nome}>
+                              {c.nome} ({c.desconto}%)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
                     {/* Slider com Input Amplo e Nítido */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 4 }}>
                       <input
                         type="range"
                         min="0"
-                        max="50"
+                        max={maxSliderPct}
                         step="0.5"
-                        value={descontoPercent}
+                        value={Math.min(descontoPercent, maxSliderPct)}
                         onChange={e => {
                           setDescontoPercent(parseFloat(e.target.value) || 0)
                           setConvenioSelecionado('')
@@ -2815,7 +2557,7 @@ export default function ValoresPage() {
                 }}>
                   <h2 style={{ fontSize: 14, fontWeight: 800, color: '#ffffff', display: 'flex', alignItems: 'center', gap: 8, margin: 0 }}>
                     <Calendar size={18} color="#6ee7b7" />
-                    3. Campanha de Matrícula Antecipada ({anoLetivo})
+                    3. {nomeCampanha} ({anoLetivo})
                   </h2>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {isMultiMeses && (
@@ -2827,7 +2569,7 @@ export default function ValoresPage() {
                         fontWeight={800}
                         padding="2.5px 8px"
                       >
-                        {isAllMeses ? 'Todas as 4 etapas' : `${selectedMeses.length} etapas selecionadas`}
+                        {isAllMeses ? `Todas as ${etapasAtivas.length} etapas` : `${selectedMeses.length} etapas selecionadas`}
                       </PropostaBadge>
                     )}
                     <PropostaBadge
@@ -2950,9 +2692,9 @@ export default function ValoresPage() {
 
                     {(formaMatricula === 'parcelado' || formaMatricula === 'ambos') && (
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #e2e8f0', paddingTop: 8, flexWrap: 'wrap', gap: 6 }}>
-                        <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Parcelas do Cartão (em até 5x sem juros):</span>
+                        <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Parcelas do Cartão (em até {maxParcelasCampanha}x sem juros):</span>
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          {[1, 2, 3, 4, 5].map(p => (
+                          {Array.from({ length: maxParcelasCampanha }, (_, i) => i + 1).map(p => (
                             <button
                               key={p}
                               type="button"
@@ -2993,7 +2735,7 @@ export default function ValoresPage() {
 
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
                           {calculations.campanhaEtapasTotais.filter(e => selectedMeses.includes(e.mes)).map(etapa => {
-                            const isOutubro = etapa.mes === 'Outubro'
+                            const isRef = etapa.mes === currentAntecipacao.mes
                             return (
                               <div
                                 key={etapa.mes}
@@ -3001,7 +2743,7 @@ export default function ValoresPage() {
                                   background: '#ffffff',
                                   borderRadius: 10,
                                   padding: '10px 12px',
-                                  border: isOutubro ? '1.5px solid #059669' : '1px solid #e2e8f0',
+                                  border: isRef ? '1.5px solid #059669' : '1px solid #e2e8f0',
                                   display: 'flex',
                                   flexDirection: 'column',
                                   gap: 4
@@ -3012,8 +2754,8 @@ export default function ValoresPage() {
                                   <span style={{
                                     fontSize: 9,
                                     fontWeight: 800,
-                                    color: isOutubro ? '#047857' : '#475569',
-                                    background: isOutubro ? '#ecfdf5' : '#f1f5f9',
+                                    color: isRef ? '#047857' : '#475569',
+                                    background: isRef ? '#ecfdf5' : '#f1f5f9',
                                     padding: '1px 5px',
                                     borderRadius: 4
                                   }}>
@@ -3192,7 +2934,7 @@ export default function ValoresPage() {
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedMaterialIds(getDefaultMaterialIdsForSeries(selectedSeries))
+                                setSelectedMaterialIds(getDefaultMaterialIdsForSeriesDynamic(selectedSeries, OPCOES_MATERIAIS))
                               }}
                               style={{
                                 background: 'none', border: 'none', fontSize: 10, color: '#7c3aed',
@@ -3276,7 +3018,8 @@ export default function ValoresPage() {
                     )}
                   </div>
 
-                  {/* Extracurricular (Apenas Conjunto Informativo • R$ 180,00/mês cada) */}
+                  {/* Extracurricular (Apenas Conjunto Informativo) */}
+                  {extrasConfig.ativo && (
                   <div style={{
                     padding: '14px 16px', borderRadius: 14,
                     background: incluirExtracurricular ? '#eff6ff' : '#f8fafc',
@@ -3294,19 +3037,19 @@ export default function ValoresPage() {
                         />
                         <div>
                           <span style={{ fontSize: 12.5, fontWeight: 800, color: '#1e293b', display: 'block' }}>
-                            Atividades Extracurriculares (2 aulas/sem)
+                            Atividades Extracurriculares ({extrasConfig.frequenciaTexto})
                           </span>
                           <span style={{ fontSize: 10.5, color: '#64748b' }}>
-                            Ballet • Jazz • Futsal • Ginástica Rítmica • R$ 180,00/mês cada
+                            {extrasConfig.modalidades.length > 0 ? extrasConfig.modalidades.join(' • ') : 'Sem modalidades cadastradas'} • {fmt(extrasConfig.valorMensal)}/mês cada
                           </span>
                         </div>
                       </div>
                       <div style={{ textAlign: 'right' }}>
                         <span style={{ fontSize: 13, fontWeight: 900, color: incluirExtracurricular ? '#2563eb' : '#334155', display: 'block' }}>
-                          {`${fmt(SERVICOS_ADICIONAIS.extracurricularMensal)} / mês cada`}
+                          {`${fmt(extrasConfig.valorMensal)} / mês cada`}
                         </span>
                         <span style={{ fontSize: 9.5, color: incluirExtracurricular ? '#2563eb' : '#94a3b8', fontWeight: 700 }}>
-                          {incluirExtracurricular ? '✓ Informado no WhatsApp (R$ 180,00 cada)' : 'Opcional (por modalidade)'}
+                          {incluirExtracurricular ? `✓ Informado na Proposta (${fmt(extrasConfig.valorMensal)} cada)` : 'Opcional (por modalidade)'}
                         </span>
                       </div>
                     </label>
@@ -3321,7 +3064,7 @@ export default function ValoresPage() {
                       }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontSize: 10, fontWeight: 800, color: '#1d4ed8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Modalidades inclusas na proposta ({fmt(SERVICOS_ADICIONAIS.extracurricularMensal)}/mês cada):
+                            Modalidades inclusas na proposta ({fmt(extrasConfig.valorMensal)}/mês cada):
                           </span>
                           <span style={{ fontSize: 9.5, fontWeight: 700, color: '#1d4ed8', background: '#dbeafe', padding: '2px 8px', borderRadius: 10 }}>
                             Conjunto Informativo
@@ -3333,7 +3076,7 @@ export default function ValoresPage() {
                           gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
                           gap: 8
                         }}>
-                          {SERVICOS_ADICIONAIS.atividadesExtracurriculares.map(ativ => (
+                          {extrasConfig.modalidades.map(ativ => (
                             <div
                               key={ativ}
                               style={{
@@ -3366,7 +3109,7 @@ export default function ValoresPage() {
                                 padding: '2px 6px',
                                 borderRadius: 6
                               }}>
-                                {fmt(SERVICOS_ADICIONAIS.extracurricularMensal)}/mês
+                                {fmt(extrasConfig.valorMensal)}/mês
                               </span>
                             </div>
                           ))}
@@ -3374,8 +3117,10 @@ export default function ValoresPage() {
                       </div>
                     )}
                   </div>
+                  )}
 
                   {/* Progressão Parcial (DP) */}
+                  {dpConfig.ativo && (
                   <div style={{
                     padding: '12px 14px', borderRadius: 12,
                     background: incluirDP ? '#fffbeb' : '#f8fafc',
@@ -3394,25 +3139,25 @@ export default function ValoresPage() {
                         <div>
                           <span style={{ fontSize: 12, fontWeight: 800, color: '#1e293b', display: 'block' }}>Progressão Parcial (DP)</span>
                           <span style={{ fontSize: 10, color: '#64748b' }}>
-                            Dependência curricular • {fmt(SERVICOS_ADICIONAIS.dpPorMateria)} por matéria (até 3)
+                            Dependência curricular • {fmt(dpConfig.valorPorMateria)} por matéria (até {dpConfig.maxMaterias})
                           </span>
                         </div>
                       </div>
                       <div style={{ textAlign: 'right' }}>
                         <span style={{ fontSize: 13, fontWeight: 900, color: incluirDP ? '#d97706' : '#334155', display: 'block' }}>
-                          {fmt(SERVICOS_ADICIONAIS.dpPorMateria * numMateriasDP)}
+                          {fmt(dpConfig.valorPorMateria * numMateriasDP)}
                         </span>
                         <span style={{ fontSize: 9, color: incluirDP ? '#d97706' : '#94a3b8', fontWeight: 700 }}>
-                          {incluirDP ? `✓ ${numMateriasDP} ${numMateriasDP > 1 ? 'matérias' : 'matéria'}` : 'R$ 300,00/matéria'}
+                          {incluirDP ? `✓ ${numMateriasDP} ${numMateriasDP > 1 ? 'matérias' : 'matéria'}` : `${fmt(dpConfig.valorPorMateria)}/matéria`}
                         </span>
                       </div>
                     </label>
 
                     {incluirDP && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #fef3c7', paddingTop: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #fef3c7', paddingTop: 8, flexWrap: 'wrap', gap: 6 }}>
                         <span style={{ fontSize: 11, color: '#92400e', fontWeight: 700 }}>Quantidade de matérias em DP:</span>
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                          {[1, 2, 3].map(n => (
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {Array.from({ length: dpConfig.maxMaterias }, (_, i) => i + 1).map(n => (
                             <button
                               key={n}
                               type="button"
@@ -3425,13 +3170,14 @@ export default function ValoresPage() {
                                 boxShadow: numMateriasDP === n ? '0 1px 3px rgba(217,119,6,0.25)' : 'none'
                               }}
                             >
-                              {n} {n === 1 ? 'matéria' : 'matérias'} ({fmt(n * SERVICOS_ADICIONAIS.dpPorMateria)})
+                              {n} {n === 1 ? 'matéria' : 'matérias'} ({fmt(n * dpConfig.valorPorMateria)})
                             </button>
                           ))}
                         </div>
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
               </div>
                 </>
@@ -3633,7 +3379,7 @@ export default function ValoresPage() {
                         color: '#dbeafe',
                         display: 'block'
                       }}>
-                        Colégio Impacto • Orçamento Comercial
+                        {propostaConfig.nomeInstituicao} • {propostaConfig.subtituloProposta}
                       </span>
 
                       <h3 style={{ fontSize: 23, fontWeight: 900, color: '#ffffff', margin: '3px 0 0 0', lineHeight: 1.2 }}>
@@ -3719,7 +3465,7 @@ export default function ValoresPage() {
                       padding="4px 12px"
                       borderRadius={8}
                     >
-                      {hasData ? 'Proposta Oficial' : 'Sem Dados'}
+                      {hasData ? propostaConfig.seloProposta : 'Sem Dados'}
                     </PropostaBadge>
                   </div>
                 </div>
@@ -3750,15 +3496,14 @@ export default function ValoresPage() {
                       <h4 style={{ fontSize: 17, fontWeight: 900, color: '#1e293b', margin: 0 }}>
                         Nenhum valor cadastrado para {anoLetivo}
                       </h4>
-                      <p style={{ fontSize: 13, color: '#64748b', margin: 0, maxWidth: 360, lineHeight: 1.5 }}>
-                        Os valores e simulações comerciais estão ativos para o <strong>Ano Letivo 2027</strong>.
-                        Selecione 2027 para visualizar a proposta completa e gerar orçamentos.
+                      <p style={{ fontSize: 13, color: '#64748b', margin: 0, maxWidth: 380, lineHeight: 1.5 }}>
+                        Configure as séries, descontos e campanhas do <strong>Ano Letivo {anoLetivo}</strong> ou importe os dados de outro ano.
                       </p>
-                      {anosDisponiveis.includes('2027') && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', marginTop: 8 }}>
                         <button
-                          onClick={() => setAnoLetivo('2027')}
+                          onClick={() => handleSelectMainTab('configuracoes')}
                           style={{
-                            marginTop: 8,
+                            display: 'inline-flex', alignItems: 'center', gap: 6,
                             padding: '9px 20px',
                             borderRadius: 10,
                             background: '#2563eb',
@@ -3770,9 +3515,27 @@ export default function ValoresPage() {
                             boxShadow: '0 4px 12px rgba(37, 99, 235, 0.25)'
                           }}
                         >
-                          Ir para Ano Letivo 2027
+                          <Settings size={14} />
+                          Configurar Ano {anoLetivo}
                         </button>
-                      )}
+                        {anosDisponiveis.includes('2027') && anoLetivo !== '2027' && (
+                          <button
+                            onClick={() => handleSelectAnoLetivo('2027')}
+                            style={{
+                              padding: '9px 18px',
+                              borderRadius: 10,
+                              background: '#ffffff',
+                              color: '#1e293b',
+                              fontSize: 12,
+                              fontWeight: 800,
+                              border: '1px solid #cbd5e1',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Ir para 2027
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <>
@@ -3867,8 +3630,8 @@ export default function ValoresPage() {
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                       {calculations.seriesCalc.map(sc => {
-                        const isIntegral = sc.serie.id === 'integral' || sc.serie.nome.toLowerCase().includes('integral')
-                        const isIntermediario = sc.serie.id === 'intermediario' || sc.serie.nome.toLowerCase().includes('intermediário') || sc.serie.nome.toLowerCase().includes('intermediario')
+                        const isIntegral = sc.serie.temaCard === 'integral' || sc.serie.id === 'integral' || sc.serie.nome.toLowerCase().includes('integral')
+                        const isIntermediario = sc.serie.temaCard === 'intermediario' || sc.serie.id === 'intermediario' || sc.serie.nome.toLowerCase().includes('intermediário') || sc.serie.nome.toLowerCase().includes('intermediario')
 
                         const theme = isIntegral
                           ? {
@@ -4388,7 +4151,7 @@ export default function ValoresPage() {
                   )}
 
                   {/* Extracurriculares (se selecionado) */}
-                  {incluirExtracurricular && (
+                  {incluirExtracurricular && extrasConfig.ativo && (
                     <div className="print-avoid-break" style={{
                       background: 'linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%)',
                       borderRadius: 16,
@@ -4419,16 +4182,16 @@ export default function ValoresPage() {
                               Atividades Extracurriculares
                             </span>
                             <span style={{ fontSize: 11.5, color: '#2563eb', fontWeight: 600 }}>
-                              2 aulas semanais por modalidade
+                              {extrasConfig.frequenciaTexto} por modalidade
                             </span>
                           </div>
                         </div>
                         <span style={{ fontSize: 13.5, fontWeight: 900, color: '#1d4ed8' }}>
-                          {fmt(SERVICOS_ADICIONAIS.extracurricularMensal)}/mês cada
+                          {fmt(extrasConfig.valorMensal)}/mês cada
                         </span>
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 2 }}>
-                        {SERVICOS_ADICIONAIS.atividadesExtracurriculares.map(at => (
+                        {extrasConfig.modalidades.map(at => (
                           <PropostaBadge
                             key={at}
                             bg="#ffffff"
@@ -4450,7 +4213,7 @@ export default function ValoresPage() {
                   )}
 
                   {/* Progressão Parcial (DP) (se selecionado) */}
-                  {incluirDP && (
+                  {incluirDP && dpConfig.ativo && (
                     <div className="print-avoid-break" style={{
                       background: '#fffbeb',
                       borderRadius: 14,
@@ -4466,7 +4229,7 @@ export default function ValoresPage() {
                         Progressão Parcial ({numMateriasDP} {numMateriasDP > 1 ? 'matérias' : 'matéria'}):
                       </span>
                       <span style={{ fontWeight: 900, color: '#78350f', fontSize: 13.5 }}>
-                        + {fmt(calculations.valorDP)} (R$ 300,00 cada)
+                        + {fmt(calculations.valorDP)} ({fmt(dpConfig.valorPorMateria)} cada)
                       </span>
                     </div>
                   )}
@@ -4584,7 +4347,7 @@ export default function ValoresPage() {
                       <strong style={{ color: '#1e293b', display: 'block', marginBottom: 4 }}>
                         Propostas WhatsApp indisponíveis para {anoLetivo}
                       </strong>
-                      Não há valores ou mensalidades cadastrados para este ano letivo. Alterne para o <strong>Ano Letivo 2027</strong> para simular e enviar propostas.
+                      Não há séries ou mensalidades cadastradas para este ano letivo. Acesse a aba <strong>Configurações ({anoLetivo})</strong> para cadastrar ou puxar os dados de outro ano.
                     </div>
                   ) : (
                     <>
@@ -4699,8 +4462,14 @@ export default function ValoresPage() {
           </div>
         )}
 
-        {/* ─── ABA 2: TABELA DE MATRÍCULAS 2027 ─── */}
-        {activeTab === 'tabela-matriculas' && (
+        {/* ─── ABA 2: TABELA DE MATRÍCULAS DINÂMICA ─── */}
+        {activeTab === 'tabela-matriculas' && (() => {
+          const etapasComDesconto = etapasAtivas.filter(e => e.aVistaPct > 0 || e.parceladoPct > 0)
+          const colunasEtapas = etapasComDesconto.length > 0 ? etapasComDesconto : etapasAtivas
+          const totalCols = 4 + colunasEtapas.length
+          const maxDescTabela = colunasEtapas.length > 0 ? Math.max(...colunasEtapas.map(e => e.aVistaPct), 0) : 0
+
+          return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             
             <div style={{
@@ -4721,9 +4490,13 @@ export default function ValoresPage() {
                 gap: 14
               }}>
                 <div>
-                  <span style={{ fontSize: 11, fontWeight: 800, color: '#93c5fd', textTransform: 'uppercase' }}>Colégio Impacto • {anoLetivo}</span>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: '#93c5fd', textTransform: 'uppercase' }}>{propostaConfig.nomeInstituicao} • {anoLetivo}</span>
                   <h2 style={{ fontSize: 20, fontWeight: 900, color: '#ffffff', margin: '2px 0 0' }}>Matrículas, Mensalidades e Serviços</h2>
-                  <p style={{ fontSize: 12, color: '#94a3b8', margin: 0 }}>Descontos de antecipação com até 20% de desconto e parcelamento em até 5x sem juros.</p>
+                  <p style={{ fontSize: 12, color: '#94a3b8', margin: 0 }}>
+                    {maxDescTabela > 0
+                      ? `Descontos de antecipação com até ${maxDescTabela}% de desconto e parcelamento em até ${maxParcelasCampanha}x sem juros.`
+                      : `Valores de matrícula e mensalidades para o Ano Letivo ${anoLetivo}.`}
+                  </p>
                 </div>
 
                 <div style={{ position: 'relative', width: 260 }}>
@@ -4749,25 +4522,34 @@ export default function ValoresPage() {
                       <th style={{ padding: '14px 16px' }}>Série / Modalidade</th>
                       <th style={{ padding: '14px 12px', textAlign: 'right' }}>Anuidade (12x)</th>
                       <th style={{ padding: '14px 12px', textAlign: 'right', background: '#eff6ff', color: '#1e40af' }}>Mensalidade {anoLetivo}</th>
-                      <th style={{ padding: '14px 12px', textAlign: 'center', background: '#ecfdf5', color: '#065f46', borderLeft: '1px solid #e2e8f0' }}>
-                        <div>OUTUBRO</div>
-                        <div style={{ fontSize: 10, fontWeight: 700, color: '#059669' }}>20% À Vista | 15% 5x</div>
-                      </th>
-                      <th style={{ padding: '14px 12px', textAlign: 'center', background: '#eff6ff', color: '#1e40af', borderLeft: '1px solid #e2e8f0' }}>
-                        <div>NOVEMBRO</div>
-                        <div style={{ fontSize: 10, fontWeight: 700, color: '#2563eb' }}>15% À Vista | 10% 5x</div>
-                      </th>
-                      <th style={{ padding: '14px 12px', textAlign: 'center', background: '#fffbeb', color: '#92400e', borderLeft: '1px solid #e2e8f0' }}>
-                        <div>DEZEMBRO</div>
-                        <div style={{ fontSize: 10, fontWeight: 700, color: '#d97706' }}>10% À Vista | 5% 5x</div>
-                      </th>
+                      {colunasEtapas.map(etapa => {
+                        const tema = CAMPANHA_TEMAS[etapa.corTema] || CAMPANHA_TEMAS.slate
+                        const parcQtd = etapa.maxParcelas || maxParcelasCampanha
+                        return (
+                          <th
+                            key={etapa.id}
+                            style={{
+                              padding: '14px 12px',
+                              textAlign: 'center',
+                              background: tema.corBg,
+                              color: tema.corText,
+                              borderLeft: '1px solid #e2e8f0'
+                            }}
+                          >
+                            <div>{etapa.mes.toUpperCase()}</div>
+                            <div style={{ fontSize: 10, fontWeight: 700, color: tema.badgeText }}>
+                              {etapa.aVistaPct}% À Vista | {etapa.parceladoPct}% {parcQtd}x
+                            </div>
+                          </th>
+                        )
+                      })}
                       <th style={{ padding: '14px 12px', textAlign: 'center' }}>Ação</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredSeries.length === 0 ? (
                       <tr>
-                        <td colSpan={7} style={{ textAlign: 'center', padding: '56px 20px', color: '#64748b' }}>
+                        <td colSpan={totalCols} style={{ textAlign: 'center', padding: '56px 20px', color: '#64748b' }}>
                           <div style={{
                             width: 52,
                             height: 52,
@@ -4787,13 +4569,14 @@ export default function ValoresPage() {
                           </div>
                           {seriesList.length === 0 && (
                             <div style={{ fontSize: 13, color: '#64748b', marginTop: 4, maxWidth: 460, margin: '6px auto 16px' }}>
-                              Os dados e descontos de antecipação disponíveis no sistema são exclusivos do <strong>Ano Letivo 2027</strong>.
+                              Configure as séries e descontos de campanha na aba <strong>Configurações ({anoLetivo})</strong> ou importe de outro ano.
                             </div>
                           )}
-                          {seriesList.length === 0 && anosDisponiveis.includes('2027') && (
+                          {seriesList.length === 0 && (
                             <button
-                              onClick={() => setAnoLetivo('2027')}
+                              onClick={() => handleSelectMainTab('configuracoes')}
                               style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 6,
                                 padding: '8px 18px',
                                 borderRadius: 10,
                                 background: '#2563eb',
@@ -4805,7 +4588,8 @@ export default function ValoresPage() {
                                 boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)'
                               }}
                             >
-                              Acessar Tabela 2027
+                              <Settings size={14} />
+                              Configurar Ano {anoLetivo}
                             </button>
                           )}
                         </td>
@@ -4813,17 +4597,7 @@ export default function ValoresPage() {
                     ) : (
                       filteredSeries.map((serie, idx) => {
                         const base = serie.mensalidadeBase
-                        const outAVista = base * 0.80
-                        const out5xTotal = base * 0.85
-                        const out5xParc = out5xTotal / 5
-
-                        const novAVista = base * 0.85
-                        const nov5xTotal = base * 0.90
-                        const nov5xParc = nov5xTotal / 5
-
-                        const dezAVista = base * 0.90
-                        const dez5xTotal = base * 0.95
-                        const dez5xParc = dez5xTotal / 5
+                        const anuidade = serie.anuidadeAutomatica !== false ? base * 12 : serie.anuidadeBase
 
                         return (
                           <tr key={serie.id} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#fafafa' }}>
@@ -4831,27 +4605,36 @@ export default function ValoresPage() {
                               <span style={{ fontWeight: 800, color: '#0f172a', display: 'block' }}>{serie.nome}</span>
                               {serie.detalhe && <span style={{ fontSize: 10, color: '#64748b' }}>{serie.detalhe}</span>}
                             </td>
-                            <td style={{ padding: '12px', textAlign: 'right', color: '#64748b', fontWeight: 600 }}>{fmt(serie.anuidadeBase)}</td>
+                            <td style={{ padding: '12px', textAlign: 'right', color: '#64748b', fontWeight: 600 }}>{fmt(anuidade)}</td>
                             <td style={{ padding: '12px', textAlign: 'right', fontWeight: 900, color: '#2563eb', background: 'rgba(239, 246, 255, 0.4)' }}>
-                              {fmt(serie.mensalidadeBase)}
+                              {fmt(base)}
                             </td>
-                            <td style={{ padding: '12px', textAlign: 'center', borderLeft: '1px solid #f1f5f9', background: 'rgba(236, 253, 245, 0.4)' }}>
-                              <span style={{ fontWeight: 900, color: '#047857', display: 'block' }}>{fmt(outAVista)}</span>
-                              <span style={{ fontSize: 10, color: '#64748b' }}>5x de <strong>{fmt(out5xParc)}</strong></span>
-                            </td>
-                            <td style={{ padding: '12px', textAlign: 'center', borderLeft: '1px solid #f1f5f9', background: 'rgba(239, 246, 255, 0.4)' }}>
-                              <span style={{ fontWeight: 900, color: '#1d4ed8', display: 'block' }}>{fmt(novAVista)}</span>
-                              <span style={{ fontSize: 10, color: '#64748b' }}>5x de <strong>{fmt(nov5xParc)}</strong></span>
-                            </td>
-                            <td style={{ padding: '12px', textAlign: 'center', borderLeft: '1px solid #f1f5f9', background: 'rgba(255, 251, 235, 0.4)' }}>
-                              <span style={{ fontWeight: 900, color: '#b45309', display: 'block' }}>{fmt(dezAVista)}</span>
-                              <span style={{ fontSize: 10, color: '#64748b' }}>5x de <strong>{fmt(dez5xParc)}</strong></span>
-                            </td>
+                            {colunasEtapas.map(etapa => {
+                              const tema = CAMPANHA_TEMAS[etapa.corTema] || CAMPANHA_TEMAS.slate
+                              const aVistaVal = base * (1 - etapa.aVistaPct / 100)
+                              const parcTotal = base * (1 - etapa.parceladoPct / 100)
+                              const parcQtd = etapa.maxParcelas || maxParcelasCampanha
+                              const parcVal = parcQtd > 0 ? parcTotal / parcQtd : parcTotal
+                              return (
+                                <td
+                                  key={etapa.id}
+                                  style={{
+                                    padding: '12px',
+                                    textAlign: 'center',
+                                    borderLeft: '1px solid #f1f5f9',
+                                    background: tema.badgeBg
+                                  }}
+                                >
+                                  <span style={{ fontWeight: 900, color: tema.badgeText, display: 'block' }}>{fmt(aVistaVal)}</span>
+                                  <span style={{ fontSize: 10, color: '#64748b' }}>{parcQtd}x de <strong>{fmt(parcVal)}</strong></span>
+                                </td>
+                              )
+                            })}
                             <td style={{ padding: '12px', textAlign: 'center' }}>
                               <button
                                 onClick={() => {
                                   setSelectedSerieIds([serie.id])
-                                  setActiveTab('simulador')
+                                  handleSelectMainTab('simulador')
                                 }}
                                 style={{
                                   padding: '5px 12px', borderRadius: 8, fontSize: 11, fontWeight: 800,
@@ -4871,15 +4654,16 @@ export default function ValoresPage() {
               </div>
 
               <div style={{ padding: '14px 18px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: '#64748b', flexWrap: 'wrap', gap: 10 }}>
-                <span><strong>COMO LER A TABELA:</strong> Anuidade = 12 mensalidades. Descontos sobre uma mensalidade, usada como base da matrícula.</span>
+                <span>{propostaConfig.observacaoTabelaMatriculas}</span>
                 <span>Valores válidos para o Ano Letivo de {anoLetivo}.</span>
               </div>
             </div>
 
           </div>
-        )}
+          )
+        })()}
 
-        {/* ─── ABA 3: GRADE DE MENSALIDADES (5% A 15%) ─── */}
+        {/* ─── ABA 3: GRADE DE MENSALIDADES DINÂMICA ─── */}
         {activeTab === 'matriz-mensalidades' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             
@@ -4901,9 +4685,9 @@ export default function ValoresPage() {
                 gap: 14
               }}>
                 <div>
-                  <span style={{ fontSize: 11, fontWeight: 800, color: '#fcd34d', textTransform: 'uppercase' }}>Colégio Impacto • {anoLetivo}</span>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: '#fcd34d', textTransform: 'uppercase' }}>{propostaConfig.nomeInstituicao} • {anoLetivo}</span>
                   <h2 style={{ fontSize: 20, fontWeight: 900, color: '#ffffff', margin: '2px 0 0' }}>Grade de Mensalidades e Descontos</h2>
-                  <p style={{ fontSize: 12, color: '#cbd5e1', margin: 0 }}>Valores mensais líquidos por faixa de desconto (5% a 15%).</p>
+                  <p style={{ fontSize: 12, color: '#cbd5e1', margin: 0 }}>Valores mensais líquidos por faixa de desconto configurada para {anoLetivo}.</p>
                 </div>
 
                 <div style={{ position: 'relative', width: 260 }}>
@@ -4928,26 +4712,19 @@ export default function ValoresPage() {
                     <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 800 }}>
                       <th style={{ padding: '14px 16px' }}>Série / Modalidade</th>
                       <th style={{ padding: '14px 12px', textAlign: 'right', background: '#f1f5f9', color: '#0f172a', borderRight: '1px solid #e2e8f0' }}>Mensalidade Original</th>
-                      {[
-                        { pct: 5, label: '5% DESC.' },
-                        { pct: 8, label: '8% DESC.' },
-                        { pct: 10, label: '10% DESC.' },
-                        { pct: 11, label: '11% CONVÊNIO', badge: true },
-                        { pct: 13, label: '13% DESC.' },
-                        { pct: 15, label: '15% DESC.' },
-                      ].map(col => (
+                      {gradeColunas.map(col => (
                         <th
-                          key={col.pct}
+                          key={col.id}
                           style={{
                             padding: '14px 12px', textAlign: 'right',
-                            background: col.pct === 11 ? '#fff1f2' : 'transparent',
-                            color: col.pct === 11 ? '#9f1239' : '#475569',
-                            borderLeft: col.pct === 11 ? '1px solid #fecdd3' : 'none',
-                            borderRight: col.pct === 11 ? '1px solid #fecdd3' : 'none'
+                            background: col.destaqueConvenio ? '#fff1f2' : 'transparent',
+                            color: col.destaqueConvenio ? '#9f1239' : '#475569',
+                            borderLeft: col.destaqueConvenio ? '1px solid #fecdd3' : 'none',
+                            borderRight: col.destaqueConvenio ? '1px solid #fecdd3' : 'none'
                           }}
                         >
                           <div>{col.label}</div>
-                          {col.badge && <span style={{ fontSize: 9, color: '#e11d48' }}>Parceiros</span>}
+                          {col.destaqueConvenio && col.badgeTexto && <span style={{ fontSize: 9, color: '#e11d48' }}>{col.badgeTexto}</span>}
                         </th>
                       ))}
                       <th style={{ padding: '14px 12px', textAlign: 'center' }}>Ação</th>
@@ -4956,7 +4733,7 @@ export default function ValoresPage() {
                   <tbody>
                     {filteredSeries.length === 0 ? (
                       <tr>
-                        <td colSpan={9} style={{ textAlign: 'center', padding: '56px 20px', color: '#64748b' }}>
+                        <td colSpan={3 + gradeColunas.length} style={{ textAlign: 'center', padding: '56px 20px', color: '#64748b' }}>
                           <div style={{
                             width: 52,
                             height: 52,
@@ -4976,13 +4753,14 @@ export default function ValoresPage() {
                           </div>
                           {seriesList.length === 0 && (
                             <div style={{ fontSize: 13, color: '#64748b', marginTop: 4, maxWidth: 460, margin: '6px auto 16px' }}>
-                              As mensalidades oficiais e faixas de desconto cadastradas são exclusivas do <strong>Ano Letivo 2027</strong>.
+                              Cadastre as séries e faixas de desconto na aba <strong>Configurações ({anoLetivo})</strong>.
                             </div>
                           )}
-                          {seriesList.length === 0 && anosDisponiveis.includes('2027') && (
+                          {seriesList.length === 0 && (
                             <button
-                              onClick={() => setAnoLetivo('2027')}
+                              onClick={() => handleSelectMainTab('configuracoes')}
                               style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 6,
                                 padding: '8px 18px',
                                 borderRadius: 10,
                                 background: '#2563eb',
@@ -4994,7 +4772,8 @@ export default function ValoresPage() {
                                 boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)'
                               }}
                             >
-                              Acessar Grade 2027
+                              <Settings size={14} />
+                              Configurar Ano {anoLetivo}
                             </button>
                           )}
                         </td>
@@ -5011,12 +4790,12 @@ export default function ValoresPage() {
                             <td style={{ padding: '12px', textAlign: 'right', fontWeight: 900, color: '#0f172a', background: 'rgba(241, 245, 249, 0.6)', borderRight: '1px solid #f1f5f9' }}>
                               {fmt(base)}
                             </td>
-                            {[5, 8, 10, 11, 13, 15].map(pct => {
-                              const val = base * (1 - (pct / 100))
-                              const isConv = pct === 11
+                            {gradeColunas.map(col => {
+                              const val = base * (1 - (col.pct / 100))
+                              const isConv = Boolean(col.destaqueConvenio)
                               return (
                                 <td
-                                  key={pct}
+                                  key={col.id}
                                   style={{
                                     padding: '12px', textAlign: 'right', fontWeight: 800,
                                     color: isConv ? '#be123c' : '#334155',
@@ -5031,7 +4810,7 @@ export default function ValoresPage() {
                               <button
                                 onClick={() => {
                                   setSelectedSerieIds([serie.id])
-                                  setActiveTab('simulador')
+                                  handleSelectMainTab('simulador')
                                 }}
                                 style={{
                                   padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 800,
@@ -5051,7 +4830,7 @@ export default function ValoresPage() {
               </div>
 
               <div style={{ padding: '14px 18px', background: '#f8fafc', borderTop: '1px solid #e2e8f0', fontSize: 11, color: '#64748b' }}>
-                Cada percentual é aplicado separadamente sobre a mensalidade original. Valores válidos para pagamento até o vencimento.
+                {propostaConfig.observacaoGradeMensalidades}
               </div>
             </div>
 
@@ -5065,12 +4844,14 @@ export default function ValoresPage() {
             nomeAluno={nomeAluno}
             nomeResponsavel={nomeResponsavel}
             whatsappCelular={telefone}
+            dados={currentAnoConfig?.ampliacaoPeriodo}
+            onOpenConfig={() => handleSelectMainTab('configuracoes')}
           />
         )}
 
         {/* ─── ABA 5: SERVIÇOS & CONVÊNIOS COM GRADIENTES SUAVES ─── */}
         {activeTab === 'servicos' && (
-          !hasData ? (
+          (!currentAnoConfig || (!hasData && OPCOES_MATERIAIS.length === 0 && CONVENIOS.length === 0)) ? (
             <div style={{
               background: '#ffffff',
               borderRadius: 20,
@@ -5083,7 +4864,7 @@ export default function ValoresPage() {
                 padding: '22px 28px',
                 borderBottom: '1px solid #1e293b'
               }}>
-                <span style={{ fontSize: 11, fontWeight: 800, color: '#93c5fd', textTransform: 'uppercase' }}>Colégio Impacto • {anoLetivo}</span>
+                <span style={{ fontSize: 11, fontWeight: 800, color: '#93c5fd', textTransform: 'uppercase' }}>{propostaConfig.nomeInstituicao} • {anoLetivo}</span>
                 <h2 style={{ fontSize: 20, fontWeight: 900, color: '#ffffff', margin: '2px 0 0' }}>Serviços Adicionais & Convênios</h2>
                 <p style={{ fontSize: 12, color: '#94a3b8', margin: 0 }}>Diárias, progressão parcial (DP), materiais didáticos e convênios.</p>
               </div>
@@ -5111,27 +4892,27 @@ export default function ValoresPage() {
                   Nenhum serviço ou valor adicional cadastrado para o Ano Letivo {anoLetivo}
                 </h3>
                 <p style={{ fontSize: 13, color: '#64748b', margin: 0, maxWidth: 460 }}>
-                  A tabela oficial de serviços adicionais, taxas de materiais e diárias é referente ao <strong>Ano Letivo 2027</strong>.
+                  Configure materiais, diárias, DP, atividades extracurriculares e convênios na aba <strong>Configurações ({anoLetivo})</strong>.
                 </p>
-                {anosDisponiveis.includes('2027') && (
-                  <button
-                    onClick={() => setAnoLetivo('2027')}
-                    style={{
-                      marginTop: 6,
-                      padding: '8px 18px',
-                      borderRadius: 10,
-                      background: '#2563eb',
-                      color: '#ffffff',
-                      fontWeight: 700,
-                      fontSize: 12,
-                      border: 'none',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)'
-                    }}
-                  >
-                    Ver Serviços de 2027
-                  </button>
-                )}
+                <button
+                  onClick={() => handleSelectMainTab('configuracoes')}
+                  style={{
+                    marginTop: 6,
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                    padding: '8px 18px',
+                    borderRadius: 10,
+                    background: '#2563eb',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    border: 'none',
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)'
+                  }}
+                >
+                  <Settings size={14} />
+                  Configurar Ano {anoLetivo}
+                </button>
               </div>
             </div>
           ) : (
@@ -5147,18 +4928,21 @@ export default function ValoresPage() {
                 </div>
               </div>
               <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ padding: '10px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>Com Almoço</span>
-                  <span style={{ fontSize: 14, fontWeight: 900, color: '#2563eb' }}>R$ 100,00</span>
-                </div>
-                <div style={{ padding: '10px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>Sem Almoço</span>
-                  <span style={{ fontSize: 14, fontWeight: 900, color: '#475569' }}>R$ 75,00</span>
-                </div>
+                {diariasList.length === 0 ? (
+                  <span style={{ fontSize: 12, color: '#64748b' }}>Nenhuma diária cadastrada.</span>
+                ) : (
+                  diariasList.map((d, i) => (
+                    <div key={d.id} style={{ padding: '10px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>{d.nome}</span>
+                      <span style={{ fontSize: 14, fontWeight: 900, color: i === 0 ? '#2563eb' : '#475569' }}>{fmt(d.valor)}</span>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
             {/* Card 2: DP */}
+            {dpConfig.ativo && (
             <div style={{ background: '#ffffff', borderRadius: 20, border: '1px solid #e2e8f0', boxShadow: '0 4px 20px -2px rgba(0,0,0,0.04)', overflow: 'hidden' }}>
               <div style={{ background: 'linear-gradient(135deg, #1e293b 0%, #451a03 50%, #78350f 100%)', padding: '16px 20px', borderBottom: '1px solid #451a03', display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255, 255, 255, 0.15)', color: '#fbbf24', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}><BookOpen size={18} /></div>
@@ -5168,17 +4952,18 @@ export default function ValoresPage() {
                 </div>
               </div>
               <div style={{ padding: 20 }}>
-                <div style={{ padding: '14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ padding: '14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <div>
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', display: 'block' }}>Taxa por Matéria</span>
-                    <span style={{ fontSize: 10, color: '#64748b' }}>Do 7º ano EF à 2ª série EM (até 3 disciplinas)</span>
+                    <span style={{ fontSize: 10, color: '#64748b' }}>{dpConfig.descricao}</span>
                   </div>
-                  <span style={{ fontSize: 16, fontWeight: 900, color: '#d97706' }}>
-                    R$ 300,00 <span style={{ fontSize: 11, color: '#92400e', fontWeight: 700 }}>/ matéria</span>
+                  <span style={{ fontSize: 16, fontWeight: 900, color: '#d97706', whiteSpace: 'nowrap' }}>
+                    {fmt(dpConfig.valorPorMateria)} <span style={{ fontSize: 11, color: '#92400e', fontWeight: 700 }}>/ matéria</span>
                   </span>
                 </div>
               </div>
             </div>
+            )}
 
             {/* Card 3: Material e Livros Didáticos */}
             <div style={{ background: '#ffffff', borderRadius: 20, border: '1px solid #e2e8f0', boxShadow: '0 4px 20px -2px rgba(0,0,0,0.04)', overflow: 'hidden' }}>
@@ -5195,18 +4980,22 @@ export default function ValoresPage() {
                 </span>
               </div>
               <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {SERVICOS_ADICIONAIS.tabelaServicosMateriais.map((item, idx) => (
-                  <div key={idx} style={{ padding: '8px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <span style={{ fontSize: 11, fontWeight: 800, color: '#1e293b', display: 'block' }}>{item.nome}</span>
-                      <span style={{ fontSize: 9, color: '#64748b' }}>{item.segmento}</span>
+                {OPCOES_MATERIAIS.length === 0 ? (
+                  <span style={{ fontSize: 12, color: '#64748b' }}>Nenhum material cadastrado.</span>
+                ) : (
+                  OPCOES_MATERIAIS.map((item) => (
+                    <div key={item.id} style={{ padding: '8px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div>
+                        <span style={{ fontSize: 11, fontWeight: 800, color: '#1e293b', display: 'block' }}>{item.nome}</span>
+                        <span style={{ fontSize: 9, color: '#64748b' }}>{item.segmento}</span>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ fontSize: 13, fontWeight: 900, color: '#7c3aed', display: 'block' }}>{fmt(item.valor)}</span>
+                        <span style={{ fontSize: 9, color: '#6b21a8', fontWeight: 600 }}>até {MAX_PARCELAS_MATERIAL}x de {fmt(item.valor / MAX_PARCELAS_MATERIAL)}</span>
+                      </div>
                     </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <span style={{ fontSize: 13, fontWeight: 900, color: '#7c3aed', display: 'block' }}>{fmt(item.valor)}</span>
-                      <span style={{ fontSize: 9, color: '#6b21a8', fontWeight: 600 }}>até {MAX_PARCELAS_MATERIAL}x de {fmt(item.valor / MAX_PARCELAS_MATERIAL)}</span>
-                    </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
 
@@ -5216,12 +5005,12 @@ export default function ValoresPage() {
                 <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255, 255, 255, 0.15)', color: '#6ee7b7', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}><ShieldCheck size={18} /></div>
                 <div>
                   <h3 style={{ fontSize: 14, fontWeight: 800, color: '#ffffff', margin: 0 }}>Idades por Nível</h3>
-                  <span style={{ fontSize: 11, color: '#a7f3d0' }}>Completos até 31/03/{anoLetivo}</span>
+                  <span style={{ fontSize: 11, color: '#a7f3d0' }}>Completos até {idadesCorteConfig.dataCorteTexto}</span>
                 </div>
               </div>
               <div style={{ padding: 20, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                {IDADES_POR_NIVEL.map(item => (
-                  <div key={item.nivel} style={{ padding: '10px 12px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                {idadesCorteConfig.itens.map(item => (
+                  <div key={item.id || item.nivel} style={{ padding: '10px 12px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
                     <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', display: 'block' }}>{item.nivel}</span>
                     <span style={{ fontSize: 14, fontWeight: 900, color: '#047857' }}>{item.idade}</span>
                   </div>
@@ -5235,46 +5024,70 @@ export default function ValoresPage() {
                 <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255, 255, 255, 0.15)', color: '#fda4af', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}><HeartHandshake size={18} /></div>
                 <div>
                   <h3 style={{ fontSize: 14, fontWeight: 800, color: '#ffffff', margin: 0 }}>Descontos por Convênio</h3>
-                  <span style={{ fontSize: 11, color: '#fecdd3' }}>11% de desconto na mensalidade</span>
+                  <span style={{ fontSize: 11, color: '#fecdd3' }}>Parcerias e benefícios familiares</span>
                 </div>
               </div>
               <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {[
-                  'Funcionário público',
-                  'Sebrae',
-                  'Tendência',
-                  'Brasil Telecom',
-                  'Forças Armadas em geral'
-                ].map(conv => (
-                  <div key={conv} style={{ padding: '6px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: '#334155' }}>{conv}</span>
-                    <span style={{ fontSize: 11, fontWeight: 800, color: '#be123c', background: '#ffe4e6', padding: '2px 6px', borderRadius: 4 }}>11%</span>
-                  </div>
-                ))}
+                {CONVENIOS.length === 0 ? (
+                  <span style={{ fontSize: 12, color: '#64748b' }}>Nenhum convênio cadastrado.</span>
+                ) : (
+                  CONVENIOS.map(conv => (
+                    <div key={conv.id} style={{ padding: '6px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div>
+                        <span style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block' }}>{conv.nome}</span>
+                        {conv.desc && <span style={{ fontSize: 9.5, color: '#64748b' }}>{conv.desc}</span>}
+                      </div>
+                      <span style={{ fontSize: 11, fontWeight: 800, color: '#be123c', background: '#ffe4e6', padding: '2px 6px', borderRadius: 4, flexShrink: 0 }}>
+                        {conv.desconto}%
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
             {/* Card 6: Extracurriculares */}
+            {extrasConfig.ativo && (
             <div style={{ background: '#ffffff', borderRadius: 20, border: '1px solid #e2e8f0', boxShadow: '0 4px 20px -2px rgba(0,0,0,0.04)', overflow: 'hidden' }}>
               <div style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #1e3a8a 100%)', padding: '16px 20px', borderBottom: '1px solid #1e293b', display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255, 255, 255, 0.15)', color: '#60a5fa', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}><Award size={18} /></div>
                 <div>
                   <h3 style={{ fontSize: 14, fontWeight: 800, color: '#ffffff', margin: 0 }}>Atividades Extracurriculares</h3>
-                  <span style={{ fontSize: 11, color: '#93c5fd' }}>2 aulas por semana</span>
+                  <span style={{ fontSize: 11, color: '#93c5fd' }}>{extrasConfig.frequenciaTexto}</span>
                 </div>
               </div>
               <div style={{ padding: 20 }}>
-                <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <div>
-                    <span style={{ fontSize: 12, fontWeight: 800, color: '#1e293b', display: 'block' }}>Ballet • Jazz • Futsal • Ginástica Rítmica</span>
-                    <span style={{ fontSize: 10, color: '#64748b' }}>Horários no início do ano</span>
+                    <span style={{ fontSize: 12, fontWeight: 800, color: '#1e293b', display: 'block' }}>
+                      {extrasConfig.modalidades.length > 0 ? extrasConfig.modalidades.join(' • ') : 'Sem modalidades cadastradas'}
+                    </span>
+                    <span style={{ fontSize: 10, color: '#64748b' }}>{extrasConfig.observacao}</span>
                   </div>
-                  <span style={{ fontSize: 15, fontWeight: 900, color: '#2563eb' }}>R$ 180,00 <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>/ mês cada</span></span>
+                  <span style={{ fontSize: 15, fontWeight: 900, color: '#2563eb', whiteSpace: 'nowrap' }}>
+                    {fmt(extrasConfig.valorMensal)} <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>/ mês cada</span>
+                  </span>
                 </div>
               </div>
             </div>
+            )}
             </div>
           )
+        )}
+
+        {/* ─── ABA 6: CONFIGURAÇÕES POR ANO LETIVO ─── */}
+        {activeTab === 'configuracoes' && (
+          <ConfiguracoesAnoTab
+            anoLetivo={String(anoLetivo)}
+            anosDisponiveis={anosDisponiveis}
+            allConfigs={allConfigs}
+            currentConfig={currentAnoConfig}
+            onSaveConfig={handleSaveAnoConfig}
+            onDirtyChange={setConfigIsDirty}
+            currentUserName={currentUserName}
+            globalConvenios={globalConvenios}
+            showToast={showToast}
+          />
         )}
 
       </div>

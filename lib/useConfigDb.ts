@@ -53,7 +53,7 @@ const ALL_CONFIG_CHAVES = [
   'cfgCentrosCusto', 'cfgCaixas', 'cfgMetodosPagamento', 'cfgCartoes', 'cfgEventos',
   'cfgGruposDesconto', 'cfgPadroesPagamento', 'cfgPlanoContas', 'cfgTiposDocumento',
   'cfgConvenios', 'cfgCalendarioLetivo', 'cfgWhatsAppMatriculas', 'cfgWhatsAppValores',
-  'fin_acordos_renegociacao'
+  'cfgValoresPorAno', 'fin_acordos_renegociacao'
 ]
 
 /**

@@ -1,110 +1,90 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   Clock, Sparkles, Copy, Check, Send,
   Layers, Sun,
   Printer, CheckCircle2,
   Info, Zap, Baby, Backpack, GraduationCap, School,
-  ArrowRight
+  ArrowRight, Settings
 } from 'lucide-react'
+import { SegmentoTurnoData } from '../types'
+import { DEFAULT_AMPLIACAO_2027 } from '../defaults'
+
+export type { SegmentoTurnoData }
+export const DADOS_AMPLIACAO_PERIODO = DEFAULT_AMPLIACAO_2027
 
 export interface AmpliacaoPeriodoTabProps {
   anoLetivo?: string
   nomeAluno?: string
   nomeResponsavel?: string
   whatsappCelular?: string
+  dados?: SegmentoTurnoData[]
+  onOpenConfig?: () => void
   onSelectSegmento?: (segmento: string) => void
 }
-
-export interface SegmentoTurnoData {
-  id: string
-  segmento: string
-  subtitulo: string
-  iconType: 'baby' | 'infantil' | 'fund1' | 'fund2'
-  meioPeriodoBase: number
-  doisDias: {
-    intermediario: { adicional: number; totalMensal: number }
-    integral: { adicional: number; totalMensal: number }
-  }
-  tresDias: {
-    intermediario: { adicional: number; totalMensal: number }
-    integral: { adicional: number; totalMensal: number }
-  }
-}
-
-// ─── DADOS OFICIAIS CORRIGIDOS CONFORME NOVA TABELA 2027 ───
-export const DADOS_AMPLIACAO_PERIODO: SegmentoTurnoData[] = [
-  {
-    id: 'villa-baby',
-    segmento: 'Villa Baby',
-    subtitulo: 'Berçário, N1 e N2',
-    iconType: 'baby',
-    meioPeriodoBase: 1395.00,
-    doisDias: {
-      intermediario: { adicional: 250.00, totalMensal: 1645.00 },
-      integral: { adicional: 400.00, totalMensal: 1795.00 }
-    },
-    tresDias: {
-      intermediario: { adicional: 400.00, totalMensal: 1795.00 },
-      integral: { adicional: 600.00, totalMensal: 1995.00 }
-    }
-  },
-  {
-    id: 'ed-infantil',
-    segmento: 'Educação Infantil',
-    subtitulo: 'N3 ao N5',
-    iconType: 'infantil',
-    meioPeriodoBase: 1230.00,
-    doisDias: {
-      intermediario: { adicional: 350.00, totalMensal: 1580.00 },
-      integral: { adicional: 500.00, totalMensal: 1730.00 }
-    },
-    tresDias: {
-      intermediario: { adicional: 500.00, totalMensal: 1730.00 },
-      integral: { adicional: 700.00, totalMensal: 1930.00 }
-    }
-  },
-  {
-    id: 'fund-1',
-    segmento: 'Fundamental I',
-    subtitulo: '1º ao 5º ano',
-    iconType: 'fund1',
-    meioPeriodoBase: 1230.00,
-    doisDias: {
-      intermediario: { adicional: 350.00, totalMensal: 1580.00 },
-      integral: { adicional: 500.00, totalMensal: 1730.00 }
-    },
-    tresDias: {
-      intermediario: { adicional: 500.00, totalMensal: 1730.00 },
-      integral: { adicional: 700.00, totalMensal: 1930.00 }
-    }
-  },
-  {
-    id: 'fund-2',
-    segmento: 'Fundamental II',
-    subtitulo: '6º ao 9º ano',
-    iconType: 'fund2',
-    meioPeriodoBase: 1330.00,
-    doisDias: {
-      intermediario: { adicional: 300.00, totalMensal: 1630.00 },
-      integral: { adicional: 550.00, totalMensal: 1880.00 }
-    },
-    tresDias: {
-      intermediario: { adicional: 550.00, totalMensal: 1880.00 },
-      integral: { adicional: 700.00, totalMensal: 2030.00 }
-    }
-  }
-]
 
 export default function AmpliacaoPeriodoTab({
   anoLetivo = '2027',
   nomeAluno = '',
   nomeResponsavel = '',
-  whatsappCelular = ''
+  whatsappCelular = '',
+  dados,
+  onOpenConfig
 }: AmpliacaoPeriodoTabProps) {
-  // Se não for o Ano Letivo 2027, exibe estado vazio (sem dados cadastrados)
-  if (String(anoLetivo) !== '2027') {
+  const items = useMemo(() => {
+    if (Array.isArray(dados)) return dados
+    return String(anoLetivo) === '2027' ? DADOS_AMPLIACAO_PERIODO : []
+  }, [dados, anoLetivo])
+
+  // Frequência selecionada: 2x (padrão), 3x, ou ambos
+  const [frequenciaAtiva, setFrequenciaAtiva] = useState<'2x' | '3x' | 'ambos'>('2x')
+  
+  // Modo de exibição: Cartões Intuitivos ou Tabela Oficial
+  const [displayMode, setDisplayMode] = useState<'cards' | 'tabela' | 'simulador'>('cards')
+
+  // Simulador rápido
+  const [simSegId, setSimSegId] = useState<string>(items[1]?.id || items[0]?.id || '')
+  const [simDias, setSimDias] = useState<'2x' | '3x'>('2x')
+  const [simModalidade, setSimModalidade] = useState<'intermediario' | 'integral'>('integral')
+
+  // Feedback de cópia
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (items.length > 0 && !items.some(s => s.id === simSegId)) {
+      setSimSegId(items[1]?.id || items[0].id)
+    }
+  }, [items, simSegId])
+
+  const fmt = (val: number) => {
+    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val)
+  }
+
+  // Segmento selecionado no simulador
+  const currentSeg = useMemo(() => {
+    return items.find(s => s.id === simSegId) || items[1] || items[0] || DADOS_AMPLIACAO_PERIODO[0]
+  }, [items, simSegId])
+
+  // Cálculos do simulador
+  const simuladorData = useMemo(() => {
+    const base = currentSeg.meioPeriodoBase
+    const plano = simDias === '2x' ? currentSeg.doisDias : currentSeg.tresDias
+    const opt = simModalidade === 'intermediario' ? plano.intermediario : plano.integral
+
+    return {
+      segmento: currentSeg.segmento,
+      subtitulo: currentSeg.subtitulo,
+      meioPeriodo: base,
+      dias: simDias,
+      diasExtenso: simDias === '2x' ? '2 dias por semana' : '3 dias por semana',
+      modalidade: simModalidade === 'intermediario' ? 'Intermediário' : 'Integral',
+      adicional: opt.adicional,
+      totalMensal: opt.totalMensal
+    }
+  }, [currentSeg, simDias, simModalidade])
+
+  if (items.length === 0) {
     return (
       <div style={{
         background: '#ffffff',
@@ -146,53 +126,36 @@ export default function AmpliacaoPeriodoTab({
             Nenhum valor de ampliação de período cadastrado para o Ano Letivo {anoLetivo}
           </h3>
           <p style={{ fontSize: 13, color: '#64748b', margin: 0, maxWidth: 460 }}>
-            Os valores e planos de turnos estendidos (2x e 3x por semana) disponíveis no sistema são exclusivos do <strong>Ano Letivo 2027</strong>.
+            Acesse a aba <strong>Configurações</strong> para cadastrar ou puxar os valores de turnos estendidos (2x e 3x) de outro ano letivo.
           </p>
+          {onOpenConfig && (
+            <button
+              type="button"
+              onClick={onOpenConfig}
+              style={{
+                marginTop: 6,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '9px 18px',
+                borderRadius: 10,
+                background: '#2563eb',
+                color: '#ffffff',
+                fontWeight: 800,
+                fontSize: 12,
+                border: 'none',
+                cursor: 'pointer',
+                boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)'
+              }}
+            >
+              <Settings size={14} />
+              Configurar Ano {anoLetivo}
+            </button>
+          )}
         </div>
       </div>
     )
   }
-
-  // Frequência selecionada: 2x (padrão), 3x, ou ambos
-  const [frequenciaAtiva, setFrequenciaAtiva] = useState<'2x' | '3x' | 'ambos'>('2x')
-  
-  // Modo de exibição: Cartões Intuitivos ou Tabela Oficial
-  const [displayMode, setDisplayMode] = useState<'cards' | 'tabela' | 'simulador'>('cards')
-
-  // Simulador rápido
-  const [simSegId, setSimSegId] = useState<string>('ed-infantil')
-  const [simDias, setSimDias] = useState<'2x' | '3x'>('2x')
-  const [simModalidade, setSimModalidade] = useState<'intermediario' | 'integral'>('integral')
-
-  // Feedback de cópia
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
-
-  const fmt = (val: number) => {
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val)
-  }
-
-  // Segmento selecionado no simulador
-  const currentSeg = useMemo(() => {
-    return DADOS_AMPLIACAO_PERIODO.find(s => s.id === simSegId) || DADOS_AMPLIACAO_PERIODO[1]
-  }, [simSegId])
-
-  // Cálculos do simulador
-  const simuladorData = useMemo(() => {
-    const base = currentSeg.meioPeriodoBase
-    const plano = simDias === '2x' ? currentSeg.doisDias : currentSeg.tresDias
-    const opt = simModalidade === 'intermediario' ? plano.intermediario : plano.integral
-
-    return {
-      segmento: currentSeg.segmento,
-      subtitulo: currentSeg.subtitulo,
-      meioPeriodo: base,
-      dias: simDias,
-      diasExtenso: simDias === '2x' ? '2 dias por semana' : '3 dias por semana',
-      modalidade: simModalidade === 'intermediario' ? 'Intermediário' : 'Integral',
-      adicional: opt.adicional,
-      totalMensal: opt.totalMensal
-    }
-  }, [currentSeg, simDias, simModalidade])
 
   // Gerador de mensagem para WhatsApp
   const buildWhatsAppText = (data: {
@@ -481,7 +444,7 @@ Ficamos à disposição para agendar uma visita e formalizar a contratação!
       {/* ─── VISUALIZAÇÃO 1: CARTÕES VISUAIS LEVES (FÁCIL E INTUITIVO) ─── */}
       {displayMode === 'cards' && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-          {DADOS_AMPLIACAO_PERIODO.map(item => {
+          {items.map(item => {
             // Se estiver em 'ambos', exibe as duas abas dentro do card, caso contrário exibe a frequência ativa
             const plano2x = item.doisDias
             const plano3x = item.tresDias
@@ -801,7 +764,7 @@ Ficamos à disposição para agendar uma visita e formalizar a contratação!
                     </tr>
                   </thead>
                   <tbody>
-                    {DADOS_AMPLIACAO_PERIODO.map((item, idx) => (
+                    {items.map((item, idx) => (
                       <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#fafafa' }}>
                         <td style={{ padding: '12px 16px' }}>
                           <span style={{ fontWeight: 800, color: '#0f172a', display: 'block', fontSize: 13 }}>{item.segmento}</span>
@@ -893,7 +856,7 @@ Ficamos à disposição para agendar uma visita e formalizar a contratação!
                     </tr>
                   </thead>
                   <tbody>
-                    {DADOS_AMPLIACAO_PERIODO.map((item, idx) => (
+                    {items.map((item, idx) => (
                       <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#fafafa' }}>
                         <td style={{ padding: '12px 16px' }}>
                           <span style={{ fontWeight: 800, color: '#0f172a', display: 'block', fontSize: 13 }}>{item.segmento}</span>
@@ -951,7 +914,7 @@ Ficamos à disposição para agendar uma visita e formalizar a contratação!
                 Escolha o Segmento:
               </h4>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                {DADOS_AMPLIACAO_PERIODO.map(seg => {
+                {items.map(seg => {
                   const isSel = simSegId === seg.id
                   return (
                     <button
