@@ -17,6 +17,7 @@ import {
   readEditCookieToken,
   verifyFormEditToken,
 } from '@/lib/server/gpFormSecurity'
+import { extractAttachmentsFromAnswers } from '@/lib/gestao-pessoas/formFileUtils'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -227,10 +228,25 @@ export async function DELETE(
     }
 
     const { id } = await params
+    const existingResponses = await loadFormResponses(id).catch(() => [])
     const forms = await loadAllGPForms()
     const nextForms = forms.filter(f => f.id !== id)
     await saveAllGPForms(nextForms)
     await saveFormResponses(id, [])
+
+    const pathsToDelete = Array.from(
+      new Set(
+        existingResponses.flatMap(r =>
+          extractAttachmentsFromAnswers(r.answers).map(i => i.attachment.path)
+        )
+      )
+    ).filter(p => p.startsWith('formularios-respostas/'))
+    if (pathsToDelete.length > 0) {
+      try {
+        const supabase = getAdminClient()
+        await supabase.storage.from('documentos').remove(pathsToDelete)
+      } catch {}
+    }
 
     return NextResponse.json({ success: true })
   } catch (error: any) {

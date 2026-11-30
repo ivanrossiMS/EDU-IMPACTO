@@ -56,6 +56,12 @@ import {
 } from '@/lib/gestao-pessoas/formIdentity'
 import { RenderMediaCollection } from './FormMediaHelper'
 import { FormRichTextRenderer } from './FormRichTextEditor'
+import { FormFileUploadField } from './FormFileUploadField'
+import {
+  formatBytes,
+  getFieldFileConstraints,
+  normalizeFileAttachments,
+} from '@/lib/gestao-pessoas/formFileUtils'
 
 interface ColaboradorOption {
   id: string
@@ -417,6 +423,7 @@ export function FormRenderer({
   const [isReturningRespondent, setIsReturningRespondent] = useState<boolean>(Boolean(initialExistingResponse))
   const [copiedProtocol, setCopiedProtocol] = useState(false)
   const [showAnswersSummary, setShowAnswersSummary] = useState(false)
+  const [uploadingFields, setUploadingFields] = useState<Record<string, boolean>>({})
 
   // Public Lookup / Verification by Identifier (email:, cpf:, tel:)
   const [isLookupOpen, setIsLookupOpen] = useState(false)
@@ -1025,6 +1032,18 @@ export function FormRenderer({
       return ''
     }
 
+    if (field.type === 'upload_arquivo') {
+      const atts = normalizeFileAttachments(val)
+      if (field.required && atts.length === 0) {
+        return field.validation?.customErrorText || 'Por favor, anexe o arquivo solicitado.'
+      }
+      const { maxFiles } = getFieldFileConstraints(field)
+      if (atts.length > maxFiles) {
+        return `Este campo aceita no máximo ${maxFiles} arquivo(s).`
+      }
+      return ''
+    }
+
     if (field.required && isEmpty) {
       return field.validation?.customErrorText || 'Este campo é obrigatório.'
     }
@@ -1155,6 +1174,11 @@ export function FormRenderer({
 
   const submitForm = async (addAnother = false) => {
     setSubmitError('')
+
+    if (Object.values(uploadingFields).some(Boolean)) {
+      setSubmitError('Aguarde a conclusão do envio do(s) arquivo(s) antes de finalizar o formulário.')
+      return
+    }
 
     if (!validateAllVisible()) {
       setSubmitError('Por favor, revise os campos destacados antes de enviar.')
@@ -1723,7 +1747,12 @@ export function FormRenderer({
 
                       const otherText = submittedResponse.answers[`${field.id}__other`]
                       let answerLines: string[] = []
-                      if (field.type === 'assinatura_digital' && String(ans).startsWith('data:image')) {
+                      if (field.type === 'upload_arquivo') {
+                        const atts = normalizeFileAttachments(ans)
+                        answerLines = atts.map(
+                          att => `📎 ${att.name} (${formatBytes(att.size)})`
+                        )
+                      } else if (field.type === 'assinatura_digital' && String(ans).startsWith('data:image')) {
                         answerLines = ['[Assinatura Digital Capturada]']
                       } else if (Array.isArray(ans)) {
                         answerLines =
@@ -3186,6 +3215,25 @@ export function FormRenderer({
                 value={val || ''}
                 onChange={dataUrl => updateAnswer(field, dataUrl)}
                 primaryColor={primaryColor}
+              />
+            )}
+
+            {/* ENVIO DE ARQUIVO / CURRÍCULO */}
+            {field.type === 'upload_arquivo' && (
+              <FormFileUploadField
+                formId={form.id}
+                field={field}
+                value={val}
+                primaryColor={primaryColor}
+                accentColor={accentColor}
+                isPreview={isPreview}
+                hasError={Boolean(errorMsg)}
+                ariaDescribedBy={errorMsg ? `${descId} ${errorId}` : descId}
+                responseId={(editingResponse || editingSelfResponse)?.id}
+                onChange={atts => updateAnswer(field, atts)}
+                onUploadBusyChange={(fId, busy) =>
+                  setUploadingFields(prev => ({ ...prev, [fId]: busy }))
+                }
               />
             )}
           </>

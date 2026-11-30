@@ -186,3 +186,53 @@ export function getRecoveryConstants() {
     MAX_VERIFICATION_ATTEMPTS,
   }
 }
+
+const FILE_TOKEN_TTL_MS = 6 * 60 * 60 * 1000 // 6 horas
+
+function getFileTokenHmacSecret(): string {
+  const base =
+    process.env.FORM_FILE_HMAC_SECRET ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    'impacto-gp-form-file-secret'
+  return `gp_form_file_v1:${base}`
+}
+
+export function signFormFileToken(formId: string, storagePath: string): string {
+  const exp = Date.now() + FILE_TOKEN_TTL_MS
+  const payload = `${String(formId)}|${String(storagePath)}|${exp}`
+  const sig = crypto
+    .createHmac('sha256', getFileTokenHmacSecret())
+    .update(payload)
+    .digest('hex')
+  return `${exp}.${sig}`
+}
+
+export function verifyFormFileToken(
+  token: string | null | undefined,
+  formId: string,
+  storagePath: string
+): boolean {
+  if (!token || !formId || !storagePath) return false
+  const parts = String(token).trim().split('.')
+  if (parts.length !== 2) return false
+  const exp = Number(parts[0])
+  const providedSig = parts[1]
+  if (!Number.isFinite(exp) || Date.now() > exp || !providedSig) return false
+
+  const payload = `${String(formId)}|${String(storagePath)}|${exp}`
+  const expectedSig = crypto
+    .createHmac('sha256', getFileTokenHmacSecret())
+    .update(payload)
+    .digest('hex')
+
+  if (providedSig.length !== expectedSig.length) return false
+  try {
+    return crypto.timingSafeEqual(
+      Buffer.from(providedSig, 'utf8'),
+      Buffer.from(expectedSig, 'utf8')
+    )
+  } catch {
+    return false
+  }
+}

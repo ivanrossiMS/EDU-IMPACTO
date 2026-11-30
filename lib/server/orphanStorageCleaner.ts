@@ -520,6 +520,50 @@ export async function fetchAllDbReferences(
             }
           }
         }
+
+        // Formulários Dinâmicos de Gestão de Pessoas (imagens do builder)
+        const { data: gpFormsRow } = await supabase
+          .from('configuracoes')
+          .select('valor')
+          .eq('chave', 'gp_formularios_v1')
+          .maybeSingle()
+
+        if (Array.isArray(gpFormsRow?.valor)) {
+          for (const u of extractUrlsFromText(JSON.stringify(gpFormsRow.valor))) {
+            refs.push({ url: u, table: 'configuracoes', id: 'gp_formularios_v1', label: 'Imagem de Formulário GP' })
+          }
+        }
+
+        // Respostas e Anexos/Currículos dos Formulários Dinâmicos GP
+        const { data: gpRespRows } = await supabase
+          .from('configuracoes')
+          .select('chave, valor')
+          .like('chave', 'gp_form_respostas_%')
+
+        for (const rRow of gpRespRows || []) {
+          if (!Array.isArray(rRow.valor)) continue
+          for (const resp of rRow.valor) {
+            const answers = resp?.answers
+            if (!answers || typeof answers !== 'object') continue
+            for (const val of Object.values(answers)) {
+              const list = Array.isArray(val) ? val : [val]
+              for (const item of list) {
+                if (item && typeof item === 'object' && typeof (item as any).path === 'string') {
+                  const attPath = String((item as any).path).trim()
+                  const attBucket = String((item as any).bucket || 'documentos').trim()
+                  if (attPath.startsWith('formularios-respostas/')) {
+                    refs.push({
+                      url: `${attBucket}/${attPath}`,
+                      table: 'configuracoes',
+                      id: resp?.id || rRow.chave,
+                      label: `Anexo de Formulário: ${(item as any).name || attPath}`,
+                    })
+                  }
+                }
+              }
+            }
+          }
+        }
       } catch (cfgErr: any) {
         console.warn('[orphanStorageCleaner] Aviso ao consultar configurações:', cfgErr.message)
       }

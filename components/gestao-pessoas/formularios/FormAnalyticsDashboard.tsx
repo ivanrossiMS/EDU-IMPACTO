@@ -13,6 +13,7 @@ import {
   Cell,
 } from 'recharts'
 import * as XLSX from 'xlsx'
+import JSZip from 'jszip'
 import {
   BarChart3,
   PieChart as PieChartIcon,
@@ -40,13 +41,31 @@ import {
   TrendingUp,
   MessageSquare,
   ListOrdered,
+  Paperclip,
+  Eye,
+  FolderArchive,
+  Loader2,
 } from 'lucide-react'
 import {
   GPForm,
   GPFormResponse,
   FormField,
+  FormFileAttachment,
 } from '@/lib/gestao-pessoas/formulariosTypes'
 import { formatDisplayIdentifier } from '@/lib/gestao-pessoas/formIdentity'
+import {
+  buildFormAttachmentDownloadUrl,
+  canPreviewInline,
+  extractAttachmentsFromAnswers,
+  formatBytes,
+  getFileExtension,
+  normalizeFileAttachments,
+} from '@/lib/gestao-pessoas/formFileUtils'
+import {
+  FormFilePreviewModal,
+  PreviewAttachmentContext,
+  getFileBadgeMeta,
+} from './FormFilePreviewModal'
 
 const CHART_COLORS = [
   '#4f46e5',
@@ -116,6 +135,12 @@ export function formatAnswerValue(
     return '[Assinatura Digital Capturada]'
   }
 
+  if (field.type === 'upload_arquivo') {
+    const atts = normalizeFileAttachments(raw)
+    if (atts.length === 0) return '—'
+    return atts.map(a => `${a.name} (${formatBytes(a.size)})`).join(sep)
+  }
+
   if (field.type === 'numero_moeda') {
     if (field.numberFormat === 'moeda_brl') {
       return Number(raw).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -138,8 +163,15 @@ export function FormAnalyticsDashboard({
   onBulkImportSuccess,
 }: FormAnalyticsDashboardProps) {
   const [activeSubTab, setActiveSubTab] = useState<
-    'resumo' | 'pergunta' | 'individual' | 'planilha' | 'adesao'
+    'resumo' | 'pergunta' | 'individual' | 'planilha' | 'anexos' | 'adesao'
   >('resumo')
+
+  // Attachments & Preview Modal state
+  const [attachmentsSearch, setAttachmentsSearch] = useState('')
+  const [attachmentsTypeFilter, setAttachmentsTypeFilter] = useState<'all' | 'pdf' | 'word' | 'imagem' | 'outros'>('all')
+  const [previewQueue, setPreviewQueue] = useState<PreviewAttachmentContext[]>([])
+  const [previewIndex, setPreviewIndex] = useState<number>(-1)
+  const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null)
 
   // Chart visualization mode per field: 'bars' | 'vertical' | 'pie'
   const [chartTypeMap, setChartTypeMap] = useState<
@@ -178,6 +210,151 @@ export function FormAnalyticsDashboard({
   const [importing, setImporting] = useState(false)
 
   const primaryColor = form.theme?.primaryColor || '#4f46e5'
+
+  const hasUploadFields = useMemo(
+    () => allInteractiveFields.some(f => f.type === 'upload_arquivo'),
+    [allInteractiveFields]
+  )
+
+  const allUploadedAttachments = useMemo(() => {
+    const items: Array<{
+      id: string
+      attachment: FormFileAttachment
+      responseId: string
+      respondentName: string
+      respondentEmail: string
+      respondentRole: string
+      protocol: string
+      submittedAt: string
+      fieldId: string
+      fieldTitle: string
+    }> = []
+
+    const sortedResps = [...responses].sort(
+      (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+    )
+
+    for (const r of sortedResps) {
+      const extracted = extractAttachmentsFromAnswers(r.answers, allInteractiveFields)
+      for (const entry of extracted) {
+        items.push({
+          id: `${r.id}_${entry.fieldId}_${entry.attachment.id}`,
+          attachment: entry.attachment,
+          responseId: r.id,
+          respondentName: form.settings?.confidentialMode
+            ? `Respondente #${r.protocol}`
+            : r.respondentName || 'Participante',
+          respondentEmail: form.settings?.confidentialMode ? '' : r.respondentEmail || '',
+          respondentRole: r.respondentRole || '',
+          protocol: r.protocol,
+          submittedAt: r.submittedAt,
+          fieldId: entry.fieldId,
+          fieldTitle: entry.fieldTitle || 'Arquivo Enviado',
+        })
+      }
+    }
+    return items
+  }, [responses, allInteractiveFields, form.settings?.confidentialMode])
+
+  const toPreviewContext = (entry: (typeof allUploadedAttachments)[number]): PreviewAttachmentContext => ({
+    attachment: entry.attachment,
+    formId: form.id,
+    responseId: entry.responseId,
+    respondentName: entry.respondentName,
+    respondentEmail: entry.respondentEmail,
+    submittedAt: entry.submittedAt,
+    fieldTitle: entry.fieldTitle,
+  })
+
+  const openAttachmentPreview = (
+    targetEntry: (typeof allUploadedAttachments)[number],
+    listContext?: Array<(typeof allUploadedAttachments)[number]>
+  ) => {
+    const queue = (listContext && listContext.length > 0 ? listContext : [targetEntry]).map(
+      toPreviewContext
+    )
+    const idx = (listContext || [targetEntry]).findIndex(item => item.id === targetEntry.id)
+    setPreviewQueue(queue)
+    setPreviewIndex(idx >= 0 ? idx : 0)
+  }
+
+  const openSingleAttachmentPreview = (
+    att: FormFileAttachment,
+    resp: GPFormResponse,
+    fieldTitle: string
+  ) => {
+    setPreviewQueue([
+      {
+        attachment: att,
+        formId: form.id,
+        responseId: resp.id,
+        respondentName: form.settings?.confidentialMode
+          ? `Respondente #${resp.protocol}`
+          : resp.respondentName,
+        respondentEmail: form.settings?.confidentialMode ? '' : resp.respondentEmail,
+        submittedAt: resp.submittedAt,
+        fieldTitle,
+      },
+    ])
+    setPreviewIndex(0)
+  }
+
+  const handleDownloadAttachmentsZip = async (
+    entries: Array<(typeof allUploadedAttachments)[number]>,
+    zipLabel = 'Anexos'
+  ) => {
+    if (entries.length === 0 || zipProgress) return
+    setZipProgress({ done: 0, total: entries.length })
+    try {
+      const zip = new JSZip()
+      const usedNames = new Map<string, number>()
+
+      for (let i = 0; i < entries.length; i++) {
+        const item = entries[i]
+        const url = buildFormAttachmentDownloadUrl(form.id, item.attachment, {
+          disposition: 'attachment',
+          responseId: item.responseId,
+        })
+        const res = await fetch(url)
+        if (res.ok) {
+          const blob = await res.blob()
+          const safePerson = item.respondentName
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-zA-Z0-9_-]/g, '_')
+            .replace(/_+/g, '_')
+            .slice(0, 35) || 'Participante'
+          let fileName = `${safePerson}__${item.attachment.name}`
+          const count = usedNames.get(fileName) || 0
+          if (count > 0) {
+            const dotIdx = fileName.lastIndexOf('.')
+            fileName =
+              dotIdx > 0
+                ? `${fileName.slice(0, dotIdx)}_${count + 1}${fileName.slice(dotIdx)}`
+                : `${fileName}_${count + 1}`
+          }
+          usedNames.set(`${safePerson}__${item.attachment.name}`, count + 1)
+          zip.file(fileName, blob)
+        }
+        setZipProgress({ done: i + 1, total: entries.length })
+      }
+
+      const content = await zip.generateAsync({ type: 'blob' })
+      const safeTitle = form.title.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32)
+      const dlUrl = URL.createObjectURL(content)
+      const a = document.createElement('a')
+      a.href = dlUrl
+      a.download = `${zipLabel}_${safeTitle}_${new Date().toISOString().slice(0, 10)}.zip`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 3000)
+    } catch (err: any) {
+      alert('Erro ao gerar pacote ZIP: ' + (err?.message || 'Falha de conexão'))
+    } finally {
+      setZipProgress(null)
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // SUMMARY KPIS
@@ -969,6 +1146,182 @@ export function FormAnalyticsDashboard({
       )
     }
 
+    // 4.5 File Uploads / Currículos
+    if (field.type === 'upload_arquivo') {
+      const fieldEntries = allUploadedAttachments.filter(e => e.fieldId === field.id)
+      const totalBytes = fieldEntries.reduce((acc, e) => acc + (e.attachment.size || 0), 0)
+
+      return (
+        <div
+          key={field.id}
+          style={{
+            background: '#ffffff',
+            borderRadius: 20,
+            border: '1px solid #e2e8f0',
+            padding: 24,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <span style={{ fontSize: 12, fontWeight: 800, color: primaryColor }}>
+                QUESTÃO {qIndex + 1} • {fieldEntries.length} arquivo(s) enviado(s) ({formatBytes(totalBytes)})
+              </span>
+              <h4 style={{ margin: '4px 0 0', fontSize: 16.5, fontWeight: 800, color: '#0f172a' }}>
+                {field.title}
+              </h4>
+            </div>
+
+            {fieldEntries.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('anexos')}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '8px 13px',
+                    borderRadius: 10,
+                    border: '1px solid #cbd5e1',
+                    background: '#f8fafc',
+                    color: '#0f172a',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Paperclip size={14} /> Abrir Central de Anexos
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(zipProgress)}
+                  onClick={() => handleDownloadAttachmentsZip(fieldEntries, 'Arquivos')}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '8px 14px',
+                    borderRadius: 10,
+                    border: 'none',
+                    background: primaryColor,
+                    color: '#ffffff',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: zipProgress ? 'wait' : 'pointer',
+                  }}
+                >
+                  <FolderArchive size={14} /> Baixar Todos (.ZIP)
+                </button>
+              </div>
+            )}
+          </div>
+
+          {fieldEntries.length === 0 ? (
+            <div style={{ padding: 16, color: '#94a3b8', fontSize: 13.5, fontStyle: 'italic' }}>
+              Nenhum arquivo enviado neste campo ainda.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
+              {fieldEntries.map(entry => {
+                const badge = getFileBadgeMeta(entry.attachment.name, entry.attachment.type)
+                const dlUrl = buildFormAttachmentDownloadUrl(form.id, entry.attachment, {
+                  disposition: 'attachment',
+                  responseId: entry.responseId,
+                })
+                return (
+                  <div
+                    key={entry.id}
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: 12,
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 240px' }}>
+                      <div
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 10,
+                          background: badge.bg,
+                          border: `1px solid ${badge.border}`,
+                          color: badge.color,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <badge.Icon size={18} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {entry.attachment.name}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                          <strong>{entry.respondentName}</strong> • {formatBytes(entry.attachment.size)} • {new Date(entry.submittedAt).toLocaleDateString('pt-BR')}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => openAttachmentPreview(entry, fieldEntries)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '6px 11px',
+                          borderRadius: 9,
+                          border: '1px solid #cbd5e1',
+                          background: '#ffffff',
+                          color: '#334155',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Eye size={13} /> Visualizar
+                      </button>
+                      <a
+                        href={dlUrl}
+                        download={entry.attachment.name}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '6px 11px',
+                          borderRadius: 9,
+                          border: 'none',
+                          background: primaryColor,
+                          color: '#ffffff',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          textDecoration: 'none',
+                        }}
+                      >
+                        <Download size={13} /> Baixar
+                      </a>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )
+    }
+
     // 5. Open Text / Date / Time / Signature
     const textEntries = responses
       .map(r => ({
@@ -1435,6 +1788,14 @@ export function FormAnalyticsDashboard({
           { id: 'pergunta', label: '❓ Por Pergunta' },
           { id: 'individual', label: `👤 Individual (${responses.length})` },
           { id: 'planilha', label: '📋 Planilha de Dados' },
+          ...(hasUploadFields || allUploadedAttachments.length > 0
+            ? [
+                {
+                  id: 'anexos',
+                  label: `📎 Anexos & Currículos (${allUploadedAttachments.length})`,
+                },
+              ]
+            : []),
           {
             id: 'adesao',
             label: `👥 Controle de Adesão (${adesaoData.pendentes.length} pendentes)`,
@@ -1648,7 +2009,40 @@ export function FormAnalyticsDashboard({
                             overflowWrap: 'anywhere',
                           }}
                         >
-                          {formatAnswerValue(field, r.answers, true)}
+                          {field.type === 'upload_arquivo' ? (
+                            (() => {
+                              const atts = normalizeFileAttachments(r.answers?.[field.id])
+                              if (atts.length === 0) return '—'
+                              return (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                  {atts.map(att => (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      onClick={() => openSingleAttachmentPreview(att, r, field.title)}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        padding: '4px 10px',
+                                        borderRadius: 8,
+                                        border: '1px solid #cbd5e1',
+                                        background: '#f8fafc',
+                                        color: primaryColor,
+                                        fontSize: 12.5,
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      <Paperclip size={13} /> {att.name} ({formatBytes(att.size)})
+                                    </button>
+                                  ))}
+                                </div>
+                              )
+                            })()
+                          ) : (
+                            formatAnswerValue(field, r.answers, true)
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1910,6 +2304,107 @@ export function FormAnalyticsDashboard({
                                   padding: 6,
                                 }}
                               />
+                            ) : f.type === 'upload_arquivo' ? (
+                              (() => {
+                                const atts = normalizeFileAttachments(rawVal)
+                                if (atts.length === 0) {
+                                  return <div style={{ fontSize: 14, color: '#94a3b8' }}>—</div>
+                                }
+                                return (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                    {atts.map(att => {
+                                      const badge = getFileBadgeMeta(att.name, att.type)
+                                      const dlUrl = buildFormAttachmentDownloadUrl(form.id, att, {
+                                        disposition: 'attachment',
+                                        responseId: currentResp.id,
+                                      })
+                                      return (
+                                        <div
+                                          key={att.id}
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            gap: 10,
+                                            padding: '10px 14px',
+                                            borderRadius: 12,
+                                            background: '#f8fafc',
+                                            border: '1px solid #e2e8f0',
+                                            flexWrap: 'wrap',
+                                          }}
+                                        >
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                                            <div
+                                              style={{
+                                                width: 34,
+                                                height: 34,
+                                                borderRadius: 9,
+                                                background: badge.bg,
+                                                border: `1px solid ${badge.border}`,
+                                                color: badge.color,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                flexShrink: 0,
+                                              }}
+                                            >
+                                              <badge.Icon size={17} />
+                                            </div>
+                                            <div style={{ minWidth: 0 }}>
+                                              <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>
+                                                {att.name}
+                                              </div>
+                                              <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                                                {formatBytes(att.size)} • {badge.label}
+                                              </div>
+                                            </div>
+                                          </div>
+                                          <div style={{ display: 'flex', gap: 6 }}>
+                                            <button
+                                              type="button"
+                                              onClick={() => openSingleAttachmentPreview(att, currentResp, f.title)}
+                                              style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: 5,
+                                                padding: '6px 11px',
+                                                borderRadius: 9,
+                                                border: '1px solid #cbd5e1',
+                                                background: '#ffffff',
+                                                color: '#334155',
+                                                fontSize: 12,
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                              }}
+                                            >
+                                              <Eye size={13} /> Visualizar
+                                            </button>
+                                            <a
+                                              href={dlUrl}
+                                              download={att.name}
+                                              style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: 5,
+                                                padding: '6px 11px',
+                                                borderRadius: 9,
+                                                border: 'none',
+                                                background: primaryColor,
+                                                color: '#ffffff',
+                                                fontSize: 12,
+                                                fontWeight: 700,
+                                                textDecoration: 'none',
+                                              }}
+                                            >
+                                              <Download size={13} /> Baixar
+                                            </a>
+                                          </div>
+                                        </div>
+                                      )
+                                    })}
+                                  </div>
+                                )
+                              })()
                             ) : (
                               <div
                                 style={{
@@ -1995,6 +2490,7 @@ export function FormAnalyticsDashboard({
                 }}
               >
                 <option value="all">Todas as origens</option>
+                <option value="link_publico">Link Público (Externo)</option>
                 <option value="colaborador_logado">Colaborador Logado</option>
                 <option value="inserido_pelo_gestor">Lançado pelo Gestor</option>
                 <option value="importado_planilha">Importado via Planilha</option>
@@ -2149,7 +2645,46 @@ export function FormAnalyticsDashboard({
                           }}
                           title={formatAnswerValue(f, r.answers)}
                         >
-                          {formatAnswerValue(f, r.answers)}
+                          {f.type === 'upload_arquivo' ? (
+                            (() => {
+                              const atts = normalizeFileAttachments(r.answers?.[f.id])
+                              if (atts.length === 0) return '—'
+                              return (
+                                <div style={{ display: 'flex', gap: 4, flexWrap: 'nowrap' }}>
+                                  {atts.map(att => (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      onClick={() => openSingleAttachmentPreview(att, r, f.title)}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 4,
+                                        padding: '3px 8px',
+                                        borderRadius: 7,
+                                        border: '1px solid #cbd5e1',
+                                        background: '#f8fafc',
+                                        color: primaryColor,
+                                        fontSize: 11.5,
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        maxWidth: 200,
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                      }}
+                                    >
+                                      <Paperclip size={11} style={{ flexShrink: 0 }} />
+                                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                        {att.name}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )
+                            })()
+                          ) : (
+                            formatAnswerValue(f, r.answers)
+                          )}
                         </td>
                       ))}
                       <td style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -2391,6 +2926,324 @@ export function FormAnalyticsDashboard({
           </div>
         </div>
       )}
+
+      {/* ===================================================================== */}
+      {/* SUB-TAB 6: CENTRAL DE ANEXOS & CURRÍCULOS                             */}
+      {/* ===================================================================== */}
+      {activeSubTab === 'anexos' && (
+        <div
+          style={{
+            background: '#ffffff',
+            borderRadius: 20,
+            border: '1px solid #e2e8f0',
+            overflow: 'hidden',
+          }}
+        >
+          {(() => {
+            const filteredAtts = allUploadedAttachments.filter(entry => {
+              const ext = getFileExtension(entry.attachment.name)
+              const mime = String(entry.attachment.type || '').toLowerCase()
+              if (attachmentsTypeFilter === 'pdf' && ext !== '.pdf' && mime !== 'application/pdf') {
+                return false
+              }
+              if (
+                attachmentsTypeFilter === 'word' &&
+                ext !== '.doc' &&
+                ext !== '.docx' &&
+                !mime.includes('word')
+              ) {
+                return false
+              }
+              if (
+                attachmentsTypeFilter === 'imagem' &&
+                !mime.startsWith('image/') &&
+                !['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif'].includes(ext)
+              ) {
+                return false
+              }
+              if (
+                attachmentsTypeFilter === 'outros' &&
+                (ext === '.pdf' ||
+                  ext === '.doc' ||
+                  ext === '.docx' ||
+                  mime.includes('word') ||
+                  mime.startsWith('image/'))
+              ) {
+                return false
+              }
+              if (attachmentsSearch.trim()) {
+                const q = attachmentsSearch.toLowerCase()
+                return (
+                  entry.respondentName.toLowerCase().includes(q) ||
+                  entry.respondentEmail.toLowerCase().includes(q) ||
+                  entry.attachment.name.toLowerCase().includes(q) ||
+                  entry.fieldTitle.toLowerCase().includes(q) ||
+                  entry.protocol.toLowerCase().includes(q)
+                )
+              }
+              return true
+            })
+
+            const totalBytes = filteredAtts.reduce(
+              (acc, e) => acc + (e.attachment.size || 0),
+              0
+            )
+
+            return (
+              <>
+                <div
+                  style={{
+                    padding: '18px 22px',
+                    borderBottom: '1px solid #e2e8f0',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, flex: 1 }}>
+                    <div style={{ position: 'relative', minWidth: 240, flex: 1 }}>
+                      <Search
+                        size={16}
+                        color="#94a3b8"
+                        style={{
+                          position: 'absolute',
+                          left: 12,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                        }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Buscar por candidato, e-mail, protocolo ou nome do arquivo..."
+                        value={attachmentsSearch}
+                        onChange={e => setAttachmentsSearch(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '9px 12px 9px 36px',
+                          borderRadius: 10,
+                          border: '1px solid #cbd5e1',
+                          fontSize: 13.5,
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                    </div>
+
+                    <select
+                      aria-label="Filtrar por tipo de arquivo"
+                      value={attachmentsTypeFilter}
+                      onChange={e => setAttachmentsTypeFilter(e.target.value as any)}
+                      style={{
+                        padding: '9px 12px',
+                        borderRadius: 10,
+                        border: '1px solid #cbd5e1',
+                        fontSize: 13,
+                        fontWeight: 600,
+                      }}
+                    >
+                      <option value="all">Todos os formatos</option>
+                      <option value="pdf">Somente PDF</option>
+                      <option value="word">Somente Word (DOC/DOCX)</option>
+                      <option value="imagem">Somente Imagens</option>
+                      <option value="outros">Outros arquivos</option>
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: '#64748b' }}>
+                      {filteredAtts.length} arquivo(s) • {formatBytes(totalBytes)}
+                    </span>
+                    {filteredAtts.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={Boolean(zipProgress)}
+                        onClick={() => handleDownloadAttachmentsZip(filteredAtts, 'Anexos')}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 7,
+                          padding: '9px 16px',
+                          borderRadius: 10,
+                          border: 'none',
+                          background: primaryColor,
+                          color: '#ffffff',
+                          fontSize: 13,
+                          fontWeight: 800,
+                          cursor: zipProgress ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {zipProgress ? (
+                          <>
+                            <Loader2 size={15} className="animate-spin" />
+                            Compactando {zipProgress.done}/{zipProgress.total}...
+                          </>
+                        ) : (
+                          <>
+                            <FolderArchive size={15} /> Baixar Todos (.ZIP)
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {filteredAtts.length === 0 ? (
+                  <div style={{ padding: 48, textAlign: 'center', color: '#94a3b8' }}>
+                    <Paperclip size={40} style={{ marginBottom: 10, opacity: 0.6 }} />
+                    <div style={{ fontSize: 16, fontWeight: 800, color: '#334155' }}>
+                      Nenhum arquivo encontrado
+                    </div>
+                    <p style={{ margin: '6px auto 0', maxWidth: 420, fontSize: 13.5 }}>
+                      Quando participantes ou candidatos enviarem arquivos pelo formulário, todos aparecerão aqui para visualização e download.
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                          <th style={{ padding: '12px 16px', textAlign: 'left' }}>Arquivo</th>
+                          <th style={{ padding: '12px 16px', textAlign: 'left' }}>Remetente / Candidato</th>
+                          <th style={{ padding: '12px 16px', textAlign: 'left' }}>Campo</th>
+                          <th style={{ padding: '12px 16px', textAlign: 'left' }}>Enviado em</th>
+                          <th style={{ padding: '12px 16px', textAlign: 'right' }}>Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredAtts.map((entry, idx) => {
+                          const badge = getFileBadgeMeta(entry.attachment.name, entry.attachment.type)
+                          const dlUrl = buildFormAttachmentDownloadUrl(form.id, entry.attachment, {
+                            disposition: 'attachment',
+                            responseId: entry.responseId,
+                          })
+                          return (
+                            <tr
+                              key={entry.id}
+                              style={{
+                                background: idx % 2 === 0 ? '#ffffff' : '#f8fafc',
+                                borderBottom: '1px solid #f1f5f9',
+                              }}
+                            >
+                              <td style={{ padding: '12px 16px', minWidth: 240 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                  <div
+                                    style={{
+                                      width: 36,
+                                      height: 36,
+                                      borderRadius: 10,
+                                      background: badge.bg,
+                                      border: `1px solid ${badge.border}`,
+                                      color: badge.color,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <badge.Icon size={18} />
+                                  </div>
+                                  <div>
+                                    <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                                      {entry.attachment.name}
+                                    </div>
+                                    <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                                      {badge.label} • {formatBytes(entry.attachment.size)}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td style={{ padding: '12px 16px' }}>
+                                <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                                  {entry.respondentName}
+                                </div>
+                                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                                  {entry.respondentEmail || entry.respondentRole || `#${entry.protocol}`}
+                                </div>
+                              </td>
+                              <td style={{ padding: '12px 16px', color: '#475569' }}>
+                                {entry.fieldTitle}
+                              </td>
+                              <td style={{ padding: '12px 16px', color: '#64748b', whiteSpace: 'nowrap' }}>
+                                {new Date(entry.submittedAt).toLocaleString('pt-BR', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: '2-digit',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </td>
+                              <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                <div style={{ display: 'inline-flex', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => openAttachmentPreview(entry, filteredAtts)}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 5,
+                                      padding: '7px 12px',
+                                      borderRadius: 9,
+                                      border: '1px solid #cbd5e1',
+                                      background: '#ffffff',
+                                      color: '#334155',
+                                      fontSize: 12.5,
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <Eye size={14} /> {canPreviewInline(entry.attachment) ? 'Visualizar' : 'Detalhes'}
+                                  </button>
+                                  <a
+                                    href={dlUrl}
+                                    download={entry.attachment.name}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 5,
+                                      padding: '7px 12px',
+                                      borderRadius: 9,
+                                      border: 'none',
+                                      background: primaryColor,
+                                      color: '#ffffff',
+                                      fontSize: 12.5,
+                                      fontWeight: 700,
+                                      textDecoration: 'none',
+                                    }}
+                                  >
+                                    <Download size={14} /> Baixar
+                                  </a>
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )
+          })()}
+        </div>
+      )}
+
+      <FormFilePreviewModal
+        item={previewIndex >= 0 ? previewQueue[previewIndex] || null : null}
+        onClose={() => {
+          setPreviewIndex(-1)
+          setPreviewQueue([])
+        }}
+        hasPrev={previewIndex > 0}
+        hasNext={previewIndex >= 0 && previewIndex < previewQueue.length - 1}
+        onPrev={() => setPreviewIndex(prev => Math.max(0, prev - 1))}
+        onNext={() => setPreviewIndex(prev => Math.min(previewQueue.length - 1, prev + 1))}
+        positionLabel={
+          previewQueue.length > 1 && previewIndex >= 0
+            ? `${previewIndex + 1} / ${previewQueue.length}`
+            : undefined
+        }
+      />
     </div>
   )
 }

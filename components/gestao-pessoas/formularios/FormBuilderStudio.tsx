@@ -34,6 +34,7 @@ import {
   UserCheck,
   User,
   Globe,
+  Paperclip,
 } from 'lucide-react'
 import {
   GPForm,
@@ -41,10 +42,12 @@ import {
   FormSection,
   FormField,
   FormFieldType,
+  FormFilePreset,
   FormMediaItem,
   FORM_THEME_PRESETS,
   FORM_CATEGORIES,
 } from '@/lib/gestao-pessoas/formulariosTypes'
+import { FORM_FILE_PRESETS } from '@/lib/gestao-pessoas/formFileUtils'
 import { FormRenderer } from './FormRenderer'
 import { FormAnalyticsDashboard } from './FormAnalyticsDashboard'
 import {
@@ -79,6 +82,7 @@ export const FIELD_TYPE_CATALOG: {
   { type: 'hora', label: 'Horário', group: 'Dados & Assinatura', badge: '⏰' },
   { type: 'numero_moeda', label: 'Número / Moeda (R$) / %', group: 'Dados & Assinatura', badge: 'R$' },
   { type: 'assinatura_digital', label: 'Assinatura Digital na Tela', group: 'Dados & Assinatura', badge: '✍️' },
+  { type: 'upload_arquivo', label: 'Envio de Arquivo / Currículo', group: 'Dados & Assinatura', badge: '📎' },
   { type: 'bloco_informativo', label: 'Bloco Informativo / Texto de Instruções', group: 'Instruções & Mídia', badge: 'ℹ️' },
   { type: 'bloco_imagem', label: 'Bloco de Imagem / Infográfico / Cartaz', group: 'Instruções & Mídia', badge: '🖼️' },
 ]
@@ -293,6 +297,15 @@ export function FormBuilderStudio({
     if (type === 'numero_moeda') {
       base.numberFormat = 'inteiro'
     }
+    if (type === 'upload_arquivo') {
+      base.title = 'Envie seu Currículo ou Arquivo'
+      base.description = 'Anexe um documento em PDF ou Word.'
+      base.fileConfig = {
+        preset: 'curriculo',
+        maxFiles: 1,
+        maxSizeMB: 10,
+      }
+    }
     if (type === 'usuario_logado') {
       base.title = 'Nome Completo'
       base.placeholder = 'Preenchido automaticamente pelo login'
@@ -339,6 +352,13 @@ export function FormBuilderStudio({
             ) {
               merged.gridRows = ['Item 1', 'Item 2']
               merged.gridCols = ['Regular', 'Bom', 'Excelente']
+            }
+            if (merged.type === 'upload_arquivo' && !merged.fileConfig) {
+              merged.fileConfig = {
+                preset: 'curriculo',
+                maxFiles: 1,
+                maxSizeMB: 10,
+              }
             }
             return merged
           }),
@@ -1791,6 +1811,146 @@ export function FormBuilderStudio({
                       </div>
                     )}
 
+                    {/* TYPE-SPECIFIC: UPLOAD DE ARQUIVO / CURRÍCULO */}
+                    {field.type === 'upload_arquivo' && (
+                      <div
+                        style={{
+                          background: '#f8fafc',
+                          border: '1.5px solid #cbd5e1',
+                          borderRadius: 14,
+                          padding: 16,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 12,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <div
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 10,
+                              background: '#4f46e5',
+                              color: '#ffffff',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Paperclip size={17} />
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0f172a' }}>
+                              Configuração de Envio de Arquivo / Currículo
+                            </div>
+                            <div style={{ fontSize: 12, color: '#475569' }}>
+                              Armazenamento privado seguro: apenas Administradores e RH visualizam e baixam os arquivos enviados.
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                            gap: 12,
+                          }}
+                        >
+                          <div>
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                              Formatos Permitidos
+                            </label>
+                            <select
+                              value={field.fileConfig?.preset || 'curriculo'}
+                              onChange={e =>
+                                updateField(section.id, field.id, {
+                                  fileConfig: {
+                                    ...(field.fileConfig || {}),
+                                    preset: e.target.value as FormFilePreset,
+                                  },
+                                })
+                              }
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#ffffff' }}
+                            >
+                              {Object.values(FORM_FILE_PRESETS).map(preset => (
+                                <option key={preset.id} value={preset.id}>
+                                  {preset.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                              Qtd. Máxima de Arquivos
+                            </label>
+                            <select
+                              value={field.fileConfig?.maxFiles ?? 1}
+                              onChange={e =>
+                                updateField(section.id, field.id, {
+                                  fileConfig: {
+                                    ...(field.fileConfig || {}),
+                                    maxFiles: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#ffffff' }}
+                            >
+                              <option value={1}>1 arquivo (Ex: Currículo)</option>
+                              <option value={2}>Até 2 arquivos</option>
+                              <option value={3}>Até 3 arquivos</option>
+                              <option value={5}>Até 5 arquivos</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                              Tamanho Máximo por Arquivo
+                            </label>
+                            <select
+                              value={field.fileConfig?.maxSizeMB ?? 10}
+                              onChange={e =>
+                                updateField(section.id, field.id, {
+                                  fileConfig: {
+                                    ...(field.fileConfig || {}),
+                                    maxSizeMB: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#ffffff' }}
+                            >
+                              <option value={2}>2 MB</option>
+                              <option value={5}>5 MB</option>
+                              <option value={10}>10 MB (Recomendado)</option>
+                              <option value={20}>20 MB</option>
+                              <option value={50}>50 MB (Máximo)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 4 }}>
+                            Dica Extra dentro da Área de Upload (Opcional)
+                          </label>
+                          <input
+                            type="text"
+                            value={field.fileConfig?.helpHint || ''}
+                            onChange={e =>
+                              updateField(section.id, field.id, {
+                                fileConfig: {
+                                  ...(field.fileConfig || {}),
+                                  helpHint: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder="Ex: Prefira enviar seu currículo em PDF com nome e telefone atualizados."
+                            style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box', background: '#ffffff' }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {/* TYPE-SPECIFIC: USUÁRIO LOGADO AUTOMÁTICO */}
                     {(field.type === 'usuario_logado' || field.autoFillUser) && (
                       <div
@@ -2225,7 +2385,10 @@ export function FormBuilderStudio({
                           <ShieldAlert size={13} /> Validação
                         </button>
 
-                        {form.settings?.isQuizMode && (
+                        {form.settings?.isQuizMode &&
+                          field.type !== 'upload_arquivo' &&
+                          field.type !== 'bloco_informativo' &&
+                          field.type !== 'bloco_imagem' && (
                           <button
                             type="button"
                             onClick={() =>
@@ -2433,6 +2596,7 @@ export function FormBuilderStudio({
                   { type: 'grade_multipla', label: '+ Grade/Matriz' },
                   { type: 'ranking', label: '+ Ranking' },
                   { type: 'assinatura_digital', label: '+ Assinatura' },
+                  { type: 'upload_arquivo', label: '+ Arquivo / Currículo 📎' },
                   { type: 'bloco_informativo', label: '+ Bloco de Instrução' },
                   { type: 'bloco_imagem', label: '+ Imagem / Cartaz' },
                 ].map(btn => (

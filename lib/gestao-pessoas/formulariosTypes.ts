@@ -17,8 +17,35 @@ export type FormFieldType =
   | 'numero_moeda'
   | 'sim_nao'
   | 'assinatura_digital'
+  | 'upload_arquivo'
   | 'bloco_informativo'
   | 'bloco_imagem'
+
+export type FormFilePreset =
+  | 'curriculo'
+  | 'documentos'
+  | 'imagens'
+  | 'planilhas'
+  | 'todos_seguros'
+
+export interface FormFileConfig {
+  preset?: FormFilePreset
+  allowedExtensions?: string[]
+  maxFiles?: number
+  maxSizeMB?: number
+  helpHint?: string
+}
+
+export interface FormFileAttachment {
+  id: string
+  name: string
+  size: number
+  type: string
+  bucket: string
+  path: string
+  uploadedAt: string
+  previewToken?: string
+}
 
 export interface FormMediaItem {
   id: string
@@ -76,6 +103,7 @@ export interface FormField {
   quizFeedback?: string
   autoFillUser?: 'nome' | 'email' | 'cargo' | 'departamento' | 'none'
   lockAutoFill?: boolean
+  fileConfig?: FormFileConfig
 }
 
 export interface FormSection {
@@ -286,6 +314,7 @@ export const HEADER_BANNER_PRESETS: { id: string; label: string; url: string }[]
 ]
 
 export const FORM_CATEGORIES = [
+  'Recrutamento & Seleção',
   'Avaliação de Desempenho',
   'Clima & Engajamento',
   'Onboarding & Experiência',
@@ -827,6 +856,194 @@ export const FORM_TEMPLATE_BLUEPRINTS: FormTemplateBlueprint[] = [
               title: 'Assinatura Digital do Colaborador:',
               required: true,
               width: '100%',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'tpl-recrutamento-curriculo',
+    name: 'Recrutamento & Banco de Talentos (Envio de Currículo)',
+    description: 'Link público externo para candidatos enviarem currículo (PDF/Word), anexos, dados de contato e área de interesse.',
+    category: 'Recrutamento & Seleção',
+    iconName: 'Briefcase',
+    color: '#0f766e',
+    form: {
+      title: 'Trabalhe Conosco — Processo Seletivo & Banco de Talentos',
+      subtitle: 'Cadastre seu perfil profissional e envie seu currículo para nossa equipe de Gestão de Pessoas',
+      description:
+        'Preencha seus dados abaixo e anexe seu currículo atualizado. Todas as candidaturas recebidas são analisadas com sigilo pelo setor de RH conforme a LGPD.',
+      category: 'Recrutamento & Seleção',
+      status: 'ativo',
+      theme: {
+        ...DEFAULT_THEME_CONFIG,
+        presetId: 'emerald_rh',
+        primaryColor: '#059669',
+        accentColor: '#ecfdf5',
+        backgroundColor: '#f0fdf4',
+        headerGradient: 'linear-gradient(135deg, #064e3b 0%, #059669 55%, #0d9488 100%)',
+        headerIcon: 'Briefcase',
+      },
+      settings: {
+        ...DEFAULT_SETTINGS_CONFIG,
+        requireLogin: false,
+        publicLink: true,
+        allowAccessWithoutModule: true,
+        allowManualAdminEntry: true,
+        allowMultipleResponses: false,
+        allowEditOwnResponse: true,
+        confirmationTitle: 'Candidatura e currículo recebidos!',
+        confirmationMessage:
+          'Recebemos seus dados e seu currículo com sucesso. Nossa equipe de Gestão de Pessoas entrará em contato caso seu perfil avance nas etapas do processo seletivo.',
+      },
+      sections: [
+        {
+          id: 'sec-cand-dados',
+          title: '1. Dados do(a) Candidato(a)',
+          description: 'Informe seus principais dados para contato e retorno do processo seletivo.',
+          fields: [
+            {
+              id: 'cand-nome',
+              type: 'texto_curto',
+              title: 'Nome Completo',
+              placeholder: 'Digite seu nome completo',
+              required: true,
+              width: '100%',
+            },
+            {
+              id: 'cand-email',
+              type: 'texto_curto',
+              title: 'E-mail de Contato',
+              placeholder: 'voce@exemplo.com',
+              required: true,
+              width: '50%',
+              validation: { regexType: 'email' },
+            },
+            {
+              id: 'cand-telefone',
+              type: 'texto_curto',
+              title: 'Telefone / WhatsApp com DDD',
+              placeholder: '(00) 90000-0000',
+              required: true,
+              width: '50%',
+              validation: { regexType: 'telefone' },
+            },
+            {
+              id: 'cand-cidade',
+              type: 'texto_curto',
+              title: 'Cidade / Bairro de Residência',
+              placeholder: 'Ex: Goiânia - Setor Bueno',
+              required: true,
+              width: '50%',
+            },
+            {
+              id: 'cand-linkedin',
+              type: 'texto_curto',
+              title: 'Link do LinkedIn ou Portfólio (Opcional)',
+              placeholder: 'https://linkedin.com/in/seu-perfil',
+              required: false,
+              width: '50%',
+              validation: { regexType: 'url' },
+            },
+          ],
+        },
+        {
+          id: 'sec-cand-vaga',
+          title: '2. Área de Interesse e Experiência',
+          fields: [
+            {
+              id: 'cand-area',
+              type: 'lista_suspensa',
+              title: 'Área / Cargo de Interesse',
+              required: true,
+              width: '50%',
+              options: [
+                'Professor(a) / Docência',
+                'Auxiliar de Sala / Monitoria',
+                'Coordenação / Orientação Pedagógica',
+                'Administrativo / Secretaria Escolar',
+                'Atendimento / Comercial / Recepção',
+                'Psicologia / Gestão de Pessoas',
+                'Tecnologia da Informação (TI)',
+                'Serviços Gerais / Manutenção / Portaria',
+                'Estágio',
+                'Banco de Talentos (Outras Áreas)',
+              ],
+            },
+            {
+              id: 'cand-pretensao',
+              type: 'numero_moeda',
+              title: 'Pretensão Salarial (Opcional)',
+              placeholder: '0,00',
+              required: false,
+              width: '50%',
+              numberFormat: 'moeda_brl',
+            },
+            {
+              id: 'cand-turnos',
+              type: 'caixas_selecao',
+              title: 'Disponibilidade de Horário',
+              required: true,
+              width: '100%',
+              options: [
+                'Matutino (Manhã)',
+                'Vespertino (Tarde)',
+                'Noturno (Noite)',
+                'Período Integral',
+              ],
+            },
+            {
+              id: 'cand-resumo',
+              type: 'paragrafo',
+              title: 'Resumo Profissional / Por que gostaria de trabalhar conosco?',
+              placeholder: 'Conte brevemente sua experiência, formação e principais conquistas...',
+              required: false,
+              width: '100%',
+            },
+          ],
+        },
+        {
+          id: 'sec-cand-arquivos',
+          title: '3. Envio do Currículo e Documentos',
+          description: 'Anexe seu currículo atualizado em PDF ou Word. Os arquivos são armazenados com acesso restrito ao RH.',
+          fields: [
+            {
+              id: 'cand-curriculo',
+              type: 'upload_arquivo',
+              title: 'Currículo Atualizado',
+              description: 'Envie seu currículo em formato PDF, DOC ou DOCX (máximo 10 MB).',
+              required: true,
+              width: '100%',
+              fileConfig: {
+                preset: 'curriculo',
+                maxFiles: 1,
+                maxSizeMB: 10,
+                helpHint: 'Prefira PDF para preservar a formatação do seu currículo.',
+              },
+            },
+            {
+              id: 'cand-extras',
+              type: 'upload_arquivo',
+              title: 'Certificados, Portfólio ou Carta de Apresentação (Opcional)',
+              description: 'Se desejar, anexe até 3 arquivos complementares.',
+              required: false,
+              width: '100%',
+              fileConfig: {
+                preset: 'documentos',
+                maxFiles: 3,
+                maxSizeMB: 15,
+              },
+            },
+            {
+              id: 'cand-lgpd',
+              type: 'caixas_selecao',
+              title: 'Consentimento de Tratamento de Dados (LGPD)',
+              required: true,
+              width: '100%',
+              options: [
+                'Autorizo o uso dos meus dados pessoais e currículo exclusivamente para fins de recrutamento e seleção na instituição.',
+              ],
             },
           ],
         },

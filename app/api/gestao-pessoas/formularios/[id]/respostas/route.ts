@@ -10,7 +10,13 @@ import {
   computeQuizScore,
   isHrOrAdminUser,
 } from '@/lib/server/gpFormulariosStore'
-import { GPFormResponse } from '@/lib/gestao-pessoas/formulariosTypes'
+import { GPForm, GPFormResponse } from '@/lib/gestao-pessoas/formulariosTypes'
+import {
+  extractAttachmentsFromAnswers,
+  getFieldFileConstraints,
+  normalizeFileAttachments,
+  validateFileAgainstFieldConfig,
+} from '@/lib/gestao-pessoas/formFileUtils'
 import {
   extractFormIdentity,
   validateIdentifierAnswers,
@@ -35,6 +41,87 @@ function generateProtocol(): string {
   const year = new Date().getFullYear()
   const rand = Math.floor(100000 + Math.random() * 900000)
   return `FORM-${year}-${rand}`
+}
+
+function sanitizeAndValidateFileAnswers(
+  form: GPForm,
+  rawAnswers: Record<string, any>
+): { valid: boolean; error?: string; answers: Record<string, any> } {
+  const nextAnswers: Record<string, any> = { ...(rawAnswers || {}) }
+  const safeFormPrefix = `formularios-respostas/${String(form.id || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64) || 'form'}/`
+
+  for (const sec of form.sections || []) {
+    for (const field of sec.fields || []) {
+      if (field.type !== 'upload_arquivo') continue
+      const rawVal = nextAnswers[field.id]
+      if (rawVal === undefined || rawVal === null || rawVal === '') continue
+
+      const items = normalizeFileAttachments(rawVal)
+      const { maxFiles } = getFieldFileConstraints(field)
+      if (items.length > maxFiles) {
+        return {
+          valid: false,
+          error: `O campo "${field.title}" aceita no máximo ${maxFiles} arquivo(s).`,
+          answers: nextAnswers,
+        }
+      }
+
+      const cleaned: typeof items = []
+      for (const att of items) {
+        if (!att.path.startsWith(safeFormPrefix) || att.path.includes('..')) {
+          return {
+            valid: false,
+            error: `Arquivo inválido no campo "${field.title}".`,
+            answers: nextAnswers,
+          }
+        }
+        const check = validateFileAgainstFieldConfig(
+          { name: att.name, size: att.size, type: att.type },
+          field
+        )
+        if (!check.valid) {
+          return {
+            valid: false,
+            error: check.error || `Arquivo inválido em "${field.title}".`,
+            answers: nextAnswers,
+          }
+        }
+        // Nunca persistir previewToken transitório no banco de dados
+        const { previewToken: _pt, ...persistedAtt } = att
+        cleaned.push(persistedAtt)
+      }
+      nextAnswers[field.id] = cleaned
+    }
+  }
+
+  return { valid: true, answers: nextAnswers }
+}
+
+async function removeUnreferencedFormAttachments(
+  removedPaths: string[],
+  remainingResponses: GPFormResponse[]
+): Promise<void> {
+  if (removedPaths.length === 0) return
+  const stillUsed = new Set<string>()
+  for (const r of remainingResponses) {
+    for (const item of extractAttachmentsFromAnswers(r.answers)) {
+      stillUsed.add(item.attachment.path)
+    }
+  }
+  const toDelete = Array.from(new Set(removedPaths)).filter(
+    p => p.startsWith('formularios-respostas/') && !stillUsed.has(p)
+  )
+  if (toDelete.length === 0) return
+  try {
+    const supabase = getAdminClient()
+    await supabase.storage.from('documentos').remove(toDelete)
+  } catch (err) {
+    console.warn('[removeUnreferencedFormAttachments] Falha ao remover anexos:', err)
+  }
 }
 
 export async function POST(
@@ -167,7 +254,11 @@ export async function POST(
 
       const adminName =
         roleCtx.dbUser?.nome || roleCtx.user?.email || 'Gestor RH'
-      const manualAnswers = answers || {}
+      const manualFileCheck = sanitizeAndValidateFileAnswers(form, answers || {})
+      if (!manualFileCheck.valid) {
+        return NextResponse.json({ error: manualFileCheck.error }, { status: 400 })
+      }
+      const manualAnswers = manualFileCheck.answers
       const manualIdentity = extractFormIdentity(form, manualAnswers)
       const respEmail =
         manualIdentity.respondentEmail ||
@@ -268,7 +359,15 @@ export async function POST(
       }
     }
 
-    const safeAnswers = answers && typeof answers === 'object' ? answers : {}
+    const rawSafeAnswers = answers && typeof answers === 'object' ? answers : {}
+    const fileValidation = sanitizeAndValidateFileAnswers(form, rawSafeAnswers)
+    if (!fileValidation.valid) {
+      return NextResponse.json(
+        { error: fileValidation.error || 'Verifique os arquivos anexados.' },
+        { status: 400 }
+      )
+    }
+    const safeAnswers = fileValidation.answers
     const identifierValidation = validateIdentifierAnswers(form, safeAnswers)
     if (!identifierValidation.valid) {
       return NextResponse.json(
@@ -551,6 +650,8 @@ export async function POST(
       const nextList = [...allResponses]
       nextList[existingIndex] = updatedResp
       await saveFormResponses(formId, nextList)
+      const prevPaths = extractAttachmentsFromAnswers(prev.answers).map(i => i.attachment.path)
+      await removeUnreferencedFormAttachments(prevPaths, nextList)
 
       const payloadOut: Record<string, any> = {
         ...sanitizeFormResponseForClient(updatedResp),
@@ -741,7 +842,15 @@ export async function PUT(
       }
     }
 
-    const nextAnswers = answers !== undefined ? answers : target.answers
+    const rawNextAnswers = answers !== undefined ? answers : target.answers
+    const putFileCheck = sanitizeAndValidateFileAnswers(form, rawNextAnswers || {})
+    if (!putFileCheck.valid) {
+      return NextResponse.json(
+        { error: putFileCheck.error || 'Verifique os arquivos anexados.' },
+        { status: 400 }
+      )
+    }
+    const nextAnswers = putFileCheck.answers
     if (!isAdmin) {
       const idValidation = validateIdentifierAnswers(form, nextAnswers || {})
       if (!idValidation.valid) {
@@ -868,6 +977,8 @@ export async function PUT(
     const nextResponses = [...allResponses]
     nextResponses[idx] = updated
     await saveFormResponses(formId, nextResponses)
+    const oldPaths = extractAttachmentsFromAnswers(target.answers).map(i => i.attachment.path)
+    await removeUnreferencedFormAttachments(oldPaths, nextResponses)
 
     const outPayload: Record<string, any> = sanitizeFormResponseForClient(updated)
     if (rawTokenToReturn) {
@@ -911,8 +1022,15 @@ export async function DELETE(
     }
 
     const allResponses = await loadFormResponses(formId)
+    const targetToDelete = allResponses.find(r => r.id === responseId)
     const nextResponses = allResponses.filter(r => r.id !== responseId)
     await saveFormResponses(formId, nextResponses)
+    if (targetToDelete) {
+      const removedPaths = extractAttachmentsFromAnswers(targetToDelete.answers).map(
+        i => i.attachment.path
+      )
+      await removeUnreferencedFormAttachments(removedPaths, nextResponses)
+    }
 
     const forms = await loadAllGPForms()
     const fIdx = forms.findIndex(f => f.id === formId)
