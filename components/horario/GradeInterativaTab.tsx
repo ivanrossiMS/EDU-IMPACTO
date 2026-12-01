@@ -6,13 +6,21 @@ import {
   ArrowLeftRight,
   Calendar,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   Copy,
   Download,
   ExternalLink,
+  Filter,
   FlaskConical,
   Globe,
+  GraduationCap,
   Layers,
+  LayoutGrid,
+  List,
   Lock,
+  MapPin,
   Plus,
   Printer,
   RotateCcw,
@@ -49,6 +57,8 @@ interface Props {
   cenario: CenarioHorario | null
   canUndo: boolean
   canRedo: boolean
+  undoCount?: number
+  redoCount?: number
   isPublishing: boolean
   onUndo: () => void
   onRedo: () => void
@@ -59,11 +69,20 @@ interface Props {
 
 type SubView = 'geral' | 'turma' | 'professores' | 'ambientes' | 'relatorios'
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
 export function GradeInterativaTab({
   projeto,
   cenario,
   canUndo,
   canRedo,
+  undoCount = 0,
+  redoCount = 0,
   isPublishing,
   onUndo,
   onRedo,
@@ -74,10 +93,15 @@ export function GradeInterativaTab({
   const [subView, setSubView] = useState<SubView>('geral')
   const [filtroSede, setFiltroSede] = useState('todas')
   const [filtroTurnoGeral, setFiltroTurnoGeral] = useState('todos')
+  const [filtroSegGeral, setFiltroSegGeral] = useState('todos')
+  const [filtroTurmaEspecifica, setFiltroTurmaEspecifica] = useState('todas')
+  const [buscaTurmaGeral, setBuscaTurmaGeral] = useState('')
   const [destacarProfId, setDestacarProfId] = useState('')
   const [diaGeral, setDiaGeral] = useState<DiaSemanaId>(1)
+  const [densidadeGrade, setDensidadeGrade] = useState<'normal' | 'compacta'>('normal')
   const [turmaSelId, setTurmaSelId] = useState<string>(projeto.turmas.find(t => t.ativa)?.id || '')
   const [profFiltro, setProfFiltro] = useState('')
+  const [viewModeProf, setViewModeProf] = useState<'grade' | 'lista'>('grade')
   const [aulaEmMovimento, setAulaEmMovimento] = useState<AulaAlocada | null>(null)
   const [pendenteEmEncaixe, setPendenteEmEncaixe] = useState<AlocacaoCurricular | null>(null)
   const [syncRotinaOnPublish, setSyncRotinaOnPublish] = useState(true)
@@ -95,21 +119,45 @@ export function GradeInterativaTab({
   const discMap = useMemo(() => new Map(projeto.disciplinas.map(d => [d.id, d])), [projeto.disciplinas])
   const ambMap = useMemo(() => new Map(projeto.ambientes.map(a => [a.id, a])), [projeto.ambientes])
 
-  const turmasAtivas = useMemo(
-    () =>
-      projeto.turmas.filter(
-        t =>
-          t.ativa &&
-          (filtroSede === 'todas' || t.unidadeId === filtroSede) &&
-          (filtroTurnoGeral === 'todos' || t.turno === filtroTurnoGeral)
-      ),
-    [projeto.turmas, filtroSede, filtroTurnoGeral]
+  const turmasAtivasTodas = useMemo(() => projeto.turmas.filter(t => t.ativa), [projeto.turmas])
+
+  const segmentosDisponiveis = useMemo(
+    () => Array.from(new Set(turmasAtivasTodas.map(t => t.segmento).filter(Boolean) as string[])).sort(),
+    [turmasAtivasTodas]
   )
 
   const turnosDisponiveis = useMemo(
-    () => Array.from(new Set(projeto.turmas.filter(t => t.ativa).map(t => t.turno).filter(Boolean))).sort(),
-    [projeto.turmas]
+    () => Array.from(new Set(turmasAtivasTodas.map(t => t.turno).filter(Boolean))).sort(),
+    [turmasAtivasTodas]
   )
+
+  // Turmas filtradas para dropdown de seleção de turmas
+  const turmasFiltradasParaDropdown = useMemo(() => {
+    return turmasAtivasTodas.filter(t => {
+      if (filtroSede !== 'todas' && t.unidadeId !== filtroSede) return false
+      if (filtroTurnoGeral !== 'todos' && t.turno !== filtroTurnoGeral) return false
+      if (filtroSegGeral !== 'todos' && (t.segmento || '') !== filtroSegGeral) return false
+      return true
+    })
+  }, [turmasAtivasTodas, filtroSede, filtroTurnoGeral, filtroSegGeral])
+
+  // Turmas visíveis nas colunas da Grade Geral
+  const turmasVisiveisGeral = useMemo(() => {
+    const q = buscaTurmaGeral.trim().toLowerCase()
+    return turmasFiltradasParaDropdown.filter(t => {
+      if (filtroTurmaEspecifica !== 'todas' && t.id !== filtroTurmaEspecifica) return false
+      if (q) {
+        const matchNome = t.nome.toLowerCase().includes(q)
+        const matchSeg = (t.segmento || '').toLowerCase().includes(q)
+        const matchTurno = t.turno.toLowerCase().includes(q)
+        if (!matchNome && !matchSeg && !matchTurno) return false
+      }
+      return true
+    })
+  }, [turmasFiltradasParaDropdown, filtroTurmaEspecifica, buscaTurmaGeral])
+
+  // Mantém compatibilidade com subView = 'turma'
+  const turmasAtivas = turmasFiltradasParaDropdown.length > 0 ? turmasFiltradasParaDropdown : turmasAtivasTodas
 
   // Dias ativos dinâmicos (suporta Sábado quando houver modelo/aula no Sábado)
   const diasAtivosSemana = useMemo<DiaSemanaId[]>(() => {
@@ -121,10 +169,53 @@ export function GradeInterativaTab({
     return Array.from(set).sort((a, b) => a - b) as DiaSemanaId[]
   }, [projeto.modelosHorario, aulas])
 
-  // HOOKS DEVEM FICAR SEMPRE ACIMA DE QUALQUER EARLY RETURN!
+  // Contagem de aulas alocadas por dia (considerando turmas visíveis)
+  const contagemAulasPorDia = useMemo(() => {
+    const map = new Map<DiaSemanaId, number>()
+    for (const d of diasAtivosSemana) map.set(d, 0)
+    const targetTurmaIds = new Set(turmasVisiveisGeral.map(t => t.id))
+    for (const a of aulas) {
+      if (targetTurmaIds.has(a.turmaId)) {
+        map.set(a.dia, (map.get(a.dia) || 0) + 1)
+      }
+    }
+    return map
+  }, [diasAtivosSemana, aulas, turmasVisiveisGeral])
+
+  const irParaDiaAnterior = () => {
+    const idx = diasAtivosSemana.indexOf(diaGeral)
+    if (idx > 0) setDiaGeral(diasAtivosSemana[idx - 1])
+    else setDiaGeral(diasAtivosSemana[diasAtivosSemana.length - 1])
+  }
+
+  const irParaProximoDia = () => {
+    const idx = diasAtivosSemana.indexOf(diaGeral)
+    if (idx < diasAtivosSemana.length - 1) setDiaGeral(diasAtivosSemana[idx + 1])
+    else setDiaGeral(diasAtivosSemana[0])
+  }
+
+  const hasFiltrosAtivos =
+    filtroSede !== 'todas' ||
+    filtroTurnoGeral !== 'todos' ||
+    filtroSegGeral !== 'todos' ||
+    filtroTurmaEspecifica !== 'todas' ||
+    buscaTurmaGeral.trim().length > 0 ||
+    destacarProfId !== ''
+
+  const limparFiltrosGerais = () => {
+    setFiltroSede('todas')
+    setFiltroTurnoGeral('todos')
+    setFiltroSegGeral('todos')
+    setFiltroTurmaEspecifica('todas')
+    setBuscaTurmaGeral('')
+    setDestacarProfId('')
+  }
+
+  // Faixas de horário dinâmicas baseadas nas turmas visíveis
   const faixasUnicasDia = useMemo(() => {
     const seen = new Map<string, { inicio: string; fim: string; inicioMin: number }>()
-    for (const t of turmasAtivas) {
+    const targetList = turmasVisiveisGeral.length > 0 ? turmasVisiveisGeral : turmasAtivasTodas
+    for (const t of targetList) {
       const m = modeloMap.get(t.modeloHorarioId)
       for (const f of m?.faixas || []) {
         if (f.tipo !== 'aula') continue
@@ -137,7 +228,7 @@ export function GradeInterativaTab({
     return Array.from(seen.entries())
       .sort((a, b) => a[1].inicioMin - b[1].inicioMin)
       .map(([key, val]) => ({ key, ...val }))
-  }, [turmasAtivas, modeloMap])
+  }, [turmasVisiveisGeral, turmasAtivasTodas, modeloMap])
 
   const relatorio = useMemo(() => gerarRelatorioCargaHoraria(projeto, aulas), [projeto, aulas])
 
@@ -153,6 +244,51 @@ export function GradeInterativaTab({
     if (manualSlotTarget && !dlg.open) dlg.showModal()
     else if (!manualSlotTarget && dlg.open) dlg.close()
   }, [manualSlotTarget])
+
+  // Desfazer / Refazer seguros com limpeza de estado de arrasto
+  const handleUndoClick = () => {
+    setAulaEmMovimento(null)
+    setPendenteEmEncaixe(null)
+    onUndo()
+  }
+
+  const handleRedoClick = () => {
+    setAulaEmMovimento(null)
+    setPendenteEmEncaixe(null)
+    onRedo()
+  }
+
+  // Atalhos de teclado universais: Ctrl+Z (Desfazer) e Ctrl+Y / Ctrl+Shift+Z (Refazer)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+
+      const isMac = typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform)
+      const modKey = isMac ? e.metaKey : e.ctrlKey
+
+      if (modKey && !e.altKey) {
+        if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+          e.preventDefault()
+          if (canUndo) handleUndoClick()
+        } else if ((e.key.toLowerCase() === 'y' && !e.shiftKey) || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+          e.preventDefault()
+          if (canRedo) handleRedoClick()
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [canUndo, canRedo, onUndo, onRedo])
 
   const turmaAtual = turmasAtivas.find(t => t.id === turmaSelId) || turmasAtivas[0]
   const modeloTurmaAtual = turmaAtual ? modeloMap.get(turmaAtual.modeloHorarioId) : undefined
@@ -509,12 +645,95 @@ export function GradeInterativaTab({
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={!canUndo} onClick={onUndo} title="Desfazer última edição">
-            <RotateCcw size={14} /> Desfazer
+          {/* Botão Desfazer */}
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canUndo}
+            onClick={handleUndoClick}
+            title={canUndo ? 'Desfazer última edição (Ctrl+Z ou Cmd+Z)' : 'Nenhuma ação para desfazer'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 13px',
+              borderRadius: 9,
+              fontWeight: 700,
+              fontSize: 12,
+              cursor: canUndo ? 'pointer' : 'not-allowed',
+              transition: 'all 0.2s ease',
+              background: canUndo ? 'hsl(var(--bg-surface-elevated, #ffffff))' : 'hsl(var(--bg-muted, #f1f5f9))',
+              color: canUndo ? 'hsl(var(--text-primary, #0f172a))' : 'hsl(var(--text-muted, #94a3b8))',
+              border: canUndo ? '1px solid hsl(var(--border-default, #cbd5e1))' : '1px solid hsl(var(--border-subtle, #e2e8f0))',
+              boxShadow: canUndo ? '0 1px 3px rgba(0,0,0,0.06)' : 'none',
+              opacity: canUndo ? 1 : 0.5,
+            }}
+          >
+            <RotateCcw size={14} style={{ strokeWidth: 2.2 }} />
+            <span>Desfazer</span>
+            {undoCount > 0 && (
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 800,
+                  background: 'hsl(var(--bg-muted, #e2e8f0))',
+                  color: 'hsl(var(--text-muted, #64748b))',
+                  padding: '1px 6px',
+                  borderRadius: 10,
+                  marginLeft: 2,
+                }}
+              >
+                {undoCount}
+              </span>
+            )}
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={!canRedo} onClick={onRedo} title="Refazer edição">
-            <RotateCw size={14} /> Refazer
+
+          {/* Botão Refazer Destacado com Cor Própria */}
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canRedo}
+            onClick={handleRedoClick}
+            title={canRedo ? 'Refazer edição (Ctrl+Y ou Cmd+Shift+Z)' : 'Nenhuma ação para refazer'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 14px',
+              borderRadius: 9,
+              fontWeight: 800,
+              fontSize: 12,
+              cursor: canRedo ? 'pointer' : 'not-allowed',
+              transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+              background: canRedo
+                ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)'
+                : 'hsl(var(--bg-muted, #f1f5f9))',
+              color: canRedo ? '#ffffff' : 'hsl(var(--text-muted, #94a3b8))',
+              border: canRedo ? '1.5px solid #4338ca' : '1px solid hsl(var(--border-subtle, #e2e8f0))',
+              boxShadow: canRedo ? '0 3px 12px rgba(79, 70, 229, 0.4)' : 'none',
+              opacity: canRedo ? 1 : 0.5,
+              transform: canRedo ? 'scale(1.02)' : 'none',
+            }}
+          >
+            <RotateCw size={14} style={{ strokeWidth: 2.5 }} />
+            <span>Refazer</span>
+            {redoCount > 0 && (
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 900,
+                  background: 'rgba(255, 255, 255, 0.28)',
+                  color: '#ffffff',
+                  padding: '1px 6px',
+                  borderRadius: 10,
+                  marginLeft: 2,
+                }}
+              >
+                {redoCount}
+              </span>
+            )}
           </button>
+
           <button type="button" className="btn btn-secondary btn-sm" onClick={exportarExcel}>
             <Download size={14} /> Excel
           </button>
@@ -582,53 +801,354 @@ export function GradeInterativaTab({
       {/* ════════════ SUB-VISÃO 1: GRADE GERAL (TODAS AS TURMAS) ════════════ */}
       {subView === 'geral' && (
         <div className="card" style={{ padding: 16 }}>
-          <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {diasAtivosSemana.map(d => (
-                <button
-                  key={d}
-                  type="button"
-                  className={diaGeral === d ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
-                  onClick={() => setDiaGeral(d)}
+          {/* Painel de Filtros Moderno, Leve e Intuitivo */}
+          <div className="horario-filter-box no-print">
+            {/* Linha 1: Seletor de Dias da Semana + Controles de Navegação e Densidade */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 800,
+                    color: 'hsl(var(--text-muted))',
+                    marginRight: 2,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
                 >
-                  {DIAS_SEMANA_LABELS[d].completo}
+                  <Calendar size={14} style={{ color: 'var(--h-accent-blue)' }} /> Dia:
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon btn-sm"
+                  onClick={irParaDiaAnterior}
+                  title="Dia anterior"
+                  style={{ width: 28, height: 28, borderRadius: 8 }}
+                >
+                  <ChevronLeft size={16} />
                 </button>
-              ))}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {diasAtivosSemana.map(d => {
+                    const isSelected = diaGeral === d
+                    const countAulas = contagemAulasPorDia.get(d) || 0
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        className="horario-day-pill-btn"
+                        data-active={isSelected}
+                        onClick={() => setDiaGeral(d)}
+                      >
+                        <span>{DIAS_SEMANA_LABELS[d].completo}</span>
+                        <span className="horario-day-badge">{countAulas}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon btn-sm"
+                  onClick={irParaProximoDia}
+                  title="Próximo dia"
+                  style={{ width: 28, height: 28, borderRadius: 8 }}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+
+              {/* Densidade e Resumo de Turmas */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: 'hsl(var(--text-muted))',
+                    padding: '4px 8px',
+                    borderRadius: 8,
+                    background: 'hsl(var(--bg-surface))',
+                    border: '1px solid hsl(var(--border-subtle))',
+                  }}
+                >
+                  Mostrando {turmasVisiveisGeral.length} de {turmasAtivasTodas.length} turmas
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ fontSize: 11, padding: '4px 8px' }}
+                  onClick={() => setDensidadeGrade(prev => (prev === 'normal' ? 'compacta' : 'normal'))}
+                  title="Alternar entre modo normal e compacto para visualizar mais turmas"
+                >
+                  {densidadeGrade === 'compacta' ? '↔️ Modo Normal' : '🤏 Modo Compacto'}
+                </button>
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              {projeto.sedes.length > 1 && (
-                <select className="form-input" style={{ width: 170, fontSize: 12 }} value={filtroSede} onChange={e => setFiltroSede(e.target.value)}>
-                  <option value="todas">Todas as Sedes</option>
-                  {projeto.sedes.map(s => (
-                    <option key={s.id} value={s.id}>{s.nome}</option>
+
+            {/* Linha 2: Filtros de Segmento, Turno, Turma, Sede, Docente e Limpar */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                gap: 8,
+                alignItems: 'center',
+                paddingTop: 10,
+                borderTop: '1px solid hsl(var(--border-subtle))',
+              }}
+            >
+              {/* Filtro: Busca rápida de turma por texto */}
+              <div style={{ position: 'relative' }}>
+                <Search size={13} style={{ position: 'absolute', left: 10, top: 10, color: 'hsl(var(--text-muted))' }} />
+                <input
+                  className="form-input"
+                  style={{ paddingLeft: 30, paddingRight: buscaTurmaGeral ? 26 : 8, fontSize: 12, width: '100%' }}
+                  placeholder="Buscar turma..."
+                  value={buscaTurmaGeral}
+                  onChange={e => setBuscaTurmaGeral(e.target.value)}
+                />
+                {buscaTurmaGeral && (
+                  <button
+                    type="button"
+                    onClick={() => setBuscaTurmaGeral('')}
+                    style={{
+                      position: 'absolute',
+                      right: 8,
+                      top: 8,
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: 'hsl(var(--text-muted))',
+                      padding: 0,
+                    }}
+                    title="Limpar busca"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              {/* Filtro: Segmento de Ensino */}
+              <div>
+                <select
+                  className="form-input"
+                  style={{
+                    fontSize: 12,
+                    width: '100%',
+                    fontWeight: filtroSegGeral !== 'todos' ? 800 : 500,
+                    borderColor: filtroSegGeral !== 'todos' ? 'var(--h-accent-blue)' : undefined,
+                  }}
+                  value={filtroSegGeral}
+                  onChange={e => {
+                    setFiltroSegGeral(e.target.value)
+                    setFiltroTurmaEspecifica('todas')
+                  }}
+                >
+                  <option value="todos">Todos os Segmentos</option>
+                  {segmentosDisponiveis.map(seg => {
+                    const count = turmasAtivasTodas.filter(t => t.segmento === seg).length
+                    return (
+                      <option key={seg} value={seg}>
+                        {seg} ({count})
+                      </option>
+                    )
+                  })}
+                </select>
+              </div>
+
+              {/* Filtro: Turno */}
+              <div>
+                <select
+                  className="form-input"
+                  style={{
+                    fontSize: 12,
+                    width: '100%',
+                    fontWeight: filtroTurnoGeral !== 'todos' ? 800 : 500,
+                    borderColor: filtroTurnoGeral !== 'todos' ? 'var(--h-accent-blue)' : undefined,
+                  }}
+                  value={filtroTurnoGeral}
+                  onChange={e => {
+                    setFiltroTurnoGeral(e.target.value)
+                    setFiltroTurmaEspecifica('todas')
+                  }}
+                >
+                  <option value="todos">Todos os Turnos</option>
+                  {turnosDisponiveis.map(tr => {
+                    const count = turmasAtivasTodas.filter(t => t.turno === tr).length
+                    return (
+                      <option key={tr} value={tr}>
+                        {tr} ({count})
+                      </option>
+                    )
+                  })}
+                </select>
+              </div>
+
+              {/* Filtro: Turma Específica */}
+              <div>
+                <select
+                  className="form-input"
+                  style={{
+                    fontSize: 12,
+                    width: '100%',
+                    fontWeight: filtroTurmaEspecifica !== 'todas' ? 800 : 500,
+                    borderColor: filtroTurmaEspecifica !== 'todas' ? 'var(--h-accent-blue)' : undefined,
+                  }}
+                  value={filtroTurmaEspecifica}
+                  onChange={e => setFiltroTurmaEspecifica(e.target.value)}
+                >
+                  <option value="todas">Todas as Turmas ({turmasFiltradasParaDropdown.length})</option>
+                  {turmasFiltradasParaDropdown.map(t => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome}
+                    </option>
                   ))}
                 </select>
+              </div>
+
+              {/* Filtro: Sede (se > 1) */}
+              {projeto.sedes.length > 1 && (
+                <div>
+                  <select
+                    className="form-input"
+                    style={{ fontSize: 12, width: '100%' }}
+                    value={filtroSede}
+                    onChange={e => setFiltroSede(e.target.value)}
+                  >
+                    <option value="todas">Todas as Sedes</option>
+                    {projeto.sedes.map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
-              <select className="form-input" style={{ width: 150, fontSize: 12 }} value={filtroTurnoGeral} onChange={e => setFiltroTurnoGeral(e.target.value)}>
-                <option value="todos">Todos os Turnos</option>
-                {turnosDisponiveis.map(tr => (
-                  <option key={tr} value={tr}>{tr}</option>
-                ))}
-              </select>
-              <select className="form-input" style={{ width: 200, fontSize: 12 }} value={destacarProfId} onChange={e => setDestacarProfId(e.target.value)}>
-                <option value="">Destacar professor...</option>
-                {projeto.professores.map(p => (
-                  <option key={p.id} value={p.id}>{p.nome}</option>
-                ))}
-              </select>
+
+              {/* Filtro: Destacar Professor */}
+              <div>
+                <select
+                  className="form-input"
+                  style={{
+                    fontSize: 12,
+                    width: '100%',
+                    fontWeight: destacarProfId ? 800 : 500,
+                    borderColor: destacarProfId ? 'var(--h-accent-blue)' : undefined,
+                  }}
+                  value={destacarProfId}
+                  onChange={e => setDestacarProfId(e.target.value)}
+                >
+                  <option value="">Destacar professor...</option>
+                  {projeto.professores.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Botão: Limpar Filtros */}
+              {hasFiltrosAtivos && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{
+                      width: '100%',
+                      fontSize: 11,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
+                      color: 'var(--h-accent-red)',
+                      borderColor: 'var(--h-accent-red-border)',
+                    }}
+                    onClick={limparFiltrosGerais}
+                    title="Resetar todos os filtros para padrão"
+                  >
+                    <X size={12} /> Limpar Filtros
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          <div tabIndex={0} role="region" aria-label="Grade Geral por Turmas" className="horario-sticky-table-wrap">
+          {/* Tabela Sticky da Grade Geral */}
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Grade Geral por Turmas"
+            className={`horario-sticky-table-wrap ${densidadeGrade === 'compacta' ? 'horario-table-compact' : ''}`}
+          >
             <table>
               <thead>
                 <tr>
-                  <th className="horario-sticky-corner" style={{ width: 112, padding: 10, textAlign: 'left' }}>Horário</th>
-                  {turmasAtivas.map(t => (
-                    <th key={t.id} style={{ textAlign: 'center', minWidth: 142, padding: 8 }}>
-                      <div style={{ fontWeight: 800, fontSize: 12 }}>{t.nome}</div>
-                      <div style={{ fontSize: 10, color: 'hsl(var(--text-muted))', fontWeight: 600 }}>
-                        {sedeMap.get(t.unidadeId)?.nome}
+                  <th
+                    className="horario-sticky-corner"
+                    style={{
+                      width: densidadeGrade === 'compacta' ? 95 : 115,
+                      padding: densidadeGrade === 'compacta' ? '8px 6px' : '10px 10px',
+                      textAlign: 'left',
+                    }}
+                  >
+                    Horário
+                  </th>
+                  {turmasVisiveisGeral.map(t => (
+                    <th
+                      key={t.id}
+                      style={{
+                        textAlign: 'center',
+                        minWidth: densidadeGrade === 'compacta' ? 114 : 148,
+                        padding: densidadeGrade === 'compacta' ? '6px 4px' : '8px 6px',
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => {
+                        setTurmaSelId(t.id)
+                        setSubView('turma')
+                      }}
+                      title="Clique para abrir e editar esta turma individualmente"
+                    >
+                      <div
+                        style={{
+                          fontWeight: 800,
+                          fontSize: densidadeGrade === 'compacta' ? 11 : 12,
+                          color: 'hsl(var(--text-primary))',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          maxWidth: densidadeGrade === 'compacta' ? 120 : 150,
+                          margin: '0 auto',
+                        }}
+                      >
+                        {t.nome}
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 4,
+                          marginTop: 3,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        {t.segmento && (
+                          <span
+                            style={{
+                              fontSize: 9,
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background: 'var(--h-accent-blue-soft)',
+                              color: 'var(--h-accent-blue)',
+                              border: '1px solid var(--h-accent-blue-border)',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {t.segmento}
+                          </span>
+                        )}
+                        <span style={{ fontSize: 9, color: 'hsl(var(--text-muted))', fontWeight: 600 }}>
+                          {t.turno}
+                        </span>
                       </div>
                     </th>
                   ))}
@@ -641,14 +1161,14 @@ export function GradeInterativaTab({
                       className="horario-sticky-col"
                       style={{
                         textAlign: 'left',
-                        padding: '8px 10px',
-                        fontSize: 11,
+                        padding: densidadeGrade === 'compacta' ? '6px 8px' : '8px 10px',
+                        fontSize: densidadeGrade === 'compacta' ? 10 : 11,
                         fontWeight: 700,
                       }}
                     >
                       {fx.inicio} – {fx.fim}
                     </th>
-                    {turmasAtivas.map(t => {
+                    {turmasVisiveisGeral.map(t => {
                       const aula = aulas.find(
                         a => a.turmaId === t.id && a.dia === diaGeral && `${a.inicio}-${a.fim}` === fx.key
                       )
@@ -662,43 +1182,79 @@ export function GradeInterativaTab({
                         <td
                           key={t.id}
                           style={{
-                            padding: 5,
+                            padding: densidadeGrade === 'compacta' ? 3 : 5,
                             textAlign: 'center',
                             cursor: 'pointer',
-                            opacity: destacarProfId && aula && !matchesHighlight ? 0.25 : 1,
+                            opacity: destacarProfId && aula && !matchesHighlight ? 0.2 : 1,
                           }}
                           onClick={() => {
                             setTurmaSelId(t.id)
                             setSubView('turma')
                           }}
-                          title={hasConflict ? aula?.conflitos?.map(c => c.mensagem).join('\n') : 'Clique para editar esta turma'}
+                          title={hasConflict ? aula?.conflitos?.map(c => c.mensagem).join('\n') : `Clique para editar ${t.nome}`}
                         >
                           {aula ? (
                             <div
+                              className="horario-cell-card"
                               style={{
-                                padding: '7px 6px',
-                                borderRadius: 10,
-                                background: hasConflict ? 'var(--h-accent-red-soft)' : `${aula.cor}1a`,
+                                padding: densidadeGrade === 'compacta' ? '4px 4px' : '7px 6px',
+                                borderRadius: 8,
+                                background: hasConflict ? 'var(--h-accent-red-soft)' : `${aula.cor}18`,
                                 border: hasConflict
                                   ? '2px solid var(--h-accent-red)'
                                   : destacarProfId && matchesHighlight
                                   ? '2px solid var(--h-accent-blue)'
                                   : `1px solid ${aula.cor}44`,
-                                minHeight: 52,
+                                minHeight: densidadeGrade === 'compacta' ? 42 : 54,
                                 display: 'flex',
                                 flexDirection: 'column',
                                 justifyContent: 'center',
-                                gap: 2,
+                                gap: densidadeGrade === 'compacta' ? 1 : 2,
+                                transition: 'all 0.15s ease',
                               }}
                             >
-                              <div style={{ fontSize: 12, fontWeight: 800, color: hasConflict ? 'var(--h-accent-red)' : aula.cor }}>
-                                {aula.disciplinaSigla} {aula.fixa ? '🔒' : ''}
+                              <div
+                                style={{
+                                  fontSize: densidadeGrade === 'compacta' ? 11 : 12,
+                                  fontWeight: 800,
+                                  color: hasConflict ? 'var(--h-accent-red)' : aula.cor,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  gap: 2,
+                                }}
+                              >
+                                <span>{aula.disciplinaSigla}</span>
+                                {aula.fixa && <span style={{ fontSize: 9 }}>🔒</span>}
                               </div>
-                              <div style={{ fontSize: 10, fontWeight: 600, color: 'hsl(var(--text-secondary))' }}>
-                                {profs}
+                              <div
+                                style={{
+                                  fontSize: densidadeGrade === 'compacta' ? 9 : 10,
+                                  fontWeight: 600,
+                                  color: 'hsl(var(--text-secondary))',
+                                  maxWidth: densidadeGrade === 'compacta' ? 98 : 130,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  margin: '0 auto',
+                                }}
+                              >
+                                {profs || 'Sem prof.'}
                               </div>
                               {aula.ambienteNome && (
-                                <div style={{ fontSize: 9, color: 'hsl(var(--text-muted))' }}>{aula.ambienteNome}</div>
+                                <div
+                                  style={{
+                                    fontSize: 8.5,
+                                    color: 'hsl(var(--text-muted))',
+                                    maxWidth: densidadeGrade === 'compacta' ? 98 : 130,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                    margin: '0 auto',
+                                  }}
+                                >
+                                  {aula.ambienteNome}
+                                </div>
                               )}
                             </div>
                           ) : (
@@ -709,6 +1265,26 @@ export function GradeInterativaTab({
                     })}
                   </tr>
                 ))}
+                {turmasVisiveisGeral.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={2}
+                      style={{
+                        padding: 36,
+                        textAlign: 'center',
+                        color: 'hsl(var(--text-muted))',
+                        fontSize: 13,
+                      }}
+                    >
+                      <div>Nenhuma turma encontrada para os filtros selecionados.</div>
+                      <div style={{ marginTop: 8 }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={limparFiltrosGerais}>
+                          Limpar Filtros
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -1004,106 +1580,407 @@ export function GradeInterativaTab({
       {subView === 'professores' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="card no-print" style={{ padding: 14, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 320 }}>
-              <Search size={14} style={{ position: 'absolute', left: 10, top: 11, color: 'hsl(var(--text-muted))' }} />
-              <input
-                className="form-input"
-                style={{ paddingLeft: 32 }}
-                placeholder="Filtrar professor..."
-                value={profFiltro}
-                onChange={e => setProfFiltro(e.target.value)}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flex: 1 }}>
+              <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 320 }}>
+                <Search size={14} style={{ position: 'absolute', left: 10, top: 11, color: 'hsl(var(--text-muted))' }} />
+                <input
+                  className="form-input"
+                  style={{ paddingLeft: 32 }}
+                  placeholder="Filtrar professor..."
+                  value={profFiltro}
+                  onChange={e => setProfFiltro(e.target.value)}
+                />
+              </div>
+
+              {/* Seletor Grade Semanal vs Agenda por Dia */}
+              <div style={{ display: 'inline-flex', background: 'hsl(var(--bg-muted))', padding: 3, borderRadius: 10, border: '1px solid hsl(var(--border-subtle))' }}>
+                <button
+                  type="button"
+                  onClick={() => setViewModeProf('grade')}
+                  title="Visualização em Grade Semanal com colunas amplas"
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 7,
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: viewModeProf === 'grade' ? 'hsl(var(--bg-surface-elevated, #fff))' : 'transparent',
+                    color: viewModeProf === 'grade' ? 'var(--h-accent-blue)' : 'hsl(var(--text-muted))',
+                    boxShadow: viewModeProf === 'grade' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                  }}
+                >
+                  <LayoutGrid size={13} /> Grade
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewModeProf('lista')}
+                  title="Visualização em Lista / Agenda por Dia"
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 7,
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: viewModeProf === 'lista' ? 'hsl(var(--bg-surface-elevated, #fff))' : 'transparent',
+                    color: viewModeProf === 'lista' ? 'var(--h-accent-blue)' : 'hsl(var(--text-muted))',
+                    boxShadow: viewModeProf === 'lista' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                  }}
+                >
+                  <List size={13} /> Agenda
+                </button>
+              </div>
             </div>
+
             <span style={{ fontSize: 12, color: 'hsl(var(--text-muted))' }}>
-              Grade individual semanal por docente (com destaque de janelas e deslocamento entre sedes)
+              Grade individual semanal por docente (com destaque de janelas e deslocamentos)
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: viewModeProf === 'lista' ? '1fr' : 'repeat(auto-fit, minmax(580px, 1fr))', gap: 16 }}>
             {relatorio.porProfessor
               .filter(r => !profFiltro.trim() || r.nome.toLowerCase().includes(profFiltro.toLowerCase()))
               .map(row => {
                 const profAulas = aulas.filter(a => a.professoresIds.includes(row.professorId))
                 return (
-                  <div key={row.professorId} className="card timetable-column" style={{ padding: 16 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <div key={row.professorId} className="card timetable-column" style={{ padding: 18, borderRadius: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    {/* Header do Professor */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ width: 12, height: 12, borderRadius: '50%', background: row.cor }} />
+                        <div
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: '50%',
+                            background: `${row.cor || '#3b82f6'}18`,
+                            color: row.cor || '#3b82f6',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: 13,
+                            border: `2px solid ${row.cor || '#3b82f6'}35`,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {getInitials(row.nome)}
+                        </div>
                         <div>
-                          <div style={{ fontSize: 15, fontWeight: 800 }}>{row.nome}</div>
-                          <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>
-                            {row.aulasAlocadas} aulas • {row.diasTrabalhados} dias •{' '}
+                          <div style={{ fontSize: 16, fontWeight: 800 }}>{row.nome}</div>
+                          <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <span>{row.aulasAlocadas} aulas</span>
+                            <span>•</span>
+                            <span>{row.diasTrabalhados} dias</span>
+                            <span>•</span>
                             <strong style={{ color: row.janelasSemana === 0 ? 'var(--h-accent-green)' : 'var(--h-accent-amber)' }}>
                               {row.janelasSemana} janela(s)
                             </strong>
-                            {row.trocasSede > 0 && ` • ${row.trocasSede} troca(s) de sede`}
+                            {row.trocasSede > 0 && <span>• {row.trocasSede} troca(s) de sede</span>}
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${diasAtivosSemana.length}, 1fr)`, gap: 8 }}>
-                      {diasAtivosSemana.map(d => {
-                        const dayList = profAulas.filter(a => a.dia === d).sort((a, b) => a.inicioMin - b.inicioMin)
-                        return (
-                          <div
-                            key={d}
-                            style={{
-                              padding: 8,
-                              borderRadius: 10,
-                              background: 'hsl(var(--bg-elevated))',
-                              border: '1px solid hsl(var(--border-subtle))',
-                              minHeight: 110,
-                            }}
-                          >
-                            <div style={{ fontSize: 11, fontWeight: 800, textAlign: 'center', marginBottom: 6, color: 'hsl(var(--text-muted))' }}>
-                              {DIAS_SEMANA_LABELS[d].curto}
-                            </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                              {dayList.length === 0 ? (
-                                <div style={{ textAlign: 'center', fontSize: 11, color: 'hsl(var(--text-disabled))', marginTop: 18 }}>
-                                  —
+                    {/* Modo 1: Grade Semanal com Colunas Amplas e Scroll Horizontal Suave */}
+                    {viewModeProf === 'grade' && (
+                      <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: `repeat(${diasAtivosSemana.length}, minmax(136px, 1fr))`,
+                            gap: 10,
+                            minWidth: `${diasAtivosSemana.length * 140}px`,
+                          }}
+                        >
+                          {diasAtivosSemana.map(d => {
+                            const dayList = profAulas.filter(a => a.dia === d).sort((a, b) => a.inicioMin - b.inicioMin)
+                            return (
+                              <div
+                                key={d}
+                                style={{
+                                  padding: '9px 8px',
+                                  borderRadius: 12,
+                                  background: 'hsl(var(--bg-elevated))',
+                                  border: '1px solid hsl(var(--border-subtle))',
+                                  minHeight: 120,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    marginBottom: 8,
+                                    paddingBottom: 4,
+                                    borderBottom: '1px solid hsl(var(--border-subtle))',
+                                  }}
+                                >
+                                  <span style={{ fontSize: 11, fontWeight: 800, color: 'hsl(var(--text-muted))' }}>
+                                    {DIAS_SEMANA_LABELS[d].curto}
+                                  </span>
+                                  {dayList.length > 0 && (
+                                    <span
+                                      style={{
+                                        fontSize: 9,
+                                        fontWeight: 800,
+                                        padding: '1px 5px',
+                                        borderRadius: 8,
+                                        background: 'hsl(var(--bg-muted))',
+                                        color: 'hsl(var(--text-muted))',
+                                      }}
+                                    >
+                                      {dayList.length}
+                                    </span>
+                                  )}
                                 </div>
-                              ) : (
-                                dayList.map((a, idx) => {
-                                  const tNome = projeto.turmas.find(t => t.id === a.turmaId)?.nome || a.turmaId
-                                  const prev = idx > 0 ? dayList[idx - 1] : null
-                                  const gapMin = prev ? a.inicioMin - prev.fimMin : 0
-                                  const hasJanelaBefore = prev && gapMin > 25 && getTurnoFaixaMacro(prev.fimMin) === getTurnoFaixaMacro(a.inicioMin)
-                                  const changedSede = prev && prev.unidadeId !== a.unidadeId
-                                  return (
-                                    <React.Fragment key={a.id}>
-                                      {changedSede && (
-                                        <div style={{ fontSize: 9, textAlign: 'center', color: 'var(--h-accent-purple)', fontWeight: 700 }}>
-                                          Desloc. ({gapMin}m)
-                                        </div>
-                                      )}
-                                      {hasJanelaBefore && !changedSede && (
-                                        <div style={{ fontSize: 9, textAlign: 'center', color: 'var(--h-accent-amber)', fontWeight: 700 }}>
-                                          Janela ({gapMin}m)
-                                        </div>
-                                      )}
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+                                  {dayList.length === 0 ? (
+                                    <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'hsl(var(--text-disabled))', fontSize: 11, fontStyle: 'italic', opacity: 0.5 }}>
+                                      Livre
+                                    </div>
+                                  ) : (
+                                    dayList.map((a, idx) => {
+                                      const tNome = projeto.turmas.find(t => t.id === a.turmaId)?.nome || a.turmaId
+                                      const sedeNome = a.unidadeId ? sedeMap.get(a.unidadeId)?.nome : ''
+                                      const prev = idx > 0 ? dayList[idx - 1] : null
+                                      const gapMin = prev ? a.inicioMin - prev.fimMin : 0
+                                      const hasJanelaBefore = prev && gapMin > 25 && getTurnoFaixaMacro(prev.fimMin) === getTurnoFaixaMacro(a.inicioMin)
+                                      const changedSede = prev && prev.unidadeId !== a.unidadeId
+                                      return (
+                                        <React.Fragment key={a.id}>
+                                          {changedSede && (
+                                            <div
+                                              style={{
+                                                fontSize: 9,
+                                                textAlign: 'center',
+                                                color: 'var(--h-accent-purple)',
+                                                background: 'var(--h-accent-purple-soft)',
+                                                border: '1px dashed var(--h-accent-purple)',
+                                                padding: '2px 4px',
+                                                borderRadius: 5,
+                                                fontWeight: 700,
+                                              }}
+                                            >
+                                              🚗 Desloc. ({gapMin}m)
+                                            </div>
+                                          )}
+                                          {hasJanelaBefore && !changedSede && (
+                                            <div
+                                              style={{
+                                                fontSize: 9,
+                                                textAlign: 'center',
+                                                color: 'var(--h-accent-amber)',
+                                                background: 'var(--h-accent-amber-soft)',
+                                                border: '1px dashed var(--h-accent-amber)',
+                                                padding: '2px 4px',
+                                                borderRadius: 5,
+                                                fontWeight: 700,
+                                              }}
+                                            >
+                                              ☕ Janela ({gapMin}m)
+                                            </div>
+                                          )}
+                                          <div
+                                            style={{
+                                              padding: '7px 8px',
+                                              borderRadius: 9,
+                                              background: 'hsl(var(--bg-surface-elevated, #ffffff))',
+                                              border: '1px solid hsl(var(--border-default, #e2e8f0))',
+                                              borderLeft: `3.5px solid ${a.cor}`,
+                                              boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                                              display: 'flex',
+                                              flexDirection: 'column',
+                                              gap: 3,
+                                            }}
+                                          >
+                                            {/* Top: Sigla da disciplina + Horário */}
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                                              <span
+                                                style={{
+                                                  fontSize: 10,
+                                                  fontWeight: 800,
+                                                  color: a.cor,
+                                                  background: `${a.cor}18`,
+                                                  padding: '2px 5px',
+                                                  borderRadius: 4,
+                                                  letterSpacing: '0.02em',
+                                                }}
+                                              >
+                                                {a.disciplinaSigla || a.disciplinaNome.slice(0, 4).toUpperCase()}
+                                              </span>
+                                              <span style={{ fontSize: 10, fontWeight: 700, color: 'hsl(var(--text-muted))', display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                                                <Clock size={9} />
+                                                {a.inicio}{a.fim ? `–${a.fim}` : ''}
+                                              </span>
+                                            </div>
+
+                                            {/* Nome da Disciplina */}
+                                            <div
+                                              style={{
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                                color: 'hsl(var(--text-primary))',
+                                                lineHeight: 1.25,
+                                                marginTop: 1,
+                                                overflow: 'hidden',
+                                                textOverflow: 'ellipsis',
+                                                whiteSpace: 'nowrap',
+                                              }}
+                                              title={a.disciplinaNome}
+                                            >
+                                              {a.disciplinaNome}
+                                            </div>
+
+                                            {/* Turma */}
+                                            <div
+                                              style={{
+                                                fontSize: 11,
+                                                fontWeight: 600,
+                                                color: 'hsl(var(--text-secondary))',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 3,
+                                                lineHeight: 1.2,
+                                              }}
+                                            >
+                                              <GraduationCap size={10} style={{ flexShrink: 0 }} />
+                                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tNome}>
+                                                {tNome}
+                                              </span>
+                                            </div>
+
+                                            {/* Sede / Sala se houver */}
+                                            {(a.ambienteNome || sedeNome) && (
+                                              <div
+                                                style={{
+                                                  fontSize: 9,
+                                                  color: 'hsl(var(--text-muted))',
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  gap: 2,
+                                                  marginTop: 1,
+                                                  overflow: 'hidden',
+                                                  textOverflow: 'ellipsis',
+                                                  whiteSpace: 'nowrap',
+                                                }}
+                                                title={`${a.ambienteNome || ''} ${sedeNome ? `(${sedeNome})` : ''}`}
+                                              >
+                                                <MapPin size={9} style={{ flexShrink: 0 }} />
+                                                <span>{a.ambienteNome || sedeNome}</span>
+                                              </div>
+                                            )}
+                                          </div>
+                                        </React.Fragment>
+                                      )
+                                    })
+                                  )}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Modo 2: Agenda / Lista por Dia */}
+                    {viewModeProf === 'lista' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        {diasAtivosSemana
+                          .filter(d => profAulas.some(a => a.dia === d))
+                          .map(d => {
+                            const dayList = profAulas.filter(a => a.dia === d).sort((a, b) => a.inicioMin - b.inicioMin)
+                            return (
+                              <div
+                                key={d}
+                                style={{
+                                  padding: 12,
+                                  borderRadius: 12,
+                                  background: 'hsl(var(--bg-elevated))',
+                                  border: '1px solid hsl(var(--border-subtle))',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 8,
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--h-accent-blue)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <Calendar size={13} />
+                                    {DIAS_SEMANA_LABELS[d].completo}
+                                  </span>
+                                  <span style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))' }}>
+                                    {dayList.length} aula(s)
+                                  </span>
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                                  {dayList.map(a => {
+                                    const tNome = projeto.turmas.find(t => t.id === a.turmaId)?.nome || a.turmaId
+                                    const sedeNome = a.unidadeId ? sedeMap.get(a.unidadeId)?.nome : ''
+                                    return (
                                       <div
+                                        key={a.id}
                                         style={{
-                                          padding: '5px 6px',
-                                          borderRadius: 7,
-                                          background: `${a.cor}1a`,
-                                          border: `1px solid ${a.cor}44`,
-                                          fontSize: 10,
+                                          padding: '10px 12px',
+                                          borderRadius: 10,
+                                          background: 'hsl(var(--bg-surface-elevated, #ffffff))',
+                                          border: '1px solid hsl(var(--border-default, #e2e8f0))',
+                                          borderLeft: `4px solid ${a.cor}`,
+                                          boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          gap: 4,
                                         }}
                                       >
-                                        <div style={{ fontWeight: 800, color: a.cor }}>{tNome}</div>
-                                        <div style={{ fontWeight: 600 }}>{a.disciplinaSigla} • {a.inicio}</div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                          <span
+                                            style={{
+                                              fontSize: 10,
+                                              fontWeight: 800,
+                                              color: a.cor,
+                                              background: `${a.cor}18`,
+                                              padding: '2px 6px',
+                                              borderRadius: 4,
+                                            }}
+                                          >
+                                            {a.disciplinaSigla}
+                                          </span>
+                                          <span style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                            <Clock size={11} />
+                                            {a.inicio}{a.fim ? `–${a.fim}` : ''}
+                                          </span>
+                                        </div>
+                                        <div style={{ fontSize: 12, fontWeight: 800, color: 'hsl(var(--text-primary))' }}>
+                                          {a.disciplinaNome}
+                                        </div>
+                                        <div style={{ fontSize: 11, fontWeight: 600, color: 'hsl(var(--text-secondary))', display: 'flex', alignItems: 'center', gap: 4 }}>
+                                          <GraduationCap size={11} />
+                                          <span>{tNome}</span>
+                                        </div>
+                                        {(a.ambienteNome || sedeNome) && (
+                                          <div style={{ fontSize: 10, color: 'hsl(var(--text-muted))', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, paddingTop: 4, borderTop: '1px dashed hsl(var(--border-subtle))' }}>
+                                            <MapPin size={10} />
+                                            <span>{sedeNome}{a.ambienteNome ? ` • ${a.ambienteNome}` : ''}</span>
+                                          </div>
+                                        )}
                                       </div>
-                                    </React.Fragment>
-                                  )
-                                })
-                              )}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            )
+                          })}
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -1126,28 +2003,47 @@ export function GradeInterativaTab({
                     </div>
                   </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${diasAtivosSemana.length}, 1fr)`, gap: 8 }}>
-                  {diasAtivosSemana.map(d => {
-                    const list = ambAulas.filter(a => a.dia === d).sort((a, b) => a.inicioMin - b.inicioMin)
-                    return (
-                      <div key={d} style={{ padding: 8, borderRadius: 10, background: 'hsl(var(--bg-elevated))', border: '1px solid hsl(var(--border-subtle))', minHeight: 90 }}>
-                        <div style={{ fontSize: 11, fontWeight: 800, textAlign: 'center', marginBottom: 6, color: 'hsl(var(--text-muted))' }}>
-                          {DIAS_SEMANA_LABELS[d].curto}
+                <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${diasAtivosSemana.length}, minmax(130px, 1fr))`, gap: 8, minWidth: `${diasAtivosSemana.length * 135}px` }}>
+                    {diasAtivosSemana.map(d => {
+                      const list = ambAulas.filter(a => a.dia === d).sort((a, b) => a.inicioMin - b.inicioMin)
+                      return (
+                        <div key={d} style={{ padding: '8px 7px', borderRadius: 10, background: 'hsl(var(--bg-elevated))', border: '1px solid hsl(var(--border-subtle))', minHeight: 90 }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, textAlign: 'center', marginBottom: 6, color: 'hsl(var(--text-muted))' }}>
+                            {DIAS_SEMANA_LABELS[d].curto}
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {list.length === 0 ? (
+                              <div style={{ textAlign: 'center', fontSize: 11, color: 'hsl(var(--text-disabled))', marginTop: 12 }}>—</div>
+                            ) : (
+                              list.map(a => {
+                                const tNome = projeto.turmas.find(t => t.id === a.turmaId)?.nome || a.turmaId
+                                return (
+                                  <div
+                                    key={a.id}
+                                    style={{
+                                      padding: '6px 7px',
+                                      borderRadius: 8,
+                                      background: 'hsl(var(--bg-surface-elevated, #ffffff))',
+                                      border: '1px solid hsl(var(--border-default, #e2e8f0))',
+                                      borderLeft: `3px solid ${a.cor}`,
+                                      fontSize: 10,
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: 2,
+                                    }}
+                                  >
+                                    <div style={{ fontWeight: 800, color: a.cor, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tNome}</div>
+                                    <div style={{ fontSize: 10, color: 'hsl(var(--text-muted))', fontWeight: 600 }}>{a.inicio} • {a.disciplinaSigla}</div>
+                                  </div>
+                                )
+                              })
+                            )}
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          {list.map(a => {
-                            const tNome = projeto.turmas.find(t => t.id === a.turmaId)?.nome || a.turmaId
-                            return (
-                              <div key={a.id} style={{ padding: '4px 6px', borderRadius: 6, background: `${a.cor}1a`, border: `1px solid ${a.cor}44`, fontSize: 10 }}>
-                                <div style={{ fontWeight: 800, color: a.cor }}>{tNome}</div>
-                                <div>{a.inicio} • {a.disciplinaSigla}</div>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )
-                  })}
+                      )
+                    })}
+                  </div>
                 </div>
               </div>
             )

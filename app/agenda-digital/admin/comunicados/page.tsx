@@ -39,6 +39,7 @@ import { MiniCalendarFilter } from '@/components/agenda/MiniCalendarFilter'
 import { seedComunicadosRespostasCache, prefetchComunicadoMessages, getGlobalCachedMessages } from '@/lib/comunicadosRespostasCache'
 import { RelatorioFrequenciaMensalModal } from '@/components/agenda/RelatorioFrequenciaMensalModal'
 import { apiFetch } from '@/lib/api/apiClient'
+import { formatComunicadoHtml, handleComunicadoContentClick } from '@/lib/utils/comunicadoLinks'
 
 const ClientPortal = ({ children }: { children: React.ReactNode }) => {
   const [mounted, setMounted] = useState(false);
@@ -227,41 +228,18 @@ export default function ADAdminComunicados() {
 
   const renderConteudo = (text: string) => {
     if (!text) return null;
-    // Se o texto contém HTML (resultado do novo editor WYSIWYG)
-    if (text.includes('<') && text.includes('>')) {
-      return <div dangerouslySetInnerHTML={{ __html: text }} />;
-    }
-    
-    // Fallback para comunicados legados ou texto simples
-    const lines = text.split('\n');
-    return lines.map((line, i) => {
-      const boldParts = line.split(/(\*\*.*?\*\*)/g);
-      return (
-        <span key={i}>
-          {boldParts.map((part, j) => {
-            if (part.startsWith('**') && part.endsWith('**')) return <strong key={j}>{part.slice(2, -2)}</strong>;
-            if (part) {
-              const italicParts = part.split(/(\*.*?\*)/g);
-              return italicParts.map((ip, k) => {
-                if (ip.startsWith('*') && ip.endsWith('*')) return <em key={`${j}-${k}`}>{ip.slice(1, -1)}</em>;
-                const linkParts = ip.split(/(\[.*?\]\(.*?\))/g);
-                return linkParts.map((lp, l) => {
-                   if (lp.startsWith('[') && lp.endsWith(')')) {
-                      const endBracket = lp.indexOf('](')
-                      const textDesc = lp.slice(1, endBracket)
-                      const url = lp.slice(endBracket + 2, -1)
-                      return <a key={`${j}-${k}-${l}`} href={url} target="_blank" rel="noreferrer" style={{ color: '#3b82f6', textDecoration: 'underline' }}>{textDesc}</a>
-                   }
-                   return lp
-                })
-              });
-            }
-            return part;
-          })}
-          <br />
-        </span>
-      );
-    });
+    const { html, hasHtmlTags } = formatComunicadoHtml(text);
+    return (
+      <div
+        className="comunicado-conteudo-body"
+        style={{
+          whiteSpace: hasHtmlTags ? 'normal' : 'pre-wrap',
+          wordBreak: 'break-word'
+        }}
+        onClick={handleComunicadoContentClick}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    );
   }
 
   const [tab, setTab] = useState<'enviados' | 'agendados' | 'rascunhos'>('enviados')

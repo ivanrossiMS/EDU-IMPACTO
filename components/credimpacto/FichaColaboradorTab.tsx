@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import {
   User,
   Users,
@@ -36,7 +36,8 @@ import {
   MessageCircle,
   Banknote,
   RotateCcw,
-  Layers
+  Layers,
+  X
 } from 'lucide-react'
 import {
   CredImpactoEmprestimo,
@@ -209,6 +210,32 @@ export function FichaColaboradorTab({
   const [filterMode, setFilterMode] = useState<'ativos' | 'com_historico' | 'todos'>('ativos')
   const [activeTabSubView, setActiveTabSubView] = useState<'contratos' | 'cronograma' | 'pagas'>('contratos')
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
+  const searchContainerRef = useRef<HTMLDivElement>(null)
+
+  // Fecha o dropdown flutuante ao clicar fora ou pressionar Escape
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false)
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setIsDropdownOpen(false)
+      }
+    }
+
+    if (isDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside)
+      document.addEventListener('keydown', handleKeyDown)
+    }
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isDropdownOpen])
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null)
 
   // Modal de Envio de Contrato e Cronograma por Empréstimo no WhatsApp
@@ -1386,7 +1413,7 @@ export function FichaColaboradorTab({
   return (
     <div className="space-y-6">
       {/* SEÇÃO 1: BARRA DE SELEÇÃO INTELIGENTE DE COLABORADOR */}
-      <div className="bg-white/90 dark:bg-slate-900/85 backdrop-blur-xl border border-white/80 dark:border-slate-700/60 rounded-2xl p-4 sm:p-5 shadow-[0_10px_25px_-5px_rgba(15,23,42,0.08),0_8px_10px_-6px_rgba(15,23,42,0.04),inset_0_1px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.08)] ring-1 ring-slate-900/5 dark:ring-white/5 space-y-4">
+      <div className="relative z-30 bg-white/90 dark:bg-slate-900/85 backdrop-blur-xl border border-white/80 dark:border-slate-700/60 rounded-2xl p-4 sm:p-5 shadow-[0_10px_25px_-5px_rgba(15,23,42,0.08),0_8px_10px_-6px_rgba(15,23,42,0.04),inset_0_1px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.08)] ring-1 ring-slate-900/5 dark:ring-white/5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div>
             <div className="flex items-center gap-2">
@@ -1438,9 +1465,9 @@ export function FichaColaboradorTab({
         </div>
 
         {/* INPUT DE BUSCA + DROPDOWN SELETOR + NAVEGAÇÃO */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 relative">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 relative z-20">
           {/* CAMPO DE SELEÇÃO E BUSCA */}
-          <div className="relative flex-1">
+          <div ref={searchContainerRef} className="relative flex-1 z-30">
             <div className="relative">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
@@ -1452,21 +1479,36 @@ export function FichaColaboradorTab({
                 }}
                 onFocus={() => setIsDropdownOpen(true)}
                 placeholder="Buscar por nome, CPF ou cargo do colaborador..."
-                className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-xs"
+                className="w-full pl-10 pr-16 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-xs"
               />
-              <button
-                type="button"
-                onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
-                title="Expandir lista de colaboradores"
-              >
-                <ChevronDown size={16} className={`transition-transform duration-200 ${isDropdownOpen ? 'rotate-180' : ''}`} />
-              </button>
+              <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setSearchTerm('')
+                    }}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded transition-colors"
+                    title="Limpar busca"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+                  title={isDropdownOpen ? 'Recolher lista de colaboradores' : 'Expandir lista de colaboradores'}
+                >
+                  <ChevronDown size={16} className={`transition-transform duration-200 ${isDropdownOpen ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
             </div>
 
             {/* DROPDOWN FLUTUANTE DE COLABORADORES */}
             {isDropdownOpen && (
-              <div className="absolute top-full left-0 right-0 mt-1.5 z-40 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-h-72 overflow-y-auto p-1.5 space-y-1 animate-in fade-in zoom-in-95">
+              <div className="absolute top-full left-0 right-0 mt-1.5 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-h-72 overflow-y-auto p-1.5 space-y-1 animate-in fade-in zoom-in-95">
                 {filteredColaboradores.length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-400">
                     Nenhum colaborador encontrado com os critérios selecionados.
@@ -1564,7 +1606,7 @@ export function FichaColaboradorTab({
 
       {/* CASO NENHUM COLABORADOR ENCONTRADO */}
       {!selectedColaborador ? (
-        <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-400 space-y-3 shadow-md">
+        <div className="relative z-10 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-400 space-y-3 shadow-md">
           <User size={40} className="mx-auto text-slate-300 dark:text-slate-600" />
           <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
             Nenhum colaborador selecionado
@@ -1576,7 +1618,7 @@ export function FichaColaboradorTab({
       ) : (
         <>
           {/* SEÇÃO 2: FICHA CADASTRAL, FUNCIONAL & MARGEM CONSIGNÁVEL */}
-          <div className="bg-white/90 dark:bg-slate-900/85 backdrop-blur-xl border border-white/80 dark:border-slate-700/60 rounded-2xl shadow-[0_10px_25px_-5px_rgba(15,23,42,0.08),0_8px_10px_-6px_rgba(15,23,42,0.04),inset_0_1px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.08)] ring-1 ring-slate-900/5 dark:ring-white/5 overflow-hidden transition-all duration-300 hover:shadow-xl relative">
+          <div className="relative z-10 bg-white/90 dark:bg-slate-900/85 backdrop-blur-xl border border-white/80 dark:border-slate-700/60 rounded-2xl shadow-[0_10px_25px_-5px_rgba(15,23,42,0.08),0_8px_10px_-6px_rgba(15,23,42,0.04),inset_0_1px_1px_rgba(255,255,255,0.95)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.08)] ring-1 ring-slate-900/5 dark:ring-white/5 overflow-hidden transition-all duration-300 hover:shadow-xl">
             {/* Listra superior com gradiente de identificação */}
             <div className="h-1.5 w-full bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500" />
 

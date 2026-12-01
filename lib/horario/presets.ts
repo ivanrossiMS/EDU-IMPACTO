@@ -10,7 +10,7 @@ import {
   TurmaHorarioConfig,
 } from './types'
 
-const PALETTE = [
+export const PALETTE = [
   '#2563eb', '#059669', '#7c3aed', '#d97706', '#db2777',
   '#0891b2', '#dc2626', '#4f46e5', '#0d9488', '#ea580c',
   '#65a30d', '#9333ea', '#0284c7', '#e11d48',
@@ -21,6 +21,41 @@ export function pickColor(seed: string): string {
   for (let i = 0; i < seed.length; i++) h = seed.charCodeAt(i) + ((h << 5) - h)
   return PALETTE[Math.abs(h) % PALETTE.length]
 }
+
+export interface DisciplinaPadraoBNCC {
+  nome: string
+  sigla: string
+  cor: string
+  pesoCognitivo: 'alto' | 'medio' | 'baixo'
+  evitarUltimosHorarios: boolean
+  ambienteTipo?: 'quadra' | 'laboratorio' | 'informatica'
+}
+
+export const DISCIPLINAS_PADRAO_BNCC: DisciplinaPadraoBNCC[] = [
+  { nome: 'Língua Portuguesa', sigla: 'PORT', cor: '#2563eb', pesoCognitivo: 'alto', evitarUltimosHorarios: true },
+  { nome: 'Matemática', sigla: 'MAT', cor: '#059669', pesoCognitivo: 'alto', evitarUltimosHorarios: true },
+  { nome: 'História', sigla: 'HIST', cor: '#ea580c', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Geografia', sigla: 'GEO', cor: '#0d9488', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Ciências', sigla: 'CIÊN', cor: '#0891b2', pesoCognitivo: 'medio', evitarUltimosHorarios: false, ambienteTipo: 'laboratorio' },
+  { nome: 'Biologia', sigla: 'BIO', cor: '#16a34a', pesoCognitivo: 'medio', evitarUltimosHorarios: false, ambienteTipo: 'laboratorio' },
+  { nome: 'Física', sigla: 'FÍS', cor: '#4f46e5', pesoCognitivo: 'alto', evitarUltimosHorarios: true, ambienteTipo: 'laboratorio' },
+  { nome: 'Química', sigla: 'QUÍM', cor: '#0284c7', pesoCognitivo: 'alto', evitarUltimosHorarios: true, ambienteTipo: 'laboratorio' },
+  { nome: 'Educação Física', sigla: 'EDF', cor: '#7c3aed', pesoCognitivo: 'baixo', evitarUltimosHorarios: false, ambienteTipo: 'quadra' },
+  { nome: 'Artes', sigla: 'ART', cor: '#db2777', pesoCognitivo: 'baixo', evitarUltimosHorarios: false },
+  { nome: 'Língua Inglesa', sigla: 'ING', cor: '#9333ea', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Ensino Religioso', sigla: 'EREL', cor: '#d97706', pesoCognitivo: 'baixo', evitarUltimosHorarios: false },
+  { nome: 'Filosofia', sigla: 'FILO', cor: '#65a30d', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Sociologia', sigla: 'SOCI', cor: '#dc2626', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Redação', sigla: 'RED', cor: '#e11d48', pesoCognitivo: 'alto', evitarUltimosHorarios: true },
+  { nome: 'Literatura', sigla: 'LIT', cor: '#2563eb', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Linguagens e Movimento', sigla: 'LING', cor: '#059669', pesoCognitivo: 'baixo', evitarUltimosHorarios: false, ambienteTipo: 'quadra' },
+  { nome: 'Natureza e Sociedade', sigla: 'NATU', cor: '#0891b2', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Projeto de Vida', sigla: 'PVID', cor: '#7c3aed', pesoCognitivo: 'baixo', evitarUltimosHorarios: false },
+  { nome: 'Empreendedorismo', sigla: 'EMPR', cor: '#ea580c', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Informática / Tecnologia', sigla: 'TEC', cor: '#0284c7', pesoCognitivo: 'baixo', evitarUltimosHorarios: false, ambienteTipo: 'informatica' },
+  { nome: 'Língua Espanhola', sigla: 'ESP', cor: '#d97706', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+  { nome: 'Educação Financeira', sigla: 'EFIN', cor: '#10b981', pesoCognitivo: 'medio', evitarUltimosHorarios: false },
+]
 
 const SIGLAS_PEDAGOGICAS: Array<[RegExp, string]> = [
   [/l[ií]ngua portuguesa|portugu[eê]s/i, 'PORT'],
@@ -45,6 +80,9 @@ const SIGLAS_PEDAGOGICAS: Array<[RegExp, string]> = [
   [/inform[aá]tica|rob[oó]tica|tecnologia|pensamento computacional/i, 'TEC'],
   [/m[uú]sica/i, 'MÚS'],
   [/literatura/i, 'LIT'],
+  [/linguagens e movimento/i, 'LING'],
+  [/natureza e sociedade/i, 'NATU'],
+  [/empreendedorismo/i, 'EMPR'],
 ]
 
 export function gerarSiglaDisciplina(nome: string): string {
@@ -515,4 +553,59 @@ export function stripDemoDataFromProjeto(projeto: HorarioProjeto): HorarioProjet
     cenarios: String(projeto.id || '').startsWith('PROJ-DEMO-') ? [] : projeto.cenarios,
     cenarioAtivoId: String(projeto.id || '').startsWith('PROJ-DEMO-') ? null : projeto.cenarioAtivoId,
   })
+}
+
+/**
+ * Atualiza uma disciplina no projeto mantendo em sincronia as alocações e as aulas dos cenários
+ */
+export function updateDisciplinaInProjeto(
+  projeto: HorarioProjeto,
+  updatedDisc: DisciplinaHorarioConfig
+): HorarioProjeto {
+  const nextDisciplinas = projeto.disciplinas.map(d => (d.id === updatedDisc.id ? updatedDisc : d))
+  const nextAlocacoes = projeto.alocacoes.map(a =>
+    a.disciplinaId === updatedDisc.id ? { ...a, cor: updatedDisc.cor } : a
+  )
+  const nextCenarios = (projeto.cenarios || []).map(c => ({
+    ...c,
+    aulas: (c.aulas || []).map(aula =>
+      aula.disciplinaId === updatedDisc.id
+        ? {
+            ...aula,
+            disciplinaNome: updatedDisc.nome,
+            disciplinaSigla: updatedDisc.sigla,
+            cor: updatedDisc.cor,
+          }
+        : aula
+    ),
+  }))
+
+  return {
+    ...projeto,
+    disciplinas: nextDisciplinas,
+    alocacoes: nextAlocacoes,
+    cenarios: nextCenarios,
+  }
+}
+
+/**
+ * Remove uma disciplina do projeto, limpando alocações na matriz e aulas nos cenários de horário
+ */
+export function removeDisciplinaFromProjeto(
+  projeto: HorarioProjeto,
+  disciplinaId: string
+): HorarioProjeto {
+  const nextDisciplinas = projeto.disciplinas.filter(d => d.id !== disciplinaId)
+  const nextAlocacoes = projeto.alocacoes.filter(a => a.disciplinaId !== disciplinaId)
+  const nextCenarios = (projeto.cenarios || []).map(c => ({
+    ...c,
+    aulas: (c.aulas || []).filter(aula => aula.disciplinaId !== disciplinaId),
+  }))
+
+  return {
+    ...projeto,
+    disciplinas: nextDisciplinas,
+    alocacoes: nextAlocacoes,
+    cenarios: nextCenarios,
+  }
 }

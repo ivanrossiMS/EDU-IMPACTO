@@ -82,6 +82,8 @@ export interface DisciplinaHorarioConfig {
   ambientePadraoId?: string // ex: Ed. Física -> Quadra
   pesoCognitivo?: 'alto' | 'medio' | 'baixo' // para preferir primeiros horários
   evitarUltimosHorarios?: boolean
+  areaConhecimento?: string
+  obrigatoria?: boolean
 }
 
 export interface TurmaHorarioConfig {

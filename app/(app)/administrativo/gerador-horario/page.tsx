@@ -488,51 +488,93 @@ export default function GeradorHorarioPage() {
     abortRef.current?.abort()
   }
 
-  const handleUpdateAulas = (nextAulas: AulaAlocada[]) => {
-    if (!projeto || !cenarioAtivo) return
-    setUndoStack(prev => [...prev.slice(-29), cenarioAtivo.aulas])
-    setRedoStack([])
+  const handleUpdateAulas = useCallback(
+    (nextAulas: AulaAlocada[]) => {
+      const currentProj = projetoRef.current || projeto
+      if (!currentProj || !currentProj.cenarioAtivoId) return
+      const currentCenario = currentProj.cenarios.find(c => c.id === currentProj.cenarioAtivoId)
+      if (!currentCenario) return
 
-    const evaluated = avaliarGradeCompleta(projeto, nextAulas)
-    const updatedCenario: CenarioHorario = {
-      ...cenarioAtivo,
-      atualizadoEm: new Date().toISOString(),
-      aulas: evaluated.aulasComConflitos,
-      metricas: evaluated.metricas,
-    }
-    updateProjeto({
-      ...projeto,
-      cenarios: projeto.cenarios.map(c => (c.id === cenarioAtivo.id ? updatedCenario : c)),
-    })
-  }
+      // Salva snapshot profundo anterior no undoStack e reseta redoStack para nova ramificação
+      setUndoStack(prev => [...prev.slice(-29), structuredClone(currentCenario.aulas)])
+      setRedoStack([])
 
-  const handleUndo = () => {
-    if (!projeto || !cenarioAtivo || undoStack.length === 0) return
-    const prevAulas = undoStack[undoStack.length - 1]
-    setUndoStack(prev => prev.slice(0, -1))
-    setRedoStack(prev => [...prev, cenarioAtivo.aulas])
-    const evaluated = avaliarGradeCompleta(projeto, prevAulas)
-    updateProjeto({
-      ...projeto,
-      cenarios: projeto.cenarios.map(c =>
-        c.id === cenarioAtivo.id ? { ...c, aulas: evaluated.aulasComConflitos, metricas: evaluated.metricas } : c
-      ),
-    })
-  }
+      const evaluated = avaliarGradeCompleta(currentProj, nextAulas)
+      const updatedCenario: CenarioHorario = {
+        ...currentCenario,
+        atualizadoEm: new Date().toISOString(),
+        aulas: evaluated.aulasComConflitos,
+        metricas: evaluated.metricas,
+      }
+      updateProjeto({
+        ...currentProj,
+        cenarios: currentProj.cenarios.map(c => (c.id === currentCenario.id ? updatedCenario : c)),
+      })
+    },
+    [projeto, updateProjeto]
+  )
 
-  const handleRedo = () => {
-    if (!projeto || !cenarioAtivo || redoStack.length === 0) return
-    const nextAulas = redoStack[redoStack.length - 1]
-    setRedoStack(prev => prev.slice(0, -1))
-    setUndoStack(prev => [...prev, cenarioAtivo.aulas])
-    const evaluated = avaliarGradeCompleta(projeto, nextAulas)
-    updateProjeto({
-      ...projeto,
-      cenarios: projeto.cenarios.map(c =>
-        c.id === cenarioAtivo.id ? { ...c, aulas: evaluated.aulasComConflitos, metricas: evaluated.metricas } : c
-      ),
+  const handleUndo = useCallback(() => {
+    const currentProj = projetoRef.current || projeto
+    if (!currentProj || !currentProj.cenarioAtivoId) return
+    const currentCenario = currentProj.cenarios.find(c => c.id === currentProj.cenarioAtivoId)
+    if (!currentCenario) return
+
+    setUndoStack(prevUndo => {
+      if (prevUndo.length === 0) return prevUndo
+      const prevAulas = prevUndo[prevUndo.length - 1]
+      const nextUndo = prevUndo.slice(0, -1)
+
+      // Empilha o estado atual no redoStack (cópia estruturada isolada)
+      setRedoStack(prevRedo => [...prevRedo.slice(-29), structuredClone(currentCenario.aulas)])
+
+      const evaluated = avaliarGradeCompleta(currentProj, prevAulas)
+      const updatedCenario: CenarioHorario = {
+        ...currentCenario,
+        atualizadoEm: new Date().toISOString(),
+        aulas: evaluated.aulasComConflitos,
+        metricas: evaluated.metricas,
+      }
+      updateProjeto({
+        ...currentProj,
+        cenarios: currentProj.cenarios.map(c => (c.id === currentCenario.id ? updatedCenario : c)),
+      })
+
+      toast.success('Edição desfeita!')
+      return nextUndo
     })
-  }
+  }, [projeto, updateProjeto])
+
+  const handleRedo = useCallback(() => {
+    const currentProj = projetoRef.current || projeto
+    if (!currentProj || !currentProj.cenarioAtivoId) return
+    const currentCenario = currentProj.cenarios.find(c => c.id === currentProj.cenarioAtivoId)
+    if (!currentCenario) return
+
+    setRedoStack(prevRedo => {
+      if (prevRedo.length === 0) return prevRedo
+      const nextAulas = prevRedo[prevRedo.length - 1]
+      const nextRedo = prevRedo.slice(0, -1)
+
+      // Empilha o estado atual no undoStack (cópia estruturada isolada)
+      setUndoStack(prevUndo => [...prevUndo.slice(-29), structuredClone(currentCenario.aulas)])
+
+      const evaluated = avaliarGradeCompleta(currentProj, nextAulas)
+      const updatedCenario: CenarioHorario = {
+        ...currentCenario,
+        atualizadoEm: new Date().toISOString(),
+        aulas: evaluated.aulasComConflitos,
+        metricas: evaluated.metricas,
+      }
+      updateProjeto({
+        ...currentProj,
+        cenarios: currentProj.cenarios.map(c => (c.id === currentCenario.id ? updatedCenario : c)),
+      })
+
+      toast.success('Edição refeita com sucesso!')
+      return nextRedo
+    })
+  }, [projeto, updateProjeto])
 
   const handlePublish = async (syncRotina: boolean) => {
     if (!projeto || !cenarioAtivo) return
@@ -769,6 +811,8 @@ export default function GeradorHorarioPage() {
             cenario={cenarioAtivo}
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
+            undoCount={undoStack.length}
+            redoCount={redoStack.length}
             isPublishing={isPublishing}
             onUndo={handleUndo}
             onRedo={handleRedo}

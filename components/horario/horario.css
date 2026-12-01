@@ -212,6 +212,160 @@ dialog::backdrop {
   }
 }
 
+/* Estilos de Gerenciamento e Interatividade de Disciplinas */
+.horario-disc-header-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: all 0.15s ease;
+  position: relative;
+}
+
+.horario-disc-header-btn:hover {
+  background: hsl(var(--bg-elevated) / 0.85);
+  border-color: hsl(var(--border-default));
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.horario-disc-header-btn:focus-visible {
+  outline: 2px solid var(--h-accent-blue);
+  outline-offset: 2px;
+}
+
+.horario-disc-header-btn:hover .horario-disc-edit-icon {
+  opacity: 1;
+}
+
+.horario-disc-edit-icon {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  color: var(--h-accent-blue);
+}
+
+.horario-color-swatch-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.horario-color-swatch-btn:hover {
+  transform: scale(1.18);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.horario-color-swatch-btn[aria-checked='true'] {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px hsl(var(--text-primary)), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.horario-weight-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid hsl(var(--border-subtle));
+  background: hsl(var(--bg-elevated));
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.horario-weight-card:hover {
+  border-color: hsl(var(--border-default));
+  background: hsl(var(--bg-surface));
+}
+
+.horario-weight-card[data-selected='true'] {
+  border-color: var(--h-accent-blue);
+  background: var(--h-accent-blue-soft);
+}
+
+/* Filtros Interativos e Leves da Grade */
+.horario-filter-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: hsl(var(--bg-elevated));
+  border: 1px solid hsl(var(--border-subtle));
+  margin-bottom: 14px;
+}
+
+.horario-day-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid hsl(var(--border-subtle));
+  background: hsl(var(--bg-surface));
+  color: hsl(var(--text-primary));
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.horario-day-pill-btn:hover {
+  background: hsl(var(--bg-elevated));
+  border-color: hsl(var(--border-default));
+  transform: translateY(-1px);
+}
+
+.horario-day-pill-btn[data-active='true'] {
+  background: var(--h-accent-blue);
+  color: #ffffff;
+  border-color: var(--h-accent-blue);
+  font-weight: 800;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+}
+
+.horario-day-pill-btn .horario-day-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: hsl(var(--bg-elevated));
+  color: hsl(var(--text-muted));
+  transition: all 0.15s ease;
+}
+
+.horario-day-pill-btn[data-active='true'] .horario-day-badge {
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.horario-table-compact th,
+.horario-table-compact td {
+  padding: 3px 2px !important;
+}
+
+.horario-table-compact .horario-cell-card {
+  min-height: 42px !important;
+  padding: 4px 4px !important;
+}
+
 @media print {
   .no-print {
     display: none !important;

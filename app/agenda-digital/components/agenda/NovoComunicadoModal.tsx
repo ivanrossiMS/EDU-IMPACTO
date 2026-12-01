@@ -18,6 +18,7 @@ import { EnqueteModal } from '@/components/agenda/enquetes/EnqueteModal'
 import { EnqueteData } from '@/lib/enquetes/types'
 import { AutorizacaoModal } from '@/components/agenda/autorizacoes/AutorizacaoModal'
 import { AutorizacaoData } from '@/lib/autorizacoes/types'
+import { formatComunicadoHtml, normalizeComunicadoHref } from '@/lib/utils/comunicadoLinks'
 
 const AttachmentSize = ({ url, initialSize }: { url?: string; initialSize?: number | string | null }) => {
   const [sizeStr, setSizeStr] = useState<string>('');
@@ -305,9 +306,11 @@ export default function NovoComunicadoModal({
         });
       }
 
+      const normalizedConteudo = conteudo ? formatComunicadoHtml(conteudo).html : conteudo;
+
       await onSave({
         titulo,
-        conteudo,
+        conteudo: normalizedConteudo,
         anexos: finalAnexos,
         dataAgendamento,
         cobrancas: cobrancasList,
@@ -580,6 +583,19 @@ export default function NovoComunicadoModal({
           line-height: 1.6;
           color: #0F172A;
           padding-bottom: 8px;
+        }
+        .ad-nc-editor a,
+        .ad-nc-editor a:visited {
+          color: #2563eb !important;
+          font-weight: 700 !important;
+          text-decoration: underline !important;
+          text-underline-offset: 2px;
+          cursor: pointer;
+        }
+        .ad-nc-editor a * {
+          color: inherit !important;
+          font-weight: inherit !important;
+          text-decoration: inherit !important;
         }
         @media (min-width: 1024px) {
           .ad-nc-editor {
@@ -1082,10 +1098,36 @@ export default function NovoComunicadoModal({
                 <div style={{ width: 1, height: 16, background: '#E2E8F0', margin: 'auto 2px' }} />
 
                 <button type="button" className="ad-nc-tool-btn" onMouseDown={e => { e.preventDefault(); execCmd('insertUnorderedList'); }} title="Lista"><List size={15}/></button>
-                <button type="button" className="ad-nc-tool-btn" onMouseDown={e => { 
+                <button type="button" className="ad-nc-tool-btn" onMouseDown={e => {
                    e.preventDefault();
-                   const url = prompt('Digite o link:'); 
-                   if(url) execCmd('createLink', url); 
+                   const rawUrl = prompt('Digite o link:');
+                   const safeUrl = rawUrl ? normalizeComunicadoHref(rawUrl) : null;
+                   if (!safeUrl) return;
+                   const sel = window.getSelection();
+                   if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+                     execCmd('createLink', safeUrl);
+                   } else {
+                     const escapedUrl = safeUrl
+                       .replace(/&/g, '&amp;')
+                       .replace(/"/g, '&quot;')
+                       .replace(/</g, '&lt;')
+                       .replace(/>/g, '&gt;');
+                     execCmd('insertHTML', `<a href="${escapedUrl}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; font-weight: 700; text-decoration: underline;">${escapedUrl}</a>`);
+                   }
+                   if (editorRef.current) {
+                     editorRef.current.querySelectorAll('a').forEach((anchor) => {
+                       const normalized = normalizeComunicadoHref(anchor.getAttribute('href') || '');
+                       if (normalized) {
+                         anchor.setAttribute('href', normalized);
+                         anchor.setAttribute('target', '_blank');
+                         anchor.setAttribute('rel', 'noopener noreferrer');
+                         anchor.style.color = '#2563eb';
+                         anchor.style.fontWeight = '700';
+                         anchor.style.textDecoration = 'underline';
+                       }
+                     });
+                     setConteudo(editorRef.current.innerHTML);
+                   }
                 }} title="Inserir Link"><LinkIcon size={15}/></button>
 
                 <label className="ad-nc-tool-btn" style={{ position: 'relative', overflow: 'hidden' }} title="Cor do Texto">

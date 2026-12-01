@@ -16,6 +16,7 @@ import { ImagePinchZoomModal } from '@/components/agenda/ImagePinchZoomModal'
 import { ComunicadoDestinatariosModal } from '@/components/agenda/ComunicadoDestinatariosModal'
 import { apiFetch } from '@/lib/api/apiClient'
 import { isCobrancaPaidStatus, resolveCobrancaPaymentTimestamp } from '@/lib/cobrancasUtils'
+import { formatComunicadoHtml, handleComunicadoContentClick } from '@/lib/utils/comunicadoLinks'
 
 // Helpers
 const parseAnexo = (anexoData: any) => {
@@ -2299,6 +2300,25 @@ export function ComunicadoViewModal({
             flex-direction: column;
             gap: 24px;
           }
+          .comunicado-conteudo-body a,
+          .comunicado-conteudo-body a:link,
+          .comunicado-conteudo-body a:visited {
+            color: #2563eb !important;
+            font-weight: 700 !important;
+            text-decoration: underline !important;
+            text-underline-offset: 2px;
+            cursor: pointer;
+            word-break: break-word;
+          }
+          .comunicado-conteudo-body a:hover,
+          .comunicado-conteudo-body a:active {
+            color: #1d4ed8 !important;
+          }
+          .comunicado-conteudo-body a * {
+            color: inherit !important;
+            font-weight: inherit !important;
+            text-decoration: inherit !important;
+          }
           @media (max-width: 767px) {
             .cvm-body {
               padding: 20px 16px;
@@ -2716,9 +2736,8 @@ export function ComunicadoViewModal({
               ) : (
                 <>
                   {(comunicado.conteudo || comunicado.texto) && (() => {
-                    const rawHtml = comunicado.conteudo || comunicado.texto || '';
-                    const hasHtmlTags = /<[a-z][\s\S]*>/i.test(rawHtml);
-                    const formattedHtml = hasHtmlTags ? rawHtml : rawHtml.replace(/\n/g, '<br/>');
+                    const rawContent = comunicado.conteudo || comunicado.texto || '';
+                    const { html: formattedHtml, hasHtmlTags } = formatComunicadoHtml(rawContent);
 
                     return (
                       <div 
@@ -2731,6 +2750,7 @@ export function ComunicadoViewModal({
                           wordBreak: 'break-word',
                           whiteSpace: hasHtmlTags ? 'normal' : 'pre-wrap'
                         }} 
+                        onClick={handleComunicadoContentClick}
                         dangerouslySetInnerHTML={{ __html: formattedHtml }} 
                       />
                     );

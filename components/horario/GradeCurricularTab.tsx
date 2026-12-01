@@ -2,16 +2,23 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   Copy,
   Edit2,
+  Filter,
+  Layers,
   Link2,
   ListChecks,
+  Palette,
   Plus,
   Search,
   Settings2,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -21,7 +28,14 @@ import {
   HorarioProjeto,
   TipoDistribuicao,
 } from '@/lib/horario/types'
-import { gerarSiglaDisciplina, pickColor } from '@/lib/horario/presets'
+import {
+  DISCIPLINAS_PADRAO_BNCC,
+  PALETTE,
+  gerarSiglaDisciplina,
+  pickColor,
+  removeDisciplinaFromProjeto,
+  updateDisciplinaInProjeto,
+} from '@/lib/horario/presets'
 
 interface Props {
   projeto: HorarioProjeto
@@ -71,9 +85,31 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
   const [wizardDraft, setWizardDraft] = useState<Record<string, { aulas: number; profId: string; dist: TipoDistribuicao }>>({})
   const wizardDialogRef = useRef<HTMLDialogElement>(null)
 
-  // Modal Gerenciar Disciplinas (Sigla, Cor, Peso Cognitivo, Ambiente)
+  // Modal Gerenciar Disciplinas (Lista, Busca, Filtros e Ações Rápidas)
   const [discManagerOpen, setDiscManagerOpen] = useState(false)
+  const [discManagerSearch, setDiscManagerSearch] = useState('')
+  const [discManagerFilterPeso, setDiscManagerFilterPeso] = useState('todos')
+  const [discManagerFilterUso, setDiscManagerFilterUso] = useState('todos')
+  const [discManagerFilterAmb, setDiscManagerFilterAmb] = useState('todos')
   const discDialogRef = useRef<HTMLDialogElement>(null)
+
+  // Modal Criar / Editar Disciplina Individual (Formulário completo, Preview e Paleta)
+  const [singleDiscModalOpen, setSingleDiscModalOpen] = useState(false)
+  const [singleDiscIsNew, setSingleDiscIsNew] = useState(false)
+  const [singleDiscId, setSingleDiscId] = useState('')
+  const [singleDiscNome, setSingleDiscNome] = useState('')
+  const [singleDiscSigla, setSingleDiscSigla] = useState('')
+  const [singleDiscCor, setSingleDiscCor] = useState(PALETTE[0])
+  const [singleDiscPeso, setSingleDiscPeso] = useState<'alto' | 'medio' | 'baixo'>('medio')
+  const [singleDiscEvitarFim, setSingleDiscEvitarFim] = useState(false)
+  const [singleDiscAmb, setSingleDiscAmb] = useState('')
+  const [singleDiscCustomSigla, setSingleDiscCustomSigla] = useState(false)
+  const singleDiscDialogRef = useRef<HTMLDialogElement>(null)
+
+  // Diálogo de confirmação de exclusão protegida
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [discToDelete, setDiscToDelete] = useState<DisciplinaHorarioConfig | null>(null)
+  const deleteConfirmDialogRef = useRef<HTMLDialogElement>(null)
 
   const turmasAtivas = useMemo(() => projeto.turmas.filter(t => t.ativa), [projeto.turmas])
 
@@ -133,6 +169,47 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
     return map
   }, [projeto.alocacoes, turmasAtivas])
 
+  // Carga e vinculação de turmas por disciplina (uso pedagógico em tempo real)
+  const cargaPorDisciplina = useMemo(() => {
+    const map = new Map<
+      string,
+      { totalAulas: number; turmasCount: number; turmas: Array<{ id: string; nome: string; aulas: number }> }
+    >()
+    const turmaMap = new Map(projeto.turmas.map(t => [t.id, t.nome]))
+    for (const d of disciplinasUnicas) {
+      map.set(d.id, { totalAulas: 0, turmasCount: 0, turmas: [] })
+    }
+    for (const a of projeto.alocacoes) {
+      if (a.aulasSemana <= 0) continue
+      const entry = map.get(a.disciplinaId)
+      if (entry) {
+        entry.totalAulas += a.aulasSemana
+        entry.turmasCount += 1
+        entry.turmas.push({
+          id: a.turmaId,
+          nome: turmaMap.get(a.turmaId) || a.turmaId,
+          aulas: a.aulasSemana,
+        })
+      }
+    }
+    return map
+  }, [disciplinasUnicas, projeto.alocacoes, projeto.turmas])
+
+  // Disciplinas filtradas para o modal de gerenciamento geral
+  const disciplinasFiltradasMgr = useMemo(() => {
+    const q = discManagerSearch.trim().toLowerCase()
+    return disciplinasUnicas.filter(d => {
+      if (q && !d.nome.toLowerCase().includes(q) && !d.sigla.toLowerCase().includes(q)) return false
+      if (discManagerFilterPeso !== 'todos' && (d.pesoCognitivo || 'medio') !== discManagerFilterPeso) return false
+      const uso = cargaPorDisciplina.get(d.id)?.totalAulas || 0
+      if (discManagerFilterUso === 'usadas' && uso === 0) return false
+      if (discManagerFilterUso === 'sem_uso' && uso > 0) return false
+      if (discManagerFilterAmb === 'com_ambiente' && !d.ambientePadraoId) return false
+      if (discManagerFilterAmb === 'sem_ambiente' && Boolean(d.ambientePadraoId)) return false
+      return true
+    })
+  }, [disciplinasUnicas, discManagerSearch, discManagerFilterPeso, discManagerFilterUso, discManagerFilterAmb, cargaPorDisciplina])
+
   const getAloc = (turmaId: string, disciplinaId: string): AlocacaoCurricular | undefined =>
     projeto.alocacoes.find(a => a.turmaId === turmaId && a.disciplinaId === disciplinaId)
 
@@ -175,6 +252,20 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
     if (discManagerOpen && !dlg.open) dlg.showModal()
     else if (!discManagerOpen && dlg.open) dlg.close()
   }, [discManagerOpen])
+
+  useEffect(() => {
+    const dlg = singleDiscDialogRef.current
+    if (!dlg) return
+    if (singleDiscModalOpen && !dlg.open) dlg.showModal()
+    else if (!singleDiscModalOpen && dlg.open) dlg.close()
+  }, [singleDiscModalOpen])
+
+  useEffect(() => {
+    const dlg = deleteConfirmDialogRef.current
+    if (!dlg) return
+    if (deleteConfirmOpen && !dlg.open) dlg.showModal()
+    else if (!deleteConfirmOpen && dlg.open) dlg.close()
+  }, [deleteConfirmOpen])
 
   const saveCell = (e: React.FormEvent) => {
     e.preventDefault()
@@ -221,20 +312,209 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
     setFormProfs(prev => (prev.includes(profId) ? prev.filter(id => id !== profId) : [...prev, profId]))
   }
 
-  const addDisciplina = () => {
-    if (!novaDiscNome.trim()) return
-    const id = `DISC-${Date.now().toString(36).toUpperCase()}`
-    const nova: DisciplinaHorarioConfig = {
-      id,
-      nome: novaDiscNome.trim(),
-      sigla: gerarSiglaDisciplina(novaDiscNome),
-      cor: pickColor(novaDiscNome),
-      ambientePadraoId: novaDiscAmb || undefined,
-      pesoCognitivo: 'medio',
+  // ── Ações de Criação e Edição de Disciplinas ──
+
+  const openNewDiscModal = (initialName = '', initialAmb = '') => {
+    setSingleDiscIsNew(true)
+    setSingleDiscId(`DISC-${Date.now().toString(36).toUpperCase()}`)
+    const name = initialName.trim()
+    setSingleDiscNome(name)
+    setSingleDiscSigla(name ? gerarSiglaDisciplina(name) : '')
+    setSingleDiscCor(name ? pickColor(name) : PALETTE[Math.floor(Math.random() * PALETTE.length)])
+
+    const isPesada = name ? /matem|f[ií]sic|qu[ií]m|portugu|reda[cç]/i.test(name) : false
+    const isQuadra = name ? /f[ií]sic|esport/i.test(name) : false
+    const isLab = name ? /ci[eê]nc|biol|qu[ií]m/i.test(name) : false
+    const isInfo = name ? /inform|tecnol|rob[oó]t/i.test(name) : false
+
+    let ambSugerido = initialAmb
+    if (!ambSugerido) {
+      if (isQuadra) ambSugerido = projeto.ambientes.find(a => a.tipo === 'quadra')?.id || ''
+      else if (isLab) ambSugerido = projeto.ambientes.find(a => a.tipo === 'laboratorio')?.id || ''
+      else if (isInfo) ambSugerido = projeto.ambientes.find(a => a.tipo === 'informatica')?.id || ''
     }
+
+    setSingleDiscPeso(isPesada ? 'alto' : 'medio')
+    setSingleDiscEvitarFim(isPesada)
+    setSingleDiscAmb(ambSugerido)
+    setSingleDiscCustomSigla(false)
+    setSingleDiscModalOpen(true)
+  }
+
+  const openEditDiscModal = (d: DisciplinaHorarioConfig) => {
+    setSingleDiscIsNew(false)
+    setSingleDiscId(d.id)
+    setSingleDiscNome(d.nome)
+    setSingleDiscSigla(d.sigla)
+    setSingleDiscCor(d.cor || pickColor(d.nome))
+    setSingleDiscPeso(d.pesoCognitivo || 'medio')
+    setSingleDiscEvitarFim(Boolean(d.evitarUltimosHorarios))
+    setSingleDiscAmb(d.ambientePadraoId || '')
+    setSingleDiscCustomSigla(true)
+    setSingleDiscModalOpen(true)
+  }
+
+  const saveSingleDisc = (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanNome = singleDiscNome.trim()
+    if (!cleanNome) {
+      toast.error('Informe o nome da disciplina.')
+      return
+    }
+
+    let cleanSigla = singleDiscSigla.trim().toUpperCase()
+    if (!cleanSigla) {
+      cleanSigla = gerarSiglaDisciplina(cleanNome)
+    }
+
+    const existsOther = projeto.disciplinas.find(
+      d => d.id !== singleDiscId && d.nome.trim().toLowerCase() === cleanNome.toLowerCase()
+    )
+    if (existsOther) {
+      toast.error(`Já existe outra disciplina cadastrada com o nome "${existsOther.nome}".`)
+      return
+    }
+
+    const discConfig: DisciplinaHorarioConfig = {
+      id: singleDiscId,
+      nome: cleanNome,
+      sigla: cleanSigla,
+      cor: singleDiscCor,
+      ambientePadraoId: singleDiscAmb || undefined,
+      pesoCognitivo: singleDiscPeso,
+      evitarUltimosHorarios: singleDiscEvitarFim,
+    }
+
+    if (singleDiscIsNew) {
+      onChange({
+        ...projeto,
+        disciplinas: [...projeto.disciplinas, discConfig],
+      })
+      toast.success(`Disciplina "${cleanSigla} - ${cleanNome}" criada com sucesso!`)
+    } else {
+      const nextProj = updateDisciplinaInProjeto(projeto, discConfig)
+      onChange(nextProj)
+      toast.success(`Disciplina "${cleanSigla} - ${cleanNome}" atualizada com sucesso!`)
+    }
+
+    setSingleDiscModalOpen(false)
+  }
+
+  const addDisciplinaRapida = () => {
+    const cleanNome = novaDiscNome.trim()
+    if (!cleanNome) {
+      toast.error('Digite o nome da disciplina para adicionar.')
+      return
+    }
+
+    const exists = projeto.disciplinas.find(d => d.nome.trim().toLowerCase() === cleanNome.toLowerCase())
+    if (exists) {
+      toast.warning(`A disciplina "${exists.nome}" já está na lista. Abrindo edição...`)
+      openEditDiscModal(exists)
+      return
+    }
+
+    const isPesada = /matem|f[ií]sic|qu[ií]m|portugu|reda[cç]/i.test(cleanNome)
+    const isQuadra = /f[ií]sic|esport/i.test(cleanNome)
+    const isLab = /ci[eê]nc|biol|qu[ií]m/i.test(cleanNome)
+    const isInfo = /inform|tecnol|rob[oó]t/i.test(cleanNome)
+
+    let ambFinal = novaDiscAmb
+    if (!ambFinal) {
+      if (isQuadra) ambFinal = projeto.ambientes.find(a => a.tipo === 'quadra')?.id || ''
+      else if (isLab) ambFinal = projeto.ambientes.find(a => a.tipo === 'laboratorio')?.id || ''
+      else if (isInfo) ambFinal = projeto.ambientes.find(a => a.tipo === 'informatica')?.id || ''
+    }
+
+    const nova: DisciplinaHorarioConfig = {
+      id: `DISC-${Date.now().toString(36).toUpperCase()}`,
+      nome: cleanNome,
+      sigla: gerarSiglaDisciplina(cleanNome),
+      cor: pickColor(cleanNome),
+      ambientePadraoId: ambFinal || undefined,
+      pesoCognitivo: isPesada ? 'alto' : 'medio',
+      evitarUltimosHorarios: isPesada,
+    }
+
     onChange({ ...projeto, disciplinas: [...projeto.disciplinas, nova] })
     setNovaDiscNome('')
     setNovaDiscAmb('')
+    toast.success(`Disciplina "${nova.sigla} - ${nova.nome}" criada! Clique na coluna para configurar.`)
+  }
+
+  const duplicarDisciplina = (d: DisciplinaHorarioConfig) => {
+    const novaNome = `${d.nome} (Cópia)`
+    const novaSigla = d.sigla.length <= 4 ? `${d.sigla}2` : `${d.sigla.slice(0, 5)}2`
+    const nova: DisciplinaHorarioConfig = {
+      ...d,
+      id: `DISC-${Date.now().toString(36).toUpperCase()}`,
+      nome: novaNome,
+      sigla: novaSigla,
+      cor: pickColor(novaNome),
+    }
+    onChange({
+      ...projeto,
+      disciplinas: [...projeto.disciplinas, nova],
+    })
+    toast.success(`Disciplina "${nova.sigla} - ${nova.nome}" duplicada com sucesso!`)
+  }
+
+  const requestDeleteDisc = (d: DisciplinaHorarioConfig) => {
+    setDiscToDelete(d)
+    setDeleteConfirmOpen(true)
+  }
+
+  const confirmDeleteDisc = () => {
+    if (!discToDelete) return
+    const info = cargaPorDisciplina.get(discToDelete.id)
+    const aulasRemovidas = info?.totalAulas || 0
+    const nextProj = removeDisciplinaFromProjeto(projeto, discToDelete.id)
+    onChange(nextProj)
+    setDeleteConfirmOpen(false)
+    setDiscToDelete(null)
+    if (singleDiscModalOpen && singleDiscId === discToDelete.id) {
+      setSingleDiscModalOpen(false)
+    }
+    toast.success(
+      aulasRemovidas > 0
+        ? `Disciplina "${discToDelete.nome}" e suas ${aulasRemovidas} aulas alocadas foram excluídas.`
+        : `Disciplina "${discToDelete.nome}" excluída com sucesso.`
+    )
+  }
+
+  const restaurarPadroesBNCC = () => {
+    const existingNames = new Set(projeto.disciplinas.map(d => d.nome.trim().toLowerCase()))
+    const missing: DisciplinaHorarioConfig[] = []
+
+    for (const padrao of DISCIPLINAS_PADRAO_BNCC) {
+      if (existingNames.has(padrao.nome.trim().toLowerCase())) continue
+
+      let ambId: string | undefined = undefined
+      if (padrao.ambienteTipo) {
+        ambId = projeto.ambientes.find(a => a.tipo === padrao.ambienteTipo)?.id
+      }
+
+      missing.push({
+        id: `DISC-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5)}`,
+        nome: padrao.nome,
+        sigla: padrao.sigla,
+        cor: padrao.cor,
+        pesoCognitivo: padrao.pesoCognitivo,
+        evitarUltimosHorarios: padrao.evitarUltimosHorarios,
+        ambientePadraoId: ambId,
+      })
+    }
+
+    if (missing.length === 0) {
+      toast.info('Todas as 23 disciplinas do currículo padrão já estão cadastradas no projeto!')
+      return
+    }
+
+    onChange({
+      ...projeto,
+      disciplinas: [...projeto.disciplinas, ...missing],
+    })
+    toast.success(`${missing.length} disciplina(s) padrão adicionada(s) com sucesso!`)
   }
 
   // ── Clonar Grade Curricular ──
@@ -450,20 +730,38 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <input
               className="form-input"
-              style={{ width: 160, fontSize: 12 }}
-              placeholder="Nova disciplina..."
+              style={{ width: 175, fontSize: 12 }}
+              placeholder="Nova disciplina (ex: Robótica)..."
               value={novaDiscNome}
               onChange={e => setNovaDiscNome(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && addDisciplina()}
+              onKeyDown={e => e.key === 'Enter' && addDisciplinaRapida()}
             />
-            <select className="form-input" style={{ width: 145, fontSize: 12 }} value={novaDiscAmb} onChange={e => setNovaDiscAmb(e.target.value)}>
+            <select
+              className="form-input"
+              style={{ width: 145, fontSize: 12 }}
+              value={novaDiscAmb}
+              onChange={e => setNovaDiscAmb(e.target.value)}
+            >
               <option value="">Ambiente padrão...</option>
               {projeto.ambientes.map(a => (
                 <option key={a.id} value={a.id}>{a.nome}</option>
               ))}
             </select>
-            <button type="button" className="btn btn-primary btn-sm" onClick={addDisciplina}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={addDisciplinaRapida}
+              title="Adicionar disciplina à matriz"
+            >
               <Plus size={13} /> Disciplina
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => openNewDiscModal(novaDiscNome, novaDiscAmb)}
+              title="Criar disciplina com formulário detalhado (cor, sigla, peso cognitivo, regras)"
+            >
+              <SlidersHorizontal size={13} /> Detalhada
             </button>
           </div>
         </div>
@@ -477,39 +775,75 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
               <th className="horario-sticky-corner" style={{ minWidth: 185, textAlign: 'left', padding: '10px 12px' }}>
                 Turma / Carga ({turmasVisiveis.length})
               </th>
-              {disciplinasVisiveis.map(d => (
-                <th key={d.id} style={{ textAlign: 'center', minWidth: 108, padding: '8px 6px' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-                    <span
-                      style={{
-                        padding: '2px 8px',
-                        borderRadius: 6,
-                        background: `${d.cor}22`,
-                        border: `1px solid ${d.cor}44`,
-                        color: d.cor,
-                        fontWeight: 800,
-                        fontSize: 11,
-                      }}
+              {disciplinasVisiveis.map(d => {
+                const info = cargaPorDisciplina.get(d.id)
+                const totalAulasDisc = info?.totalAulas || 0
+                const amb = d.ambientePadraoId ? projeto.ambientes.find(a => a.id === d.ambientePadraoId) : null
+                const ambIcon =
+                  amb?.tipo === 'quadra' ? '🏟️' : amb?.tipo === 'laboratorio' ? '🧪' : amb?.tipo === 'informatica' ? '💻' : amb ? '📍' : null
+
+                return (
+                  <th key={d.id} style={{ textAlign: 'center', minWidth: 110, padding: '4px 3px' }}>
+                    <button
+                      type="button"
+                      className="horario-disc-header-btn"
+                      onClick={() => openEditDiscModal(d)}
+                      title={`Clique para gerenciar ou editar: ${d.nome}\nCarga: ${totalAulasDisc} aulas em ${info?.turmasCount || 0} turmas`}
                     >
-                      {d.sigla}
-                    </span>
-                    <span
-                      title={d.nome}
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 600,
-                        color: 'hsl(var(--text-secondary))',
-                        maxWidth: 100,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {d.nome}
-                    </span>
-                  </div>
-                </th>
-              ))}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <span
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                            background: `${d.cor}22`,
+                            border: `1px solid ${d.cor}44`,
+                            color: d.cor,
+                            fontWeight: 800,
+                            fontSize: 11,
+                            letterSpacing: '0.02em',
+                          }}
+                        >
+                          {d.sigla}
+                        </span>
+                        {d.pesoCognitivo === 'alto' && (
+                          <span title="Peso cognitivo alto (prioriza manhãs e 1ºs horários)" style={{ fontSize: 10 }}>
+                            🧠
+                          </span>
+                        )}
+                        {ambIcon && (
+                          <span title={`Ambiente padrão: ${amb?.nome}`} style={{ fontSize: 10 }}>
+                            {ambIcon}
+                          </span>
+                        )}
+                        <Edit2 size={11} className="horario-disc-edit-icon" />
+                      </div>
+                      <span
+                        title={d.nome}
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: 'hsl(var(--text-secondary))',
+                          maxWidth: 102,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {d.nome}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 600,
+                          color: totalAulasDisc > 0 ? 'hsl(var(--text-muted))' : 'hsl(var(--text-disabled))',
+                        }}
+                      >
+                        {totalAulasDisc > 0 ? `${totalAulasDisc} aulas` : 'Sem aulas'}
+                      </span>
+                    </button>
+                  </th>
+                )
+              })}
             </tr>
           </thead>
           <tbody>
@@ -1113,7 +1447,7 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
         )}
       </dialog>
 
-      {/* Modal: Gerenciar Siglas, Cores e Pesos das Disciplinas */}
+      {/* Modal: Gerenciar Todas as Disciplinas (Lista, Busca, Filtros e Ações) */}
       <dialog
         ref={discDialogRef}
         aria-labelledby="disc-mgr-title"
@@ -1126,145 +1460,823 @@ export function GradeCurricularTab({ projeto, onChange }: Props) {
           border: '1px solid hsl(var(--border-default))',
           background: 'hsl(var(--bg-surface))',
           color: 'hsl(var(--text-primary))',
-          width: 'min(95vw, 760px)',
+          width: 'min(95vw, 920px)',
           maxHeight: '90vh',
           boxShadow: '0 24px 80px rgba(0,0,0,0.45)',
         }}
       >
         {discManagerOpen && (
           <div style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            {/* Header do Gerenciador */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
               <div>
-                <h1 id="disc-mgr-title" style={{ fontSize: 17, fontWeight: 800, margin: 0 }}>
+                <h1 id="disc-mgr-title" style={{ fontSize: 17, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Settings2 size={18} style={{ color: 'var(--h-accent-blue)' }} />
                   Gerenciar Disciplinas ({disciplinasUnicas.length})
                 </h1>
                 <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '3px 0 0' }}>
-                  Personalize sigla, cor na grade, ambiente padrão e prioridade nos primeiros horários
+                  Personalize siglas, cores na grade, ambiente padrão, peso cognitivo e regras de horário
                 </p>
               </div>
-              <button type="button" className="btn btn-ghost btn-icon" onClick={() => setDiscManagerOpen(false)} aria-label="Fechar">
-                <X size={16} />
-              </button>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={restaurarPadroesBNCC}
+                  title="Importar ou restaurar disciplinas padrão da BNCC que estejam faltando"
+                >
+                  <Sparkles size={13} style={{ color: 'var(--h-accent-purple)' }} /> Restaurar BNCC
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => openNewDiscModal()}
+                >
+                  <Plus size={14} /> Nova Disciplina
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  onClick={() => setDiscManagerOpen(false)}
+                  aria-label="Fechar"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
+            {/* Barra de Busca e Filtros Rápidos */}
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 8,
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '8px 12px',
+                borderRadius: 12,
+                background: 'hsl(var(--bg-elevated))',
+                border: '1px solid hsl(var(--border-subtle))',
+              }}
+            >
+              <div style={{ position: 'relative', flex: '1 1 200px', minWidth: 180 }}>
+                <Search size={13} style={{ position: 'absolute', left: 10, top: 10, color: 'hsl(var(--text-muted))' }} />
+                <input
+                  className="form-input"
+                  style={{ paddingLeft: 30, fontSize: 12, width: '100%' }}
+                  placeholder="Buscar disciplina por nome ou sigla..."
+                  value={discManagerSearch}
+                  onChange={e => setDiscManagerSearch(e.target.value)}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <select
+                  className="form-input"
+                  style={{ fontSize: 12, padding: '4px 8px', width: 130 }}
+                  value={discManagerFilterPeso}
+                  onChange={e => setDiscManagerFilterPeso(e.target.value)}
+                >
+                  <option value="todos">Todos os pesos</option>
+                  <option value="alto">Peso Alto</option>
+                  <option value="medio">Peso Médio</option>
+                  <option value="baixo">Peso Baixo</option>
+                </select>
+
+                <select
+                  className="form-input"
+                  style={{ fontSize: 12, padding: '4px 8px', width: 140 }}
+                  value={discManagerFilterUso}
+                  onChange={e => setDiscManagerFilterUso(e.target.value)}
+                >
+                  <option value="todos">Todas as matérias</option>
+                  <option value="usadas">Com aulas na grade</option>
+                  <option value="sem_uso">Sem aulas (0h)</option>
+                </select>
+
+                <select
+                  className="form-input"
+                  style={{ fontSize: 12, padding: '4px 8px', width: 145 }}
+                  value={discManagerFilterAmb}
+                  onChange={e => setDiscManagerFilterAmb(e.target.value)}
+                >
+                  <option value="todos">Todos ambientes</option>
+                  <option value="com_ambiente">Com ambiente padrão</option>
+                  <option value="sem_ambiente">Sala comum da turma</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Tabela de Disciplinas */}
             <div className="horario-sticky-table-wrap" style={{ maxHeight: 420 }}>
               <table>
                 <thead>
                   <tr>
                     <th style={{ padding: '8px 10px', textAlign: 'left' }}>Disciplina</th>
-                    <th style={{ width: 85, padding: '8px 6px', textAlign: 'center' }}>Sigla</th>
-                    <th style={{ width: 58, padding: '8px 6px', textAlign: 'center' }}>Cor</th>
-                    <th style={{ width: 120, padding: '8px 6px', textAlign: 'left' }}>Peso Cogn.</th>
-                    <th style={{ width: 155, padding: '8px 6px', textAlign: 'left' }}>Ambiente Padrão</th>
-                    <th style={{ width: 52, padding: '8px 6px', textAlign: 'center' }}>Ação</th>
+                    <th style={{ width: 80, padding: '8px 6px', textAlign: 'center' }}>Sigla</th>
+                    <th style={{ width: 50, padding: '8px 6px', textAlign: 'center' }}>Cor</th>
+                    <th style={{ width: 115, padding: '8px 6px', textAlign: 'left' }}>Peso Cogn.</th>
+                    <th style={{ width: 85, padding: '8px 6px', textAlign: 'center' }} title="Evitar posicionar nas últimas aulas do turno">
+                      Evitar Fim
+                    </th>
+                    <th style={{ width: 145, padding: '8px 6px', textAlign: 'left' }}>Ambiente Padrão</th>
+                    <th style={{ width: 110, padding: '8px 6px', textAlign: 'center' }}>Uso na Matriz</th>
+                    <th style={{ width: 95, padding: '8px 6px', textAlign: 'center' }}>Ações</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {disciplinasUnicas.map(d => (
-                    <tr key={d.id}>
-                      <td style={{ padding: '6px 10px' }}>
-                        <input
-                          className="form-input"
-                          style={{ padding: '4px 8px', fontSize: 12, fontWeight: 700 }}
-                          value={d.nome}
-                          onChange={e =>
-                            onChange({
-                              ...projeto,
-                              disciplinas: projeto.disciplinas.map(x => (x.id === d.id ? { ...x, nome: e.target.value } : x)),
-                            })
-                          }
-                        />
-                      </td>
-                      <td style={{ padding: '6px 6px' }}>
-                        <input
-                          className="form-input"
-                          maxLength={6}
-                          style={{ padding: '4px 6px', fontSize: 12, textAlign: 'center', fontWeight: 800 }}
-                          value={d.sigla}
-                          onChange={e =>
-                            onChange({
-                              ...projeto,
-                              disciplinas: projeto.disciplinas.map(x => (x.id === d.id ? { ...x, sigla: e.target.value.toUpperCase() } : x)),
-                            })
-                          }
-                        />
-                      </td>
-                      <td style={{ padding: '6px 6px', textAlign: 'center' }}>
-                        <input
-                          type="color"
-                          value={d.cor}
-                          onChange={e =>
-                            onChange({
-                              ...projeto,
-                              disciplinas: projeto.disciplinas.map(x => (x.id === d.id ? { ...x, cor: e.target.value } : x)),
-                            })
-                          }
-                          style={{ width: 32, height: 28, border: 'none', background: 'transparent', cursor: 'pointer' }}
-                        />
-                      </td>
-                      <td style={{ padding: '6px 6px' }}>
-                        <select
-                          className="form-input"
-                          style={{ padding: '4px 6px', fontSize: 12 }}
-                          value={d.pesoCognitivo || 'medio'}
-                          onChange={e =>
-                            onChange({
-                              ...projeto,
-                              disciplinas: projeto.disciplinas.map(x => (x.id === d.id ? { ...x, pesoCognitivo: e.target.value as any } : x)),
-                            })
-                          }
-                        >
-                          <option value="alto">Alto (Manhã)</option>
-                          <option value="medio">Médio</option>
-                          <option value="baixo">Baixo</option>
-                        </select>
-                      </td>
-                      <td style={{ padding: '6px 6px' }}>
-                        <select
-                          className="form-input"
-                          style={{ padding: '4px 6px', fontSize: 12 }}
-                          value={d.ambientePadraoId || ''}
-                          onChange={e =>
-                            onChange({
-                              ...projeto,
-                              disciplinas: projeto.disciplinas.map(x =>
-                                x.id === d.id ? { ...x, ambientePadraoId: e.target.value || undefined } : x
-                              ),
-                            })
-                          }
-                        >
-                          <option value="">Padrão da turma</option>
-                          {projeto.ambientes.map(a => (
-                            <option key={a.id} value={a.id}>{a.nome}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td style={{ padding: '6px 6px', textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon btn-sm"
-                          style={{ color: 'var(--h-accent-red)' }}
-                          onClick={() =>
-                            onChange({
-                              ...projeto,
-                              disciplinas: projeto.disciplinas.filter(x => x.id !== d.id),
-                              alocacoes: projeto.alocacoes.filter(a => a.disciplinaId !== d.id),
-                            })
-                          }
-                          title="Excluir disciplina"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                  {disciplinasFiltradasMgr.map(d => {
+                    const info = cargaPorDisciplina.get(d.id)
+                    const totalAulas = info?.totalAulas || 0
+                    const turmasCount = info?.turmasCount || 0
+
+                    return (
+                      <tr key={d.id}>
+                        {/* Nome da Disciplina */}
+                        <td style={{ padding: '6px 10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span
+                              style={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: '50%',
+                                background: d.cor,
+                                flexShrink: 0,
+                              }}
+                            />
+                            <input
+                              className="form-input"
+                              style={{ padding: '4px 8px', fontSize: 12, fontWeight: 700, width: '100%' }}
+                              value={d.nome}
+                              onChange={e => {
+                                const nextProj = updateDisciplinaInProjeto(projeto, { ...d, nome: e.target.value })
+                                onChange(nextProj)
+                              }}
+                            />
+                          </div>
+                        </td>
+
+                        {/* Sigla */}
+                        <td style={{ padding: '6px 6px' }}>
+                          <input
+                            className="form-input"
+                            maxLength={6}
+                            style={{
+                              padding: '4px 6px',
+                              fontSize: 12,
+                              textAlign: 'center',
+                              fontWeight: 800,
+                              textTransform: 'uppercase',
+                              color: d.cor,
+                            }}
+                            value={d.sigla}
+                            onChange={e => {
+                              const nextProj = updateDisciplinaInProjeto(projeto, {
+                                ...d,
+                                sigla: e.target.value.toUpperCase().trim(),
+                              })
+                              onChange(nextProj)
+                            }}
+                          />
+                        </td>
+
+                        {/* Cor */}
+                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>
+                          <input
+                            type="color"
+                            value={d.cor}
+                            onChange={e => {
+                              const nextProj = updateDisciplinaInProjeto(projeto, { ...d, cor: e.target.value })
+                              onChange(nextProj)
+                            }}
+                            title="Alterar cor da disciplina na grade"
+                            style={{
+                              width: 30,
+                              height: 28,
+                              borderRadius: 6,
+                              border: 'none',
+                              background: 'transparent',
+                              cursor: 'pointer',
+                            }}
+                          />
+                        </td>
+
+                        {/* Peso Cognitivo */}
+                        <td style={{ padding: '6px 6px' }}>
+                          <select
+                            className="form-input"
+                            style={{ padding: '4px 6px', fontSize: 12 }}
+                            value={d.pesoCognitivo || 'medio'}
+                            onChange={e => {
+                              const val = e.target.value as 'alto' | 'medio' | 'baixo'
+                              const nextProj = updateDisciplinaInProjeto(projeto, {
+                                ...d,
+                                pesoCognitivo: val,
+                                evitarUltimosHorarios: val === 'alto' ? true : d.evitarUltimosHorarios,
+                              })
+                              onChange(nextProj)
+                            }}
+                          >
+                            <option value="alto">🧠 Alto (Manhã)</option>
+                            <option value="medio">⚖️ Médio</option>
+                            <option value="baixo">🎨 Baixo</option>
+                          </select>
+                        </td>
+
+                        {/* Evitar Últimos Horários */}
+                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(d.evitarUltimosHorarios)}
+                            onChange={e => {
+                              const nextProj = updateDisciplinaInProjeto(projeto, {
+                                ...d,
+                                evitarUltimosHorarios: e.target.checked,
+                              })
+                              onChange(nextProj)
+                            }}
+                            title="Marque para evitar alocar esta disciplina nos últimos horários (ex: 5ª e 6ª aulas)"
+                            style={{ cursor: 'pointer' }}
+                          />
+                        </td>
+
+                        {/* Ambiente Padrão */}
+                        <td style={{ padding: '6px 6px' }}>
+                          <select
+                            className="form-input"
+                            style={{ padding: '4px 6px', fontSize: 12 }}
+                            value={d.ambientePadraoId || ''}
+                            onChange={e => {
+                              const nextProj = updateDisciplinaInProjeto(projeto, {
+                                ...d,
+                                ambientePadraoId: e.target.value || undefined,
+                              })
+                              onChange(nextProj)
+                            }}
+                          >
+                            <option value="">Sala padrão da turma</option>
+                            {projeto.ambientes.map(a => (
+                              <option key={a.id} value={a.id}>
+                                {a.nome}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+
+                        {/* Carga e Uso */}
+                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>
+                          <span
+                            className={`badge ${totalAulas > 0 ? 'badge-primary' : 'badge-subtle'}`}
+                            style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px' }}
+                            title={
+                              totalAulas > 0
+                                ? `${totalAulas} aulas semanais distribuídas em ${turmasCount} turma(s)`
+                                : 'Nenhuma turma possui esta disciplina na grade'
+                            }
+                          >
+                            {totalAulas > 0 ? `${totalAulas}h (${turmasCount}t)` : 'Sem uso'}
+                          </span>
+                        </td>
+
+                        {/* Ações */}
+                        <td style={{ padding: '6px 6px', textAlign: 'center' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon btn-sm"
+                              onClick={() => openEditDiscModal(d)}
+                              title="Editar formulário completo desta disciplina"
+                            >
+                              <Edit2 size={13} style={{ color: 'var(--h-accent-blue)' }} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon btn-sm"
+                              onClick={() => duplicarDisciplina(d)}
+                              title="Duplicar disciplina"
+                            >
+                              <Copy size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon btn-sm"
+                              style={{ color: 'var(--h-accent-red)' }}
+                              onClick={() => requestDeleteDisc(d)}
+                              title="Excluir disciplina"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {disciplinasFiltradasMgr.length === 0 && (
+                    <tr>
+                      <td colSpan={8} style={{ padding: 32, textAlign: 'center', color: 'hsl(var(--text-muted))', fontSize: 13 }}>
+                        Nenhuma disciplina corresponde aos critérios de pesquisa.
+                        <div style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setDiscManagerSearch('')
+                              setDiscManagerFilterPeso('todos')
+                              setDiscManagerFilterUso('todos')
+                              setDiscManagerFilterAmb('todos')
+                            }}
+                          >
+                            Limpar filtros
+                          </button>
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" autoFocus className="btn btn-primary btn-sm" onClick={() => setDiscManagerOpen(false)}>
+            {/* Rodapé do Gerenciador */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTop: '1px solid hsl(var(--border-subtle))' }}>
+              <span style={{ fontSize: 12, color: 'hsl(var(--text-muted))' }}>
+                Total: <strong>{disciplinasUnicas.length}</strong> disciplinas cadastradas
+              </span>
+              <button
+                type="button"
+                autoFocus
+                className="btn btn-primary btn-sm"
+                onClick={() => setDiscManagerOpen(false)}
+              >
                 <Check size={14} /> Concluir
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
+
+      {/* Modal: Criar ou Editar Disciplina Individualmente (Formulário Completo + Live Preview) */}
+      <dialog
+        ref={singleDiscDialogRef}
+        aria-labelledby="single-disc-title"
+        closedby="any"
+        onClose={() => setSingleDiscModalOpen(false)}
+        style={{
+          margin: 'auto',
+          padding: 0,
+          borderRadius: 18,
+          border: '1px solid hsl(var(--border-default))',
+          background: 'hsl(var(--bg-surface))',
+          color: 'hsl(var(--text-primary))',
+          width: 'min(95vw, 620px)',
+          maxHeight: '90vh',
+          boxShadow: '0 24px 80px rgba(0,0,0,0.45)',
+        }}
+      >
+        {singleDiscModalOpen && (
+          <form onSubmit={saveSingleDisc} style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Header do Form */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid hsl(var(--border-subtle))', paddingBottom: 12 }}>
+              <div>
+                <h1 id="single-disc-title" style={{ fontSize: 17, fontWeight: 800, margin: 0 }}>
+                  {singleDiscIsNew ? 'Criar Nova Disciplina' : `Editar Disciplina: ${singleDiscNome}`}
+                </h1>
+                <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '3px 0 0' }}>
+                  {singleDiscIsNew
+                    ? 'Adicione uma nova matéria à matriz curricular e configure suas regras pedagógicas'
+                    : 'Personalize sigla, cor, ambiente padrão e peso cognitivo no algoritmo de horário'}
+                </p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-icon" onClick={() => setSingleDiscModalOpen(false)} aria-label="Fechar">
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Live Preview Card */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                borderRadius: 12,
+                background: `${singleDiscCor}12`,
+                border: `1.5px solid ${singleDiscCor}38`,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <span
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 8,
+                    background: `${singleDiscCor}24`,
+                    border: `1px solid ${singleDiscCor}55`,
+                    color: singleDiscCor,
+                    fontWeight: 800,
+                    fontSize: 13,
+                    letterSpacing: '0.04em',
+                    flexShrink: 0,
+                  }}
+                >
+                  {singleDiscSigla || 'SIGLA'}
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 800,
+                      color: 'hsl(var(--text-primary))',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {singleDiscNome || 'Nome da Disciplina'}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', display: 'flex', gap: 8, marginTop: 2 }}>
+                    <span>
+                      {singleDiscPeso === 'alto' ? '🧠 Peso Alto' : singleDiscPeso === 'baixo' ? '🎨 Peso Baixo' : '⚖️ Peso Médio'}
+                    </span>
+                    {singleDiscEvitarFim && <span>• ⏰ Evita últimos horários</span>}
+                    {singleDiscAmb && (
+                      <span>• 📍 {projeto.ambientes.find(a => a.id === singleDiscAmb)?.nome || 'Ambiente'}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <span style={{ fontSize: 10, fontWeight: 700, color: singleDiscCor, flexShrink: 0 }}>
+                Preview na Grade
+              </span>
+            </div>
+
+            {/* Nome da Disciplina + Sigla */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 12 }}>
+              <div>
+                <label className="form-label">
+                  Nome da Disciplina <span style={{ color: 'var(--h-accent-red)' }}>*</span>
+                </label>
+                <input
+                  autoFocus
+                  required
+                  className="form-input"
+                  placeholder="Ex: Robótica e Pensamento Computacional"
+                  value={singleDiscNome}
+                  onChange={e => {
+                    const val = e.target.value
+                    setSingleDiscNome(val)
+                    if (singleDiscIsNew && !singleDiscCustomSigla) {
+                      setSingleDiscSigla(gerarSiglaDisciplina(val))
+                    }
+                  }}
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label className="form-label" style={{ margin: 0 }}>
+                    Sigla (até 6)
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '0 4px', fontSize: 10, height: 18 }}
+                    onClick={() => {
+                      setSingleDiscSigla(gerarSiglaDisciplina(singleDiscNome))
+                      setSingleDiscCustomSigla(false)
+                    }}
+                    title="Regerar sigla sugerida com base no nome"
+                  >
+                    <Wand2 size={10} /> Auto
+                  </button>
+                </div>
+                <input
+                  maxLength={6}
+                  className="form-input"
+                  style={{ fontWeight: 800, textAlign: 'center', textTransform: 'uppercase', color: singleDiscCor }}
+                  placeholder="ROB"
+                  value={singleDiscSigla}
+                  onChange={e => {
+                    setSingleDiscSigla(e.target.value.toUpperCase().trim())
+                    setSingleDiscCustomSigla(true)
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Seletor de Cor da Disciplina */}
+            <div>
+              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Palette size={13} /> Cor da Disciplina na Grade
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {PALETTE.map(cor => {
+                  const isChecked = singleDiscCor.toLowerCase() === cor.toLowerCase()
+                  return (
+                    <button
+                      key={cor}
+                      type="button"
+                      className="horario-color-swatch-btn"
+                      aria-checked={isChecked}
+                      style={{ background: cor }}
+                      onClick={() => setSingleDiscCor(cor)}
+                      title={`Selecionar cor ${cor}`}
+                    >
+                      {isChecked && <Check size={14} color="#ffffff" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.6))' }} />}
+                    </button>
+                  )
+                })}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 6 }}>
+                  <input
+                    type="color"
+                    value={singleDiscCor}
+                    onChange={e => setSingleDiscCor(e.target.value)}
+                    style={{ width: 30, height: 28, borderRadius: 6, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                    title="Escolher cor personalizada"
+                  />
+                  <span style={{ fontSize: 11, fontFamily: 'monospace', color: 'hsl(var(--text-muted))' }}>
+                    {singleDiscCor}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Peso Cognitivo */}
+            <div>
+              <label className="form-label">
+                Peso Cognitivo no Horário (Importância de Posicionamento)
+              </label>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="horario-weight-card"
+                  data-selected={singleDiscPeso === 'alto'}
+                  onClick={() => {
+                    setSingleDiscPeso('alto')
+                    setSingleDiscEvitarFim(true)
+                  }}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span>🧠</span> Alto (1ºs horários)
+                  </div>
+                  <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>
+                    Prioriza 1ª, 2ª e 3ª aulas da manhã quando o foco é maior (Matemática, Física, Redação).
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="horario-weight-card"
+                  data-selected={singleDiscPeso === 'medio'}
+                  onClick={() => setSingleDiscPeso('medio')}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span>⚖️</span> Médio (Equilibrado)
+                  </div>
+                  <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>
+                    Distribuição balanceada ao longo do dia (História, Geografia, Biologia, Inglês).
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="horario-weight-card"
+                  data-selected={singleDiscPeso === 'baixo'}
+                  onClick={() => {
+                    setSingleDiscPeso('baixo')
+                    setSingleDiscEvitarFim(false)
+                  }}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span>🎨</span> Baixo (Flexível)
+                  </div>
+                  <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>
+                    Flexível, excelente para os últimos horários do turno (Artes, Ed. Física, Projetos).
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Evitar Últimos Horários + Ambiente Padrão */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div>
+                <label className="form-label">Ambiente Especial Padrão</label>
+                <select
+                  className="form-input"
+                  value={singleDiscAmb}
+                  onChange={e => setSingleDiscAmb(e.target.value)}
+                >
+                  <option value="">Sala padrão da turma</option>
+                  {projeto.ambientes.map(a => (
+                    <option key={a.id} value={a.id}>
+                      {a.nome}
+                    </option>
+                  ))}
+                </select>
+                <p style={{ fontSize: 11, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
+                  Ex: Quadra para Ed. Física, Laboratório para Ciências
+                </p>
+              </div>
+
+              <div>
+                <label className="form-label">Restrição de Fim de Turno</label>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'hsl(var(--bg-elevated))',
+                    border: '1px solid hsl(var(--border-subtle))',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={singleDiscEvitarFim}
+                    onChange={e => setSingleDiscEvitarFim(e.target.checked)}
+                  />
+                  <span>Evitar 5ª e 6ª aulas</span>
+                </label>
+                <p style={{ fontSize: 11, color: 'hsl(var(--text-muted))', margin: '4px 0 0' }}>
+                  O otimizador penalizará aulas desta disciplina no fim do turno
+                </p>
+              </div>
+            </div>
+
+            {/* Estatísticas de uso na escola (quando editando) */}
+            {!singleDiscIsNew && (
+              <div
+                style={{
+                  padding: 10,
+                  borderRadius: 10,
+                  background: 'hsl(var(--bg-elevated))',
+                  border: '1px solid hsl(var(--border-subtle))',
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+                  Uso Atual na Escola:
+                </div>
+                {(() => {
+                  const info = cargaPorDisciplina.get(singleDiscId)
+                  if (!info || info.totalAulas === 0) {
+                    return (
+                      <span style={{ fontSize: 12, color: 'hsl(var(--text-muted))' }}>
+                        Esta disciplina ainda não possui aulas alocadas em nenhuma turma.
+                      </span>
+                    )
+                  }
+                  return (
+                    <div>
+                      <div style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', marginBottom: 6 }}>
+                        Alocada em <strong>{info.turmasCount} turma(s)</strong>, totalizando{' '}
+                        <strong>{info.totalAulas} aulas semanais</strong>.
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {info.turmas.map(t => (
+                          <span
+                            key={t.id}
+                            className="badge badge-subtle"
+                            style={{ fontSize: 10, fontWeight: 600 }}
+                          >
+                            {t.nome}: {t.aulas}h
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })()}
+              </div>
+            )}
+
+            {/* Rodapé do Form */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTop: '1px solid hsl(var(--border-subtle))' }}>
+              {!singleDiscIsNew ? (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    const disc = projeto.disciplinas.find(d => d.id === singleDiscId)
+                    if (disc) requestDeleteDisc(disc)
+                  }}
+                >
+                  <Trash2 size={13} /> Excluir Disciplina
+                </button>
+              ) : (
+                <div />
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSingleDiscModalOpen(false)}>
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm">
+                  <Check size={14} /> {singleDiscIsNew ? 'Adicionar Disciplina' : 'Salvar Alterações'}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </dialog>
+
+      {/* Modal: Confirmação de Exclusão de Disciplina */}
+      <dialog
+        ref={deleteConfirmDialogRef}
+        aria-labelledby="delete-confirm-title"
+        closedby="any"
+        onClose={() => setDeleteConfirmOpen(false)}
+        style={{
+          margin: 'auto',
+          padding: 0,
+          borderRadius: 18,
+          border: '1px solid hsl(var(--border-default))',
+          background: 'hsl(var(--bg-surface))',
+          color: 'hsl(var(--text-primary))',
+          width: 'min(92vw, 480px)',
+          boxShadow: '0 24px 80px rgba(0,0,0,0.5)',
+        }}
+      >
+        {deleteConfirmOpen && discToDelete && (
+          <div style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: 'var(--h-accent-red-soft)',
+                  border: '1px solid var(--h-accent-red-border)',
+                  color: 'var(--h-accent-red)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <h1 id="delete-confirm-title" style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>
+                  Excluir Disciplina?
+                </h1>
+                <p style={{ fontSize: 12, color: 'hsl(var(--text-muted))', margin: '2px 0 0' }}>
+                  {discToDelete.sigla} • {discToDelete.nome}
+                </p>
+              </div>
+            </div>
+
+            {(() => {
+              const info = cargaPorDisciplina.get(discToDelete.id)
+              const totalAulas = info?.totalAulas || 0
+              const turmasCount = info?.turmasCount || 0
+
+              if (totalAulas > 0) {
+                return (
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: 'var(--h-accent-red-soft)',
+                      border: '1px solid var(--h-accent-red-border)',
+                      fontSize: 12,
+                      color: 'hsl(var(--text-primary))',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <strong>Atenção:</strong> Esta disciplina está sendo utilizada em{' '}
+                    <strong>{turmasCount} turma(s)</strong>, somando um total de{' '}
+                    <strong>{totalAulas} aulas semanais</strong>.
+                    <div style={{ marginTop: 6, color: 'var(--h-accent-red)', fontWeight: 700 }}>
+                      Ao confirmar, todas as {totalAulas} aulas serão removidas da matriz curricular e dos horários gerados!
+                    </div>
+                  </div>
+                )
+              }
+              return (
+                <p style={{ fontSize: 13, color: 'hsl(var(--text-secondary))', margin: 0 }}>
+                  Tem certeza que deseja remover esta disciplina? Esta matéria não possui aulas ativas na matriz.
+                </p>
+              )
+            })()}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 6, borderTop: '1px solid hsl(var(--border-subtle))' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setDeleteConfirmOpen(false)
+                  setDiscToDelete(null)
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={confirmDeleteDisc}
+              >
+                <Trash2 size={13} /> Sim, Excluir Disciplina
               </button>
             </div>
           </div>
