@@ -33,6 +33,7 @@ import {
   readEditCookieToken,
   attachEditCookieHeader,
 } from '@/lib/server/gpFormSecurity'
+import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -328,35 +329,25 @@ export async function POST(
     const isPublicForm = Boolean(
       form.settings?.publicLink || form.settings?.requireLogin === false
     )
-    const isAcceptingResponses =
-      form.status === 'ativo' || (form.status === 'rascunho' && isPublicForm)
+    const closureState = getFormClosureState(form)
 
-    if (!isAcceptingResponses && !isAdmin) {
-      const msg =
-        form.status === 'encerrado'
-          ? 'Este formulário foi encerrado e não está mais aceitando respostas.'
-          : 'Este formulário não está aceitando novas respostas no momento.'
+    if (closureState.isClosed) {
       return NextResponse.json(
-        { error: msg },
+        {
+          error:
+            closureState.message ||
+            'Este formulário não está aceitando novas respostas no momento.',
+          code: 'FORM_CLOSED',
+        },
         { status: 400 }
       )
     }
 
-    // Auto-promote draft to active if responses are incoming through an open form
+    // Auto-promote draft to active only if open & within deadline
     if (form.status === 'rascunho' && isPublicForm) {
       form.status = 'ativo'
       forms[formIdx] = { ...form, status: 'ativo' }
       saveAllGPForms(forms).catch(() => {})
-    }
-
-    if (form.settings?.deadline && !isAdmin) {
-      const deadlineDate = new Date(form.settings.deadline + 'T23:59:59')
-      if (!isNaN(deadlineDate.getTime()) && new Date() > deadlineDate) {
-        return NextResponse.json(
-          { error: 'O prazo para responder a este formulário já foi encerrado.' },
-          { status: 400 }
-        )
-      }
     }
 
     const rawSafeAnswers = answers && typeof answers === 'object' ? answers : {}
@@ -824,6 +815,18 @@ export async function PUT(
     )
 
     if (!isAdmin) {
+      const closureState = getFormClosureState(form)
+      if (closureState.isClosed) {
+        return NextResponse.json(
+          {
+            error:
+              closureState.message ||
+              'Este formulário foi encerrado e não permite mais alterações nas respostas.',
+            code: 'FORM_CLOSED',
+          },
+          { status: 403 }
+        )
+      }
       if (form.settings?.allowEditOwnResponse === false) {
         return NextResponse.json(
           { error: 'Este formulário não permite alteração das respostas após o envio.' },

@@ -26,6 +26,7 @@ import {
   saveFormRecoveryMap,
   verifyFormEditToken,
 } from '@/lib/server/gpFormSecurity'
+import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -82,6 +83,8 @@ export async function POST(
         { status: 403 }
       )
     }
+
+    const closureState = getFormClosureState(form)
 
     const resolvedId = resolveTargetIdentifier(body.identifierType, body.identifierValue)
     if (!resolvedId) {
@@ -145,7 +148,10 @@ export async function POST(
           count: sortedMatches.length,
           identifierKey: resolvedId.key,
           maskedIdentifier: maskIdentifierForUi(resolvedId.type, resolvedId.normalizedValue),
-          allowEditOwnResponse: form.settings?.allowEditOwnResponse !== false,
+          allowEditOwnResponse:
+            !closureState.isClosed && form.settings?.allowEditOwnResponse !== false,
+          formClosed: closureState.isClosed,
+          closureMessage: closureState.isClosed ? closureState.message : undefined,
           response: sanitizeFormResponseForClient(unlockedTarget),
           _editToken: cookieAuth!.editToken,
         })
@@ -159,10 +165,25 @@ export async function POST(
         identifierKey: resolvedId.key,
         maskedIdentifier: maskIdentifierForUi(resolvedId.type, resolvedId.normalizedValue),
         protocolHint: maskProtocolForUi(latestMatch.protocol),
-        allowEditOwnResponse: form.settings?.allowEditOwnResponse !== false,
-        canSendEmailOtp: Boolean(candidateEmail),
+        allowEditOwnResponse:
+          !closureState.isClosed && form.settings?.allowEditOwnResponse !== false,
+        formClosed: closureState.isClosed,
+        closureMessage: closureState.isClosed ? closureState.message : undefined,
+        canSendEmailOtp: !closureState.isClosed && Boolean(candidateEmail),
         maskedEmail: candidateEmail ? maskIdentifierForUi('email', candidateEmail) : '',
       })
+    }
+
+    if (closureState.isClosed) {
+      return NextResponse.json(
+        {
+          error:
+            closureState.message ||
+            'Este formulário já foi encerrado e não permite alterações após o prazo.',
+          code: 'FORM_CLOSED',
+        },
+        { status: 403 }
+      )
     }
 
     if (form.settings?.allowEditOwnResponse === false) {

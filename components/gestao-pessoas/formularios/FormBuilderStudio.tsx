@@ -35,6 +35,7 @@ import {
   User,
   Globe,
   Paperclip,
+  Clock,
 } from 'lucide-react'
 import {
   GPForm,
@@ -48,6 +49,7 @@ import {
   FORM_CATEGORIES,
 } from '@/lib/gestao-pessoas/formulariosTypes'
 import { FORM_FILE_PRESETS } from '@/lib/gestao-pessoas/formFileUtils'
+import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
 import { FormRenderer } from './FormRenderer'
 import { FormAnalyticsDashboard } from './FormAnalyticsDashboard'
 import {
@@ -135,6 +137,7 @@ export function FormBuilderStudio({
   const [isReorderSectionsOpen, setIsReorderSectionsOpen] = useState(false)
 
   const primaryColor = form.theme?.primaryColor || '#4f46e5'
+  const closureState = getFormClosureState(form)
 
   // Auto-save: whenever form changes, debounce a background save after 1800ms
   // so the user never loses images or edits even if they navigate away or refresh
@@ -658,6 +661,27 @@ export function FormBuilderStudio({
                 title="Qualquer pessoa com o link pode entrar e responder sem estar logada"
               >
                 <Globe size={13} /> Link Público Aberto
+              </span>
+            )}
+
+            {form.status === 'ativo' && closureState.isDeadlineExpired && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 99,
+                  background: '#fef2f2',
+                  border: '1.5px solid #fca5a5',
+                  color: '#b91c1c',
+                  fontSize: 12.5,
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                }}
+                title="A data limite expirou — o link não aceita novas respostas"
+              >
+                <Clock size={13} /> Prazo Vencido ({closureState.formattedDeadline})
               </span>
             )}
           </div>
@@ -3003,8 +3027,14 @@ export function FormBuilderStudio({
             style={{
               padding: '18px 22px',
               borderRadius: 16,
-              background: form.status === 'ativo' ? '#f0fdf4' : '#fef2f2',
-              border: form.status === 'ativo' ? '2px solid #16a34a' : '2px solid #ef4444',
+              background:
+                form.status === 'ativo' && !closureState.isDeadlineExpired
+                  ? '#f0fdf4'
+                  : '#fef2f2',
+              border:
+                form.status === 'ativo' && !closureState.isDeadlineExpired
+                  ? '2px solid #16a34a'
+                  : '2px solid #ef4444',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
@@ -3013,23 +3043,43 @@ export function FormBuilderStudio({
             }}
           >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 15.5, fontWeight: 800, color: '#0f172a' }}>
-                <span>{form.status === 'ativo' ? '🟢 Aceitando Novas Respostas' : '⏸️ Respostas Pausadas / Encerrado'}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 15.5, fontWeight: 800, color: '#0f172a', flexWrap: 'wrap' }}>
+                <span>
+                  {form.status === 'ativo' && !closureState.isDeadlineExpired
+                    ? '🟢 Aceitando Novas Respostas'
+                    : form.status === 'ativo' && closureState.isDeadlineExpired
+                    ? '⏰ Prazo Limite Encerrado (Link Bloqueado)'
+                    : '⏸️ Respostas Pausadas / Encerrado'}
+                </span>
                 <span
                   style={{
                     fontSize: 11.5,
                     fontWeight: 800,
                     padding: '3px 10px',
                     borderRadius: 99,
-                    background: form.status === 'ativo' ? '#dcfce7' : '#fee2e2',
-                    color: form.status === 'ativo' ? '#15803d' : '#b91c1c',
+                    background:
+                      form.status === 'ativo' && !closureState.isDeadlineExpired
+                        ? '#dcfce7'
+                        : '#fee2e2',
+                    color:
+                      form.status === 'ativo' && !closureState.isDeadlineExpired
+                        ? '#15803d'
+                        : '#b91c1c',
                   }}
                 >
-                  {form.status === 'ativo' ? 'Ativo' : form.status === 'encerrado' ? 'Encerrado' : 'Rascunho'}
+                  {form.status === 'ativo' && closureState.isDeadlineExpired
+                    ? 'Prazo Vencido'
+                    : form.status === 'ativo'
+                    ? 'Ativo'
+                    : form.status === 'encerrado'
+                    ? 'Encerrado'
+                    : 'Rascunho'}
                 </span>
               </div>
               <div style={{ fontSize: 13, color: '#475569', marginTop: 4 }}>
-                {form.status === 'ativo'
+                {form.status === 'ativo' && closureState.isDeadlineExpired
+                  ? `O status está como Ativo, mas a data limite (${closureState.formattedDeadline}) já passou. O link público e os colaboradores não podem mais responder até que você estenda ou remova a data limite.`
+                  : form.status === 'ativo'
                   ? 'O formulário está aberto para receber respostas pelo link ou no sistema.'
                   : 'O recebimento de respostas está suspenso. Marque para abrir o formulário.'}
               </div>
@@ -3191,8 +3241,30 @@ export function FormBuilderStudio({
                     settings: { ...prev.settings, deadline: e.target.value },
                   }))
                 }
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: closureState.isDeadlineExpired
+                    ? '1.5px solid #ef4444'
+                    : '1px solid #cbd5e1',
+                  boxSizing: 'border-box',
+                }}
               />
+              {closureState.formattedDeadline && (
+                <p
+                  style={{
+                    margin: '6px 0 0',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: closureState.isDeadlineExpired ? '#dc2626' : '#059669',
+                  }}
+                >
+                  {closureState.isDeadlineExpired
+                    ? `Prazo vencido em ${closureState.formattedDeadline} — o link está bloqueado para novas respostas.`
+                    : `Aceita respostas até 23:59 de ${closureState.formattedDeadline} (horário de Campo Grande/MS).`}
+                </p>
+              )}
             </div>
 
             <div>

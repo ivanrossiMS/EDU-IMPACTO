@@ -22,6 +22,7 @@ import {
 } from '@/lib/gestao-pessoas/formFileUtils'
 import { resolveMimeType } from '@/lib/upload/mimeUtils'
 import { FormField, GPForm } from '@/lib/gestao-pessoas/formulariosTypes'
+import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -103,29 +104,19 @@ async function authorizeUploadAccess(
   }
 
   const isPublicForm = Boolean(form.settings?.publicLink || form.settings?.requireLogin === false)
-  const isAccepting =
-    form.status === 'ativo' || (form.status === 'rascunho' && isPublicForm)
+  const closureState = getFormClosureState(form)
 
-  if (!isAccepting) {
+  if (closureState.isClosed) {
     return {
       ok: false,
       response: NextResponse.json(
-        { error: 'Este formulário não está aceitando envios no momento.' },
-        { status: 403 }
+        {
+          error:
+            closureState.message ||
+            'Este formulário não está aceitando envios no momento.',
+        },
+        { status: closureState.reason === 'deadline_expired' ? 400 : 403 }
       ),
-    }
-  }
-
-  if (form.settings?.deadline) {
-    const deadlineDate = new Date(form.settings.deadline + 'T23:59:59')
-    if (!isNaN(deadlineDate.getTime()) && new Date() > deadlineDate) {
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { error: 'O prazo para responder a este formulário já foi encerrado.' },
-          { status: 400 }
-        ),
-      }
     }
   }
 

@@ -62,6 +62,7 @@ import {
   getFieldFileConstraints,
   normalizeFileAttachments,
 } from '@/lib/gestao-pessoas/formFileUtils'
+import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
 
 interface ColaboradorOption {
   id: string
@@ -311,6 +312,7 @@ export function FormRenderer({
   const draftStorageKey = `gp_form_draft_${form.id}_${effectiveUser?.id || 'anon'}`
   const startTimeRef = useRef<number>(Date.now())
   const isPublicForm = Boolean(form.settings?.publicLink || form.settings?.requireLogin === false)
+  const closureState = useMemo(() => getFormClosureState(form), [form])
 
   const [answers, setAnswers] = useState<Record<string, any>>(() => {
     if (editingResponse?.answers) {
@@ -474,7 +476,11 @@ export function FormRenderer({
     hasClearedLocalSession,
   ])
 
+  const isBlockedByClosure =
+    !isPreview && !isManualMode && !editingResponse && closureState.isClosed
+
   const handleStartEditing = () => {
+    if (isBlockedByClosure) return
     const targetResp = submittedResponse || form.myResponse || localSavedResponse
     if (!targetResp) return
     setEditingSelfResponse(targetResp)
@@ -703,6 +709,7 @@ export function FormRenderer({
   }
 
   const handleSendAnotherResponse = () => {
+    if (isBlockedByClosure) return
     setSubmittedResponse(null)
     setEditingSelfResponse(null)
     setAnswers({})
@@ -1175,6 +1182,14 @@ export function FormRenderer({
   const submitForm = async (addAnother = false) => {
     setSubmitError('')
 
+    if (isBlockedByClosure) {
+      setSubmitError(
+        closureState.message ||
+          'Este formulário foi encerrado e não está mais aceitando respostas.'
+      )
+      return
+    }
+
     if (Object.values(uploadingFields).some(Boolean)) {
       setSubmitError('Aguarde a conclusão do envio do(s) arquivo(s) antes de finalizar o formulário.')
       return
@@ -1398,7 +1413,8 @@ export function FormRenderer({
   // CONFIRMATION / RECEIPT VIEW AFTER SUBMISSION
   // ---------------------------------------------------------------------------
   if (submittedResponse) {
-    const isEditAllowed = form.settings?.allowEditOwnResponse !== false
+    const isEditAllowed =
+      !isBlockedByClosure && form.settings?.allowEditOwnResponse !== false
 
     const headerTitleText = isJustUpdated
       ? 'Alterações salvas com sucesso!'
@@ -1498,11 +1514,35 @@ export function FormRenderer({
               </div>
               <div style={{ fontSize: 13.5, color: '#047857', marginTop: 4, lineHeight: 1.5 }}>
                 {isReturningRespondent
-                  ? `Identificamos que você já enviou sua resposta anteriormente em ${new Date(submittedResponse.submittedAt).toLocaleString('pt-BR')}. Seus dados estão salvos com segurança. Você pode editar suas respostas clicando no botão abaixo.`
+                  ? isEditAllowed
+                    ? `Identificamos que você já enviou sua resposta anteriormente em ${new Date(submittedResponse.submittedAt).toLocaleString('pt-BR')}. Seus dados estão salvos com segurança. Você pode editar suas respostas clicando no botão abaixo.`
+                    : `Identificamos que você já enviou sua resposta anteriormente em ${new Date(submittedResponse.submittedAt).toLocaleString('pt-BR')}. Seus dados estão salvos com segurança.`
                   : 'Todas as suas respostas foram computadas e gravadas com sucesso no banco de dados da instituição. Seu comprovante digital oficial foi gerado abaixo.'}
               </div>
             </div>
           </div>
+
+          {isBlockedByClosure && (
+            <div
+              style={{
+                background: '#fef2f2',
+                border: '1.5px solid #fecaca',
+                borderRadius: 16,
+                padding: '14px 18px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                color: '#991b1b',
+                fontSize: 13.5,
+                fontWeight: 600,
+              }}
+            >
+              <Lock size={18} color="#dc2626" style={{ flexShrink: 0 }} />
+              <span>
+                {closureState.message} Novas respostas e alterações não estão mais disponíveis.
+              </span>
+            </div>
+          )}
 
           {/* Destaque de Edição: Botão grande para Editar Respostas */}
           {isEditAllowed && (
@@ -1810,9 +1850,10 @@ export function FormRenderer({
           )}
 
           {/* Action Buttons */}
-          {((isPublicForm && !isManualMode && !effectiveUser && !isPreview) ||
-            form.settings?.allowMultipleResponses ||
-            isAdmin) && (
+          {!isBlockedByClosure &&
+            ((isPublicForm && !isManualMode && !effectiveUser && !isPreview) ||
+              form.settings?.allowMultipleResponses ||
+              isAdmin) && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'center', marginTop: 4 }}>
               {isPublicForm && !isManualMode && !effectiveUser && !isPreview && (
                 <button
@@ -3269,6 +3310,210 @@ export function FormRenderer({
   const sections = form.sections || []
   const activeSection = sections[currentSectionIdx] || sections[0]
 
+  // ---------------------------------------------------------------------------
+  // CLOSED / DEADLINE EXPIRED SCREEN (Blocks link access for new responses)
+  // ---------------------------------------------------------------------------
+  if (isBlockedByClosure) {
+    const closureHeading =
+      closureState.reason === 'deadline_expired'
+        ? 'Prazo de Resposta Encerrado'
+        : closureState.reason === 'status_rascunho'
+        ? 'Formulário Indisponível no Momento'
+        : 'Formulário Encerrado'
+
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        style={{
+          maxWidth: 740,
+          margin: '24px auto',
+          background: '#ffffff',
+          borderRadius: 28,
+          border: '1px solid #e2e8f0',
+          boxShadow: '0 20px 50px rgba(15, 23, 42, 0.08)',
+          overflow: 'hidden',
+          fontFamily,
+        }}
+      >
+        <div
+          style={{
+            background: form.theme?.headerGradient || primaryColor,
+            padding: '32px 32px 28px',
+            color: form.theme?.headerTitleColor || '#ffffff',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
+            <span
+              style={{
+                padding: '4px 12px',
+                borderRadius: 99,
+                background: 'rgba(255,255,255,0.22)',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              {form.category || 'Gestão de Pessoas'}
+            </span>
+            <span
+              style={{
+                padding: '4px 12px',
+                borderRadius: 99,
+                background: 'rgba(239, 68, 68, 0.85)',
+                color: '#ffffff',
+                fontSize: 12,
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+            >
+              <Lock size={12} /> {closureState.reason === 'deadline_expired' ? 'Prazo Encerrado' : 'Encerrado'}
+            </span>
+          </div>
+
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 25,
+              fontWeight: 900,
+              lineHeight: 1.25,
+              color: form.theme?.headerTitleColor || '#ffffff',
+            }}
+          >
+            {form.title}
+          </h1>
+          {form.subtitle && (
+            <p
+              style={{
+                margin: '8px 0 0',
+                fontSize: 15,
+                fontWeight: 600,
+                opacity: 0.92,
+                color:
+                  form.theme?.headerSubtitleColor ||
+                  form.theme?.headerTitleColor ||
+                  '#ffffff',
+              }}
+            >
+              {form.subtitle}
+            </p>
+          )}
+        </div>
+
+        <div
+          style={{
+            padding: '40px 32px',
+            textAlign: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 16,
+          }}
+        >
+          <div
+            style={{
+              width: 74,
+              height: 74,
+              borderRadius: '50%',
+              background: '#fef2f2',
+              border: '2px solid #fecaca',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#dc2626',
+            }}
+          >
+            {closureState.reason === 'deadline_expired' ? (
+              <Clock size={34} />
+            ) : (
+              <Lock size={34} />
+            )}
+          </div>
+
+          <h2 style={{ margin: 0, fontSize: 23, fontWeight: 900, color: '#0f172a' }}>
+            {closureHeading}
+          </h2>
+
+          <p
+            style={{
+              margin: 0,
+              maxWidth: 520,
+              fontSize: 15,
+              color: '#475569',
+              lineHeight: 1.6,
+            }}
+          >
+            {closureState.message} Este formulário não está mais aceitando novas respostas nem alterações pelo link.
+          </p>
+
+          {closureState.formattedDeadline && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '8px 16px',
+                borderRadius: 99,
+                background: '#f8fafc',
+                border: '1px solid #cbd5e1',
+                color: '#334155',
+                fontSize: 13.5,
+                fontWeight: 700,
+              }}
+            >
+              <Calendar size={15} color="#dc2626" />
+              <span>Data limite de encerramento: {closureState.formattedDeadline}</span>
+            </div>
+          )}
+
+          {isAdmin && (
+            <div
+              style={{
+                marginTop: 8,
+                maxWidth: 560,
+                padding: '14px 18px',
+                borderRadius: 14,
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                fontSize: 13,
+                lineHeight: 1.5,
+                textAlign: 'left',
+              }}
+            >
+              <strong>Aviso ao Gestor/RH:</strong> O link de respostas está bloqueado porque{' '}
+              {closureState.reason === 'deadline_expired'
+                ? `a data limite (${closureState.formattedDeadline}) já foi atingida`
+                : 'o formulário está encerrado/pausado'}
+              . Para reabrir para respostas, clique em <strong>Editar Formulário</strong> acima e atualize a data limite ou o status. Para registrar fichas físicas manualmente, use <strong>+ Adicionar Resposta Manual</strong>.
+            </div>
+          )}
+
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              style={{
+                marginTop: 10,
+                padding: '11px 24px',
+                borderRadius: 12,
+                border: '1px solid #cbd5e1',
+                background: '#0f172a',
+                color: '#ffffff',
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              ← Voltar
+            </button>
+          )}
+        </div>
+      </motion.div>
+    )
+  }
+
   return (
     <div
       style={{
@@ -3280,6 +3525,28 @@ export function FormRenderer({
         gap: 20,
       }}
     >
+      {isPreview && closureState.isClosed && (
+        <div
+          style={{
+            background: '#fffbeb',
+            borderRadius: 16,
+            border: '1.5px solid #f59e0b',
+            padding: '14px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            color: '#92400e',
+            fontSize: 13.5,
+            fontWeight: 600,
+          }}
+        >
+          <Clock size={18} color="#d97706" style={{ flexShrink: 0 }} />
+          <span>
+            <strong>Pré-visualização (Formulário Encerrado):</strong> {closureState.message} Visitantes que abrirem o link verão o aviso de encerramento.
+          </span>
+        </div>
+      )}
+
       {/* PUBLIC ACCESS NOTICE & IDENTIFIER RECOVERY AT THE VERY TOP OF THE HEADER */}
       {!effectiveUser &&
         !isManualMode &&
@@ -3858,6 +4125,11 @@ export function FormRenderer({
                 <p style={{ margin: 0, fontSize: 12.5, color: '#047857' }}>
                   Selecione um colaborador cadastrado no sistema ou preencha os dados manualmente abaixo.
                 </p>
+                {closureState.isClosed && (
+                  <p style={{ margin: '4px 0 0', fontSize: 12, fontWeight: 700, color: '#b45309' }}>
+                    Observação: {closureState.message} O lançamento administrativo manual continua liberado para Gestores/RH.
+                  </p>
+                )}
               </div>
             </div>
           </div>

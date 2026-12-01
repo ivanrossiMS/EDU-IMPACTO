@@ -38,6 +38,7 @@ import {
 import { FormBuilderStudio } from '@/components/gestao-pessoas/formularios/FormBuilderStudio'
 import { FormRenderer } from '@/components/gestao-pessoas/formularios/FormRenderer'
 import { stripHtmlToPlainText } from '@/components/gestao-pessoas/formularios/FormRichTextEditor'
+import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
 
 export default function GestaoPessoasFormulariosPage() {
   const router = useRouter()
@@ -282,21 +283,24 @@ export default function GestaoPessoasFormulariosPage() {
 
   // Stats
   const stats = useMemo(() => {
-    const ativos = forms.filter(f => f.status === 'ativo').length
+    const ativos = forms.filter(f => !getFormClosureState(f).isClosed).length
     const totalRespostas = forms.reduce((acc, f) => acc + (f.respostasCount || 0), 0)
-    const pendentesParaMim = forms.filter(f => f.status === 'ativo' && !f.myResponse).length
+    const pendentesParaMim = forms.filter(
+      f => !getFormClosureState(f).isClosed && !f.myResponse
+    ).length
     const respondidosPorMim = forms.filter(f => Boolean(f.myResponse)).length
     return { ativos, totalRespostas, pendentesParaMim, respondidosPorMim }
   }, [forms])
 
   const filteredForms = useMemo(() => {
     return forms.filter(f => {
-      if (statusTab === 'ativos' && f.status !== 'ativo') return false
-      if (statusTab === 'pendentes_mim' && (f.status !== 'ativo' || Boolean(f.myResponse)))
+      const closure = getFormClosureState(f)
+      if (statusTab === 'ativos' && closure.isClosed) return false
+      if (statusTab === 'pendentes_mim' && (closure.isClosed || Boolean(f.myResponse)))
         return false
       if (statusTab === 'respondidos_mim' && !f.myResponse) return false
       if (statusTab === 'rascunhos' && f.status !== 'rascunho') return false
-      if (statusTab === 'encerrados' && f.status !== 'encerrado') return false
+      if (statusTab === 'encerrados' && closure.effectiveStatus !== 'encerrado') return false
       if (categoryFilter !== 'todas' && f.category !== categoryFilter) return false
 
       if (searchQuery.trim()) {
@@ -962,6 +966,7 @@ export default function GestaoPessoasFormulariosPage() {
               0
             )
             const hasResponded = Boolean(f.myResponse)
+            const closure = getFormClosureState(f)
 
             return (
               <motion.div
@@ -1064,13 +1069,17 @@ export default function GestaoPessoasFormulariosPage() {
                           style={{
                             padding: '3px 10px',
                             borderRadius: 99,
-                            background: 'rgba(255,255,255,0.22)',
+                            background: closure.isClosed
+                              ? 'rgba(239, 68, 68, 0.38)'
+                              : 'rgba(255,255,255,0.22)',
                             color: '#ffffff',
                             fontSize: 11,
                             fontWeight: 700,
                           }}
                         >
-                          {f.status === 'ativo'
+                          {closure.reason === 'deadline_expired'
+                            ? '⏰ Prazo Encerrado'
+                            : closure.effectiveStatus === 'ativo'
                             ? '🟢 Ativo'
                             : f.status === 'rascunho'
                             ? '🟡 Rascunho'
@@ -1149,6 +1158,21 @@ export default function GestaoPessoasFormulariosPage() {
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         <Layers size={15} color="#0ea5e9" /> {f.sections.length} seção(ões)
                       </span>
+                      {closure.formattedDeadline && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            color: closure.isDeadlineExpired ? '#dc2626' : '#475569',
+                          }}
+                        >
+                          <Clock size={15} />{' '}
+                          {closure.isDeadlineExpired
+                            ? `Encerrado em ${closure.formattedDeadline}`
+                            : `Prazo: ${closure.formattedDeadline}`}
+                        </span>
+                      )}
                       {isAdmin && (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#059669' }}>
                           <BarChart3 size={15} /> {f.respostasCount || 0} respostas
@@ -1168,14 +1192,20 @@ export default function GestaoPessoasFormulariosPage() {
                           padding: '11px 16px',
                           borderRadius: 12,
                           border: 'none',
-                          background: f.theme?.primaryColor || '#4f46e5',
+                          background: closure.isClosed
+                            ? '#64748b'
+                            : f.theme?.primaryColor || '#4f46e5',
                           color: '#ffffff',
                           fontSize: 13.5,
                           fontWeight: 800,
                           cursor: 'pointer',
                         }}
                       >
-                        {hasResponded
+                        {closure.isClosed
+                          ? hasResponded
+                            ? 'Ver Minha Resposta'
+                            : 'Formulário Encerrado'
+                          : hasResponded
                           ? f.settings?.allowEditOwnResponse
                             ? 'Ver / Editar Minha Resposta'
                             : 'Responder Novamente'

@@ -11,6 +11,7 @@ import {
   doesResponseMatchIdentity,
   sanitizeFormResponseForClient,
 } from '@/lib/gestao-pessoas/formIdentity'
+import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -51,10 +52,12 @@ export async function GET(req: Request) {
       }
     })
 
-    // Non-admins see active forms (and any form they already responded to)
+    // Non-admins see open forms within deadline (and any form they already responded to)
     const visibleForms = isAdmin
       ? enrichedForms
-      : enrichedForms.filter(f => f.status === 'ativo' || Boolean(f.myResponse))
+      : enrichedForms.filter(
+          f => !getFormClosureState(f).isClosed || Boolean(f.myResponse)
+        )
 
     return NextResponse.json({
       forms: visibleForms,
