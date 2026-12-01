@@ -33,6 +33,7 @@ import { useData } from '@/lib/dataContext'
 import { useAgendaNotifications } from '../hooks/useAgendaNotifications'
 import { PushPermissionBanner } from '@/components/agenda/PushPermissionBanner'
 import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
+import { getEventExclusiveUser, matchesExclusiveUser, canUserViewExclusiveEvent } from '@/lib/calendarEventUtils'
 import { Capacitor } from '@capacitor/core'
 import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
 
@@ -409,7 +410,7 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
 
     const norm = (str: any) => String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
 
-    const evaluateEventTarget = (dados: any): EventMatchResult => {
+    const evaluateEventTarget = (dados: any, options?: { strictStaffTargets?: boolean }): EventMatchResult => {
       if (!dados) return { isTarget: false, profileTarget: null }
 
       const currentCandidateStaffIds = myCandidateStaffIdsRef.current
@@ -424,6 +425,39 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
       const currentTurmaNome = turmaNomeRef.current
       const currentRawTurma = rawTurmaRef.current
       const currentIsFamily = isFamilyRef.current
+
+      // 0. Evento exclusivo para um único usuário ("Usuário do sistema")
+      const exclusiveUser = getEventExclusiveUser(dados)
+      if (exclusiveUser) {
+        const exclusiveIdLower = exclusiveUser.id.toLowerCase()
+        const matchesStaffExclusive = Boolean(
+          currentIsStaffUser &&
+          (
+            (exclusiveIdLower && currentCandidateStaffIds.includes(exclusiveIdLower)) ||
+            matchesExclusiveUser(dados, currentCurrentUser)
+          )
+        )
+        const matchedExclusiveStudent = !matchesStaffExclusive
+          ? [currentAlunoObj, ...currentMeusAlunos].find((s) => s && matchesExclusiveUser(dados, s))
+          : null
+        const matchesFamilyExclusive = Boolean(
+          !matchesStaffExclusive &&
+          (matchesExclusiveUser(dados, currentCurrentUser) || matchedExclusiveStudent)
+        )
+
+        if (matchesStaffExclusive) {
+          return { isTarget: true, profileTarget: 'colaborador' }
+        }
+        if (matchesFamilyExclusive) {
+          return {
+            isTarget: true,
+            profileTarget: 'familia',
+            targetAlunoId: matchedExclusiveStudent?.id || currentAlunoId || currentMeusAlunos[0]?.id,
+            targetAlunoNome: matchedExclusiveStudent?.nome,
+          }
+        }
+        return { isTarget: false, profileTarget: null }
+      }
 
       const alvoTurmas = ensureStringArray(dados.turmas || dados.targetClasses)
       const alvoTurmasIds = ensureStringArray(dados.turmasIds || dados.targetClassesIds)
@@ -444,8 +478,11 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
         const userCargo = (currentCurrentUser?.cargo || '').toLowerCase().trim()
         const isLeadership = perfisAdmin.includes(userPerfil) || perfisAdmin.includes(userCargo)
         const isInternoOrFunc = destino === 'interno' || destino === 'funcionarios' || destino === 'equipe'
+        const allStaffTerms = [...alvoGrupos, ...alvoTurmas]
 
-        if (isLeadership) {
+        if (isLeadership && !options?.strictStaffTargets) {
+          matchesStaff = true
+        } else if (isTodos) {
           matchesStaff = true
         } else if (isInternoOrFunc && alvoFuncs.length === 0 && alvoGrupos.length === 0 && alvoTurmas.length === 0) {
           matchesStaff = true
@@ -454,9 +491,10 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
           return currentCandidateStaffIds.includes(clean)
         })) {
           matchesStaff = true
-        } else if (alvoGrupos.some(g => {
+        } else if (allStaffTerms.some(g => {
           const cleanG = String(g).trim().toLowerCase()
-          return currentStaffGroupNamesAndIds.some(mg => mg === cleanG || mg.includes(cleanG) || cleanG.includes(mg))
+          const cleanGNorm = norm(g)
+          return currentStaffGroupNamesAndIds.some(mg => mg === cleanG || (cleanGNorm && norm(mg) === cleanGNorm))
         })) {
           matchesStaff = true
         } else if (alvoTurmas.length > 0 || alvoTurmasIds.length > 0) {
@@ -475,20 +513,18 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
               return colabs.some((cid: any) => currentCandidateStaffIds.includes(String(cid).replace(/^f_?/, '').trim().toLowerCase())) &&
                 (String(g.id) === `sync-${t.id}` || String(g.nome).trim().toLowerCase() === tNome || norm(g.nome) === tNomeNorm)
             })
-            if (!belongs && !isLeadership) return false
+            if (!belongs && !(isLeadership && !options?.strictStaffTargets)) return false
             return alvoTurmas.some(al => {
               const alClean = al.toLowerCase().trim()
               const alNorm = norm(al)
-              return alClean === tNome || alClean.includes(tNome) || tNome.includes(alClean) || alClean === tId || alClean === tCod ||
-                (alNorm && tNomeNorm && (alNorm === tNomeNorm || alNorm.includes(tNomeNorm) || tNomeNorm.includes(alNorm)))
+              return alClean === tNome || alClean === tId || alClean === tCod ||
+                (alNorm && tNomeNorm && alNorm === tNomeNorm)
             }) || alvoTurmasIds.some(al => {
               const alNorm = norm(al)
               return alNorm === norm(t.id) || alNorm === norm(t.codigo)
             })
           })
           if (isTeacherTurma) matchesStaff = true
-        } else if (isTodos) {
-          matchesStaff = true
         }
       }
 
@@ -527,8 +563,7 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
           return (
             tlNorm === sTurmaNorm ||
             tlNorm === sTurmaIdNorm ||
-            (sTurmaNorm.length >= 4 && (tlNorm.includes(sTurmaNorm) || sTurmaNorm.includes(tlNorm))) ||
-            (tlClean.length >= 4 && (sTurmaNorm.includes(tlClean) || tlClean.includes(sTurmaNorm)))
+            (tlClean.length >= 4 && tlClean === sTurmaNorm)
           )
         }) || alvoTurmasIds.some(t => {
           const tlNorm = norm(t)
@@ -550,8 +585,7 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
               const atNorm = norm(at)
               const atClean = atNorm.replace(/^turma/, '')
               return atNorm === tNomeNorm || atNorm === tIdNorm || atNorm === tCodNorm ||
-                (tNomeNorm.length >= 4 && (atNorm.includes(tNomeNorm) || tNomeNorm.includes(atNorm))) ||
-                (atClean.length >= 4 && (tNomeNorm.includes(atClean) || atClean.includes(tNomeNorm)))
+                (atClean.length >= 4 && atClean === tNomeNorm)
             }) || alvoTurmasIds.some(atId => norm(atId) === tIdNorm || norm(atId) === tCodNorm)
           })
 
@@ -561,13 +595,14 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
           }
         }
 
-        // 2d. Match por grupos da agenda em que o aluno é membro
-        if (alvoGrupos.length > 0) {
+        // 2d. Match por grupos da agenda em que o aluno é membro (suporta tanto `grupos` quanto `turmas` do calendário)
+        const candidateGroupTerms = [...alvoGrupos, ...alvoTurmas]
+        if (candidateGroupTerms.length > 0) {
           const userGroups = currentAgendaCtx?.chatGroups || []
           const inGroup = userGroups.some((g: any) => {
             const gNomeNorm = norm(g.nome || g.dados?.nome)
             const gIdNorm = norm(g.id)
-            const isTargetGroup = alvoGrupos.some(ag => {
+            const isTargetGroup = candidateGroupTerms.some(ag => {
               const agNorm = norm(ag)
               return agNorm === gNomeNorm || agNorm === gIdNorm
             })
@@ -587,7 +622,17 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
       }
 
       if (isTodos && !matchingStudent && studentsToCheck.length > 0) {
-        matchingStudent = studentsToCheck[0]
+        const todosAnoTerm = alvoTurmas.find(t => t.toLowerCase().trim().startsWith('todos:'))
+        const targetAno = todosAnoTerm ? todosAnoTerm.split(':')[1]?.trim() : ''
+        if (targetAno) {
+          const yearMatchStudent = studentsToCheck.find(s => {
+            const sAno = String(s.anoLetivo || s.ano_letivo || s.dados?.anoLetivo || '').trim()
+            return !sAno || sAno === targetAno
+          })
+          if (yearMatchStudent) matchingStudent = yearMatchStudent
+        } else {
+          matchingStudent = studentsToCheck[0]
+        }
       }
 
       let profileTarget: 'colaborador' | 'familia' | null = null
@@ -949,18 +994,22 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
       const row = eventType === 'DELETE' ? old : newRow
 
       const merged = { ...row, ...(row.dados || {}), turmas: row.turmas }
-      const match = evaluateEventTarget(merged)
-      
+      const match = evaluateEventTarget(merged, { strictStaffTargets: true })
+      const exclusiveTarget = getEventExclusiveUser(merged)
+      const allowExclusiveCreatorSync = Boolean(
+        exclusiveTarget && canUserViewExclusiveEvent(merged, currentUserRef.current, { allowCreator: true })
+      )
+
       const alvoTurmas = Array.isArray(merged.turmas) ? merged.turmas : [merged.turmas].filter(Boolean)
       const alvoTurmasIds = Array.isArray(merged.turmasIds) ? merged.turmasIds : [merged.turmasIds].filter(Boolean)
       const alvoGrupos = Array.isArray(merged.grupos) ? merged.grupos : [merged.grupos].filter(Boolean)
       const alvoAlunos = Array.isArray(merged.alunosIds) ? merged.alunosIds : [merged.alunosIds].filter(Boolean)
       const alvoFuncs = Array.isArray(merged.funcionariosIds) ? merged.funcionariosIds : [merged.funcionariosIds].filter(Boolean)
       const destino = String(merged.destino || '').toLowerCase().trim()
-      
-      const hasAnyTarget = alvoTurmas.length > 0 || alvoTurmasIds.length > 0 || alvoGrupos.length > 0 || alvoAlunos.length > 0 || alvoFuncs.length > 0 || destino === 'todos' || destino === 'interno' || destino === 'funcionarios'
 
-      if (eventType === 'DELETE' || match.isTarget || !hasAnyTarget || !isFamilyRef.current) {
+      const hasAnyTarget = Boolean(exclusiveTarget) || alvoTurmas.length > 0 || alvoTurmasIds.length > 0 || alvoGrupos.length > 0 || alvoAlunos.length > 0 || alvoFuncs.length > 0 || destino === 'todos' || destino === 'interno' || destino === 'funcionarios'
+
+      if (eventType === 'DELETE' || match.isTarget || allowExclusiveCreatorSync || (!exclusiveTarget && (!hasAnyTarget || !isFamilyRef.current))) {
         window.dispatchEvent(new CustomEvent(`ad:eventos_agenda-${eventType.toLowerCase()}`, { detail: payload }))
         queryClient.invalidateQueries({ queryKey: ['agenda', 'calendario'] })
       }

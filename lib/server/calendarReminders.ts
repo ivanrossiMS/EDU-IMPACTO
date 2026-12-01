@@ -17,6 +17,8 @@ import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
 import { getStudentTargetsForComunicados } from '@/lib/server/notificationHelper'
 import { formatFriendlyStudentName } from '@/lib/studentNameHelper'
 import { getPushPauseStatus } from '@/lib/server/pushPauseService'
+import { getCachedFuncionarios, getCachedSystemUsers } from '@/lib/server/turmasGruposCache'
+import { getEventExclusiveUser, groupColabEventsByEventSet, normalizeVisibilityText } from '@/lib/calendarEventUtils'
 
 const CAMPO_GRANDE_TZ = 'America/Campo_Grande'
 
@@ -102,6 +104,7 @@ export interface ResolvedEventTargetStudent {
 export interface ResolvedEventTargets {
   students: ResolvedEventTargetStudent[]
   directColaboradores: string[]
+  exclusiveColabKey?: string | null
 }
 
 /**
@@ -119,32 +122,40 @@ export async function resolveEventTargets(
     : Array.isArray(rowDados.turmas)
       ? rowDados.turmas
       : []
+
+  const exclusiveUser = getEventExclusiveUser(row)
+  const gruposList = rowDados.grupos || rowDados.targetGrupos || []
+  const colaboradoresList = rowDados.colaboradoresIds || rowDados.funcionariosIds || []
+  const alunosList = rowDados.alunosIds || rowDados.targetStudents || []
+
   const isTodos =
-    turmasList.length === 0 ||
-    turmasList.some(
-      (t: any) =>
-        typeof t === 'string' &&
-        (t.toLowerCase().includes('todos') || t.toLowerCase().includes('toda a escola'))
-    )
-  const visibilidadeUsuario = rowDados.visibilidadeUsuario || row.visibilidadeUsuario || ''
+    !exclusiveUser &&
+    (rowDados.destino === 'todos' ||
+      turmasList.some(
+        (t: any) =>
+          typeof t === 'string' &&
+          (t.toLowerCase().includes('todos') ||
+            t.toLowerCase().includes('toda a escola') ||
+            t.toLowerCase().trim() === 'todas')
+      ))
 
   const targetParams = {
-    turmas: turmasList,
-    targetClasses: turmasList,
-    grupos: rowDados.grupos || rowDados.targetGrupos || [],
-    colaboradoresIds: rowDados.colaboradoresIds || rowDados.funcionariosIds || [],
-    funcionariosIds: rowDados.funcionariosIds || rowDados.colaboradoresIds || [],
-    alunosIds: rowDados.alunosIds || rowDados.targetStudents || [],
-    destino: isTodos ? 'todos' : (rowDados.destino || 'selecionados'),
+    turmas: exclusiveUser ? [] : turmasList,
+    targetClasses: exclusiveUser ? [] : turmasList,
+    grupos: exclusiveUser ? [] : gruposList,
+    colaboradoresIds: exclusiveUser ? [] : colaboradoresList,
+    funcionariosIds: exclusiveUser ? [] : colaboradoresList,
+    alunosIds: exclusiveUser ? [] : alunosList,
+    destino: exclusiveUser ? 'selecionados' : isTodos ? 'todos' : (rowDados.destino || 'selecionados'),
   }
 
   const cacheKey = JSON.stringify({
-    turmas: [...turmasList].sort(),
-    grupos: [...(targetParams.grupos || [])].sort(),
-    colaboradoresIds: [...(targetParams.colaboradoresIds || [])].sort(),
-    alunosIds: [...(targetParams.alunosIds || [])].sort(),
+    turmas: [...targetParams.turmas].sort(),
+    grupos: [...targetParams.grupos].sort(),
+    colaboradoresIds: [...targetParams.colaboradoresIds].sort(),
+    alunosIds: [...targetParams.alunosIds].sort(),
     destino: targetParams.destino,
-    visibilidadeUsuario,
+    exclusiveUser,
   })
 
   if (cache && cache.has(cacheKey)) {
@@ -155,39 +166,90 @@ export async function resolveEventTargets(
         responsaveis_ids: [...s.responsaveis_ids],
       })),
       directColaboradores: [...cached.directColaboradores],
+      exclusiveColabKey: cached.exclusiveColabKey ?? null,
     }
   }
 
-  const baseResolved = await getStudentTargetsForComunicados(targetParams)
-  const students: ResolvedEventTargetStudent[] = (baseResolved.students || []).map((s) => ({
-    aluno_id: String(s.aluno_id),
-    aluno_nome: s.aluno_nome || 'Aluno',
-    responsaveis_ids: [...(s.responsaveis_ids || [])],
-  }))
-  const directColaboradores = [...(baseResolved.directColaboradores || [])]
+  // ── Caso 1: Evento exclusivo para 1 usuário do sistema ("Usuário do sistema") ──
+  // NUNCA expandir para toda a escola ou turmas quando exclusiveUser estiver definido.
+  if (exclusiveUser) {
+    const students: ResolvedEventTargetStudent[] = []
+    let directColaboradores: string[] = []
+    const matchedIds: string[] = []
 
-  if (visibilidadeUsuario && visibilidadeUsuario !== 'Todos') {
-    const { data: sysUser } = await supabase
-      .from('system_users')
-      .select('id')
-      .ilike('nome', visibilidadeUsuario)
-      .or('status.is.null,status.not.ilike.inativo')
-      .maybeSingle()
-    if (sysUser?.id) {
-      directColaboradores.push(String(sysUser.id))
-    } else {
+    const targetId = exclusiveUser.id
+    const targetEmail = exclusiveUser.email
+    const targetNomeNorm = normalizeVisibilityText(exclusiveUser.nome)
+
+    try {
+      const [sysUsers, funcRows] = await Promise.all([
+        getCachedSystemUsers().catch(() => [] as any[]),
+        getCachedFuncionarios().catch(() => [] as any[]),
+      ])
+
+      const activeSys = (sysUsers || []).filter(
+        (u: any) => !u.status || String(u.status).toLowerCase() !== 'inativo'
+      )
+      const matchedSys = activeSys.find((u: any) => {
+        const uId = String(u.id || '').trim()
+        const uAuthId = String(u.auth_id || '').trim()
+        const uDadosAuthId = String(u.dados?.auth_id || '').trim()
+        const uEmail = String(u.email || '').trim().toLowerCase()
+        if (targetId && (uId === targetId || uAuthId === targetId || uDadosAuthId === targetId)) return true
+        if (targetEmail && uEmail && uEmail === targetEmail) return true
+        if (!targetId && targetNomeNorm && normalizeVisibilityText(u.nome) === targetNomeNorm) return true
+        return false
+      })
+
+      if (matchedSys) {
+        if (matchedSys.id) matchedIds.push(String(matchedSys.id))
+        if (matchedSys.auth_id) matchedIds.push(String(matchedSys.auth_id))
+        if (matchedSys.email) matchedIds.push(String(matchedSys.email).toLowerCase().trim())
+      } else {
+        const activeFuncs = (funcRows || []).filter(
+          (f: any) => !f.status || String(f.status).trim().toLowerCase() !== 'inativo'
+        )
+        const matchedFunc = activeFuncs.find((f: any) => {
+          const fId = String(f.id || '').trim()
+          const fAuthId = String(f.dados?.auth_id || f.dados?.user_id || '').trim()
+          const fEmail = String(f.email || '').trim().toLowerCase()
+          if (targetId && (fId === targetId || fAuthId === targetId)) return true
+          if (targetEmail && fEmail && fEmail === targetEmail) return true
+          if (!targetId && targetNomeNorm && normalizeVisibilityText(f.nome) === targetNomeNorm) return true
+          return false
+        })
+        if (matchedFunc) {
+          if (matchedFunc.id) matchedIds.push(String(matchedFunc.id))
+          if (matchedFunc.dados?.auth_id) matchedIds.push(String(matchedFunc.dados.auth_id))
+          if (matchedFunc.email) matchedIds.push(String(matchedFunc.email).toLowerCase().trim())
+        }
+      }
+    } catch (err) {
+      console.warn('[CalendarReminders] Erro ao buscar usuário exclusivo em cache:', err)
+    }
+
+    if (matchedIds.length > 0) {
+      const expanded = await getStudentTargetsForComunicados({
+        colaboradoresIds: Array.from(new Set(matchedIds)),
+        destino: 'selecionados',
+      })
+      directColaboradores = Array.from(new Set(expanded.directColaboradores || matchedIds))
+    } else if (!targetId && exclusiveUser.nome) {
+      // Fallback para responsável/aluno apenas se não for colaborador e tiver correspondência exata
       const { data: respUser } = await supabase
         .from('responsaveis')
-        .select('id')
-        .ilike('nome', visibilidadeUsuario)
+        .select('id, auth_id, email')
+        .ilike('nome', exclusiveUser.nome)
         .maybeSingle()
       if (respUser?.id) {
         directColaboradores.push(String(respUser.id))
+        if (respUser.auth_id) directColaboradores.push(String(respUser.auth_id))
+        if (respUser.email) directColaboradores.push(String(respUser.email).toLowerCase().trim())
       } else {
         const { data: alunoUser } = await supabase
           .from('alunos')
           .select('id, nome')
-          .ilike('nome', visibilidadeUsuario)
+          .ilike('nome', exclusiveUser.nome)
           .maybeSingle()
         if (alunoUser?.id) {
           const { data: vincs } = await supabase
@@ -204,12 +266,44 @@ export async function resolveEventTargets(
         }
       }
     }
+
+    const rawExclusiveKey = targetId || targetEmail || targetNomeNorm || 'user'
+    const exclusiveColabKey = rawExclusiveKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32)
+    const result: ResolvedEventTargets = {
+      students,
+      directColaboradores: Array.from(new Set(directColaboradores)),
+      exclusiveColabKey,
+    }
+    if (cache) cache.set(cacheKey, result)
+    return result
   }
 
-  if (cache) {
-    cache.set(cacheKey, { students, directColaboradores })
+  // ── Caso 2: Evento por turmas, grupos, alunos ou toda a instituição ──
+  const hasAnyTarget =
+    isTodos ||
+    targetParams.turmas.length > 0 ||
+    targetParams.grupos.length > 0 ||
+    targetParams.colaboradoresIds.length > 0 ||
+    targetParams.alunosIds.length > 0
+
+  if (!hasAnyTarget) {
+    const emptyResult: ResolvedEventTargets = { students: [], directColaboradores: [], exclusiveColabKey: null }
+    if (cache) cache.set(cacheKey, emptyResult)
+    return emptyResult
   }
-  return { students, directColaboradores }
+
+  const baseResolved = await getStudentTargetsForComunicados(targetParams)
+  const students: ResolvedEventTargetStudent[] = (baseResolved.students || []).map((s) => ({
+    aluno_id: String(s.aluno_id),
+    aluno_nome: s.aluno_nome || 'Aluno',
+    responsaveis_ids: [...(s.responsaveis_ids || [])],
+  }))
+  const directColaboradores = Array.from(new Set(baseResolved.directColaboradores || []))
+
+  if (cache) {
+    cache.set(cacheKey, { students, directColaboradores, exclusiveColabKey: null })
+  }
+  return { students, directColaboradores, exclusiveColabKey: null }
 }
 
 export interface RunCalendarRemindersOptions {
@@ -353,7 +447,8 @@ export async function runCalendarRemindersForDate(
     .ilike('item_id', '%-reminder%')
 
   const alreadyRemindedAlunos = new Set<string>()
-  let colabAlreadyReminded = false
+  const remindedColabGroupKeys = new Set<string>()
+  const remindedExclusiveColabKeys = new Set<string>()
   const staleFailedKeysToClear = new Set<string>()
 
   for (const log of existingReminderLogs || []) {
@@ -361,7 +456,7 @@ export async function runCalendarRemindersForDate(
     const st = String(log.status || '')
 
     const isForTargetDate =
-      itemIdStr.startsWith(`cal_lembrete_${targetDate}-`) ||
+      itemIdStr.startsWith(`cal_lembrete_${targetDate}`) ||
       eventIdsOnDate.some((evId: string) => itemIdStr.startsWith(`${evId}-`))
 
     if (!isForTargetDate) continue
@@ -376,10 +471,20 @@ export async function runCalendarRemindersForDate(
         staleFailedKeysToClear.add(itemIdStr)
       }
     } else if (itemIdStr.endsWith('_perfil_colaborador')) {
-      if (isCompletedStatus) {
-        colabAlreadyReminded = true
-      } else if (st === 'failed' || st === 'paused') {
-        staleFailedKeysToClear.add(itemIdStr)
+      const exclusiveMatch = itemIdStr.match(/^cal_lembrete_[^_]+_u_(.+)-reminder_perfil_colaborador$/)
+      const groupMatch = itemIdStr.match(/^cal_lembrete_[^_]+_g_(.+)-reminder_perfil_colaborador$/)
+      if (exclusiveMatch) {
+        if (isCompletedStatus) {
+          remindedExclusiveColabKeys.add(exclusiveMatch[1])
+        } else if (st === 'failed' || st === 'paused') {
+          staleFailedKeysToClear.add(itemIdStr)
+        }
+      } else if (groupMatch) {
+        if (isCompletedStatus) {
+          remindedColabGroupKeys.add(groupMatch[1])
+        } else if (st === 'failed' || st === 'paused') {
+          staleFailedKeysToClear.add(itemIdStr)
+        }
       }
     }
   }
@@ -387,8 +492,8 @@ export async function runCalendarRemindersForDate(
   // 6. Resolver destinatários por evento (consolidando por aluno_id e colaboradores diretos)
   const targetResolutionCache = new Map<string, ResolvedEventTargets>()
   const studentEventsMap = new Map<string, { student: ResolvedEventTargetStudent; events: any[] }>()
-  const colabEventsList: any[] = []
-  const allDirectColabIds = new Set<string>()
+  const colabGroupEntries: Array<{ event: any; colabIds: string[] }> = []
+  const exclusiveColabMap = new Map<string, { colabIds: Set<string>; events: any[] }>()
 
   for (const row of eventos) {
     const resolved = await resolveEventTargets(supabase, row, targetResolutionCache)
@@ -417,12 +522,24 @@ export async function runCalendarRemindersForDate(
     }
 
     if (resolved.directColaboradores && resolved.directColaboradores.length > 0) {
-      for (const cId of resolved.directColaboradores) {
-        allDirectColabIds.add(cId)
+      if (resolved.exclusiveColabKey) {
+        const bucket = exclusiveColabMap.get(resolved.exclusiveColabKey) || {
+          colabIds: new Set<string>(),
+          events: [],
+        }
+        for (const cId of resolved.directColaboradores) bucket.colabIds.add(cId)
+        bucket.events.push(row)
+        exclusiveColabMap.set(resolved.exclusiveColabKey, bucket)
+      } else {
+        colabGroupEntries.push({
+          event: row,
+          colabIds: resolved.directColaboradores,
+        })
       }
-      colabEventsList.push(row)
     }
   }
+
+  const colabEventBuckets = groupColabEventsByEventSet(colabGroupEntries)
 
   // Limpar eventuais chaves 'failed'/'paused' antigas se vamos tentar enviar novamente
   if (!dryRun && staleFailedKeysToClear.size > 0) {
@@ -533,77 +650,104 @@ export async function runCalendarRemindersForDate(
     }
   }
 
-  // 8. Disparar 1 único lembrete consolidado para colaboradores diretos
+  // 8. Disparar lembretes para colaboradores (separando eventos exclusivos por usuário dos gerais)
   let colabSent = 0
   let colabSkipped = 0
-  if (allDirectColabIds.size > 0) {
-    if (colabAlreadyReminded) {
+
+  const dispatchColabReminderGroup = async (
+    colabIds: string[],
+    colabEvents: any[],
+    colabReminderItemId: string,
+    collapseId: string,
+    alreadyReminded: boolean
+  ) => {
+    if (colabIds.length === 0 || colabEvents.length === 0) return
+    if (alreadyReminded) {
       colabSkipped++
       skippedCount++
-    } else {
-      const colabEvents = colabEventsList.length > 0 ? colabEventsList : eventos
-      const uniqueTitles: string[] = []
-      const seenNormTitles = new Set<string>()
-      for (const ev of colabEvents) {
-        const cleanTitle = String(ev.titulo || 'Evento Escolar').trim()
-        const normTitle = cleanTitle.toLowerCase()
-        if (cleanTitle && !seenNormTitles.has(normTitle)) {
-          seenNormTitles.add(normTitle)
-          uniqueTitles.push(cleanTitle)
-        }
-      }
-
-      const primaryEvent = colabEvents[0] || eventos[0]
-      const colabReminderItemId = `cal_lembrete_${targetDate}-reminder`
-      const colabTargetUrl = `/agenda-digital/colaborador/calendario?id=${encodeURIComponent(String(primaryEvent.id))}&data=${encodeURIComponent(targetDate)}`
-      const colabMessage =
-        uniqueTitles.length <= 1
-          ? `Amanhã temos o evento: ${uniqueTitles[0] || primaryEvent.titulo}. Não se esqueça!`
-          : `Amanhã temos os eventos: ${uniqueTitles.join(', ')}. Não se esqueça!`
-
-      if (dryRun) {
-        colabSent++
-        sentCount++
-      } else {
-        const resColab = await sendAgendaPushNotification({
-          type: 'calendario',
-          itemId: colabReminderItemId,
-          title: '⏰ Lembrete: Amanhã!',
-          message: colabMessage,
-          targetUserIds: Array.from(allDirectColabIds),
-          targetUrl: colabTargetUrl,
-          collapseId: `cal_rem_${targetDate}_colab`,
-          senderUserId: options.senderUserId,
-          sendAfter,
-          metadata: {
-            perfil_destino: 'colaborador',
-            item_id: String(primaryEvent.id),
-            event_ids: colabEvents.map((e: any) => String(e.id)),
-            rota: 'calendario',
-            data: targetDate,
-            targetUrl: colabTargetUrl,
-            is_reminder: true,
-            sender_type: 'automatico',
-            sender_name: 'Automático',
-            origem: source,
-            send_after: sendAfter || null,
-          },
-        }).catch((err) => {
-          console.error(`${logPrefix} Erro no push colaboradores:`, err?.message)
-          return { success: false, skipped: false }
-        })
-
-        if ((resColab as any)?.skipped) {
-          colabSkipped++
-          skippedCount++
-        } else if (resColab?.success) {
-          colabSent++
-          sentCount++
-        } else {
-          failedCount++
-        }
+      return
+    }
+    const uniqueTitles: string[] = []
+    const seenNormTitles = new Set<string>()
+    for (const ev of colabEvents) {
+      const cleanTitle = String(ev.titulo || 'Evento Escolar').trim()
+      const normTitle = cleanTitle.toLowerCase()
+      if (cleanTitle && !seenNormTitles.has(normTitle)) {
+        seenNormTitles.add(normTitle)
+        uniqueTitles.push(cleanTitle)
       }
     }
+
+    const primaryEvent = colabEvents[0]
+    const colabTargetUrl = `/agenda-digital/colaborador/calendario?id=${encodeURIComponent(String(primaryEvent.id))}&data=${encodeURIComponent(targetDate)}`
+    const colabMessage =
+      uniqueTitles.length <= 1
+        ? `Amanhã temos o evento: ${uniqueTitles[0] || primaryEvent.titulo}. Não se esqueça!`
+        : `Amanhã temos os eventos: ${uniqueTitles.join(', ')}. Não se esqueça!`
+
+    if (dryRun) {
+      colabSent++
+      sentCount++
+      return
+    }
+
+    const resColab = await sendAgendaPushNotification({
+      type: 'calendario',
+      itemId: colabReminderItemId,
+      title: '⏰ Lembrete: Amanhã!',
+      message: colabMessage,
+      targetUserIds: colabIds,
+      targetUrl: colabTargetUrl,
+      collapseId,
+      senderUserId: options.senderUserId,
+      sendAfter,
+      metadata: {
+        perfil_destino: 'colaborador',
+        item_id: String(primaryEvent.id),
+        event_ids: colabEvents.map((e: any) => String(e.id)),
+        rota: 'calendario',
+        data: targetDate,
+        targetUrl: colabTargetUrl,
+        is_reminder: true,
+        sender_type: 'automatico',
+        sender_name: 'Automático',
+        origem: source,
+        send_after: sendAfter || null,
+      },
+    }).catch((err) => {
+      console.error(`${logPrefix} Erro no push colaboradores:`, err?.message)
+      return { success: false, skipped: false }
+    })
+
+    if ((resColab as any)?.skipped) {
+      colabSkipped++
+      skippedCount++
+    } else if (resColab?.success) {
+      colabSent++
+      sentCount++
+    } else {
+      failedCount++
+    }
+  }
+
+  for (const bucket of colabEventBuckets) {
+    await dispatchColabReminderGroup(
+      bucket.colabIds,
+      bucket.events,
+      `cal_lembrete_${targetDate}_g_${bucket.groupKey}-reminder`,
+      `cal_rem_${targetDate}_g_${bucket.groupKey}`,
+      remindedColabGroupKeys.has(bucket.groupKey)
+    )
+  }
+
+  for (const [exclusiveKey, bucket] of exclusiveColabMap.entries()) {
+    await dispatchColabReminderGroup(
+      Array.from(bucket.colabIds),
+      bucket.events,
+      `cal_lembrete_${targetDate}_u_${exclusiveKey}-reminder`,
+      `cal_rem_${targetDate}_u_${exclusiveKey}`,
+      remindedExclusiveColabKeys.has(exclusiveKey)
+    )
   }
 
   results.push({
@@ -611,7 +755,9 @@ export async function runCalendarRemindersForDate(
     eventsIds: eventos.map((e: any) => e.id),
     titulos: eventos.map((e: any) => e.titulo),
     studentsTargeted: studentEntries.length,
-    colaboradoresTargeted: allDirectColabIds.size,
+    colaboradoresTargeted:
+      colabEventBuckets.reduce((sum, b) => sum + b.colabIds.length, 0) +
+      Array.from(exclusiveColabMap.values()).reduce((sum, b) => sum + b.colabIds.size, 0),
     studentPushesSent: sentCount - colabSent,
     colaboradorPushesSent: colabSent,
     sendAfter: sendAfter || null,

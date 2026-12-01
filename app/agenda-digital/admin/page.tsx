@@ -5,6 +5,7 @@ import { useSupabaseArray, invalidateCache } from '@/lib/useSupabaseCollection'
 import { useAgendaDigital, ADComunicado, ADMomento } from '@/lib/agendaDigitalContext'
 import { useData } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
+import { canUserViewExclusiveEvent } from '@/lib/calendarEventUtils'
 import { supabase } from '@/lib/supabase'
 import { apiFetch } from '@/lib/api/apiClient'
 import { LoadingGlass } from '@/components/LoadingGlass'
@@ -506,10 +507,10 @@ export default function ADAdminDashboard() {
     const h = new Date()
     const todayStr = `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`
     return [...(eventosAgenda || [])]
-      .filter(e => e.data >= todayStr)
+      .filter(e => e.data >= todayStr && canUserViewExclusiveEvent(e, currentUser, { allowCreator: true }))
       .sort((a, b) => ((a.data || '') + (a.horaInicio || '') < (b.data || '') + (b.horaInicio || '') ? -1 : 1))
       .slice(0, 5)
-  }, [eventosAgenda])
+  }, [eventosAgenda, currentUser])
 
   // ── Dados do Gráfico (3 modos: 14 dias, Dia da Semana, Top Comunicados) ────
   const chartData14d = useMemo(() => {

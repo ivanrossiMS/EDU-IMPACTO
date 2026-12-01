@@ -86,17 +86,17 @@ export function normalizeTurmaTerm(term: any): string {
 
 export function matchesTurmaTerm(t: any, term: string): boolean {
   const tl = term.toLowerCase().trim()
-  const tAno = t.ano !== undefined ? String(t.ano) : (t.dados?.anoLetivo || '')
+  const tAno = String(t.ano ?? t.ano_letivo ?? t.dados?.anoLetivo ?? t.dados?.ano_letivo ?? t.dados?.ano ?? '').trim()
   if (tl.startsWith('todos:')) {
     const targetAno = tl.split(':')[1]?.trim()
-    return targetAno === tAno
+    return Boolean(targetAno && tAno && targetAno === tAno)
   }
 
   const tId = String(t.id).toLowerCase()
   const tNome = String(t.nome || '').toLowerCase()
   const tCod = String(t.codigo || '').toLowerCase()
 
-  if (tl === tId || tl === tNome || tl === tCod || tNome.includes(tl) || tl.includes(tNome)) {
+  if (tl === tId || tl === tNome || tl === tCod) {
     return true
   }
 
@@ -110,15 +110,13 @@ export function matchesTurmaTerm(t: any, term: string): boolean {
   if (
     tlNorm === tNomeNorm ||
     tlNorm === tCodNorm ||
-    tlNorm === tIdNorm ||
-    (tNomeNorm.length >= 4 && tlNorm.includes(tNomeNorm)) ||
-    (tlNorm.length >= 4 && tNomeNorm.includes(tlNorm))
+    tlNorm === tIdNorm
   ) {
     return true
   }
 
   const tlNormClean = tlNorm.replace(/^turma/, '')
-  if (tlNormClean && tlNormClean.length >= 4 && (tNomeNorm.includes(tlNormClean) || tlNormClean.includes(tNomeNorm))) {
+  if (tlNormClean && tlNormClean === tNomeNorm) {
     return true
   }
 
@@ -724,6 +722,24 @@ export async function getStudentTargetsForComunicados(dados: TargetParams | null
         console.warn('[NotifHelper] Erro ao buscar todos colaboradores para isTodos:', sysAllErr)
       }
     } else {
+      // Se for "Toda a instituição" filtrado por ano (ex: TODOS:2026), também incluir todos os colaboradores ativos
+      if (todosAnoMatch) {
+        try {
+          const allSysUsers = (await getCachedSystemUsers()).filter(
+            (u: any) => !u.status || String(u.status).toLowerCase() !== 'inativo'
+          )
+          if (allSysUsers) {
+            allSysUsers.forEach((u: any) => {
+              if (u.id) colaboradoresIds.push(String(u.id))
+              if (u.auth_id) colaboradoresIds.push(String(u.auth_id))
+              if (u.email) colaboradoresIds.push(String(u.email).toLowerCase().trim())
+            })
+          }
+        } catch (sysAnoErr) {
+          console.warn('[NotifHelper] Erro ao buscar colaboradores para TODOS:ANO:', sysAnoErr)
+        }
+      }
+
       let targetAlunosSet = new Map<string, string>() // id -> nome
 
       // Adicionar alunos explicitamente listados
@@ -748,10 +764,12 @@ export async function getStudentTargetsForComunicados(dados: TargetParams | null
           const matchedGrupos = allGrupos.filter((g: any) => {
             const gId = String(g.id || '').toLowerCase()
             const gNome = String(g.dados?.nome || g.nome || '').toLowerCase()
+            const gNomeNorm = normalizeTurmaTerm(g.dados?.nome || g.nome)
             const gSync = String(g.dados?.syncId || g.syncId || '').toLowerCase()
             return allGroupTerms.some(term => {
               const tl = term.toLowerCase().trim()
-              return tl === gId || tl === gNome || gNome.includes(tl) || tl.includes(gNome) || tl === `g_${gId}` || tl === gSync || (gSync && `sync-${tl}` === gSync)
+              const tlNorm = normalizeTurmaTerm(term)
+              return tl === gId || tl === gNome || (tlNorm && gNomeNorm && tlNorm === gNomeNorm) || tl === `g_${gId}` || tl === gSync || (gSync && `sync-${tl}` === gSync)
             })
           })
           
@@ -793,9 +811,11 @@ export async function getStudentTargetsForComunicados(dados: TargetParams | null
           const matchedEquipes = allEquipes.filter((e: any) => {
             const eId = String(e.id || '').toLowerCase()
             const eNome = String(e.dados?.nome || e.nome || '').toLowerCase()
+            const eNomeNorm = normalizeTurmaTerm(e.dados?.nome || e.nome)
             return allGroupTerms.some(term => {
               const tl = term.toLowerCase().trim()
-              return tl === eId || tl === eNome || eNome.includes(tl) || tl.includes(eNome) || tl === `eq_${eId}` || tl === `g_${eId}`
+              const tlNorm = normalizeTurmaTerm(term)
+              return tl === eId || tl === eNome || (tlNorm && eNomeNorm && tlNorm === eNomeNorm) || tl === `eq_${eId}` || tl === `g_${eId}`
             })
           })
 

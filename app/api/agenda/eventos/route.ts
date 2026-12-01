@@ -6,6 +6,7 @@ import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
 import { formatFriendlyStudentName } from '@/lib/studentNameHelper'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { isTurmaOrGroupMatch } from '@/lib/studentTurmaUtils'
+import { getEventExclusiveUser, groupColabEventsByEventSet, matchesExclusiveUser } from '@/lib/calendarEventUtils'
 import {
   getCampoGrandeDateStr,
   getEve20hSchedule,
@@ -171,15 +172,16 @@ export async function GET(request: Request) {
 
       rows = rows.filter((row: any) => {
         const rawDados = row.dados && typeof row.dados === 'object' ? row.dados : {}
-        const visUser = rawDados.visibilidadeUsuario || row.visibilidadeUsuario
-        if (visUser && norm(visUser) !== 'todos') {
-          const visNorm = norm(visUser)
-          for (const fn of familyNamesNorm) {
-            if (fn && (visNorm === fn || visNorm.includes(fn) || fn.includes(visNorm))) {
-              return true
-            }
-          }
-          return false
+        const exclusiveUser = getEventExclusiveUser(row)
+        if (exclusiveUser) {
+          const userMatch = matchesExclusiveUser(row, {
+            id: user.id,
+            auth_id: user.id,
+            email: user.email,
+            nome: user.user_metadata?.nome || user.user_metadata?.name,
+          })
+          if (userMatch) return true
+          return studentsList.some((st) => matchesExclusiveUser(row, st))
         }
 
         let targets: any = row.turmas || []
@@ -188,7 +190,14 @@ export async function GET(request: Request) {
         }
         if (!Array.isArray(targets)) targets = []
 
-        if (targets.length === 0) return true
+        const destinoRaw = String(rawDados.destino || '').toLowerCase().trim()
+        if (destinoRaw === 'interno' || destinoRaw === 'funcionarios' || destinoRaw === 'equipe') {
+          return false
+        }
+
+        if (targets.length === 0) {
+          return destinoRaw !== 'selecionados'
+        }
 
         const isGlobal = targets.some((t: any) => {
           const tl = norm(t)
@@ -214,6 +223,7 @@ export async function GET(request: Request) {
         ...rawDados,
         ...row,
         dados: rawDados,
+        descricao: row.descricao ?? rawDados.descricao ?? '',
         horaInicio: row.hora_inicio || rawDados.horaInicio || rawDados.hora_inicio || '',
         horaFim: row.hora_fim || rawDados.horaFim || rawDados.hora_fim || '',
         criadoPor: row.criado_por || rawDados.criadoPor || rawDados.criado_por || '',
@@ -302,7 +312,8 @@ async function dispatchCalendarPushNotificationsBatch(
     .gte('created_at', startOfTodayIso)
 
   const alreadyNotifiedAlunosToday = new Set<string>()
-  let colabAlreadyNotifiedToday = false
+  const notifiedColabGroupKeysToday = new Set<string>()
+  const notifiedExclusiveColabKeysToday = new Set<string>()
   const staleCalDiaKeysToClear = new Set<string>()
 
   for (const log of logsToday || []) {
@@ -328,13 +339,26 @@ async function dispatchCalendarPushNotificationsBatch(
         staleCalDiaKeysToClear.add(itemIdStr)
       }
     } else if (itemIdStr.endsWith('_perfil_colaborador')) {
-      if (isCompletedStatus && itemIdStr === `cal_dia_${todayStr}_perfil_colaborador`) {
-        colabAlreadyNotifiedToday = true
-      } else if (
-        (st === 'failed' || st === 'paused') &&
-        itemIdStr === `cal_dia_${todayStr}_perfil_colaborador`
-      ) {
-        staleCalDiaKeysToClear.add(itemIdStr)
+      const exclusiveMatch = itemIdStr.match(/^cal_dia_[^_]+_u_(.+)_perfil_colaborador$/)
+      const groupMatch = itemIdStr.match(/^cal_dia_[^_]+_g_(.+)_perfil_colaborador$/)
+      if (exclusiveMatch) {
+        if (isCompletedStatus && itemIdStr.startsWith(`cal_dia_${todayStr}_u_`)) {
+          notifiedExclusiveColabKeysToday.add(exclusiveMatch[1])
+        } else if (
+          (st === 'failed' || st === 'paused') &&
+          itemIdStr.startsWith(`cal_dia_${todayStr}_u_`)
+        ) {
+          staleCalDiaKeysToClear.add(itemIdStr)
+        }
+      } else if (groupMatch) {
+        if (isCompletedStatus && itemIdStr.startsWith(`cal_dia_${todayStr}_g_`)) {
+          notifiedColabGroupKeysToday.add(groupMatch[1])
+        } else if (
+          (st === 'failed' || st === 'paused') &&
+          itemIdStr.startsWith(`cal_dia_${todayStr}_g_`)
+        ) {
+          staleCalDiaKeysToClear.add(itemIdStr)
+        }
       }
     }
   }
@@ -349,9 +373,8 @@ async function dispatchCalendarPushNotificationsBatch(
       updatedEvents: any[]
     }
   >()
-  const colabNewEvents: any[] = []
-  const colabUpdatedEvents: any[] = []
-  const allDirectColabIds = new Set<string>()
+  const colabGroupEntries: Array<{ event: any; colabIds: string[] }> = []
+  const exclusiveColabMap = new Map<string, { colabIds: Set<string>; events: any[] }>()
 
   for (const row of eligibleNewRows) {
     const resolved = await resolveEventTargets(supabase, row, targetResolutionCache)
@@ -379,8 +402,20 @@ async function dispatchCalendarPushNotificationsBatch(
       }
     }
     if (resolved.directColaboradores && resolved.directColaboradores.length > 0) {
-      for (const cId of resolved.directColaboradores) allDirectColabIds.add(cId)
-      colabNewEvents.push(row)
+      if (resolved.exclusiveColabKey) {
+        const bucket = exclusiveColabMap.get(resolved.exclusiveColabKey) || {
+          colabIds: new Set<string>(),
+          events: [],
+        }
+        for (const cId of resolved.directColaboradores) bucket.colabIds.add(cId)
+        bucket.events.push(row)
+        exclusiveColabMap.set(resolved.exclusiveColabKey, bucket)
+      } else {
+        colabGroupEntries.push({
+          event: row,
+          colabIds: resolved.directColaboradores,
+        })
+      }
     }
   }
 
@@ -410,10 +445,24 @@ async function dispatchCalendarPushNotificationsBatch(
       }
     }
     if (resolved.directColaboradores && resolved.directColaboradores.length > 0) {
-      for (const cId of resolved.directColaboradores) allDirectColabIds.add(cId)
-      colabUpdatedEvents.push(row)
+      if (resolved.exclusiveColabKey) {
+        const bucket = exclusiveColabMap.get(resolved.exclusiveColabKey) || {
+          colabIds: new Set<string>(),
+          events: [],
+        }
+        for (const cId of resolved.directColaboradores) bucket.colabIds.add(cId)
+        bucket.events.push(row)
+        exclusiveColabMap.set(resolved.exclusiveColabKey, bucket)
+      } else {
+        colabGroupEntries.push({
+          event: row,
+          colabIds: resolved.directColaboradores,
+        })
+      }
     }
   }
+
+  const colabEventBuckets = groupColabEventsByEventSet(colabGroupEntries)
 
   // Se havia algum registro 'failed' ou 'paused' para hoje que agora poderá ser reenviado, limpá-lo antes
   if (staleCalDiaKeysToClear.size > 0) {
@@ -529,13 +578,19 @@ async function dispatchCalendarPushNotificationsBatch(
     }
   }
 
-  // 5. Disparar NO MÁXIMO 1 push imediato para colaboradores diretos no dia
-  if (allDirectColabIds.size > 0 && !colabAlreadyNotifiedToday) {
-    const allColabEvents = [...colabNewEvents, ...colabUpdatedEvents]
-    const primaryEvent = allColabEvents[0] || allEligibleRows[0]
+  // 5. Disparar pushes imediatos para colaboradores (separando exclusivos por usuário dos gerais)
+  const dispatchColabPushGroup = async (
+    targetColabIds: string[],
+    groupEvents: any[],
+    itemId: string,
+    collapseId: string,
+    alreadyNotified: boolean
+  ) => {
+    if (targetColabIds.length === 0 || groupEvents.length === 0 || alreadyNotified) return
+    const primaryEvent = groupEvents[0] || allEligibleRows[0]
     const uniqueTitles: string[] = []
     const seenNormTitles = new Set<string>()
-    for (const ev of allColabEvents) {
+    for (const ev of groupEvents) {
       const cleanTitle = String(ev.titulo || 'Evento Escolar').trim()
       const normTitle = cleanTitle.toLowerCase()
       if (cleanTitle && !seenNormTitles.has(normTitle)) {
@@ -564,23 +619,43 @@ async function dispatchCalendarPushNotificationsBatch(
 
     await sendAgendaPushNotification({
       type: 'calendario',
-      itemId: `cal_dia_${todayStr}`,
+      itemId,
       senderUserId: senderCtx?.userId,
       title: '📅 Novo Evento!',
       message: colabMessage,
-      targetUserIds: Array.from(allDirectColabIds),
+      targetUserIds: targetColabIds,
       targetUrl: colabTargetUrl,
-      collapseId: `cal_dia_${todayStr}_colab`,
+      collapseId,
       metadata: {
         perfil_destino: 'colaborador',
         item_id: String(primaryEvent.id),
-        event_ids: allColabEvents.map((e: any) => String(e.id)),
+        event_ids: groupEvents.map((e: any) => String(e.id)),
         rota: 'calendario',
         data: primaryEvent.data,
         targetUrl: colabTargetUrl,
         ...senderMeta,
       },
     }).catch((err) => console.error('Evento Push Colab Error:', err))
+  }
+
+  for (const bucket of colabEventBuckets) {
+    await dispatchColabPushGroup(
+      bucket.colabIds,
+      bucket.events,
+      `cal_dia_${todayStr}_g_${bucket.groupKey}`,
+      `cal_dia_${todayStr}_g_${bucket.groupKey}`,
+      notifiedColabGroupKeysToday.has(bucket.groupKey)
+    )
+  }
+
+  for (const [exclusiveKey, bucket] of exclusiveColabMap.entries()) {
+    await dispatchColabPushGroup(
+      Array.from(bucket.colabIds),
+      bucket.events,
+      `cal_dia_${todayStr}_u_${exclusiveKey}`,
+      `cal_dia_${todayStr}_u_${exclusiveKey}`,
+      notifiedExclusiveColabKeysToday.has(exclusiveKey)
+    )
   }
 
   // 6. Se algum dos eventos criados/atualizados ocorre amanhã (véspera às 20:00 MS dentro das próximas 24h),
@@ -679,7 +754,12 @@ export async function POST(request: Request) {
           const titleChanged = prev.titulo !== r.titulo
           const dateChanged = prev.data !== r.data
           const turmasChanged = JSON.stringify(prev.turmas || []) !== JSON.stringify(r.turmas || [])
-          if (titleChanged || dateChanged || turmasChanged) {
+          const prevVis = getEventExclusiveUser(prev)
+          const nextVis = getEventExclusiveUser(r)
+          const visUserChanged =
+            (prevVis?.nome || '') !== (nextVis?.nome || '') ||
+            (prevVis?.id || '') !== (nextVis?.id || '')
+          if (titleChanged || dateChanged || turmasChanged || visUserChanged) {
             updatedRows.push(r)
           }
         }
@@ -705,7 +785,7 @@ export async function POST(request: Request) {
     const row = buildRowAuth(body, senderCtx)
     const { data: prevRow } = await supabase
       .from('eventos_agenda')
-      .select('id, titulo, data, turmas')
+      .select('id, titulo, data, turmas, dados')
       .eq('id', row.id)
       .maybeSingle()
 
@@ -715,10 +795,16 @@ export async function POST(request: Request) {
     if (!prevRow) {
       await dispatchCalendarPushNotificationsBatch(supabase, [data], [], senderCtx)
     } else {
+      const prevVis = getEventExclusiveUser(prevRow)
+      const nextVis = getEventExclusiveUser(row)
+      const visUserChanged =
+        (prevVis?.nome || '') !== (nextVis?.nome || '') ||
+        (prevVis?.id || '') !== (nextVis?.id || '')
       const hasChanges =
         prevRow.titulo !== row.titulo ||
         prevRow.data !== row.data ||
-        JSON.stringify(prevRow.turmas || []) !== JSON.stringify(row.turmas || [])
+        JSON.stringify(prevRow.turmas || []) !== JSON.stringify(row.turmas || []) ||
+        visUserChanged
       if (hasChanges) {
         await dispatchCalendarPushNotificationsBatch(supabase, [], [data], senderCtx)
       }
@@ -763,19 +849,60 @@ function buildRowAuth(body: any, senderCtx?: SenderContext) {
     criadoPor, criado_por,
     unidade, created_at, updated_at,
     dados,
+    visibilidadeUsuario,
+    visibilidadeUsuarioId,
+    visibilidadeUsuarioEmail,
+    destino,
     ...rest
   } = body
   const baseDados = (dados && typeof dados === 'object') ? { ...dados } : {}
   delete baseDados.dados
+  delete baseDados.descricao
+
+  const cleanTurmas = Array.isArray(turmas) ? turmas : []
+  const rawVisUser = visibilidadeUsuario !== undefined ? visibilidadeUsuario : baseDados.visibilidadeUsuario
+  const rawVisUserId = visibilidadeUsuarioId !== undefined ? visibilidadeUsuarioId : baseDados.visibilidadeUsuarioId
+  const rawVisUserEmail = visibilidadeUsuarioEmail !== undefined ? visibilidadeUsuarioEmail : baseDados.visibilidadeUsuarioEmail
+
+  const isClearingExclusiveUser =
+    visibilidadeUsuario === null ||
+    visibilidadeUsuario === '' ||
+    cleanTurmas.length > 0
+
+  const cleanVisUser = !isClearingExclusiveUser && rawVisUser && String(rawVisUser).trim().toLowerCase() !== 'todos'
+    ? String(rawVisUser).trim()
+    : ''
+  const cleanVisUserId = !isClearingExclusiveUser && cleanVisUser && rawVisUserId ? String(rawVisUserId).trim() : ''
+  const cleanVisUserEmail = !isClearingExclusiveUser && cleanVisUser && rawVisUserEmail ? String(rawVisUserEmail).trim().toLowerCase() : ''
+
+  delete baseDados.visibilidadeUsuario
+  delete baseDados.visibilidadeUsuarioId
+  delete baseDados.visibilidadeUsuarioEmail
+
+  const cleanDescricao = typeof descricao === 'string'
+    ? descricao.trim()
+    : (descricao !== undefined && descricao !== null ? String(descricao).trim() : '')
 
   const rawExplicitCreator = criadoPor ?? criado_por ?? baseDados.criadoPor ?? baseDados.criado_por
   const resolvedCreator = !isGenericCreatorName(rawExplicitCreator)
     ? String(rawExplicitCreator).trim()
     : (senderCtx?.senderName || '')
 
+  const isTodosTarget = !cleanVisUser && cleanTurmas.some((t: any) => {
+    const tl = String(t || '').toLowerCase().trim()
+    return tl === 'todos' || tl === 'toda a escola' || tl === 'todas' || tl.startsWith('todos:')
+  })
+  const resolvedDestino = cleanVisUser
+    ? 'selecionados'
+    : (destino || (isTodosTarget ? 'todos' : (cleanTurmas.length > 0 ? 'selecionados' : baseDados.destino || 'selecionados')))
+
   const mergedDados: Record<string, any> = {
     ...baseDados,
     ...rest,
+    destino: resolvedDestino,
+    ...(cleanVisUser ? { visibilidadeUsuario: cleanVisUser } : {}),
+    ...(cleanVisUserId ? { visibilidadeUsuarioId: cleanVisUserId } : {}),
+    ...(cleanVisUserEmail ? { visibilidadeUsuarioEmail: cleanVisUserEmail } : {}),
     usuarioId: baseDados.usuarioId || rest.usuarioId || senderCtx?.senderId || senderCtx?.userId || null,
     usuarioNome: (!isGenericCreatorName(baseDados.usuarioNome) ? baseDados.usuarioNome : null) || resolvedCreator || null,
     usuarioCargo: baseDados.usuarioCargo || rest.usuarioCargo || senderCtx?.senderCargo || null,
@@ -785,12 +912,12 @@ function buildRowAuth(body: any, senderCtx?: SenderContext) {
   return {
     id: id || crypto.randomUUID(),
     titulo: titulo || 'Evento sem título',
-    descricao: descricao || '',
+    descricao: cleanDescricao,
     tipo: tipo || 'evento',
     data: data || '',
     hora_inicio: horaInicio ?? hora_inicio ?? '',
     hora_fim: horaFim ?? hora_fim ?? '',
-    turmas: Array.isArray(turmas) ? turmas : [],
+    turmas: cleanVisUser ? [] : cleanTurmas,
     local: local || '',
     cor: cor || '#f59e0b',
     recorrente: recorrente || false,

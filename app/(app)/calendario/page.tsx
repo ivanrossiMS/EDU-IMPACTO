@@ -9,6 +9,7 @@ import { ChevronLeft, ChevronRight, ChevronDown, Plus, X, Save, Filter, Users, G
 import { createPortal } from 'react-dom'
 import { TurmaDropdown } from '@/app/agenda-digital/colaborador/components/TurmaDropdown'
 import { SelecionarGruposModal } from '@/components/agenda/SelecionarGruposModal'
+import { EVENTO_DESCRICAO_MAX_LENGTH, sanitizeEventDescription, canUserViewExclusiveEvent, getEventExclusiveUser } from '@/lib/calendarEventUtils'
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
@@ -304,11 +305,12 @@ export default function CalendarioPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<Omit<EventoAgenda, 'id' | 'createdAt'> & { dataFim?: string }>(BLANK_EVENTO)
   const [ignorarFimDeSemana, setIgnorarFimDeSemana] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
 
   const dateRangeInfo = useMemo(() => computeEventDateRange(form.data, form.dataFim), [form.data, form.dataFim])
 
-  const [visibilidade, setVisibilidade] = useState<{ tipo: '' | 'todos' | 'turmas' | 'usuario'; turmasSel: string[]; usuario: string; anoTodos: string }>({
-    tipo: '', turmasSel: [], usuario: 'Todos', anoTodos: ''
+  const [visibilidade, setVisibilidade] = useState<{ tipo: '' | 'todos' | 'turmas' | 'usuario'; turmasSel: string[]; usuario: string; usuarioId: string; usuarioEmail: string; anoTodos: string }>({
+    tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: ''
   })
 
   const isPublicoAlvoValido = useMemo(() => {
@@ -320,12 +322,13 @@ export default function CalendarioPage() {
   }, [visibilidade, anosLetivos])
 
   const isSaveEnabled = useMemo(() => {
+    if (isSaving) return false
     if (!isPublicoAlvoValido) return false
     if (!editingId && ignorarFimDeSemana && dateRangeInfo.isMultiDay && dateRangeInfo.hasWeekend && dateRangeInfo.weekdayDates.length === 0) {
       return false
     }
     return true
-  }, [isPublicoAlvoValido, editingId, ignorarFimDeSemana, dateRangeInfo])
+  }, [isSaving, isPublicoAlvoValido, editingId, ignorarFimDeSemana, dateRangeInfo])
 
   const [filtroTurma, setFiltroTurma] = useState('todas')
   const [filtroTipo, setFiltroTipo] = useState<TipoEvento | 'todos'>('todos')
@@ -366,10 +369,14 @@ export default function CalendarioPage() {
   const getDateStr = (d: number) => `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 
   const eventosFiltrados = useMemo(() => eventosAgenda.filter(e => {
+    if (!canUserViewExclusiveEvent(e, currentUser, { allowCreator: true })) return false
+    const exclusiveUser = getEventExclusiveUser(e)
     const isTodosAno = (e.turmas ?? []).find(t => t.startsWith('TODOS:'));
     let matchTurma = false;
     
-    if (filtroTurma === 'todas' || (e.turmas ?? []).length === 0) {
+    if (exclusiveUser) {
+      matchTurma = true
+    } else if (filtroTurma === 'todas' || (e.turmas ?? []).length === 0) {
       matchTurma = true;
     } else if (isTodosAno) {
       const anoTarget = isTodosAno.split(':')[1];
@@ -391,7 +398,7 @@ export default function CalendarioPage() {
        (e.descricao && e.descricao.toLowerCase().includes(searchQuery.toLowerCase()));
 
     return matchTurma && matchTipo && matchUsuario && matchSearch
-  }), [eventosAgenda, filtroTurma, filtroTipo, filtroUsuario, turmas, searchQuery])
+  }), [eventosAgenda, filtroTurma, filtroTipo, filtroUsuario, turmas, searchQuery, currentUser])
 
   const eventosPorDia = (dateStr: string) => eventosFiltrados.filter(e => e.data === dateStr)
   const selectedEvents = selectedDay ? eventosPorDia(selectedDay) : []
@@ -429,7 +436,8 @@ export default function CalendarioPage() {
     URL.revokeObjectURL(url)
   }
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
+    if (isSaving) return
     if (!form.titulo.trim() || !form.data) return
     if (!visibilidade.tipo) {
       alert('Selecione o público-alvo do evento.')
@@ -450,69 +458,116 @@ export default function CalendarioPage() {
     const turmasList = visibilidade.tipo === 'turmas' ? visibilidade.turmasSel
       : visibilidade.tipo === 'todos' ? [`TODOS:${visibilidade.anoTodos}`]
       : []
-    
-    if (editingId) {
-      const existingEv = eventosAgenda.find(e => e.id === editingId)
-      const updatedEvento: EventoAgenda = {
-        ...(existingEv || ({} as any)),
-        ...form,
-        id: editingId,
-        dataFim: undefined,
-        cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
-        turmas: turmasList,
-        ...(visibilidade.tipo === 'usuario' ? { visibilidadeUsuario: visibilidade.usuario } as any : { visibilidadeUsuario: undefined }),
-      } as any
-      if (setLocalEventosAgenda) {
-        setLocalEventosAgenda(prev => prev.map(e => e.id === editingId ? updatedEvento : e))
+    const cleanDescricao = sanitizeEventDescription(form.descricao)
+    const previousEventos = eventosAgenda
+
+    setIsSaving(true)
+    try {
+      if (editingId) {
+        const existingEv = eventosAgenda.find(e => e.id === editingId)
+        const updatedEvento: EventoAgenda = {
+          ...(existingEv || ({} as any)),
+          ...form,
+          titulo: form.titulo.trim(),
+          descricao: cleanDescricao,
+          local: (form.local || '').trim(),
+          id: editingId,
+          dataFim: undefined,
+          cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
+          turmas: turmasList,
+          destino: visibilidade.tipo === 'todos' ? 'todos' : 'selecionados',
+          ...(visibilidade.tipo === 'usuario'
+            ? {
+                visibilidadeUsuario: visibilidade.usuario,
+                visibilidadeUsuarioId: visibilidade.usuarioId || null,
+                visibilidadeUsuarioEmail: visibilidade.usuarioEmail || null,
+              } as any
+            : {
+                visibilidadeUsuario: null,
+                visibilidadeUsuarioId: null,
+                visibilidadeUsuarioEmail: null,
+              }),
+        } as any
+        if (setLocalEventosAgenda) {
+          setLocalEventosAgenda(prev => prev.map(e => e.id === editingId ? updatedEvento : e))
+        } else {
+          setEventosAgenda(prev => prev.map(e => e.id === editingId ? updatedEvento : e))
+        }
+        const res = await fetch('/api/agenda/eventos', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedEvento),
+        })
+        if (!res.ok) {
+          throw new Error(await res.text().catch(() => 'Falha ao atualizar evento'))
+        }
       } else {
-        setEventosAgenda(prev => prev.map(e => e.id === editingId ? updatedEvento : e))
+        const shouldSkipWeekends = ignorarFimDeSemana && dateRangeInfo.isMultiDay && dateRangeInfo.hasWeekend
+        const datesToCreate = shouldSkipWeekends ? dateRangeInfo.weekdayDates : dateRangeInfo.allDates
+        if (datesToCreate.length === 0) {
+          alert('O período selecionado possui apenas finais de semana. Desmarque a opção "Não inserir nos finais de semana" ou amplie o período para incluir dias úteis.')
+          return
+        }
+        const creatorName =
+          form.criadoPor && form.criadoPor !== 'Usuário'
+            ? form.criadoPor
+            : (currentUser?.nome || '')
+        const novosEventos = datesToCreate.map(d => ({
+          ...form,
+          titulo: form.titulo.trim(),
+          descricao: cleanDescricao,
+          local: (form.local || '').trim(),
+          criadoPor: creatorName,
+          usuarioId: currentUser?.id || undefined,
+          usuarioNome: creatorName || undefined,
+          usuarioCargo: currentUser?.cargo || currentUser?.perfil || undefined,
+          data: d,
+          dataFim: undefined,
+          cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
+          turmas: turmasList,
+          destino: visibilidade.tipo === 'todos' ? 'todos' : 'selecionados',
+          id: newId('EV'),
+          createdAt: new Date().toISOString(),
+          ...(visibilidade.tipo === 'usuario'
+            ? {
+                visibilidadeUsuario: visibilidade.usuario,
+                visibilidadeUsuarioId: visibilidade.usuarioId || null,
+                visibilidadeUsuarioEmail: visibilidade.usuarioEmail || null,
+              } as any
+            : {
+                visibilidadeUsuario: null,
+                visibilidadeUsuarioId: null,
+                visibilidadeUsuarioEmail: null,
+              }),
+        }))
+        if (setLocalEventosAgenda) {
+          setLocalEventosAgenda(prev => [...prev, ...novosEventos])
+        } else {
+          setEventosAgenda(prev => [...prev, ...novosEventos])
+        }
+        const res = await fetch('/api/agenda/eventos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(novosEventos),
+        })
+        if (!res.ok) {
+          throw new Error(await res.text().catch(() => 'Falha ao salvar novos eventos'))
+        }
       }
-      fetch('/api/agenda/eventos', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedEvento),
-      }).catch(err => console.error('[Calendario] Erro ao atualizar evento:', err))
-    } else {
-      const shouldSkipWeekends = ignorarFimDeSemana && dateRangeInfo.isMultiDay && dateRangeInfo.hasWeekend
-      const datesToCreate = shouldSkipWeekends ? dateRangeInfo.weekdayDates : dateRangeInfo.allDates
-      if (datesToCreate.length === 0) {
-        alert('O período selecionado possui apenas finais de semana. Desmarque a opção "Não inserir nos finais de semana" ou amplie o período para incluir dias úteis.')
-        return
-      }
-      const creatorName =
-        form.criadoPor && form.criadoPor !== 'Usuário'
-          ? form.criadoPor
-          : (currentUser?.nome || '')
-      const novosEventos = datesToCreate.map(d => ({
-        ...form,
-        criadoPor: creatorName,
-        usuarioId: currentUser?.id || undefined,
-        usuarioNome: creatorName || undefined,
-        usuarioCargo: currentUser?.cargo || currentUser?.perfil || undefined,
-        data: d,
-        dataFim: undefined,
-        cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
-        turmas: turmasList,
-        id: newId('EV'),
-        createdAt: new Date().toISOString(),
-        ...(visibilidade.tipo === 'usuario' ? { visibilidadeUsuario: visibilidade.usuario } as any : {}),
-      }))
+      setForm({ ...BLANK_EVENTO, data: form.data })
+      setIgnorarFimDeSemana(false)
+      setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
+      setEditingId(null)
+      setShowModal(false)
+    } catch (err) {
+      console.error('[Calendario] Erro ao salvar evento:', err)
       if (setLocalEventosAgenda) {
-        setLocalEventosAgenda(prev => [...prev, ...novosEventos])
-      } else {
-        setEventosAgenda(prev => [...prev, ...novosEventos])
+        setLocalEventosAgenda(previousEventos)
       }
-      fetch('/api/agenda/eventos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(novosEventos),
-      }).catch(err => console.error('[Calendario] Erro ao salvar novos eventos:', err))
+      alert('Não foi possível salvar o evento no servidor. Verifique sua conexão e tente novamente.')
+    } finally {
+      setIsSaving(false)
     }
-    setForm({ ...BLANK_EVENTO, data: form.data })
-    setIgnorarFimDeSemana(false)
-    setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', anoTodos: '' })
-    setEditingId(null)
-    setShowModal(false)
   }
 
   const handleDelete = async (id: string) => {
@@ -531,19 +586,27 @@ export default function CalendarioPage() {
 
   const handleEdit = (ev: EventoAgenda) => {
     setForm({
-      titulo: ev.titulo, descricao: ev.descricao, tipo: ev.tipo, data: ev.data,
-      horaInicio: ev.horaInicio, horaFim: ev.horaFim, local: ev.local,
-      cor: ev.cor, recorrente: ev.recorrente, criadoPor: ev.criadoPor,
-      confirmacaoNecessaria: ev.confirmacaoNecessaria, confirmados: ev.confirmados,
-      unidade: ev.unidade, turmas: [],
+      titulo: ev.titulo || '', descricao: ev.descricao || '', tipo: ev.tipo, data: ev.data,
+      horaInicio: ev.horaInicio || '', horaFim: ev.horaFim || '', local: ev.local || '',
+      cor: ev.cor, recorrente: ev.recorrente, criadoPor: ev.criadoPor || '',
+      confirmacaoNecessaria: ev.confirmacaoNecessaria, confirmados: ev.confirmados || [],
+      unidade: ev.unidade || '', turmas: [],
       diaTodo: (ev as any).diaTodo || false,
     })
     let t: '' | 'todos' | 'turmas' | 'usuario' = '';
     let turmasSel: string[] = [];
     let usuarioStr = 'Todos';
+    let usuarioIdStr = '';
+    let usuarioEmailStr = '';
     let anoTodosStr = '';
 
-    if (ev.turmas && ev.turmas.length > 0) {
+    const exclusiveUser = getEventExclusiveUser(ev)
+    if (exclusiveUser) {
+      t = 'usuario';
+      usuarioStr = exclusiveUser.nome || 'Todos';
+      usuarioIdStr = exclusiveUser.id || '';
+      usuarioEmailStr = exclusiveUser.email || '';
+    } else if (ev.turmas && ev.turmas.length > 0) {
       if (ev.turmas[0].startsWith('TODOS:')) {
         t = 'todos';
         anoTodosStr = ev.turmas[0].split(':')[1] || '';
@@ -554,13 +617,10 @@ export default function CalendarioPage() {
         t = 'turmas';
         turmasSel = ev.turmas;
       }
-    } else if ((ev as any).visibilidadeUsuario) {
-      t = 'usuario';
-      usuarioStr = (ev as any).visibilidadeUsuario;
     }
 
     setIgnorarFimDeSemana(false)
-    setVisibilidade({ tipo: t, turmasSel, usuario: usuarioStr, anoTodos: anoTodosStr })
+    setVisibilidade({ tipo: t, turmasSel, usuario: usuarioStr, usuarioId: usuarioIdStr, usuarioEmail: usuarioEmailStr, anoTodos: anoTodosStr })
     setEditingId(ev.id)
     setShowModal(true)
   }
@@ -568,23 +628,24 @@ export default function CalendarioPage() {
   const openNewEventoForDay = (dateStr: string) => {
     setForm({ ...BLANK_EVENTO, data: dateStr })
     setIgnorarFimDeSemana(false)
-    setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', anoTodos: '' })
+    setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
     setEditingId(null)
     setShowModal(true)
   }
 
   const proximosEventos = eventosAgenda
-    .filter(e => e.data > today)
+    .filter(e => e.data > today && canUserViewExclusiveEvent(e, currentUser, { allowCreator: true }))
     .sort((a, b) => (a.data + a.horaInicio) < (b.data + b.horaInicio) ? -1 : 1)
     .slice(0, 5)
 
   const eventosMesAtual = useMemo(() => {
     return eventosAgenda.filter(e => {
       if (!e.data) return false;
+      if (!canUserViewExclusiveEvent(e, currentUser, { allowCreator: true })) return false;
       const [y, m] = e.data.split('-');
       return parseInt(y) === year && parseInt(m) === month + 1;
     })
-  }, [eventosAgenda, year, month])
+  }, [eventosAgenda, year, month, currentUser])
 
   const resumoMes = useMemo(() => {
     const total = eventosMesAtual.length;
@@ -606,8 +667,8 @@ export default function CalendarioPage() {
     const end = new Date(start);
     end.setDate(end.getDate() + 7);
     const endStr = end.toISOString().split('T')[0];
-    return eventosAgenda.filter(e => e.data >= today && e.data <= endStr).length;
-  }, [eventosAgenda, today]);
+    return eventosAgenda.filter(e => e.data >= today && e.data <= endStr && canUserViewExclusiveEvent(e, currentUser, { allowCreator: true })).length;
+  }, [eventosAgenda, today, currentUser]);
 
   const [aniversariantes, setAniversariantes] = useState<any[]>([])
   const [loadingNivers, setLoadingNivers] = useState(false)
@@ -697,8 +758,17 @@ export default function CalendarioPage() {
     return 'Sem turma'
   }, [turmas])
 
-function TurmasBadgeList({ turmas }: { turmas: string[] }) {
+function TurmasBadgeList({ turmas, visibilidadeUsuario }: { turmas: string[]; visibilidadeUsuario?: string }) {
   const [showPopover, setShowPopover] = useState(false);
+
+  if (visibilidadeUsuario && visibilidadeUsuario.trim() && visibilidadeUsuario.trim().toLowerCase() !== 'todos') {
+    return (
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '8px', background: '#ede9fe', color: '#5b21b6', fontSize: '11px', fontWeight: 700 }}>
+        <UserCheck size={13} style={{ color: '#5b21b6' }} />
+        <span>Exclusivo: {visibilidadeUsuario}</span>
+      </div>
+    );
+  }
 
   if (!turmas || turmas.length === 0 || (turmas[0] && (turmas[0].startsWith('TODOS') || turmas[0] === 'TODA A ESCOLA' || turmas[0] === 'TODAS'))) {
     return (
@@ -905,13 +975,39 @@ function TurmasBadgeList({ turmas }: { turmas: string[] }) {
           </div>
           
           {/* Details Row */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <div style={{ fontSize: '12px', color: isPast ? '#94a3b8' : '#64748b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px' }}>
-               <Clock size={14} style={{ color: isPast ? '#94a3b8' : evColor }} /> {(ev as any).diaTodo ? 'Todo o dia • Sem horário definido' : `${ev.horaInicio || ''}${ev.horaFim ? ` - ${ev.horaFim}` : ''}`}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ fontSize: '12px', color: isPast ? '#94a3b8' : '#64748b', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                 <Clock size={14} style={{ color: isPast ? '#94a3b8' : evColor }} /> {(ev as any).diaTodo ? 'Todo o dia • Sem horário definido' : `${ev.horaInicio || ''}${ev.horaFim ? ` - ${ev.horaFim}` : ''}`}
+               </span>
+               {ev.local && (
+                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                   <MapPin size={13} style={{ color: isPast ? '#94a3b8' : evColor }} /> {ev.local}
+                 </span>
+               )}
             </div>
+
+            {ev.descricao && ev.descricao.trim() !== '' && (
+              <p style={{
+                margin: '2px 0 0 0',
+                padding: '8px 11px',
+                borderRadius: '10px',
+                background: isPast ? '#f1f5f9' : 'rgba(248, 250, 252, 0.9)',
+                border: isPast ? '1px solid #e2e8f0' : `1px solid ${evColor}25`,
+                fontSize: '12.5px',
+                lineHeight: 1.5,
+                color: isPast ? '#64748b' : '#475569',
+                fontWeight: 450,
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                overflowWrap: 'anywhere'
+              }}>
+                {ev.descricao}
+              </p>
+            )}
             
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, flexWrap: 'wrap', gap: 8 }}>
-              <TurmasBadgeList turmas={ev.turmas} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, flexWrap: 'wrap', gap: 8 }}>
+              <TurmasBadgeList turmas={ev.turmas} visibilidadeUsuario={(ev as any).visibilidadeUsuario || (ev as any).dados?.visibilidadeUsuario} />
               
               {/* Bottom Right Actions */}
               <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
@@ -1250,6 +1346,14 @@ function TurmasBadgeList({ turmas }: { turmas: string[] }) {
           opacity: 0.55;
           cursor: not-allowed;
         }
+        .ad-ev-textarea {
+          height: auto !important;
+          min-height: 88px !important;
+          max-height: 200px !important;
+          padding: 10px 12px !important;
+          line-height: 1.45 !important;
+          resize: vertical !important;
+        }
         .ad-ev-select-dot {
           padding-left: 30px !important;
           padding-right: 32px !important;
@@ -1461,6 +1565,11 @@ function TurmasBadgeList({ turmas }: { turmas: string[] }) {
             padding: 0 10px !important;
             border-radius: 11px !important;
           }
+          .ad-ev-textarea {
+            height: auto !important;
+            min-height: 82px !important;
+            padding: 9px 10px !important;
+          }
           .ad-ev-grid-2 {
             gap: 8px;
           }
@@ -1508,7 +1617,7 @@ function TurmasBadgeList({ turmas }: { turmas: string[] }) {
         </div>
         <button 
           className="btn btn-primary" 
-          onClick={() => { setForm(BLANK_EVENTO); setIgnorarFimDeSemana(false); setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', anoTodos: '' }); setEditingId(null); setShowModal(true) }}
+          onClick={() => { setForm(BLANK_EVENTO); setIgnorarFimDeSemana(false); setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' }); setEditingId(null); setShowModal(true) }}
           style={{ background: '#4f46e5', border: 'none', borderRadius: 12, padding: '0 24px', height: 44, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)' }}
         >
           <Plus size={16} /> Novo Evento
@@ -2320,6 +2429,27 @@ function TurmasBadgeList({ turmas }: { turmas: string[] }) {
                     />
                   </div>
 
+                  <div className="ad-ev-field">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <label htmlFor="app-ev-descricao" className="ad-ev-label" style={{ marginBottom: 0 }}>
+                        Descrição (Opc.)
+                      </label>
+                      <span style={{ fontSize: 10.5, fontWeight: 600, color: (form.descricao || '').length >= EVENTO_DESCRICAO_MAX_LENGTH ? '#dc2626' : '#94a3b8' }}>
+                        {(form.descricao || '').length}/{EVENTO_DESCRICAO_MAX_LENGTH}
+                      </span>
+                    </div>
+                    <textarea
+                      id="app-ev-descricao"
+                      name="descricao"
+                      rows={3}
+                      maxLength={EVENTO_DESCRICAO_MAX_LENGTH}
+                      className="form-input ad-ev-input ad-ev-textarea"
+                      value={form.descricao || ''}
+                      onChange={e => setForm(p => ({ ...p, descricao: e.target.value }))}
+                      placeholder="Ex: Trazer material específico, orientações ou detalhes do evento..."
+                    />
+                  </div>
+
                   <div className="ad-ev-vis-box">
                     <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 7 }}>
                       <Globe size={15} style={{ color: '#6366f1', flexShrink: 0 }} strokeWidth={2.4} />
@@ -2359,7 +2489,7 @@ function TurmasBadgeList({ turmas }: { turmas: string[] }) {
                     onClick={handleAdd}
                   >
                     <Check size={16} strokeWidth={2.8} />
-                    <span>Confirmar e Salvar</span>
+                    <span>{isSaving ? 'Salvando...' : 'Confirmar e Salvar'}</span>
                   </motion.button>
                 </div>
               </motion.div>
@@ -2440,13 +2570,27 @@ function TurmasBadgeList({ turmas }: { turmas: string[] }) {
                       (u.cargo || '').toLowerCase().includes(searchTermSelection.toLowerCase()) ||
                       (u.email || '').toLowerCase().includes(searchTermSelection.toLowerCase())
                     ).map(u => {
-                      const isSelected = visibilidade.usuario === u.nome
+                      const uTargetId = String((u as any).auth_id || u.id || '')
+                      const uTargetEmail = String(u.email || '').trim().toLowerCase()
+                      const isSelected = Boolean(
+                        (visibilidade.usuarioId && uTargetId && visibilidade.usuarioId === uTargetId) ||
+                        (visibilidade.usuarioEmail && uTargetEmail && visibilidade.usuarioEmail === uTargetEmail) ||
+                        (!visibilidade.usuarioId && visibilidade.usuario === u.nome)
+                      )
                       return (
                         <motion.button
                           type="button"
                           whileTap={{ scale: 0.98 }}
                           key={u.id}
-                          onClick={() => { setVisibilidade(prev => ({ ...prev, usuario: u.nome })); setShowSelectionModal({ ...showSelectionModal, open: false }) }}
+                          onClick={() => {
+                            setVisibilidade(prev => ({
+                              ...prev,
+                              usuario: u.nome,
+                              usuarioId: uTargetId,
+                              usuarioEmail: uTargetEmail,
+                            }))
+                            setShowSelectionModal({ ...showSelectionModal, open: false })
+                          }}
                           style={{ width: '100%', padding: '10px 12px', textAlign: 'left', background: isSelected ? '#eff6ff' : '#f8fafc', border: isSelected ? '1.5px solid #93c5fd' : '1.5px solid #f1f5f9', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}
                         >
                           <div style={{ width: 38, height: 38, borderRadius: '50%', background: isSelected ? '#3b82f6' : '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 900, color: isSelected ? '#fff' : '#475569', flexShrink: 0 }}>{(u.nome || 'U').slice(0, 2).toUpperCase()}</div>

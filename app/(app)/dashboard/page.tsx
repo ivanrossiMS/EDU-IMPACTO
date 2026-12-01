@@ -6,6 +6,7 @@ import { formatNumber, formatCurrency } from '@/lib/utils'
 import { useData, Tarefa } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { resolveUserPerfil, isDashboardCardHidden } from '@/lib/auth/moduleRouting'
+import { canUserViewExclusiveEvent } from '@/lib/calendarEventUtils'
 import { 
   Users, AlertTriangle, GraduationCap, UserPlus,
   Calendar as CalendarIcon, ClipboardCheck, BookMarked,
@@ -216,7 +217,11 @@ export default function DashboardPage() {
 
   const selectedDate = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() + diaSelecionadoOffset);
   const selectedDateStr = formatLocalYMD(selectedDate);
-  const eventosExibidos = eventosAgenda.filter((e: any) => String(e.data || '').slice(0, 10) === selectedDateStr);
+  const eventosVisiveisDashboard = useMemo(
+    () => eventosAgenda.filter((e: any) => canUserViewExclusiveEvent(e, currentUser, { allowCreator: false })),
+    [eventosAgenda, currentUser]
+  );
+  const eventosExibidos = eventosVisiveisDashboard.filter((e: any) => String(e.data || '').slice(0, 10) === selectedDateStr);
 
   const totalTurmasAtivas = turmas.length || kpis.nTurmas || 0
   const ocorrenciasConfirmadasCount = ocorrencias.filter((o: any) => !!o.ciencia_responsavel).length
@@ -1428,7 +1433,7 @@ export default function DashboardPage() {
                       const isToday = offset === 0
                       const dayName = isToday ? 'HOJE' : new Intl.DateTimeFormat('pt-BR', { weekday: 'short' }).format(d).replace('.', '').toUpperCase()
                       const dStr = formatLocalYMD(d)
-                      const qtdEventos = eventosAgenda.filter((e: any) => String(e.data || '').slice(0, 10) === dStr).length
+                      const qtdEventos = eventosVisiveisDashboard.filter((e: any) => String(e.data || '').slice(0, 10) === dStr).length
 
                       return (
                         <button

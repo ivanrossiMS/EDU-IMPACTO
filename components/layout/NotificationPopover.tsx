@@ -21,6 +21,7 @@ import { useBroadcastRealtime } from '@/lib/hooks/useBroadcastRealtime'
 import { supabase } from '@/lib/supabase'
 import { apiFetch } from '@/lib/api/apiClient'
 import { checkIsCollaboratorOrTeacher, checkIsAdmin, checkIsStaffManagement } from '@/lib/chatPermissions'
+import { getEventExclusiveUser, matchesExclusiveUser } from '@/lib/calendarEventUtils'
 import { format, isAfter, subDays, isSameDay } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 
@@ -87,6 +88,7 @@ export function NotificationPopover({
 
   // Comunicados recentes
   const [comunicados] = useSupabaseArray<any>('comunicados?order=created_at.desc&limit=15')
+  const [agendaGrupos = []] = useSupabaseArray<any>('agenda/grupos', [], { enabled: isColab })
 
   // ── Sincronização em tempo real das Autorizações Especiais do Dia ────────────
   const [saidaCalls, setSaidaCalls] = useState<any[]>(() => sharedSaidaCallsState)
@@ -410,8 +412,31 @@ export function NotificationPopover({
         if (tId) set.add(tId)
       }
     })
+
+    // Grupos e Equipes da Agenda Digital vinculados ao colaborador
+    ;(agendaGrupos || []).forEach((g: any) => {
+      let colabs = g.colaboradoresIds ?? g.dados?.colaboradoresIds ?? []
+      if (typeof colabs === 'string') {
+        try { colabs = JSON.parse(colabs) } catch { colabs = [] }
+      }
+      if (!Array.isArray(colabs)) colabs = []
+      const colabStrs: string[] = colabs.map((c: any) => String(typeof c === 'object' && c !== null ? (c.id || c.colaboradorId || c.usuarioId || '') : c).replace(/^f_?/, '').trim())
+      const authId = String((currentUser as any)?.auth_id || '').trim()
+      const belongsToGroup =
+        (myId && colabStrs.includes(myId)) ||
+        (myColabId && colabStrs.includes(myColabId)) ||
+        (mySystemUserId && colabStrs.includes(mySystemUserId)) ||
+        (authId && colabStrs.includes(authId)) ||
+        (myEmail && colabStrs.some((c: string) => c.toLowerCase() === myEmail))
+      if (belongsToGroup) {
+        const gNome = String(g.nome || g.dados?.nome || '').toLowerCase().trim()
+        const gId = String(g.id || '').toLowerCase().trim()
+        if (gNome) set.add(gNome)
+        if (gId) set.add(gId)
+      }
+    })
     return set
-  }, [turmas, currentUser, myName, myId, myColabId, mySystemUserId])
+  }, [turmas, agendaGrupos, currentUser, myName, myId, myColabId, mySystemUserId, myEmail])
 
   // ── Controle Persistente de Notificações Lidas (Isolado por Usuário) ────────
   const [markedRead, setMarkedRead] = useState<string[]>([])
@@ -549,13 +574,33 @@ export function NotificationPopover({
         return
       }
 
+      const exclusiveUser = getEventExclusiveUser(e)
+      if (exclusiveUser) {
+        if (!matchesExclusiveUser(e, currentUser)) {
+          return
+        }
+        list.push({
+          id: `evento-${e.id}`,
+          rawId: String(e.id),
+          type: 'agenda',
+          title: e.titulo,
+          subtitle: format(eDate, "dd 'de' MMM", { locale: ptBR }),
+          date: eDate,
+          icon: <CalendarIcon size={16} color="#f59e0b" />,
+          bg: '#fffbeb',
+          link: '/calendario'
+        })
+        return
+      }
+
       const eTurmas: string[] = Array.isArray(e.turmas) ? e.turmas.map(String) : []
       const eTurmasLower = eTurmas.map(t => t.trim().toLowerCase())
+      const destinoRaw = String((e as any).dados?.destino || (e as any).destino || '').toLowerCase().trim()
 
       // Evento geral (sem restrição de turma ou institucional/feriado)
       const isGeneralEvent =
-        eTurmas.length === 0 ||
-        eTurmasLower.some(t => t === 'todos' || t === 'toda a escola' || t === 'geral' || t === 'institucional' || t.includes('feriado'))
+        (eTurmas.length === 0 && destinoRaw !== 'selecionados') ||
+        eTurmasLower.some(t => t === 'todos' || t.startsWith('todos:') || t === 'toda a escola' || t === 'geral' || t === 'institucional' || t.includes('feriado'))
 
       const isCreator = e.criadoPor && (e.criadoPor.trim().toLowerCase() === myName || e.criadoPor === myId)
 

@@ -8,6 +8,7 @@ import React, { useState, useMemo, useEffect, useRef, use } from 'react'
 import { Filter, Calendar, Sparkles, Smile, Star, Heart, Camera, Clock, MapPin, Loader2, Eye } from 'lucide-react'
 import { CalendarMonthToolbar } from '@/app/agenda-digital/components/agenda/CalendarMonthToolbar'
 import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
+import { getEventExclusiveUser, matchesExclusiveUser, normalizeCalendarEvent } from '@/lib/calendarEventUtils'
 import { 
   getAlunoTodasTurmasEGrupos, 
   getAlunoNomesTurmasEGrupos, 
@@ -51,16 +52,18 @@ export default function ADCalendarioPage({ params }: { params: any }) {
       icon: <Calendar size={18} color="#6366f1" />
     },
     onInsert: ({ new: newEvento }) => {
+      const normalized = normalizeCalendarEvent(newEvento)
       if (setLocalEventos) {
         setLocalEventos((prev: any) => {
-          if (prev.some((p: any) => p.id === newEvento.id)) return prev;
-          return [...prev, newEvento];
+          if (prev.some((p: any) => p.id === normalized.id)) return prev;
+          return [...prev, normalized];
         });
       }
     },
     onUpdate: ({ new: updatedEvento }) => {
+      const normalized = normalizeCalendarEvent(updatedEvento)
       if (setLocalEventos) {
-        setLocalEventos((prev: any) => prev.map((p: any) => p.id === updatedEvento.id ? { ...p, ...updatedEvento } : p));
+        setLocalEventos((prev: any) => prev.map((p: any) => p.id === normalized.id ? { ...p, ...normalized } : p));
       }
     },
     onDelete: ({ old }) => {
@@ -117,23 +120,19 @@ export default function ADCalendarioPage({ params }: { params: any }) {
 
   const eventosFiltrados = useMemo(() => {
     const norm = (s: any) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-    const myNameNorm = norm(currentUser?.nome)
-    const alunoNameNorm = norm(aluno?.nome)
 
     return (eventosAgenda || []).filter(e => {
       // 1. Filter by type selector
       if (filtroTipo !== 'todos' && e.tipo !== filtroTipo) return false
 
-      // 2. Direcionado a um usuário específico
-      const visUser = (e as any).visibilidadeUsuario || (e as any).dados?.visibilidadeUsuario
-      if (visUser && norm(visUser) !== 'todos') {
-        const visNorm = norm(visUser)
-        if (
-          (myNameNorm && (visNorm === myNameNorm || visNorm.includes(myNameNorm) || myNameNorm.includes(visNorm))) ||
-          (alunoNameNorm && (visNorm === alunoNameNorm || visNorm.includes(alunoNameNorm) || alunoNameNorm.includes(visNorm)))
-        ) {
-          return true
-        }
+      // 2. Direcionado exclusivamente a um usuário específico ("Usuário do sistema")
+      const exclusiveUser = getEventExclusiveUser(e)
+      if (exclusiveUser) {
+        return matchesExclusiveUser(e, currentUser) || matchesExclusiveUser(e, aluno)
+      }
+
+      const destinoRaw = String((e as any).dados?.destino || (e as any).destino || '').toLowerCase().trim()
+      if (destinoRaw === 'interno' || destinoRaw === 'funcionarios' || destinoRaw === 'equipe') {
         return false
       }
 
@@ -146,7 +145,7 @@ export default function ADCalendarioPage({ params }: { params: any }) {
       
       // Toda a instituição
       if (
-        targets.length === 0 ||
+        (targets.length === 0 && destinoRaw !== 'selecionados') ||
         targets.some((t: any) => {
           const tl = norm(t)
           return tl === 'todos' || tl === 'toda a escola' || tl === 'todas'
@@ -1010,15 +1009,16 @@ export default function ADCalendarioPage({ params }: { params: any }) {
                               }}>
                                 {ev.titulo}
                               </h4>
-                              {ev.descricao && (
+                              {ev.descricao && ev.descricao.trim() !== '' && (
                                 <p style={{
                                   fontSize: 12.5,
                                   color: isPast ? '#94a3b8' : '#475569',
-                                  margin: '3px 0 0 0',
-                                  lineHeight: 1.45,
+                                  margin: '4px 0 0 0',
+                                  lineHeight: 1.48,
                                   fontWeight: 400,
+                                  whiteSpace: 'pre-wrap',
                                   wordBreak: 'break-word',
-                                  overflowWrap: 'break-word'
+                                  overflowWrap: 'anywhere'
                                 }}>
                                   {ev.descricao}
                                 </p>
