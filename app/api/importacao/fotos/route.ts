@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
+import { invalidateAlunosCache } from '@/lib/server/turmasGruposCache'
+import { clearPerfilAcessoCache } from '@/lib/server/perfilAcessoCache'
+import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,6 +65,8 @@ export async function POST(request: Request) {
             .eq('id', aluno.id)
 
           if (updateError) throw updateError
+          clearPerfilAcessoCache(String(aluno.id))
+          invalidateServerPhotoCache(String(aluno.id))
           atualizados++
         } else {
           erros++
@@ -71,6 +76,10 @@ export async function POST(request: Request) {
         erros++
         erroDetails.push({ id: photo.id, msg: e.message })
       }
+    }
+
+    if (atualizados > 0) {
+      invalidateAlunosCache()
     }
 
     return NextResponse.json({

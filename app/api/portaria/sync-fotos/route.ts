@@ -4,6 +4,9 @@ import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
+import { invalidateAlunosCache } from '@/lib/server/turmasGruposCache'
+import { clearPerfilAcessoCache } from '@/lib/server/perfilAcessoCache'
+import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
 
 export const dynamic = 'force-dynamic'
 
@@ -313,6 +316,12 @@ export async function POST(req: Request) {
               updated_at: new Date().toISOString()
             })
             .eq('id', student.id)
+          clearPerfilAcessoCache(String(student.id))
+          invalidateServerPhotoCache(String(student.id))
+          if (student.matricula) {
+            clearPerfilAcessoCache(String(student.matricula))
+            invalidateServerPhotoCache(String(student.matricula))
+          }
           downloadedCount++
           if (downloadedNames.length < 25) downloadedNames.push(student.nome)
           console.log(`[Sync Massivo de Fotos] Sucesso para: ${student.nome}`)
@@ -327,6 +336,9 @@ export async function POST(req: Request) {
         }
       }
       
+      if (downloadedCount > 0) {
+        invalidateAlunosCache()
+      }
       console.log('[Sync Massivo de Fotos] Finalizado com sucesso!')
       if (globalThis.idfaceSyncProgress) {
         globalThis.idfaceSyncProgress.active = false

@@ -23,6 +23,8 @@ import { formatPhone, isValidStudentPhoto } from '@/lib/utils'
 import { isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { supabase } from '@/lib/supabase'
 import { AutorizacaoSaidaComprovante } from '@/lib/autorizacoes/saidaSozinhoUtils'
+import { compressStudentPhotoDirectJpeg } from '@/lib/utils/studentPhotoClient'
+import { setCachedStudentPhoto } from '@/lib/studentPhotoCache'
 
 function cleanName(str: any): string {
   if (!str) return ''
@@ -1075,17 +1077,27 @@ export default function AlunosPage() {
         (payload: any) => {
           refreshAlunosLive()
           const updatedRow = payload?.new
+          if (updatedRow?.id) {
+            const liveFoto = isValidStudentPhoto(updatedRow.foto) ? updatedRow.foto : null
+            setCachedStudentPhoto(updatedRow.id, liveFoto)
+            if (updatedRow.matricula) setCachedStudentPhoto(updatedRow.matricula, liveFoto)
+          }
           if (updatedRow && editingAlunoId && String(updatedRow.id) === String(editingAlunoId)) {
             const d = updatedRow.dados || {}
-            if (typeof d.autorizadoSairSozinho === 'boolean') {
-              setFormData(prev => ({
-                ...prev,
-                aluno: {
-                  ...prev.aluno,
-                  autorizadoSairSozinho: Boolean(d.autorizadoSairSozinho),
-                },
-              }))
-            }
+            const hasFotoField = 'foto' in updatedRow
+            const liveFoto = hasFotoField
+              ? (isValidStudentPhoto(updatedRow.foto) ? updatedRow.foto : null)
+              : undefined
+            setFormData(prev => ({
+              ...prev,
+              aluno: {
+                ...prev.aluno,
+                ...(typeof d.autorizadoSairSozinho === 'boolean'
+                  ? { autorizadoSairSozinho: Boolean(d.autorizadoSairSozinho) }
+                  : {}),
+                ...(hasFotoField ? { foto: liveFoto ?? null } : {}),
+              },
+            }))
             if (d.autorizacaoSairSozinhoComprovante) {
               setEditingSaidaComprovante(d.autorizacaoSairSozinhoComprovante)
             }
@@ -1943,7 +1955,13 @@ export default function AlunosPage() {
           `${editingAlunoId ? 'Atualização' : 'Cadastro'} do aluno ${newAluno.nome}`,
           { registroId: realId, detalhesDepois: newAluno }
         )
+        const savedFoto = isValidStudentPhoto(savedData?.foto ?? newAluno.foto)
+          ? (savedData?.foto ?? newAluno.foto)
+          : null
+        setCachedStudentPhoto(realId, savedFoto)
+        if (newAluno.codigo) setCachedStudentPhoto(newAluno.codigo, savedFoto)
         await queryClient.invalidateQueries({ queryKey: ['alunos'] }).catch(() => {})
+        queryClient.invalidateQueries({ queryKey: ['aluno', String(realId)] })
         queryClient.invalidateQueries({ queryKey: ['alunos-stats'] })
         queryClient.invalidateQueries({ queryKey: ['responsaveis'] })
         toggleModal()
@@ -2258,7 +2276,7 @@ export default function AlunosPage() {
 
     // Master-Detail Pattern: Hidratação assíncrona dos detalhes profundos do aluno e responsáveis
     if (aluno.id) {
-      fetch(`/api/alunos/${aluno.id}`)
+      fetch(`/api/alunos/${aluno.id}`, { cache: 'no-store' })
         .then(res => res.json())
         .then(json => {
           if (json.data) {
@@ -3699,7 +3717,7 @@ export default function AlunosPage() {
                       gap: 12
                     }}>
                       {/* Top Row: Foto + Dados Principais */}
-                      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+                      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
                         
                         {/* Avatar do Aluno */}
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -3817,52 +3835,19 @@ export default function AlunosPage() {
                             <input 
                               id="foto-aluno-input" 
                               type="file" 
-                              accept="image/*" 
+                              accept="image/*,.heic,.heif" 
                               style={{ display: 'none' }} 
-                              onChange={(e) => {
+                              onChange={async (e) => {
                                 const file = e.target.files?.[0]
-                                if (file) {
-                                  if (file.size > 10 * 1024 * 1024) {
-                                    alert('Arquivo muito grande! Máximo 10MB.');
-                                    return;
-                                  }
-                                  const reader = new FileReader()
-                                  reader.onloadend = () => {
-                                    const img = new Image();
-                                    img.onload = () => {
-                                      const canvas = document.createElement('canvas');
-                                      const MAX_WIDTH = 500;
-                                      const MAX_HEIGHT = 500;
-                                      let width = img.width;
-                                      let height = img.height;
-                                      
-                                      if (width > height) {
-                                        if (width > MAX_WIDTH) {
-                                          height *= MAX_WIDTH / width;
-                                          width = MAX_WIDTH;
-                                        }
-                                      } else {
-                                        if (height > MAX_HEIGHT) {
-                                          width *= MAX_HEIGHT / height;
-                                          height = MAX_HEIGHT;
-                                        }
-                                      }
-                                      
-                                      canvas.width = width;
-                                      canvas.height = height;
-                                      const ctx = canvas.getContext('2d');
-                                      setRemoverFotoExplicit(false);
-                                      if (ctx) {
-                                        ctx.drawImage(img, 0, 0, width, height);
-                                        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-                                        handleInputChange('aluno', 'foto', dataUrl);
-                                      } else {
-                                        handleInputChange('aluno', 'foto', reader.result);
-                                      }
-                                    };
-                                    img.src = reader.result as string;
-                                  }
-                                  reader.readAsDataURL(file)
+                                if (!file) return
+                                try {
+                                  const dataUrl = await compressStudentPhotoDirectJpeg(file)
+                                  setRemoverFotoExplicit(false)
+                                  handleInputChange('aluno', 'foto', dataUrl)
+                                } catch (err: any) {
+                                  alert(err?.message || 'Não foi possível processar a imagem selecionada.')
+                                } finally {
+                                  e.target.value = ''
                                 }
                               }}
                             />
@@ -3871,11 +3856,11 @@ export default function AlunosPage() {
                         </div>
 
                         {/* Campos ao lado da foto */}
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 10 }}>
                           {/* LINHA 1: ID/Matrícula (PRIMEIRO!) e Nome Completo (DEPOIS!) */}
-                          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap' }}>
                             {/* ID/Matrícula */}
-                            <div style={{ width: 195, flexShrink: 0 }}>
+                            <div style={{ flex: '1 1 180px', maxWidth: 210, minWidth: 160 }}>
                               <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em', marginBottom: 4, whiteSpace: 'nowrap' }}>
                                 ID / Matrícula <span style={{ color: '#ef4444' }}>*</span>
                               </label>

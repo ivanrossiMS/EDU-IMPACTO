@@ -1,8 +1,9 @@
 'use client'
 
 import React from 'react'
-import { GraduationCap, Calendar, Users, LogOut, CheckCircle2, XCircle } from 'lucide-react'
-import { getInitials } from '@/lib/utils'
+import { usePathname } from 'next/navigation'
+import { GraduationCap, Calendar, Users, LogOut, CheckCircle2, XCircle, Camera } from 'lucide-react'
+import { getInitials, isValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho } from '@/lib/portariaUtils'
 
 export function abbreviateName(name: string): string {
@@ -25,6 +26,7 @@ interface StudentHeaderCardProps {
   currentUser: any
   isMirroringAluno: boolean
   espelharRespId: string | null
+  isMirrorModeActive?: boolean
   profileData: any
   userAccessRole: { isFin: boolean; isPed: boolean; parentesco: string }
   onLogout: () => void
@@ -38,11 +40,16 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
   currentUser,
   isMirroringAluno,
   espelharRespId,
+  isMirrorModeActive,
   profileData,
   userAccessRole,
   onLogout,
   isAlunoAccess
 }: StudentHeaderCardProps) {
+  const pathname = usePathname()
+  const isOnPerfilPage = Boolean(pathname?.endsWith('/perfil'))
+  const canEditPhotoFromHeader = isOnPerfilPage && !isMirrorModeActive && !isMirroringAluno && !espelharRespId
+  const hasValidFoto = isValidStudentPhoto(aluno?.foto)
   const isAluno = Boolean(
     isAlunoAccess ||
     isMirroringAluno ||
@@ -66,6 +73,21 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
         {/* Avatar do Aluno com Moldura Perfeita e Live Status */}
         <div 
           className="ad-premium-card-avatar" 
+          onClick={() => {
+            if (canEditPhotoFromHeader && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('ad:open-aluno-foto-modal'))
+            }
+          }}
+          role={canEditPhotoFromHeader ? 'button' : undefined}
+          tabIndex={canEditPhotoFromHeader ? 0 : undefined}
+          onKeyDown={(e) => {
+            if (canEditPhotoFromHeader && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault()
+              window.dispatchEvent(new CustomEvent('ad:open-aluno-foto-modal'))
+            }
+          }}
+          aria-label={canEditPhotoFromHeader ? 'Alterar foto do aluno' : undefined}
+          title={canEditPhotoFromHeader ? 'Clique para adicionar ou alterar a foto do aluno' : undefined}
           style={{ 
             width: 106, 
             height: 106, 
@@ -82,10 +104,11 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
             flexShrink: 0,
             position: 'relative',
             overflow: 'hidden',
-            border: '1.5px solid rgba(199, 210, 254, 0.7)'
+            border: '1.5px solid rgba(199, 210, 254, 0.7)',
+            cursor: canEditPhotoFromHeader ? 'pointer' : 'default',
           }}
         >
-          {aluno?.foto ? (
+          {hasValidFoto ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img 
               src={aluno.foto} 
@@ -95,6 +118,29 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
             />
           ) : (
             getInitials(aluno?.nome || '')
+          )}
+
+          {canEditPhotoFromHeader && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                bottom: 5,
+                left: 5,
+                width: 24,
+                height: 24,
+                borderRadius: '50%',
+                background: 'rgba(79, 70, 229, 0.92)',
+                color: '#ffffff',
+                border: '1.5px solid #ffffff',
+                boxShadow: '0 2px 6px rgba(15, 23, 42, 0.25)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Camera size={12} strokeWidth={2.5} />
+            </span>
           )}
           
           {/* Anel de Status de Presença */}

@@ -1,0 +1,129 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import {
+  getServerPhotoCache,
+  setServerPhotoCache,
+  invalidateServerPhotoCache,
+  normalizePhotoCacheKey,
+} from '../lib/server/studentPhotoServerCache.ts'
+import { clampCropOffsets } from '../lib/utils/studentPhotoCrop.ts'
+
+test('studentPhotoServerCache: normaliza chaves, armazena e invalida corretamente', () => {
+  invalidateServerPhotoCache()
+
+  assert.equal(normalizePhotoCacheKey('a_4697'), '4697')
+  assert.equal(normalizePhotoCacheKey('ALU4697'), '4697')
+  assert.equal(normalizePhotoCacheKey(' 4697 '), '4697')
+
+  const sampleFoto = 'data:image/jpeg;base64,' + 'A'.repeat(250)
+  setServerPhotoCache('4697', sampleFoto)
+  assert.equal(getServerPhotoCache('4697')?.photo, sampleFoto)
+  assert.equal(getServerPhotoCache('a_4697')?.photo, sampleFoto)
+
+  invalidateServerPhotoCache('4697')
+  assert.equal(getServerPhotoCache('4697'), undefined)
+})
+
+test('studentPhotoClient: clampCropOffsets restringe deslocamento dentro dos limites da imagem', () => {
+  // Imagem quadrada 1000x1000 em zoom 1x não pode deslocar além de 0
+  const clampedAtOne = clampCropOffsets(1000, 1000, {
+    offsetXRatio: 0.4,
+    offsetYRatio: -0.4,
+    zoom: 1,
+    rotationDeg: 0,
+  })
+  assert.equal(clampedAtOne.offsetXRatio, 0)
+  assert.equal(clampedAtOne.offsetYRatio, 0)
+
+  // Imagem 2000x1000 em zoom 1x cobre altura (maxY = 0) e permite pan horizontal (maxX = 0.5)
+  const clampedLandscape = clampCropOffsets(2000, 1000, {
+    offsetXRatio: 0.8,
+    offsetYRatio: 0.3,
+    zoom: 1,
+    rotationDeg: 0,
+  })
+  assert.equal(clampedLandscape.offsetXRatio, 0.5)
+  assert.equal(clampedLandscape.offsetYRatio, 0)
+
+  // Rotacionada 90 graus: 2000x1000 vira 1000x2000 (maxX = 0, maxY = 0.5)
+  const clampedRotated = clampCropOffsets(2000, 1000, {
+    offsetXRatio: 0.4,
+    offsetYRatio: -0.9,
+    zoom: 1,
+    rotationDeg: 90,
+  })
+  assert.equal(clampedRotated.offsetXRatio, 0)
+  assert.equal(clampedRotated.offsetYRatio, -0.5)
+})
+
+test('contrato de segurança e sincronização bidirecional de foto entre Agenda Digital e /academico/alunos', () => {
+  const fotoApi = fs.readFileSync(
+    path.join(process.cwd(), 'app/api/agenda/aluno-foto/route.ts'),
+    'utf8'
+  )
+  assert.match(fotoApi, /resolveUserRole/)
+  assert.match(fotoApi, /resolveFamilyScope/)
+  assert.match(fotoApi, /isStudentAccessBlocked/)
+  assert.match(fotoApi, /invalidateAlunosCache/)
+  assert.match(fotoApi, /clearPerfilAcessoCache/)
+  assert.match(fotoApi, /invalidateServerPhotoCache/)
+  assert.match(fotoApi, /syncStudentToDevices/)
+  assert.match(fotoApi, /logs_auditoria/)
+  assert.match(fotoApi, /data:image\\\/\(jpeg\|jpg\|png\|webp\);base64/)
+
+  const alunoByIdApi = fs.readFileSync(
+    path.join(process.cwd(), 'app/api/alunos/[id]/route.ts'),
+    'utf8'
+  )
+  assert.match(alunoByIdApi, /isValidStudentPhoto/)
+  assert.match(alunoByIdApi, /foto:\s*resolvedFoto/)
+  assert.match(alunoByIdApi, /no-store/)
+
+  const alunosApi = fs.readFileSync(
+    path.join(process.cwd(), 'app/api/alunos/route.ts'),
+    'utf8'
+  )
+  assert.match(alunosApi, /invalidateServerPhotoCache/)
+  assert.match(alunosApi, /row\.dados\.foto = row\.foto/)
+
+  const fotoSection = fs.readFileSync(
+    path.join(process.cwd(), 'app/agenda-digital/components/AlunoFotoSection.tsx'),
+    'utf8'
+  )
+  assert.match(fotoSection, /<dialog/)
+  assert.match(fotoSection, /overscroll-behavior:\s*contain/)
+  assert.match(fotoSection, /capture="user"/)
+  assert.match(fotoSection, /ad:open-aluno-foto-modal/)
+  assert.match(fotoSection, /syncLocalStudentPhotoCaches/)
+  assert.match(fotoSection, /Foto deve ser focada no rosto inteiro para que as catracas reconheçam/)
+  assert.doesNotMatch(fotoSection, /Remover Foto|ad-foto-remove-btn|Trash2/)
+
+  const perfilPage = fs.readFileSync(
+    path.join(process.cwd(), 'app/agenda-digital/[slug]/perfil/page.tsx'),
+    'utf8'
+  )
+  assert.match(perfilPage, /AlunoFotoSection/)
+
+  const layoutPage = fs.readFileSync(
+    path.join(process.cwd(), 'app/agenda-digital/[slug]/layout.tsx'),
+    'utf8'
+  )
+  assert.match(layoutPage, /ad:aluno-foto-updated/)
+
+  const headerCard = fs.readFileSync(
+    path.join(process.cwd(), 'app/agenda-digital/[slug]/components/StudentHeaderCard.tsx'),
+    'utf8'
+  )
+  assert.match(headerCard, /ad:open-aluno-foto-modal/)
+
+  const alunosPage = fs.readFileSync(
+    path.join(process.cwd(), 'app/(app)/academico/alunos/page.tsx'),
+    'utf8'
+  )
+  assert.match(alunosPage, /gestao_alunos_realtime_sync/)
+  assert.match(alunosPage, /compressStudentPhotoDirectJpeg/)
+  assert.match(alunosPage, /setCachedStudentPhoto/)
+})

@@ -30,6 +30,7 @@ import {
 import { isValidStudentPhoto } from '@/lib/utils'
 import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { invalidateAlunosCache, invalidateGruposCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
+import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
 
 export const dynamic = 'force-dynamic'
 
@@ -1639,10 +1640,18 @@ export async function PUT(request: Request) {
         row.dados.fotoUrl = null
         row.dados.avatarUrl = null
       } else if (row.dados) {
-        if (!row.dados.foto && existingStudent.dados?.foto) row.dados.foto = existingStudent.dados.foto
-        if (!row.dados.foto_url && existingStudent.dados?.foto_url) row.dados.foto_url = existingStudent.dados.foto_url
-        if (!row.dados.fotoUrl && existingStudent.dados?.fotoUrl) row.dados.fotoUrl = existingStudent.dados.fotoUrl
-        if (!row.dados.avatarUrl && existingStudent.dados?.avatarUrl) row.dados.avatarUrl = existingStudent.dados.avatarUrl
+        if (row.foto && isValidStudentPhoto(row.foto)) {
+          row.dados.foto = row.foto
+          ;(row as any).foto_url = null
+          row.dados.foto_url = null
+          row.dados.fotoUrl = null
+          row.dados.avatarUrl = null
+        } else {
+          if (!row.dados.foto && existingStudent.dados?.foto) row.dados.foto = existingStudent.dados.foto
+          if (!row.dados.foto_url && existingStudent.dados?.foto_url) row.dados.foto_url = existingStudent.dados.foto_url
+          if (!row.dados.fotoUrl && existingStudent.dados?.fotoUrl) row.dados.fotoUrl = existingStudent.dados.fotoUrl
+          if (!row.dados.avatarUrl && existingStudent.dados?.avatarUrl) row.dados.avatarUrl = existingStudent.dados.avatarUrl
+        }
       }
     }
 
@@ -1808,9 +1817,14 @@ export async function PUT(request: Request) {
     const savedStudent = studentData?.[0]
     if (!savedStudent) throw new Error('Aluno não encontrado ou não atualizado')
 
+    clearPerfilAcessoCache(String(savedStudent.id))
+    invalidateServerPhotoCache(String(savedStudent.id))
+    if (savedStudent.matricula) {
+      clearPerfilAcessoCache(String(savedStudent.matricula))
+      invalidateServerPhotoCache(String(savedStudent.matricula))
+    }
+
     if (staffSaidaComprovante) {
-      clearPerfilAcessoCache(String(savedStudent.id))
-      if (savedStudent.matricula) clearPerfilAcessoCache(String(savedStudent.matricula))
       await supabase.from('logs_auditoria').insert({
         tabela_nome: 'autorizacao_sair_sozinho',
         registro_id: String(savedStudent.id),

@@ -23,6 +23,7 @@ import {
   TargetResponsavel
 } from '@/app/agenda-digital/components/AutorizacaoFinanceiraModal'
 import { AutorizacaoSaidaSozinhoSection } from '@/app/agenda-digital/components/AutorizacaoSaidaSozinhoSection'
+import { AlunoFotoSection } from '@/app/agenda-digital/components/AlunoFotoSection'
 
 const PERFIL_PAGE_STYLES = `
   .avatar-edit-overlay:hover {
@@ -454,7 +455,8 @@ export default function ADPerfilPage() {
   const searchParams = useSearchParams()
   const espelharRespId = searchParams?.get('espelhar_responsavel');
   const espelharAluno = searchParams?.get('espelhar_aluno') === 'true';
-  const isMirroring = !!(espelharRespId || espelharAluno);
+  const espelharColabId = searchParams?.get('espelhar_colaborador');
+  const isMirroring = !!(espelharRespId || espelharAluno || espelharColabId);
   const isStudentViewer = Boolean(
     espelharAluno ||
     currentUser?.cargo === 'Aluno' ||
@@ -776,6 +778,17 @@ export default function ADPerfilPage() {
                     CADASTRO ATIVO
                   </span>
                 </div>
+
+                {/* Foto do Aluno (sincronizada com /academico/alunos e portaria) */}
+                <AlunoFotoSection
+                  aluno={aluno}
+                  slug={slug}
+                  isStudentView={isStudentViewer}
+                  isMirroring={isMirroring}
+                  onPhotoUpdated={() => {
+                    refetch()
+                  }}
+                />
 
                 {/* Bento Row 1: Dados rápidos */}
                 <div className="ad-bento-top-grid">

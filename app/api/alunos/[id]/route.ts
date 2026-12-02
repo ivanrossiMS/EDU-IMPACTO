@@ -3,6 +3,7 @@ import { resolveUserRole, requireStaff } from '@/lib/server/authGuard'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { invalidateAlunosCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { checkResponsavelRelationship } from '@/lib/server/notificationHelper'
+import { isValidStudentPhoto } from '@/lib/utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -216,13 +217,25 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       ? { ...(d.saude || {}), ...(student.saude || {}), autorizaSaida: resolvedAutorizadoSairSozinho }
       : { autorizaSaida: resolvedAutorizadoSairSozinho }
 
+    const rawFotoCandidates = [
+      student.foto,
+      (student as any).foto_url,
+      d.foto,
+      d.foto_url,
+      d.fotoUrl,
+      d.avatarUrl,
+    ]
+    const resolvedFoto = rawFotoCandidates.find((c) => isValidStudentPhoto(c)) || null
+
     const formattedStudent = {
       ...student,
       ...d,
+      foto: resolvedFoto,
       autorizadoSairSozinho: resolvedAutorizadoSairSozinho,
       saude: resolvedSaude,
       dados: {
         ...d,
+        foto: resolvedFoto,
         autorizadoSairSozinho: resolvedAutorizadoSairSozinho,
         saude: resolvedSaude,
       },
@@ -232,7 +245,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       turma_anoLetivo: turmaInfo?.ano !== undefined ? String(turmaInfo.ano) : (student.anoLetivo || student.ano_letivo || student.dados?.anoLetivo || '')
     }
 
-    return NextResponse.json({ data: formattedStudent })
+    return NextResponse.json(
+      { data: formattedStudent },
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    )
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 })
   }

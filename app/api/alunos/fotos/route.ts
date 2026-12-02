@@ -2,11 +2,9 @@ import { NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/server/authGuard'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { isValidStudentPhoto } from '@/lib/utils'
+import { getServerPhotoCache, setServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
 
 export const dynamic = 'force-dynamic'
-
-const SERVER_PHOTO_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutos
-const serverPhotoCache = new Map<string, { photo: string | null; expires: number }>()
 
 async function getPhotosForIds(ids: string[]) {
   const cleanIds = Array.from(
@@ -28,7 +26,7 @@ async function getPhotosForIds(ids: string[]) {
   const missingIds: string[] = []
 
   for (const id of queryIds) {
-    const cached = serverPhotoCache.get(id)
+    const cached = getServerPhotoCache(id)
     if (cached && cached.expires > now) {
       result[id] = cached.photo
       result[`a_${id}`] = cached.photo
@@ -62,7 +60,7 @@ async function getPhotosForIds(ids: string[]) {
     if (s.id) {
       const sId = String(s.id).trim()
       foundSet.add(sId)
-      serverPhotoCache.set(sId, { photo: validFoto, expires: now + SERVER_PHOTO_CACHE_TTL_MS })
+      setServerPhotoCache(sId, validFoto)
       result[sId] = validFoto
       result[`a_${sId}`] = validFoto
       result[`ALU_${sId}`] = validFoto
@@ -70,7 +68,7 @@ async function getPhotosForIds(ids: string[]) {
     if (s.matricula) {
       const sMat = String(s.matricula).trim()
       foundSet.add(sMat)
-      serverPhotoCache.set(sMat, { photo: validFoto, expires: now + SERVER_PHOTO_CACHE_TTL_MS })
+      setServerPhotoCache(sMat, validFoto)
       result[sMat] = validFoto
     }
   }
@@ -78,13 +76,9 @@ async function getPhotosForIds(ids: string[]) {
   // Cache negative lookups por 2 minutos para evitar consultas repetidas para alunos sem foto
   for (const id of missingIds) {
     if (!foundSet.has(id)) {
-      serverPhotoCache.set(id, { photo: null, expires: now + 120_000 })
+      setServerPhotoCache(id, null, 120_000)
       result[id] = null
     }
-  }
-
-  if (serverPhotoCache.size > 2000) {
-    serverPhotoCache.clear()
   }
 
   return result

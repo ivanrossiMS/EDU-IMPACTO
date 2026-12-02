@@ -283,11 +283,57 @@ export default function ADInnerLayout({
         }
       })
     }
+    const handleFotoUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail
+      if (!detail) return
+      const targetId = String(detail.alunoId || '').trim()
+      const targetMat = detail.matricula ? String(detail.matricula).trim() : ''
+      const slugStr = String(resolvedParams?.slug || '').trim()
+      const matchesCurrent =
+        targetId === slugStr ||
+        (targetMat !== '' && targetMat === slugStr) ||
+        String(profileData?.aluno?.id || '').trim() === targetId
+
+      if (!matchesCurrent && targetId !== slugStr) return
+
+      clientProfileCache.delete(profileKey)
+      setProfileData((prev: any) => {
+        if (!prev?.aluno) return prev
+        const nextFoto = detail.foto ?? null
+        const patchStudent = (item: any) => {
+          if (!item) return item
+          const iId = String(item.id || '').trim()
+          const iMat = String(item.matricula || '').trim()
+          if (iId !== targetId && iMat !== targetId && (!targetMat || (iId !== targetMat && iMat !== targetMat))) {
+            return item
+          }
+          return {
+            ...item,
+            foto: nextFoto,
+            foto_url: null,
+            dados: {
+              ...(item.dados || {}),
+              foto: nextFoto,
+              foto_url: null,
+              fotoUrl: null,
+              avatarUrl: null,
+            },
+          }
+        }
+        return {
+          ...prev,
+          aluno: patchStudent(prev.aluno),
+          meusAlunos: Array.isArray(prev.meusAlunos) ? prev.meusAlunos.map(patchStudent) : prev.meusAlunos,
+        }
+      })
+    }
     window.addEventListener('ad:pull-to-refresh', handlePullRefresh)
     window.addEventListener('ad:aluno-saida-updated', handleSaidaUpdated)
+    window.addEventListener('ad:aluno-foto-updated', handleFotoUpdated)
     return () => {
       window.removeEventListener('ad:pull-to-refresh', handlePullRefresh)
       window.removeEventListener('ad:aluno-saida-updated', handleSaidaUpdated)
+      window.removeEventListener('ad:aluno-foto-updated', handleFotoUpdated)
     }
   }, [hydrated, currentUser?.id, resolvedParams?.slug, respId, isAlunoLogado, isMirrorMode, isMirrorModeActive, router])
 
@@ -490,6 +536,7 @@ export default function ADInnerLayout({
               currentUser={currentUser}
               isMirroringAluno={isMirroringAluno}
               espelharRespId={espelharRespId}
+              isMirrorModeActive={isMirrorModeActive}
               profileData={profileData}
               userAccessRole={userAccessRole}
               onLogout={handleLogout}
