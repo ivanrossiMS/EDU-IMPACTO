@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { resolveStudentAutorizadoSairSozinho, isBidirectional155Device } from '@/lib/portariaUtils'
+import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -321,6 +322,7 @@ export async function POST(req: NextRequest) {
     const exitGroup155Cache = new Map<string, number | null>()
 
     let transmittedDirectly = 0
+    const failedOps: Array<{ aluno: string; dispositivo: string; erro: string }> = []
     for (const op of directOperations) {
       if (op.client) {
         try {
@@ -373,11 +375,55 @@ export async function POST(req: NextRequest) {
           transmittedDirectly++
         } catch (catErr: any) {
           console.warn(`[Sync Novos] Erro ao cadastrar aluno ${op.aluno.nome} na catraca ${op.dev.nome}: ${catErr.message}`)
+          failedOps.push({ aluno: op.aluno.nome, dispositivo: op.dev.nome, erro: catErr.message })
         }
       }
     }
 
     const uniqueStudentsCount = new Set(rowsToSync.map(r => r.aluno_id)).size
+    const targetDevicesSummary = new Map<string, { id: string; nome: string; ip: string; diretas: number; fila: number; falhas: number }>()
+    for (const op of directOperations) {
+      const existing = targetDevicesSummary.get(op.dev.id) || {
+        id: op.dev.id,
+        nome: op.dev.nome,
+        ip: op.dev.ip,
+        diretas: 0,
+        fila: 0,
+        falhas: 0,
+      }
+      const failed = failedOps.some(f => f.dispositivo === op.dev.nome && f.aluno === op.aluno.nome)
+      if (!op.client) existing.fila++
+      else if (failed) existing.falhas++
+      else existing.diretas++
+      targetDevicesSummary.set(op.dev.id, existing)
+    }
+
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'cadastro_aluno',
+      acao: 'SYNC_APENAS_ALUNOS_NOVOS',
+      titulo: `Sincronização de ${uniqueStudentsCount} aluno(s) novo(s) com catracas`,
+      descricao: `${uniqueStudentsCount} aluno(s) novo(s) (${rowsToSync.length} operações): ${transmittedDirectly} gravado(s) diretamente nas catracas e ${rowsToSync.length - transmittedDirectly} na fila para o daemon local.`,
+      status: failedOps.length > 0 && transmittedDirectly === 0 ? 'aviso' : 'sucesso',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivosAlvo: Array.from(targetDevicesSummary.values()).map(d => ({
+        id: d.id,
+        nome: d.nome,
+        ip: d.ip,
+        status: d.diretas > 0 ? 'sincronizado_direto' : 'enfileirado_daemon',
+        detalhe: `${d.diretas} direta(s), ${d.fila + d.falhas} fila`,
+      })),
+      detalhes: {
+        novosCadastrados: uniqueStudentsCount,
+        totalOperacoes: rowsToSync.length,
+        transmittedDirectly,
+        alunosAmostra: Array.from(new Set(directOperations.map(o => o.aluno.nome))).slice(0, 20),
+        falhasDiretas: failedOps.slice(0, 15),
+      },
+    })
 
     return NextResponse.json({
       success: true,

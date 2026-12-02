@@ -3,6 +3,14 @@ import { createClient } from '@supabase/supabase-js'
 import { requireAuth, resolveUserRole } from '@/lib/server/authGuard'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho, resolveStudentNumericId, isStudentActiveStatus } from '@/lib/portariaUtils'
+import {
+  recordPortariaMovimentacao,
+  resolveActorFromUser,
+  type PortariaLogCategoria,
+  type PortariaLogDirecao,
+  type PortariaLogOrigem,
+  type PortariaLogStatus,
+} from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -403,7 +411,45 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}))
-    const { aluno_id, dispositivo_id, status, erro_detalhe, foto_enviada } = body
+
+    // Suporte a eventos dedicados enviados pelo daemon local (Sincronizar_Catraca.py)
+    if (body?.daemon_log === true) {
+      if (!body.acao || !body.titulo) {
+        return NextResponse.json({ error: 'acao e titulo são obrigatórios para daemon_log' }, { status: 400 })
+      }
+      await recordPortariaMovimentacao({
+        direcao: (body.direcao || 'bidirecional') as PortariaLogDirecao,
+        categoria: (body.categoria || 'reconciliacao') as PortariaLogCategoria,
+        acao: String(body.acao),
+        titulo: String(body.titulo),
+        descricao: String(body.descricao || body.titulo),
+        status: (body.status || 'sucesso') as PortariaLogStatus,
+        origem: (body.origem || 'daemon_python') as PortariaLogOrigem,
+        atorNome: body.ator_nome || 'Sincronizar_Catraca.py',
+        atorPerfil: 'Daemon Local',
+        dispositivoId: body.dispositivo_id || null,
+        dispositivoNome: body.dispositivo_nome || null,
+        dispositivoIp: body.dispositivo_ip || null,
+        alunoId: body.aluno_id || null,
+        alunoNome: body.aluno_nome || null,
+        numericId: body.numeric_id ?? null,
+        detalhes: body.detalhes || null,
+      })
+      return NextResponse.json({ success: true })
+    }
+
+    const {
+      aluno_id,
+      dispositivo_id,
+      status,
+      erro_detalhe,
+      foto_enviada,
+      acao: acaoBody,
+      aluno_nome: alunoNomeBody,
+      numeric_id: numericIdBody,
+      dispositivo_nome: devNomeBody,
+      dispositivo_ip: devIpBody,
+    } = body
 
     if (!aluno_id || !status) {
       return NextResponse.json({ error: 'aluno_id e status são obrigatórios' }, { status: 400 })
@@ -443,6 +489,63 @@ export async function POST(req: NextRequest) {
       }).eq('id', dispositivo_id)
     }
 
+    // Registrar log estruturado da confirmação recebida do daemon local
+    if (status === 'sincronizado' || status === 'erro') {
+      let resolvedAlunoNome = alunoNomeBody || null
+      let resolvedNumericId = numericIdBody ?? null
+      let resolvedDevNome = devNomeBody || null
+      let resolvedDevIp: string | null = devIpBody || null
+
+      if (!resolvedAlunoNome && aluno_id !== '0') {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(aluno_id))
+        const { data: aRow } = await supabase
+          .from('alunos')
+          .select('nome, matricula')
+          .or(isUuid ? `id.eq.${aluno_id},matricula.eq.${aluno_id}` : `matricula.eq.${aluno_id}`)
+          .limit(1)
+          .maybeSingle()
+        if (aRow) {
+          resolvedAlunoNome = aRow.nome
+          if (!resolvedNumericId && aRow.matricula) resolvedNumericId = aRow.matricula
+        }
+      }
+
+      if (dispositivo_id && (!resolvedDevNome || !resolvedDevIp)) {
+        const { data: dRow } = await supabase
+          .from('portaria_dispositivos')
+          .select('nome, ip')
+          .eq('id', String(dispositivo_id))
+          .maybeSingle()
+        if (dRow) {
+          if (!resolvedDevNome) resolvedDevNome = dRow.nome
+          if (!resolvedDevIp) resolvedDevIp = dRow.ip
+        }
+      }
+
+      const isDelete = acaoBody === 'delete' || String(erro_detalhe || '').toLowerCase().includes('exclus')
+      const logStatus: PortariaLogStatus =
+        status === 'erro' ? 'erro' : (erro_detalhe ? 'aviso' : 'sucesso')
+
+      await recordPortariaMovimentacao({
+        direcao: 'erp_para_catraca',
+        categoria: isDelete ? 'exclusao_aluno' : 'cadastro_aluno',
+        acao: status === 'erro' ? 'DAEMON_ERRO_SYNC' : (isDelete ? 'DAEMON_EXCLUSAO_CATRACA' : 'DAEMON_GRAVACAO_CATRACA'),
+        titulo: status === 'erro'
+          ? `Falha ao sincronizar aluno na catraca`
+          : (isDelete ? 'Aluno removido da catraca pelo daemon' : 'Aluno gravado na catraca pelo daemon'),
+        descricao: `${resolvedAlunoNome || `ID ${aluno_id}`} ${resolvedDevNome ? `→ ${resolvedDevNome}` : ''}: ${status === 'sincronizado' ? (foto_enviada ? 'cadastro e foto facial gravados' : 'cadastro gravado (sem foto)') : 'erro na transmissão'}${erro_detalhe ? ` (${erro_detalhe})` : ''}.`,
+        status: logStatus,
+        origem: 'daemon_python',
+        dispositivoId: dispositivo_id ? String(dispositivo_id) : null,
+        dispositivoNome: resolvedDevNome,
+        dispositivoIp: resolvedDevIp,
+        alunoId: String(aluno_id),
+        alunoNome: resolvedAlunoNome,
+        numericId: resolvedNumericId,
+        detalhes: { statusFila: status, foto_enviada: Boolean(foto_enviada), erro_detalhe: erro_detalhe || null },
+      })
+    }
+
     return NextResponse.json({ success: true })
   } catch (err: any) {
     console.error('[Sync Queue POST Error]', err.message)
@@ -460,7 +563,7 @@ export async function PUT(req: NextRequest) {
 
   try {
     // 1. Buscar todos os dispositivos iDFace
-    const { data: devices, error: devErr } = await supabase.from('portaria_dispositivos').select('id')
+    const { data: devices, error: devErr } = await supabase.from('portaria_dispositivos').select('id, nome, ip')
     if (devErr) throw devErr
 
     if (!devices || devices.length === 0) {
@@ -503,6 +606,26 @@ export async function PUT(req: NextRequest) {
       if (upsertErr) console.error('[Sync Queue Enqueue Error]', upsertErr.message)
     }
 
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'fila_sincronizacao',
+      acao: 'SYNC_GLOBAL_ENFILEIRAR',
+      titulo: `Sincronização global agendada (${alunos.length} aluno(s))`,
+      descricao: `Todos os ${alunos.length} alunos ativos foram enfileirados para ${devices.length} catraca(s) (${rowsToSync.length} operações).`,
+      status: 'sucesso',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivosAlvo: devices.map((d: any) => ({
+        id: d.id,
+        nome: d.nome || d.id,
+        ip: d.ip || null,
+        status: 'enfileirado_daemon',
+      })),
+      detalhes: { totalAlunos: alunos.length, totalDispositivos: devices.length, totalOperacoes: rowsToSync.length },
+    })
+
     return NextResponse.json({
       success: true,
       message: `${alunos.length} alunos enfileirados para ${devices.length} leitores iDFace com sucesso!`,
@@ -525,12 +648,31 @@ export async function DELETE(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
     if (searchParams.get('clear_all') === 'true') {
+      const { count: clearedCount } = await supabase
+        .from('portaria_sync')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'pendente')
       const { error: delErr } = await supabase.from('portaria_sync').delete().eq('status', 'pendente')
       if (delErr) throw delErr
+
+      const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+      await recordPortariaMovimentacao({
+        direcao: 'erp_para_catraca',
+        categoria: 'fila_sincronizacao',
+        acao: 'LIMPAR_FILA_PENDENCIAS',
+        titulo: `Fila de pendências zerada (${clearedCount || 0} item(ns))`,
+        descricao: `Operador limpou manualmente ${clearedCount || 0} pendência(s) da fila de envio para as catracas.`,
+        status: 'aviso',
+        origem: 'web_erp',
+        atorNome,
+        atorPerfil,
+        detalhes: { itensRemovidos: clearedCount || 0 },
+      })
+
       return NextResponse.json({ success: true, message: 'Fila de pendências limpa com sucesso!' })
     }
     // 1. Buscar todos os dispositivos iDFace
-    const { data: devices, error: devErr } = await supabase.from('portaria_dispositivos').select('id')
+    const { data: devices, error: devErr } = await supabase.from('portaria_dispositivos').select('id, nome, ip')
     if (devErr) throw devErr
 
     if (!devices || devices.length === 0) {
@@ -624,6 +766,26 @@ export async function DELETE(req: NextRequest) {
       const { error: upsertErr } = await supabase.from('portaria_sync').upsert(chunk, { onConflict: 'aluno_id,dispositivo_id' })
       if (upsertErr) console.error('[Purge Queue Enqueue Error]', upsertErr.message)
     }
+
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'exclusao_aluno',
+      acao: 'ENFILEIRAR_EXCLUSAO_INATIVOS',
+      titulo: `Exclusão de ${targetStudentIds.size} inativo(s) agendada`,
+      descricao: `${targetStudentIds.size} ID(s) inativos/removidos enfileirados para exclusão em ${devices.length} catraca(s) (${rowsToSync.length} operações).`,
+      status: 'sucesso',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivosAlvo: devices.map((d: any) => ({
+        id: d.id,
+        nome: d.nome || d.id,
+        ip: d.ip || null,
+        status: 'enfileirado_daemon',
+      })),
+      detalhes: { totalInativos: targetStudentIds.size, totalDispositivos: devices.length, totalOperacoes: rowsToSync.length },
+    })
 
     return NextResponse.json({
       success: true,

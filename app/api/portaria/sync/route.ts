@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { resolveStudentAutorizadoSairSozinho, isExitBlockingDevice } from '@/lib/portariaUtils'
+import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -154,6 +155,36 @@ export async function POST(req: NextRequest) {
 
     const successCount = results.filter(r => r.status === 'sucesso').length
     const errorCount = results.filter(r => r.status === 'erro').length
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    const singleStudent = aluno_id && alunos.length === 1 ? alunos[0] : null
+
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'cadastro_aluno',
+      acao: singleStudent ? 'SYNC_ALUNO_INDIVIDUAL' : 'SYNC_LOTE_DISPOSITIVO',
+      titulo: singleStudent
+        ? `Sincronização individual de ${singleStudent.nome} → ${device.nome}`
+        : `Sincronização manual para ${device.nome} (${successCount}/${results.length})`,
+      descricao: singleStudent
+        ? `Aluno ${singleStudent.nome} (Matrícula ${singleStudent.matricula || '—'}) enviado para "${device.nome}": ${successCount > 0 ? 'sucesso' : results[0]?.erro || 'falha'}.`
+        : `Envio para "${device.nome}" (${device.ip}): ${successCount} sucesso(s), ${errorCount} erro(s) de ${results.length} aluno(s).`,
+      status: errorCount > 0 && successCount === 0 ? 'erro' : errorCount > 0 ? 'aviso' : 'sucesso',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivoId: device.id,
+      dispositivoNome: device.nome,
+      dispositivoIp: device.ip,
+      alunoId: singleStudent ? singleStudent.id : null,
+      alunoNome: singleStudent ? singleStudent.nome : null,
+      numericId: singleStudent?.matricula || null,
+      detalhes: {
+        total: results.length,
+        sucesso: successCount,
+        erros: errorCount,
+        resultadosAmostra: results.slice(0, 20),
+      },
+    })
 
     return NextResponse.json({
       total: results.length,

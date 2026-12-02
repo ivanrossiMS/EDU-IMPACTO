@@ -430,9 +430,12 @@ export async function POST(request: Request) {
       clearPerfilAcessoCache(String(aluno.matricula))
     }
 
-    syncStudentToDevices(String(aluno.id), 'update').catch((err) => {
-      console.error('[AutorizacaoSaida Portaria Sync Error]:', err?.message || err)
-    })
+    await Promise.race([
+      syncStudentToDevices(String(aluno.id), 'update').catch((err) => {
+        console.error('[AutorizacaoSaida Portaria Sync Error]:', err?.message || err)
+      }),
+      new Promise((resolve) => setTimeout(resolve, 3800)),
+    ])
 
     return NextResponse.json({
       success: true,

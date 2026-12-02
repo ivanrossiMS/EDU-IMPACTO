@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { syncPhotoFromDeviceToStudent } from '@/lib/portariaSync'
 import { getTurmaSchedule, calcularFrequenciaDia, getFirstPresentTempoIndex } from '@/lib/frequenciaEngine'
 import { isValidStudentPhoto } from '@/lib/utils'
+import { recordPortariaMovimentacao } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -323,6 +324,7 @@ export async function POST(req: Request) {
     // Resolver dispositivo
     let dispositivoId = ''
     let dispositivoNome = ''
+    let dispositivoIp = ''
     let dispositivoSentido: 'entrada' | 'saida' = 'entrada'
 
     if (deviceSerial) {
@@ -337,6 +339,7 @@ export async function POST(req: Request) {
       if (dev) {
         dispositivoId = dev.id
         dispositivoNome = dev.nome
+        dispositivoIp = dev.ip || ''
       }
     }
 
@@ -357,6 +360,7 @@ export async function POST(req: Request) {
         if (devByIp) {
           dispositivoId = devByIp.id
           dispositivoNome = devByIp.nome
+          dispositivoIp = devByIp.ip || clientIp
         }
       }
     }
@@ -371,6 +375,7 @@ export async function POST(req: Request) {
 
       dispositivoId = firstDev?.id || 'unknown'
       dispositivoNome = firstDev?.nome || 'Desconhecido'
+      dispositivoIp = firstDev?.ip || ''
     }
 
     // ── REGRA DE OURO DA ESCOLA (CONTROL ID) ──
@@ -606,6 +611,41 @@ export async function POST(req: Request) {
 
     if (insertErr) {
       console.error('[Supabase Portaria Insert Error]', insertErr)
+    }
+
+    // Registrar anomalias relevantes (ex: ID na catraca sem aluno no ERP ou bloqueio de saída ativo) no log de movimentações
+    if (eventStatus === 'inconsistencia' && userIdNum && userIdNum > 0) {
+      await recordPortariaMovimentacao({
+        direcao: 'catraca_para_erp',
+        categoria: 'acesso_passagem',
+        acao: 'INCONSISTENCIA_ID_CATRACA',
+        titulo: `ID ${userIdNum} passou na catraca sem vínculo no ERP`,
+        descricao: `A catraca "${dispositivoNome}" enviou passagem (${dispositivoSentido}) do usuário ID ${userIdNum}, mas não há aluno ativo correspondente no ERP.`,
+        status: 'aviso',
+        origem: 'webhook_catraca',
+        dispositivoId,
+        dispositivoNome,
+        dispositivoIp: dispositivoIp || null,
+        numericId: userIdNum,
+        detalhes: { eventId, tipo: dispositivoSentido, eventTime },
+      })
+    } else if (isBlockedByDeviceRule && alunoId) {
+      await recordPortariaMovimentacao({
+        direcao: 'catraca_para_erp',
+        categoria: 'bloqueio_saida',
+        acao: 'SAIDA_BLOQUEADA_CATRACA',
+        titulo: `Saída bloqueada na catraca: ${alunoNome || `ID ${userIdNum}`}`,
+        descricao: `Aluno ${alunoNome || `ID ${userIdNum}`} teve o giro bloqueado na catraca "${dispositivoNome}" por regra de não autorização de saída sozinho.`,
+        status: 'aviso',
+        origem: 'webhook_catraca',
+        dispositivoId,
+        dispositivoNome,
+        dispositivoIp: dispositivoIp || null,
+        alunoId,
+        alunoNome,
+        numericId: userIdNum,
+        detalhes: { eventId, tipo: dispositivoSentido, eventTime },
+      })
     }
 
     // Integração automática de presença e saída (Frequência Escolar & Agenda Digital)

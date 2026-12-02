@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { isValidStudentPhoto } from '@/lib/utils'
+import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
 
 export const dynamic = 'force-dynamic'
 
@@ -229,15 +230,47 @@ export async function POST(req: Request) {
 
     // Se for a ação real, dispara o download em lote em segundo plano para não travar a requisição HTTP
     if (isSimulated) {
+      const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+      await recordPortariaMovimentacao({
+        direcao: 'catraca_para_erp',
+        categoria: 'foto_facial',
+        acao: 'SYNC_FOTOS_BLOQUEADO_OFFLINE',
+        titulo: 'Sincronização de fotos abortada (catracas inacessíveis)',
+        descricao: 'Nenhuma catraca física respondeu na rede local durante a importação de fotos para o ERP.',
+        status: 'erro',
+        origem: 'web_erp',
+        atorNome,
+        atorPerfil,
+        dispositivosAlvo: devices.map(d => ({ id: d.id, nome: d.nome, ip: d.ip, status: 'offline' })),
+        detalhes: { mode, count },
+      })
       return NextResponse.json(
         { error: 'Catracas inacessíveis na rede local (Modo Simulado). A sincronização real de fotos foi abortada para não sobrescrever fotos existentes.' },
         { status: 503 }
       )
     }
 
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    await recordPortariaMovimentacao({
+      direcao: 'catraca_para_erp',
+      categoria: 'foto_facial',
+      acao: 'SYNC_FOTOS_INICIADO',
+      titulo: `Importação de fotos iniciada (${count} aluno(s))`,
+      descricao: `Sincronização Catraca ➔ ERP iniciada no modo "${mode === 'all' ? 'Substituir todas' : 'Apenas sem foto'}" para ${count} aluno(s).`,
+      status: 'sucesso',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivosAlvo: devices.map(d => ({ id: d.id, nome: d.nome, ip: d.ip, status: 'online' })),
+      detalhes: { mode, count, dispositivosOnline: devices.map(d => d.nome) },
+    })
+
     const runSyncInBg = async () => {
       console.log(`[Sync Massivo de Fotos] Iniciado download em lote para ${targetStudents.length} alunos...`)
       let processedCount = 0
+      let downloadedCount = 0
+      let missingPhotoCount = 0
+      const downloadedNames: string[] = []
 
       for (const student of targetStudents) {
         // Encontrar TODOS os registros do aluno entre todas as catracas
@@ -245,6 +278,7 @@ export async function POST(req: Request) {
 
         if (matches.length === 0) {
           processedCount++
+          missingPhotoCount++
           if (globalThis.idfaceSyncProgress) globalThis.idfaceSyncProgress.processed = processedCount
           continue
         }
@@ -279,8 +313,11 @@ export async function POST(req: Request) {
               updated_at: new Date().toISOString()
             })
             .eq('id', student.id)
+          downloadedCount++
+          if (downloadedNames.length < 25) downloadedNames.push(student.nome)
           console.log(`[Sync Massivo de Fotos] Sucesso para: ${student.nome}`)
         } else {
+          missingPhotoCount++
           console.warn(`[Sync Massivo de Fotos] Foto indisponível ou sem imagem em todas as catracas para: ${student.nome}`)
         }
 
@@ -295,15 +332,46 @@ export async function POST(req: Request) {
         globalThis.idfaceSyncProgress.active = false
         globalThis.idfaceSyncProgress.status = 'completed'
       }
+
+      await recordPortariaMovimentacao({
+        direcao: 'catraca_para_erp',
+        categoria: 'foto_facial',
+        acao: 'SYNC_FOTOS_CONCLUIDO',
+        titulo: `Importação de fotos concluída (${downloadedCount}/${targetStudents.length} importada(s))`,
+        descricao: `Catraca ➔ ERP finalizado: ${downloadedCount} foto(s) salva(s) no cadastro de alunos e ${missingPhotoCount} sem imagem disponível na catraca.`,
+        status: downloadedCount > 0 || targetStudents.length === 0 ? 'sucesso' : 'aviso',
+        origem: 'api_sync',
+        atorNome,
+        atorPerfil,
+        dispositivosAlvo: devices.map(d => ({ id: d.id, nome: d.nome, ip: d.ip, status: 'online' })),
+        detalhes: {
+          mode,
+          totalAlvos: targetStudents.length,
+          downloadedCount,
+          missingPhotoCount,
+          alunosAtualizadosAmostra: downloadedNames,
+        },
+      })
     }
 
-    runSyncInBg().catch(err => {
+    runSyncInBg().catch(async err => {
       console.error('[Sync Massivo de Fotos Background Error]', err.message)
       if (globalThis.idfaceSyncProgress) {
         globalThis.idfaceSyncProgress.active = false
         globalThis.idfaceSyncProgress.status = 'error'
         globalThis.idfaceSyncProgress.error = err.message
       }
+      await recordPortariaMovimentacao({
+        direcao: 'catraca_para_erp',
+        categoria: 'foto_facial',
+        acao: 'SYNC_FOTOS_ERRO',
+        titulo: 'Erro na importação de fotos da catraca',
+        descricao: `Falha durante download em lote de fotos da catraca para o ERP: ${err.message}`,
+        status: 'erro',
+        origem: 'api_sync',
+        atorNome,
+        atorPerfil,
+      })
     })
 
     return NextResponse.json({

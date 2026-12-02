@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
+import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -187,6 +188,22 @@ export async function POST(req: NextRequest) {
       updated_at: new Date().toISOString(),
     }).eq('id', targetDeviceId)
 
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'comando_hardware',
+      acao: `COMANDO_${String(comando).toUpperCase()}`,
+      titulo: `Comando "${comando}" executado em ${device.nome}`,
+      descricao: `Operador enviou comando remoto "${comando}" para a catraca "${device.nome}" (${device.ip}:${port}) com sucesso.`,
+      status: 'sucesso',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivoId: targetDeviceId,
+      dispositivoNome: device.nome,
+      dispositivoIp: device.ip,
+      detalhes: { comando, porta: port, resultado: result || null },
+    })
 
     return NextResponse.json({ success: true, result })
   } catch (err: any) {
@@ -194,12 +211,30 @@ export async function POST(req: NextRequest) {
     const errMsg = err.message || ''
 
     let deviceIp = ''
+    let deviceNome = ''
     try {
       if (targetDeviceId) {
-        const { data: dev } = await supabase.from('portaria_dispositivos').select('ip').eq('id', targetDeviceId).maybeSingle()
+        const { data: dev } = await supabase.from('portaria_dispositivos').select('ip, nome').eq('id', targetDeviceId).maybeSingle()
         if (dev?.ip) deviceIp = dev.ip
+        if (dev?.nome) deviceNome = dev.nome
       }
     } catch { /* ignore */ }
+
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'comando_hardware',
+      acao: 'COMANDO_HARDWARE_ERRO',
+      titulo: `Falha ao enviar comando para ${deviceNome || targetDeviceId}`,
+      descricao: errMsg || 'Erro ao executar comando remoto na catraca.',
+      status: 'erro',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivoId: targetDeviceId || null,
+      dispositivoNome: deviceNome || null,
+      dispositivoIp: deviceIp || null,
+    })
 
     if (errMsg.includes('timeout') || errMsg.includes('ECONNREFUSED') || errMsg.includes('fetch failed') || errMsg.includes('aborted')) {
       return NextResponse.json({

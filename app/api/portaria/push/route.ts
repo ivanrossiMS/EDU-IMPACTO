@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { triggerCalendarRemindersIfDue } from '@/lib/server/calendarReminders'
+import { recordPortariaMovimentacao } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -50,16 +51,20 @@ async function handlePushRequest(req: Request) {
 
     // Resolver dispositivo no banco
     let dispositivoId = ''
+    let dispositivoNome = ''
+    let dispositivoIp = ''
     if (deviceSerial) {
       const { data: dev } = await supabase
         .from('portaria_dispositivos')
-        .select('id, nome')
+        .select('id, nome, ip')
         .or(`id.eq.${deviceSerial},id.eq.${serialAlt},configuracao->>serial.eq.${deviceSerial},configuracao->>serial.eq.${serialAlt}`)
         .limit(1)
         .maybeSingle()
 
       if (dev) {
         dispositivoId = dev.id
+        dispositivoNome = dev.nome || dev.id
+        dispositivoIp = dev.ip || ''
         // Atualizar última comunicação
         await supabase
           .from('portaria_dispositivos')
@@ -75,12 +80,14 @@ async function handlePushRequest(req: Request) {
       if (clientIp && clientIp !== '127.0.0.1') {
         const { data: devByIp } = await supabase
           .from('portaria_dispositivos')
-          .select('id, nome')
+          .select('id, nome, ip')
           .eq('ip', clientIp)
           .limit(1)
           .maybeSingle()
         if (devByIp) {
           dispositivoId = devByIp.id
+          dispositivoNome = devByIp.nome || devByIp.id
+          dispositivoIp = devByIp.ip || clientIp
           await supabase
             .from('portaria_dispositivos')
             .update({ status: 'online', ultima_comunicacao: new Date().toISOString() })
@@ -159,6 +166,22 @@ async function handlePushRequest(req: Request) {
     await upd
 
     if (isDeleteRequest || (!isActive && aluno)) {
+      await recordPortariaMovimentacao({
+        direcao: 'erp_para_catraca',
+        categoria: 'exclusao_aluno',
+        acao: 'PUSH_PROTOCOL_EXCLUIR',
+        titulo: `Push Protocol enviou exclusão → ${dispositivoNome || dispositivoId}`,
+        descricao: `Comando destroy_objects (ID ${numId}${aluno?.nome ? ` - ${aluno.nome}` : ''}) despachado via Push Protocol para "${dispositivoNome || dispositivoId}".`,
+        status: 'sucesso',
+        origem: 'push_protocol',
+        dispositivoId,
+        dispositivoNome: dispositivoNome || dispositivoId,
+        dispositivoIp: dispositivoIp || null,
+        alunoId: aluno?.id || String(row.aluno_id),
+        alunoNome: aluno?.nome || null,
+        numericId: numId,
+      })
+
       // REMOVER usuário inativo
       return NextResponse.json({
         verb: 'POST',
@@ -171,6 +194,22 @@ async function handlePushRequest(req: Request) {
     // ADICIONAR/ATUALIZAR usuário ativo
     const nameStr = aluno?.nome ? aluno.nome.substring(0, 30) : `Aluno ${numId}`
     const regStr = String(numId)
+
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'cadastro_aluno',
+      acao: 'PUSH_PROTOCOL_ENVIAR',
+      titulo: `Push Protocol enviou aluno → ${dispositivoNome || dispositivoId}`,
+      descricao: `Comando add_objects para ${aluno?.nome || nameStr} (ID ${numId}) despachado via Push Protocol para "${dispositivoNome || dispositivoId}".`,
+      status: 'sucesso',
+      origem: 'push_protocol',
+      dispositivoId,
+      dispositivoNome: dispositivoNome || dispositivoId,
+      dispositivoIp: dispositivoIp || null,
+      alunoId: aluno?.id || String(row.aluno_id),
+      alunoNome: aluno?.nome || nameStr,
+      numericId: numId,
+    })
 
     return NextResponse.json({
       verb: 'POST',

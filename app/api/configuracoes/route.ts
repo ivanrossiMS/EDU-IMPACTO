@@ -195,7 +195,7 @@ export async function GET(request: Request) {
 // POST /api/configuracoes  { chave: 'cfgDisciplinas', valor: [...] }
 export async function POST(request: Request) {
   const { requireStaff } = await import('@/lib/server/authGuard')
-  const { errorResponse } = await requireStaff(request)
+  const { user, dbUser, errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   const supabase = getAdminClient();
@@ -237,12 +237,39 @@ export async function POST(request: Request) {
       ? filterOutSimulatedCaixas(valor).cleaned
       : valor
 
+    let prevPortariaConfig: any = null
+    if (chave === 'portaria_config') {
+      const { data: prevRow } = await supabase
+        .from('configuracoes')
+        .select('valor')
+        .eq('chave', 'portaria_config')
+        .maybeSingle()
+      prevPortariaConfig = prevRow?.valor || null
+    }
+
     const { data, error } = await supabase
       .from('configuracoes')
       .upsert({ chave, valor: finalValor, updated_at: new Date().toISOString() }, { onConflict: 'chave' })
       .select().single()
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+
+    if (chave === 'portaria_config') {
+      const { recordPortariaMovimentacao } = await import('@/lib/server/portariaMovimentacoesLogger')
+      await recordPortariaMovimentacao({
+        direcao: 'bidirecional',
+        categoria: 'configuracao',
+        acao: 'CONFIG_PORTARIA_ATUALIZADA',
+        titulo: 'Regras operacionais da Portaria / Catraca atualizadas',
+        descricao: `Configurações da portaria atualizadas (${finalValor?.permitir_multiplas_entradas ? 'Todas as entradas' : 'Apenas 1ª entrada'}; bloqueio saída: ${finalValor?.bloquear_saida_nao_autorizados !== false ? 'Ativo' : 'Pausado'}).`,
+        status: 'sucesso',
+        origem: 'web_erp',
+        atorNome: dbUser?.nome || user?.email || 'Operador',
+        atorPerfil: dbUser?.perfil || dbUser?.cargo || 'Colaborador',
+        antes: prevPortariaConfig,
+        depois: finalValor,
+      })
+    }
     
     // Invalida o cache em memória do servidor ao atualizar qualquer chave
     globalCache.clear();

@@ -8,6 +8,7 @@ import {
   Eye, Search, X, User, LogIn, CheckCircle2, ArrowRightLeft, Sparkles, UserPlus
 } from 'lucide-react'
 import { SyncAcessosModal } from '@/components/portaria/SyncAcessosModal'
+import { PortariaMovimentacoesPanel } from '@/components/portaria/PortariaMovimentacoesPanel'
 
 const ACCENT = '#06b6d4'
 
@@ -40,6 +41,7 @@ export default function PortariaConfigPage() {
   const [syncingPhotos, setSyncingPhotos] = useState(false)
   const [syncingQueueAll, setSyncingQueueAll] = useState(false)
   const [showAcessosModal, setShowAcessosModal] = useState(false)
+  const [movRefreshKey, setMovRefreshKey] = useState(0)
 
   const [showSyncModal, setShowSyncModal] = useState(false)
   const syncPollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -104,6 +106,7 @@ export default function PortariaConfigPage() {
       setShowNovosModal(false)
       refetchQueue()
       refetchQueueDetails()
+      setMovRefreshKey(k => k + 1)
     } catch (err: any) {
       setToast({ msg: err.message, type: 'error' })
     } finally {
@@ -175,6 +178,7 @@ export default function PortariaConfigPage() {
       setToast({ msg: err.message, type: 'error' })
     } finally {
       setProcessingQueue(false)
+      setMovRefreshKey(k => k + 1)
       setTimeout(() => setToast(null), 4500)
     }
   }
@@ -241,6 +245,7 @@ export default function PortariaConfigPage() {
       setToast({ msg: '🗑️ Fila de pendências limpa com sucesso!', type: 'success' })
       refetchQueue()
       refetchQueueDetails()
+      setMovRefreshKey(k => k + 1)
     } catch (err: any) {
       setToast({ msg: err.message, type: 'error' })
     } finally {
@@ -296,6 +301,7 @@ export default function PortariaConfigPage() {
       })
       if (!res.ok) throw new Error('Erro ao salvar configurações')
       setToast({ msg: 'Configurações salvas com sucesso!', type: 'success' })
+      setMovRefreshKey(k => k + 1)
     } catch (err: any) {
       setToast({ msg: err.message, type: 'error' })
     }
@@ -320,6 +326,7 @@ export default function PortariaConfigPage() {
           : '🔒 Modo Restaurado: O sistema registrará apenas a 1ª entrada do dia (outras serão ignoradas).',
         type: 'success'
       })
+      setMovRefreshKey(k => k + 1)
     } catch (err: any) {
       setToast({ msg: err.message || 'Erro ao atualizar configuração', type: 'error' })
       setConfig(config)
@@ -346,6 +353,7 @@ export default function PortariaConfigPage() {
           : '🔓 Bloqueio de saída pausado: o sincronizador liberará a saída na .150/.154 e .155 na próxima auditoria (até 5 min).',
         type: 'success'
       })
+      setMovRefreshKey(k => k + 1)
     } catch (err: any) {
       setToast({ msg: err.message || 'Erro ao atualizar configuração', type: 'error' })
       setConfig(config)
@@ -413,6 +421,7 @@ export default function PortariaConfigPage() {
             syncPollIntervalRef.current = null
             setToast({ msg: progData.error || 'Erro desconhecido na sincronização.', type: 'error' })
             setSyncStep('error')
+            setMovRefreshKey(k => k + 1)
             return
           }
 
@@ -423,6 +432,7 @@ export default function PortariaConfigPage() {
             clearInterval(interval)
             syncPollIntervalRef.current = null
             setSyncStep('completed')
+            setMovRefreshKey(k => k + 1)
           }
         } catch { /* ignorar erro de rede pontual no pooling */ }
       }, 800)
@@ -537,6 +547,7 @@ export default function PortariaConfigPage() {
           <div style={{ fontSize: 13, fontWeight: 600 }}>Buscando configurações no servidor...</div>
         </div>
       ) : (
+        <>
         <div style={{
           display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 16
         }}>
@@ -980,6 +991,20 @@ export default function PortariaConfigPage() {
 
           </div>
         </div>
+
+        {/* Painel ao vivo de Logs de Movimentações ERP <-> Catraca */}
+        <div
+          style={{
+            marginTop: 20,
+            background: 'hsl(var(--bg-elevated))',
+            border: '1px solid hsl(var(--border-subtle))',
+            borderRadius: 22,
+            padding: 24,
+          }}
+        >
+          <PortariaMovimentacoesPanel compact refreshTrigger={movRefreshKey} />
+        </div>
+        </>
       )}
 
       {/* Modal de Confirmação da Sincronização de Fotos */}
@@ -1634,7 +1659,11 @@ export default function PortariaConfigPage() {
         </div>
       )}
 
-      <SyncAcessosModal isOpen={showAcessosModal} onClose={() => setShowAcessosModal(false)} />
+      <SyncAcessosModal
+        isOpen={showAcessosModal}
+        onClose={() => setShowAcessosModal(false)}
+        onSuccess={() => setMovRefreshKey(k => k + 1)}
+      />
 
       <style>{`
         @keyframes spin { 100% { transform: rotate(360deg); } }

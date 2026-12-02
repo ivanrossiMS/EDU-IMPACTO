@@ -929,6 +929,7 @@ export default function LogsAuditoriaPage() {
             <option value="Secretaria">Secretaria</option>
             <option value="Matrículas">Matrículas</option>
             <option value="Portaria">Portaria</option>
+            <option value="PortariaCatraca">Portaria ⇄ Catraca (Sync)</option>
             <option value="Comunicação">Comunicação / Agenda</option>
             <option value="Configurações">Configurações</option>
             <option value="Segurança">Segurança & Acesso</option>

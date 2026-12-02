@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho, isExitBlockingDevice } from '@/lib/portariaUtils'
+import { recordPortariaMovimentacao } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -51,6 +52,8 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
       const numericId = parseInt(studentId.replace(/\D/g, ''), 10)
       if (isNaN(numericId)) return
 
+      const deleteResults: Array<{ id: string; dispositivo: string; ip: string; status: string; erro?: string }> = []
+
       await Promise.allSettled(devices.map(async (dev) => {
         // Marcar como pendente para este leitor
         await supabase.from('portaria_sync').upsert({
@@ -80,10 +83,36 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
             erro_detalhe: '',
             updated_at: new Date().toISOString()
           }, { onConflict: 'aluno_id,dispositivo_id' })
+
+          deleteResults.push({ id: dev.id, dispositivo: dev.nome, ip: dev.ip, status: 'removido_direto' })
         } catch (err: any) {
           console.log(`ℹ️ [Portaria Sync] Enfileirado para envio local no leitor "${dev.nome}": ${err.message}`)
+          deleteResults.push({ id: dev.id, dispositivo: dev.nome, ip: dev.ip, status: 'enfileirado_daemon', erro: err?.message })
         }
       }))
+
+      const directOk = deleteResults.filter(r => r.status === 'removido_direto').length
+      await recordPortariaMovimentacao({
+        direcao: 'erp_para_catraca',
+        categoria: 'exclusao_aluno',
+        acao: directOk > 0 ? 'EXCLUIR_ALUNO_CATRACA' : 'ENFILEIRAR_EXCLUSAO_ALUNO',
+        titulo: `Exclusão de aluno (ID ${numericId}) nas catracas`,
+        descricao: directOk === devices.length
+          ? `Aluno ID ${numericId} removido diretamente de ${directOk} catraca(s).`
+          : `Exclusão de aluno ID ${numericId}: ${directOk} direta(s) e ${devices.length - directOk} enfileirada(s) para o daemon local.`,
+        status: directOk > 0 ? 'sucesso' : 'aviso',
+        origem: 'api_sync',
+        alunoId: studentId,
+        numericId,
+        dispositivosAlvo: deleteResults.map(r => ({
+          id: r.id,
+          nome: r.dispositivo,
+          ip: r.ip,
+          status: r.status,
+          detalhe: r.erro || null,
+        })),
+        detalhes: { acaoOriginal: actionType, dispositivos: deleteResults },
+      })
       return
     }
 
@@ -148,6 +177,16 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
       { onConflict: 'aluno_id,dispositivo_id' }
     )
 
+    const deviceResults: Array<{
+      dispositivoId: string
+      dispositivo: string
+      ip: string
+      status: 'sincronizado_direto' | 'pendente_fila'
+      fotoEnviada?: boolean
+      bloqueioSaidaAplicado?: boolean
+      motivo?: string
+    }> = []
+
     await Promise.allSettled(devices.map(async (dev) => {
       // 2. Tentar sincronização direta (se a catraca for diretamente acessível por IP/VPN)
       try {
@@ -170,11 +209,13 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
         }
         await client.ensureUserDefaultGroup(numericId, 1)
 
+        let bloqueioAplicado = false
         if (isExitBlockingDevice(dev)) {
           try {
             const exitCfg = await client.ensureExitBlockingRuleConfigured()
             if (exitCfg.configured && exitCfg.groupId) {
               await client.syncStudentExitBlockGroup(numericId, deveBloquearSaida, exitCfg.groupId)
+              bloqueioAplicado = true
             }
           } catch (exitErr: any) {
             console.warn(`⚠️ [Portaria Sync Direto] Regra de saída falhou em "${dev.nome}":`, exitErr.message)
@@ -205,10 +246,62 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
           updated_at: new Date().toISOString()
         }, { onConflict: 'aluno_id,dispositivo_id' })
 
+        deviceResults.push({
+          dispositivoId: dev.id,
+          dispositivo: dev.nome,
+          ip: dev.ip,
+          status: 'sincronizado_direto',
+          fotoEnviada,
+          bloqueioSaidaAplicado: bloqueioAplicado,
+        })
+
       } catch (err: any) {
-        console.log(`ℹ️ [Portaria Sync Queue] Aluno "${student.nome}" retido na fila online (Pendente para "${dev.nome}")`)
+        const rawErr = String(err?.message || 'Catraca em rede local (aguardando daemon)')
+        const isLanTimeout = /timeout|abort|econnrefused|fetch failed|network/i.test(rawErr)
+        const isPrivateIp = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(String(dev.ip || '').trim())
+        const motivoLegivel =
+          isLanTimeout && isPrivateIp
+            ? `Servidor sem alcance direto à rede local (${dev.ip}) — aguardando daemon local Sincronizar_Catraca.py (${rawErr})`
+            : rawErr
+        console.log(`ℹ️ [Portaria Sync Queue] Aluno "${student.nome}" retido na fila online (Pendente para "${dev.nome}"): ${rawErr}`)
+        deviceResults.push({
+          dispositivoId: dev.id,
+          dispositivo: dev.nome,
+          ip: dev.ip,
+          status: 'pendente_fila',
+          motivo: motivoLegivel,
+        })
       }
     }))
+
+    const diretos = deviceResults.filter(r => r.status === 'sincronizado_direto').length
+    const pendentes = deviceResults.filter(r => r.status === 'pendente_fila').length
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'cadastro_aluno',
+      acao: actionType === 'create' ? 'CADASTRAR_ALUNO_CATRACA' : 'ATUALIZAR_ALUNO_CATRACA',
+      titulo: `${actionType === 'create' ? 'Cadastro' : 'Atualização'} de aluno enviado para catracas`,
+      descricao: `Aluno ${student.nome} (Matrícula/ID ${numericId}): ${diretos} catraca(s) gravada(s) diretamente, ${pendentes} enfileirada(s) para o daemon local.${hasValidPhoto ? ' Foto facial incluída.' : ' Sem foto facial válida.'}`,
+      status: diretos > 0 ? 'sucesso' : 'aviso',
+      origem: 'api_sync',
+      alunoId: student.id,
+      alunoNome: student.nome,
+      numericId,
+      dispositivosAlvo: deviceResults.map(r => ({
+        id: r.dispositivoId,
+        nome: r.dispositivo,
+        ip: r.ip,
+        status: r.status,
+        detalhe: r.motivo || (r.fotoEnviada ? 'Cadastro e foto gravados' : null),
+      })),
+      detalhes: {
+        acaoOriginal: actionType,
+        hasValidPhoto,
+        autorizadoSairSozinho,
+        deveBloquearSaida,
+        dispositivos: deviceResults,
+      },
+    })
   } catch (err: any) {
     console.error('❌ [Portaria Sync General Error]', err.message)
   }
@@ -236,7 +329,7 @@ export async function enqueueStudentsForPortariaSync(
 
     const { data: devices } = await supabase
       .from('portaria_dispositivos')
-      .select('id')
+      .select('id, nome, ip')
 
     if (!devices || devices.length === 0) return
 
@@ -267,6 +360,23 @@ export async function enqueueStudentsForPortariaSync(
         .from('portaria_sync')
         .upsert(rows.slice(i, i + chunkSize), { onConflict: 'aluno_id,dispositivo_id' })
     }
+
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'fila_sincronizacao',
+      acao: 'ENFILEIRAR_LOTE_ALUNOS',
+      titulo: `Enfileiramento em lote (${uniqueIds.length} aluno(s))`,
+      descricao: `${uniqueIds.length} aluno(s) enfileirados para ${devices.length} catraca(s) (${rows.length} operações). Motivo: ${reason}.`,
+      status: 'sucesso',
+      origem: 'api_sync',
+      dispositivosAlvo: devices.map(d => ({
+        id: d.id,
+        nome: d.nome,
+        ip: d.ip,
+        status: 'enfileirado_daemon',
+      })),
+      detalhes: { totalAlunos: uniqueIds.length, totalDispositivos: devices.length, totalOperacoes: rows.length, reason },
+    })
   } catch (err: any) {
     console.error('❌ [Portaria Batch Enqueue Error]', err?.message || err)
   }
@@ -348,8 +458,38 @@ export async function syncPhotoFromDeviceToStudent(userIdStr: string, deviceSeri
 
     if (updateErr) {
       console.error(`[Portaria Webhook Image Sync] Erro ao salvar foto no Supabase para ${student.nome}:`, updateErr.message)
+      await recordPortariaMovimentacao({
+        direcao: 'catraca_para_erp',
+        categoria: 'foto_facial',
+        acao: 'BAIXAR_FOTO_CATRACA',
+        titulo: `Falha ao salvar foto da catraca no ERP`,
+        descricao: `Foto capturada na catraca "${device.nome}" para ${student.nome} (ID ${numericId}), mas falhou ao gravar no banco: ${updateErr.message}`,
+        status: 'erro',
+        origem: 'webhook_catraca',
+        dispositivoId: device.id,
+        dispositivoNome: device.nome,
+        dispositivoIp: device.ip,
+        alunoId: student.id,
+        alunoNome: student.nome,
+        numericId,
+      })
     } else {
       console.log(`✅ [Portaria Webhook Image Sync] Foto facial de "${student.nome}" sincronizada com sucesso do leitor para o ERP!`)
+      await recordPortariaMovimentacao({
+        direcao: 'catraca_para_erp',
+        categoria: 'foto_facial',
+        acao: 'BAIXAR_FOTO_CATRACA',
+        titulo: `Foto facial sincronizada da catraca para o ERP`,
+        descricao: `Foto facial cadastrada diretamente no leitor "${device.nome}" foi importada e salva no cadastro de ${student.nome} (ID ${numericId}).`,
+        status: 'sucesso',
+        origem: 'webhook_catraca',
+        dispositivoId: device.id,
+        dispositivoNome: device.nome,
+        dispositivoIp: device.ip,
+        alunoId: student.id,
+        alunoNome: student.nome,
+        numericId,
+      })
     }
   } catch (err: any) {
     console.error('[Portaria Webhook Image Sync Error]', err.message)

@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { resolveStudentAutorizadoSairSozinho, isExitBlockingDevice } from '@/lib/portariaUtils'
+import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -122,6 +123,9 @@ export async function POST(req: NextRequest) {
       let successCount = 0
       let errorCount = 0
       const total = pendingRows.length
+      const sampleErrors: Array<{ aluno: string; dispositivo: string; erro: string }> = []
+      const deviceStatsMap = new Map<string, { id: string; nome: string; ip: string | null; ok: number; erro: number }>()
+      const { atorNome, atorPerfil } = await resolveActorFromUser(user)
 
       send({ status: 'started', total, processed: 0 })
 
@@ -256,7 +260,26 @@ export async function POST(req: NextRequest) {
             .eq('dispositivo_id', row.dispositivo_id)
 
           errorCount++
+          if (sampleErrors.length < 15) {
+            sampleErrors.push({
+              aluno: alunoNome,
+              dispositivo: dev?.nome || row.dispositivo_id,
+              erro: opError || 'Catraca inacessível diretamente (retido para daemon)',
+            })
+          }
         }
+
+        const devKey = String(dev?.id || row.dispositivo_id)
+        const devStat = deviceStatsMap.get(devKey) || {
+          id: devKey,
+          nome: dev?.nome || devKey,
+          ip: dev?.ip || null,
+          ok: 0,
+          erro: 0,
+        }
+        if (opSuccess) devStat.ok++
+        else devStat.erro++
+        deviceStatsMap.set(devKey, devStat)
 
         processed++
         send({
@@ -272,6 +295,31 @@ export async function POST(req: NextRequest) {
           }
         })
       }
+
+      await recordPortariaMovimentacao({
+        direcao: 'erp_para_catraca',
+        categoria: 'fila_sincronizacao',
+        acao: 'PROCESSAR_FILA_DIRETA',
+        titulo: `Processamento direto da fila (${successCount}/${total} concluída(s))`,
+        descricao: `Envio direto ERP ➔ Catracas concluído: ${successCount} transmitida(s) com sucesso, ${errorCount} retida(s)/com falha de ${total} pendência(s).`,
+        status: errorCount > 0 && successCount === 0 ? 'aviso' : 'sucesso',
+        origem: 'web_erp',
+        atorNome,
+        atorPerfil,
+        dispositivosAlvo: Array.from(deviceStatsMap.values()).map(d => ({
+          id: d.id,
+          nome: d.nome,
+          ip: d.ip,
+          status: d.ok > 0 && d.erro === 0 ? 'sincronizado_direto' : d.ok > 0 ? 'parcial' : 'pendente_fila',
+          detalhe: `${d.ok} OK, ${d.erro} pendente/erro`,
+        })),
+        detalhes: {
+          total,
+          successCount,
+          errorCount,
+          falhasAmostra: sampleErrors,
+        },
+      })
 
       send({
         status: 'completed',

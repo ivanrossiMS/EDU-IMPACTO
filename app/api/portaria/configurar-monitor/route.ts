@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
+import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -17,7 +18,7 @@ const supabase = createClient(
 )
 
 export async function POST(req: NextRequest) {
-  const { errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireAuth()
   if (errorResponse) return errorResponse
 
   try {
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
 
       try {
         await client.setMonitorConfig(webhookUrl)
-        results.push({ id: device.id, nome: device.nome, status: 'ok', webhookUrl })
+        results.push({ id: device.id, nome: device.nome, ip: device.ip, status: 'ok', webhookUrl })
 
         // Salva a URL configurada no registro do dispositivo
         await supabase
@@ -72,12 +73,33 @@ export async function POST(req: NextRequest) {
           })
           .eq('id', device.id)
       } catch (err: any) {
-        results.push({ id: device.id, nome: device.nome, status: 'erro', motivo: err.message })
+        results.push({ id: device.id, nome: device.nome, ip: device.ip, status: 'erro', motivo: err.message })
       }
     }
 
     const ok = results.filter(r => r.status === 'ok').length
     const erros = results.filter(r => r.status === 'erro').length
+
+    const { atorNome, atorPerfil } = await resolveActorFromUser(user)
+    await recordPortariaMovimentacao({
+      direcao: 'erp_para_catraca',
+      categoria: 'comando_hardware',
+      acao: 'CONFIGURAR_MONITOR_WEBHOOK',
+      titulo: `Configuração de webhook em lote (${ok}/${results.length} OK)`,
+      descricao: `Monitor Push configurado para ${webhookUrl}: ${ok} sucesso(s), ${erros} erro(s).`,
+      status: erros > 0 && ok === 0 ? 'erro' : erros > 0 ? 'aviso' : 'sucesso',
+      origem: 'web_erp',
+      atorNome,
+      atorPerfil,
+      dispositivosAlvo: results.map((r) => ({
+        id: r.id,
+        nome: r.nome,
+        ip: r.ip || null,
+        status: r.status,
+        detalhe: r.status === 'ok' ? webhookUrl : r.motivo || 'Erro ao configurar monitor',
+      })),
+      detalhes: { webhookUrl, dispositivos: results },
+    })
 
     return NextResponse.json({
       ok: true,

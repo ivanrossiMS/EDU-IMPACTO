@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { triggerCalendarRemindersIfDue } from '@/lib/server/calendarReminders'
+import { recordPortariaMovimentacao, hasRecentPortariaMovimentacao } from '@/lib/server/portariaMovimentacoesLogger'
 
 /**
  * GET /api/portaria/cron-push
@@ -43,7 +44,7 @@ export async function GET(req: Request) {
     const offlineThreshold = new Date(now.getTime() - 10 * 60 * 1000).toISOString()
     const { data: devices } = await supabase
       .from('portaria_dispositivos')
-      .select('id, nome, status, ultima_comunicacao')
+      .select('id, nome, ip, status, ultima_comunicacao')
 
     const deviceStatus: any[] = []
     for (const dev of devices || []) {
@@ -56,6 +57,18 @@ export async function GET(req: Request) {
           .update({ status: 'offline' })
           .eq('id', dev.id)
         console.warn(`[Cron Portaria] Dispositivo "${dev.nome}" marcado como OFFLINE (última comunicação: ${dev.ultima_comunicacao || 'nunca'})`)
+        await recordPortariaMovimentacao({
+          direcao: 'catraca_para_erp',
+          categoria: 'reconciliacao',
+          acao: 'DISPOSITIVO_OFFLINE',
+          titulo: `Catraca "${dev.nome}" ficou OFFLINE`,
+          descricao: `Dispositivo "${dev.nome}" (${dev.ip || dev.id}) sem comunicação há mais de 10 minutos (última comunicação: ${dev.ultima_comunicacao || 'nunca'}).`,
+          status: 'aviso',
+          origem: 'cron_nuvem',
+          dispositivoId: dev.id,
+          dispositivoNome: dev.nome,
+          dispositivoIp: dev.ip || null,
+        })
         deviceStatus.push({ device: dev.nome, action: 'marcado_offline', ultima_comunicacao: dev.ultima_comunicacao })
       } else {
         deviceStatus.push({ device: dev.nome, status: dev.status, ultima_comunicacao: dev.ultima_comunicacao })
@@ -76,6 +89,19 @@ export async function GET(req: Request) {
         `Verifique se as catracas estão enviando heartbeat ao webhook (/api/portaria/webhook) ` +
         `e se o Sincronizar_Catraca.py está rodando na rede local.`
       )
+      const alreadyLogged = await hasRecentPortariaMovimentacao('FILA_PENDENTE_ATRASADA', 30)
+      if (!alreadyLogged) {
+        await recordPortariaMovimentacao({
+          direcao: 'interno',
+          categoria: 'fila_sincronizacao',
+          acao: 'FILA_PENDENTE_ATRASADA',
+          titulo: `${staleCount} sincronização(ões) parada(s) há >30 min`,
+          descricao: `Existem ${staleCount} pendência(s) na fila portaria_sync aguardando o daemon local Sincronizar_Catraca.py ou Push Protocol há mais de 30 minutos.`,
+          status: 'aviso',
+          origem: 'cron_nuvem',
+          detalhes: { staleCount },
+        })
+      }
     }
 
     // ─── 3. Contar total de pendências ativas ───────────────────────────────────────

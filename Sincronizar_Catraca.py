@@ -416,6 +416,51 @@ def post_json(url, body, cookie=None, timeout=6):
         raise RuntimeError(f"HTTP {e.code}: {err_msg}")
 
 
+def registrar_log_movimentacao_erp(
+    acao,
+    titulo,
+    descricao,
+    direcao="bidirecional",
+    categoria="reconciliacao",
+    status="sucesso",
+    dispositivo_id=None,
+    dispositivo_nome=None,
+    dispositivo_ip=None,
+    aluno_id=None,
+    aluno_nome=None,
+    numeric_id=None,
+    detalhes=None,
+):
+    """Envia log estruturado do daemon local para o ERP em thread não-bloqueante."""
+    payload = {
+        "daemon_log": True,
+        "direcao": direcao,
+        "categoria": categoria,
+        "acao": acao,
+        "titulo": titulo,
+        "descricao": descricao,
+        "status": status,
+        "origem": "daemon_python",
+        "ator_nome": "Sincronizar_Catraca.py",
+        "dispositivo_id": dispositivo_id,
+        "dispositivo_nome": dispositivo_nome,
+        "dispositivo_ip": dispositivo_ip,
+        "aluno_id": aluno_id,
+        "aluno_nome": aluno_nome,
+        "numeric_id": numeric_id,
+        "detalhes": detalhes,
+    }
+    url_log = f"{NETLIFY_URL}/api/portaria/sync-queue"
+
+    def _send():
+        try:
+            post_json(url_log, payload, timeout=4)
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, daemon=True).start()
+
+
 def autenticar_catraca(cat):
     """Realiza autenticação com a catraca tentando senhas e protocolos configurados."""
     ip, porta = cat["ip"], cat.get("porta", 80)
@@ -532,12 +577,14 @@ def configurar_monitor(cat):
 def inicializar_hardware_catracas(catracas):
     """Executado uma vez na inicialização para calibrar relógio e configurar monitor."""
     print("  [CONFIG] Calibrando relógios e parâmetros de monitoramento nas catracas...")
+    resumo_cats = []
     for cat in catracas:
         nome = cat["nome"]
         ip = cat["ip"]
         url, session = obter_sessao_ativa(cat)
         if not url:
             print(f"     [AVISO] {nome} ({ip}): Não foi possível autenticar neste momento.")
+            resumo_cats.append({"id": cat.get("id"), "nome": nome, "ip": ip, "online": False})
             continue
 
         relogio_ok = sincronizar_relogio_catraca(cat)
@@ -545,6 +592,18 @@ def inicializar_hardware_catracas(catracas):
         status_rel = "Relógio OK" if relogio_ok else "Relógio falhou"
         status_mon = "Monitor OK" if monitor_ok else "Monitor sem suporte"
         print(f"     [OK] {nome} ({ip}): Conectado via {url[:5]}! [{status_rel} | {status_mon}]")
+        resumo_cats.append({"id": cat.get("id"), "nome": nome, "ip": ip, "online": True, "relogio_ok": relogio_ok, "monitor_ok": monitor_ok})
+
+    online_count = sum(1 for c in resumo_cats if c.get("online"))
+    registrar_log_movimentacao_erp(
+        acao="DAEMON_INICIALIZACAO",
+        titulo=f"Daemon local iniciado ({online_count}/{len(resumo_cats)} catraca(s) online)",
+        descricao=f"Sincronizar_Catraca.py inicializado e calibrado: {online_count} de {len(resumo_cats)} catraca(s) conectada(s).",
+        direcao="bidirecional",
+        categoria="comando_hardware",
+        status="sucesso" if online_count > 0 else "aviso",
+        detalhes={"catracas": resumo_cats},
+    )
 
 
 # ══════════════════════════════════════════════════════════════
@@ -1151,6 +1210,19 @@ def sincronizar_bloqueio_saida_em_lote(catracas):
                 modo_txt = "ATIVO" if bloquear_ativo else "PAUSADO NO ERP"
                 print(f"  [BLOQUEIO-SAIDA] [{modo_txt}] Catraca {ip_tag}: {len(alvo_bloqueados)} aluno(s) com saida bloqueada (+{adicionados_ok} bloqueado(s), -{removidos_ok} liberado(s)).")
                 state["audit_logged"] = True
+                if adicionados_ok > 0 or removidos_ok > 0:
+                    registrar_log_movimentacao_erp(
+                        acao="DAEMON_BLOQUEIO_SAIDA_LOTE",
+                        titulo=f"Regra de bloqueio de saída ajustada em {cat.get('nome', ip_tag)}",
+                        descricao=f"Catraca {cat.get('nome', ip_tag)} ({ip_tag}): {len(alvo_bloqueados)} bloqueado(s) no total (+{adicionados_ok} bloqueado(s), -{removidos_ok} liberado(s)). Modo: {modo_txt}.",
+                        direcao="erp_para_catraca",
+                        categoria="bloqueio_saida",
+                        status="sucesso",
+                        dispositivo_id=cat.get("id"),
+                        dispositivo_nome=cat.get("nome"),
+                        dispositivo_ip=cat.get("ip"),
+                        detalhes={"adicionados": adicionados_ok, "removidos": removidos_ok, "total_bloqueados": len(alvo_bloqueados), "modo": modo_txt},
+                    )
         except Exception as e:
             print(f"  [BLOQUEIO-SAIDA] [AVISO] Falha na auditoria em lote da {ip_tag}: {e}")
 
@@ -1256,7 +1328,12 @@ def processar_fila_pendencias_erp():
                             "aluno_id": aluno_id,
                             "dispositivo_id": disp_id or dev_ip,
                             "status": "sincronizado",
-                            "foto_enviada": False
+                            "foto_enviada": False,
+                            "acao": "delete",
+                            "aluno_nome": nome,
+                            "numeric_id": numeric_id,
+                            "dispositivo_nome": cat_nome,
+                            "dispositivo_ip": dev_ip,
                         }, timeout=4)
                     else:
                         user_saved = False
@@ -1338,6 +1415,21 @@ def processar_fila_pendencias_erp():
                                                             "where": {"users": {"id": int(match_uid)}}
                                                         })
                                                         resp_foto = _enviar_foto_catraca()
+                                                        registrar_log_movimentacao_erp(
+                                                            acao="DAEMON_AUTOHEAL_BIOMETRIA",
+                                                            titulo=f"Auto-cura de biometria órfã ({nome})",
+                                                            descricao=f"Biometria de '{nome}' estava presa ao ID órfão {match_uid} em {cat_nome}. ID órfão removido e foto reenviada para ID {numeric_id}.",
+                                                            direcao="erp_para_catraca",
+                                                            categoria="foto_facial",
+                                                            status="aviso",
+                                                            dispositivo_id=cat.get("id"),
+                                                            dispositivo_nome=cat_nome,
+                                                            dispositivo_ip=dev_ip,
+                                                            aluno_id=str(aluno_id),
+                                                            aluno_nome=nome,
+                                                            numeric_id=numeric_id,
+                                                            detalhes={"match_uid_removido": match_uid},
+                                                        )
                                                     except Exception:
                                                         pass
                                                 elif match_uid and int(match_uid) == int(numeric_id):
@@ -1358,7 +1450,12 @@ def processar_fila_pendencias_erp():
                             "aluno_id": aluno_id,
                             "dispositivo_id": disp_id or dev_ip,
                             "status": "sincronizado",
-                            "foto_enviada": foto_enviada
+                            "foto_enviada": foto_enviada,
+                            "acao": acao,
+                            "aluno_nome": nome,
+                            "numeric_id": numeric_id,
+                            "dispositivo_nome": cat_nome,
+                            "dispositivo_ip": dev_ip,
                         }
                         if erro_foto_msg:
                             payload_queue["erro_detalhe"] = erro_foto_msg
@@ -1376,7 +1473,12 @@ def processar_fila_pendencias_erp():
                             "aluno_id": aluno_id,
                             "dispositivo_id": disp_id or dev_ip,
                             "status": "pendente" if is_transient else "erro",
-                            "erro_detalhe": f"{'Aguardando reconexao: ' if is_transient else ''}{err_txt}"[:200]
+                            "erro_detalhe": f"{'Aguardando reconexao: ' if is_transient else ''}{err_txt}"[:200],
+                            "acao": acao,
+                            "aluno_nome": nome,
+                            "numeric_id": numeric_id,
+                            "dispositivo_nome": cat_nome,
+                            "dispositivo_ip": dev_ip,
                         }, timeout=4)
                     except Exception:
                         pass
@@ -1446,6 +1548,18 @@ def reconciliar_alunos_faltantes_catracas(catracas):
 
             if faltantes:
                 print(f"  [RECONCILIACAO] [{cat_nome}] {len(faltantes)} aluno(s) ativo(s) ausente(s) na catraca. Re-enfileirando...")
+                registrar_log_movimentacao_erp(
+                    acao="DAEMON_RECONCILIACAO_ALUNOS",
+                    titulo=f"Reconciliação detectou {len(faltantes)} aluno(s) ausente(s) em {cat_nome}",
+                    descricao=f"Auditoria automática encontrou {len(faltantes)} aluno(s) ativo(s) do ERP ausente(s) na memória da catraca {cat_nome} e re-enfileirou para gravação.",
+                    direcao="bidirecional",
+                    categoria="reconciliacao",
+                    status="aviso",
+                    dispositivo_id=cat_id,
+                    dispositivo_nome=cat_nome,
+                    dispositivo_ip=cat.get("ip"),
+                    detalhes={"total_faltantes": len(faltantes), "amostra": [a.get("nome") for a in faltantes[:15]]},
+                )
                 for a in faltantes:
                     try:
                         post_json(url_queue, {
@@ -1609,6 +1723,18 @@ def reconciliar_logs_hoje_catracas(catracas):
 
             if faltantes:
                 print(f"  [AUTO-HEAL] [{cat['nome']}] Recuperando {len(faltantes)} passagem(ns) de hoje que faltavam no ERP...")
+                registrar_log_movimentacao_erp(
+                    acao="DAEMON_AUTOHEAL_PASSAGENS",
+                    titulo=f"Auto-recuperação de {len(faltantes)} passagem(ns) de hoje ({cat['nome']})",
+                    descricao=f"Auditoria de integridade recuperou {len(faltantes)} passagem(ns) da memória SQLite de {cat['nome']} que ainda não constavam no ERP.",
+                    direcao="catraca_para_erp",
+                    categoria="reconciliacao",
+                    status="aviso",
+                    dispositivo_id=cat_key,
+                    dispositivo_nome=cat.get("nome"),
+                    dispositivo_ip=cat.get("ip"),
+                    detalhes={"total_recuperados": len(faltantes)},
+                )
                 lote_recuperacao.append((cat, cat_key, 0, faltantes))
         except Exception:
             pass
