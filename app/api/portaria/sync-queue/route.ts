@@ -651,8 +651,11 @@ export async function DELETE(req: NextRequest) {
       const { count: clearedCount } = await supabase
         .from('portaria_sync')
         .select('*', { count: 'exact', head: true })
-        .eq('status', 'pendente')
-      const { error: delErr } = await supabase.from('portaria_sync').delete().eq('status', 'pendente')
+        .in('status', ['pendente', 'erro'])
+      const { error: delErr } = await supabase
+        .from('portaria_sync')
+        .delete()
+        .in('status', ['pendente', 'erro'])
       if (delErr) throw delErr
 
       const { atorNome, atorPerfil } = await resolveActorFromUser(user)
@@ -670,6 +673,41 @@ export async function DELETE(req: NextRequest) {
       })
 
       return NextResponse.json({ success: true, message: 'Fila de pendências limpa com sucesso!' })
+    }
+
+    const bodyForSingle = req.headers.get('content-type')?.includes('application/json')
+      ? await req.json().catch(() => ({}))
+      : {}
+    const singleAlunoId = searchParams.get('aluno_id') || bodyForSingle?.aluno_id
+    const singleDispositivoId = searchParams.get('dispositivo_id') || bodyForSingle?.dispositivo_id
+
+    if (singleAlunoId) {
+      let countQuery = supabase
+        .from('portaria_sync')
+        .select('*', { count: 'exact', head: true })
+        .eq('aluno_id', String(singleAlunoId))
+        .in('status', ['pendente', 'erro'])
+
+      let delQuery = supabase
+        .from('portaria_sync')
+        .delete()
+        .eq('aluno_id', String(singleAlunoId))
+        .in('status', ['pendente', 'erro'])
+
+      if (singleDispositivoId) {
+        countQuery = countQuery.eq('dispositivo_id', String(singleDispositivoId))
+        delQuery = delQuery.eq('dispositivo_id', String(singleDispositivoId))
+      }
+
+      const { count: removedCount } = await countQuery
+      const { error: singleDelErr } = await delQuery
+      if (singleDelErr) throw singleDelErr
+
+      return NextResponse.json({
+        success: true,
+        removedCount: removedCount || 0,
+        message: `${removedCount || 0} envio(s) pendente(s) removido(s) da fila.`,
+      })
     }
     // 1. Buscar todos os dispositivos iDFace
     const { data: devices, error: devErr } = await supabase.from('portaria_dispositivos').select('id, nome, ip')

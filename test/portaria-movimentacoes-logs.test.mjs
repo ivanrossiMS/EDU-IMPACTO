@@ -204,3 +204,23 @@ test('API /api/portaria/movimentacoes enriquece catálogo de dispositivos e toda
   const saidaRoute = readRepoFile('app/api/agenda/autorizacao-saida/route.ts')
   assert.match(saidaRoute, /await Promise\.race\(\[/)
 })
+
+test('Exclusão individual de envio cancela fila e remove log com segurança', () => {
+  const movRoute = readRepoFile('app/api/portaria/movimentacoes/route.ts')
+  assert.match(movRoute, /singleLogId/)
+  assert.match(movRoute, /filaCanceladaCount/)
+  assert.match(movRoute, /cancelarFila/)
+
+  const queueRoute = readRepoFile('app/api/portaria/sync-queue/route.ts')
+  assert.match(queueRoute, /singleAlunoId/)
+  assert.match(queueRoute, /removedCount/)
+
+  const panel = readRepoFile('components/portaria/PortariaMovimentacoesPanel.tsx')
+  assert.match(panel, /Excluir envio/)
+  assert.match(panel, /handleConfirmDeleteSingle/)
+  assert.match(panel, /cancelarFilaOnDelete/)
+
+  const configPage = readRepoFile('app/(app)/portaria/configuracoes/page.tsx')
+  assert.match(configPage, /handleDeleteQueueItem/)
+  assert.match(configPage, /onQueueChanged/)
+})

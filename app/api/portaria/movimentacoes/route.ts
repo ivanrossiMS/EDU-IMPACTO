@@ -511,18 +511,78 @@ export async function DELETE(req: NextRequest) {
   if (errorResponse) return errorResponse
 
   try {
+    const { searchParams } = new URL(req.url)
     const body = await req.json().catch(() => ({}))
+    const singleLogId = body?.id || searchParams.get('id')
+    const supabase = getAdminClient()
+
+    if (singleLogId) {
+      const { data: existing, error: findErr } = await supabase
+        .from('system_logs')
+        .select('id, registro_id, detalhes_depois')
+        .eq('id', String(singleLogId))
+        .eq('modulo', PORTARIA_LOG_MODULO)
+        .maybeSingle()
+
+      if (findErr) throw findErr
+      if (!existing) {
+        return NextResponse.json({ error: 'Registro de movimentação não encontrado.' }, { status: 404 })
+      }
+
+      const cancelarFila = body?.cancelarFila !== false
+      const targetAlunoId = body?.alunoId || existing.detalhes_depois?.alunoId || existing.registro_id || null
+      let filaCanceladaCount = 0
+
+      if (cancelarFila && targetAlunoId) {
+        let countQ = supabase
+          .from('portaria_sync')
+          .select('*', { count: 'exact', head: true })
+          .eq('aluno_id', String(targetAlunoId))
+          .in('status', ['pendente', 'erro'])
+
+        let delQ = supabase
+          .from('portaria_sync')
+          .delete()
+          .eq('aluno_id', String(targetAlunoId))
+          .in('status', ['pendente', 'erro'])
+
+        if (Array.isArray(body?.dispositivoIds) && body.dispositivoIds.length > 0) {
+          const devIds = body.dispositivoIds.map((d: any) => String(d))
+          countQ = countQ.in('dispositivo_id', devIds)
+          delQ = delQ.in('dispositivo_id', devIds)
+        }
+
+        const { count: qCount } = await countQ
+        const { error: qDelErr } = await delQ
+        if (qDelErr) throw qDelErr
+        filaCanceladaCount = qCount || 0
+      }
+
+      const { error: delLogErr } = await supabase
+        .from('system_logs')
+        .delete()
+        .eq('id', String(singleLogId))
+        .eq('modulo', PORTARIA_LOG_MODULO)
+
+      if (delLogErr) throw delLogErr
+
+      return NextResponse.json({
+        success: true,
+        deletedId: String(singleLogId),
+        filaCanceladaCount,
+      })
+    }
+
     const olderThanDays = Number(body.olderThanDays || 0)
 
     if (!olderThanDays || olderThanDays < 7) {
       return NextResponse.json(
-        { error: 'Informe olderThanDays >= 7 para limpeza segura de logs históricos.' },
+        { error: 'Informe id para excluir um envio específico ou olderThanDays >= 7 para limpeza em lote.' },
         { status: 400 }
       )
     }
 
     const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000).toISOString()
-    const supabase = getAdminClient()
 
     const { count: beforeCount } = await supabase
       .from('system_logs')

@@ -77,6 +77,7 @@ interface DispositivoLite {
 interface PortariaMovimentacoesPanelProps {
   compact?: boolean
   refreshTrigger?: number
+  onQueueChanged?: () => void
 }
 
 function formatDateTimeCampoGrande(iso: string): string {
@@ -227,6 +228,7 @@ function getOrigemLabel(origem: string) {
 export function PortariaMovimentacoesPanel({
   compact = false,
   refreshTrigger = 0,
+  onQueueChanged,
 }: PortariaMovimentacoesPanelProps) {
   const [logs, setLogs] = useState<PortariaMovimentacaoItem[]>([])
   const [summary, setSummary] = useState<SummaryData | null>(null)
@@ -263,6 +265,13 @@ export function PortariaMovimentacoesPanel({
   const [cleanupNotice, setCleanupNotice] = useState<string | null>(null)
   const cleanupDialogRef = useRef<HTMLDialogElement | null>(null)
   const cleanupTitleId = useId()
+
+  // Single Envio Delete Dialog
+  const [deleteTarget, setDeleteTarget] = useState<PortariaMovimentacaoItem | null>(null)
+  const [cancelarFilaOnDelete, setCancelarFilaOnDelete] = useState(true)
+  const [deletingSingle, setDeletingSingle] = useState(false)
+  const deleteDialogRef = useRef<HTMLDialogElement | null>(null)
+  const deleteTitleId = useId()
 
   // Debounce search
   useEffect(() => {
@@ -371,6 +380,20 @@ export function PortariaMovimentacoesPanel({
     return attachBackdropDismiss(cleanupDialogRef.current, () => {
       if (cleanupDialogRef.current?.open) cleanupDialogRef.current.close()
     })
+  }, [])
+
+  useEffect(() => {
+    const dlg = deleteDialogRef.current
+    if (!dlg) return
+    if (deleteTarget) {
+      if (!dlg.open) dlg.showModal()
+    } else if (dlg.open) {
+      dlg.close()
+    }
+  }, [deleteTarget])
+
+  useEffect(() => {
+    return attachBackdropDismiss(deleteDialogRef.current, () => setDeleteTarget(null))
   }, [])
 
   const resolveItemDispositivos = (item: PortariaMovimentacaoItem): PortariaDispositivoAlvoItem[] => {
@@ -517,6 +540,51 @@ export function PortariaMovimentacoesPanel({
       setCopiedJson(true)
       setTimeout(() => setCopiedJson(false), 2000)
     } catch {}
+  }
+
+  const openDeleteDialog = (item: PortariaMovimentacaoItem) => {
+    if (selectedLog?.id === item.id) setSelectedLog(null)
+    setCancelarFilaOnDelete(true)
+    setDeleteTarget(item)
+  }
+
+  const handleConfirmDeleteSingle = async () => {
+    if (!deleteTarget) return
+    setDeletingSingle(true)
+    setCleanupNotice(null)
+    try {
+      const targetDispositivoIds = resolveItemDispositivos(deleteTarget)
+        .map(d => d.id)
+        .filter((id): id is string => Boolean(id))
+
+      const res = await apiFetch('/api/portaria/movimentacoes', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: deleteTarget.id,
+          cancelarFila: cancelarFilaOnDelete,
+          alunoId: deleteTarget.alunoId || null,
+          dispositivoIds: targetDispositivoIds.length > 0 ? targetDispositivoIds : null,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || 'Erro ao excluir envio')
+
+      const cancelledCount = Number(json.filaCanceladaCount || 0)
+      setCleanupNotice(
+        cancelledCount > 0
+          ? `Envio excluído e ${cancelledCount} pendência(s) na fila cancelada(s).`
+          : 'Envio removido do histórico de movimentações.'
+      )
+      setDeleteTarget(null)
+      await fetchMovimentacoes()
+      onQueueChanged?.()
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao excluir envio')
+      setDeleteTarget(null)
+    } finally {
+      setDeletingSingle(false)
+    }
   }
 
   const handleConfirmCleanup = async () => {
@@ -1308,30 +1376,56 @@ export function PortariaMovimentacoesPanel({
                         </div>
                       </td>
                       <td data-label="Detalhes" style={{ textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          aria-label={`Inspecionar ${item.titulo}`}
-                          onClick={e => {
-                            e.stopPropagation()
-                            setSelectedLog(item)
-                          }}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 5,
-                            padding: '6px 10px',
-                            borderRadius: 8,
-                            background: 'hsl(var(--bg-base))',
-                            border: '1px solid hsl(var(--border-subtle))',
-                            color: ACCENT,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <Eye size={13} />
-                          Ver
-                        </button>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            aria-label={`Inspecionar ${item.titulo}`}
+                            onClick={e => {
+                              e.stopPropagation()
+                              setSelectedLog(item)
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '6px 10px',
+                              borderRadius: 8,
+                              background: 'hsl(var(--bg-base))',
+                              border: '1px solid hsl(var(--border-subtle))',
+                              color: ACCENT,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <Eye size={13} />
+                            Ver
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Excluir envio ${item.alunoNome || item.titulo}`}
+                            title="Excluir envio"
+                            onClick={e => {
+                              e.stopPropagation()
+                              openDeleteDialog(item)
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              padding: '6px 8px',
+                              borderRadius: 8,
+                              background: 'rgba(244, 63, 94, 0.08)',
+                              border: '1px solid rgba(244, 63, 94, 0.24)',
+                              color: '#e11d48',
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -1469,21 +1563,43 @@ export function PortariaMovimentacoesPanel({
                   {selectedLog.titulo}
                 </h1>
               </div>
-              <button
-                type="button"
-                aria-label="Fechar detalhes"
-                onClick={() => setSelectedLog(null)}
-                style={{
-                  background: 'hsl(var(--bg-base))',
-                  border: '1px solid hsl(var(--border-subtle))',
-                  borderRadius: 8,
-                  padding: 6,
-                  cursor: 'pointer',
-                  color: 'hsl(var(--text-muted))',
-                }}
-              >
-                <X size={18} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => openDeleteDialog(selectedLog)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(244, 63, 94, 0.09)',
+                    border: '1px solid rgba(244, 63, 94, 0.28)',
+                    color: '#e11d48',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Trash2 size={13} />
+                  Excluir envio
+                </button>
+                <button
+                  type="button"
+                  aria-label="Fechar detalhes"
+                  onClick={() => setSelectedLog(null)}
+                  style={{
+                    background: 'hsl(var(--bg-base))',
+                    border: '1px solid hsl(var(--border-subtle))',
+                    borderRadius: 8,
+                    padding: 6,
+                    cursor: 'pointer',
+                    color: 'hsl(var(--text-muted))',
+                  }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
             </div>
 
             <div style={{ padding: '18px 22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1714,6 +1830,96 @@ export function PortariaMovimentacoesPanel({
                   {JSON.stringify(selectedLog.detalhes || selectedLog, null, 2)}
                 </pre>
               </div>
+            </div>
+          </div>
+        )}
+      </dialog>
+
+      {/* Native <dialog> Single Envio Delete Confirmation */}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby={deleteTitleId}
+        onClose={() => setDeleteTarget(null)}
+        className="portaria-native-dialog"
+        style={{ maxWidth: 460 }}
+      >
+        {deleteTarget && (
+          <div style={{ padding: 24 }}>
+            <h1
+              id={deleteTitleId}
+              style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 900, fontFamily: 'Outfit, sans-serif', color: 'hsl(var(--text-primary))' }}
+            >
+              Excluir envio selecionado?
+            </h1>
+            <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'hsl(var(--text-muted))', lineHeight: 1.5 }}>
+              <strong style={{ color: 'hsl(var(--text-primary))' }}>{deleteTarget.titulo}</strong>
+              {deleteTarget.alunoNome ? ` · Aluno: ${deleteTarget.alunoNome}` : ''}
+              {deleteTarget.numericId ? ` (#${deleteTarget.numericId})` : ''}
+            </p>
+            {(deleteTarget.estadoAtualResumo === 'aguardando_fila' || deleteTarget.estadoAtualResumo === 'erro_fila' || deleteTarget.status === 'aviso') && deleteTarget.alunoId && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 9,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'rgba(245, 158, 11, 0.08)',
+                  border: '1px solid rgba(245, 158, 11, 0.28)',
+                  fontSize: 12,
+                  lineHeight: 1.45,
+                  color: 'hsl(var(--text-primary))',
+                  marginBottom: 16,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={cancelarFilaOnDelete}
+                  onChange={e => setCancelarFilaOnDelete(e.target.checked)}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  <strong>Cancelar também o envio pendente na fila das catracas</strong> (remove de{' '}
+                  <code style={{ fontFamily: 'monospace' }}>portaria_sync</code> para que não seja enviado quando o daemon rodar).
+                </span>
+              </label>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setDeleteTarget(null)}
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: 10,
+                  border: '1px solid hsl(var(--border-subtle))',
+                  background: 'hsl(var(--bg-base))',
+                  fontWeight: 700,
+                  fontSize: 12.5,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingSingle}
+                onClick={handleConfirmDeleteSingle}
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: '#e11d48',
+                  color: '#fff',
+                  fontWeight: 800,
+                  fontSize: 12.5,
+                  cursor: 'pointer',
+                  opacity: deletingSingle ? 0.6 : 1,
+                }}
+              >
+                {deletingSingle ? 'Excluindo...' : 'Excluir Envio'}
+              </button>
             </div>
           </div>
         )}

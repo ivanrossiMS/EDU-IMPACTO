@@ -9,7 +9,7 @@ import { PortariaMovimentacoesPanel } from '@/components/portaria/PortariaMovime
 import {
   FileText, Search, AlertTriangle, CheckCircle, XCircle,
   Activity, Code, Camera, Cpu, Calendar, ArrowRightLeft,
-  Wifi, WifiOff, RefreshCw, Settings, Server, Clock
+  Wifi, WifiOff, RefreshCw, Settings, Server, Clock, Trash2
 } from 'lucide-react'
 
 const ACCENT = '#06b6d4'
@@ -199,6 +199,27 @@ export default function PortariaLogsPage() {
       setQueueActionMsg(err?.message || 'Erro ao processar fila.')
     } finally {
       setProcessingQueue(false)
+    }
+  }
+
+  const [deletingQueueKey, setDeletingQueueKey] = useState<string | null>(null)
+
+  const handleDeleteQueueItem = async (q: any) => {
+    const key = `${q.aluno_id}|${q.dispositivo_id}`
+    setDeletingQueueKey(key)
+    setQueueActionMsg(null)
+    try {
+      const params = new URLSearchParams({ aluno_id: String(q.aluno_id) })
+      if (q.dispositivo_id) params.set('dispositivo_id', String(q.dispositivo_id))
+      const res = await apiFetch(`/api/portaria/sync-queue?${params.toString()}`, { method: 'DELETE' })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || 'Erro ao excluir envio da fila')
+      setQueueActionMsg(`Envio de ${q.aluno_nome} removido da fila (${json.removedCount ?? 1} item).`)
+      await fetchQueueHealth()
+    } catch (err: any) {
+      setQueueActionMsg(err?.message || 'Erro ao excluir envio da fila.')
+    } finally {
+      setDeletingQueueKey(null)
     }
   }
 
@@ -813,19 +834,45 @@ export default function PortariaLogsPage() {
                           Catraca: <strong>{q.dispositivo_nome}</strong> · {q.erro_detalhe || 'Aguardando envio'}
                         </div>
                       </div>
-                      <span
-                        style={{
-                          fontSize: 10.5,
-                          fontWeight: 800,
-                          padding: '3px 9px',
-                          borderRadius: 6,
-                          background: q.status === 'erro' ? 'rgba(244,63,94,0.1)' : 'rgba(245,158,11,0.1)',
-                          color: q.status === 'erro' ? '#e11d48' : '#d97706',
-                          border: `1px solid ${q.status === 'erro' ? 'rgba(244,63,94,0.28)' : 'rgba(245,158,11,0.28)'}`,
-                        }}
-                      >
-                        {q.status === 'erro' ? 'Erro' : 'Pendente'}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            padding: '3px 9px',
+                            borderRadius: 6,
+                            background: q.status === 'erro' ? 'rgba(244,63,94,0.1)' : 'rgba(245,158,11,0.1)',
+                            color: q.status === 'erro' ? '#e11d48' : '#d97706',
+                            border: `1px solid ${q.status === 'erro' ? 'rgba(244,63,94,0.28)' : 'rgba(245,158,11,0.28)'}`,
+                          }}
+                        >
+                          {q.status === 'erro' ? 'Erro' : 'Pendente'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteQueueItem(q)}
+                          disabled={deletingQueueKey === `${q.aluno_id}|${q.dispositivo_id}`}
+                          aria-label={`Excluir envio de ${q.aluno_nome}`}
+                          title="Excluir envio da fila"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '4px 9px',
+                            borderRadius: 7,
+                            background: 'rgba(244,63,94,0.09)',
+                            border: '1px solid rgba(244,63,94,0.26)',
+                            color: '#e11d48',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: deletingQueueKey === `${q.aluno_id}|${q.dispositivo_id}` ? 'wait' : 'pointer',
+                            opacity: deletingQueueKey === `${q.aluno_id}|${q.dispositivo_id}` ? 0.55 : 1,
+                          }}
+                        >
+                          <Trash2 size={12} />
+                          Excluir
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

@@ -226,6 +226,7 @@ export default function PortariaConfigPage() {
   const [showQueueModal, setShowQueueModal] = useState(false)
   const [queueSearch, setQueueSearch] = useState('')
   const [clearingQueue, setClearingQueue] = useState(false)
+  const [deletingQueueKey, setDeletingQueueKey] = useState<string | null>(null)
 
   // Fetch pending queue full details when modal is open
   const { data: queueDetails, isLoading: loadingQueueDetails, refetch: refetchQueueDetails } = useApiQuery<any>(
@@ -250,6 +251,28 @@ export default function PortariaConfigPage() {
       setToast({ msg: err.message, type: 'error' })
     } finally {
       setClearingQueue(false)
+      setTimeout(() => setToast(null), 4000)
+    }
+  }
+
+  const handleDeleteQueueItem = async (item: any) => {
+    const key = `${item.aluno_id}|${item.dispositivo_id}`
+    if (!confirm(`Excluir o envio pendente de "${item.nome || item.aluno_id}" na catraca ${item.dispositivo_id}?`)) return
+    setDeletingQueueKey(key)
+    try {
+      const params = new URLSearchParams({ aluno_id: String(item.aluno_id) })
+      if (item.dispositivo_id) params.set('dispositivo_id', String(item.dispositivo_id))
+      const res = await fetch(`/api/portaria/sync-queue?${params.toString()}`, { method: 'DELETE' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Erro ao excluir item da fila')
+      setToast({ msg: '🗑️ Envio excluído da fila de pendências!', type: 'success' })
+      refetchQueue()
+      refetchQueueDetails()
+      setMovRefreshKey(k => k + 1)
+    } catch (err: any) {
+      setToast({ msg: err.message, type: 'error' })
+    } finally {
+      setDeletingQueueKey(null)
       setTimeout(() => setToast(null), 4000)
     }
   }
@@ -1002,7 +1025,14 @@ export default function PortariaConfigPage() {
             padding: 24,
           }}
         >
-          <PortariaMovimentacoesPanel compact refreshTrigger={movRefreshKey} />
+          <PortariaMovimentacoesPanel
+            compact
+            refreshTrigger={movRefreshKey}
+            onQueueChanged={() => {
+              refetchQueue()
+              refetchQueueDetails()
+            }}
+          />
         </div>
         </>
       )}
@@ -1466,6 +1496,29 @@ export default function PortariaConfigPage() {
                           {item.erro_detalhe || 'Agendado'}
                         </div>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteQueueItem(item)}
+                        disabled={deletingQueueKey === `${item.aluno_id}|${item.dispositivo_id}`}
+                        title="Excluir este envio da fila"
+                        aria-label={`Excluir envio de ${item.nome || item.aluno_id}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: '7px 9px',
+                          borderRadius: 9,
+                          background: 'rgba(244,63,94,0.1)',
+                          border: '1px solid rgba(244,63,94,0.28)',
+                          color: '#e11d48',
+                          cursor: deletingQueueKey === `${item.aluno_id}|${item.dispositivo_id}` ? 'wait' : 'pointer',
+                          opacity: deletingQueueKey === `${item.aluno_id}|${item.dispositivo_id}` ? 0.55 : 1,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
                   ))}
                 </div>
