@@ -594,17 +594,6 @@ def inicializar_hardware_catracas(catracas):
         print(f"     [OK] {nome} ({ip}): Conectado via {url[:5]}! [{status_rel} | {status_mon}]")
         resumo_cats.append({"id": cat.get("id"), "nome": nome, "ip": ip, "online": True, "relogio_ok": relogio_ok, "monitor_ok": monitor_ok})
 
-    online_count = sum(1 for c in resumo_cats if c.get("online"))
-    registrar_log_movimentacao_erp(
-        acao="DAEMON_INICIALIZACAO",
-        titulo=f"Daemon local iniciado ({online_count}/{len(resumo_cats)} catraca(s) online)",
-        descricao=f"Sincronizar_Catraca.py inicializado e calibrado: {online_count} de {len(resumo_cats)} catraca(s) conectada(s).",
-        direcao="bidirecional",
-        categoria="comando_hardware",
-        status="sucesso" if online_count > 0 else "aviso",
-        detalhes={"catracas": resumo_cats},
-    )
-
 
 # ══════════════════════════════════════════════════════════════
 #  LEITURA ULTRA RÁPIDA DE LOGS (INDEXADO POR ID - ~15ms)
@@ -1723,18 +1712,6 @@ def reconciliar_logs_hoje_catracas(catracas):
 
             if faltantes:
                 print(f"  [AUTO-HEAL] [{cat['nome']}] Recuperando {len(faltantes)} passagem(ns) de hoje que faltavam no ERP...")
-                registrar_log_movimentacao_erp(
-                    acao="DAEMON_AUTOHEAL_PASSAGENS",
-                    titulo=f"Auto-recuperação de {len(faltantes)} passagem(ns) de hoje ({cat['nome']})",
-                    descricao=f"Auditoria de integridade recuperou {len(faltantes)} passagem(ns) da memória SQLite de {cat['nome']} que ainda não constavam no ERP.",
-                    direcao="catraca_para_erp",
-                    categoria="reconciliacao",
-                    status="aviso",
-                    dispositivo_id=cat_key,
-                    dispositivo_nome=cat.get("nome"),
-                    dispositivo_ip=cat.get("ip"),
-                    detalhes={"total_recuperados": len(faltantes)},
-                )
                 lote_recuperacao.append((cat, cat_key, 0, faltantes))
         except Exception:
             pass

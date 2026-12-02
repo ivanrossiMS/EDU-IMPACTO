@@ -17,6 +17,37 @@ export type PortariaLogCategoria =
   | 'reconciliacao'
   | 'configuracao'
 
+/**
+ * Apenas categorias ligadas à troca de dados e atualização cadastral de alunos
+ * (nomes, matrículas, fotos faciais, permissões de saída e exclusões) entre ERP e Catracas.
+ */
+export const PORTARIA_DATA_EXCHANGE_CATEGORIES: PortariaLogCategoria[] = [
+  'cadastro_aluno',
+  'exclusao_aluno',
+  'foto_facial',
+  'bloqueio_saida',
+  'fila_sincronizacao',
+  'reconciliacao',
+]
+
+/**
+ * Ações de passagens físicas, anomalias de giro, comandos avulsos ou status de inicialização
+ * que não devem poluir o painel de troca de dados cadastrais de alunos.
+ */
+export const PORTARIA_EXCLUDED_PASSAGE_AND_NOISE_ACOES = [
+  'SAIDA_BLOQUEADA_CATRACA',
+  'INCONSISTENCIA_ID_CATRACA',
+  'DAEMON_AUTOHEAL_PASSAGENS',
+  'SYNC_ACESSOS_ANTIGOS',
+  'SYNC_ACESSOS_ANTIGOS_ERRO',
+  'DAEMON_INICIALIZACAO',
+  'DISPOSITIVO_OFFLINE',
+  'COMANDO_ABRIR_PORTA',
+  'COMANDO_LIBERAR_GIRO',
+  'COMANDO_OPEN_DOOR',
+  'LIMPEZA_LOGS_PORTARIA',
+]
+
 export type PortariaLogStatus = 'sucesso' | 'aviso' | 'erro'
 
 export type PortariaLogOrigem =

@@ -92,7 +92,7 @@ test('Rotas de movimentações exigem requireStaff / requireAdminOrDirecao e fil
   assert.match(movRoute, /sanitizeSearchTerm/)
 })
 
-test('Todos os fluxos bidirecionais ERP <-> Catraca registram movimentações', () => {
+test('Todos os fluxos de troca de dados de alunos ERP <-> Catraca registram movimentações (sem logs de passagens)', () => {
   const expectedInstrumentedFiles = [
     'lib/portariaSync.ts',
     'app/api/portaria/sync-novos/route.ts',
@@ -100,14 +100,7 @@ test('Todos os fluxos bidirecionais ERP <-> Catraca registram movimentações', 
     'app/api/portaria/processar-fila/route.ts',
     'app/api/portaria/sync/route.ts',
     'app/api/portaria/sync-fotos/route.ts',
-    'app/api/portaria/dispositivos/sync-acessos/route.ts',
     'app/api/portaria/push/route.ts',
-    'app/api/portaria/dispositivos/comando/route.ts',
-    'app/api/portaria/configurar-monitor/route.ts',
-    'app/api/portaria/dispositivos/route.ts',
-    'app/api/portaria/cron-push/route.ts',
-    'app/api/portaria/webhook/route.ts',
-    'app/api/configuracoes/route.ts',
   ]
 
   for (const relPath of expectedInstrumentedFiles) {
@@ -115,17 +108,31 @@ test('Todos os fluxos bidirecionais ERP <-> Catraca registram movimentações', 
     assert.match(
       content,
       /recordPortariaMovimentacao/,
-      `${relPath} deve registrar movimentações via recordPortariaMovimentacao`
+      `${relPath} deve registrar movimentações de dados via recordPortariaMovimentacao`
     )
   }
+
+  // Garante que rotas/funções de passagem de alunos NÃO poluem o log de troca de dados
+  const webhook = readRepoFile('app/api/portaria/webhook/route.ts')
+  assert.doesNotMatch(webhook, /SAIDA_BLOQUEADA_CATRACA/)
+  assert.doesNotMatch(webhook, /INCONSISTENCIA_ID_CATRACA/)
+
+  const syncAcessos = readRepoFile('app/api/portaria/dispositivos/sync-acessos/route.ts')
+  assert.doesNotMatch(syncAcessos, /SYNC_ACESSOS_ANTIGOS/)
+
+  const movRoute = readRepoFile('app/api/portaria/movimentacoes/route.ts')
+  assert.match(movRoute, /applyDataExchangeOnlyFilter/)
+  assert.match(movRoute, /PORTARIA_DATA_EXCHANGE_CATEGORIES/)
+  assert.match(movRoute, /PORTARIA_EXCLUDED_PASSAGE_AND_NOISE_ACOES/)
 
   const py = readRepoFile('Sincronizar_Catraca.py')
   assert.match(py, /def registrar_log_movimentacao_erp/)
   assert.match(py, /"daemon_log":\s*True/)
-  assert.match(py, /DAEMON_INICIALIZACAO/)
   assert.match(py, /DAEMON_RECONCILIACAO_ALUNOS/)
   assert.match(py, /DAEMON_BLOQUEIO_SAIDA_LOTE/)
-  assert.match(py, /DAEMON_AUTOHEAL_PASSAGENS/)
+  assert.match(py, /DAEMON_AUTOHEAL_BIOMETRIA/)
+  assert.doesNotMatch(py, /DAEMON_AUTOHEAL_PASSAGENS/)
+  assert.doesNotMatch(py, /DAEMON_INICIALIZACAO/)
 })
 
 test('UI de Logs e Configurações exibe painel de movimentações ERP <-> Catraca', () => {

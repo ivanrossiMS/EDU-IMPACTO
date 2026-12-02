@@ -569,7 +569,7 @@ export function PortariaMovimentacoesPanel({
               </h2>
             </div>
             <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'hsl(var(--text-muted))' }}>
-              Rastreamento completo de envios ERP ➔ Catraca, retornos Catraca ➔ ERP, fotos, comandos e sincronizações do daemon local.
+              Troca de dados e atualizações cadastrais de alunos (nomes, matrículas, fotos faciais, bloqueio de saída e exclusões) entre ERP e catracas.
             </p>
           </div>
 
@@ -919,15 +919,12 @@ export function PortariaMovimentacoesPanel({
               style={{ height: 36, borderRadius: 9, fontSize: 12, fontWeight: 700 }}
             >
               <option value="todos">Categoria: Todas</option>
-              <option value="cadastro_aluno">Cadastro de Aluno</option>
+              <option value="cadastro_aluno">Cadastro / Dados de Aluno</option>
+              <option value="foto_facial">Foto Facial / Biometria</option>
               <option value="exclusao_aluno">Exclusão de Aluno</option>
-              <option value="foto_facial">Foto Facial</option>
-              <option value="bloqueio_saida">Bloqueio de Saída</option>
-              <option value="acesso_passagem">Acessos Antigos / Anomalias</option>
-              <option value="comando_hardware">Comando Hardware</option>
+              <option value="bloqueio_saida">Regra de Saída do Aluno</option>
               <option value="fila_sincronizacao">Fila de Sincronização</option>
-              <option value="reconciliacao">Reconciliação / Saúde</option>
-              <option value="configuracao">Configuração</option>
+              <option value="reconciliacao">Reconciliação de Cadastros</option>
             </select>
 
             <select

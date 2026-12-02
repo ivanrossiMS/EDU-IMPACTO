@@ -3,7 +3,6 @@ import { requireAuth } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { POST as webhookPOST } from '../../webhook/route'
-import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -47,7 +46,6 @@ export async function POST(req: NextRequest) {
         controller.enqueue(new TextEncoder().encode(JSON.stringify(data) + '\n'))
       }
 
-      const { atorNome, atorPerfil } = await resolveActorFromUser(user)
       try {
         const { data: configRes } = await supabase
           .from('configuracoes')
@@ -94,14 +92,12 @@ export async function POST(req: NextRequest) {
 
         let allLogs: any[] = []
         let deviceErrors: string[] = []
-        const deviceFetchSummary: Array<{ id: string; nome: string; ip: string; status: string; detalhe: string }> = []
         for (const device of devices) {
           const targetIp = device.configuracao?.url_externa || device.configuracao?.ip_externo || device.ip
           const targetPort = device.configuracao?.porta_externa || device.porta || 443
           if (!targetIp) continue;
 
           const loginParams = device.configuracao as any || {};
-          const { atorNome, atorPerfil } = await resolveActorFromUser(user)
       try {
             const client = new ControliDClient({
               ip: targetIp,
@@ -163,23 +159,9 @@ export async function POST(req: NextRequest) {
             }
 
             allLogs = allLogs.concat(deviceLogs.map((l: any) => ({ ...l, device_id: device.id || l.device_id })))
-            deviceFetchSummary.push({
-              id: device.id,
-              nome: device.nome,
-              ip: targetIp,
-              status: 'sucesso',
-              detalhe: `${deviceLogs.length} acesso(s) lido(s)`,
-            })
           } catch (err: any) {
             console.error(`Erro conectando ao dispositivo ${device.nome}:`, err.message)
             deviceErrors.push(`Dispositivo "${device.nome}" (${targetIp}): ${err.message}`)
-            deviceFetchSummary.push({
-              id: device.id,
-              nome: device.nome,
-              ip: targetIp,
-              status: 'erro',
-              detalhe: err.message,
-            })
           }
         }
 
@@ -189,23 +171,6 @@ export async function POST(req: NextRequest) {
           if (deviceErrors.length > 0) {
             const isCloudHost = !host.includes('localhost') && !host.includes('127.0.0.1') && !host.includes('192.168.') && !host.includes('10.')
             const hasLocalIps = devices.some(d => d.ip && isLocalIp(d.ip))
-            const errMessage = isCloudHost && hasLocalIps
-              ? `O servidor online (${host}) não consegue conectar aos IPs locais privados (${devices.map(d => `${d.nome} [${d.ip}]`).join(', ')}).`
-              : `Falha de comunicação com as catracas: ${deviceErrors.join('; ')}`
-
-            await recordPortariaMovimentacao({
-              direcao: 'catraca_para_erp',
-              categoria: 'acesso_passagem',
-              acao: 'SYNC_ACESSOS_ANTIGOS_ERRO',
-              titulo: 'Falha ao buscar acessos antigos nas catracas',
-              descricao: errMessage,
-              status: 'erro',
-              origem: 'web_erp',
-              atorNome,
-              atorPerfil,
-              dispositivosAlvo: deviceFetchSummary,
-              detalhes: { startDate: startDateStr, endDate: endDateStr, deviceErrors },
-            })
 
             if (isCloudHost && hasLocalIps) {
               send({
@@ -221,20 +186,6 @@ export async function POST(req: NextRequest) {
             controller.close()
             return
           }
-
-          await recordPortariaMovimentacao({
-            direcao: 'catraca_para_erp',
-            categoria: 'acesso_passagem',
-            acao: 'SYNC_ACESSOS_ANTIGOS',
-            titulo: 'Sincronização de acessos antigos (0 novos)',
-            descricao: `Período ${startDateStr || 'últimos 3 dias'} a ${endDateStr || 'hoje'}: nenhum registro encontrado na memória das catracas.`,
-            status: 'sucesso',
-            origem: 'web_erp',
-            atorNome,
-            atorPerfil,
-            dispositivosAlvo: deviceFetchSummary,
-            detalhes: { startDate: startDateStr, endDate: endDateStr, totalFromDevice: 0, alreadyExisting: 0, newInserted: 0 },
-          })
 
           send({ status: 'completed', total: 0, alreadyExisting: 0, newInserted: 0 })
           controller.close()
@@ -327,20 +278,6 @@ export async function POST(req: NextRequest) {
         })
 
         if (toInsert === 0) {
-          await recordPortariaMovimentacao({
-            direcao: 'catraca_para_erp',
-            categoria: 'acesso_passagem',
-            acao: 'SYNC_ACESSOS_ANTIGOS',
-            titulo: `Sincronização de acessos antigos (${totalFromDevice} já existentes)`,
-            descricao: `Período ${startDateStr || 'últimos 3 dias'} a ${endDateStr || 'hoje'}: ${totalFromDevice} registro(s) analisado(s) na catraca, todos já estavam no ERP.`,
-            status: 'sucesso',
-            origem: 'web_erp',
-            atorNome,
-            atorPerfil,
-            dispositivosAlvo: deviceFetchSummary,
-            detalhes: { startDate: startDateStr, endDate: endDateStr, totalFromDevice, alreadyExisting, newInserted: 0 },
-          })
-
           // Nenhum registro novo — tudo já existe
           send({
             status: 'completed',
@@ -408,20 +345,6 @@ export async function POST(req: NextRequest) {
             processed: newInserted
           })
         }
-
-        await recordPortariaMovimentacao({
-          direcao: 'catraca_para_erp',
-          categoria: 'acesso_passagem',
-          acao: 'SYNC_ACESSOS_ANTIGOS',
-          titulo: `Sincronização de acessos antigos (${newInserted} importado(s))`,
-          descricao: `Período ${startDateStr || 'últimos 3 dias'} a ${endDateStr || 'hoje'}: ${totalFromDevice} na catraca, ${alreadyExisting} já existentes, ${newInserted} novo(s) importado(s) e reprocessado(s) na frequência.`,
-          status: deviceErrors.length > 0 ? 'aviso' : 'sucesso',
-          origem: 'web_erp',
-          atorNome,
-          atorPerfil,
-          dispositivosAlvo: deviceFetchSummary,
-          detalhes: { startDate: startDateStr, endDate: endDateStr, totalFromDevice, alreadyExisting, newInserted, deviceErrors },
-        })
 
         send({
           status: 'completed',

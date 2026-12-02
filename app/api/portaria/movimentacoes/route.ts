@@ -3,6 +3,8 @@ import { requireStaff, requireAdminOrDirecao } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import {
   PORTARIA_LOG_MODULO,
+  PORTARIA_DATA_EXCHANGE_CATEGORIES,
+  PORTARIA_EXCLUDED_PASSAGE_AND_NOISE_ACOES,
   recordPortariaMovimentacao,
   type PortariaLogCategoria,
   type PortariaLogDirecao,
@@ -11,6 +13,12 @@ import {
 } from '@/lib/server/portariaMovimentacoesLogger'
 
 export const dynamic = 'force-dynamic'
+
+function applyDataExchangeOnlyFilter<T>(q: T): T {
+  return (q as any)
+    .in('detalhes_depois->>categoria', PORTARIA_DATA_EXCHANGE_CATEGORIES)
+    .not('acao', 'in', `(${PORTARIA_EXCLUDED_PASSAGE_AND_NOISE_ACOES.join(',')})`) as T
+}
 
 function sanitizeSearchTerm(raw: string): string {
   return raw.replace(/[,%()"'\\]/g, ' ').trim().slice(0, 100)
@@ -186,10 +194,12 @@ export async function GET(req: NextRequest) {
 
     const { startIso, endIso } = getDateWindow(periodo, dataInicio, dataFim)
 
-    let query = supabase
-      .from('system_logs')
-      .select('*', { count: 'exact' })
-      .eq('modulo', PORTARIA_LOG_MODULO)
+    let query = applyDataExchangeOnlyFilter(
+      supabase
+        .from('system_logs')
+        .select('*', { count: 'exact' })
+        .eq('modulo', PORTARIA_LOG_MODULO)
+    )
 
     if (direcao && direcao !== 'todos') {
       query = query.eq('detalhes_depois->>direcao', direcao)
@@ -249,15 +259,15 @@ export async function GET(req: NextRequest) {
       if (d.nome) deviceCatalogByName.set(String(d.nome).toLowerCase(), d)
     }
 
-    const logs = (rows || []).map(r => normalizeRow(r, deviceCatalogById, deviceCatalogByName))
+    const logs = (rows || []).map((r: any) => normalizeRow(r, deviceCatalogById, deviceCatalogByName))
 
     // Cruza com o estado ATUAL da fila portaria_sync para mostrar se itens enfileirados já foram concluídos depois
     const syncRelevantCats = new Set(['cadastro_aluno', 'exclusao_aluno', 'foto_facial', 'fila_sincronizacao', 'bloqueio_saida'])
     const alunoIdsForLiveSync = Array.from(
       new Set(
         logs
-          .filter(l => l.alunoId && syncRelevantCats.has(String(l.categoria)))
-          .map(l => String(l.alunoId))
+          .filter((l: any) => l.alunoId && syncRelevantCats.has(String(l.categoria)))
+          .map((l: any) => String(l.alunoId))
       )
     ).slice(0, 100)
 
@@ -329,10 +339,12 @@ export async function GET(req: NextRequest) {
     if (includeSummary) {
       try {
         const buildCountQuery = () => {
-          let q = supabase
-            .from('system_logs')
-            .select('*', { count: 'exact', head: true })
-            .eq('modulo', PORTARIA_LOG_MODULO)
+          let q = applyDataExchangeOnlyFilter(
+            supabase
+              .from('system_logs')
+              .select('*', { count: 'exact', head: true })
+              .eq('modulo', PORTARIA_LOG_MODULO)
+          )
           if (startIso) q = q.gte('data_hora', startIso)
           if (endIso) q = q.lte('data_hora', endIso)
           return q

@@ -1,6 +1,8 @@
 import { getAdminClient } from './supabaseAdminSingleton'
 import {
   PORTARIA_LOG_MODULO,
+  PORTARIA_DATA_EXCHANGE_CATEGORIES,
+  PORTARIA_EXCLUDED_PASSAGE_AND_NOISE_ACOES,
   buildPortariaMovimentacaoRow,
   sanitizePortariaLogData,
   type PortariaDispositivoAlvo,
@@ -13,6 +15,8 @@ import {
 
 export {
   PORTARIA_LOG_MODULO,
+  PORTARIA_DATA_EXCHANGE_CATEGORIES,
+  PORTARIA_EXCLUDED_PASSAGE_AND_NOISE_ACOES,
   buildPortariaMovimentacaoRow,
   sanitizePortariaLogData,
   type PortariaDispositivoAlvo,
