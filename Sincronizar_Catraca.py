@@ -469,7 +469,7 @@ def call_catraca_fcgi(cat, endpoint, body, timeout=3):
     """Chama um endpoint fcgi na catraca com reconexão automática se a sessão expirar."""
     url, session = obter_sessao_ativa(cat)
     if not url or not session:
-        return None
+        raise RuntimeError(f"Catraca {cat.get('nome') or cat.get('ip')} offline ou sem sessao ativa")
 
     full_url = f"{url}/{endpoint.lstrip('/')}"
     try:
@@ -1230,17 +1230,26 @@ def processar_fila_pendencias_erp():
                 else:
                     alvos = [c for c in CATRACAS if c["ip"] == disp_id or c.get("id") == disp_id or disp_id in c.get("nome", "")]
                 if not alvos:
-                    alvos = CATRACAS
+                    print(f"     [AVISO] Dispositivo '{disp_id}' nao corresponde a nenhuma catraca local configurada. Pulando '{nome}'.")
+                    continue
 
             for cat in alvos:
                 cat_nome = cat["nome"]
                 dev_ip   = cat["ip"]
                 try:
+                    sess_url, sess_tok = obter_sessao_ativa(cat)
+                    if not sess_url or not sess_tok:
+                        print(f"     [PENDENTE] [{cat_nome}] Catraca offline/inacessivel; mantendo '{nome}' (ID {numeric_id}) na fila.")
+                        continue
+
                     if acao == "delete":
                         try:
                             call_catraca_fcgi(cat, "destroy_objects.fcgi", {"object": "users", "where": {"users": {"id": numeric_id}}})
                             print(f"     [REMOVE] [{cat_nome}] Aluno '{nome}' (ID {numeric_id}) removido.")
                         except Exception as rem_ex:
+                            rem_msg = str(rem_ex).lower()
+                            if any(k in rem_msg for k in ("timed out", "timeout", "offline", "connection", "urlopen", "refused", "reset")):
+                                raise
                             print(f"     [REMOVE] [{cat_nome}] Aluno '{nome}' (ID {numeric_id}) já removido ou inexistente ({rem_ex}).")
                         
                         post_json(url_queue, {
@@ -1250,29 +1259,39 @@ def processar_fila_pendencias_erp():
                             "foto_enviada": False
                         }, timeout=4)
                     else:
+                        user_saved = False
                         try:
-                            call_catraca_fcgi(cat, "create_objects.fcgi", {
+                            res_create = call_catraca_fcgi(cat, "create_objects.fcgi", {
                                 "object": "users",
                                 "values": [{"id": numeric_id, "name": nome[:30], "registration": str(matricula)}]
                             })
-                        except Exception:
-                            try:
-                                call_catraca_fcgi(cat, "modify_objects.fcgi", {
-                                    "object": "users",
-                                    "values": {"name": nome[:30], "registration": str(matricula)},
-                                    "where":  {"users": {"id": numeric_id}}
-                                })
-                            except Exception:
-                                pass
+                            if res_create is not None:
+                                user_saved = True
+                        except Exception as create_ex:
+                            create_msg = str(create_ex).lower()
+                            if any(k in create_msg for k in ("timed out", "timeout", "offline", "connection", "urlopen", "refused", "reset")):
+                                raise
+                            res_mod = call_catraca_fcgi(cat, "modify_objects.fcgi", {
+                                "object": "users",
+                                "values": {"name": nome[:30], "registration": str(matricula)},
+                                "where":  {"users": {"id": numeric_id}}
+                            })
+                            if res_mod is not None:
+                                user_saved = True
+
+                        if not user_saved:
+                            raise RuntimeError(f"Falha ao gravar usuario {numeric_id} na catraca {cat_nome}")
 
                         # Garante vínculo do aluno ao Grupo Padrão 1 (obrigatório para liberar giro do braço na Control iD)
-                        try:
+                        r_ug_padrao = call_catraca_fcgi(cat, "load_objects.fcgi", {
+                            "object": "user_groups",
+                            "where": {"user_groups": {"user_id": int(numeric_id), "group_id": 1}}
+                        })
+                        if not (r_ug_padrao or {}).get("user_groups"):
                             call_catraca_fcgi(cat, "create_objects.fcgi", {
                                 "object": "user_groups",
-                                "values": [{"user_id": numeric_id, "group_id": 1}]
+                                "values": [{"user_id": int(numeric_id), "group_id": 1}]
                             })
-                        except Exception:
-                            pass
 
                         # Atualiza bloqueio de saida nas catracas bidirecionais (.150 e .155) conforme flag autorizado_sair_sozinho
                         if eh_catraca_com_bloqueio_saida(cat) and autorizado_sair_sozinho is not None:
@@ -1345,14 +1364,104 @@ def processar_fila_pendencias_erp():
                             payload_queue["erro_detalhe"] = erro_foto_msg
                         post_json(url_queue, payload_queue, timeout=4)
                 except Exception as ex:
-                    post_json(url_queue, {
-                        "aluno_id": aluno_id,
-                        "dispositivo_id": disp_id or dev_ip,
-                        "status": "erro",
-                        "erro_detalhe": str(ex)[:200]
-                    }, timeout=4)
+                    err_txt = str(ex)[:200]
+                    err_low = err_txt.lower()
+                    is_transient = any(k in err_low for k in ("timed out", "timeout", "offline", "connection", "urlopen", "refused", "reset", "sessao"))
+                    if is_transient:
+                        with POOL_LOCK:
+                            SESSION_POOL.pop(dev_ip, None)
+                    print(f"     [FALHA] [{cat_nome}] Nao foi possivel sincronizar '{nome}' (ID {numeric_id}): {err_txt}")
+                    try:
+                        post_json(url_queue, {
+                            "aluno_id": aluno_id,
+                            "dispositivo_id": disp_id or dev_ip,
+                            "status": "pendente" if is_transient else "erro",
+                            "erro_detalhe": f"{'Aguardando reconexao: ' if is_transient else ''}{err_txt}"[:200]
+                        }, timeout=4)
+                    except Exception:
+                        pass
     except Exception:
         pass
+
+
+def reconciliar_alunos_faltantes_catracas(catracas):
+    """
+    Auto-cura de cadastros: compara alunos ativos do ERP com a memoria fisica de cada catraca online
+    e re-enfileira automaticamente qualquer aluno ativo ausente (ex: cadastrado quando a catraca estava desligada).
+    """
+    url_active = f"{NETLIFY_URL}/api/portaria/sync-queue?limit=1&include_active_students=1"
+    url_queue = f"{NETLIFY_URL}/api/portaria/sync-queue"
+    try:
+        req = urllib.request.Request(url_active, method="GET")
+        req.add_header("User-Agent", "EduImpacto Local Sync Daemon")
+        ctx = SSL_CTX if url_active.startswith("https") else None
+        with urllib.request.urlopen(req, timeout=12, context=ctx) as r:
+            data = json.loads(r.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return
+
+    if not data.get("alunos_ativos_synced"):
+        return
+
+    alunos_ativos = data.get("alunos_ativos") or []
+    if not alunos_ativos:
+        return
+
+    total_reenfileirados = 0
+    for cat in catracas:
+        cat_id = cat.get("id") or cat["ip"]
+        cat_nome = cat.get("nome", cat_id)
+        try:
+            sess_url, sess_tok = obter_sessao_ativa(cat)
+            if not sess_url or not sess_tok:
+                continue
+
+            users_cat = carregar_todos_objetos_catraca(cat, "users", fields=["id", "registration"], timeout=5)
+            if not users_cat and len(alunos_ativos) > 10:
+                continue
+
+            device_ids = set()
+            device_regs = set()
+            for u in users_cat:
+                if u.get("id"):
+                    try:
+                        device_ids.add(int(u["id"]))
+                    except Exception:
+                        pass
+                if u.get("registration"):
+                    device_regs.add(str(u["registration"]).strip())
+
+            faltantes = []
+            for a in alunos_ativos:
+                nid = a.get("numeric_id")
+                mat = str(a.get("matricula") or "").strip()
+                aid = str(a.get("id") or "").strip()
+                exists = (
+                    (nid and int(nid) in device_ids) or
+                    (mat and mat in device_regs) or
+                    (aid and aid in device_regs)
+                )
+                if not exists and aid:
+                    faltantes.append(a)
+
+            if faltantes:
+                print(f"  [RECONCILIACAO] [{cat_nome}] {len(faltantes)} aluno(s) ativo(s) ausente(s) na catraca. Re-enfileirando...")
+                for a in faltantes:
+                    try:
+                        post_json(url_queue, {
+                            "aluno_id": str(a["id"]),
+                            "dispositivo_id": cat_id,
+                            "status": "pendente",
+                            "erro_detalhe": "Reconciliacao automatica: aluno ativo ausente na memoria da catraca"
+                        }, timeout=4)
+                        total_reenfileirados += 1
+                    except Exception:
+                        pass
+        except Exception as e:
+            print(f"  [RECONCILIACAO] [AVISO] Falha ao auditar {cat_nome}: {e}")
+
+    if total_reenfileirados > 0:
+        processar_fila_pendencias_erp()
 
 
 def thread_background_erp():
@@ -1367,8 +1476,9 @@ def thread_background_erp():
             reg_ent, reg_sai, _ = carregar_registrados_do_erp()
             if reg_ent is not None:
                 sincronizar_cache_entrada_com_erp(reg_ent)
-            # 3. No startup (ciclo 1) e a cada 5 minutos (15 ciclos de 20s), auditar bloqueio de saida na .150 e na .155
+            # 3. No startup (ciclo 1) e a cada 5 minutos (15 ciclos de 20s), auditar alunos ausentes e bloqueio de saida
             if ciclo_bg == 1 or ciclo_bg % 15 == 0:
+                reconciliar_alunos_faltantes_catracas(CATRACAS)
                 sincronizar_bloqueio_saida_em_lote(CATRACAS)
             # 4. A cada 60 segundos (3 ciclos de 20s), auditar e recuperar qualquer log de hoje que tenha ficado para trás
             if ciclo_bg % 3 == 0:

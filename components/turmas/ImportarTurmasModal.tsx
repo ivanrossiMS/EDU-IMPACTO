@@ -156,16 +156,25 @@ export default function ImportarTurmasModal({ isOpen, onClose, onSuccess }: Impo
     }
   }
 
-  const downloadTemplate = () => {
-    const csvContent = "Nome da Turma,Ano Letivo,Segmento,Série,Turno,Capacidade\nTurma A,2026,Fundamental I,1º Ano,Matutino,30\nTurma B,2026,Fundamental II,6º Ano,Vespertino,35"
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.setAttribute('download', 'modelo_importacao_turmas.csv')
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+  const downloadTemplate = async () => {
+    const XLSX = await import('xlsx')
+    const wb = XLSX.utils.book_new()
+    const rows = [
+      ['Nome da Turma', 'Ano Letivo', 'Segmento', 'Série', 'Turno', 'Capacidade'],
+      ['Turma A', 2026, 'Fundamental I', '1º Ano', 'Matutino', 30],
+      ['Turma B', 2026, 'Fundamental II', '6º Ano', 'Vespertino', 35],
+    ]
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    ws['!cols'] = [
+      { wch: 20 },
+      { wch: 12 },
+      { wch: 18 },
+      { wch: 12 },
+      { wch: 14 },
+      { wch: 12 },
+    ]
+    XLSX.utils.book_append_sheet(wb, ws, 'Modelo')
+    XLSX.writeFile(wb, 'modelo_importacao_turmas.xlsx')
   }
 
   const clearFile = () => {
@@ -259,7 +268,7 @@ export default function ImportarTurmasModal({ isOpen, onClose, onSuccess }: Impo
                     style={{ height: 40, fontSize: 13, display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(2, 132, 199, 0.05)', border: '1px solid rgba(2, 132, 199, 0.2)', color: '#0284c7' }} 
                     onClick={downloadTemplate}
                   >
-                    <Download size={14} /> Baixar Modelo CSV
+                    <Download size={14} /> Baixar Modelo XLSX
                   </button>
                   
                   <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', background: 'hsl(var(--bg-elevated))', padding: '8px 16px', borderRadius: '10px', border: '1px solid hsl(var(--border-subtle))' }}>

@@ -66,7 +66,7 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
             ip: dev.ip,
             port: dev.porta || 80,
             login: dev.configuracao?.login || 'admin',
-            password: dev.configuracao?.password || 'admin'
+            password: dev.configuracao?.password || 'Pass1081$'
           })
 
           await client.deleteUser(numericId)
@@ -131,29 +131,43 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
     const autorizadoSairSozinho = resolveStudentAutorizadoSairSozinho(student, student.dados)
     const bloquearSaidaAtivo = config.bloquear_saida_nao_autorizados !== false
     const deveBloquearSaida = bloquearSaidaAtivo && !autorizadoSairSozinho
+    const targetName = String(student.nome || `Aluno ${numericId}`).slice(0, 30)
+    const nowIso = new Date().toISOString()
 
-    await Promise.allSettled(devices.map(async (dev) => {
-      // 1. Enfileirar como 'pendente' no banco online (para que a catraca/script local busque)
-      await supabase.from('portaria_sync').upsert({
+    // 1. Enfileirar imediatamente em lote como 'pendente' no banco online
+    // (garante persistência antes de qualquer tentativa direta em LAN / timeout serverless)
+    await supabase.from('portaria_sync').upsert(
+      devices.map((dev) => ({
         aluno_id: student.id,
         dispositivo_id: dev.id,
         status: 'pendente',
         foto_enviada: false,
         erro_detalhe: 'Aguardando sincronização com a catraca local',
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'aluno_id,dispositivo_id' })
+        updated_at: nowIso,
+      })),
+      { onConflict: 'aluno_id,dispositivo_id' }
+    )
 
+    await Promise.allSettled(devices.map(async (dev) => {
       // 2. Tentar sincronização direta (se a catraca for diretamente acessível por IP/VPN)
       try {
         const client = new ControliDClient({
           ip: dev.ip,
           port: dev.porta || 80,
           login: dev.configuracao?.login || 'admin',
-          password: dev.configuracao?.password || 'admin'
+          password: dev.configuracao?.password || 'Pass1081$'
         })
 
         // Cadastrar/atualizar cadastro básico do usuário no leitor
-        await client.createUser(numericId, student.nome, codigo)
+        try {
+          await client.createUser(numericId, targetName, codigo)
+        } catch (createErr: any) {
+          const createMsg = String(createErr?.message || '').toLowerCase()
+          if (createMsg.includes('timed out') || createMsg.includes('abort') || createMsg.includes('auth error') || createMsg.includes('fetch failed')) {
+            throw createErr
+          }
+          await client.updateUser(numericId, targetName)
+        }
         await client.ensureUserDefaultGroup(numericId, 1)
 
         if (isExitBlockingDevice(dev)) {
@@ -197,6 +211,64 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
     }))
   } catch (err: any) {
     console.error('❌ [Portaria Sync General Error]', err.message)
+  }
+}
+
+/**
+ * Enfileira em lote alunos recém-importados ou alterados para sincronização local pelas catracas.
+ */
+export async function enqueueStudentsForPortariaSync(
+  studentIds: string[],
+  reason = 'Importação em lote de alunos'
+): Promise<void> {
+  try {
+    const uniqueIds = Array.from(new Set((studentIds || []).map((id) => String(id || '').trim()).filter(Boolean)))
+    if (uniqueIds.length === 0) return
+
+    const { data: configRes } = await supabase
+      .from('configuracoes')
+      .select('valor')
+      .eq('chave', 'portaria_config')
+      .maybeSingle()
+
+    const config = configRes?.valor || {}
+    if (config.sync_automatica_novos_alunos === false) return
+
+    const { data: devices } = await supabase
+      .from('portaria_dispositivos')
+      .select('id')
+
+    if (!devices || devices.length === 0) return
+
+    const nowIso = new Date().toISOString()
+    const rows: Array<{
+      aluno_id: string
+      dispositivo_id: string
+      status: string
+      erro_detalhe: string
+      updated_at: string
+    }> = []
+
+    for (const alunoId of uniqueIds) {
+      for (const dev of devices) {
+        rows.push({
+          aluno_id: alunoId,
+          dispositivo_id: dev.id,
+          status: 'pendente',
+          erro_detalhe: reason,
+          updated_at: nowIso,
+        })
+      }
+    }
+
+    const chunkSize = 200
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      await supabase
+        .from('portaria_sync')
+        .upsert(rows.slice(i, i + chunkSize), { onConflict: 'aluno_id,dispositivo_id' })
+    }
+  } catch (err: any) {
+    console.error('❌ [Portaria Batch Enqueue Error]', err?.message || err)
   }
 }
 

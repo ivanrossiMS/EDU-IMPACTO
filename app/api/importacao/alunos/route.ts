@@ -596,6 +596,13 @@ export async function POST(request: Request) {
 
     const { invalidateAlunosCache, invalidateTurmasCache, invalidateGruposCache } = await import('@/lib/server/turmasGruposCache')
     const { clearAuthGuardCache } = await import('@/lib/server/authGuard')
+    if (isLastChunk) {
+      const { enqueueStudentsForPortariaSync } = await import('@/lib/portariaSync')
+      await enqueueStudentsForPortariaSync(
+        [...batchTracker.alunoIdsCriados, ...batchTracker.alunoIdsAtualizados, ...batchTracker.alunosInativados],
+        'Sincronização automática pós-importação de alunos'
+      )
+    }
     invalidateAlunosCache()
     invalidateTurmasCache()
     invalidateGruposCache()

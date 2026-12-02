@@ -76,14 +76,30 @@ export default function TurmasPage() {
   const [isValidationModalOpen, setIsValidationModalOpen] = useState(false)
   const hasError = (fieldId: string) => validationErrors.some(e => e.field === fieldId)
 
-  // Sincronizar ano vigente inicial
+  const anosLetivosOrdenados = useMemo(() => {
+    return [...(cfgCalendarioLetivo || [])]
+      .filter((c: any) => c?.ano !== undefined && c?.ano !== null && String(c.ano).trim() !== '')
+      .sort((a: any, b: any) => Number(b.ano) - Number(a.ano))
+  }, [cfgCalendarioLetivo])
+
+  const anoMaisRecente = useMemo(() => {
+    return anosLetivosOrdenados[0]?.ano?.toString() || new Date().getFullYear().toString()
+  }, [anosLetivosOrdenados])
+
+  // Sincronizar ano vigente inicial no filtro
   useEffect(() => {
     const vigente = (cfgCalendarioLetivo || []).find((c: any) => c.isVigente)?.ano?.toString()
     if (vigente) {
       setAno(vigente)
-      setFormData(prev => ({ ...prev, ano: vigente }))
     }
   }, [cfgCalendarioLetivo])
+
+  // Manter o ano letivo mais recente selecionado para novas turmas
+  useEffect(() => {
+    if (!isModalOpen && !isEditing) {
+      setFormData(prev => ({ ...prev, ano: anoMaisRecente }))
+    }
+  }, [anoMaisRecente, isModalOpen, isEditing])
   
   // Form para nova turma
   const [formData, setFormData] = useState({
@@ -91,7 +107,7 @@ export default function TurmasPage() {
     serie: '',
     segmento: '',
     turno: 'Matutino',
-    ano: new Date().getFullYear().toString(),
+    ano: anoMaisRecente,
     capacidade: '30'
   })
 
@@ -189,7 +205,7 @@ export default function TurmasPage() {
           serie: '',
           segmento: '',
           turno: 'Matutino',
-          ano: new Date().getFullYear().toString(),
+          ano: anoMaisRecente,
           capacidade: '30'
         })
         setValidationErrors([])
@@ -265,7 +281,7 @@ export default function TurmasPage() {
       serie: '',
       segmento: '',
       turno: 'Matutino',
-      ano: new Date().getFullYear().toString(),
+      ano: anoMaisRecente,
       capacidade: '30'
     })
     setValidationErrors([])
@@ -280,7 +296,7 @@ export default function TurmasPage() {
       serie: '',
       segmento: '',
       turno: 'Matutino',
-      ano: new Date().getFullYear().toString(),
+      ano: anoMaisRecente,
       capacidade: '30'
     })
     setValidationErrors([])
@@ -1156,9 +1172,13 @@ export default function TurmasPage() {
                   }}
                 >
                   <option value="">Selecione…</option>
-                  {cfgCalendarioLetivo?.map((c: any) => (
-                    <option key={c.id} value={c.ano}>{c.ano}</option>
-                  ))}
+                  {anosLetivosOrdenados.length > 0 ? (
+                    anosLetivosOrdenados.map((c: any) => (
+                      <option key={c.id} value={c.ano}>{c.ano}</option>
+                    ))
+                  ) : (
+                    <option value={anoMaisRecente}>{anoMaisRecente}</option>
+                  )}
                 </select>
               </div>
 

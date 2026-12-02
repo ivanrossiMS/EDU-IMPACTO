@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
   const { data: pendingRows, error: pendingErr } = await supabase
     .from('portaria_sync')
     .select('aluno_id, dispositivo_id, erro_detalhe')
-    .eq('status', 'pendente')
+    .in('status', ['pendente', 'erro'])
     .order('updated_at', { ascending: false })
     .limit(500)
 
@@ -194,12 +194,16 @@ export async function POST(req: NextRequest) {
                 }
                 opSuccess = true
               } else {
+                const targetName = a?.nome?.slice(0, 30) || `Aluno ${numericId}`
+                const targetReg = a?.matricula || String(numericId)
                 try {
-                  await client.createUser(numericId, a?.nome?.slice(0, 30) || `Aluno ${numericId}`, a?.matricula || String(numericId))
-                } catch {
-                  try {
-                    await client.updateUser(numericId, a?.nome?.slice(0, 30) || `Aluno ${numericId}`)
-                  } catch {}
+                  await client.createUser(numericId, targetName, targetReg)
+                } catch (createErr: any) {
+                  const createMsg = String(createErr?.message || '').toLowerCase()
+                  if (createMsg.includes('timed out') || createMsg.includes('abort') || createMsg.includes('auth error') || createMsg.includes('fetch failed')) {
+                    throw createErr
+                  }
+                  await client.updateUser(numericId, targetName)
                 }
 
                 await client.ensureUserDefaultGroup(numericId, 1)
@@ -237,7 +241,7 @@ export async function POST(req: NextRequest) {
             })
             .eq('aluno_id', row.aluno_id)
             .eq('dispositivo_id', row.dispositivo_id)
-            .eq('status', 'pendente')
+            .in('status', ['pendente', 'erro'])
 
           successCount++
         } else {

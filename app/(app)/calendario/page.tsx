@@ -9,6 +9,7 @@ import { ChevronLeft, ChevronRight, ChevronDown, Plus, X, Save, Filter, Users, G
 import { createPortal } from 'react-dom'
 import { TurmaDropdown } from '@/app/agenda-digital/colaborador/components/TurmaDropdown'
 import { SelecionarGruposModal } from '@/components/agenda/SelecionarGruposModal'
+import { CALENDAR_EVENT_MODAL_STYLES } from '@/components/agenda/calendarModalStyles'
 import { EVENTO_DESCRICAO_MAX_LENGTH, sanitizeEventDescription, canUserViewExclusiveEvent, getEventExclusiveUser } from '@/lib/calendarEventUtils'
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
@@ -1227,386 +1228,7 @@ function TurmasBadgeList({ turmas, visibilidadeUsuario }: { turmas: string[]; vi
         .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
         .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
 
-        /* ── Modal Novo/Editar Evento & Visibilidade (Desktop & Mobile) ── */
-        .ad-ev-modal-overlay {
-          position: fixed;
-          inset: 0;
-          background: rgba(15, 23, 42, 0.72);
-          backdrop-filter: blur(8px);
-          -webkit-backdrop-filter: blur(8px);
-          z-index: 100000;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          padding: 16px;
-          overscroll-behavior: contain;
-        }
-        .ad-ev-modal-card {
-          width: 100%;
-          max-width: 560px;
-          max-height: 90dvh;
-          background: #ffffff;
-          border-radius: 26px;
-          box-shadow: 0 28px 64px -12px rgba(15, 23, 42, 0.35), 0 0 0 1px rgba(226, 232, 240, 0.8);
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-          margin: auto;
-        }
-        .ad-ev-modal-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          padding: 20px 24px 16px;
-          border-bottom: 1px solid #f1f5f9;
-          background: linear-gradient(180deg, #ffffff 0%, #fafbff 100%);
-          flex-shrink: 0;
-        }
-        .ad-ev-modal-close {
-          width: 36px;
-          height: 36px;
-          min-height: 36px !important;
-          border-radius: 12px;
-          border: 1px solid #e2e8f0;
-          background: #f8fafc;
-          color: #64748b;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          cursor: pointer;
-          flex-shrink: 0;
-          padding: 0;
-          transition: all 0.16s ease;
-        }
-        .ad-ev-modal-close:hover {
-          background: #f1f5f9;
-          color: #0f172a;
-          border-color: #cbd5e1;
-        }
-        .ad-ev-modal-body {
-          padding: 20px 24px;
-          overflow-y: auto;
-          overscroll-behavior: contain;
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
-          flex: 1 1 auto;
-        }
-        .ad-ev-modal-footer {
-          display: flex;
-          align-items: center;
-          justify-content: flex-end;
-          gap: 10px;
-          padding: 14px 24px 18px;
-          border-top: 1px solid #f1f5f9;
-          background: #fafbff;
-          flex-shrink: 0;
-        }
-        .ad-ev-field {
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-        }
-        .ad-ev-label {
-          font-size: 11px;
-          font-weight: 800;
-          color: #475569;
-          text-transform: uppercase;
-          letter-spacing: 0.04em;
-          margin-bottom: 6px;
-          display: flex;
-          align-items: center;
-          gap: 5px;
-          line-height: 1.2;
-        }
-        .ad-ev-input {
-          width: 100% !important;
-          min-width: 0 !important;
-          max-width: 100% !important;
-          height: 44px !important;
-          min-height: 44px !important;
-          border-radius: 12px !important;
-          font-size: 13.5px !important;
-          font-weight: 600 !important;
-          color: #0f172a !important;
-          background: #f8fafc !important;
-          border: 1.5px solid #e2e8f0 !important;
-          padding: 0 12px !important;
-          box-sizing: border-box !important;
-          transition: all 0.16s ease !important;
-        }
-        .ad-ev-input:focus {
-          background: #ffffff !important;
-          border-color: #6366f1 !important;
-          box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12) !important;
-          outline: none !important;
-        }
-        .ad-ev-input:disabled {
-          opacity: 0.55;
-          cursor: not-allowed;
-        }
-        .ad-ev-textarea {
-          height: auto !important;
-          min-height: 88px !important;
-          max-height: 200px !important;
-          padding: 10px 12px !important;
-          line-height: 1.45 !important;
-          resize: vertical !important;
-        }
-        .ad-ev-select-dot {
-          padding-left: 30px !important;
-          padding-right: 32px !important;
-          cursor: pointer !important;
-        }
-        .ad-ev-input-icon {
-          padding-left: 38px !important;
-        }
-        .ad-ev-grid-2 {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 12px;
-          width: 100%;
-        }
-        .ad-ev-allday-card {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          padding: 11px 14px;
-          background: #f8fafc;
-          border-radius: 14px;
-          border: 1.5px solid #e2e8f0;
-          cursor: pointer;
-          user-select: none;
-          transition: all 0.16s ease;
-        }
-        .ad-ev-allday-card:hover {
-          border-color: #cbd5e1;
-          background: #f1f5f9;
-        }
-        .ad-ev-allday-card:has(input:checked) {
-          background: rgba(99, 102, 241, 0.06);
-          border-color: rgba(99, 102, 241, 0.35);
-        }
-        .ad-ev-switch-track {
-          width: 40px;
-          height: 22px;
-          border-radius: 999px;
-          background: #cbd5e1;
-          position: relative;
-          transition: background 0.2s ease;
-          flex-shrink: 0;
-        }
-        .ad-ev-allday-card:has(input:checked) .ad-ev-switch-track {
-          background: #6366f1;
-        }
-        .ad-ev-switch-thumb {
-          width: 18px;
-          height: 18px;
-          border-radius: 50%;
-          background: #ffffff;
-          position: absolute;
-          top: 2px;
-          left: 2px;
-          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .ad-ev-allday-card:has(input:checked) .ad-ev-switch-thumb {
-          transform: translateX(18px);
-        }
-        .ad-ev-vis-box {
-          padding: 14px;
-          background: #f8fafc;
-          border-radius: 18px;
-          border: 1.5px solid #e2e8f0;
-        }
-        .ad-vis-tabs {
-          display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 6px;
-          background: #eef2f6;
-          padding: 4px;
-          border-radius: 13px;
-        }
-        .ad-vis-tab-btn {
-          min-width: 0;
-          padding: 8px 6px;
-          border-radius: 10px;
-          font-size: 11.5px;
-          font-weight: 700;
-          background: transparent;
-          border: 1px solid transparent;
-          color: #64748b;
-          cursor: pointer;
-          transition: all 0.18s ease;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-          line-height: 1.2;
-          text-align: center;
-        }
-        .ad-vis-tab-btn:hover {
-          color: #334155;
-        }
-        .ad-vis-tab-btn.active {
-          background: #ffffff;
-          color: #4f46e5;
-          border-color: rgba(99, 102, 241, 0.16);
-          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
-          font-weight: 800;
-        }
-        .ad-vis-tab-icon {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        }
-        .ad-vis-label-short {
-          display: none;
-        }
-        .ad-vis-panel-all {
-          padding: 12px 14px;
-          background: rgba(16, 185, 129, 0.06);
-          border-radius: 13px;
-          border: 1.5px dashed rgba(16, 185, 129, 0.3);
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-        }
-        .ad-vis-picker-card {
-          width: 100%;
-          padding: 11px 13px;
-          background: #ffffff;
-          border-radius: 13px;
-          border: 1.5px solid #e2e8f0;
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          transition: all 0.16s ease;
-          text-align: left;
-        }
-        .ad-vis-picker-card:hover {
-          border-color: #6366f1;
-          box-shadow: 0 4px 12px rgba(99, 102, 241, 0.08);
-        }
-        .ad-ev-btn-cancel {
-          height: 44px !important;
-          min-height: 44px !important;
-          padding: 0 18px !important;
-          border-radius: 12px !important;
-          font-size: 13.5px !important;
-          font-weight: 700 !important;
-          color: #475569 !important;
-          background: #ffffff !important;
-          border: 1.5px solid #e2e8f0 !important;
-          cursor: pointer;
-          transition: all 0.15s ease;
-        }
-        .ad-ev-btn-cancel:hover {
-          background: #f1f5f9 !important;
-          color: #0f172a !important;
-        }
-        .ad-ev-btn-save {
-          height: 44px !important;
-          min-height: 44px !important;
-          padding: 0 22px !important;
-          border-radius: 12px !important;
-          font-size: 13.5px !important;
-          font-weight: 800 !important;
-          color: #ffffff !important;
-          background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%) !important;
-          border: none !important;
-          box-shadow: 0 8px 20px -4px rgba(99, 102, 241, 0.45) !important;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-        }
-
-        @media (max-width: 640px) {
-          .ad-ev-modal-overlay {
-            padding: 10px;
-            align-items: center;
-          }
-          .ad-ev-modal-card {
-            max-height: 92dvh;
-            border-radius: 22px;
-          }
-          .ad-ev-modal-header {
-            padding: 15px 16px 13px;
-          }
-          .ad-ev-modal-body {
-            padding: 14px 16px;
-            gap: 12px;
-          }
-          .ad-ev-modal-footer {
-            padding: 12px 16px 14px;
-            display: grid;
-            grid-template-columns: 1fr 1.35fr;
-            gap: 8px;
-          }
-          .ad-ev-btn-cancel,
-          .ad-ev-btn-save {
-            width: 100% !important;
-            height: 42px !important;
-            min-height: 42px !important;
-            padding: 0 12px !important;
-            font-size: 13px !important;
-          }
-          .ad-ev-input {
-            height: 42px !important;
-            min-height: 42px !important;
-            font-size: 13px !important;
-            padding: 0 10px !important;
-            border-radius: 11px !important;
-          }
-          .ad-ev-textarea {
-            height: auto !important;
-            min-height: 82px !important;
-            padding: 9px 10px !important;
-          }
-          .ad-ev-grid-2 {
-            gap: 8px;
-          }
-          .ad-ev-label {
-            font-size: 10.5px;
-            margin-bottom: 5px;
-          }
-          .ad-ev-vis-box {
-            padding: 12px;
-            border-radius: 15px;
-          }
-          .ad-vis-tabs {
-            gap: 4px;
-            padding: 3.5px;
-          }
-          .ad-vis-tab-btn {
-            flex-direction: column;
-            gap: 3px;
-            padding: 7px 4px;
-            font-size: 10.5px;
-          }
-          .ad-vis-label-full {
-            display: none;
-          }
-          .ad-vis-label-short {
-            display: inline;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            max-width: 100%;
-          }
-        }
-        @media (max-width: 345px) {
-          .ad-ev-grid-2 {
-            grid-template-columns: 1fr;
-          }
-        }
+        ${CALENDAR_EVENT_MODAL_STYLES}
       `}} />
 
       {/* 1. Header Interno */}
@@ -2256,200 +1878,253 @@ function TurmasBadgeList({ turmas, visibilidadeUsuario }: { turmas: string[]; vi
 
                 {/* Body */}
                 <div className="ad-ev-modal-body custom-scrollbar">
-                  <div className="ad-ev-field">
-                    <label className="ad-ev-label">Título do Evento</label>
-                    <input
-                      className="form-input ad-ev-input"
-                      value={form.titulo}
-                      onChange={e => setForm(p => ({ ...p, titulo: e.target.value }))}
-                      placeholder="Ex: Reunião Pedagógica"
-                    />
-                  </div>
+                  {/* Seção 1: Informações do Evento */}
+                  <div className="ad-ev-section">
+                    <div className="ad-ev-section-header">
+                      <span className="ad-ev-section-title">
+                        <Sparkles size={14} style={{ color: '#6366f1', flexShrink: 0 }} strokeWidth={2.4} />
+                        Informações do Evento
+                      </span>
+                    </div>
 
-                  <div className="ad-ev-grid-2">
                     <div className="ad-ev-field">
-                      <label className="ad-ev-label">Data Início</label>
+                      <label htmlFor="app-ev-titulo" className="ad-ev-label">Título do Evento</label>
                       <input
+                        id="app-ev-titulo"
+                        name="titulo"
+                        type="text"
                         className="form-input ad-ev-input"
-                        type="date"
-                        value={form.data}
-                        onChange={e => {
-                          const val = e.target.value
-                          setForm(p => ({
-                            ...p,
-                            data: val,
-                            dataFim: p.dataFim && val && p.dataFim < val ? val : p.dataFim
-                          }))
-                        }}
+                        value={form.titulo}
+                        onChange={e => setForm(p => ({ ...p, titulo: e.target.value }))}
+                        placeholder="Ex: Reunião Pedagógica"
                       />
                     </div>
+
                     <div className="ad-ev-field">
-                      <label className="ad-ev-label">Data Final (Opc.)</label>
+                      <label htmlFor="app-ev-tipo" className="ad-ev-label">Tipo de Evento</label>
+                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%' }}>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            position: 'absolute',
+                            left: 12,
+                            width: 10,
+                            height: 10,
+                            borderRadius: '50%',
+                            background: TIPO_CORES[form.tipo] || '#6366f1',
+                            boxShadow: `0 0 0 3px ${(TIPO_CORES[form.tipo] || '#6366f1')}22`,
+                            pointerEvents: 'none',
+                            zIndex: 1
+                          }}
+                        />
+                        <select
+                          id="app-ev-tipo"
+                          name="tipo"
+                          className="form-select ad-ev-input ad-ev-select-dot"
+                          value={form.tipo}
+                          onChange={e => setForm(p => ({ ...p, tipo: e.target.value as any }))}
+                        >
+                          {Object.entries(TIPO_LABELS).map(([k, v]) => (
+                            <option key={k} value={k}>{v}</option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          size={16}
+                          strokeWidth={2.3}
+                          aria-hidden="true"
+                          style={{
+                            position: 'absolute',
+                            right: 12,
+                            color: '#64748b',
+                            pointerEvents: 'none',
+                            zIndex: 1
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="ad-ev-field">
+                      <label htmlFor="app-ev-local" className="ad-ev-label">Localização / Link</label>
                       <input
+                        id="app-ev-local"
+                        name="local"
+                        type="text"
                         className="form-input ad-ev-input"
-                        type="date"
-                        value={form.dataFim || ''}
-                        min={form.data}
-                        disabled={!!editingId}
-                        onChange={e => setForm(p => ({ ...p, dataFim: e.target.value }))}
+                        value={form.local}
+                        onChange={e => setForm(p => ({ ...p, local: e.target.value }))}
+                        placeholder="Ex: Auditório, Sala 02 ou Google Meet"
                       />
                     </div>
                   </div>
 
-                  {!editingId && dateRangeInfo.isMultiDay && dateRangeInfo.hasWeekend && (
-                    <label htmlFor="ignorarFimDeSemanaApp" className="ad-ev-allday-card">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                        <div style={{
-                          width: 32,
-                          height: 32,
-                          borderRadius: 9,
-                          background: ignorarFimDeSemana ? 'rgba(99, 102, 241, 0.14)' : 'rgba(245, 158, 11, 0.14)',
-                          color: ignorarFimDeSemana ? '#4f46e5' : '#d97706',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                          transition: 'all 0.16s ease'
-                        }}>
-                          <Calendar size={15} strokeWidth={2.3} />
-                        </div>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ fontSize: 13, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
-                            Não inserir nos finais de semana
-                          </div>
+                  {/* Seção 2: Data e Horário */}
+                  <div className="ad-ev-section">
+                    <div className="ad-ev-section-header">
+                      <span className="ad-ev-section-title">
+                        <Calendar size={14} style={{ color: '#6366f1', flexShrink: 0 }} strokeWidth={2.4} />
+                        Data e Horário
+                      </span>
+                    </div>
+
+                    <div className="ad-ev-grid-2 ad-ev-grid-dates">
+                      <div className="ad-ev-field">
+                        <label htmlFor="app-ev-data-inicio" className="ad-ev-label">Data Início</label>
+                        <input
+                          id="app-ev-data-inicio"
+                          name="data"
+                          className="form-input ad-ev-input"
+                          type="date"
+                          value={form.data}
+                          onChange={e => {
+                            const val = e.target.value
+                            setForm(p => ({
+                              ...p,
+                              data: val,
+                              dataFim: p.dataFim && val && p.dataFim < val ? val : p.dataFim
+                            }))
+                          }}
+                        />
+                      </div>
+                      <div className="ad-ev-field">
+                        <label htmlFor="app-ev-data-fim" className="ad-ev-label">Data Final (Opc.)</label>
+                        <input
+                          id="app-ev-data-fim"
+                          name="dataFim"
+                          className="form-input ad-ev-input"
+                          type="date"
+                          value={form.dataFim || ''}
+                          min={form.data}
+                          disabled={!!editingId}
+                          onChange={e => setForm(p => ({ ...p, dataFim: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+
+                    {!editingId && dateRangeInfo.isMultiDay && dateRangeInfo.hasWeekend && (
+                      <label htmlFor="ignorarFimDeSemanaApp" className="ad-ev-allday-card">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
                           <div style={{
-                            fontSize: 11,
-                            fontWeight: 500,
-                            color: ignorarFimDeSemana && dateRangeInfo.weekdayDates.length === 0 ? '#dc2626' : '#64748b',
-                            marginTop: 1
+                            width: 32,
+                            height: 32,
+                            borderRadius: 9,
+                            background: ignorarFimDeSemana ? 'rgba(99, 102, 241, 0.14)' : 'rgba(245, 158, 11, 0.14)',
+                            color: ignorarFimDeSemana ? '#4f46e5' : '#d97706',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                            transition: 'all 0.16s ease'
                           }}>
-                            {ignorarFimDeSemana
-                              ? dateRangeInfo.weekdayDates.length === 0
-                                ? 'Atenção: O período possui apenas sábado/domingo (0 dias úteis)'
-                                : `Sábado e domingo ignorados • Serão criados ${dateRangeInfo.weekdayDates.length} ${dateRangeInfo.weekdayDates.length === 1 ? 'evento em dia útil' : 'eventos em dias úteis'}`
-                              : `Período passa por ${dateRangeInfo.weekendDates.length} ${dateRangeInfo.weekendDates.length === 1 ? 'dia' : 'dias'} de fim de semana • Ative para pular sáb. e dom.`}
+                            <Calendar size={15} strokeWidth={2.3} />
+                          </div>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 13, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
+                              Não inserir nos finais de semana
+                            </div>
+                            <div style={{
+                              fontSize: 11,
+                              fontWeight: 500,
+                              color: ignorarFimDeSemana && dateRangeInfo.weekdayDates.length === 0 ? '#dc2626' : '#64748b',
+                              marginTop: 1
+                            }}>
+                              {ignorarFimDeSemana
+                                ? dateRangeInfo.weekdayDates.length === 0
+                                  ? 'Atenção: O período possui apenas sábado/domingo (0 dias úteis)'
+                                  : `Sábado e domingo ignorados • Serão criados ${dateRangeInfo.weekdayDates.length} ${dateRangeInfo.weekdayDates.length === 1 ? 'evento em dia útil' : 'eventos em dias úteis'}`
+                                : `Período passa por ${dateRangeInfo.weekendDates.length} ${dateRangeInfo.weekendDates.length === 1 ? 'dia' : 'dias'} de fim de semana • Ative para pular sáb. e dom.`}
+                            </div>
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          id="ignorarFimDeSemanaApp"
+                          checked={Boolean(ignorarFimDeSemana)}
+                          onChange={e => setIgnorarFimDeSemana(e.target.checked)}
+                          style={{ position: 'absolute', opacity: 0, pointerEvents: 'none', width: 0, height: 0 }}
+                        />
+                        <div className="ad-ev-switch-track">
+                          <div className="ad-ev-switch-thumb" />
+                        </div>
+                      </label>
+                    )}
+
+                    <label htmlFor="diaTodoApp" className="ad-ev-allday-card">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <div style={{ width: 32, height: 32, borderRadius: 9, background: form.diaTodo ? 'rgba(99, 102, 241, 0.14)' : '#e2e8f0', color: form.diaTodo ? '#4f46e5' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transition: 'all 0.16s ease' }}>
+                          <Clock size={15} strokeWidth={2.3} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>Evento de Dia Inteiro</div>
+                          <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b', marginTop: 1 }}>
+                            {form.diaTodo ? 'Sem horário de início ou término específico' : 'Definir horário de início e término'}
                           </div>
                         </div>
                       </div>
                       <input
                         type="checkbox"
-                        id="ignorarFimDeSemanaApp"
-                        checked={Boolean(ignorarFimDeSemana)}
-                        onChange={e => setIgnorarFimDeSemana(e.target.checked)}
+                        id="diaTodoApp"
+                        checked={Boolean(form.diaTodo)}
+                        onChange={e => setForm(p => ({ ...p, diaTodo: e.target.checked as any }))}
                         style={{ position: 'absolute', opacity: 0, pointerEvents: 'none', width: 0, height: 0 }}
                       />
                       <div className="ad-ev-switch-track">
                         <div className="ad-ev-switch-thumb" />
                       </div>
                     </label>
-                  )}
 
-                  <div className="ad-ev-field">
-                    <label className="ad-ev-label">Tipo de Evento</label>
-                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <span
-                        style={{
-                          position: 'absolute',
-                          left: 12,
-                          width: 10,
-                          height: 10,
-                          borderRadius: '50%',
-                          background: TIPO_CORES[form.tipo] || '#6366f1',
-                          boxShadow: `0 0 0 3px ${(TIPO_CORES[form.tipo] || '#6366f1')}22`,
-                          pointerEvents: 'none',
-                          zIndex: 1
-                        }}
-                      />
-                      <select
-                        className="form-select ad-ev-input ad-ev-select-dot"
-                        value={form.tipo}
-                        onChange={e => setForm(p => ({ ...p, tipo: e.target.value as any }))}
-                      >
-                        {Object.entries(TIPO_LABELS).map(([k, v]) => (
-                          <option key={k} value={k}>{v}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <label htmlFor="diaTodoApp" className="ad-ev-allday-card">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                      <div style={{ width: 32, height: 32, borderRadius: 9, background: form.diaTodo ? 'rgba(99, 102, 241, 0.14)' : '#e2e8f0', color: form.diaTodo ? '#4f46e5' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, transition: 'all 0.16s ease' }}>
-                        <Clock size={15} strokeWidth={2.3} />
-                      </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>Evento de Dia Inteiro</div>
-                        <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b', marginTop: 1 }}>
-                          {form.diaTodo ? 'Sem horário de início ou término específico' : 'Definir horário de início e término'}
+                    {!form.diaTodo && (
+                      <div className="ad-ev-grid-2 ad-ev-grid-times">
+                        <div className="ad-ev-field">
+                          <label htmlFor="app-ev-hora-inicio" className="ad-ev-label">Horário Início</label>
+                          <input
+                            id="app-ev-hora-inicio"
+                            name="horaInicio"
+                            className="form-input ad-ev-input"
+                            type="time"
+                            value={form.horaInicio}
+                            onChange={e => setForm(p => ({ ...p, horaInicio: e.target.value }))}
+                          />
+                        </div>
+                        <div className="ad-ev-field">
+                          <label htmlFor="app-ev-hora-fim" className="ad-ev-label">Horário Término</label>
+                          <input
+                            id="app-ev-hora-fim"
+                            name="horaFim"
+                            className="form-input ad-ev-input"
+                            type="time"
+                            value={form.horaFim}
+                            onChange={e => setForm(p => ({ ...p, horaFim: e.target.value }))}
+                          />
                         </div>
                       </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      id="diaTodoApp"
-                      checked={Boolean(form.diaTodo)}
-                      onChange={e => setForm(p => ({ ...p, diaTodo: e.target.checked as any }))}
-                      style={{ position: 'absolute', opacity: 0, pointerEvents: 'none', width: 0, height: 0 }}
-                    />
-                    <div className="ad-ev-switch-track">
-                      <div className="ad-ev-switch-thumb" />
-                    </div>
-                  </label>
-
-                  {!form.diaTodo && (
-                    <div className="ad-ev-grid-2">
-                      <div className="ad-ev-field">
-                        <label className="ad-ev-label">Horário Início</label>
-                        <input
-                          className="form-input ad-ev-input"
-                          type="time"
-                          value={form.horaInicio}
-                          onChange={e => setForm(p => ({ ...p, horaInicio: e.target.value }))}
-                        />
-                      </div>
-                      <div className="ad-ev-field">
-                        <label className="ad-ev-label">Horário Término</label>
-                        <input
-                          className="form-input ad-ev-input"
-                          type="time"
-                          value={form.horaFim}
-                          onChange={e => setForm(p => ({ ...p, horaFim: e.target.value }))}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="ad-ev-field">
-                    <label className="ad-ev-label">Localização / Link</label>
-                    <input
-                      className="form-input ad-ev-input"
-                      value={form.local}
-                      onChange={e => setForm(p => ({ ...p, local: e.target.value }))}
-                      placeholder="Ex: Auditório, Sala 02 ou Google Meet"
-                    />
+                    )}
                   </div>
 
-                  <div className="ad-ev-field">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <label htmlFor="app-ev-descricao" className="ad-ev-label" style={{ marginBottom: 0 }}>
-                        Descrição (Opc.)
-                      </label>
-                      <span style={{ fontSize: 10.5, fontWeight: 600, color: (form.descricao || '').length >= EVENTO_DESCRICAO_MAX_LENGTH ? '#dc2626' : '#94a3b8' }}>
-                        {(form.descricao || '').length}/{EVENTO_DESCRICAO_MAX_LENGTH}
-                      </span>
+                  {/* Seção 3: Descrição (Opcional) */}
+                  <div className="ad-ev-section">
+                    <div className="ad-ev-field">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                        <label htmlFor="app-ev-descricao" className="ad-ev-label" style={{ marginBottom: 0 }}>
+                          Descrição (Opc.)
+                        </label>
+                        <span style={{ fontSize: 10.5, fontWeight: 700, color: (form.descricao || '').length >= EVENTO_DESCRICAO_MAX_LENGTH ? '#dc2626' : '#94a3b8' }}>
+                          {(form.descricao || '').length}/{EVENTO_DESCRICAO_MAX_LENGTH}
+                        </span>
+                      </div>
+                      <textarea
+                        id="app-ev-descricao"
+                        name="descricao"
+                        rows={3}
+                        maxLength={EVENTO_DESCRICAO_MAX_LENGTH}
+                        className="form-input ad-ev-input ad-ev-textarea"
+                        value={form.descricao || ''}
+                        onChange={e => setForm(p => ({ ...p, descricao: e.target.value }))}
+                        placeholder="Ex: Trazer material específico, orientações ou detalhes do evento..."
+                      />
                     </div>
-                    <textarea
-                      id="app-ev-descricao"
-                      name="descricao"
-                      rows={3}
-                      maxLength={EVENTO_DESCRICAO_MAX_LENGTH}
-                      className="form-input ad-ev-input ad-ev-textarea"
-                      value={form.descricao || ''}
-                      onChange={e => setForm(p => ({ ...p, descricao: e.target.value }))}
-                      placeholder="Ex: Trazer material específico, orientações ou detalhes do evento..."
-                    />
                   </div>
 
+                  {/* Seção 4: Público-alvo e Visibilidade */}
                   <div className="ad-ev-vis-box">
                     <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 7 }}>
                       <Globe size={15} style={{ color: '#6366f1', flexShrink: 0 }} strokeWidth={2.4} />

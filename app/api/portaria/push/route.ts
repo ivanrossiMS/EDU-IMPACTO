@@ -129,20 +129,34 @@ async function handlePushRequest(req: Request) {
     const codigoStr = aluno?.matricula || aluno?.dados?.codigo || String(aluno?.id || row.aluno_id)
     const numId = parseInt(String(codigoStr).replace(/\D/g, ''), 10)
 
-    // Marcar como sincronizado
+    const isActive = aluno && ['matriculado', 'cursando', 'ativo', 'Cursando', 'Matriculado', 'Ativo'].includes(aluno.status)
+    const isDeleteRequest = row.erro_detalhe?.toLowerCase().includes('exclus') || row.erro_detalhe?.toLowerCase().includes('remov')
+    const hasPhoto = Boolean(!isDeleteRequest && isActive && isValidStudentPhoto(aluno?.foto))
+
+    if (isNaN(numId) || numId <= 0) {
+      let upd = supabase
+        .from('portaria_sync')
+        .update({ status: 'sincronizado', ultima_sync: new Date().toISOString(), erro_detalhe: null, updated_at: new Date().toISOString() })
+        .eq('aluno_id', String(row.aluno_id))
+      if (row.dispositivo_id) upd = upd.eq('dispositivo_id', String(row.dispositivo_id))
+      await upd
+      return new NextResponse('', { status: 200 })
+    }
+
+    // Se o aluno ativo possui foto facial, não marcar como 'sincronizado' pelo Push Protocol simples,
+    // pois o Push Protocol (add_objects) não transmite a foto facial nem o grupo/regra de saída;
+    // mantemos na fila para o Sincronizar_Catraca.py / processar-fila enviar tudo completo.
+    if (hasPhoto) {
+      return new NextResponse('', { status: 200 })
+    }
+
+    // Marcar como sincronizado apenas quando for exclusão ou aluno sem foto
     let upd = supabase
       .from('portaria_sync')
       .update({ status: 'sincronizado', ultima_sync: new Date().toISOString(), erro_detalhe: null, updated_at: new Date().toISOString() })
       .eq('aluno_id', String(row.aluno_id))
     if (row.dispositivo_id) upd = upd.eq('dispositivo_id', String(row.dispositivo_id))
     await upd
-
-    if (isNaN(numId) || numId <= 0) {
-      return new NextResponse('', { status: 200 })
-    }
-
-    const isActive = aluno && ['matriculado', 'cursando', 'ativo', 'Cursando', 'Matriculado', 'Ativo'].includes(aluno.status)
-    const isDeleteRequest = row.erro_detalhe?.toLowerCase().includes('exclus') || row.erro_detalhe?.toLowerCase().includes('remov')
 
     if (isDeleteRequest || (!isActive && aluno)) {
       // REMOVER usuário inativo

@@ -100,6 +100,45 @@ async function getBlockedExitStudentIds(bloquearAtivo: boolean): Promise<{ synce
   }
 }
 
+async function getActiveStudentsForReconciliation(): Promise<{
+  synced: boolean
+  students: Array<{ id: string; numeric_id: number; matricula: string; nome: string }>
+}> {
+  try {
+    const students: Array<{ id: string; numeric_id: number; matricula: string; nome: string }> = []
+    let from = 0
+    const pageSize = 1000
+    while (true) {
+      const { data, error } = await supabase
+        .from('alunos')
+        .select('id, nome, matricula, status, dados')
+        .or('status.neq.inativo,status.is.null')
+        .range(from, from + pageSize - 1)
+      if (error) throw error
+      if (!data || data.length === 0) break
+
+      for (const a of data) {
+        if (!isStudentActiveStatus(a.status)) continue
+        const numId = resolveStudentNumericId(a)
+        if (!numId || numId <= 0) continue
+        students.push({
+          id: String(a.id),
+          numeric_id: numId,
+          matricula: String(a.matricula || numId),
+          nome: String(a.nome || `Aluno ${numId}`).slice(0, 30),
+        })
+      }
+
+      if (data.length < pageSize) break
+      from += pageSize
+    }
+    return { synced: true, students }
+  } catch (err: any) {
+    console.error('[getActiveStudentsForReconciliation Error]', err?.message)
+    return { synced: false, students: [] }
+  }
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
@@ -108,11 +147,14 @@ export async function GET(req: NextRequest) {
     const includeExitRules =
       searchParams.get('include_exit_rules') === '1' ||
       searchParams.get('include_exit_rules') === 'true'
+    const includeActiveStudents =
+      searchParams.get('include_active_students') === '1' ||
+      searchParams.get('include_active_students') === 'true'
 
     let query = supabase
       .from('portaria_sync')
       .select('aluno_id, dispositivo_id, status, erro_detalhe, updated_at', { count: 'exact' })
-      .eq('status', 'pendente')
+      .in('status', ['pendente', 'erro'])
       .order('updated_at', { ascending: false })
 
     if (dispositivoId) {
@@ -162,6 +204,9 @@ export async function GET(req: NextRequest) {
     const exitRulesData = includeExitRules
       ? await getBlockedExitStudentIds(bloquear_saida_nao_autorizados)
       : null
+    const activeStudentsData = includeActiveStudents
+      ? await getActiveStudentsForReconciliation()
+      : null
 
     if (!pendingRows || pendingRows.length === 0) {
       return NextResponse.json({
@@ -176,6 +221,10 @@ export async function GET(req: NextRequest) {
         ...(exitRulesData ? {
           exit_rules_synced: exitRulesData.synced,
           bloqueados_saida_ids: exitRulesData.ids,
+        } : {}),
+        ...(activeStudentsData ? {
+          alunos_ativos_synced: activeStudentsData.synced,
+          alunos_ativos: activeStudentsData.students,
         } : {}),
         config: {
           permitir_multiplas_entradas,
@@ -227,10 +276,23 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const validDeviceKeys = new Set<string>()
+    for (const d of activeDevices || []) {
+      if (d.id) validDeviceKeys.add(String(d.id))
+      if (d.ip) validDeviceKeys.add(String(d.ip))
+      if (d.nome) validDeviceKeys.add(String(d.nome))
+    }
+
     const invalidIdsToClear: string[] = []
+    const orphanDeviceIdsToClear: string[] = []
     const validPendentes: any[] = []
 
     for (const row of pendingRows) {
+      if (row.dispositivo_id && validDeviceKeys.size > 0 && !validDeviceKeys.has(String(row.dispositivo_id))) {
+        orphanDeviceIdsToClear.push(String(row.dispositivo_id))
+        continue
+      }
+
       const a = alunosMap.get(String(row.aluno_id))
       const isActive = a ? ['matriculado', 'cursando', 'ativo', 'Cursando', 'Matriculado', 'Ativo'].includes(a.status) : false
       
@@ -286,10 +348,23 @@ export async function GET(req: NextRequest) {
           updated_at: new Date().toISOString()
         })
         .in('aluno_id', uniqueInvalid)
-        .eq('status', 'pendente')
+        .in('status', ['pendente', 'erro'])
     }
 
-    const realTotal = Math.max(0, (count ?? pendingRows.length) - invalidIdsToClear.length)
+    if (orphanDeviceIdsToClear.length > 0) {
+      const uniqueOrphanDevs = Array.from(new Set(orphanDeviceIdsToClear))
+      await supabase
+        .from('portaria_sync')
+        .update({
+          status: 'sincronizado',
+          erro_detalhe: 'Baixa automática: dispositivo não cadastrado ou removido',
+          updated_at: new Date().toISOString()
+        })
+        .in('dispositivo_id', uniqueOrphanDevs)
+        .in('status', ['pendente', 'erro'])
+    }
+
+    const realTotal = Math.max(0, (count ?? pendingRows.length) - invalidIdsToClear.length - orphanDeviceIdsToClear.length)
 
     return NextResponse.json({
       pendentes: validPendentes,
@@ -303,6 +378,10 @@ export async function GET(req: NextRequest) {
       ...(exitRulesData ? {
         exit_rules_synced: exitRulesData.synced,
         bloqueados_saida_ids: exitRulesData.ids,
+      } : {}),
+      ...(activeStudentsData ? {
+        alunos_ativos_synced: activeStudentsData.synced,
+        alunos_ativos: activeStudentsData.students,
       } : {}),
       config: {
         permitir_multiplas_entradas,
@@ -330,23 +409,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'aluno_id e status são obrigatórios' }, { status: 400 })
     }
 
-    let query = supabase
-      .from('portaria_sync')
-      .update({
-        status,
-        ultima_sync: status === 'sincronizado' ? new Date().toISOString() : null,
-        foto_enviada: foto_enviada ?? (status === 'sincronizado'),
-        erro_detalhe: erro_detalhe || null,
-        updated_at: new Date().toISOString()
-      })
-      .eq('aluno_id', String(aluno_id))
-
-    if (dispositivo_id) {
-      query = query.eq('dispositivo_id', String(dispositivo_id))
+    const now = new Date().toISOString()
+    const payload = {
+      status,
+      ultima_sync: status === 'sincronizado' ? now : null,
+      foto_enviada: foto_enviada ?? (status === 'sincronizado'),
+      erro_detalhe: erro_detalhe || null,
+      updated_at: now
     }
 
-    const { error: upsertErr } = await query
-    if (upsertErr) throw upsertErr
+    if (dispositivo_id) {
+      const { error: upsertErr } = await supabase
+        .from('portaria_sync')
+        .upsert({
+          aluno_id: String(aluno_id),
+          dispositivo_id: String(dispositivo_id),
+          ...payload,
+        }, { onConflict: 'aluno_id,dispositivo_id' })
+      if (upsertErr) throw upsertErr
+    } else {
+      const { error: updErr } = await supabase
+        .from('portaria_sync')
+        .update(payload)
+        .eq('aluno_id', String(aluno_id))
+      if (updErr) throw updErr
+    }
 
     // Atualizar status do dispositivo para online se enviou com sucesso
     if (status === 'sincronizado' && dispositivo_id) {

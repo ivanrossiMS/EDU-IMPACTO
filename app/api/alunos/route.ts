@@ -1466,10 +1466,13 @@ export async function POST(request: Request) {
       console.error('[Saudacao Error]', err.message)
     }
 
-    // Sincroniza em segundo plano com a portaria
-    syncStudentToDevices(savedStudent.id, 'create').catch(err => 
-      console.error('[Portaria Sync Error]', err.message)
-    )
+    // Garante gravação na fila da portaria (e tentativa direta com timeout limitado para serverless)
+    await Promise.race([
+      syncStudentToDevices(savedStudent.id, 'create').catch(err =>
+        console.error('[Portaria Sync Error]', err.message)
+      ),
+      new Promise(resolve => setTimeout(resolve, 3800)),
+    ])
 
     invalidateAlunosCache()
     return NextResponse.json(savedStudent, { status: 201 })
@@ -2103,10 +2106,13 @@ export async function PUT(request: Request) {
       }
     }
 
-    // Sincroniza em segundo plano com a portaria
-    syncStudentToDevices(savedStudent.id, 'update').catch(err => 
-      console.error('[Portaria Sync Error]', err.message)
-    )
+    // Garante gravação na fila da portaria (e tentativa direta com timeout limitado para serverless)
+    await Promise.race([
+      syncStudentToDevices(savedStudent.id, 'update').catch(err =>
+        console.error('[Portaria Sync Error]', err.message)
+      ),
+      new Promise(resolve => setTimeout(resolve, 3800)),
+    ])
 
     // Se o aluno foi inativado, remove imediatamente os aparelhos do aluno e dos responsáveis
     // (preservando responsáveis que possuam outros filhos ativos ou sejam colaboradores)
@@ -2552,10 +2558,13 @@ export async function DELETE(request: Request) {
         nome: student.nome || '',
       })
 
-      // Remove do leitor iDFace em segundo plano
-      syncStudentToDevices(studentId, 'delete').catch(err => 
-        console.error('[Portaria Sync Error]', err.message)
-      )
+      // Garante enfileiramento de exclusão no leitor iDFace
+      await Promise.race([
+        syncStudentToDevices(studentId, 'delete').catch(err =>
+          console.error('[Portaria Sync Error]', err.message)
+        ),
+        new Promise(resolve => setTimeout(resolve, 3800)),
+      ])
     }
 
     if (all) {
