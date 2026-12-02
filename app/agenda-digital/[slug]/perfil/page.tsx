@@ -785,6 +785,7 @@ export default function ADPerfilPage() {
                   slug={slug}
                   isStudentView={isStudentViewer}
                   isMirroring={isMirroring}
+                  mode="inline-only"
                   onPhotoUpdated={() => {
                     refetch()
                   }}

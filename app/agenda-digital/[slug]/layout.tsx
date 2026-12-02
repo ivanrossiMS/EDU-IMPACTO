@@ -22,6 +22,7 @@ import { apiFetch } from '@/lib/api/apiClient'
 import { StudentHeaderCard } from './components/StudentHeaderCard'
 import { StudentCallController } from './components/StudentCallController'
 import { AgendaNavigationTabBar } from './components/AgendaNavigationTabBar'
+import { AlunoFotoSection } from '../components/AlunoFotoSection'
 
 // Estilos extraídos do monólito para CSS modularizado e otimizado
 import './agenda-layout.css'
@@ -576,6 +577,17 @@ export default function ADInnerLayout({
           </div>
         </div>
       </div>
+
+      {/* Modal global de foto do aluno (acessível pelo StudentHeaderCard em toda a Agenda) */}
+      {aluno?.id && (
+        <AlunoFotoSection
+          aluno={aluno}
+          slug={resolvedParams?.slug}
+          isStudentView={isAlunoLogado}
+          isMirroring={isMirrorModeActive}
+          mode="modal-only"
+        />
+      )}
     </>
   )
 }

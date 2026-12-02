@@ -12,7 +12,6 @@ import {
   X,
   Loader2,
   AlertTriangle,
-  Sparkles,
   Lock,
   Move,
 } from 'lucide-react'
@@ -23,6 +22,7 @@ import { getInitials, isValidStudentPhoto } from '@/lib/utils'
 import {
   CropFrameState,
   clampCropOffsets,
+  computePinchCropState,
   drawCroppedStudentFrame,
   exportCroppedStudentPhotoJpeg,
   prepareWorkingStudentImage,
@@ -34,6 +34,7 @@ interface AlunoFotoSectionProps {
   slug?: string
   isStudentView?: boolean
   isMirroring?: boolean
+  mode?: 'both' | 'inline-only' | 'modal-only'
   onPhotoUpdated?: (nextFoto: string | null) => void
 }
 
@@ -257,6 +258,86 @@ const FOTO_SECTION_STYLES = `
     cursor: pointer;
   }
 
+  @keyframes adFotoAttentionPulse {
+    0%, 100% {
+      transform: scale(1);
+      box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55), 0 4px 12px rgba(234, 88, 12, 0.3);
+    }
+    50% {
+      transform: scale(1.03);
+      box-shadow: 0 0 0 7px rgba(245, 158, 11, 0), 0 6px 16px rgba(234, 88, 12, 0.42);
+    }
+  }
+
+  @keyframes adFotoDotPulse {
+    0%, 100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(1.35);
+    }
+  }
+
+  .ad-foto-attention-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    line-height: 1;
+    flex-shrink: 0;
+    animation: adFotoAttentionPulse 1.7s ease-in-out infinite;
+  }
+
+  .ad-foto-attention-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #ffffff;
+    animation: adFotoDotPulse 1.2s ease-in-out infinite;
+  }
+
+  .ad-foto-attention-callout {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+    border: 1.5px solid #f59e0b;
+    box-shadow: 0 8px 20px -8px rgba(245, 158, 11, 0.35);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    text-align: center;
+  }
+
+  .ad-foto-inline-callout {
+    margin-top: 6px;
+    padding: 8px 11px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+    border: 1px solid #fbbf24;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ad-foto-attention-badge,
+    .ad-foto-attention-dot {
+      animation: none !important;
+    }
+  }
+
   @media (max-width: 680px) {
     .ad-foto-strip {
       flex-direction: column;
@@ -314,6 +395,7 @@ export function AlunoFotoSection({
   slug,
   isStudentView = false,
   isMirroring = false,
+  mode = 'both',
   onPhotoUpdated,
 }: AlunoFotoSectionProps) {
   const queryClient = useQueryClient()
@@ -323,7 +405,9 @@ export function AlunoFotoSection({
   const galleryInputRef = useRef<HTMLInputElement | null>(null)
   const cameraInputRef = useRef<HTMLInputElement | null>(null)
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const cropStageRef = useRef<HTMLDivElement | null>(null)
 
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const dragStateRef = useRef<{
     active: boolean
     pointerId: number
@@ -331,6 +415,15 @@ export function AlunoFotoSection({
     startY: number
     originOffsetX: number
     originOffsetY: number
+  } | null>(null)
+  const pinchStateRef = useRef<{
+    active: boolean
+    startDist: number
+    startMidRatioX: number
+    startMidRatioY: number
+    startZoom: number
+    startOffsetX: number
+    startOffsetY: number
   } | null>(null)
 
   const dialogTitleId = useId()
@@ -348,6 +441,8 @@ export function AlunoFotoSection({
     height: number
   } | null>(null)
   const [cropState, setCropState] = useState<CropFrameState>(INITIAL_CROP_STATE)
+  const cropStateRef = useRef<CropFrameState>(INITIAL_CROP_STATE)
+  cropStateRef.current = cropState
 
   const alunoId = aluno?.id ? String(aluno.id) : ''
   const rawFotoCandidates = [
@@ -360,8 +455,15 @@ export function AlunoFotoSection({
   const currentFoto = rawFotoCandidates.find((c) => isValidStudentPhoto(c)) || null
   const hasPhoto = Boolean(currentFoto)
 
+  const resetGestureState = useCallback(() => {
+    activePointersRef.current.clear()
+    pinchStateRef.current = null
+    dragStateRef.current = null
+  }, [])
+
   const openModal = useCallback(() => {
     if (isMirroring) return
+    resetGestureState()
     setWorkingImage(null)
     setCropState(INITIAL_CROP_STATE)
     setErrorMsg(null)
@@ -370,10 +472,11 @@ export function AlunoFotoSection({
       dialog.showModal()
     }
     setIsDialogOpen(true)
-  }, [isMirroring])
+  }, [isMirroring, resetGestureState])
 
   const closeModal = useCallback(() => {
     if (isSaving || isProcessingFile) return
+    resetGestureState()
     const dialog = dialogRef.current
     if (dialog && dialog.open) {
       dialog.close('')
@@ -381,16 +484,29 @@ export function AlunoFotoSection({
     setIsDialogOpen(false)
     setWorkingImage(null)
     setErrorMsg(null)
-  }, [isSaving, isProcessingFile])
+  }, [isSaving, isProcessingFile, resetGestureState])
 
-  // Permite abrir a modal ao clicar no avatar do StudentHeaderCard quando estiver em /perfil
+  const showInline = mode !== 'modal-only'
+  const showModal = mode !== 'inline-only'
+
+  const triggerOpenModal = useCallback(() => {
+    if (isMirroring) return
+    if (!showModal && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ad:open-aluno-foto-modal'))
+      return
+    }
+    openModal()
+  }, [isMirroring, showModal, openModal])
+
+  // Permite abrir a modal ao clicar no avatar do StudentHeaderCard em qualquer página da Agenda
   useEffect(() => {
+    if (!showModal) return
     const handleExternalOpen = () => {
       openModal()
     }
     window.addEventListener('ad:open-aluno-foto-modal', handleExternalOpen)
     return () => window.removeEventListener('ad:open-aluno-foto-modal', handleExternalOpen)
-  }, [openModal])
+  }, [openModal, showModal])
 
   // Eventos nativos do <dialog> + fallback light-dismiss para Safari
   useEffect(() => {
@@ -399,6 +515,7 @@ export function AlunoFotoSection({
 
     const handleClose = () => {
       dialog.returnValue = ''
+      resetGestureState()
       setIsDialogOpen(false)
       setWorkingImage(null)
       setErrorMsg(null)
@@ -444,7 +561,7 @@ export function AlunoFotoSection({
       dialog.removeEventListener('cancel', handleCancel)
       removeFallback?.()
     }
-  }, [isSaving, isProcessingFile])
+  }, [isSaving, isProcessingFile, resetGestureState])
 
   // Redesenha o canvas de preview sempre que zoom/pan/rotação/imagem mudarem
   useEffect(() => {
@@ -506,23 +623,100 @@ export function AlunoFotoSection({
     })
   }
 
+  const beginPinchFromActivePointers = (stageEl: HTMLElement) => {
+    const pts = Array.from(activePointersRef.current.values())
+    if (pts.length < 2) return
+    const [p1, p2] = pts
+    const rect = stageEl.getBoundingClientRect()
+    const stageSize = rect.width || 272
+    const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y)
+    const midX = (p1.x + p2.x) / 2
+    const midY = (p1.y + p2.y) / 2
+    const curr = cropStateRef.current
+
+    dragStateRef.current = null
+    pinchStateRef.current = {
+      active: true,
+      startDist: Math.max(12, dist),
+      startMidRatioX: (midX - rect.left) / stageSize - 0.5,
+      startMidRatioY: (midY - rect.top) / stageSize - 0.5,
+      startZoom: curr.zoom,
+      startOffsetX: curr.offsetXRatio,
+      startOffsetY: curr.offsetYRatio,
+    }
+  }
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!workingImage || isSaving) return
     if (e.button !== 0 && e.pointerType === 'mouse') return
-    e.currentTarget.setPointerCapture(e.pointerId)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {}
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+    if (activePointersRef.current.size >= 2) {
+      beginPinchFromActivePointers(e.currentTarget)
+      return
+    }
+
+    const curr = cropStateRef.current
+    pinchStateRef.current = null
     dragStateRef.current = {
       active: true,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originOffsetX: cropState.offsetXRatio,
-      originOffsetY: cropState.offsetYRatio,
+      originOffsetX: curr.offsetXRatio,
+      originOffsetY: curr.offsetYRatio,
     }
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!workingImage || isSaving) return
+    if (!activePointersRef.current.has(e.pointerId)) return
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+    // Gesto de pinça com 2 dedos (zoom + pan simultâneos ancorados no ponto médio)
+    if (activePointersRef.current.size >= 2) {
+      if (!pinchStateRef.current?.active) {
+        beginPinchFromActivePointers(e.currentTarget)
+      }
+      const pinch = pinchStateRef.current
+      if (!pinch) return
+      const pts = Array.from(activePointersRef.current.values())
+      const [p1, p2] = pts
+      const rect = e.currentTarget.getBoundingClientRect()
+      const stageSize = rect.width || 272
+      const currentDist = Math.hypot(p2.x - p1.x, p2.y - p1.y)
+      const currentMidRatioX = ((p1.x + p2.x) / 2 - rect.left) / stageSize - 0.5
+      const currentMidRatioY = ((p1.y + p2.y) / 2 - rect.top) / stageSize - 0.5
+
+      setCropState((prev) =>
+        computePinchCropState({
+          srcW: workingImage.width,
+          srcH: workingImage.height,
+          rotationDeg: prev.rotationDeg,
+          startZoom: pinch.startZoom,
+          startOffsetXRatio: pinch.startOffsetX,
+          startOffsetYRatio: pinch.startOffsetY,
+          startDist: pinch.startDist,
+          currentDist,
+          startMidRatioX: pinch.startMidRatioX,
+          startMidRatioY: pinch.startMidRatioY,
+          currentMidRatioX,
+          currentMidRatioY,
+          minZoom: 1,
+          maxZoom: 3,
+        })
+      )
+      return
+    }
+
+    // Arraste com 1 dedo / mouse
     const drag = dragStateRef.current
-    if (!drag || !drag.active || !workingImage) return
+    if (!drag || !drag.active || drag.pointerId !== e.pointerId) return
     const rect = e.currentTarget.getBoundingClientRect()
     const stageSize = rect.width || 272
     const dxRatio = (e.clientX - drag.startX) / stageSize
@@ -540,15 +734,75 @@ export function AlunoFotoSection({
   }
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStateRef.current?.active) {
-      try {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId)
+    activePointersRef.current.delete(e.pointerId)
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }
+    } catch {}
+
+    // Se saiu de pinça (2 dedos) para 1 dedo remanescente, re-ancora o arraste sem salto visual
+    if (activePointersRef.current.size === 1) {
+      pinchStateRef.current = null
+      const entry = Array.from(activePointersRef.current.entries())[0]
+      if (entry) {
+        const [remId, remPt] = entry
+        const curr = cropStateRef.current
+        dragStateRef.current = {
+          active: true,
+          pointerId: remId,
+          startX: remPt.x,
+          startY: remPt.y,
+          originOffsetX: curr.offsetXRatio,
+          originOffsetY: curr.offsetYRatio,
         }
-      } catch {}
+      }
+      return
     }
-    dragStateRef.current = null
+
+    if (activePointersRef.current.size === 0) {
+      pinchStateRef.current = null
+      dragStateRef.current = null
+    }
   }
+
+  // Zoom via scroll do mouse ou gesto de pinça no trackpad sem rolar o fundo
+  useEffect(() => {
+    const stageEl = cropStageRef.current
+    if (!isDialogOpen || !workingImage || !stageEl) return
+
+    const handleWheel = (e: WheelEvent) => {
+      if (isSaving) return
+      e.preventDefault()
+      const rect = stageEl.getBoundingClientRect()
+      const stageSize = rect.width || 272
+      const cursorRatioX = (e.clientX - rect.left) / stageSize - 0.5
+      const cursorRatioY = (e.clientY - rect.top) / stageSize - 0.5
+      const delta = e.deltaY < 0 ? 0.12 : -0.12
+
+      setCropState((prev) =>
+        computePinchCropState({
+          srcW: workingImage.width,
+          srcH: workingImage.height,
+          rotationDeg: prev.rotationDeg,
+          startZoom: prev.zoom,
+          startOffsetXRatio: prev.offsetXRatio,
+          startOffsetYRatio: prev.offsetYRatio,
+          startDist: 100,
+          currentDist: 100 * ((prev.zoom + delta) / Math.max(1, prev.zoom)),
+          startMidRatioX: cursorRatioX,
+          startMidRatioY: cursorRatioY,
+          currentMidRatioX: cursorRatioX,
+          currentMidRatioY: cursorRatioY,
+          minZoom: 1,
+          maxZoom: 3,
+        })
+      )
+    }
+
+    stageEl.addEventListener('wheel', handleWheel, { passive: false })
+    return () => stageEl.removeEventListener('wheel', handleWheel)
+  }, [isDialogOpen, workingImage, isSaving])
 
   const commitPhotoUpdate = async (nextFoto: string) => {
     if (!alunoId || !nextFoto) return
@@ -601,6 +855,9 @@ export function AlunoFotoSection({
 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['aluno', cacheSlug] }),
+        ...(alunoId && alunoId !== cacheSlug
+          ? [queryClient.invalidateQueries({ queryKey: ['aluno', alunoId] })]
+          : []),
         queryClient.invalidateQueries({ queryKey: ['alunos'] }),
       ])
 
@@ -645,15 +902,14 @@ export function AlunoFotoSection({
     <>
       <style dangerouslySetInnerHTML={{ __html: FOTO_SECTION_STYLES }} />
 
-      <div className="ad-foto-strip">
-        <div className="ad-foto-strip-left">
-          <button
-            type="button"
-            onClick={() => {
-              if (!isMirroring) openModal()
-            }}
-            disabled={isMirroring}
-            className={`ad-foto-thumb-btn ${!isMirroring ? 'editable' : ''}`}
+      {showInline && (
+        <div className="ad-foto-strip">
+          <div className="ad-foto-strip-left">
+            <button
+              type="button"
+              onClick={triggerOpenModal}
+              disabled={isMirroring}
+              className={`ad-foto-thumb-btn ${!isMirroring ? 'editable' : ''}`}
             aria-label={hasPhoto ? 'Alterar foto do aluno' : 'Adicionar foto do aluno'}
             title={
               isMirroring
@@ -719,17 +975,24 @@ export function AlunoFotoSection({
                 {hasPhoto ? 'Foto cadastrada' : 'Sem foto'}
               </span>
             </div>
-            <p
-              style={{
-                margin: '4px 0 0 0',
-                fontSize: 12.5,
-                fontWeight: 500,
-                color: '#475569',
-                lineHeight: 1.4,
-              }}
-            >
-              Foto deve ser focada no rosto inteiro para que as catracas reconheçam
-            </p>
+            <div className="ad-foto-inline-callout">
+              <span className="ad-foto-attention-badge">
+                <span className="ad-foto-attention-dot" aria-hidden="true" />
+                <AlertTriangle size={11} strokeWidth={2.7} aria-hidden="true" />
+                <span>Atenção</span>
+              </span>
+              <span
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: '#78350f',
+                  lineHeight: 1.35,
+                  flex: '1 1 180px',
+                }}
+              >
+                Foto deve ser focada no rosto inteiro para que as catracas reconheçam
+              </span>
+            </div>
           </div>
         </div>
 
@@ -753,7 +1016,7 @@ export function AlunoFotoSection({
           ) : (
             <button
               type="button"
-              onClick={openModal}
+              onClick={triggerOpenModal}
               disabled={isSaving}
               className="ad-foto-primary-btn"
             >
@@ -763,8 +1026,11 @@ export function AlunoFotoSection({
           )}
         </div>
       </div>
+      )}
 
-      {/* Inputs ocultos para galeria e câmera móvel */}
+      {showModal && (
+        <>
+          {/* Inputs ocultos para galeria e câmera móvel */}
       <input
         ref={galleryInputRef}
         type="file"
@@ -915,6 +1181,7 @@ export function AlunoFotoSection({
               {/* Stage interativo de recorte */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
                 <div
+                  ref={cropStageRef}
                   className="ad-foto-crop-stage"
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
@@ -923,7 +1190,7 @@ export function AlunoFotoSection({
                 >
                   <canvas
                     ref={previewCanvasRef}
-                    style={{ width: '100%', height: '100%', display: 'block' }}
+                    style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }}
                   />
                   {/* Guia visual sutil circular para visualização do avatar na tabela e cards */}
                   <div
@@ -943,14 +1210,17 @@ export function AlunoFotoSection({
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
+                    flexWrap: 'wrap',
                     gap: 6,
                     fontSize: 12,
-                    fontWeight: 600,
-                    color: '#64748b',
+                    fontWeight: 700,
+                    color: '#475569',
+                    textAlign: 'center',
                   }}
                 >
                   <Move size={13} color="#4f46e5" />
-                  <span>Arraste para centralizar o rosto do aluno</span>
+                  <span>Arraste para centralizar • Pinça com 2 dedos para zoom</span>
                 </div>
               </div>
 
@@ -1183,22 +1453,21 @@ export function AlunoFotoSection({
                   )}
                 </div>
 
-                <div style={{ textAlign: 'center', maxWidth: 320 }}>
-                  <div
+                <div className="ad-foto-attention-callout">
+                  <span className="ad-foto-attention-badge">
+                    <span className="ad-foto-attention-dot" aria-hidden="true" />
+                    <AlertTriangle size={12} strokeWidth={2.7} aria-hidden="true" />
+                    <span>Atenção</span>
+                  </span>
+                  <p
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      fontSize: 12,
+                      margin: 0,
+                      fontSize: 13.5,
                       fontWeight: 800,
-                      color: '#4338ca',
-                      marginBottom: 4,
+                      color: '#78350f',
+                      lineHeight: 1.4,
                     }}
                   >
-                    <Sparkles size={13} />
-                    <span>Sincronização Instantânea</span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: 12.5, color: '#64748b', lineHeight: 1.45 }}>
                     Foto deve ser focada no rosto inteiro para que as catracas reconheçam
                   </p>
                 </div>
@@ -1230,6 +1499,8 @@ export function AlunoFotoSection({
           )}
         </div>
       </dialog>
+        </>
+      )}
     </>
   )
 }

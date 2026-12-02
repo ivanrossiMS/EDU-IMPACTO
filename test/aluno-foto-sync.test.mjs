@@ -9,7 +9,7 @@ import {
   invalidateServerPhotoCache,
   normalizePhotoCacheKey,
 } from '../lib/server/studentPhotoServerCache.ts'
-import { clampCropOffsets } from '../lib/utils/studentPhotoCrop.ts'
+import { clampCropOffsets, computePinchCropState } from '../lib/utils/studentPhotoCrop.ts'
 
 test('studentPhotoServerCache: normaliza chaves, armazena e invalida corretamente', () => {
   invalidateServerPhotoCache()
@@ -59,6 +59,46 @@ test('studentPhotoClient: clampCropOffsets restringe deslocamento dentro dos lim
   assert.equal(clampedRotated.offsetYRatio, -0.5)
 })
 
+test('studentPhotoClient: computePinchCropState calcula zoom por pinça mantendo limites e ponto focal', () => {
+  // Pinça abrindo 2x a partir de zoom 1.0 no centro
+  const zoomedIn = computePinchCropState({
+    srcW: 1000,
+    srcH: 1000,
+    rotationDeg: 0,
+    startZoom: 1,
+    startOffsetXRatio: 0,
+    startOffsetYRatio: 0,
+    startDist: 100,
+    currentDist: 200,
+    startMidRatioX: 0,
+    startMidRatioY: 0,
+    currentMidRatioX: 0,
+    currentMidRatioY: 0,
+  })
+  assert.equal(zoomedIn.zoom, 2)
+  assert.equal(zoomedIn.offsetXRatio, 0)
+  assert.equal(zoomedIn.offsetYRatio, 0)
+
+  // Pinça limitada ao máximo (3x) com deslocamento simultâneo dos dois dedos
+  const clampedMax = computePinchCropState({
+    srcW: 1000,
+    srcH: 1000,
+    rotationDeg: 0,
+    startZoom: 2,
+    startOffsetXRatio: 0,
+    startOffsetYRatio: 0,
+    startDist: 100,
+    currentDist: 300,
+    startMidRatioX: 0,
+    startMidRatioY: 0,
+    currentMidRatioX: 0.2,
+    currentMidRatioY: -0.2,
+  })
+  assert.equal(clampedMax.zoom, 3)
+  assert.equal(clampedMax.offsetXRatio, 0.2)
+  assert.equal(clampedMax.offsetYRatio, -0.2)
+})
+
 test('contrato de segurança e sincronização bidirecional de foto entre Agenda Digital e /academico/alunos', () => {
   const fotoApi = fs.readFileSync(
     path.join(process.cwd(), 'app/api/agenda/aluno-foto/route.ts'),
@@ -99,6 +139,8 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
   assert.match(fotoSection, /ad:open-aluno-foto-modal/)
   assert.match(fotoSection, /syncLocalStudentPhotoCaches/)
   assert.match(fotoSection, /Foto deve ser focada no rosto inteiro para que as catracas reconheçam/)
+  assert.match(fotoSection, /ad-foto-attention-badge/)
+  assert.match(fotoSection, /computePinchCropState/)
   assert.doesNotMatch(fotoSection, /Remover Foto|ad-foto-remove-btn|Trash2/)
 
   const perfilPage = fs.readFileSync(
@@ -112,12 +154,15 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
     'utf8'
   )
   assert.match(layoutPage, /ad:aluno-foto-updated/)
+  assert.match(layoutPage, /AlunoFotoSection/)
+  assert.match(layoutPage, /mode="modal-only"/)
 
   const headerCard = fs.readFileSync(
     path.join(process.cwd(), 'app/agenda-digital/[slug]/components/StudentHeaderCard.tsx'),
     'utf8'
   )
   assert.match(headerCard, /ad:open-aluno-foto-modal/)
+  assert.doesNotMatch(headerCard, /isOnPerfilPage/)
 
   const alunosPage = fs.readFileSync(
     path.join(process.cwd(), 'app/(app)/academico/alunos/page.tsx'),

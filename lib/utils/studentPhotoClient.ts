@@ -5,12 +5,13 @@ import { setCachedStudentPhoto } from '@/lib/studentPhotoCache'
 import {
   CropFrameState,
   clampCropOffsets,
+  computePinchCropState,
   drawCroppedStudentFrame,
   exportCroppedStudentPhotoJpeg,
 } from './studentPhotoCrop'
 
 export type { CropFrameState }
-export { clampCropOffsets, drawCroppedStudentFrame, exportCroppedStudentPhotoJpeg }
+export { clampCropOffsets, computePinchCropState, drawCroppedStudentFrame, exportCroppedStudentPhotoJpeg }
 
 const MAX_WORKING_DIMENSION = 1400
 const MAX_RAW_FILE_BYTES = 25 * 1024 * 1024 // 25MB

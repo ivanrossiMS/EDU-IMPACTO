@@ -32,6 +32,48 @@ export function clampCropOffsets(
   }
 }
 
+export function computePinchCropState(params: {
+  srcW: number
+  srcH: number
+  rotationDeg: number
+  startZoom: number
+  startOffsetXRatio: number
+  startOffsetYRatio: number
+  startDist: number
+  currentDist: number
+  startMidRatioX: number
+  startMidRatioY: number
+  currentMidRatioX: number
+  currentMidRatioY: number
+  minZoom?: number
+  maxZoom?: number
+}): CropFrameState {
+  const minZoom = params.minZoom ?? 1
+  const maxZoom = params.maxZoom ?? 3
+  const safeStartDist = Math.max(12, params.startDist)
+  const safeCurrentDist = Math.max(12, params.currentDist)
+  const baseZoom = Math.max(minZoom, params.startZoom)
+  const rawZoom = baseZoom * (safeCurrentDist / safeStartDist)
+  const nextZoom = Math.max(minZoom, Math.min(maxZoom, Number(rawZoom.toFixed(3))))
+
+  const scaleRatio = nextZoom / baseZoom
+  const rawOffsetX = params.currentMidRatioX - scaleRatio * (params.startMidRatioX - params.startOffsetXRatio)
+  const rawOffsetY = params.currentMidRatioY - scaleRatio * (params.startMidRatioY - params.startOffsetYRatio)
+
+  const clamped = clampCropOffsets(params.srcW, params.srcH, {
+    offsetXRatio: rawOffsetX,
+    offsetYRatio: rawOffsetY,
+    zoom: nextZoom,
+    rotationDeg: params.rotationDeg,
+  })
+
+  return {
+    ...clamped,
+    zoom: nextZoom,
+    rotationDeg: params.rotationDeg,
+  }
+}
+
 export function drawCroppedStudentFrame(
   ctx: CanvasRenderingContext2D,
   size: number,

@@ -1,7 +1,6 @@
 'use client'
 
 import React from 'react'
-import { usePathname } from 'next/navigation'
 import { GraduationCap, Calendar, Users, LogOut, CheckCircle2, XCircle, Camera } from 'lucide-react'
 import { getInitials, isValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho } from '@/lib/portariaUtils'
@@ -46,9 +45,7 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
   onLogout,
   isAlunoAccess
 }: StudentHeaderCardProps) {
-  const pathname = usePathname()
-  const isOnPerfilPage = Boolean(pathname?.endsWith('/perfil'))
-  const canEditPhotoFromHeader = isOnPerfilPage && !isMirrorModeActive && !isMirroringAluno && !espelharRespId
+  const canEditPhotoFromHeader = Boolean(aluno?.id) && !isMirrorModeActive && !isMirroringAluno && !espelharRespId
   const hasValidFoto = isValidStudentPhoto(aluno?.foto)
   const isAluno = Boolean(
     isAlunoAccess ||
