@@ -17,6 +17,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
 import { useApp } from '@/lib/context'
+import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { apiFetch } from '@/lib/api/apiClient'
 import {
   AutorizacaoFinanceiraModal,
@@ -249,6 +250,18 @@ export default function ADPerfilPage() {
   const slug = basicAluno?.id
   const [activeTab, setActiveTab] = useState<'geral' | 'responsaveis' | 'senha'>('geral')
 
+  useEffect(() => {
+    const handleFocusFoto = () => {
+      setActiveTab('geral')
+      setTimeout(() => {
+        const el = document.getElementById('ad-foto-aluno-section')
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }, 60)
+    }
+    window.addEventListener('ad:focus-aluno-foto-section', handleFocusFoto)
+    return () => window.removeEventListener('ad:focus-aluno-foto-section', handleFocusFoto)
+  }, [])
+
   const { data: responseData, isLoading, error, refetch } = useApiQuery<any>(
     ['aluno', slug], 
     slug ? `/api/alunos/${slug}` : '',
@@ -459,10 +472,7 @@ export default function ADPerfilPage() {
   const isMirroring = !!(espelharRespId || espelharAluno || espelharColabId);
   const isStudentViewer = Boolean(
     espelharAluno ||
-    currentUser?.cargo === 'Aluno' ||
-    currentUser?.perfil === 'Aluno' ||
-    (currentUser as any)?.userType === 'aluno' ||
-    ((currentUser as any)?.aluno_id && currentUser?.cargo !== 'Responsável' && !(currentUser as any)?.responsavel_id)
+    isStandaloneStudentSession(currentUser as any)
   );
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -785,7 +795,6 @@ export default function ADPerfilPage() {
                   slug={slug}
                   isStudentView={isStudentViewer}
                   isMirroring={isMirroring}
-                  mode="inline-only"
                   onPhotoUpdated={() => {
                     refetch()
                   }}

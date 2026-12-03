@@ -6,10 +6,11 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Briefcase, Sparkles, Shield, LayoutDashboard, Loader2, Target, Settings, Building, Bell, LogOut, ArrowLeft } from 'lucide-react'
+import { ChevronRight, Briefcase, Sparkles, Shield, LayoutDashboard, Loader2, Target, Settings, Building, Bell, LogOut, ArrowLeft, Users, GraduationCap } from 'lucide-react'
 import { LoadingGlass } from '@/components/LoadingGlass'
 import { ImpactoLoader } from '@/components/ui/ImpactoLoader'
 import { triggerHaptic } from '@/lib/utils/haptics'
+import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
 
 // Helper function to abbreviate Portuguese surnames to fit single line
 function formatShortName(name: string): string {
@@ -208,21 +209,71 @@ function SelecionarPerfilAdminContent() {
   const searchParams = useSearchParams()
   const redirectTarget = searchParams.get('redirect') || 'comunicados'
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+  const [meusAlunos, setMeusAlunos] = useState<any[]>([])
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch('/api/auth/me', { signal: controller.signal })
+    fetch('/api/auth/me', { signal: controller.signal, background: true } as any)
       .then(r => r.json())
       .then(data => {
-        if (data?.user?.foto && data.user.foto !== currentUser?.foto) {
-          setCurrentUser({ ...currentUser, ...data.user, foto: data.user.foto } as any)
+        if (data?.user?.id) {
+          const su = data.user
+          if (
+            (su.foto && su.foto !== currentUser?.foto) ||
+            Boolean(su.hasDualRole) !== Boolean(currentUser?.hasDualRole) ||
+            (su.responsavel_id || '') !== (currentUser?.responsavel_id || '')
+          ) {
+            setCurrentUser({ ...currentUser, ...su, ...(su.foto ? { foto: su.foto } : {}) } as any)
+          }
         }
       })
       .catch(() => {})
     return () => controller.abort()
   }, [currentUser?.id])
 
+  useEffect(() => {
+    if (!currentUser?.id) return
+    const hasFamilyLink = Boolean(currentUser.hasDualRole || currentUser.responsavel_id)
+    if (!hasFamilyLink) {
+      setMeusAlunos([])
+      return
+    }
+
+    const userCacheKey = `edu-meus-alunos-${currentUser.id}`
+    try {
+      const cached = localStorage.getItem(userCacheKey)
+      if (cached) {
+        const parsed = JSON.parse(cached)
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.data) ? parsed.data : null)
+        if (list && list.length > 0) {
+          setMeusAlunos(list)
+        }
+      }
+    } catch (_) {}
+
+    let cancelled = false
+    getMeusAlunosDedup()
+      .then((data) => {
+        if (cancelled || !Array.isArray(data)) return
+        setMeusAlunos(data)
+        if (data.length > 0) {
+          try {
+            localStorage.setItem(userCacheKey, JSON.stringify(data))
+          } catch (_) {}
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentUser?.id, currentUser?.hasDualRole, currentUser?.responsavel_id])
+
   const firstName = currentUser?.nome ? currentUser.nome.split(' ')[0] : 'Administrador';
+  const activeAlunos = meusAlunos.filter((student) => {
+    const s = student.status?.toLowerCase()
+    return !(s === 'inativo' || s === 'cancelado' || s === 'transferido' || student.dados?.ativo === 'Não' || student.dados?.ativo === false)
+  })
 
   return (
     <>
@@ -888,6 +939,63 @@ function SelecionarPerfilAdminContent() {
             </Link>
           </div>
         </section>
+
+        {/* SECTION 3: ESTUDANTES / FAMÍLIA (Quando o administrador também é responsável por aluno) */}
+        {activeAlunos.length > 0 && (
+          <section className="animate-reveal delay-2">
+            <div className="portal-section-header">
+              <h2 className="portal-section-title">
+                <Users size={16} strokeWidth={2.5} style={{ color: '#10b981' }} />
+                Acesso Familiar
+              </h2>
+              <span className="portal-section-badge" style={{ color: '#10b981', background: 'rgba(16, 185, 129, 0.08)', borderColor: 'rgba(16, 185, 129, 0.15)' }}>
+                {activeAlunos.length} Aluno{activeAlunos.length !== 1 && 's'}
+              </span>
+            </div>
+
+            <div className="cards-column">
+              {activeAlunos.map((student) => {
+                const rawName = student.turmaNome || student.turma || 'S/T'
+                const cleanTurma = rawName.split('-')[0].trim().replace(/^Turma\s+/i, '').trim()
+
+                return (
+                  <Link
+                    key={student.id}
+                    href={`/agenda-digital/${student.id}/${redirectTarget}`}
+                    onClick={() => void triggerHaptic('selection')}
+                    className="portal-modern-card"
+                  >
+                    <div className="card-avatar-container" style={{ padding: 0 }}>
+                      {student.foto ? (
+                        <img src={student.foto} alt={student.nome} loading="lazy" decoding="async" className="card-avatar-img" />
+                      ) : (
+                        getInitials(student.nome || 'Aluno')
+                      )}
+                    </div>
+
+                    <div className="card-info">
+                      <h3 className="card-title">{formatShortName(student.nome)}</h3>
+                      <div className="card-subtitle">
+                        <span className="card-subtitle-tag" style={{ color: '#10b981', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <GraduationCap size={12} strokeWidth={2.3} />
+                          Aluno
+                        </span>
+                        <span className="card-dot-separator" />
+                        <span className="card-subtitle-desc">{cleanTurma || 'Estudante'}</span>
+                      </div>
+                    </div>
+
+                    <div className="card-actions-wrapper">
+                      <div className="chevron-circle-btn">
+                        <ChevronRight size={18} strokeWidth={2.5} />
+                      </div>
+                    </div>
+                  </Link>
+                )
+              })}
+            </div>
+          </section>
+        )}
 
         {/* ACTION BUTTONS (LADO A LADO) */}
         <div className="ad-footer-actions animate-reveal delay-2" style={{ marginTop: 24, paddingBottom: 32 }}>

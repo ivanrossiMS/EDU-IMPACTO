@@ -260,6 +260,10 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
 
   const queryClient = useQueryClient()
   const pathname = usePathname() || ''
+  const isEntryRouterPage =
+    pathname === '/agenda-digital' ||
+    pathname.includes('/agenda-digital/selecionar-aluno') ||
+    pathname.includes('/agenda-digital/selecionar-perfil-admin')
   // As páginas filhas dedicadas (/colaborador/comunicados, /admin/comunicados, /[slug]/comunicados) já gerenciam seu próprio useQueryComunicados.
   // O Provider só precisa carregar comunicados no Dashboard geral ou na visão de detalhes de pessoa.
   const isDedicatedComunicadosPage = pathname.includes('/comunicados')
@@ -348,7 +352,7 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
 
   // Módulos desativados/otimizados
   const [chatsList, setChatsList] = useState<ADChat[]>([])
-  const [chatGroups, setChatGroups, { loading: chatGroupsLoading }] = useSupabaseArray<ADChatGroup>('agenda/grupos', [], { enabled: pathname.startsWith('/agenda-digital'), refreshIntervalMs: 0 })
+  const [chatGroups, setChatGroups, { loading: chatGroupsLoading }] = useSupabaseArray<ADChatGroup>('agenda/grupos', [], { enabled: pathname.startsWith('/agenda-digital') && !isEntryRouterPage, refreshIntervalMs: 0 })
   const [messagesArray, setMessagesArray] = useState<any[]>([])
   const chatsLoading = false;
   const messagesLoading = false;
@@ -403,6 +407,7 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
 
   const BANNER_STORAGE_KEY = 'impacto_ad_banner'
   const CONFIG_STORAGE_KEY = 'impacto_ad_config'
+  const CONFIG_TS_STORAGE_KEY = 'impacto_ad_config_ts'
 
   // Helper síncrono para obter banner em 0ms do cache local
   const getInitialBanner = (): string | null => {
@@ -505,11 +510,26 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
   // SWR (Stale-While-Revalidate): Carrega dados frescos em background e atualiza o cache
   useEffect(() => {
     let isSubscribed = true
+    const hasCachedConfig = typeof window !== 'undefined' && Boolean(localStorage.getItem(CONFIG_STORAGE_KEY))
+    let isCacheFresh = false
+    if (hasCachedConfig) {
+      setIsLoaded(true)
+      try {
+        const rawTs = localStorage.getItem(CONFIG_TS_STORAGE_KEY)
+        if (rawTs && Date.now() - Number(rawTs) < 60_000) {
+          isCacheFresh = true
+        }
+      } catch (_) {}
+    }
+    if (isCacheFresh) {
+      return () => { isSubscribed = false }
+    }
     const loadConfig = async () => {
       try {
         const res = await fetch('/api/configuracoes?chaves=ad_banner,ad_config', {
           headers: { 'Accept': 'application/json' },
-          priority: 'high' as any
+          priority: 'high' as any,
+          ...(hasCachedConfig ? ({ background: true } as any) : {})
         })
         if (res.ok && isSubscribed) {
           const db = await res.json()
@@ -563,6 +583,11 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
             setAdConfig(sanitizedConfig)
             try {
               localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(sanitizedConfig))
+              localStorage.setItem(CONFIG_TS_STORAGE_KEY, String(Date.now()))
+            } catch (_) {}
+          } else {
+            try {
+              localStorage.setItem(CONFIG_TS_STORAGE_KEY, String(Date.now()))
             } catch (_) {}
           }
         }

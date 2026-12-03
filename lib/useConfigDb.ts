@@ -136,7 +136,9 @@ export function invalidateConfigCache(chave?: string): void {
  * - Stale-while-revalidate pattern
  * - Falls back gracefully to defaultValue on error or empty DB
  */
-export function useConfigDb<T>(chave: string, defaultValue: T[] = []) {
+export function useConfigDb<T>(chave: string, defaultValue: T[] = [], options?: { enabled?: boolean }) {
+  const enabled = options?.enabled !== false
+
   // Start with cached value if available — avoids any loading flash
   const getCachedOrDefault = (): T[] => {
     const cached = configCache.data[chave]
@@ -147,7 +149,7 @@ export function useConfigDb<T>(chave: string, defaultValue: T[] = []) {
   }
 
   const [data, setDataState] = useState<T[]>(getCachedOrDefault)
-  const [loading, setLoading] = useState(!configCache.resolved)
+  const [loading, setLoading] = useState(enabled ? !configCache.resolved : false)
   const [error, setError] = useState<string | null>(null)
   const isMounted = useRef(true)
 
@@ -158,6 +160,11 @@ export function useConfigDb<T>(chave: string, defaultValue: T[] = []) {
 
   // ── Fetch from shared bulk cache on mount & reconnect ──────────────────────
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false)
+      return
+    }
+
     let cancelled = false
 
     const loadConfigs = () => {
@@ -235,7 +242,7 @@ export function useConfigDb<T>(chave: string, defaultValue: T[] = []) {
         reconnectHandlers.delete(handleReconnect)
       }
     }
-  }, [chave]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chave, enabled]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Persist to Supabase + update local state + invalidate cache ────────────
   const persist = useCallback(async (next: T[]) => {

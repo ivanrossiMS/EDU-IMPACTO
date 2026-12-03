@@ -39,6 +39,7 @@ import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
 
 interface RealtimeProviderProps {
   children?: React.ReactNode
+  defer?: boolean
 }
 
 declare global {
@@ -52,7 +53,7 @@ declare global {
   }
 }
 
-export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
+export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProviderProps) {
   const router = useRouter()
   const queryClient = useQueryClient()
   const params = useParams<{ slug: string }>()
@@ -119,9 +120,12 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
       } catch (_) {}
     }
 
-    getMeusAlunosDedup()
-      .then(data => {
-        if (Array.isArray(data)) {
+    let cancelled = false
+    const runFetch = () => {
+      if (cancelled) return
+      getMeusAlunosDedup()
+        .then(data => {
+          if (cancelled || !Array.isArray(data)) return
           setMeusAlunos(data)
           if (data.length > 0) {
             try {
@@ -135,10 +139,18 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
               })
             } catch (_) {}
           }
-        }
-      })
-      .catch(() => {})
-  }, [hydrated, currentUser?.id, (currentUser as any)?.responsavel_id, currentUser?.email])
+        })
+        .catch(() => {})
+    }
+
+    const timer = defer ? setTimeout(runFetch, 900) : null
+    if (!defer) runFetch()
+
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [hydrated, currentUser?.id, (currentUser as any)?.responsavel_id, currentUser?.email, defer])
 
   const [extraStaffIds, setExtraStaffIds] = useState<string[]>([])
 
@@ -154,7 +166,7 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
       currentUser?.perfil === 'Família' ||
       currentUser?.cargo === 'Aluno' ||
       currentUser?.cargo === 'Responsável'
-    if (isLikelyFamily) return
+    if (isLikelyFamily || defer) return
 
     // Busca da sessão do Supabase Auth caso o localStorage não tenha hidratado com colaborador_id
     supabase.auth.getUser().then((res: any) => {
@@ -164,7 +176,7 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
         setExtraStaffIds([String(cId).replace(/^f_?/, '').trim().toLowerCase()])
       }
     }).catch(() => {})
-  }, [currentUser?.id, currentUser?.colaborador_id, currentUser?.system_user_id, currentUser?.perfil, currentUser?.cargo])
+  }, [currentUser?.id, currentUser?.colaborador_id, currentUser?.system_user_id, currentUser?.perfil, currentUser?.cargo, defer])
 
   const isStaffUser = Boolean(
     currentUser?.colaborador_id ||
@@ -303,20 +315,28 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
   useEffect(() => {
     if (!currentUser?.id) return
 
-    notificationService
-      .syncUser(currentUser, {
-        meusAlunos,
-        alunoId,
-        turmaNome,
-        alunoObj,
-        extraStaffIds,
-        hasDualAccess,
-      })
-      .catch(err => {
-        console.warn('[AgendaRealtime] Erro ao sincronizar metadados no OneSignal:', err)
-      })
+    const runSync = () => {
+      notificationService
+        .syncUser(currentUser, {
+          meusAlunos,
+          alunoId,
+          turmaNome,
+          alunoObj,
+          extraStaffIds,
+          hasDualAccess,
+        })
+        .catch(err => {
+          console.warn('[AgendaRealtime] Erro ao sincronizar metadados no OneSignal:', err)
+        })
+    }
+
+    if (defer) {
+      const timer = setTimeout(runSync, 1200)
+      return () => clearTimeout(timer)
+    }
+    runSync()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.id, responsavelId, alunoId, turmaNome, meusAlunos.length])
+  }, [currentUser?.id, responsavelId, alunoId, turmaNome, meusAlunos.length, defer])
 
   // No aplicativo nativo (iOS / Android), solicita permissão de notificações push
   // EXCLUSIVAMENTE quando o usuário entra no módulo Agenda Digital.
@@ -1509,7 +1529,7 @@ export function AgendaRealtimeProvider({ children }: RealtimeProviderProps) {
     initTimer = setTimeout(() => {
       initTimer = null
       if (isMounted) subscribeMainChannel()
-    }, 180)
+    }, defer ? 1200 : 180)
 
     return () => {
       isMounted = false

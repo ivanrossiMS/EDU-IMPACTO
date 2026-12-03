@@ -47,6 +47,7 @@ import { supabase } from '@/lib/supabase'
 import { apiFetch } from '@/lib/api/apiClient'
 import { useData } from '@/lib/dataContext'
 import { isCobrancaPaidStatus } from '@/lib/cobrancasUtils'
+import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 
 interface AutorizacaoWidgetProps {
   autorizacao: AutorizacaoData
@@ -332,12 +333,7 @@ export function AutorizacaoWidget({
         if (sp.get('espelhar_aluno') === 'true') return true
       } catch (_) {}
     }
-    if (
-      currentUser?.cargo === 'Aluno' ||
-      currentUser?.perfil === 'Aluno' ||
-      currentUser?.userType === 'aluno' ||
-      (currentUser?.aluno_id && currentUser?.cargo !== 'Responsável' && currentUser?.perfil !== 'Responsável' && currentUser?.perfil !== 'Família' && !currentUser?.responsavel_id)
-    ) {
+    if (isStandaloneStudentSession(currentUser)) {
       return true
     }
     return false

@@ -127,9 +127,14 @@ export function FloatingChat() {
   const studentFromUser = (currentUser as any)?.aluno_id ? String((currentUser as any).aluno_id) : ''
 
   const activeAlunoId = slugFromParam || slugFromPath || studentFromCtx || studentFromUser || undefined
+  const isSelectionRoute = Boolean(
+    pathname?.includes('/selecionar-aluno') ||
+    pathname?.includes('/selecionar-perfil-admin') ||
+    pathname === '/agenda-digital'
+  )
 
   // Ativar ouvinte Realtime para sons, push e badges em toda a Agenda Digital
-  useChatRealtime(activeAlunoId)
+  useChatRealtime(activeAlunoId, { defer: isSelectionRoute })
 
   const userPerfil = ((currentUser as any)?.perfil || '').trim()
   const userCargo = ((currentUser as any)?.cargo || '').trim()

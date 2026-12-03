@@ -80,15 +80,15 @@ interface RelatoriosContextState {
 
 const RelatoriosContext = createContext<RelatoriosContextState | null>(null)
 
-export function RelatoriosProvider({ children }: { children: ReactNode }) {
+export function RelatoriosProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const { currentUser } = useApp()
-  const isFamily = currentUser?.perfil === 'Família' || currentUser?.cargo === 'Aluno' || currentUser?.cargo === 'Responsável'
+  const isFamily = currentUser?.perfil === 'Família' || currentUser?.perfil === 'Responsável' || currentUser?.cargo === 'Aluno' || currentUser?.cargo === 'Responsável'
   const isStaffAdmin = currentUser?.perfil === 'Administrador' || currentUser?.perfil === 'Diretor Geral' || currentUser?.cargo === 'Administrador Master' || currentUser?.perfil === 'Admin' || currentUser?.perfil === 'Coordenador'
 
   // Using useSupabaseArray to sync directly with Supabase via the API routes we just created
-  const [templates, setTemplates] = useSupabaseArray<ReportTemplate>('agenda/relatorios_templates', [], { enabled: !isFamily })
-  const [records, setRecords] = useSupabaseArray<ReportRecord>('agenda/relatorios_records', [], { enabled: !isFamily && Boolean(isStaffAdmin) })
-  const [logs, setLogs] = useSupabaseArray<any>('agenda/relatorios_logs', [], { enabled: !isFamily && Boolean(isStaffAdmin) })
+  const [templates, setTemplates] = useSupabaseArray<ReportTemplate>('agenda/relatorios_templates', [], { enabled: enabled && !isFamily })
+  const [records, setRecords] = useSupabaseArray<ReportRecord>('agenda/relatorios_records', [], { enabled: enabled && !isFamily && Boolean(isStaffAdmin) })
+  const [logs, setLogs] = useSupabaseArray<any>('agenda/relatorios_logs', [], { enabled: enabled && !isFamily && Boolean(isStaffAdmin) })
 
   const addLog = async (action: string, details: string) => {
     const newLog = { 

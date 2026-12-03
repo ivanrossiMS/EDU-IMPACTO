@@ -34,6 +34,29 @@ export function isFamilyOrStudent(user?: { perfil?: string; cargo?: string } | n
 }
 
 /**
+ * Verifica se a sessão autenticada pertence estritamente a um perfil de Aluno
+ * (nunca a um colaborador/administrador nem a um responsável).
+ */
+export function isStandaloneStudentSession(user?: {
+  perfil?: string
+  cargo?: string
+  userType?: string
+  aluno_id?: string
+  responsavel_id?: string
+  colaborador_id?: string
+  system_user_id?: string
+} | null): boolean {
+  if (!user) return false
+  if (user.colaborador_id || user.system_user_id || user.responsavel_id) return false
+  const p = NORMALIZE(user.perfil)
+  const c = NORMALIZE(user.cargo)
+  if (p === 'aluno' || c === 'aluno' || user.userType === 'aluno') return true
+  if (p === 'responsavel' || c === 'responsavel' || p === 'familia') return false
+  if (!isFamilyOrStudent(user) && (p || c)) return false
+  return Boolean(user.aluno_id)
+}
+
+/**
  * Retorna o destino exato dentro da Agenda Digital de acordo com o papel do usuário.
  */
 export function getAgendaDigitalDestination(user: any): string {
@@ -63,7 +86,13 @@ export function getAgendaDigitalDestination(user: any): string {
   ].includes(cargo)
 
   if (isAdmin) {
-    if (perfil === 'Diretor Geral' || cargo === 'Administrador Master' || perfil === 'Administrador') {
+    if (
+      perfil === 'Diretor Geral' ||
+      cargo === 'Administrador Master' ||
+      perfil === 'Administrador' ||
+      user.hasDualRole ||
+      user.responsavel_id
+    ) {
       return '/agenda-digital/selecionar-perfil-admin'
     }
     return '/agenda-digital/admin'

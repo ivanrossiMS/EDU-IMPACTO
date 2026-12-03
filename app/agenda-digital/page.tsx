@@ -114,6 +114,9 @@ function AgendaDigitalIndexContent() {
       const perfil = currentUserPerfil || currentUser.perfil || ''
       const cargo = currentUser.cargo || ''
       const isAdmin = ADMIN_ROLES.includes(perfil) || ADMIN_ROLES.includes(cargo)
+      const isActiveStatus = String((currentUser as any)?.status || 'ativo').trim().toLowerCase() !== 'inativo';
+      const isStaff = isActiveStatus && !['Família', 'Responsável', 'Aluno'].includes(perfil) && !['Responsável', 'Aluno'].includes(cargo);
+      const hasDualRole = isStaff && Boolean(currentUser.hasDualRole || currentUser.responsavel_id);
       const perfilDestino = searchParams.get('perfil_destino')
       const redirect = searchParams.get('redirect') || 'comunicados'
       const paramStr = searchParams.toString() ? `?${searchParams.toString()}` : ''
@@ -127,18 +130,13 @@ function AgendaDigitalIndexContent() {
       
       if (isAdmin) {
         clearTimeout(failsafeTimer);
-        if (perfil === 'Diretor Geral' || cargo === 'Administrador Master' || perfil === 'Administrador') {
+        if (perfil === 'Diretor Geral' || cargo === 'Administrador Master' || perfil === 'Administrador' || hasDualRole) {
           router.replace('/agenda-digital/selecionar-perfil-admin')
         } else {
           router.replace(searchParams.get('redirect') ? `/agenda-digital/admin/${searchParams.get('redirect')}` : '/agenda-digital/admin')
         }
         return;
       }
-
-      // Para colaboradores ativos que NÃO são alunos nem família
-      const isActiveStatus = String((currentUser as any)?.status || 'ativo').trim().toLowerCase() !== 'inativo';
-      const isStaff = isActiveStatus && !['Família', 'Responsável', 'Aluno'].includes(perfil) && !['Responsável', 'Aluno'].includes(cargo);
-      const hasDualRole = isStaff && Boolean(currentUser.hasDualRole || currentUser.responsavel_id);
 
       // Se é colaborador puro (sem filhos/responsável vinculados), vai direto para colaborador sem esperar
       if (isStaff && !hasDualRole) {
@@ -168,7 +166,11 @@ function AgendaDigitalIndexContent() {
               const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.data) ? parsed.data : null);
               if (list && list.length === 1 && list[0]?.id) {
                 clearTimeout(failsafeTimer);
-                router.replace(`/agenda-digital/${list[0].id}/${redirect}${paramStr}`);
+                if (isStaff) {
+                  router.replace(`/agenda-digital/selecionar-aluno${paramStr}`);
+                } else {
+                  router.replace(`/agenda-digital/${list[0].id}/${redirect}${paramStr}`);
+                }
                 return;
               }
               if (list && list.length > 1) {
@@ -186,7 +188,11 @@ function AgendaDigitalIndexContent() {
             try {
               localStorage.setItem(userCacheKey, JSON.stringify(data));
             } catch (_) {}
-            router.replace(`/agenda-digital/${data[0].id}/${redirect}${paramStr}`);
+            if (isStaff) {
+              router.replace(`/agenda-digital/selecionar-aluno${paramStr}`);
+            } else {
+              router.replace(`/agenda-digital/${data[0].id}/${redirect}${paramStr}`);
+            }
             return;
           }
           if (Array.isArray(data) && data.length === 0 && isStaff) {

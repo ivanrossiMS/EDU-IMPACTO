@@ -32,7 +32,7 @@ const WEEK_DAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
 function parseCallDateSafe(rawDate: string): Date | null {
   if (!rawDate) return null
   const normalized =
-    rawDate.includes('T') && !rawDate.endsWith('Z') && !rawDate.includes('-') && !rawDate.includes('+')
+    rawDate.includes('T') && !rawDate.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(rawDate)
       ? `${rawDate}-04:00`
       : rawDate
   const d = new Date(normalized)

@@ -21,7 +21,7 @@ export async function GET(request: Request) {
       const [y, m, d] = dateParam.split('-').map(Number)
       refDate = new Date(y, m - 1, d, 12, 0, 0)
     } else {
-      const spDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+      const spDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Campo_Grande', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
       const [y, m, d] = spDateStr.split('-').map(Number)
       refDate = new Date(y, m - 1, d, 12, 0, 0)
     }

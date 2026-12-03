@@ -1,4 +1,5 @@
 import { supabaseServer } from '@/lib/supabaseServer'
+import { invalidateMeusAlunosServerCache } from '@/lib/server/meusAlunosServerCache'
 
 interface CacheEntry<T> {
   data: T
@@ -161,6 +162,7 @@ export const lightweightAlunosCache = new Map<string, { data: any; ts: number }>
 export function invalidateAlunosCache() {
   activeAlunosCache = null
   lightweightAlunosCache.clear()
+  invalidateMeusAlunosServerCache()
 }
 
 /**

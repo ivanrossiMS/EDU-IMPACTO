@@ -247,32 +247,49 @@ export async function GET(request: Request) {
     );
   }
 
-  // Resolve user photo: prioritize user_metadata, then responsaveis, alunos, or system_users
-  const resolvedPhoto = 
-    user.user_metadata?.foto || 
-    user.user_metadata?.fotoUrl || 
-    dbResp?.foto || 
-    dbResp?.dados?.foto || 
-    dbAluno?.foto || 
-    dbAluno?.dados?.foto || 
-    dbUser?.dados?.foto || 
-    dbUser?.foto || 
-    null;
+  // Combine top-level auth data (id, email) with user_metadata and database fields
+  const hasStaffRole = Boolean(dbUser && (dbUser.perfil || dbUser.cargo) && String(dbUser.status || 'ativo').trim().toLowerCase() !== 'inativo');
+  const ownAluno = (!hasStaffRole && !dbResp) ? dbAluno : null;
+  const hasFamilyRole = Boolean(dbResp || ownAluno);
+  const isDualRole = Boolean(hasStaffRole && Boolean(dbResp));
+
+  // Resolve user photo: colaborador/responsável nunca deve herdar foto do aluno por e-mail compartilhado
+  const rawMetaPhoto = user.user_metadata?.foto || user.user_metadata?.fotoUrl || null;
+  const studentPhotosToExclude = new Set(
+    (hasStaffRole || dbResp)
+      ? [dbAluno?.foto, dbAluno?.dados?.foto].filter(Boolean).map(String)
+      : []
+  );
+  const safeMetaPhoto = rawMetaPhoto && !studentPhotosToExclude.has(String(rawMetaPhoto))
+    ? rawMetaPhoto
+    : null;
+
+  const resolvedPhoto = hasStaffRole
+    ? (dbUser?.dados?.foto || dbUser?.foto || dbResp?.foto || dbResp?.dados?.foto || safeMetaPhoto || null)
+    : dbResp
+      ? (dbResp?.foto || dbResp?.dados?.foto || safeMetaPhoto || null)
+      : (ownAluno?.foto || ownAluno?.dados?.foto || rawMetaPhoto || null);
 
   // Auto-sync between user_metadata and database tables (only short/hosted URLs to prevent JWT overflow)
-  const isShortUrl = resolvedPhoto && !resolvedPhoto.startsWith('data:') && resolvedPhoto.length <= 500;
-  if (isShortUrl && !user.user_metadata?.foto) {
+  const isShortUrl = Boolean(resolvedPhoto && !resolvedPhoto.startsWith('data:') && resolvedPhoto.length <= 500);
+  const currentMetaFoto = user.user_metadata?.foto || null;
+  const pollutedMetaFoto = Boolean(currentMetaFoto && studentPhotosToExclude.has(String(currentMetaFoto)));
+
+  if (isShortUrl && (!currentMetaFoto || pollutedMetaFoto)) {
     void supabaseAdmin.auth.admin
       .updateUserById(user.id, { user_metadata: { ...(user.user_metadata || {}), foto: resolvedPhoto } })
       .catch(() => {});
-  } else if (user.user_metadata?.foto && (user.user_metadata.foto.startsWith('data:') || user.user_metadata.foto.length > 500)) {
-    // Purge bloated base64 from auth user metadata to maintain healthy headers
+  } else if (
+    pollutedMetaFoto ||
+    (currentMetaFoto && (currentMetaFoto.startsWith('data:') || currentMetaFoto.length > 500))
+  ) {
+    // Purge bloated base64 or student-polluted photo from auth user metadata
     void supabaseAdmin.auth.admin
       .updateUserById(user.id, { user_metadata: { ...(user.user_metadata || {}), foto: null } })
       .catch(() => {});
   }
 
-  if (dbUser && resolvedPhoto) {
+  if (dbUser && resolvedPhoto && !studentPhotosToExclude.has(String(resolvedPhoto))) {
     if (dbUser.dados?.foto !== resolvedPhoto) {
       const updatedDados = { ...(dbUser.dados || {}), foto: resolvedPhoto };
       void (async () => {
@@ -291,36 +308,33 @@ export async function GET(request: Request) {
     }
   }
 
-  // Combine top-level auth data (id, email) with user_metadata and database fields
-  const hasStaffRole = Boolean(dbUser && (dbUser.perfil || dbUser.cargo) && String(dbUser.status || 'ativo').trim().toLowerCase() !== 'inativo');
-  const hasFamilyRole = Boolean(dbResp || dbAluno);
-  const isDualRole = Boolean(hasStaffRole && hasFamilyRole);
   const effectivePerfil = hasStaffRole && dbUser?.perfil
     ? dbUser.perfil
-    : (dbResp || dbAluno ? 'Família' : (user.user_metadata?.perfil || 'Família'));
+    : (dbResp || ownAluno ? 'Família' : (user.user_metadata?.perfil || 'Família'));
   const effectiveCargo = hasStaffRole && dbUser?.cargo
     ? dbUser.cargo
-    : (dbResp ? 'Responsável' : (dbAluno ? 'Aluno' : (user.user_metadata?.cargo || 'Responsável')));
+    : (dbResp ? 'Responsável' : (ownAluno ? 'Aluno' : (user.user_metadata?.cargo || 'Responsável')));
 
   const userData = {
     ...user.user_metadata,
     id: user.id,
     email: user.email,
-    nome: dbResp?.nome || dbAluno?.nome || dbUser?.nome || user.user_metadata?.nome || user.email?.split('@')[0],
+    nome: dbResp?.nome || ownAluno?.nome || dbUser?.nome || user.user_metadata?.nome || user.email?.split('@')[0],
     foto: resolvedPhoto,
     perfil: effectivePerfil,
     cargo: effectiveCargo,
-    status: hasStaffRole ? (dbUser?.status || 'ativo') : (dbAluno?.status ? dbAluno.status : 'ativo'),
+    status: hasStaffRole ? (dbUser?.status || 'ativo') : (ownAluno?.status ? ownAluno.status : 'ativo'),
     colaborador_id: hasStaffRole && dbUser?.id ? dbUser.id : '',
     system_user_id: hasStaffRole && dbUser?.id ? dbUser.id : '',
     hasDualRole: isDualRole,
     responsavel_id: dbResp?.id || '',
-    aluno_id: dbAluno?.id || '',
+    aluno_id: ownAluno?.id || '',
   };
 
   // Corrige app_metadata e user_metadata no Supabase Auth sempre que houver dessincronização (ex: colaborador inativado)
-  const expectedRoleType = hasStaffRole ? 'staff' : (dbAluno && !dbResp ? 'aluno' : 'responsavel');
+  const expectedRoleType = hasStaffRole ? 'staff' : (ownAluno && !dbResp ? 'aluno' : 'responsavel');
   const expectedSysId = hasStaffRole && dbUser?.id ? dbUser.id : null;
+  const expectedAlunoId = ownAluno?.id || null;
   const currentMeta = user.user_metadata || {};
   const currentAppMeta = user.app_metadata || {};
   const metadataOutOfSync =
@@ -329,11 +343,13 @@ export async function GET(request: Request) {
     currentMeta.cargo !== effectiveCargo ||
     (currentMeta.colaborador_id || null) !== expectedSysId ||
     (currentMeta.system_user_id || null) !== expectedSysId ||
+    (currentMeta.aluno_id || null) !== expectedAlunoId ||
     currentAppMeta.role_type !== expectedRoleType ||
     currentAppMeta.perfil !== effectivePerfil ||
     currentAppMeta.cargo !== effectiveCargo ||
     (currentAppMeta.system_user_id || null) !== expectedSysId ||
-    (currentAppMeta.colaborador_id || null) !== expectedSysId;
+    (currentAppMeta.colaborador_id || null) !== expectedSysId ||
+    (currentAppMeta.aluno_id || null) !== expectedAlunoId;
 
   if (metadataOutOfSync) {
     void supabaseAdmin.auth.admin
@@ -346,7 +362,7 @@ export async function GET(request: Request) {
           system_user_id: expectedSysId,
           colaborador_id: expectedSysId,
           ...(dbResp?.id ? { responsavel_id: dbResp.id } : {}),
-          ...(dbAluno?.id ? { aluno_id: dbAluno.id } : {}),
+          aluno_id: expectedAlunoId,
         },
         user_metadata: {
           ...currentMeta,
@@ -356,7 +372,7 @@ export async function GET(request: Request) {
           system_user_id: expectedSysId,
           hasDualRole: isDualRole,
           ...(dbResp?.id ? { responsavel_id: dbResp.id } : {}),
-          ...(dbAluno?.id ? { aluno_id: dbAluno.id } : {}),
+          aluno_id: expectedAlunoId,
         },
       })
       .catch(() => {});

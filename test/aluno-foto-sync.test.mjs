@@ -154,14 +154,14 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
     'utf8'
   )
   assert.match(layoutPage, /ad:aluno-foto-updated/)
-  assert.match(layoutPage, /AlunoFotoSection/)
-  assert.match(layoutPage, /mode="modal-only"/)
 
   const headerCard = fs.readFileSync(
     path.join(process.cwd(), 'app/agenda-digital/[slug]/components/StudentHeaderCard.tsx'),
     'utf8'
   )
-  assert.match(headerCard, /ad:open-aluno-foto-modal/)
+  assert.match(headerCard, /\/agenda-digital\/\$\{targetSlug\}\/perfil/)
+  assert.match(headerCard, /ad:focus-aluno-foto-section/)
+  assert.doesNotMatch(headerCard, /ad:open-aluno-foto-modal/)
   assert.doesNotMatch(headerCard, /isOnPerfilPage/)
 
   const alunosPage = fs.readFileSync(
@@ -171,4 +171,26 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
   assert.match(alunosPage, /gestao_alunos_realtime_sync/)
   assert.match(alunosPage, /compressStudentPhotoDirectJpeg/)
   assert.match(alunosPage, /setCachedStudentPhoto/)
+
+  // Isolamento de foto: alterar foto do aluno nunca deve alterar foto de colaborador/responsável
+  assert.match(fotoApi, /isStrictStudentAuth/)
+  assert.match(fotoApi, /appMeta\.role_type === 'aluno'/)
+  assert.match(fotoApi, /!meta\.colaborador_id/)
+  assert.match(fotoApi, /!meta\.responsavel_id/)
+  assert.match(fotoSection, /isStandaloneStudentSession/)
+  assert.match(fotoSection, /isStrictStudentSession/)
+
+  const authMeApi = fs.readFileSync(
+    path.join(process.cwd(), 'app/api/auth/me/route.ts'),
+    'utf8'
+  )
+  assert.match(authMeApi, /const ownAluno = \(!hasStaffRole && !dbResp\) \? dbAluno : null/)
+  assert.match(authMeApi, /studentPhotosToExclude/)
+  assert.match(authMeApi, /pollutedMetaFoto/)
+
+  const moduleRouting = fs.readFileSync(
+    path.join(process.cwd(), 'lib/auth/moduleRouting.ts'),
+    'utf8'
+  )
+  assert.match(moduleRouting, /export function isStandaloneStudentSession/)
 })

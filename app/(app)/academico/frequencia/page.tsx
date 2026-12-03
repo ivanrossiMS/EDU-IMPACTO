@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { PresStatus, getTurmaSchedule, calcularFrequenciaDia, getFirstPresentTempoIndex } from '@/lib/frequenciaEngine'
+import { buildSchoolLocalIso } from '@/lib/saidaTimezoneUtils'
 import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { SyncAcessosModal } from '@/components/portaria/SyncAcessosModal'
 
@@ -73,22 +74,17 @@ function formatTimeFromIso(isoStr?: string): string | undefined {
   return undefined
 }
 
+function getCampoGrandeNowTime(): string {
+  return new Date().toLocaleTimeString('pt-BR', {
+    timeZone: 'America/Campo_Grande',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+
 function getLocalIsoString(dia: string, hora: string): string {
-  if (!dia || !hora) return new Date().toISOString()
-  try {
-    const [yyyy, mm, dd] = dia.split('-').map(Number)
-    const [hh, min] = hora.split(':').map(Number)
-    const d = new Date(yyyy, mm - 1, dd, hh, min, 0)
-    
-    const offsetMinutes = d.getTimezoneOffset()
-    const sign = offsetMinutes > 0 ? '-' : '+'
-    const absMinutes = Math.abs(offsetMinutes)
-    const offsetHours = String(Math.floor(absMinutes / 60)).padStart(2, '0')
-    const offsetMins = String(absMinutes % 60).padStart(2, '0')
-    return `${dia}T${hora.slice(0, 5)}:00${sign}${offsetHours}:${offsetMins}`
-  } catch {
-    return `${dia}T${hora.slice(0, 5)}:00`
-  }
+  return buildSchoolLocalIso(dia, hora)
 }
 
 function normalizeSearchText(val: any): string {
@@ -646,21 +642,9 @@ function renderRegrasModal(isOpen: boolean, onClose: () => void) {
 
 function formatHoraCatraca(dataHoraStr: string | null): string | null {
   if (!dataHoraStr) return null;
+  const formatted = formatTimeFromIso(dataHoraStr);
+  if (formatted) return formatted;
   const s = String(dataHoraStr).trim();
-  if (/^\d{2}:\d{2}(:\d{2})?$/.test(s)) {
-    return s.slice(0, 5);
-  }
-  try {
-    const d = new Date(s);
-    if (!isNaN(d.getTime())) {
-      return new Intl.DateTimeFormat('pt-BR', {
-        timeZone: 'America/Sao_Paulo',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false
-      }).format(d);
-    }
-  } catch {}
   return s.length >= 5 ? s.slice(0, 5) : null;
 }
 
@@ -1657,7 +1641,7 @@ export default function FrequenciaPage() {
     if (!saidaModalData) return
     const { aluno, dia } = saidaModalData
     const quemRetirou = (customResponsavel.trim() || saidaModalResponsavel.trim()) || 'Não informado'
-    const horaSaida = saidaModalHora || new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    const horaSaida = saidaModalHora || getCampoGrandeNowTime()
     const aId = String(aluno.id)
 
     setSalvandoSaida(true)
@@ -5274,7 +5258,7 @@ export default function FrequenciaPage() {
                                 schedule.tempos.forEach((t: any) => { newStudentTempos[t.id] = 'P' })
                                 copy[aluno.id] = newStudentTempos
                                 if (!horariosEntrada[aluno.id]?.[registroManualData]) {
-                                  const nowT = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                                  const nowT = getCampoGrandeNowTime()
                                   setHorariosEntrada(p => ({
                                     ...p,
                                     [aluno.id]: { ...(p[aluno.id] || {}), [registroManualData]: padraoHorarioIndefinido ? 'indefinido' : nowT }
@@ -5394,7 +5378,7 @@ export default function FrequenciaPage() {
                                     })
 
                                     if (nextStatus === 'P' && !horariosEntrada[aluno.id]?.[registroManualData]) {
-                                      const nowT = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                                      const nowT = getCampoGrandeNowTime()
                                       setHorariosEntrada(prev => ({
                                         ...prev,
                                         [aluno.id]: { ...(prev[aluno.id] || {}), [registroManualData]: padraoHorarioIndefinido ? 'indefinido' : (infoOrigem.entrada?.horario || nowT) }
@@ -5436,7 +5420,7 @@ export default function FrequenciaPage() {
                                         <button
                                           type="button"
                                           onClick={() => {
-                                            const nowT = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                                            const nowT = getCampoGrandeNowTime()
                                             setHorariosEntrada(prev => ({
                                               ...prev,
                                               [aluno.id]: { ...(prev[aluno.id] || {}), [registroManualData]: nowT }
@@ -6528,7 +6512,7 @@ export default function FrequenciaPage() {
                               schedule.tempos.forEach(t => { newDayTempos[t.id] = 'P' })
                               let newEntrada = horariosEntrada[aluno.id]?.[dia]
                               if (!newEntrada) {
-                                const nowT = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                                const nowT = getCampoGrandeNowTime()
                                 newEntrada = nowT
                                 setHorariosEntrada(prev => ({
                                   ...prev,
@@ -6681,7 +6665,7 @@ export default function FrequenciaPage() {
 
                                 let newEntrada = horariosEntrada[aluno.id]?.[dia]
                                 if (nextStatus === 'P' && !newEntrada) {
-                                  const nowT = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                                  const nowT = getCampoGrandeNowTime()
                                   newEntrada = padraoHorarioIndefinido ? 'indefinido' : (origemInfoCompleta.entrada?.horario || nowT)
                                   setHorariosEntrada(prev => ({
                                     ...prev,
@@ -6749,7 +6733,7 @@ export default function FrequenciaPage() {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        const nowT = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                                        const nowT = getCampoGrandeNowTime()
                                         setHorariosEntrada(prev => ({
                                           ...prev,
                                           [aluno.id]: { ...(prev[aluno.id] || {}), [dia]: nowT }
@@ -6890,7 +6874,7 @@ export default function FrequenciaPage() {
                             <button
                               type="button"
                               onClick={() => {
-                                const nowT = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                                const nowT = getCampoGrandeNowTime()
                                 setSaidaModalHora(nowT)
                                 const guardias = getStudentGuardians(aluno, allResponsaveisList)
                                 setSaidaModalResponsavel(guardias.length > 0 ? `${guardias[0].name} (${guardias[0].role})` : '')

@@ -734,7 +734,7 @@ export function NotificationPopover({
     const toYmd = (iso?: string | null) => {
       if (!iso) return ''
       try {
-        const d = new Date(iso.includes('T') && !iso.endsWith('Z') && !iso.includes('-') && !iso.includes('+') ? `${iso}-04:00` : iso)
+        const d = new Date(iso.includes('T') && !iso.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(iso) ? `${iso}-04:00` : iso)
         if (!isNaN(d.getTime())) {
           return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Campo_Grande', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
         }

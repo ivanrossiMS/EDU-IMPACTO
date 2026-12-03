@@ -150,7 +150,32 @@ function getProfileExtra(userId: string): UserProfile {
   try { return JSON.parse(localStorage.getItem(`edu-profile-extra-${userId}`) ?? 'null') ?? { bio: '', telefone: '', unidade: '', foto: '' } } catch { return { bio: '', telefone: '', unidade: '', foto: '' } }
 }
 function setProfileExtra(userId: string, data: UserProfile) {
-  localStorage.setItem(`edu-profile-extra-${userId}`, JSON.stringify(data))
+  if (typeof window === 'undefined' || !userId) return
+  const key = `edu-profile-extra-${userId}`
+  // Evita estourar a cota do localStorage armazenando imagens base64 grandes no cache local
+  const sanitized: UserProfile = {
+    ...data,
+    foto:
+      data.foto && data.foto.startsWith('data:') && data.foto.length > 4096
+        ? ''
+        : data.foto,
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(sanitized))
+  } catch {
+    // Em caso de QuotaExceededError, limpa caches secundários de fotos e tenta salvar sem a foto
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i)
+        if (k && (k.startsWith('edu-profile-extra-name-') || k.startsWith('edu-student-photo-'))) {
+          localStorage.removeItem(k)
+        }
+      }
+      localStorage.setItem(key, JSON.stringify({ ...sanitized, foto: '' }))
+    } catch {
+      // Silencioso: nunca derrubar a página por limite de cota do navegador
+    }
+  }
 }
 
 // ── Seção Isolada de Troca de Senha (evita re-renderizar a página ao digitar) ──

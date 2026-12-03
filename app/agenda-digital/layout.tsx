@@ -153,7 +153,11 @@ const AGENDA_ROOT_STYLES = `
 export default function AgendaDigitalLayout({ children }: { children: React.ReactNode }) {
   const { currentUser, hydrated, loadingPath, moduleTransition } = useApp()
   const pathname = usePathname()
-  const isFamily = currentUser?.perfil === 'Família' || currentUser?.cargo === 'Aluno' || currentUser?.cargo === 'Responsável'
+  const isFamily =
+    currentUser?.perfil === 'Família' ||
+    currentUser?.perfil === 'Responsável' ||
+    currentUser?.cargo === 'Aluno' ||
+    currentUser?.cargo === 'Responsável'
   const isEntryRouterPage = Boolean(
     pathname === '/agenda-digital' ||
     pathname?.includes('/agenda-digital/selecionar-aluno') ||
@@ -180,9 +184,9 @@ export default function AgendaDigitalLayout({ children }: { children: React.Reac
   }
 
   return (
-    <DataProvider>
+    <DataProvider enabled={!isEntryRouterPage}>
       <FormulariosProvider>
-        <RelatoriosProvider>
+        <RelatoriosProvider enabled={!isEntryRouterPage}>
           <SaidaProvider enabled={!isEntryRouterPage}>
             <AgendaDigitalProvider isFamily={isFamily}>
               <AgendaDigitalLayoutInner>
@@ -209,7 +213,6 @@ function AgendaDigitalLayoutInner({ children }: { children: React.ReactNode }) {
   // 'allowed'  = usuário tem acesso
   // 'denied'   = usuário não tem acesso
   const [accessState, setAccessState] = React.useState<'checking' | 'allowed' | 'denied'>('checking')
-  const [initialReady, setInitialReady] = React.useState(false)
 
   const isSelectStudent = pathname?.includes('/agenda-digital/selecionar-aluno') || pathname?.includes('/agenda-digital/selecionar-perfil-admin')
   const isIndexPage = pathname === '/agenda-digital'
@@ -225,24 +228,20 @@ function AgendaDigitalLayoutInner({ children }: { children: React.ReactNode }) {
     }
   }, [pathname, loadingPath, setLoadingPath])
 
-  // Monitor de prontidão inicial (sem delay artificial de 350ms)
-  React.useEffect(() => {
-    if (accessState === 'allowed' && hydrated && mounted) {
-      setInitialReady(true)
-    }
-  }, [accessState, hydrated, mounted])
-
   // Failsafe de segurança para o boot inicial: nunca trava a abertura inicial por mais de 6s
   const [bootFailsafeReached, setBootFailsafeReached] = React.useState(false)
   React.useEffect(() => {
     const timer = setTimeout(() => {
       setBootFailsafeReached(true)
-      setInitialReady(true)
     }, 6000)
     return () => clearTimeout(timer)
   }, [])
 
-  const isFamily = currentUser?.perfil === 'Família' || currentUser?.cargo === 'Aluno' || currentUser?.cargo === 'Responsável'
+  const isFamily =
+    currentUser?.perfil === 'Família' ||
+    currentUser?.perfil === 'Responsável' ||
+    currentUser?.cargo === 'Aluno' ||
+    currentUser?.cargo === 'Responsável'
 
   // Verificação de acesso via useEffect — NUNCA durante render síncrono
   // Isso elimina o flash de "Acesso Negado" para usuários com permissão
@@ -332,8 +331,7 @@ function AgendaDigitalLayoutInner({ children }: { children: React.ReactNode }) {
   const isInitialBootLoading = !bootFailsafeReached && (
     !mounted ||
     !hydrated ||
-    accessState === 'checking' ||
-    !initialReady
+    accessState === 'checking'
   )
 
   const isMasterLoading =
@@ -417,8 +415,8 @@ function AgendaDigitalLayoutInner({ children }: { children: React.ReactNode }) {
 
         </div>
         
-        <FloatingChat />
-        <AgendaRealtimeProvider />
+        {!isIndexPage && <FloatingChat />}
+        {!isIndexPage && <AgendaRealtimeProvider defer={isSelectStudent} />}
         <AgendaLuxuryLoader isLoading={isMasterLoading && !moduleTransition} statusText={currentStatusText} />
       </div>
     </>

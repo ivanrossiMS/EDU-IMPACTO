@@ -1650,7 +1650,7 @@ const DataContext = createContext<DataState>({
 
 import { ADIANTAMENTOS } from './data'
 
-export function DataProvider({ children }: { children: React.ReactNode }) {
+export function DataProvider({ children, enabled = true }: { children: React.ReactNode; enabled?: boolean }) {
   useEffect(() => {
     const stored = localStorage.getItem(KEYS.version)
     if (stored !== DATA_VERSION) {
@@ -1677,30 +1677,33 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   // (alunos, titulos, contas-pagar, caixas, funcionários foram desacoplados para SWR Regional nas próprias telas para não travar Context global)
   const pathname = usePathname()
   const isTarefasRoute = Boolean(
+    enabled &&
     pathname &&
       (pathname.startsWith('/dashboard') ||
         pathname.startsWith('/tarefas') ||
         pathname.startsWith('/administrativo/manutencao'))
   )
   const isEventosAgendaRoute = Boolean(
+    enabled &&
     pathname &&
       (pathname.startsWith('/dashboard') ||
         pathname.startsWith('/calendario') ||
         pathname.startsWith('/agenda-digital/admin'))
   )
   const isOcorrenciasRoute = Boolean(
+    enabled &&
     pathname &&
       (pathname.startsWith('/dashboard') ||
         pathname.startsWith('/agenda-digital/admin'))
   )
-  const isRhOrConfigRoute = Boolean(pathname && (pathname.startsWith('/rh') || pathname.startsWith('/configuracoes')))
+  const isRhOrConfigRoute = Boolean(enabled && pathname && (pathname.startsWith('/rh') || pathname.startsWith('/configuracoes')))
 
-  const [turmas, setTurmas, { loading: turmasLoading }] = useSupabaseArray<Turma>('turmas')
+  const [turmas, setTurmas, { loading: turmasLoading }] = useSupabaseArray<Turma>('turmas', [], { enabled })
   const [leads, setLeads] = useState<Lead[]>([])
   
   const [comunicados, setComunicados] = useState<Comunicado[]>([])
   const [tarefas, setTarefas] = useSupabaseArray<Tarefa>('tarefas', [], { enabled: isTarefasRoute })
-  const [mantenedores, setMantenedores] = useSupabaseArray<Mantenedor>('configuracoes/mantenedores')
+  const [mantenedores, setMantenedores] = useSupabaseArray<Mantenedor>('configuracoes/mantenedores', [], { enabled })
   const [eventosAgenda, setEventosAgenda, { setLocal: setLocalEventosAgenda }] = useSupabaseArray<EventoAgenda>('agenda/eventos', [], { enabled: isEventosAgendaRoute })
   const [ocorrencias, setOcorrencias] = useSupabaseArray<Ocorrencia>('ocorrencias', [], { enabled: isOcorrenciasRoute })
   const [transferencias, setTransferencias] = useState<Transferencia[]>([])
@@ -1708,19 +1711,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [lancamentosNota, setLancamentosNota] = useState<LancamentoNota[]>([])
   // Config Pedagógico
   // ── CONFIGURAÇÕES PEDAGÓGICAS — persistidas em Supabase (tabela configuracoes) ──
-  const { data: cfgTurnos, setData: setCfgTurnos } = useConfigDb<ConfigTurno>('cfgTurnos')
-  const { data: cfgSituacaoAluno, setData: setCfgSituacaoAluno } = useConfigDb<ConfigSituacaoAluno>('cfgSituacaoAluno')
-  const { data: cfgGruposAlunos, setData: setCfgGruposAlunos } = useConfigDb<ConfigGrupoAluno>('cfgGruposAlunos')
-  const { data: cfgDisciplinas, setData: setCfgDisciplinas } = useConfigDb<ConfigDisciplina>('cfgDisciplinas')
-  const { data: cfgNiveisEnsino, setData: setCfgNiveisEnsino, loading: niveisLoading } = useConfigDb<ConfigNivelEnsino>('cfgNiveisEnsino')
-  const { data: cfgSeries, setData: setCfgSeries, loading: seriesLoading } = useConfigDb<ConfigSerie>('cfgSeries')
-  const { data: cfgTiposOcorrencia, setData: setCfgTiposOcorrencia } = useConfigDb<ConfigTipoOcorrencia>('cfgTiposOcorrencia', TIPOS_OCORRENCIA_DEFAULT)
-  const { data: cfgGruposAvaliacao, setData: setCfgGruposAvaliacao } = useConfigDb<ConfigGrupoAvaliacao>('cfgGruposAvaliacao')
-  const { data: cfgArredondamentos, setData: setCfgArredondamentos } = useConfigDb<ConfigArredondamento>('cfgArredondamentos')
+  const { data: cfgTurnos, setData: setCfgTurnos } = useConfigDb<ConfigTurno>('cfgTurnos', [], { enabled })
+  const { data: cfgSituacaoAluno, setData: setCfgSituacaoAluno } = useConfigDb<ConfigSituacaoAluno>('cfgSituacaoAluno', [], { enabled })
+  const { data: cfgGruposAlunos, setData: setCfgGruposAlunos } = useConfigDb<ConfigGrupoAluno>('cfgGruposAlunos', [], { enabled })
+  const { data: cfgDisciplinas, setData: setCfgDisciplinas } = useConfigDb<ConfigDisciplina>('cfgDisciplinas', [], { enabled })
+  const { data: cfgNiveisEnsino, setData: setCfgNiveisEnsino, loading: niveisLoading } = useConfigDb<ConfigNivelEnsino>('cfgNiveisEnsino', [], { enabled })
+  const { data: cfgSeries, setData: setCfgSeries, loading: seriesLoading } = useConfigDb<ConfigSerie>('cfgSeries', [], { enabled })
+  const { data: cfgTiposOcorrencia, setData: setCfgTiposOcorrencia } = useConfigDb<ConfigTipoOcorrencia>('cfgTiposOcorrencia', TIPOS_OCORRENCIA_DEFAULT, { enabled })
+  const { data: cfgGruposAvaliacao, setData: setCfgGruposAvaliacao } = useConfigDb<ConfigGrupoAvaliacao>('cfgGruposAvaliacao', [], { enabled })
+  const { data: cfgArredondamentos, setData: setCfgArredondamentos } = useConfigDb<ConfigArredondamento>('cfgArredondamentos', [], { enabled })
 
   // MIGRATION / INITIALIZATION: Auto-extract independent Series from internal Niveis Ensino nested array
   // Only run AFTER both cfgSeries and cfgNiveisEnsino have finished loading from the server!
   useEffect(() => {
+    if (!enabled) return
     if (!seriesLoading && !niveisLoading && cfgSeries.length === 0 && cfgNiveisEnsino.length > 0) {
       let counter = 1
       const extracted: ConfigSerie[] = []
@@ -1745,11 +1749,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seriesLoading, niveisLoading, cfgSeries.length, cfgNiveisEnsino])
+  }, [enabled, seriesLoading, niveisLoading, cfgSeries.length, cfgNiveisEnsino])
 
-  const { data: cfgEsquemasAvaliacao, setData: setCfgEsquemasAvaliacao } = useConfigDb<ConfigEsquemaAvaliacao>('cfgEsquemasAvaliacao')
-  const { data: esquemaNota, setData: setEsquemaNota } = useConfigDb<EsquemaNota>('esquemaNota')
-  const { data: cfgFormulasNotas, setData: setCfgFormulasNotas } = useConfigDb<FormulaNotas>('cfgFormulasNotas')
+  const { data: cfgEsquemasAvaliacao, setData: setCfgEsquemasAvaliacao } = useConfigDb<ConfigEsquemaAvaliacao>('cfgEsquemasAvaliacao', [], { enabled })
+  const { data: esquemaNota, setData: setEsquemaNota } = useConfigDb<EsquemaNota>('esquemaNota', [], { enabled })
+  const { data: cfgFormulasNotas, setData: setCfgFormulasNotas } = useConfigDb<FormulaNotas>('cfgFormulasNotas', [], { enabled })
   // ── CONFIGURAÇÕES FINANCEIRAS — persistidas em Supabase (tabela configuracoes) ──
   const METODOS_PAGAMENTO_DEFAULT: MetodoPagamento[] = [
     { id: 'MP001', codigo: 'MP001', nome: 'PIX',               tipo: 'pix',              taxaPercentual: 0,   diasCompensacao: 0, situacao: 'ativo', obs: 'Transferência instantânea via Banco Central', createdAt: new Date().toISOString() },
@@ -1763,15 +1767,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     { id: 'MP009', codigo: 'MP009', nome: 'Bolsa',             tipo: 'bolsa',            taxaPercentual: 0,   diasCompensacao: 0, situacao: 'ativo', obs: 'Bolsa integral ou parcial', createdAt: new Date().toISOString() },
     { id: 'MP010', codigo: 'MP010', nome: 'Permuta',           tipo: 'permuta',          taxaPercentual: 0,   diasCompensacao: 0, situacao: 'ativo', obs: 'Troca de serviços ou bens', createdAt: new Date().toISOString() },
   ]
-  const { data: cfgMetodosPagamento, setData: setCfgMetodosPagamento } = useConfigDb<MetodoPagamento>('cfgMetodosPagamento', METODOS_PAGAMENTO_DEFAULT)
-  const { data: cfgCartoes, setData: setCfgCartoes } = useConfigDb<ConfigCartao>('cfgCartoes')
-  const { data: cfgEventos, setData: setCfgEventos } = useConfigDb<ConfigEvento>('cfgEventos')
-  const { data: cfgGruposDesconto, setData: setCfgGruposDesconto } = useConfigDb<ConfigGrupoDesconto>('cfgGruposDesconto')
-  const { data: cfgPadroesPagamento, setData: setCfgPadroesPagamento } = useConfigDb<ConfigPadraoPagamento>('cfgPadroesPagamento')
-  const { data: cfgPlanoContas, setData: setCfgPlanoContas } = useConfigDb<ConfigPlanoContas>('cfgPlanoContas')
-  const { data: cfgCentrosCusto, setData: setCfgCentrosCusto } = useConfigDb<ConfigCentroCusto>('cfgCentrosCusto', CENTROS_CUSTO_DEFAULT)
-  const { data: cfgCaixas, setData: setCfgCaixas } = useConfigDb<ConfigCaixa>('cfgCaixas')
-  const { data: cfgTiposDocumento, setData: setCfgTiposDocumento } = useConfigDb<ConfigTipoDocumento>('cfgTiposDocumento')
+  const { data: cfgMetodosPagamento, setData: setCfgMetodosPagamento } = useConfigDb<MetodoPagamento>('cfgMetodosPagamento', METODOS_PAGAMENTO_DEFAULT, { enabled })
+  const { data: cfgCartoes, setData: setCfgCartoes } = useConfigDb<ConfigCartao>('cfgCartoes', [], { enabled })
+  const { data: cfgEventos, setData: setCfgEventos } = useConfigDb<ConfigEvento>('cfgEventos', [], { enabled })
+  const { data: cfgGruposDesconto, setData: setCfgGruposDesconto } = useConfigDb<ConfigGrupoDesconto>('cfgGruposDesconto', [], { enabled })
+  const { data: cfgPadroesPagamento, setData: setCfgPadroesPagamento } = useConfigDb<ConfigPadraoPagamento>('cfgPadroesPagamento', [], { enabled })
+  const { data: cfgPlanoContas, setData: setCfgPlanoContas } = useConfigDb<ConfigPlanoContas>('cfgPlanoContas', [], { enabled })
+  const { data: cfgCentrosCusto, setData: setCfgCentrosCusto } = useConfigDb<ConfigCentroCusto>('cfgCentrosCusto', CENTROS_CUSTO_DEFAULT, { enabled })
+  const { data: cfgCaixas, setData: setCfgCaixas } = useConfigDb<ConfigCaixa>('cfgCaixas', [], { enabled })
+  const { data: cfgTiposDocumento, setData: setCfgTiposDocumento } = useConfigDb<ConfigTipoDocumento>('cfgTiposDocumento', [], { enabled })
   const CONVENIO_ITAU_SEED: ConfigConvenio[] = [{
     id: 'CONV-ITAU-6492-34022',
     banco: '341', nomeBanco: 'Itaú',
@@ -1789,9 +1793,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     ambiente: 'homologacao',
     createdAt: '2026-04-01T00:00:00.000Z',
   }]
-  const { data: cfgConvenios, setData: setCfgConvenios } = useConfigDb<ConfigConvenio>('cfgConvenios')
+  const { data: cfgConvenios, setData: setCfgConvenios } = useConfigDb<ConfigConvenio>('cfgConvenios', [], { enabled })
 
-  const { data: cfgCalendarioLetivo, setData: setCfgCalendarioLetivo } = useConfigDb<ConfigCalendarioLetivo>('cfgCalendarioLetivo')
+  const { data: cfgCalendarioLetivo, setData: setCfgCalendarioLetivo } = useConfigDb<ConfigCalendarioLetivo>('cfgCalendarioLetivo', [], { enabled })
   // ── OPERAÇÕES FINANCEIRAS — persistidas no Supabase ────────────────
   const [movimentacoesManuais, setMovimentacoesManuais] = useState<MovimentacaoManual[]>([])
   const [unidadesFiscais, setUnidadesFiscais] = useState<UnidadeFiscal[]>([])
@@ -1801,7 +1805,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   // ── SYSTEM LOGS — inseridos no Supabase via batch / api / beacon ────
 
-  const [perfis, setPerfisRaw, { loading: perfisLoading }] = useSupabaseArray<Perfil>('configuracoes/perfis', getCachedPerfis() || DEFAULT_PERFIS)
+  const [perfis, setPerfisRaw, { loading: perfisLoading }] = useSupabaseArray<Perfil>('configuracoes/perfis', getCachedPerfis() || DEFAULT_PERFIS, { enabled })
 
   useEffect(() => {
     if (!perfisLoading && Array.isArray(perfis) && perfis.length > 0) {

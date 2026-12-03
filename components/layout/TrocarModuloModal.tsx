@@ -22,6 +22,8 @@ import {
 import { useApp } from '@/lib/context'
 import { useGlobalData } from '@/lib/dataContext'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
+import { getAgendaDigitalDestination } from '@/lib/auth/moduleRouting'
+import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
 
 interface TrocarModuloModalProps {
   isOpen: boolean
@@ -201,21 +203,42 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
     return false
   }
 
+  const agendaDigitalHref = currentUser
+    ? getAgendaDigitalDestination({
+        ...currentUser,
+        perfil: currentUserPerfil || currentUser.perfil
+      })
+    : '/agenda-digital'
+
+  const resolveTargetHref = (item: ModuloItem) =>
+    item.id === 'agenda-digital' ? agendaDigitalHref : item.href
+
   // Pre-carrega em background as rotas dos módulos quando o modal é aberto
   useEffect(() => {
     if (isOpen) {
       modulos.forEach(m => {
         if (!isModuleBlocked(m) && !isModuleActive(m)) {
           try {
-            router.prefetch(m.href)
+            router.prefetch(resolveTargetHref(m))
           } catch (_) {}
         }
       })
+      const agendaItem = modulos.find(m => m.id === 'agenda-digital')
+      if (
+        agendaItem &&
+        !isModuleBlocked(agendaItem) &&
+        !isModuleActive(agendaItem) &&
+        (agendaDigitalHref === '/agenda-digital' ||
+          agendaDigitalHref.includes('/selecionar-aluno') ||
+          agendaDigitalHref.includes('/selecionar-perfil-admin'))
+      ) {
+        void getMeusAlunosDedup({ background: true }).catch(() => {})
+      }
       try {
         router.prefetch('/login?step=choose_system')
       } catch (_) {}
     }
-  }, [isOpen, router])
+  }, [isOpen, router, agendaDigitalHref])
 
   const handleSelectModule = (item: ModuloItem) => {
     if (isModuleBlocked(item)) return
@@ -225,11 +248,12 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
       return
     }
 
+    const targetHref = resolveTargetHref(item)
     setNavigatingId(item.id)
 
     // Ativa imediatamente a animação de carregamento luxuosa que permanece até entrar na página
     startModuleTransition({
-      targetHref: item.href,
+      targetHref,
       title: item.title,
       subtitle: item.tag || item.title.toUpperCase(),
       statusText: `Acessando ${item.title}...`,
@@ -237,7 +261,7 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
     })
 
     onClose()
-    router.push(item.href)
+    router.push(targetHref)
   }
 
   return (

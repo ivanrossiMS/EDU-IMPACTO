@@ -12,10 +12,51 @@ import { ImpactoLoader } from '@/components/ui/ImpactoLoader'
 import { hideSplashScreen } from '@/lib/capacitor/splash'
 import { useAgendaNotifications } from '../hooks/useAgendaNotifications'
 import { apiFetch } from '@/lib/api/apiClient'
-import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
+import { getMeusAlunosDedup, getCachedMeusAlunosSync } from '@/lib/api/meusAlunosClient'
 import { PENDING_PUSH_ROUTE_KEY } from '@/components/providers/GlobalNotificationProvider'
 import { triggerHaptic } from '@/lib/utils/haptics'
 import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
+import { Capacitor } from '@capacitor/core'
+
+const lastAuthMeSyncByUser = new Map<string, number>()
+
+function readCachedMeusAlunosSync(user: any): any[] | null {
+  const mem = getCachedMeusAlunosSync()
+  if (mem !== null) return mem
+  if (typeof window === 'undefined' || !user?.id) return null
+  const respId = user.responsavel_id || user.user_metadata?.responsavel_id || ''
+  const emailBusca = (user.email || '').toLowerCase().trim()
+  const keysToCheck = [
+    `edu-meus-alunos-${user.id}`,
+    respId ? `edu-meus-alunos-${respId}` : '',
+    emailBusca ? `edu-meus-alunos-${emailBusca}` : '',
+  ].filter(Boolean)
+  for (const key of keysToCheck) {
+    try {
+      const cached = localStorage.getItem(key)
+      if (!cached) continue
+      const parsed = JSON.parse(cached)
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.data) ? parsed.data : null)
+      if (list && list.length > 0) return list
+    } catch (_) {}
+  }
+  return null
+}
+
+async function clearPendingPushStorage(): Promise<void> {
+  if (typeof window !== 'undefined') {
+    (window as any).__EDU_PENDING_PUSH_ROUTE__ = null
+    try {
+      localStorage.removeItem(PENDING_PUSH_ROUTE_KEY)
+    } catch (_) {}
+  }
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const { Preferences } = await import('@capacitor/preferences')
+      await Preferences.remove({ key: PENDING_PUSH_ROUTE_KEY })
+    } catch {}
+  }
+}
 
 // Helper function to abbreviate Portuguese surnames to fit single line
 function formatShortName(name: string): string {
@@ -1248,12 +1289,19 @@ function SelecionarAlunoContent() {
     return str ? `?${str}` : ''
   }, [])
 
-  // ─── Fast-path data fetching with localStorage cache to eliminate empty-state flash ───
-  const [meusAlunos, setMeusAlunos] = useState<any[]>([])
-  // Track whether we've completed at least one successful fetch and whether a fetch is currently in flight
+  // ─── Fast-path data fetching with synchronous RAM/localStorage cache to eliminate empty-state flash ───
+  const initialCachedAlunos = useMemo(
+    () => (hydrated && currentUser ? readCachedMeusAlunosSync(currentUser) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hydrated, currentUser?.id]
+  )
+  const [meusAlunosState, setMeusAlunos] = useState<any[] | null>(null)
   const [hasFetched, setHasFetched] = useState(false)
-  const [isFetching, setIsFetching] = useState(true)
-  const isStillLoading = !hydrated || !currentUser || !hasFetched || (isFetching && meusAlunos.length === 0)
+  const [isFetching, setIsFetching] = useState(false)
+
+  const meusAlunos = meusAlunosState ?? initialCachedAlunos ?? []
+  const hasResolvedData = hasFetched || initialCachedAlunos !== null
+  const isStillLoading = !hydrated || !currentUser || !hasResolvedData || (isFetching && meusAlunos.length === 0)
 
   const [loadingCardId, setLoadingCardId] = useState<string | null>(null)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
@@ -1263,16 +1311,21 @@ function SelecionarAlunoContent() {
     setMounted(true)
   }, [])
 
-  // 1. Sincronizar dados autoritativos do usuário (perfil, cargo, papéis, status e foto) via /api/auth/me
+  // 1. Sincronizar dados autoritativos do usuário em background sem bloquear a transição de módulo
   useEffect(() => {
+    if (!hydrated || !currentUser?.id) return
+    const lastSync = lastAuthMeSyncByUser.get(currentUser.id) || 0
+    if (Date.now() - lastSync < 30_000) return
+    lastAuthMeSyncByUser.set(currentUser.id, Date.now())
+
     let active = true
     const controller = new AbortController()
     fetch('/api/auth/me', {
       cache: 'no-store',
       credentials: 'include',
-      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
       signal: controller.signal,
-    })
+      background: true,
+    } as any)
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (!active || !data?.user?.id) return
@@ -1308,7 +1361,7 @@ function SelecionarAlunoContent() {
       active = false
       controller.abort()
     }
-  }, [currentUser?.id])
+  }, [hydrated, currentUser?.id])
 
   // 2. Obter metadados do responsável autenticado
   const respId = (currentUser as any)?.responsavel_id || (currentUser as any)?.user_metadata?.responsavel_id || '';
@@ -1390,50 +1443,23 @@ function SelecionarAlunoContent() {
     if (!hydrated || !currentUser) return;
 
     const userCacheKey = `edu-meus-alunos-${currentUser.id}`;
-    const keysToCheck = [
-      userCacheKey,
-      respId ? `edu-meus-alunos-${respId}` : '',
-      emailBusca ? `edu-meus-alunos-${emailBusca}` : ''
-    ].filter(Boolean);
-
-    // Step 1: Serve from localStorage cache INSTANTLY (zero latency)
-    let loadedFromCache = false;
-    for (const key of keysToCheck) {
-      try {
-        const cached = localStorage.getItem(key);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.data) ? parsed.data : null);
-          if (list && list.length > 0) {
-            setMeusAlunos(list);
-            setHasFetched(true); // Show data immediately, no spinner
-            setIsFetching(false);
-            loadedFromCache = true;
-            break;
-          }
-        }
-      } catch (_) {}
-    }
-
-    let cancelled = false;
-    if (!loadedFromCache) {
+    const cachedSync = readCachedMeusAlunosSync(currentUser);
+    const loadedFromCache = cachedSync !== null;
+    if (loadedFromCache) {
+      setMeusAlunos(cachedSync);
+      setHasFetched(true);
+      setIsFetching(false);
+    } else {
       setIsFetching(true);
     }
 
-    // Step 2: Fire deduplicated request (shares active in-flight request if already loading)
+    let cancelled = false;
+
+    // Step 2: Fire deduplicated request (in background if already hydrated from cache)
     const fetchAlunos = async () => {
       try {
-        let data = await getMeusAlunosDedup();
+        const data = await getMeusAlunosDedup({ background: loadedFromCache });
         if (cancelled) return;
-
-        // Se a primeira busca retornou vazio e não havia cache, aguarda brevemente e confirma
-        // para garantir que a sessão/metadados pós-login terminaram de sincronizar antes de exibir vazio
-        if ((!Array.isArray(data) || data.length === 0) && !loadedFromCache) {
-          await new Promise((r) => setTimeout(r, 800));
-          if (cancelled) return;
-          data = await getMeusAlunosDedup({ forceRefresh: true });
-          if (cancelled) return;
-        }
 
         if (Array.isArray(data)) {
           setMeusAlunos(data);
@@ -1515,7 +1541,7 @@ function SelecionarAlunoContent() {
         (typeof window !== 'undefined' ? (window as any).__EDU_PENDING_PUSH_ROUTE__ : null) ||
         (typeof window !== 'undefined' ? localStorage.getItem(PENDING_PUSH_ROUTE_KEY) : null)
 
-      if (!pendingRoute) {
+      if (!pendingRoute && Capacitor.isNativePlatform()) {
         try {
           const { Preferences } = await import('@capacitor/preferences')
           const { value } = await Preferences.get({ key: PENDING_PUSH_ROUTE_KEY })
@@ -1547,14 +1573,7 @@ function SelecionarAlunoContent() {
               String((currentUser as any)?.status || 'ativo').trim().toLowerCase() !== 'inativo'
             )
             if (targetSlug === 'colaborador' && isColabUser) {
-              if (typeof window !== 'undefined') {
-                (window as any).__EDU_PENDING_PUSH_ROUTE__ = null
-                localStorage.removeItem(PENDING_PUSH_ROUTE_KEY)
-              }
-              try {
-                const { Preferences } = await import('@capacitor/preferences')
-                await Preferences.remove({ key: PENDING_PUSH_ROUTE_KEY })
-              } catch {}
+              await clearPendingPushStorage()
               router.replace(dest)
               return
             }
@@ -1567,14 +1586,7 @@ function SelecionarAlunoContent() {
             )
             if (found) {
               console.log(`[SelecionarAluno] Rota pendente identificada para ${found.nome} (${dest}). Redirecionando imediatamente...`)
-              if (typeof window !== 'undefined') {
-                (window as any).__EDU_PENDING_PUSH_ROUTE__ = null
-                localStorage.removeItem(PENDING_PUSH_ROUTE_KEY)
-              }
-              try {
-                const { Preferences } = await import('@capacitor/preferences')
-                await Preferences.remove({ key: PENDING_PUSH_ROUTE_KEY })
-              } catch {}
+              await clearPendingPushStorage()
               router.replace(dest)
               return
             }
@@ -1586,36 +1598,15 @@ function SelecionarAlunoContent() {
               const finalSlug = targetSlug === 'chat' ? 'comunicados' : targetSlug
               const fixedDest = dest.replace(`/agenda-digital/${targetSlug}`, `/agenda-digital/${targetStudent.id}/${finalSlug}`)
               console.log(`[SelecionarAluno] Rota sem aluno reescrita para ${targetStudent.nome} (${fixedDest}). Redirecionando...`)
-              if (typeof window !== 'undefined') {
-                (window as any).__EDU_PENDING_PUSH_ROUTE__ = null
-                localStorage.removeItem(PENDING_PUSH_ROUTE_KEY)
-              }
-              try {
-                const { Preferences } = await import('@capacitor/preferences')
-                await Preferences.remove({ key: PENDING_PUSH_ROUTE_KEY })
-              } catch {}
+              await clearPendingPushStorage()
               router.replace(fixedDest)
               return
             }
             // Se não encontrou o aluno correspondente nesta conta
-            if (typeof window !== 'undefined') {
-              (window as any).__EDU_PENDING_PUSH_ROUTE__ = null
-              localStorage.removeItem(PENDING_PUSH_ROUTE_KEY)
-            }
-            try {
-              const { Preferences } = await import('@capacitor/preferences')
-              await Preferences.remove({ key: PENDING_PUSH_ROUTE_KEY })
-            } catch {}
+            await clearPendingPushStorage()
           } else {
             // targetSlug === 'selecionar-aluno': usuário já está na tela de seleção de alunos
-            if (typeof window !== 'undefined') {
-              (window as any).__EDU_PENDING_PUSH_ROUTE__ = null
-              localStorage.removeItem(PENDING_PUSH_ROUTE_KEY)
-            }
-            try {
-              const { Preferences } = await import('@capacitor/preferences')
-              await Preferences.remove({ key: PENDING_PUSH_ROUTE_KEY })
-            } catch {}
+            await clearPendingPushStorage()
           }
         }
       }
@@ -1694,7 +1685,7 @@ function SelecionarAlunoContent() {
 
   return (
     <>
-      <div className="premium-selector-container">
+      <div className="premium-selector-container" data-page-loading={isStillLoading ? 'true' : undefined}>
         {/* Dynamic styles block for modern theme design */}
       <style dangerouslySetInnerHTML={{__html: SELECTOR_STYLES}} />
 

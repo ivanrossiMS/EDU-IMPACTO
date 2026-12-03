@@ -40,6 +40,7 @@ import { toast } from 'sonner'
 import { useSelectedStudent } from '@/lib/selectedStudentContext'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { useApp } from '@/lib/context'
+import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { EmptyStateCard } from '../../components/EmptyStateCard'
 import { apiFetch } from '@/lib/api/apiClient'
 import { HtmlContent } from '@/components/HtmlContent'
@@ -125,10 +126,7 @@ export default function ADProvasOnlineStudentPage() {
   const isMirroringAluno = searchParams?.get('espelhar_aluno') === 'true'
   const isAlunoLogado = Boolean(
     isMirroringAluno ||
-    currentUser?.cargo === 'Aluno' ||
-    currentUser?.perfil === 'Aluno' ||
-    (currentUser as any)?.userType === 'aluno' ||
-    ((currentUser as any)?.aluno_id && currentUser?.cargo !== 'Responsável' && !(currentUser as any)?.responsavel_id)
+    isStandaloneStudentSession(currentUser as any)
   )
   const isResponsavel = !isAlunoLogado
   const nomeEstudante = aluno?.nome || (currentUser as any)?.aluno_nome || 'Estudante'

@@ -393,6 +393,10 @@ export default function ColaboradorFrequenciaPage() {
         }
 
         // Chamada de saída
+        const normalizeCampoGrandeDt = (raw: string) => {
+          const s = String(raw || '').trim()
+          return s.includes('T') && !s.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(s) ? `${s}-04:00` : s
+        }
         const saidaCall = saidaCalls.find(c => {
           if (c.status?.toLowerCase() !== 'confirmed') return false
           const cAlunoId = String(c.studentId || c.alunoId || '').trim()
@@ -400,6 +404,12 @@ export default function ColaboradorFrequenciaPage() {
           if (!alunoPossibleIds.includes(cAlunoId) && (!cClean || !alunoPossibleIds.includes(cClean))) return false
           const dt = c.confirmedAt || c.calledAt
           if (!dt) return false
+          try {
+            const d = new Date(normalizeCampoGrandeDt(String(dt)))
+            if (!isNaN(d.getTime())) {
+              return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Campo_Grande' }).format(d) === dateStr
+            }
+          } catch {}
           return String(dt).split('T')[0] === dateStr
         })
 
@@ -424,10 +434,22 @@ export default function ColaboradorFrequenciaPage() {
         if (saidaCall) {
           const dt = saidaCall.confirmedAt || saidaCall.calledAt
           if (dt) {
-            try {
-              horaSaida = new Date(dt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-            } catch {
-              horaSaida = String(dt).slice(11, 16)
+            const dtStr = String(dt).trim()
+            if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(dtStr)) {
+              const parts = dtStr.split(':')
+              horaSaida = `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}`
+            } else {
+              try {
+                const normalizedDt = dtStr.includes('T') && !dtStr.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(dtStr)
+                  ? `${dtStr}-04:00`
+                  : dtStr
+                const d = new Date(normalizedDt)
+                horaSaida = !isNaN(d.getTime())
+                  ? d.toLocaleTimeString('pt-BR', { timeZone: 'America/Campo_Grande', hour: '2-digit', minute: '2-digit' })
+                  : dtStr.slice(11, 16)
+              } catch {
+                horaSaida = dtStr.slice(11, 16)
+              }
             }
           }
           responsavelSaida = saidaCall.guardianName || saidaCall.responsavel

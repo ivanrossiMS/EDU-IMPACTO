@@ -192,15 +192,35 @@ export async function POST(request: Request) {
       console.warn('[AlunoFoto Audit Warning]:', auditErr?.message || auditErr)
     }
 
-    // Se o aluno tiver conta própria no Auth (dados.auth_id), sincroniza metadata sem afetar outros usuários
-    if (existingDados.auth_id) {
+    // Se o aluno tiver conta própria exclusivamente de Aluno no Auth (dados.auth_id),
+    // sincroniza apenas URL curta sem jamais sobrescrever contas de colaborador, responsável ou do próprio solicitante.
+    if (existingDados.auth_id && (!isStaff || String(existingDados.auth_id) !== String(user.id))) {
       try {
-        const { data: existingAuth } = await supabase.auth.admin.getUserById(String(existingDados.auth_id))
-        if (existingAuth?.user) {
-          const meta = existingAuth.user.user_metadata || {}
-          await supabase.auth.admin.updateUserById(String(existingDados.auth_id), {
-            user_metadata: { ...meta, foto: nextFoto },
-          })
+        const targetAuthId = String(existingDados.auth_id)
+        const isShortUrl = !nextFoto.startsWith('data:') && nextFoto.length <= 500
+        if (isShortUrl) {
+          const { data: existingAuth } = await supabase.auth.admin.getUserById(targetAuthId)
+          const authUser = existingAuth?.user
+          const meta = authUser?.user_metadata || {}
+          const appMeta = authUser?.app_metadata || {}
+          const isStrictStudentAuth = Boolean(
+            authUser &&
+            appMeta.role_type === 'aluno' &&
+            !meta.colaborador_id &&
+            !meta.system_user_id &&
+            !meta.responsavel_id
+          )
+          if (isStrictStudentAuth) {
+            const [{ data: sysMatch }, { data: respMatch }] = await Promise.all([
+              supabase.from('system_users').select('id').eq('auth_id', targetAuthId).limit(1).maybeSingle(),
+              supabase.from('responsaveis').select('id').eq('auth_id', targetAuthId).limit(1).maybeSingle(),
+            ])
+            if (!sysMatch && !respMatch) {
+              await supabase.auth.admin.updateUserById(targetAuthId, {
+                user_metadata: { ...meta, foto: nextFoto },
+              })
+            }
+          }
         }
       } catch (authSyncErr: any) {
         console.warn('[AlunoFoto Auth Sync Warning]:', authSyncErr?.message || authSyncErr)

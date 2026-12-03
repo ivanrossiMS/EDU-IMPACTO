@@ -143,10 +143,27 @@ export async function checkResponsavelHasActiveStudent(
 
   const { data: studentsData } = await client
     .from('alunos')
-    .select('id, nome, matricula, status, turma, email, dados')
+    .select(
+      'id, nome, matricula, status, turma, email, dados_ativo:dados->ativo, dados_status:dados->>status, dados_inativo:dados->inativo, dados_acesso_inativo:dados->acesso_inativo, dados_acesso_bloqueado:dados->acesso_bloqueado, dados_auth_status:dados->>auth_status'
+    )
     .or(`id.in.(${formattedRefs}),matricula.in.(${formattedRefs})`)
 
-  const allStudents = Array.isArray(studentsData) ? studentsData : []
+  const allStudents = (Array.isArray(studentsData) ? studentsData : []).map((s: any) => ({
+    id: s.id,
+    nome: s.nome,
+    matricula: s.matricula,
+    status: s.status,
+    turma: s.turma,
+    email: s.email,
+    dados: {
+      ativo: s.dados_ativo,
+      status: s.dados_status,
+      inativo: s.dados_inativo,
+      acesso_inativo: s.dados_acesso_inativo,
+      acesso_bloqueado: s.dados_acesso_bloqueado,
+      auth_status: s.dados_auth_status,
+    },
+  }))
   const activeStudents = allStudents.filter(s => !isStudentAccessBlocked(s))
   const inactiveStudents = allStudents.filter(s => isStudentAccessBlocked(s))
 

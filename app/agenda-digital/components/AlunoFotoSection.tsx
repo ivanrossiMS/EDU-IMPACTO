@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import { useApp } from '@/lib/context'
+import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { getInitials, isValidStudentPhoto } from '@/lib/utils'
 import {
   CropFrameState,
@@ -846,7 +847,16 @@ export function AlunoFotoSection({
         }
       })
 
-      if (isStudentView && currentUser && savedFoto) {
+      // Somente atualiza a foto da sessão logada se a sessão pertencer estritamente ao próprio aluno
+      // (nunca sobrescrever foto de colaborador, administrador ou responsável).
+      const isStrictStudentSession = Boolean(
+        isStudentView &&
+        !isMirroring &&
+        savedFoto &&
+        isStandaloneStudentSession(currentUser as any) &&
+        (!(currentUser as any)?.aluno_id || String((currentUser as any).aluno_id) === String(alunoId))
+      )
+      if (isStrictStudentSession && currentUser && savedFoto) {
         try {
           setCurrentUser({ ...currentUser, foto: savedFoto })
           localStorage.setItem(`edu-user-photo-${currentUser.id}`, savedFoto)
@@ -903,7 +913,7 @@ export function AlunoFotoSection({
       <style dangerouslySetInnerHTML={{ __html: FOTO_SECTION_STYLES }} />
 
       {showInline && (
-        <div className="ad-foto-strip">
+        <div id="ad-foto-aluno-section" className="ad-foto-strip">
           <div className="ad-foto-strip-left">
             <button
               type="button"

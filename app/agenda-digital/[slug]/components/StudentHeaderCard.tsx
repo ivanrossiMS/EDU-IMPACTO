@@ -1,9 +1,11 @@
 'use client'
 
 import React from 'react'
+import { useRouter, usePathname, useParams, useSearchParams } from 'next/navigation'
 import { GraduationCap, Calendar, Users, LogOut, CheckCircle2, XCircle, Camera } from 'lucide-react'
 import { getInitials, isValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho } from '@/lib/portariaUtils'
+import { triggerHaptic } from '@/lib/utils/haptics'
 
 export function abbreviateName(name: string): string {
   if (!name) return ''
@@ -45,8 +47,29 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
   onLogout,
   isAlunoAccess
 }: StudentHeaderCardProps) {
-  const canEditPhotoFromHeader = Boolean(aluno?.id) && !isMirrorModeActive && !isMirroringAluno && !espelharRespId
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useParams<{ slug?: string }>()
+  const searchParams = useSearchParams()
+
+  const targetSlug = String(params?.slug || aluno?.id || aluno?.matricula || '').trim()
+  const showCameraBadge = Boolean(aluno?.id) && !isMirrorModeActive && !isMirroringAluno && !espelharRespId
+  const canNavigateToPerfil = Boolean(targetSlug)
   const hasValidFoto = isValidStudentPhoto(aluno?.foto)
+
+  const handleAvatarClick = () => {
+    if (!targetSlug) return
+    triggerHaptic('selection')
+    const perfilBase = `/agenda-digital/${targetSlug}/perfil`
+    if (pathname?.startsWith(perfilBase)) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ad:focus-aluno-foto-section'))
+      }
+      return
+    }
+    const qs = searchParams?.toString()
+    router.push(qs ? `${perfilBase}?${qs}` : perfilBase)
+  }
   const isAluno = Boolean(
     isAlunoAccess ||
     isMirroringAluno ||
@@ -70,21 +93,17 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
         {/* Avatar do Aluno com Moldura Perfeita e Live Status */}
         <div 
           className="ad-premium-card-avatar" 
-          onClick={() => {
-            if (canEditPhotoFromHeader && typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('ad:open-aluno-foto-modal'))
-            }
-          }}
-          role={canEditPhotoFromHeader ? 'button' : undefined}
-          tabIndex={canEditPhotoFromHeader ? 0 : undefined}
+          onClick={handleAvatarClick}
+          role={canNavigateToPerfil ? 'button' : undefined}
+          tabIndex={canNavigateToPerfil ? 0 : undefined}
           onKeyDown={(e) => {
-            if (canEditPhotoFromHeader && (e.key === 'Enter' || e.key === ' ')) {
+            if (canNavigateToPerfil && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault()
-              window.dispatchEvent(new CustomEvent('ad:open-aluno-foto-modal'))
+              handleAvatarClick()
             }
           }}
-          aria-label={canEditPhotoFromHeader ? 'Alterar foto do aluno' : undefined}
-          title={canEditPhotoFromHeader ? 'Clique para adicionar ou alterar a foto do aluno' : undefined}
+          aria-label={canNavigateToPerfil ? 'Abrir perfil do aluno' : undefined}
+          title={canNavigateToPerfil ? 'Clique para abrir o perfil do aluno' : undefined}
           style={{ 
             width: 106, 
             height: 106, 
@@ -102,7 +121,7 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
             position: 'relative',
             overflow: 'hidden',
             border: '1.5px solid rgba(199, 210, 254, 0.7)',
-            cursor: canEditPhotoFromHeader ? 'pointer' : 'default',
+            cursor: canNavigateToPerfil ? 'pointer' : 'default',
           }}
         >
           {hasValidFoto ? (
@@ -117,7 +136,7 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
             getInitials(aluno?.nome || '')
           )}
 
-          {canEditPhotoFromHeader && (
+          {showCameraBadge && (
             <span
               aria-hidden="true"
               style={{

@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolveCollaboratorUsers } from '@/lib/server/collaboratorLookup'
+import { formatHoraSaida, normalizeCampoGrandeIso, normalizeLiveConfirmedAt } from '@/lib/saidaTimezoneUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -244,7 +245,7 @@ export async function GET(request: Request) {
         if (!dt) return ''
         if (/^\d{4}-\d{2}-\d{2}$/.test(dt.trim())) return dt.trim()
         try {
-          const d = new Date(dt.includes('T') && !dt.endsWith('Z') && !dt.includes('-') && !dt.includes('+') ? `${dt}-04:00` : dt)
+          const d = new Date(normalizeCampoGrandeIso(dt))
           if (!isNaN(d.getTime())) {
             return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Campo_Grande' }).format(d)
           }
@@ -1018,7 +1019,12 @@ export async function POST(request: Request) {
       }))
 
       rows.forEach((r: any) => {
-        r.dados = sanitizeDadosForStorage(applyOperatorMetadata(r.dados, existingDadosMap.get(r.id)))
+        const existingRowDados = existingDadosMap.get(r.id)
+        const wasAlreadyConfirmed = existingRowDados?.status === 'confirmed'
+        if (r.dados?.status === 'confirmed' && !wasAlreadyConfirmed) {
+          r.dados = normalizeLiveConfirmedAt(r.dados)
+        }
+        r.dados = sanitizeDadosForStorage(applyOperatorMetadata(r.dados, existingRowDados))
       })
 
       const { error } = await supabaseService.from('saida_calls').upsert(rows, { onConflict: 'id' })
@@ -1147,7 +1153,7 @@ export async function POST(request: Request) {
         let callDate = dt ? dt.slice(0, 10) : null
         try {
           if (dt) {
-            const dObj = new Date(dt.includes('T') && !dt.endsWith('Z') && !dt.includes('-') && !dt.includes('+') ? `${dt}-04:00` : dt)
+            const dObj = new Date(normalizeCampoGrandeIso(dt))
             if (!isNaN(dObj.getTime())) {
               callDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Campo_Grande' }).format(dObj)
             }
@@ -1190,6 +1196,9 @@ export async function POST(request: Request) {
       }
     }
 
+    if (row.dados?.status === 'confirmed' && !wasConfirmed) {
+      row.dados = normalizeLiveConfirmedAt(row.dados)
+    }
     row.dados = sanitizeDadosForStorage(applyOperatorMetadata(row.dados, existingDadosParsed))
 
     const { data, error } = await supabaseService.from('saida_calls').upsert(row).select().single()
@@ -1396,9 +1405,7 @@ export async function DELETE(request: Request) {
         const toDateYmd = (isoStr?: string) => {
           if (!isoStr) return ''
           try {
-            const normalized = isoStr.includes('T') && !isoStr.endsWith('Z') && !isoStr.includes('-') && !isoStr.includes('+')
-              ? `${isoStr}-04:00`
-              : isoStr
+            const normalized = normalizeCampoGrandeIso(isoStr)
             const d = new Date(normalized)
             if (isNaN(d.getTime())) return String(isoStr).slice(0, 10)
             return new Intl.DateTimeFormat('en-CA', {
@@ -1484,23 +1491,6 @@ function buildRow(body: any) {
     id: id || crypto.randomUUID(),
     dados: rest,
   }
-}
-
-function formatHoraSaida(rawTime?: string | null): string {
-  if (!rawTime) {
-    return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Campo_Grande', hour: '2-digit', minute: '2-digit' }).format(new Date())
-  }
-  if (/^\d{2}:\d{2}$/.test(rawTime)) {
-    return rawTime
-  }
-  const dateStr = rawTime.includes('T') && !rawTime.endsWith('Z') && !rawTime.includes('-') && !rawTime.includes('+')
-    ? `${rawTime}-04:00`
-    : rawTime
-  const date = new Date(dateStr)
-  if (isNaN(date.getTime())) {
-    return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Campo_Grande', hour: '2-digit', minute: '2-digit' }).format(new Date())
-  }
-  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Campo_Grande', hour: '2-digit', minute: '2-digit' }).format(date)
 }
 
 async function dispatchChamadaPortariaPush({

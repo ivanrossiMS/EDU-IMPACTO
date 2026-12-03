@@ -21,9 +21,10 @@ const globalChatContext = {
   openConversationModal: (_conv: any) => {}
 }
 
-export function useChatRealtime(alunoId?: string) {
+export function useChatRealtime(alunoId?: string, options?: { defer?: boolean }) {
   const { currentUser } = useApp()
   const { activeConversation, isModalOpen, setUnreadTotal, openConversationModal } = useChatStore()
+  const defer = Boolean(options?.defer)
 
   const myUserId = alunoId || currentUser?.id || ''
 
@@ -45,7 +46,9 @@ export function useChatRealtime(alunoId?: string) {
         if (alunoId) queryParams.set('aluno_id', alunoId)
         if (currentUser.id) queryParams.set('user_id', currentUser.id)
 
-        const res = await fetch(`/api/chat/unread-count?${queryParams.toString()}`)
+        const res = await fetch(`/api/chat/unread-count?${queryParams.toString()}`, {
+          background: true,
+        } as any)
         if (res.ok) {
           const data = await res.json()
           setUnreadTotal(data.total || 0)
@@ -53,7 +56,14 @@ export function useChatRealtime(alunoId?: string) {
       } catch (_) {}
     }
 
-    fetchUnread()
+    const initialTimer = defer
+      ? setTimeout(() => {
+          void fetchUnread()
+        }, 700)
+      : null
+    if (!defer) {
+      void fetchUnread()
+    }
     const handleVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         fetchUnread()
@@ -80,13 +90,14 @@ export function useChatRealtime(alunoId?: string) {
     window.addEventListener('chat:conversation-updated', handleUnreadSync)
 
     return () => {
+      if (initialTimer) clearTimeout(initialTimer)
       clearInterval(interval)
       if (unreadSyncTimer) clearTimeout(unreadSyncTimer)
       document.removeEventListener('visibilitychange', handleVisibility)
       window.removeEventListener('chat:unread-changed', handleUnreadSync)
       window.removeEventListener('chat:conversation-updated', handleUnreadSync)
     }
-  }, [currentUser, alunoId, setUnreadTotal])
+  }, [currentUser, alunoId, setUnreadTotal, defer])
 
   // 2. Ouvinte Realtime Supabase (Singleton com Reference Counting e Nome Único)
   useEffect(() => {

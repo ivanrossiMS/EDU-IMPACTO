@@ -477,6 +477,12 @@ function SaidaProviderInner({ children, enabled = true, fetchCalls }: { children
           body: JSON.stringify(call)
         })
         if (res.ok) {
+          const saved = await res.json().catch(() => null)
+          if (saved && saved.id && saved.confirmedAt && saved.confirmedAt !== call.confirmedAt) {
+            setActiveCallsLocalRef.current?.((prev: PickupCall[]) =>
+              (prev || []).map(c => c.id === saved.id ? { ...c, confirmedAt: saved.confirmedAt } : c)
+            )
+          }
           // Se o HTTP funcionou, temos rede ativa: aproveita para curar o canal Realtime se estiver caído
           if (!channelRef.current || channelRef.current.state !== 'joined') {
             reconnectRealtimeRef.current?.()

@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { useApp } from '@/lib/context'
+import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { useSelectedStudent } from '@/lib/selectedStudentContext'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
@@ -93,10 +94,7 @@ export default function ADOcorrenciasPage() {
   const isMirroring = !!(espelharRespId || espelharAluno)
   const isAlunoLogado = Boolean(
     espelharAluno ||
-      currentUser?.cargo === 'Aluno' ||
-      currentUser?.perfil === 'Aluno' ||
-      (currentUser as any)?.userType === 'aluno' ||
-      ((currentUser as any)?.aluno_id && currentUser?.cargo !== 'Responsável' && !(currentUser as any)?.responsavel_id)
+      isStandaloneStudentSession(currentUser as any)
   )
   const [signingIds, setSigningIds] = useState<Record<string, boolean>>({})
   const [signingModalOc, setSigningModalOc] = useState<any | null>(null)

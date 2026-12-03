@@ -13,7 +13,7 @@ const ACCENT = '#06b6d4'
 
 const getTodayBRT = () => {
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date())
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Campo_Grande' }).format(new Date())
   } catch {
     return new Date().toISOString().slice(0, 10)
   }

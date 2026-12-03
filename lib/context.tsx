@@ -468,7 +468,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   (serverUser.colaborador_id || '') !== (baselineUser?.colaborador_id || '') ||
                   (serverUser.system_user_id || '') !== (baselineUser?.system_user_id || '') ||
                   (serverUser.responsavel_id || '') !== (baselineUser?.responsavel_id || '') ||
-                  (serverUser.aluno_id || '') !== (baselineUser?.aluno_id || '')
+                  (serverUser.aluno_id || '') !== (baselineUser?.aluno_id || '') ||
+                  Boolean(serverUser.foto && serverUser.foto !== baselineUser?.foto)
                 if (drifted) {
                   const merged = {
                     ...baselineUser,

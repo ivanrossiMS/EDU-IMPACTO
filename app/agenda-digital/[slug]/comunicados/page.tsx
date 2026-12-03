@@ -22,6 +22,7 @@ import { seedComunicadosRespostasCache, prefetchComunicadoMessages, getGlobalCac
 import { ComunicadoSkeleton } from '../../components/ComunicadoSkeleton'
 import { ReportPayloadView } from '@/components/DynamicReports/ReportPayloadView'
 import { apiFetch } from '@/lib/api/apiClient'
+import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 
 
 // Helper to abbreviate names for mobile (e.g., "Maria Auxiliadora de Araújo Honório" -> "Maria A. de A. Honório")
@@ -627,10 +628,7 @@ export default function ADComunicadosPage({ params }: { params: any }) {
   
   const isAlunoLogado = Boolean(
     searchParams?.get('espelhar_aluno') === 'true' ||
-    currentUser?.cargo === 'Aluno' ||
-    currentUser?.perfil === 'Aluno' ||
-    (currentUser as any)?.userType === 'aluno' ||
-    ((currentUser as any)?.aluno_id && currentUser?.cargo !== 'Responsável' && !(currentUser as any)?.responsavel_id)
+    isStandaloneStudentSession(currentUser as any)
   );
 
   const handleCiencia = async (comunicadoId: string) => {

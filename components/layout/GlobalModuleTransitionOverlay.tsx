@@ -27,8 +27,8 @@ function isRouteMatching(currentPath: string | null, targetHref: string): boolea
 
 const MAX_WAIT_ROUTE_CHANGE_MS = 18000
 const MAX_WAIT_AFTER_ROUTE_ENTER_MS = 2000
-const MIN_SETTLE_AFTER_ENTER_MS = 40
-const NETWORK_QUIET_WINDOW_MS = 40
+const MIN_SETTLE_AFTER_ENTER_MS = 20
+const NETWORK_QUIET_WINDOW_MS = 25
 
 export function GlobalModuleTransitionOverlay() {
   const pathname = usePathname()
@@ -121,6 +121,15 @@ export function GlobalModuleTransitionOverlay() {
   useEffect(() => {
     if (!isLoading) return
 
+    let settleTimer: ReturnType<typeof setTimeout> | null = null
+    const scheduleReeval = (delayMs: number) => {
+      if (settleTimer) clearTimeout(settleTimer)
+      settleTimer = setTimeout(() => {
+        settleTimer = null
+        evaluateReadiness()
+      }, Math.max(5, delayMs))
+    }
+
     const evaluateReadiness = () => {
       const now = Date.now()
       const totalElapsed = now - startTimeRef.current
@@ -136,6 +145,7 @@ export function GlobalModuleTransitionOverlay() {
 
       const elapsedSinceEnter = now - routeEnteredAtRef.current
       if (elapsedSinceEnter < MIN_SETTLE_AFTER_ENTER_MS) {
+        scheduleReeval(MIN_SETTLE_AFTER_ENTER_MS - elapsedSinceEnter)
         return
       }
 
@@ -150,6 +160,7 @@ export function GlobalModuleTransitionOverlay() {
 
       const timeSinceLastApi = now - getLastApiRequestEndTime()
       if (getLastApiRequestEndTime() > startTimeRef.current && timeSinceLastApi < NETWORK_QUIET_WINDOW_MS) {
+        scheduleReeval(NETWORK_QUIET_WINDOW_MS - timeSinceLastApi)
         return
       }
 
@@ -161,9 +172,10 @@ export function GlobalModuleTransitionOverlay() {
     }
 
     const unsubscribe = subscribeToNetworkActivity(evaluateReadiness)
-    const interval = setInterval(evaluateReadiness, 150)
+    const interval = setInterval(evaluateReadiness, 80)
 
     return () => {
+      if (settleTimer) clearTimeout(settleTimer)
       unsubscribe()
       clearInterval(interval)
     }

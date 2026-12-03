@@ -14,6 +14,7 @@ import { SelectedStudentProvider } from '@/lib/selectedStudentContext'
 import { getAlunoTurnoDisplay, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { getInitials } from '@/lib/utils'
 import { performLogout } from '@/lib/auth/logout'
+import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { hideSplashScreen } from '@/lib/capacitor/splash'
 import { LoadingGlass } from '@/components/LoadingGlass'
 
@@ -22,7 +23,6 @@ import { apiFetch } from '@/lib/api/apiClient'
 import { StudentHeaderCard } from './components/StudentHeaderCard'
 import { StudentCallController } from './components/StudentCallController'
 import { AgendaNavigationTabBar } from './components/AgendaNavigationTabBar'
-import { AlunoFotoSection } from '../components/AlunoFotoSection'
 
 // Estilos extraídos do monólito para CSS modularizado e otimizado
 import './agenda-layout.css'
@@ -141,10 +141,7 @@ export default function ADInnerLayout({
   const respId = espelharRespId || baseRespId
   const isAlunoLogado = Boolean(
     isMirroringAluno ||
-    currentUser?.cargo === 'Aluno' ||
-    currentUser?.perfil === 'Aluno' ||
-    (currentUser as any)?.userType === 'aluno' ||
-    ((currentUser as any)?.aluno_id && currentUser?.cargo !== 'Responsável' && !(currentUser as any)?.responsavel_id)
+    isStandaloneStudentSession(currentUser as any)
   )
 
   useEffect(() => {
@@ -577,17 +574,6 @@ export default function ADInnerLayout({
           </div>
         </div>
       </div>
-
-      {/* Modal global de foto do aluno (acessível pelo StudentHeaderCard em toda a Agenda) */}
-      {aluno?.id && (
-        <AlunoFotoSection
-          aluno={aluno}
-          slug={resolvedParams?.slug}
-          isStudentView={isAlunoLogado}
-          isMirroring={isMirrorModeActive}
-          mode="modal-only"
-        />
-      )}
     </>
   )
 }

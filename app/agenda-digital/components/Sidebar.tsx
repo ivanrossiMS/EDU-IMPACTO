@@ -59,7 +59,7 @@ import { UserAvatar } from '@/components/UserAvatar'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { useQuery } from '@tanstack/react-query'
 import { TrocarModuloModal } from '@/components/layout/TrocarModuloModal'
-import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
+import { isFamilyOrStudent, isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { triggerHaptic } from '@/lib/utils/haptics'
 
 const menuItems = [
@@ -126,10 +126,7 @@ export function ADSidebar() {
   const respId = espelharRespId || baseRespId
   const isAlunoLogado = Boolean(
     espelharAluno ||
-    currentUser?.cargo === 'Aluno' ||
-    currentUser?.perfil === 'Aluno' ||
-    (currentUser as any)?.userType === 'aluno' ||
-    ((currentUser as any)?.aluno_id && currentUser?.cargo !== 'Responsável' && !(currentUser as any)?.responsavel_id)
+    isStandaloneStudentSession(currentUser as any)
   )
 
   // Extrair ID do aluno ou rota de colaborador (ex: /agenda-digital/4697/... ou /agenda-digital/colaborador/...)

@@ -43,6 +43,7 @@ function isBackgroundFireAndForgetUrl(urlStr: string, method: string): boolean {
   if (!urlStr) return true
   if (
     urlStr.includes('/api/agenda/notificacoes/marcar-lido') ||
+    urlStr.includes('/api/chat/unread-count') ||
     urlStr.includes('/api/audit') ||
     urlStr.includes('/api/web-vitals') ||
     urlStr.includes('/api/logs') ||
@@ -106,8 +107,9 @@ export function ensureFetchTrackerInstalled() {
   window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const apiUrl = extractSameOriginApiUrl(input)
     const method = (init?.method || (typeof input === 'object' && 'method' in input ? input.method : 'GET') || 'GET').toUpperCase()
+    const isBackgroundFlag = Boolean((init as any)?.background)
 
-    if (!apiUrl || isBackgroundFireAndForgetUrl(apiUrl, method)) {
+    if (!apiUrl || isBackgroundFlag || isBackgroundFireAndForgetUrl(apiUrl, method)) {
       return originalFetch(input, init)
     }
 
