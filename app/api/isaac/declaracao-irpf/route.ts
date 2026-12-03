@@ -24,6 +24,7 @@ import { getOrFetchYearCache } from '@/lib/isaacCache'
 import { valorPorExtenso } from '@/lib/numeroPorExtenso'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 const PER_PAGE = 200
 const MAX_PARALLEL = 10

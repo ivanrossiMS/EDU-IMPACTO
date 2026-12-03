@@ -39,6 +39,7 @@ import {
 import dynamic from 'next/dynamic'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { useSelectedStudent } from '@/lib/selectedStudentContext'
+import { apiFetch, parseJsonResponseSafely } from '@/lib/api/apiClient'
 import { triggerHaptic } from '@/lib/utils/haptics'
 import { EmptyStateCard } from '../../components/EmptyStateCard'
 import { PixBottomSheet } from '../../components/PixBottomSheet'
@@ -1302,26 +1303,51 @@ export default function ADFinanceiroPage() {
     try {
       const alunoQuery = studentRef ? `&alunoId=${encodeURIComponent(studentRef)}` : ''
       const forceQuery = force ? '&refresh=true' : ''
-      const res = await fetch(`/api/isaac/parcelas?ano=${ano}${alunoQuery}${forceQuery}`, {
+      const requestUrl = `/api/isaac/parcelas?ano=${ano}${alunoQuery}${forceQuery}`
+
+      let res = await apiFetch(requestUrl, {
         signal: controller.signal,
       })
-      const json = await res.json()
+      let json = await parseJsonResponseSafely(res)
 
-      if (res.status === 404 && json.notFound) {
+      // Se recebeu resposta não-JSON ou erro transitório de gateway no primeiro acesso (cold cache), tenta mais 1 vez
+      if ((!json || [502, 503, 504].includes(res.status)) && !controller.signal.aborted) {
+        await new Promise((r) => setTimeout(r, 800))
+        if (!controller.signal.aborted) {
+          res = await apiFetch(requestUrl, {
+            signal: controller.signal,
+          })
+          json = await parseJsonResponseSafely(res)
+        }
+      }
+
+      if (res.status === 404 && json?.notFound) {
         setNotFound(true)
         setData(null)
         return
       }
 
       if (!res.ok) {
-        throw new Error(json.error || 'Não foi possível carregar as informações financeiras.')
+        if ([502, 503, 504].includes(res.status)) {
+          throw new Error('O servidor demorou para responder ao consultar as faturas. Toque em Tentar Novamente.')
+        }
+        throw new Error(json?.error || 'Não foi possível carregar as informações financeiras.')
+      }
+
+      if (!json || typeof json !== 'object') {
+        throw new Error('Não foi possível ler os dados financeiros no momento. Toque em Tentar Novamente.')
       }
 
       cacheByYearRef.current[cacheKey] = json
       setData(json)
     } catch (err: any) {
-      if (err.name !== 'AbortError') {
-        setError(err.message)
+      if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+        const msg = typeof err?.message === 'string' ? err.message : ''
+        setError(
+          !msg || /expected pattern/i.test(msg)
+            ? 'Não foi possível carregar as informações financeiras. Toque em Tentar Novamente.'
+            : msg
+        )
       }
     } finally {
       if (abortControllerRef.current === controller) {
@@ -1330,7 +1356,12 @@ export default function ADFinanceiroPage() {
     }
   }, [studentRef])
 
+  const hasLoadedStudent = Boolean(currentStudent?.id)
+
   useEffect(() => {
+    if (isLoadingProfile && !hasLoadedStudent) {
+      return
+    }
     if (!userAccessRole?.isFin) {
       setLoading(false)
       return
@@ -1347,7 +1378,7 @@ export default function ADFinanceiroPage() {
         abortControllerRef.current.abort()
       }
     }
-  }, [fetchFinanceiro, selectedAno, userAccessRole?.isFin])
+  }, [fetchFinanceiro, selectedAno, userAccessRole?.isFin, isLoadingProfile, hasLoadedStudent])
 
   // Fecha dropdown do ano ao clicar fora
   useEffect(() => {

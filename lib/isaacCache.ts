@@ -18,7 +18,7 @@
 import { isaacRequest, type IsaacInstallment } from './isaac'
 
 const PER_PAGE = 200
-const FETCH_CONCURRENCY = 12
+const FETCH_CONCURRENCY = 16
 const FRESH_TTL_MS = 15 * 60 * 1000      // 15 minutos (dados frescos)
 const MAX_STALE_TTL_MS = 24 * 60 * 60 * 1000 // 24 horas (dados aproveitáveis em SWR)
 
@@ -124,27 +124,25 @@ async function fetchAllPagesFromIsaac(ano: string): Promise<IsaacInstallment[]> 
 
   if (totalPages > 1) {
     const remainingPages = Array.from({ length: totalPages - 1 }, (_, i) => i + 2)
+    let cursor = 0
+    const workerCount = Math.min(FETCH_CONCURRENCY, remainingPages.length)
 
-    // Concorrência controlada
-    for (let i = 0; i < remainingPages.length; i += FETCH_CONCURRENCY) {
-      const batch = remainingPages.slice(i, i + FETCH_CONCURRENCY)
-      const results = await Promise.allSettled(
-        batch.map((page) =>
-          isaacRequest<any>(
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < remainingPages.length) {
+        const page = remainingPages[cursor++]
+        try {
+          const res = await isaacRequest<any>(
             `/consolidated-installments?page=${page}&per_page=${PER_PAGE}&reference_year=${ano}&include_active_receivables=true`
           )
-        )
-      )
-
-      for (const result of results) {
-        if (result.status === 'fulfilled') {
-          const items: IsaacInstallment[] = result.value?.data?.items ?? []
+          const items: IsaacInstallment[] = res?.data?.items ?? []
           allItems.push(...items)
-        } else {
-          console.warn(`[IsaacCache] Falha ao carregar uma das páginas de ${ano}:`, (result as PromiseRejectedResult).reason?.message)
+        } catch (err: any) {
+          console.warn(`[IsaacCache] Falha ao carregar página ${page} de ${ano}:`, err?.message)
         }
       }
-    }
+    })
+
+    await Promise.all(workers)
   }
 
   const duration = ((Date.now() - startTime) / 1000).toFixed(1)

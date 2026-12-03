@@ -26,6 +26,8 @@ import {
   SlidersHorizontal,
   PenTool,
   History,
+  Camera,
+  DollarSign,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
 import { supabase } from '@/lib/supabase'
@@ -33,6 +35,11 @@ import { getInitials } from '@/lib/utils'
 import { ESTILOS_CHANCELA, carregarFontesCaligraficas } from '@/lib/contracts/sealUtils'
 import { SCHOOL_TIMEZONE, formatDateTimeSchoolBR } from '@/lib/autorizacoes/saidaSozinhoUtils'
 import { ComunicadosAutorizacoesTab } from './ComunicadosAutorizacoesTab'
+import { FotosTrocasTab, type FotosTrocasCounts } from './FotosTrocasTab'
+import {
+  FinanceiroAutorizacoesTab,
+  type FinanceiroAutorizacoesCounts,
+} from './FinanceiroAutorizacoesTab'
 
 interface AdminSaidaRegistro {
   id: string
@@ -65,7 +72,7 @@ interface AdminSaidaRegistro {
   origem: 'agenda_digital' | 'gestao_alunos'
 }
 
-type MainAutorizacaoTab = 'saida' | 'comunicados'
+type MainAutorizacaoTab = 'saida' | 'comunicados' | 'fotos' | 'financeiro'
 
 function escapeHtml(text?: string | null): string {
   return String(text || '')
@@ -101,13 +108,31 @@ export default function ADAdminAutorizacoesPage() {
     comunicadosAbertos: 0,
     pendentesEmAberto: 0,
   })
+  const [fotosCounts, setFotosCounts] = useState<FotosTrocasCounts>({
+    totalTrocas: 0,
+    pendentesRevisao: 0,
+    trocasHoje: 0,
+    portariaPendentes: 0,
+  })
+  const [financeiroCounts, setFinanceiroCounts] = useState<FinanceiroAutorizacoesCounts>({
+    totalMovimentacoes: 0,
+    delegacoesVigentes: 0,
+    alunosComDelegacaoVigente: 0,
+    movimentacoesHoje: 0,
+  })
 
   const tabSaidaRef = useRef<HTMLButtonElement | null>(null)
   const tabComunicadosRef = useRef<HTMLButtonElement | null>(null)
+  const tabFotosRef = useRef<HTMLButtonElement | null>(null)
+  const tabFinanceiroRef = useRef<HTMLButtonElement | null>(null)
   const panelSaidaRef = useRef<HTMLDivElement | null>(null)
   const panelComunicadosRef = useRef<HTMLDivElement | null>(null)
+  const panelFotosRef = useRef<HTMLDivElement | null>(null)
+  const panelFinanceiroRef = useRef<HTMLDivElement | null>(null)
   const tabSaidaId = useId()
   const tabComunicadosId = useId()
+  const tabFotosId = useId()
+  const tabFinanceiroId = useId()
 
   // Estado da aba de Saída Sozinho
   const [viewMode, setViewMode] = useState<'registros' | 'alunos'>('registros')
@@ -135,7 +160,7 @@ export default function ADAdminAutorizacoesPage() {
     carregarFontesCaligraficas()
   }, [])
 
-  // Sincronizar aba ativa e comunicado alvo pela URL inicial (?tab=comunicados&comunicado=...)
+  // Sincronizar aba ativa e comunicado alvo pela URL inicial (?tab=comunicados&comunicado=... ou ?tab=fotos ou ?tab=financeiro)
   useEffect(() => {
     if (typeof window === 'undefined') return
     const sp = new URLSearchParams(window.location.search)
@@ -144,7 +169,12 @@ export default function ADAdminAutorizacoesPage() {
     if (comParam) {
       setInitialComunicadoId(comParam)
       setActiveMainTab('comunicados')
-    } else if (tabParam === 'comunicados' || tabParam === 'saida') {
+    } else if (
+      tabParam === 'comunicados' ||
+      tabParam === 'saida' ||
+      tabParam === 'fotos' ||
+      tabParam === 'financeiro'
+    ) {
       setActiveMainTab(tabParam)
     }
   }, [])
@@ -159,7 +189,14 @@ export default function ADAdminAutorizacoesPage() {
       }
       window.history.replaceState(null, '', url.pathname + url.search)
     }
-    const targetBtn = nextTab === 'saida' ? tabSaidaRef.current : tabComunicadosRef.current
+    const targetBtn =
+      nextTab === 'saida'
+        ? tabSaidaRef.current
+        : nextTab === 'comunicados'
+          ? tabComunicadosRef.current
+          : nextTab === 'fotos'
+            ? tabFotosRef.current
+            : tabFinanceiroRef.current
     if (targetBtn) {
       if (focusButton) targetBtn.focus()
       targetBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -170,28 +207,40 @@ export default function ADAdminAutorizacoesPage() {
   useEffect(() => {
     const pSaida = panelSaidaRef.current
     const pCom = panelComunicadosRef.current
+    const pFotos = panelFotosRef.current
+    const pFin = panelFinanceiroRef.current
     const onMatchSaida = () => selectMainTab('saida', false)
     const onMatchCom = () => selectMainTab('comunicados', false)
+    const onMatchFotos = () => selectMainTab('fotos', false)
+    const onMatchFin = () => selectMainTab('financeiro', false)
 
     pSaida?.addEventListener('beforematch', onMatchSaida)
     pCom?.addEventListener('beforematch', onMatchCom)
+    pFotos?.addEventListener('beforematch', onMatchFotos)
+    pFin?.addEventListener('beforematch', onMatchFin)
     return () => {
       pSaida?.removeEventListener('beforematch', onMatchSaida)
       pCom?.removeEventListener('beforematch', onMatchCom)
+      pFotos?.removeEventListener('beforematch', onMatchFotos)
+      pFin?.removeEventListener('beforematch', onMatchFin)
     }
   }, [selectMainTab])
 
   const handleMainTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const order: MainAutorizacaoTab[] = ['saida', 'comunicados', 'fotos', 'financeiro']
+    const idx = order.indexOf(activeMainTab)
+    if (e.key === 'ArrowRight') {
       e.preventDefault()
-      const next: MainAutorizacaoTab = activeMainTab === 'saida' ? 'comunicados' : 'saida'
-      selectMainTab(next, true)
+      selectMainTab(order[(idx + 1) % order.length], true)
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      selectMainTab(order[(idx - 1 + order.length) % order.length], true)
     } else if (e.key === 'Home') {
       e.preventDefault()
       selectMainTab('saida', true)
     } else if (e.key === 'End') {
       e.preventDefault()
-      selectMainTab('comunicados', true)
+      selectMainTab('financeiro', true)
     }
   }
 
@@ -626,7 +675,7 @@ export default function ADAdminAutorizacoesPage() {
             .ad-aut-main-tab {
               position: relative;
               flex: 1 0 auto;
-              min-inline-size: 220px;
+              min-inline-size: 195px;
               min-block-size: var(--ad-aut-target);
               padding: 11px 16px 13px;
               border-radius: 13px;
@@ -923,6 +972,166 @@ export default function ADAdminAutorizacoesPage() {
                 }}
               >
                 {comunicadosCounts.pendentesEmAberto} pend.
+              </span>
+            )}
+          </div>
+        </button>
+
+        <button
+          ref={tabFotosRef}
+          id={tabFotosId}
+          type="button"
+          role="tab"
+          aria-selected={activeMainTab === 'fotos'}
+          tabIndex={activeMainTab === 'fotos' ? 0 : -1}
+          onClick={() => selectMainTab('fotos')}
+          className="ad-aut-main-tab ad-aut-focusable"
+          style={
+            {
+              '--tab-accent': '#7c3aed',
+              '--tab-active-bg': '#f5f3ff',
+            } as React.CSSProperties
+          }
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 11,
+                background:
+                  activeMainTab === 'fotos'
+                    ? 'linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)'
+                    : '#f1f5f9',
+                color: activeMainTab === 'fotos' ? '#ffffff' : '#475569',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Camera size={19} aria-hidden="true" />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.2 }}>
+                Trocas de Fotos
+              </div>
+              <div
+                className="ad-aut-tab-subtitle"
+                style={{ fontSize: 11.5, fontWeight: 500, color: '#64748b', marginTop: 2 }}
+              >
+                Fotos enviadas pelos responsáveis e portaria
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+            <span
+              style={{
+                fontSize: 11.5,
+                fontWeight: 800,
+                padding: '3px 9px',
+                borderRadius: 999,
+                background: activeMainTab === 'fotos' ? '#ede9fe' : '#f1f5f9',
+                color: activeMainTab === 'fotos' ? '#5b21b6' : '#475569',
+              }}
+            >
+              {fotosCounts.totalTrocas}
+            </span>
+            {fotosCounts.pendentesRevisao > 0 && (
+              <span
+                title={`${fotosCounts.pendentesRevisao} troca(s) de foto aguardando conferência`}
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  padding: '2.5px 7px',
+                  borderRadius: 999,
+                  background: '#fef3c7',
+                  color: '#92400e',
+                  border: '1px solid #fde68a',
+                }}
+              >
+                {fotosCounts.pendentesRevisao} pend.
+              </span>
+            )}
+          </div>
+        </button>
+
+        <button
+          ref={tabFinanceiroRef}
+          id={tabFinanceiroId}
+          type="button"
+          role="tab"
+          aria-selected={activeMainTab === 'financeiro'}
+          tabIndex={activeMainTab === 'financeiro' ? 0 : -1}
+          onClick={() => selectMainTab('financeiro')}
+          className="ad-aut-main-tab ad-aut-focusable"
+          style={
+            {
+              '--tab-accent': '#0284c7',
+              '--tab-active-bg': '#f0f9ff',
+            } as React.CSSProperties
+          }
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 11,
+                background:
+                  activeMainTab === 'financeiro'
+                    ? 'linear-gradient(135deg, #0284c7 0%, #0d9488 100%)'
+                    : '#f1f5f9',
+                color: activeMainTab === 'financeiro' ? '#ffffff' : '#475569',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <DollarSign size={19} aria-hidden="true" />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.2 }}>
+                Resp. Financeiro
+              </div>
+              <div
+                className="ad-aut-tab-subtitle"
+                style={{ fontSize: 11.5, fontWeight: 500, color: '#64748b', marginTop: 2 }}
+              >
+                Delegação de acesso financeiro
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+            <span
+              style={{
+                fontSize: 11.5,
+                fontWeight: 800,
+                padding: '3px 9px',
+                borderRadius: 999,
+                background: activeMainTab === 'financeiro' ? '#e0f2fe' : '#f1f5f9',
+                color: activeMainTab === 'financeiro' ? '#0369a1' : '#475569',
+              }}
+            >
+              {financeiroCounts.totalMovimentacoes}
+            </span>
+            {financeiroCounts.delegacoesVigentes > 0 && (
+              <span
+                title={`${financeiroCounts.delegacoesVigentes} delegação(ões) financeira(s) vigente(s)`}
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  padding: '2.5px 7px',
+                  borderRadius: 999,
+                  background: '#dcfce7',
+                  color: '#166534',
+                  border: '1px solid #bbf7d0',
+                }}
+              >
+                {financeiroCounts.delegacoesVigentes} vig.
               </span>
             )}
           </div>
@@ -1811,6 +2020,26 @@ export default function ADAdminAutorizacoesPage() {
             initialComunicadoId={initialComunicadoId}
             onCountsChange={setComunicadosCounts}
           />
+        </div>
+
+        {/* PAINEL 3: Trocas de Fotos dos Alunos pelos Responsáveis */}
+        <div
+          ref={panelFotosRef}
+          role="tabpanel"
+          aria-labelledby={tabFotosId}
+          {...(activeMainTab !== 'fotos' ? ({ hidden: 'until-found' } as any) : {})}
+        >
+          <FotosTrocasTab onCountsChange={setFotosCounts} />
+        </div>
+
+        {/* PAINEL 4: Autorizações Financeiras entre Responsáveis */}
+        <div
+          ref={panelFinanceiroRef}
+          role="tabpanel"
+          aria-labelledby={tabFinanceiroId}
+          {...(activeMainTab !== 'financeiro' ? ({ hidden: 'until-found' } as any) : {})}
+        >
+          <FinanceiroAutorizacoesTab onCountsChange={setFinanceiroCounts} />
         </div>
       </div>
 

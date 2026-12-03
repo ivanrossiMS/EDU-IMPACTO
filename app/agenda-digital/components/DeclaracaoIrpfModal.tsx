@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { DeclaracaoIrpfDocument, DeclaracaoIrpfData } from './DeclaracaoIrpfDocument'
 import { generateDeclaracaoHtml } from './declaracaoHtmlGenerator'
+import { apiFetch, parseJsonResponseSafely } from '@/lib/api/apiClient'
 import { toast } from 'sonner'
 
 interface StudentOption {
@@ -143,9 +144,9 @@ export function DeclaracaoIrpfModal({
 
         if (!query) return
 
-        const res = await fetch(`/api/aluno-responsavel?${query}`)
+        const res = await apiFetch(`/api/aluno-responsavel?${query}`)
         if (!res.ok) return
-        const json = await res.json()
+        const json = await parseJsonResponseSafely(res)
         if (json?.alunos && Array.isArray(json.alunos) && !isCancelled) {
           const financialStudents = json.alunos.filter((a: any) => a.isFinanceiro === true)
           setResponsibleStudents((prev) => {
@@ -192,11 +193,15 @@ export function DeclaracaoIrpfModal({
       if (selectedAluno.id) params.append('alunoId', selectedAluno.id)
       if (responsavelId) params.append('responsavelId', responsavelId)
 
-      const res = await fetch(`/api/isaac/declaracao-irpf?${params.toString()}`)
-      const json = await res.json()
+      const res = await apiFetch(`/api/isaac/declaracao-irpf?${params.toString()}`)
+      const json = await parseJsonResponseSafely(res)
 
       if (!res.ok) {
-        throw new Error(json.error || 'Não foi possível gerar a declaração de IRPF.')
+        throw new Error(json?.error || 'Não foi possível gerar a declaração de IRPF.')
+      }
+
+      if (!json || typeof json !== 'object') {
+        throw new Error('Não foi possível ler os dados da declaração de IRPF. Tente novamente.')
       }
 
       setDocData(json)

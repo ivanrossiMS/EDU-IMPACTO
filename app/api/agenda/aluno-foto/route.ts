@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import crypto from 'crypto'
 import { resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
 import { createAdminClient } from '@/lib/server/supabaseServerFactory'
 import { invalidateAlunosCache } from '@/lib/server/turmasGruposCache'
@@ -7,6 +8,7 @@ import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache
 import { isStudentAccessBlocked } from '@/lib/server/studentStatusHelper'
 import { syncStudentToDevices } from '@/lib/portariaSync'
 import { isValidStudentPhoto } from '@/lib/utils'
+import { SCHOOL_TIMEZONE, formatDateTimeSchoolBR, maskCpfDisplay } from '@/lib/autorizacoes/saidaSozinhoUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -71,8 +73,136 @@ function validateIncomingDataUrl(raw: unknown): { ok: true; value: string } | { 
   return { ok: true, value: normalizedDataUrl }
 }
 
+const MAX_AUDIT_PHOTO_LEN = 450_000
+
+async function resolvePhotoActorContext(
+  supabase: any,
+  user: any,
+  dbUser: any,
+  isStaff: boolean,
+  perfil: string,
+  cargo: string,
+  student: any,
+  familyScope: { alunoIds: Set<string>; responsavelIds: Set<string> } | null
+) {
+  if (isStaff && dbUser) {
+    return {
+      atorTipo: 'staff' as const,
+      origem: 'gestao_escolar' as const,
+      responsavelId: '',
+      nome: String(dbUser.nome || user.user_metadata?.nome || user.email || 'Equipe Escolar').trim(),
+      email: String(dbUser.email || user.email || '').trim(),
+      telefone: String(dbUser.dados?.telefone || dbUser.dados?.celular || '').trim(),
+      parentesco: String(dbUser.cargo || dbUser.perfil || 'Secretaria / Gestão').trim(),
+      cpfMascarado: maskCpfDisplay(dbUser.dados?.cpf),
+    }
+  }
+
+  const responsavelIds = familyScope?.responsavelIds ?? new Set<string>()
+  const lowerCargo = String(cargo || user?.user_metadata?.cargo || '').trim().toLowerCase()
+  const lowerPerfil = String(perfil || user?.user_metadata?.perfil || '').trim().toLowerCase()
+  const isStudentAccount =
+    responsavelIds.size === 0 &&
+    (lowerCargo === 'aluno' || lowerPerfil === 'aluno' || Boolean(user?.user_metadata?.aluno_id))
+
+  if (isStudentAccount || responsavelIds.size === 0) {
+    return {
+      atorTipo: 'aluno' as const,
+      origem: 'agenda_digital' as const,
+      responsavelId: '',
+      nome: String(user.user_metadata?.nome || student?.nome || user.email || 'Aluno').trim(),
+      email: String(user.email || student?.email || '').trim(),
+      telefone: String(student?.dados?.telefone || student?.dados?.celular || '').trim(),
+      parentesco: 'Próprio Aluno',
+      cpfMascarado: '',
+    }
+  }
+
+  const respIdList = Array.from(responsavelIds)
+  const studentRefs = [
+    student.id,
+    student.matricula,
+    student.dados?.codigo,
+    student.dados?.matricula,
+  ]
+    .filter(Boolean)
+    .map((v: any) => String(v).trim())
+
+  const [respRowsRes, linksRes] = await Promise.all([
+    supabase
+      .from('responsaveis')
+      .select('id, auth_id, nome, email, telefone, proibido, dados')
+      .in('id', respIdList),
+    supabase
+      .from('aluno_responsavel')
+      .select('responsavel_id, parentesco')
+      .in('aluno_id', studentRefs)
+      .in('responsavel_id', respIdList),
+  ])
+
+  const respRows = respRowsRes.data || []
+  const links = linksRes.data || []
+  const metaRespId = String(user?.user_metadata?.responsavel_id || '').trim()
+  const userAuthId = String(user?.id || '').trim()
+  const userEmail = String(user?.email || '').trim().toLowerCase()
+  const activeResps = respRows.filter((r: any) => r && r.proibido !== true && r.dados?.proibido !== true)
+  const preferredResp =
+    activeResps.find((r: any) => metaRespId && String(r.id).trim() === metaRespId) ||
+    activeResps.find(
+      (r: any) =>
+        userAuthId &&
+        (String(r.auth_id || '').trim() === userAuthId ||
+          String(r.dados?.auth_id || '').trim() === userAuthId ||
+          String(r.id).trim() === userAuthId)
+    ) ||
+    activeResps.find(
+      (r: any) =>
+        userEmail &&
+        (String(r.email || '').trim().toLowerCase() === userEmail ||
+          String(r.dados?.email || '').trim().toLowerCase() === userEmail)
+    ) ||
+    activeResps[0] ||
+    respRows[0] ||
+    null
+
+  if (!preferredResp) {
+    return {
+      atorTipo: 'responsavel' as const,
+      origem: 'agenda_digital' as const,
+      responsavelId: '',
+      nome: String(user.user_metadata?.nome || user.email || 'Responsável').trim(),
+      email: String(user.email || '').trim(),
+      telefone: '',
+      parentesco: 'Responsável Legal',
+      cpfMascarado: '',
+    }
+  }
+
+  const matchedLink = links.find((l: any) => String(l.responsavel_id).trim() === String(preferredResp.id).trim())
+  const rawPhone =
+    preferredResp.telefone ||
+    preferredResp.dados?.telefone ||
+    preferredResp.dados?.celular ||
+    preferredResp.dados?.whatsapp ||
+    ''
+  const resolvedEmail = String(
+    preferredResp.email || preferredResp.dados?.email || user.email || ''
+  ).trim()
+
+  return {
+    atorTipo: 'responsavel' as const,
+    origem: 'agenda_digital' as const,
+    responsavelId: String(preferredResp.id),
+    nome: String(preferredResp.nome || user.user_metadata?.nome || user.email || 'Responsável Legal').trim(),
+    email: resolvedEmail.endsWith('@impactoedu.local') ? '' : resolvedEmail,
+    telefone: String(rawPhone || '').trim(),
+    parentesco: String(matchedLink?.parentesco || preferredResp.dados?.parentesco || 'Responsável Legal').trim(),
+    cpfMascarado: maskCpfDisplay(preferredResp.dados?.cpf),
+  }
+}
+
 export async function POST(request: Request) {
-  const { user, dbUser, isStaff, errorResponse } = await resolveUserRole(request)
+  const { user, dbUser, isStaff, perfil, cargo, errorResponse } = await resolveUserRole(request)
   if (errorResponse || !user) {
     return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
   }
@@ -97,6 +227,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Aluno não encontrado.' }, { status: 404 })
     }
 
+    let familyScope: { alunoIds: Set<string>; responsavelIds: Set<string> } | null = null
     if (!isStaff) {
       if (isStudentAccessBlocked(student)) {
         return NextResponse.json(
@@ -105,15 +236,15 @@ export async function POST(request: Request) {
         )
       }
 
-      const { alunoIds } = await resolveFamilyScope(user)
+      familyScope = await resolveFamilyScope(user)
       const studentIdStr = String(student.id).trim()
       const matriculaStr = student.matricula ? String(student.matricula).trim() : ''
       const codigoStr = student.dados?.codigo ? String(student.dados.codigo).trim() : ''
 
       const hasAccess =
-        alunoIds.has(studentIdStr) ||
-        (matriculaStr !== '' && alunoIds.has(matriculaStr)) ||
-        (codigoStr !== '' && alunoIds.has(codigoStr))
+        familyScope.alunoIds.has(studentIdStr) ||
+        (matriculaStr !== '' && familyScope.alunoIds.has(matriculaStr)) ||
+        (codigoStr !== '' && familyScope.alunoIds.has(codigoStr))
 
       if (!hasAccess) {
         return NextResponse.json(
@@ -123,8 +254,37 @@ export async function POST(request: Request) {
       }
     }
 
-    const nowIso = new Date().toISOString()
+    const actor = await resolvePhotoActorContext(supabase, user, dbUser, isStaff, perfil, cargo, student, familyScope)
+
+    const now = new Date()
+    const nowIso = now.toISOString()
+    const dataHoraFormatada = formatDateTimeSchoolBR(nowIso)
+    const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: SCHOOL_TIMEZONE })
+      .format(now)
+      .replace(/-/g, '')
+    const hashShort = crypto
+      .createHash('sha256')
+      .update(`${student.id}|${actor.responsavelId || user.id}|${nowIso}|${nextFoto.slice(0, 64)}`)
+      .digest('hex')
+      .slice(0, 6)
+      .toUpperCase()
+    const protocolo = `IMP-FOTO-${ymd}-${hashShort}`
+
     const existingDados = student.dados && typeof student.dados === 'object' ? student.dados : {}
+    const previousCandidates = [
+      student.foto,
+      student.foto_url,
+      existingDados.foto,
+      existingDados.fotoUrl,
+      existingDados.avatarUrl,
+    ]
+    const previousFoto = previousCandidates.find((c) => isValidStudentPhoto(c)) || null
+
+    const initialRevisao = {
+      status: isStaff ? 'aprovada' : 'pendente_revisao',
+      ...(isStaff ? { por: actor.nome, em: nowIso, motivo: 'Atualização direta pela equipe escolar' } : {}),
+    }
+
     const nextDados = {
       ...existingDados,
       foto: nextFoto,
@@ -132,7 +292,11 @@ export async function POST(request: Request) {
       fotoUrl: null,
       avatarUrl: null,
       fotoAtualizadaEm: nowIso,
-      fotoAtualizadaPor: String(dbUser?.nome || user.user_metadata?.nome || user.email || 'Usuário'),
+      fotoAtualizadaPor: actor.nome,
+      fotoAtualizadaPorTipo: actor.atorTipo,
+      fotoAtualizadaParentesco: actor.parentesco,
+      fotoAtualizadaProtocolo: protocolo,
+      fotoRevisao: initialRevisao,
     }
 
     const { error: updateErr } = await supabase
@@ -162,7 +326,7 @@ export async function POST(request: Request) {
       invalidateServerPhotoCache(String(student.dados.codigo))
     }
 
-    // Registra auditoria
+    // Registra auditoria completa (com snapshot antes/depois para conferência visual)
     try {
       const clientIp =
         request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
@@ -174,14 +338,31 @@ export async function POST(request: Request) {
         tabela_nome: 'alunos_foto',
         registro_id: String(student.id),
         acao: 'ATUALIZAR_FOTO_ALUNO',
+        dados_antigos: {
+          possuiFotoAnterior: Boolean(previousFoto),
+          fotoAnterior:
+            previousFoto && previousFoto.length <= MAX_AUDIT_PHOTO_LEN ? previousFoto : null,
+        },
         dados_novos: {
+          protocolo,
           alunoId: String(student.id),
           alunoNome: String(student.nome || ''),
           alunoMatricula: String(student.matricula || existingDados.codigo || ''),
+          alunoTurma: String(student.turma || existingDados.turma || ''),
           possuiFoto: Boolean(nextFoto),
-          atualizadoPor: String(dbUser?.nome || user.user_metadata?.nome || user.email || ''),
-          atualizadoPorEmail: String(dbUser?.email || user.email || ''),
-          origem: 'agenda_digital',
+          fotoAnteriorPresente: Boolean(previousFoto),
+          fotoNova: nextFoto.length <= MAX_AUDIT_PHOTO_LEN ? nextFoto : null,
+          atualizadoPor: actor.nome,
+          atualizadoPorTipo: actor.atorTipo,
+          atualizadoPorParentesco: actor.parentesco,
+          atualizadoPorEmail: actor.email,
+          atualizadoPorTelefone: actor.telefone,
+          atualizadoPorCpfMascarado: actor.cpfMascarado,
+          responsavelId: actor.responsavelId,
+          origem: actor.origem,
+          dataHoraIso: nowIso,
+          dataHoraFormatada,
+          revisao: initialRevisao,
           ip: clientIp,
           user_agent: userAgent,
         },

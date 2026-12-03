@@ -274,3 +274,18 @@ export async function apiFetch(
   return response
 }
 
+/**
+ * Lê o corpo da resposta como texto e faz JSON.parse de forma segura.
+ * Evita que o Safari / iOS WKWebView lance `SyntaxError: The string did not match the expected pattern.`
+ * ao chamar `res.json()` diretamente sobre respostas HTML/texto/vazias (ex: 502/504).
+ */
+export async function parseJsonResponseSafely<T = any>(response: Response): Promise<T | null> {
+  const rawText = await response.text()
+  if (!rawText) return null
+  try {
+    return JSON.parse(rawText) as T
+  } catch {
+    return null
+  }
+}
+

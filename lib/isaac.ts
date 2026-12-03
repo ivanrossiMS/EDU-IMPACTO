@@ -91,6 +91,18 @@ export interface IsaacListResponse<T> {
 
 // ─── Core Request ────────────────────────────────────────────────────────────
 
+const ISAAC_REQUEST_TIMEOUT_MS = 15_000
+
+async function parseJsonSafe(response: Response): Promise<any> {
+  const raw = await response.text()
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
+
 export async function isaacRequest<T = any>(
   endpoint: string,
   method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET',
@@ -104,35 +116,75 @@ export async function isaacRequest<T = any>(
   }
 
   const url = `${apiUrl}${endpoint}`
+  const maxAttempts = method === 'GET' ? 3 : 1
 
-  const options: RequestInit = {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-    },
-    // Sem cache — dados financeiros devem ser sempre frescos
-    cache: 'no-store',
-  }
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const options: RequestInit = {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+      },
+      // Sem cache — dados financeiros devem ser sempre frescos
+      cache: 'no-store',
+      signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(ISAAC_REQUEST_TIMEOUT_MS)
+        : undefined,
+    }
 
-  if (body && method !== 'GET') {
-    options.body = JSON.stringify(body)
-  }
+    if (body && method !== 'GET') {
+      options.body = JSON.stringify(body)
+    }
 
-  const response = await fetch(url, options)
-
-  if (!response.ok) {
-    let message = `Isaac API Error ${response.status}: ${response.statusText}`
     try {
-      const errData = await response.json()
-      if (errData?.errors?.length) {
-        message = errData.errors.map((e: any) => e.message || e.description).join(', ')
+      const response = await fetch(url, options)
+
+      if (!response.ok) {
+        const isRetryableStatus = [429, 500, 502, 503, 504].includes(response.status)
+        if (method === 'GET' && attempt < maxAttempts && isRetryableStatus) {
+          await new Promise((r) => setTimeout(r, attempt * 350))
+          continue
+        }
+
+        let message = `Isaac API Error ${response.status}: ${response.statusText}`
+        const errData = await parseJsonSafe(response)
+        if (errData?.errors?.length) {
+          message = errData.errors.map((e: any) => e.message || e.description).join(', ')
+        }
+        throw new Error(message)
       }
-    } catch {}
-    throw new Error(message)
+
+      const data = await parseJsonSafe(response)
+      if (data === null) {
+        if (method === 'GET' && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, attempt * 350))
+          continue
+        }
+        throw new Error('Resposta inválida recebida da API do Isaac.')
+      }
+
+      return data as T
+    } catch (err: any) {
+      const isLastAttempt = attempt >= maxAttempts
+      const errMsg = String(err?.message || '').toLowerCase()
+      const isTransient =
+        err?.name === 'TimeoutError' ||
+        err?.name === 'AbortError' ||
+        errMsg.includes('fetch failed') ||
+        errMsg.includes('network') ||
+        errMsg.includes('socket') ||
+        errMsg.includes('econnreset') ||
+        errMsg.includes('etimedout')
+
+      if (method === 'GET' && !isLastAttempt && isTransient) {
+        await new Promise((r) => setTimeout(r, attempt * 350))
+        continue
+      }
+      throw err
+    }
   }
 
-  return response.json() as Promise<T>
+  throw new Error('Falha ao consultar a API do Isaac.')
 }
 
 // ─── Domain Helpers ──────────────────────────────────────────────────────────
