@@ -11,7 +11,8 @@ import {
   AlertTriangle, Fingerprint, CalendarDays, Loader2,
   DollarSign, Lock, Clock, History, CheckCircle2, KeyRound, Eye, EyeOff, Check
 } from 'lucide-react'
-import { getInitials, formatDate } from '@/lib/utils'
+import { getInitials, formatDate, resolveValidStudentPhoto } from '@/lib/utils'
+import { syncLocalStudentPhotoCaches } from '@/lib/utils/studentPhotoClient'
 import { useApiQuery } from '@/hooks/useApi'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -262,13 +263,25 @@ export default function ADPerfilPage() {
     return () => window.removeEventListener('ad:focus-aluno-foto-section', handleFocusFoto)
   }, [])
 
-  const { data: responseData, isLoading, error, refetch } = useApiQuery<any>(
+  const { data: responseData, dataUpdatedAt, isLoading, error, refetch } = useApiQuery<any>(
     ['aluno', slug], 
     slug ? `/api/alunos/${slug}` : '',
     undefined,
     { enabled: !!slug }
   )
   const aluno = responseData?.data || null
+
+  // Mantém o card superior (StudentHeaderCard) sempre sincronizado com a foto vigente de /api/alunos/[id]
+  const lastSyncedPhotoFetchRef = useRef<number>(0)
+  useEffect(() => {
+    if (!aluno?.id || !dataUpdatedAt || dataUpdatedAt === lastSyncedPhotoFetchRef.current) return
+    lastSyncedPhotoFetchRef.current = dataUpdatedAt
+    const freshFoto = resolveValidStudentPhoto(aluno)
+    const headerFoto = resolveValidStudentPhoto(basicAluno)
+    if (freshFoto !== headerFoto) {
+      syncLocalStudentPhotoCaches(String(aluno.id), aluno.matricula || aluno.dados?.codigo, freshFoto)
+    }
+  }, [aluno, basicAluno, dataUpdatedAt])
 
   // Autorizações financeiras: buscadas somente quando a aba Responsáveis é aberta
   const { data: authData, refetch: refetchAuth } = useQuery({

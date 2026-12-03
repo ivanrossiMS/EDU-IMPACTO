@@ -39,9 +39,52 @@ export async function GET(request: Request) {
     const cacheKey = `${user.id}-${slug}-${responsavel_id}-${isAlunoProfile}`;
     const cached = getPerfilAcessoCache(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-       return NextResponse.json(cached.value, {
-         headers: { 'Cache-Control': 'private, max-age=60, stale-while-revalidate=300' }
-       })
+      // Refresh leve apenas de foto/status/dados por PK para garantir consistência multi-instância (Vercel)
+      try {
+        const cachedMeus = Array.isArray(cached.value?.meusAlunos) ? cached.value.meusAlunos : []
+        const idsToRefresh = Array.from(
+          new Set([
+            String(slug),
+            ...(cached.value?.aluno?.id ? [String(cached.value.aluno.id)] : []),
+            ...cachedMeus.map((a: any) => (a?.id ? String(a.id) : '')).filter(Boolean),
+          ])
+        )
+        const { data: freshRows } = await supabase
+          .from('alunos')
+          .select('id, foto, foto_url, status, dados')
+          .in('id', idsToRefresh)
+
+        if (Array.isArray(freshRows) && freshRows.length > 0) {
+          const freshById = new Map(freshRows.map((r: any) => [String(r.id), r]))
+          const patchCachedStudent = (item: any) => {
+            if (!item?.id) return item
+            const fresh = freshById.get(String(item.id))
+            if (!fresh) return item
+            const mergedDados = fresh.dados ?? item.dados
+            return {
+              ...item,
+              foto: fresh.foto ?? null,
+              foto_url: fresh.foto_url ?? null,
+              status: fresh.status ?? item.status,
+              dados: mergedDados,
+              autorizadoSairSozinho: resolveStudentAutorizadoSairSozinho(fresh, mergedDados),
+            }
+          }
+          const patchedPayload = {
+            ...cached.value,
+            aluno: patchCachedStudent(cached.value.aluno),
+            meusAlunos: cachedMeus.map(patchCachedStudent),
+          }
+          setPerfilAcessoCache(cacheKey, patchedPayload)
+          return NextResponse.json(patchedPayload, {
+            headers: { 'Cache-Control': 'no-store, max-age=0' }
+          })
+        }
+      } catch {}
+
+      return NextResponse.json(cached.value, {
+        headers: { 'Cache-Control': 'no-store, max-age=0' }
+      })
     }
 
     // 1. Executar buscas de aluno, turmas/grupos (cache), vínculos do aluno e irmãos do responsável em PARALELO (1 único roundtrip)
@@ -253,7 +296,7 @@ export async function GET(request: Request) {
     setPerfilAcessoCache(cacheKey, result);
 
     return NextResponse.json(result, {
-      headers: { 'Cache-Control': 'private, max-age=60, stale-while-revalidate=300' }
+      headers: { 'Cache-Control': 'no-store, max-age=0' }
     })
 
   } catch (e: any) {

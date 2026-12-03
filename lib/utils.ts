@@ -807,6 +807,22 @@ export function isValidStudentPhoto(foto: string | null | undefined): boolean {
   return true
 }
 
+export function resolveValidStudentPhoto(aluno: any): string | null {
+  if (!aluno) return null
+  const candidates = [
+    aluno?.foto,
+    aluno?.foto_url,
+    aluno?.dados?.foto,
+    aluno?.dados?.foto_url,
+    aluno?.dados?.fotoUrl,
+    aluno?.dados?.avatarUrl,
+  ]
+  for (const c of candidates) {
+    if (isValidStudentPhoto(c)) return c
+  }
+  return null
+}
+
 export async function downloadOriginalFile(url: string, filename?: string) {
   if (!url) return
   try {

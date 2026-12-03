@@ -154,6 +154,15 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
     'utf8'
   )
   assert.match(layoutPage, /ad:aluno-foto-updated/)
+  assert.match(layoutPage, /ad_student_live_/)
+  assert.match(layoutPage, /cache:\s*'no-store'/)
+
+  const perfilAcessoApi = fs.readFileSync(
+    path.join(process.cwd(), 'app/api/agenda/perfil-acesso/route.ts'),
+    'utf8'
+  )
+  assert.match(perfilAcessoApi, /no-store, max-age=0/)
+  assert.doesNotMatch(perfilAcessoApi, /stale-while-revalidate/)
 
   const headerCard = fs.readFileSync(
     path.join(process.cwd(), 'app/agenda-digital/[slug]/components/StudentHeaderCard.tsx'),
@@ -161,6 +170,7 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
   )
   assert.match(headerCard, /\/agenda-digital\/\$\{targetSlug\}\/perfil/)
   assert.match(headerCard, /ad:focus-aluno-foto-section/)
+  assert.match(headerCard, /resolveValidStudentPhoto/)
   assert.doesNotMatch(headerCard, /ad:open-aluno-foto-modal/)
   assert.doesNotMatch(headerCard, /isOnPerfilPage/)
 

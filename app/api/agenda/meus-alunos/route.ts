@@ -336,7 +336,7 @@ export async function GET(request: Request) {
     })
 
     return NextResponse.json(result, {
-      headers: { 'Cache-Control': 'private, max-age=30, stale-while-revalidate=60' }
+      headers: { 'Cache-Control': 'no-store, max-age=0' }
     })
   } catch (e: any) {
     console.error('Erro em meus-alunos API:', e)

@@ -12,11 +12,13 @@ import { useData } from '@/lib/dataContext'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { SelectedStudentProvider } from '@/lib/selectedStudentContext'
 import { getAlunoTurnoDisplay, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
-import { getInitials } from '@/lib/utils'
+import { getInitials, resolveValidStudentPhoto } from '@/lib/utils'
 import { performLogout } from '@/lib/auth/logout'
 import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { hideSplashScreen } from '@/lib/capacitor/splash'
 import { LoadingGlass } from '@/components/LoadingGlass'
+import { supabase } from '@/lib/supabase'
+import { syncLocalStudentPhotoCaches } from '@/lib/utils/studentPhotoClient'
 
 import { apiFetch } from '@/lib/api/apiClient'
 
@@ -176,30 +178,31 @@ export default function ADInnerLayout({
     }
 
     const profileKey = `${resolvedParams.slug}_${respId}_${isAlunoLogado}_${isMirrorModeActive}`
-    if (loadedProfileKeyRef.current === profileKey && profileData && !profileData._seeded) {
-      setIsLoading(false)
-      return
-    }
-
     const cachedEntry = clientProfileCache.get(profileKey)
-    if (cachedEntry && Date.now() - cachedEntry.ts < CLIENT_PROFILE_CACHE_TTL_MS) {
+    const hasFreshMemoryCache = Boolean(
+      cachedEntry && Date.now() - cachedEntry.ts < 2_500
+    )
+
+    if (cachedEntry) {
       loadedProfileKeyRef.current = profileKey
       setProfileData(cachedEntry.data)
       setIsLoading(false)
-      return
-    }
-
-    const seeded = getInitialSeededProfile(resolvedParams.slug, currentUser?.id)
-    if (seeded && (!profileData || String(profileData?.aluno?.id) !== String(seeded.aluno?.id))) {
-      setProfileData(seeded)
-      setIsLoading(false)
-    } else if (!profileData) {
-      setIsLoading(true)
+    } else {
+      const seeded = getInitialSeededProfile(resolvedParams.slug, currentUser?.id)
+      if (seeded && (!profileData || String(profileData?.aluno?.id) !== String(seeded.aluno?.id))) {
+        setProfileData(seeded)
+        setIsLoading(false)
+      } else if (!profileData) {
+        setIsLoading(true)
+      }
     }
 
     const loadProfile = async () => {
       try {
-        const res = await apiFetch(`/api/agenda/perfil-acesso?slug=${resolvedParams.slug}&responsavel_id=${respId}&is_aluno_profile=${isAlunoLogado}`)
+        const res = await apiFetch(
+          `/api/agenda/perfil-acesso?slug=${resolvedParams.slug}&responsavel_id=${respId}&is_aluno_profile=${isAlunoLogado}`,
+          { cache: 'no-store' }
+        )
         
         const contentType = res.headers.get("content-type")
         if (!contentType || !contentType.includes("application/json")) {
@@ -228,7 +231,7 @@ export default function ADInnerLayout({
             }
           } else {
             // Double check via /api/agenda/meus-alunos if perfil-acesso returned empty meusAlunos
-            const checkRes = await apiFetch(`/api/agenda/meus-alunos?responsavel_id=${encodeURIComponent(respId)}`).catch(() => null)
+            const checkRes = await apiFetch(`/api/agenda/meus-alunos?responsavel_id=${encodeURIComponent(respId)}`, { cache: 'no-store' }).catch(() => null)
             if (checkRes && checkRes.ok) {
               const checkData = await checkRes.json().catch(() => null)
               const childrenList = Array.isArray(checkData?.alunos) ? checkData.alunos : (Array.isArray(checkData) ? checkData : [])
@@ -249,13 +252,22 @@ export default function ADInnerLayout({
         loadedProfileKeyRef.current = profileKey
         clientProfileCache.set(profileKey, { data, ts: Date.now() })
         setProfileData(data)
+
+        // Sincroniza a foto atualizada no localStorage (edu-meus-alunos-*) para evitar seed antigo
+        if (data?.aluno?.id) {
+          const freshFoto = resolveValidStudentPhoto(data.aluno)
+          syncLocalStudentPhotoCaches(String(data.aluno.id), data.aluno.matricula || data.aluno.dados?.codigo, freshFoto, { silent: true })
+        }
       } catch(e) {
         console.error('Failed to load profile data:', e)
       } finally {
         setIsLoading(false)
       }
     }
-    loadProfile()
+
+    if (!hasFreshMemoryCache || loadedProfileKeyRef.current !== profileKey) {
+      loadProfile()
+    }
 
     const handlePullRefresh = () => {
       clientProfileCache.delete(profileKey)
@@ -287,37 +299,67 @@ export default function ADInnerLayout({
       const targetId = String(detail.alunoId || '').trim()
       const targetMat = detail.matricula ? String(detail.matricula).trim() : ''
       const slugStr = String(resolvedParams?.slug || '').trim()
-      const matchesCurrent =
-        targetId === slugStr ||
-        (targetMat !== '' && targetMat === slugStr) ||
-        String(profileData?.aluno?.id || '').trim() === targetId
 
-      if (!matchesCurrent && targetId !== slugStr) return
+      const patchStudent = (item: any) => {
+        if (!item) return item
+        const iId = String(item.id || '').trim()
+        const iMat = String(item.matricula || '').trim()
+        const iCod = String(item.dados?.codigo || '').trim()
+        const matchesItem =
+          iId === targetId ||
+          iMat === targetId ||
+          iCod === targetId ||
+          (targetMat !== '' && (iId === targetMat || iMat === targetMat || iCod === targetMat)) ||
+          iId === slugStr ||
+          iMat === slugStr
 
-      clientProfileCache.delete(profileKey)
-      setProfileData((prev: any) => {
-        if (!prev?.aluno) return prev
+        if (!matchesItem) return item
+
         const nextFoto = detail.foto ?? null
-        const patchStudent = (item: any) => {
-          if (!item) return item
-          const iId = String(item.id || '').trim()
-          const iMat = String(item.matricula || '').trim()
-          if (iId !== targetId && iMat !== targetId && (!targetMat || (iId !== targetMat && iMat !== targetMat))) {
-            return item
-          }
-          return {
-            ...item,
+        return {
+          ...item,
+          foto: nextFoto,
+          foto_url: null,
+          dados: {
+            ...(item.dados || {}),
             foto: nextFoto,
             foto_url: null,
-            dados: {
-              ...(item.dados || {}),
-              foto: nextFoto,
-              foto_url: null,
-              fotoUrl: null,
-              avatarUrl: null,
-            },
-          }
+            fotoUrl: null,
+            avatarUrl: null,
+          },
         }
+      }
+
+      // Atualiza cache em memória imediatamente (em vez de apenas deletar)
+      for (const [k, entry] of clientProfileCache.entries()) {
+        if (k.startsWith(`${slugStr}_`) && entry?.data?.aluno) {
+          clientProfileCache.set(k, {
+            ts: Date.now(),
+            data: {
+              ...entry.data,
+              aluno: patchStudent(entry.data.aluno),
+              meusAlunos: Array.isArray(entry.data.meusAlunos)
+                ? entry.data.meusAlunos.map(patchStudent)
+                : entry.data.meusAlunos,
+            },
+          })
+        }
+      }
+
+      setProfileData((prev: any) => {
+        if (!prev?.aluno) return prev
+        const pId = String(prev.aluno.id || '').trim()
+        const pMat = String(prev.aluno.matricula || '').trim()
+        const pCod = String(prev.aluno.dados?.codigo || '').trim()
+        const matchesCurrent =
+          targetId === slugStr ||
+          pId === targetId ||
+          pMat === targetId ||
+          pCod === targetId ||
+          (targetMat !== '' && (targetMat === slugStr || pId === targetMat || pMat === targetMat))
+
+        if (!matchesCurrent) return prev
+
         return {
           ...prev,
           aluno: patchStudent(prev.aluno),
@@ -325,13 +367,58 @@ export default function ADInnerLayout({
         }
       })
     }
+
+    let lastVisibilityRefresh = 0
+    const handleVisibilityRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        const now = Date.now()
+        if (now - lastVisibilityRefresh > 4_000) {
+          lastVisibilityRefresh = now
+          clientProfileCache.delete(profileKey)
+          loadProfile()
+        }
+      }
+    }
+
+    // Realtime: reflete imediatamente alterações feitas na foto/dados pelo ERP ou outro responsável
+    const slugStrForRt = String(resolvedParams?.slug || '').trim()
+    const channel = supabase
+      .channel(`ad_student_live_${slugStrForRt}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'alunos' },
+        (payload: any) => {
+          const updatedRow = payload?.new
+          if (!updatedRow) return
+          const rId = String(updatedRow.id || '').trim()
+          const rMat = String(updatedRow.matricula || '').trim()
+          const rCod = String(updatedRow.dados?.codigo || '').trim()
+          const matchesSlug =
+            rId === slugStrForRt ||
+            rMat === slugStrForRt ||
+            rCod === slugStrForRt
+          if (!matchesSlug) return
+
+          const liveFoto = resolveValidStudentPhoto(updatedRow)
+          syncLocalStudentPhotoCaches(rId || slugStrForRt, rMat || rCod, liveFoto)
+          queryClient.invalidateQueries({ queryKey: ['aluno', slugStrForRt] })
+          if (rId && rId !== slugStrForRt) {
+            queryClient.invalidateQueries({ queryKey: ['aluno', rId] })
+          }
+        }
+      )
+      .subscribe()
+
     window.addEventListener('ad:pull-to-refresh', handlePullRefresh)
     window.addEventListener('ad:aluno-saida-updated', handleSaidaUpdated)
     window.addEventListener('ad:aluno-foto-updated', handleFotoUpdated)
+    document.addEventListener('visibilitychange', handleVisibilityRefresh)
     return () => {
       window.removeEventListener('ad:pull-to-refresh', handlePullRefresh)
       window.removeEventListener('ad:aluno-saida-updated', handleSaidaUpdated)
       window.removeEventListener('ad:aluno-foto-updated', handleFotoUpdated)
+      document.removeEventListener('visibilitychange', handleVisibilityRefresh)
+      supabase.removeChannel(channel)
     }
   }, [hydrated, currentUser?.id, resolvedParams?.slug, respId, isAlunoLogado, isMirrorMode, isMirrorModeActive, router])
 

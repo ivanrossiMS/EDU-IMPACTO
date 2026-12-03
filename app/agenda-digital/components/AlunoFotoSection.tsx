@@ -19,7 +19,7 @@ import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import { useApp } from '@/lib/context'
 import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
-import { getInitials, isValidStudentPhoto } from '@/lib/utils'
+import { getInitials, resolveValidStudentPhoto } from '@/lib/utils'
 import {
   CropFrameState,
   clampCropOffsets,
@@ -446,14 +446,7 @@ export function AlunoFotoSection({
   cropStateRef.current = cropState
 
   const alunoId = aluno?.id ? String(aluno.id) : ''
-  const rawFotoCandidates = [
-    aluno?.foto,
-    aluno?.foto_url,
-    aluno?.dados?.foto,
-    aluno?.dados?.fotoUrl,
-    aluno?.dados?.avatarUrl,
-  ]
-  const currentFoto = rawFotoCandidates.find((c) => isValidStudentPhoto(c)) || null
+  const currentFoto = resolveValidStudentPhoto(aluno)
   const hasPhoto = Boolean(currentFoto)
 
   const resetGestureState = useCallback(() => {
@@ -932,6 +925,7 @@ export function AlunoFotoSection({
             {hasPhoto && currentFoto ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
+                key={currentFoto}
                 src={currentFoto}
                 alt={aluno?.nome || 'Foto do aluno'}
                 decoding="async"

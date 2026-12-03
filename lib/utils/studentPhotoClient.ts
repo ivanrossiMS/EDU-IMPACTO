@@ -113,7 +113,8 @@ export async function compressStudentPhotoDirectJpeg(file: File): Promise<string
 export function syncLocalStudentPhotoCaches(
   alunoId: string,
   matricula: string | undefined | null,
-  nextFoto: string | null
+  nextFoto: string | null,
+  options?: { silent?: boolean }
 ) {
   if (!alunoId) return
   const cleanId = String(alunoId).trim()
@@ -174,13 +175,15 @@ export function syncLocalStudentPhotoCaches(
     }
   } catch {}
 
-  window.dispatchEvent(
-    new CustomEvent('ad:aluno-foto-updated', {
-      detail: {
-        alunoId: cleanId,
-        matricula: cleanMat || undefined,
-        foto: nextFoto,
-      },
-    })
-  )
+  if (!options?.silent) {
+    window.dispatchEvent(
+      new CustomEvent('ad:aluno-foto-updated', {
+        detail: {
+          alunoId: cleanId,
+          matricula: cleanMat || undefined,
+          foto: nextFoto,
+        },
+      })
+    )
+  }
 }

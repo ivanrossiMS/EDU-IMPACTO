@@ -3,7 +3,7 @@
 import React from 'react'
 import { useRouter, usePathname, useParams, useSearchParams } from 'next/navigation'
 import { GraduationCap, Calendar, Users, LogOut, CheckCircle2, XCircle, Camera } from 'lucide-react'
-import { getInitials, isValidStudentPhoto } from '@/lib/utils'
+import { getInitials, resolveValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho } from '@/lib/portariaUtils'
 import { triggerHaptic } from '@/lib/utils/haptics'
 
@@ -55,7 +55,8 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
   const targetSlug = String(params?.slug || aluno?.id || aluno?.matricula || '').trim()
   const showCameraBadge = Boolean(aluno?.id) && !isMirrorModeActive && !isMirroringAluno && !espelharRespId
   const canNavigateToPerfil = Boolean(targetSlug)
-  const hasValidFoto = isValidStudentPhoto(aluno?.foto)
+  const resolvedFoto = resolveValidStudentPhoto(aluno)
+  const hasValidFoto = Boolean(resolvedFoto)
 
   const handleAvatarClick = () => {
     if (!targetSlug) return
@@ -124,10 +125,11 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
             cursor: canNavigateToPerfil ? 'pointer' : 'default',
           }}
         >
-          {hasValidFoto ? (
+          {hasValidFoto && resolvedFoto ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img 
-              src={aluno.foto} 
+              key={resolvedFoto}
+              src={resolvedFoto} 
               alt={aluno?.nome || ''} 
               decoding="async"
               style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }} 

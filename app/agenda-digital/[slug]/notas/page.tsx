@@ -214,9 +214,9 @@ export default function ADNotasPage({ params }: { params: any }) {
     return res.sort((a: any, b: any) => (a.bimNum && b.bimNum) ? a.bimNum - b.bimNum : a.originalTitle.localeCompare(b.originalTitle))
   }, [boletins, selectedTurma])
 
-  const [selectedBimestreId, setSelectedBimestreId] = useState<string | null>(null)
+  const [selectedBimestreId, setSelectedBimestreId] = useState<string | null>(queryItemId ? null : 'media_anual')
 
-  // Auto-select the LAST available period (último bimestre) ao carregar
+  // Auto-select "Média Anual" por padrão ao carregar (ou o bimestre específico via ?id=...)
   useEffect(() => {
     if (bimestresDisponiveis.length > 0) {
       if (queryItemId) {
@@ -228,8 +228,7 @@ export default function ADNotasPage({ params }: { params: any }) {
       }
       const exists = selectedBimestreId === 'media_anual' || bimestresDisponiveis.some(b => b.id === selectedBimestreId)
       if (!selectedBimestreId || !exists) {
-        const lastBim = bimestresDisponiveis[bimestresDisponiveis.length - 1]
-        setSelectedBimestreId(lastBim.id)
+        setSelectedBimestreId('media_anual')
       }
     }
   }, [bimestresDisponiveis, selectedBimestreId, queryItemId])
