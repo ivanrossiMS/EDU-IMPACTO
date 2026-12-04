@@ -4,7 +4,6 @@ import React, { useState, useRef, useEffect, useId, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Camera,
-  ImagePlus,
   RotateCw,
   ZoomIn,
   ZoomOut,
@@ -274,7 +273,7 @@ const FOTO_SECTION_STYLES = `
 
   .ad-foto-source-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
     gap: 10px;
   }
 
@@ -562,7 +561,6 @@ export function AlunoFotoSection({
   const { currentUser, setCurrentUser } = useApp()
 
   const dialogRef = useRef<HTMLDialogElement | null>(null)
-  const galleryInputRef = useRef<HTMLInputElement | null>(null)
   const cameraInputRef = useRef<HTMLInputElement | null>(null)
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const cropStageRef = useRef<HTMLDivElement | null>(null)
@@ -592,7 +590,6 @@ export function AlunoFotoSection({
   const [isProcessingFile, setIsProcessingFile] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [isDragOver, setIsDragOver] = useState(false)
 
   // Imagem carregada para recorte/ajuste
   const [workingImage, setWorkingImage] = useState<{
@@ -754,7 +751,6 @@ export function AlunoFotoSection({
       toast.error(msg)
     } finally {
       setIsProcessingFile(false)
-      if (galleryInputRef.current) galleryInputRef.current.value = ''
       if (cameraInputRef.current) cameraInputRef.current.value = ''
     }
   }
@@ -1355,14 +1351,7 @@ export function AlunoFotoSection({
 
       {showModal && (
         <>
-          {/* Inputs ocultos para galeria e câmera móvel */}
-      <input
-        ref={galleryInputRef}
-        type="file"
-        accept="image/*,.heic,.heif"
-        style={{ display: 'none' }}
-        onChange={(e) => handleSelectedFile(e.target.files?.[0])}
-      />
+          {/* Input oculto para captura exclusiva pela câmera */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -1664,7 +1653,7 @@ export function AlunoFotoSection({
 
                   <button
                     type="button"
-                    onClick={() => galleryInputRef.current?.click()}
+                    onClick={() => cameraInputRef.current?.click()}
                     disabled={isSaving}
                     style={{
                       flex: 1,
@@ -1682,7 +1671,7 @@ export function AlunoFotoSection({
                       cursor: 'pointer',
                     }}
                   >
-                    <ImagePlus size={15} /> Escolher Outra
+                    <Camera size={15} /> Tirar Outra
                   </button>
                 </div>
               </div>
@@ -1733,18 +1722,8 @@ export function AlunoFotoSection({
             </>
           ) : (
             <>
-              {/* Área de preview atual / Drag and Drop */}
+              {/* Área de preview atual */}
               <div
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  setIsDragOver(true)
-                }}
-                onDragLeave={() => setIsDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setIsDragOver(false)
-                  handleSelectedFile(e.dataTransfer.files?.[0])
-                }}
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
@@ -1752,9 +1731,8 @@ export function AlunoFotoSection({
                   gap: 12,
                   padding: '18px 14px',
                   borderRadius: 20,
-                  border: isDragOver ? '2px dashed #4f46e5' : '1.5px dashed #cbd5e1',
-                  background: isDragOver ? '#eef2ff' : '#f8fafc',
-                  transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                  border: '1.5px solid #e2e8f0',
+                  background: '#f8fafc',
                 }}
               >
                 <div
@@ -1915,26 +1893,16 @@ export function AlunoFotoSection({
                 )}
               </div>
 
-              {/* Botões de seleção (Galeria / Câmera) */}
+              {/* Botão único de captura pela câmera */}
               <div className="ad-foto-source-grid">
-                <button
-                  type="button"
-                  onClick={() => galleryInputRef.current?.click()}
-                  disabled={isSaving}
-                  className="ad-foto-source-btn primary"
-                >
-                  <ImagePlus size={18} strokeWidth={2.3} />
-                  <span>Escolher da Galeria</span>
-                </button>
-
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
                   disabled={isSaving}
-                  className="ad-foto-source-btn"
+                  className="ad-foto-source-btn primary"
                 >
-                  <Camera size={18} strokeWidth={2.3} color="#4f46e5" />
-                  <span>Tirar Foto</span>
+                  <Camera size={18} strokeWidth={2.3} />
+                  <span>{isFotoRecusada ? 'Tirar Nova Foto' : 'Tirar Foto'}</span>
                 </button>
               </div>
             </>

@@ -149,6 +149,7 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
   assert.match(fotoSection, /ad-foto-attention-badge/)
   assert.match(fotoSection, /computePinchCropState/)
   assert.doesNotMatch(fotoSection, /Remover Foto|ad-foto-remove-btn|Trash2/)
+  assert.doesNotMatch(fotoSection, /Escolher da Galeria|Escolher Outra|galleryInputRef/)
 
   const perfilPage = fs.readFileSync(
     path.join(process.cwd(), 'app/agenda-digital/[slug]/perfil/page.tsx'),
