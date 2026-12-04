@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { resolveStudentAutorizadoSairSozinho, isExitBlockingDevice } from '@/lib/portariaUtils'
 import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
+import { applyPortariaPhotoOutcomeToStudent } from '@/lib/server/portariaFotoStatusSync'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
         }
 
         let fotoEnviada = false
+        let fotoErroDetalhe = ''
 
         // Enviar foto se existir
         if (aluno.foto && typeof aluno.foto === 'string' && aluno.foto.length > 50) {
@@ -115,23 +117,37 @@ export async function POST(req: NextRequest) {
             await client.setUserImage(numericId, aluno.foto)
             fotoEnviada = true
           } catch (photoErr: any) {
-            // Foto falhou mas o usuário foi criado — aceitável
-            console.warn(`Foto falhou para ${aluno.nome}: ${photoErr.message}`)
+            // Foto falhou mas o usuário foi criado — preservar detalhe da recusa
+            fotoErroDetalhe = String(photoErr?.message || 'Falha ao enviar biometria facial para a catraca')
+            console.warn(`Foto falhou para ${aluno.nome}: ${fotoErroDetalhe}`)
           }
         }
 
         // Atualizar registro de sync
+        const syncNow = new Date().toISOString()
         await supabase.from('portaria_sync').upsert({
           aluno_id: aluno.id,
           dispositivo_id,
           status: 'sincronizado',
-          ultima_sync: new Date().toISOString(),
+          ultima_sync: syncNow,
           foto_enviada: fotoEnviada,
-          erro_detalhe: '',
-          updated_at: new Date().toISOString(),
+          erro_detalhe: fotoErroDetalhe,
+          updated_at: syncNow,
         }, { onConflict: 'aluno_id,dispositivo_id' })
 
-        results.push({ aluno_id: aluno.id, nome: aluno.nome, status: 'sucesso', foto: fotoEnviada })
+        if (aluno.foto && typeof aluno.foto === 'string' && aluno.foto.length > 50) {
+          await applyPortariaPhotoOutcomeToStudent({
+            alunoId: aluno.id,
+            fotoEnviada,
+            erroDetalhe: fotoErroDetalhe || null,
+            dispositivoId: dispositivo_id,
+            dispositivoNome: device.nome,
+            dispositivoIp: device.ip,
+            atualizadoEm: syncNow,
+          })
+        }
+
+        results.push({ aluno_id: aluno.id, nome: aluno.nome, status: 'sucesso', foto: fotoEnviada, fotoErro: fotoErroDetalhe || null })
       } catch (err: any) {
         // Registrar falha
         await supabase.from('portaria_sync').upsert({

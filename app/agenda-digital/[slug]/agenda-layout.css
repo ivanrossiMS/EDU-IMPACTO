@@ -800,6 +800,87 @@
           -webkit-touch-callout: none !important;
         }
 
+        @keyframes adRefazerPulse {
+          0%, 100% {
+            transform: translateX(-50%) scale(1);
+            box-shadow: 0 3px 10px rgba(220, 38, 38, 0.45), 0 0 0 0 rgba(239, 68, 68, 0.55);
+          }
+          50% {
+            transform: translateX(-50%) scale(1.04);
+            box-shadow: 0 4px 14px rgba(220, 38, 38, 0.6), 0 0 0 5px rgba(239, 68, 68, 0);
+          }
+        }
+
+        @keyframes adAnalisandoPulse {
+          0%, 100% {
+            transform: translateX(-50%) scale(1);
+            box-shadow: 0 3px 10px rgba(217, 119, 6, 0.42), 0 0 0 0 rgba(245, 158, 11, 0.5);
+          }
+          50% {
+            transform: translateX(-50%) scale(1.03);
+            box-shadow: 0 4px 14px rgba(217, 119, 6, 0.55), 0 0 0 5px rgba(245, 158, 11, 0);
+          }
+        }
+
+        .ad-header-refazer-badge {
+          position: absolute;
+          top: 3px;
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 4;
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 2.5px 7px;
+          border-radius: 999px;
+          background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+          color: #ffffff;
+          border: 1.5px solid #ffffff;
+          font-family: 'Outfit', Inter, sans-serif;
+          font-size: 8.5px;
+          font-weight: 900;
+          letter-spacing: 0.07em;
+          text-transform: uppercase;
+          line-height: 1.05;
+          white-space: nowrap;
+          max-width: calc(100% - 6px);
+          pointer-events: none;
+          animation: adRefazerPulse 1.65s ease-in-out infinite;
+        }
+
+        .ad-header-analisando-badge {
+          position: absolute;
+          top: 3px;
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 4;
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 2.5px 6.5px;
+          border-radius: 999px;
+          background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+          color: #ffffff;
+          border: 1.5px solid #ffffff;
+          font-family: 'Outfit', Inter, sans-serif;
+          font-size: 8px;
+          font-weight: 900;
+          letter-spacing: 0.05em;
+          text-transform: uppercase;
+          line-height: 1.05;
+          white-space: nowrap;
+          max-width: calc(100% - 6px);
+          pointer-events: none;
+          animation: adAnalisandoPulse 1.75s ease-in-out infinite;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .ad-header-refazer-badge,
+          .ad-header-analisando-badge {
+            animation: none !important;
+          }
+        }
+
         /* Somente Modificacoes Mobile, intocavel no Desktop */
         @media (max-width: 768px) {
           .ad-desktop-sidebar {

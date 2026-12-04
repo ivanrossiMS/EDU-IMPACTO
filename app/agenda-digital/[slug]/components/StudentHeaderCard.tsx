@@ -2,9 +2,10 @@
 
 import React from 'react'
 import { useRouter, usePathname, useParams, useSearchParams } from 'next/navigation'
-import { GraduationCap, Calendar, Users, LogOut, CheckCircle2, XCircle, Camera } from 'lucide-react'
+import { GraduationCap, Calendar, Users, LogOut, CheckCircle2, XCircle, Camera, AlertTriangle, Loader2 } from 'lucide-react'
 import { getInitials, resolveValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho } from '@/lib/portariaUtils'
+import { resolveFotoBiometriaStatus } from '@/lib/portariaFotoStatus'
 import { triggerHaptic } from '@/lib/utils/haptics'
 
 export function abbreviateName(name: string): string {
@@ -57,6 +58,15 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
   const canNavigateToPerfil = Boolean(targetSlug)
   const resolvedFoto = resolveValidStudentPhoto(aluno)
   const hasValidFoto = Boolean(resolvedFoto)
+  const fotoBiometriaStatus = resolveFotoBiometriaStatus(aluno)
+  const isFotoRecusada = Boolean(
+    hasValidFoto && (fotoBiometriaStatus?.estado === 'recusada' || fotoBiometriaStatus?.recusada)
+  )
+  const isFotoAnalisando = Boolean(
+    hasValidFoto &&
+      !isFotoRecusada &&
+      (fotoBiometriaStatus?.estado === 'analisando' || fotoBiometriaStatus?.analisando)
+  )
 
   const handleAvatarClick = () => {
     if (!targetSlug) return
@@ -92,8 +102,7 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
       {/* 1. Coluna da Foto + Selo Discreto de Saída */}
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, flexShrink: 0 }}>
         {/* Avatar do Aluno com Moldura Perfeita e Live Status */}
-        <div 
-          className="ad-premium-card-avatar" 
+        <div
           onClick={handleAvatarClick}
           role={canNavigateToPerfil ? 'button' : undefined}
           tabIndex={canNavigateToPerfil ? 0 : undefined}
@@ -103,79 +112,128 @@ export const StudentHeaderCard = React.memo(function StudentHeaderCard({
               handleAvatarClick()
             }
           }}
-          aria-label={canNavigateToPerfil ? 'Abrir perfil do aluno' : undefined}
-          title={canNavigateToPerfil ? 'Clique para abrir o perfil do aluno' : undefined}
-          style={{ 
-            width: 106, 
-            height: 106, 
-            borderRadius: 22, 
-            background: 'linear-gradient(135deg, #e0e7ff 0%, #f3e8ff 100%)', 
-            boxShadow: '0 8px 24px rgba(99,102,241,0.16)', 
-            display: 'flex', 
-            alignItems: 'center', 
-            justifyContent: 'center', 
-            color: '#4f46e5', 
-            fontWeight: 900, 
-            fontSize: 30, 
-            fontFamily: 'Outfit, sans-serif',
-            flexShrink: 0,
+          aria-label={
+            canNavigateToPerfil
+              ? isFotoRecusada
+                ? 'Foto recusada pela catraca — clique para abrir o perfil e refazer a foto'
+                : isFotoAnalisando
+                ? 'Foto em análise pela catraca — clique para abrir o perfil'
+                : 'Abrir perfil do aluno'
+              : undefined
+          }
+          title={
+            canNavigateToPerfil
+              ? isFotoRecusada
+                ? 'Foto recusada pela catraca — clique para refazer'
+                : isFotoAnalisando
+                ? 'Nova foto sendo analisada pela catraca'
+                : 'Clique para abrir o perfil do aluno'
+              : undefined
+          }
+          style={{
             position: 'relative',
-            overflow: 'hidden',
-            border: '1.5px solid rgba(199, 210, 254, 0.7)',
+            flexShrink: 0,
             cursor: canNavigateToPerfil ? 'pointer' : 'default',
+            WebkitTapHighlightColor: 'transparent',
           }}
         >
-          {hasValidFoto && resolvedFoto ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img 
-              key={resolvedFoto}
-              src={resolvedFoto} 
-              alt={aluno?.nome || ''} 
-              decoding="async"
-              style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }} 
-            />
-          ) : (
-            getInitials(aluno?.nome || '')
-          )}
+          {isFotoRecusada ? (
+            <span className="ad-header-refazer-badge" aria-hidden="true">
+              <AlertTriangle size={9} strokeWidth={2.8} />
+              <span>REFAZER</span>
+            </span>
+          ) : isFotoAnalisando ? (
+            <span className="ad-header-analisando-badge" aria-hidden="true">
+              <Loader2 size={9} strokeWidth={2.8} className="animate-spin" />
+              <span>ANALISANDO</span>
+            </span>
+          ) : null}
 
-          {showCameraBadge && (
-            <span
-              aria-hidden="true"
+          <div 
+            className="ad-premium-card-avatar" 
+            style={{ 
+              width: 106, 
+              height: 106, 
+              borderRadius: 22, 
+              background: 'linear-gradient(135deg, #e0e7ff 0%, #f3e8ff 100%)', 
+              boxShadow: isFotoRecusada
+                ? '0 0 0 3px rgba(239, 68, 68, 0.2), 0 8px 22px rgba(220, 38, 38, 0.24)'
+                : isFotoAnalisando
+                ? '0 0 0 3px rgba(245, 158, 11, 0.2), 0 8px 22px rgba(217, 119, 6, 0.2)'
+                : '0 8px 24px rgba(99,102,241,0.16)', 
+              display: 'flex', 
+              alignItems: 'center', 
+              justifyContent: 'center', 
+              color: '#4f46e5', 
+              fontWeight: 900, 
+              fontSize: 30, 
+              fontFamily: 'Outfit, sans-serif',
+              flexShrink: 0,
+              position: 'relative',
+              overflow: 'hidden',
+              border: isFotoRecusada
+                ? '2.5px solid #ef4444'
+                : isFotoAnalisando
+                ? '2.5px solid #f59e0b'
+                : '1.5px solid rgba(199, 210, 254, 0.7)',
+            }}
+          >
+            {hasValidFoto && resolvedFoto ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img 
+                key={resolvedFoto}
+                src={resolvedFoto} 
+                alt={aluno?.nome || ''} 
+                decoding="async"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }} 
+              />
+            ) : (
+              getInitials(aluno?.nome || '')
+            )}
+
+            {showCameraBadge && (
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  bottom: 5,
+                  left: 5,
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  background: isFotoRecusada
+                    ? 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)'
+                    : isFotoAnalisando
+                    ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)'
+                    : 'rgba(79, 70, 229, 0.92)',
+                  color: '#ffffff',
+                  border: '1.5px solid #ffffff',
+                  boxShadow: '0 2px 6px rgba(15, 23, 42, 0.25)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Camera size={12} strokeWidth={2.5} />
+              </span>
+            )}
+            
+            {/* Anel de Status de Presença */}
+            <span 
               style={{
                 position: 'absolute',
-                bottom: 5,
-                left: 5,
-                width: 24,
-                height: 24,
+                bottom: 4,
+                right: 4,
+                width: 13,
+                height: 13,
                 borderRadius: '50%',
-                background: 'rgba(79, 70, 229, 0.92)',
-                color: '#ffffff',
-                border: '1.5px solid #ffffff',
-                boxShadow: '0 2px 6px rgba(15, 23, 42, 0.25)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
+                backgroundColor: '#10b981',
+                border: '2px solid #ffffff',
+                boxShadow: '0 1px 4px rgba(0,0,0,0.2)'
               }}
-            >
-              <Camera size={12} strokeWidth={2.5} />
-            </span>
-          )}
-          
-          {/* Anel de Status de Presença */}
-          <span 
-            style={{
-              position: 'absolute',
-              bottom: 4,
-              right: 4,
-              width: 13,
-              height: 13,
-              borderRadius: '50%',
-              backgroundColor: '#10b981',
-              border: '2px solid #ffffff',
-              boxShadow: '0 1px 4px rgba(0,0,0,0.2)'
-            }}
-            title="Presente na Escola"
-          />
+              title="Presente na Escola"
+            />
+          </div>
         </div>
 
         {/* Selo discreto abaixo da foto */}

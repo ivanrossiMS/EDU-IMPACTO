@@ -7,6 +7,7 @@ import { clearPerfilAcessoCache } from '@/lib/server/perfilAcessoCache'
 import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
 import { isStudentAccessBlocked } from '@/lib/server/studentStatusHelper'
 import { syncStudentToDevices } from '@/lib/portariaSync'
+import { resolveInitialStatusForReplacedPhoto } from '@/lib/server/portariaFotoStatusSync'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { SCHOOL_TIMEZONE, formatDateTimeSchoolBR, maskCpfDisplay } from '@/lib/autorizacoes/saidaSozinhoUtils'
 
@@ -280,6 +281,8 @@ export async function POST(request: Request) {
     ]
     const previousFoto = previousCandidates.find((c) => isValidStudentPhoto(c)) || null
 
+    const initialBiometriaStatus = await resolveInitialStatusForReplacedPhoto(student, nowIso)
+
     const initialRevisao = {
       status: isStaff ? 'aprovada' : 'pendente_revisao',
       ...(isStaff ? { por: actor.nome, em: nowIso, motivo: 'Atualização direta pela equipe escolar' } : {}),
@@ -297,6 +300,7 @@ export async function POST(request: Request) {
       fotoAtualizadaParentesco: actor.parentesco,
       fotoAtualizadaProtocolo: protocolo,
       fotoRevisao: initialRevisao,
+      fotoBiometriaStatus: initialBiometriaStatus,
     }
 
     const { error: updateErr } = await supabase
@@ -416,14 +420,24 @@ export async function POST(request: Request) {
       new Promise((resolve) => setTimeout(resolve, 3800)),
     ])
 
+    // Reconsulta caso a catraca tenha respondido sincronamente na rede local (aceite ou recusa biométrica)
+    const { data: refreshedStudent } = await supabase
+      .from('alunos')
+      .select('dados')
+      .eq('id', student.id)
+      .maybeSingle()
+    const latestBiometriaStatus = refreshedStudent?.dados?.fotoBiometriaStatus ?? null
+
     return NextResponse.json(
       {
         success: true,
         foto: nextFoto,
+        fotoBiometriaStatus: latestBiometriaStatus,
         aluno: {
           id: student.id,
           nome: student.nome,
           matricula: student.matricula || existingDados.codigo || '',
+          fotoBiometriaStatus: latestBiometriaStatus,
         },
       },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } }

@@ -267,21 +267,72 @@ export default function ADPerfilPage() {
     ['aluno', slug], 
     slug ? `/api/alunos/${slug}` : '',
     undefined,
-    { enabled: !!slug }
+    { enabled: !!slug, noCache: true, staleTime: 0 }
   )
   const aluno = responseData?.data || null
 
-  // Mantém o card superior (StudentHeaderCard) sempre sincronizado com a foto vigente de /api/alunos/[id]
+  // Mantém o card superior (StudentHeaderCard) sempre sincronizado com a foto e status biométrico vigentes de /api/alunos/[id]
   const lastSyncedPhotoFetchRef = useRef<number>(0)
   useEffect(() => {
     if (!aluno?.id || !dataUpdatedAt || dataUpdatedAt === lastSyncedPhotoFetchRef.current) return
     lastSyncedPhotoFetchRef.current = dataUpdatedAt
     const freshFoto = resolveValidStudentPhoto(aluno)
     const headerFoto = resolveValidStudentPhoto(basicAluno)
-    if (freshFoto !== headerFoto) {
-      syncLocalStudentPhotoCaches(String(aluno.id), aluno.matricula || aluno.dados?.codigo, freshFoto)
+    const freshBio = aluno.fotoBiometriaStatus ?? aluno.dados?.fotoBiometriaStatus ?? null
+    const headerBio = basicAluno?.fotoBiometriaStatus ?? basicAluno?.dados?.fotoBiometriaStatus ?? null
+    const bioChanged =
+      Boolean(freshBio?.recusada) !== Boolean(headerBio?.recusada) ||
+      Boolean(freshBio?.analisando) !== Boolean(headerBio?.analisando) ||
+      String(freshBio?.estado || '') !== String(headerBio?.estado || '') ||
+      String(freshBio?.atualizadoEm || '') !== String(headerBio?.atualizadoEm || '')
+    if (freshFoto !== headerFoto || bioChanged) {
+      syncLocalStudentPhotoCaches(String(aluno.id), aluno.matricula || aluno.dados?.codigo, freshFoto, {
+        fotoBiometriaStatus: freshBio,
+      })
     }
   }, [aluno, basicAluno, dataUpdatedAt])
+
+  // Sincroniza imediatamente React Query local se layout.tsx ou AlunoFotoSection atualizar foto/status
+  useEffect(() => {
+    if (!slug) return
+    const handleFotoSyncEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail
+      if (!detail) return
+      const targetId = String(detail.alunoId || '').trim()
+      const targetMat = detail.matricula ? String(detail.matricula).trim() : ''
+      const slugStr = String(slug).trim()
+      const matches =
+        targetId === slugStr ||
+        (targetMat !== '' && targetMat === slugStr)
+      if (!matches) return
+
+      queryClient.setQueriesData({ queryKey: ['aluno', slug] }, (old: any) => {
+        if (!old?.data) return old
+        const nextFoto = detail.foto !== undefined ? detail.foto : old.data.foto
+        const hasBio = 'fotoBiometriaStatus' in detail
+        const nextBio = hasBio ? (detail.fotoBiometriaStatus ?? null) : old.data.fotoBiometriaStatus
+        return {
+          ...old,
+          data: {
+            ...old.data,
+            foto: nextFoto,
+            foto_url: null,
+            ...(hasBio ? { fotoBiometriaStatus: nextBio } : {}),
+            dados: {
+              ...(old.data.dados || {}),
+              foto: nextFoto,
+              foto_url: null,
+              fotoUrl: null,
+              avatarUrl: null,
+              ...(hasBio ? { fotoBiometriaStatus: nextBio } : {}),
+            },
+          },
+        }
+      })
+    }
+    window.addEventListener('ad:aluno-foto-updated', handleFotoSyncEvent)
+    return () => window.removeEventListener('ad:aluno-foto-updated', handleFotoSyncEvent)
+  }, [slug, queryClient])
 
   // Autorizações financeiras: buscadas somente quando a aba Responsáveis é aberta
   const { data: authData, refetch: refetchAuth } = useQuery({

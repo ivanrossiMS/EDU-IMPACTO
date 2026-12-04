@@ -11,6 +11,7 @@ import {
   type PortariaLogOrigem,
   type PortariaLogStatus,
 } from '@/lib/server/portariaMovimentacoesLogger'
+import { applyPortariaPhotoOutcomeToStudent } from '@/lib/server/portariaFotoStatusSync'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -525,6 +526,16 @@ export async function POST(req: NextRequest) {
       const isDelete = acaoBody === 'delete' || String(erro_detalhe || '').toLowerCase().includes('exclus')
       const logStatus: PortariaLogStatus =
         status === 'erro' ? 'erro' : (erro_detalhe ? 'aviso' : 'sucesso')
+
+      await applyPortariaPhotoOutcomeToStudent({
+        alunoId: String(aluno_id),
+        fotoEnviada: foto_enviada ?? (status === 'sincronizado'),
+        erroDetalhe: erro_detalhe || null,
+        dispositivoId: dispositivo_id ? String(dispositivo_id) : null,
+        dispositivoNome: resolvedDevNome,
+        dispositivoIp: resolvedDevIp,
+        atualizadoEm: now,
+      })
 
       await recordPortariaMovimentacao({
         direcao: 'erp_para_catraca',

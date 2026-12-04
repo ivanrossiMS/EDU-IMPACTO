@@ -20,6 +20,7 @@ import { apiFetch } from '@/lib/api/apiClient'
 import { useApp } from '@/lib/context'
 import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { getInitials, resolveValidStudentPhoto } from '@/lib/utils'
+import { resolveFotoBiometriaStatus } from '@/lib/portariaFotoStatus'
 import {
   CropFrameState,
   clampCropOffsets,
@@ -50,6 +51,18 @@ const FOTO_SECTION_STYLES = `
     background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%);
     border: 1.5px solid #e0e7ff;
     box-shadow: 0 4px 14px -6px rgba(79, 70, 229, 0.12);
+  }
+
+  .ad-foto-strip.rejected {
+    background: linear-gradient(135deg, #fff5f5 0%, #fef2f2 100%);
+    border: 1.5px solid #fca5a5;
+    box-shadow: 0 8px 22px -8px rgba(220, 38, 38, 0.22);
+  }
+
+  .ad-foto-strip.analyzing {
+    background: linear-gradient(135deg, #fffbeb 0%, #eff6ff 100%);
+    border: 1.5px solid #fcd34d;
+    box-shadow: 0 8px 22px -8px rgba(217, 119, 6, 0.2);
   }
 
   .ad-foto-strip-left {
@@ -88,6 +101,66 @@ const FOTO_SECTION_STYLES = `
   .ad-foto-thumb-btn.editable:hover {
     transform: translateY(-1px);
     box-shadow: 0 10px 22px rgba(79, 70, 229, 0.24);
+  }
+
+  .ad-foto-thumb-btn.rejected {
+    border: 2.5px solid #ef4444;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16), 0 6px 16px rgba(220, 38, 38, 0.24);
+  }
+
+  .ad-foto-thumb-btn.analyzing {
+    border: 2.5px solid #f59e0b;
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18), 0 6px 16px rgba(217, 119, 6, 0.2);
+  }
+
+  .ad-foto-thumb-refazer-pill {
+    position: absolute;
+    top: -8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+    color: #ffffff;
+    border: 1.5px solid #ffffff;
+    font-family: 'Outfit', Inter, sans-serif;
+    font-size: 8.5px;
+    font-weight: 900;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    line-height: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 3px 10px rgba(220, 38, 38, 0.4);
+  }
+
+  .ad-foto-thumb-analyzing-pill {
+    position: absolute;
+    top: -8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6.5px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+    color: #ffffff;
+    border: 1.5px solid #ffffff;
+    font-family: 'Outfit', Inter, sans-serif;
+    font-size: 8px;
+    font-weight: 900;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    line-height: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 3px 10px rgba(217, 119, 6, 0.36);
   }
 
   .ad-foto-thumb-badge {
@@ -147,6 +220,15 @@ const FOTO_SECTION_STYLES = `
   .ad-foto-primary-btn:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+  }
+
+  .ad-foto-primary-btn.rejected {
+    background: linear-gradient(135deg, #ef4444 0%, #dc2626 65%, #b91c1c 100%);
+    box-shadow: 0 6px 18px -4px rgba(220, 38, 38, 0.45);
+  }
+
+  .ad-foto-primary-btn.rejected:hover:not(:disabled) {
+    box-shadow: 0 10px 22px -4px rgba(220, 38, 38, 0.55);
   }
 
   /* Dialog nativo com contenção de scroll conforme Modern Web Guidance */
@@ -332,8 +414,85 @@ const FOTO_SECTION_STYLES = `
     flex-wrap: wrap;
   }
 
+  @keyframes adFotoRejectedPulse {
+    0%, 100% {
+      transform: scale(1);
+      box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55), 0 4px 12px rgba(220, 38, 38, 0.34);
+    }
+    50% {
+      transform: scale(1.03);
+      box-shadow: 0 0 0 7px rgba(239, 68, 68, 0), 0 6px 16px rgba(220, 38, 38, 0.48);
+    }
+  }
+
+  .ad-foto-rejected-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    line-height: 1;
+    flex-shrink: 0;
+    animation: adFotoRejectedPulse 1.65s ease-in-out infinite;
+  }
+
+  .ad-foto-attention-callout.rejected {
+    background: linear-gradient(135deg, #fef2f2 0%, #ffe4e6 100%);
+    border: 1.5px solid #f87171;
+    box-shadow: 0 8px 20px -8px rgba(220, 38, 38, 0.32);
+  }
+
+  .ad-foto-inline-callout.rejected {
+    background: linear-gradient(135deg, #fef2f2 0%, #ffe4e6 100%);
+    border: 1.5px solid #f87171;
+    box-shadow: 0 4px 12px -4px rgba(220, 38, 38, 0.22);
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ad-foto-analyzing-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 900;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    line-height: 1;
+    flex-shrink: 0;
+    animation: adFotoAttentionPulse 1.75s ease-in-out infinite;
+  }
+
+  .ad-foto-attention-callout.analyzing {
+    background: linear-gradient(135deg, #fffbeb 0%, #eff6ff 100%);
+    border: 1.5px solid #fbbf24;
+    box-shadow: 0 8px 20px -8px rgba(217, 119, 6, 0.28);
+  }
+
+  .ad-foto-inline-callout.analyzing {
+    background: linear-gradient(135deg, #fffbeb 0%, #eff6ff 100%);
+    border: 1.5px solid #fbbf24;
+    box-shadow: 0 4px 12px -4px rgba(217, 119, 6, 0.18);
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .ad-foto-attention-badge,
+    .ad-foto-rejected-badge,
+    .ad-foto-analyzing-badge,
     .ad-foto-attention-dot {
       animation: none !important;
     }
@@ -448,6 +607,15 @@ export function AlunoFotoSection({
   const alunoId = aluno?.id ? String(aluno.id) : ''
   const currentFoto = resolveValidStudentPhoto(aluno)
   const hasPhoto = Boolean(currentFoto)
+  const fotoBiometriaStatus = resolveFotoBiometriaStatus(aluno)
+  const isFotoRecusada = Boolean(
+    hasPhoto && (fotoBiometriaStatus?.estado === 'recusada' || fotoBiometriaStatus?.recusada)
+  )
+  const isFotoAnalisando = Boolean(
+    hasPhoto &&
+      !isFotoRecusada &&
+      (fotoBiometriaStatus?.estado === 'analisando' || fotoBiometriaStatus?.analisando)
+  )
 
   const resetGestureState = useCallback(() => {
     activePointersRef.current.clear()
@@ -815,13 +983,16 @@ export function AlunoFotoSection({
       }
 
       const savedFoto: string | null = json.foto ?? nextFoto
+      const nextBiometriaStatus = json.fotoBiometriaStatus ?? null
 
       // Atualiza caches locais e notifica StudentHeaderCard imediatamente
-      syncLocalStudentPhotoCaches(alunoId, aluno?.matricula || aluno?.dados?.codigo, savedFoto)
+      syncLocalStudentPhotoCaches(alunoId, aluno?.matricula || aluno?.dados?.codigo, savedFoto, {
+        fotoBiometriaStatus: nextBiometriaStatus,
+      })
 
-      // Atualiza React Query cache local da página de perfil e invalida listagens
+      // Atualiza React Query cache local da página de perfil (cobre chaves com/sem params) e invalida listagens
       const cacheSlug = slug || alunoId
-      queryClient.setQueryData(['aluno', cacheSlug], (old: any) => {
+      const patchQueryCache = (old: any) => {
         if (!old?.data) return old
         return {
           ...old,
@@ -829,16 +1000,22 @@ export function AlunoFotoSection({
             ...old.data,
             foto: savedFoto,
             foto_url: null,
+            fotoBiometriaStatus: nextBiometriaStatus,
             dados: {
               ...(old.data.dados || {}),
               foto: savedFoto,
               foto_url: null,
               fotoUrl: null,
               avatarUrl: null,
+              fotoBiometriaStatus: nextBiometriaStatus,
             },
           },
         }
-      })
+      }
+      queryClient.setQueriesData({ queryKey: ['aluno', cacheSlug] }, patchQueryCache)
+      if (alunoId && alunoId !== cacheSlug) {
+        queryClient.setQueriesData({ queryKey: ['aluno', alunoId] }, patchQueryCache)
+      }
 
       // Somente atualiza a foto da sessão logada se a sessão pertencer estritamente ao próprio aluno
       // (nunca sobrescrever foto de colaborador, administrador ou responsável).
@@ -864,7 +1041,13 @@ export function AlunoFotoSection({
         queryClient.invalidateQueries({ queryKey: ['alunos'] }),
       ])
 
-      toast.success('Foto do aluno atualizada com sucesso!')
+      if (nextBiometriaStatus?.recusada) {
+        toast.warning(`Foto salva, mas recusada pela catraca: ${nextBiometriaStatus.motivoPtBr}`)
+      } else if (nextBiometriaStatus?.analisando) {
+        toast.success('Nova foto enviada! Em análise pelas catracas da portaria.')
+      } else {
+        toast.success('Foto do aluno atualizada com sucesso!')
+      }
 
       onPhotoUpdated?.(savedFoto)
 
@@ -906,40 +1089,78 @@ export function AlunoFotoSection({
       <style dangerouslySetInnerHTML={{ __html: FOTO_SECTION_STYLES }} />
 
       {showInline && (
-        <div id="ad-foto-aluno-section" className="ad-foto-strip">
+        <div
+          id="ad-foto-aluno-section"
+          className={`ad-foto-strip ${isFotoRecusada ? 'rejected' : isFotoAnalisando ? 'analyzing' : ''}`}
+        >
           <div className="ad-foto-strip-left">
-            <button
-              type="button"
-              onClick={triggerOpenModal}
-              disabled={isMirroring}
-              className={`ad-foto-thumb-btn ${!isMirroring ? 'editable' : ''}`}
-            aria-label={hasPhoto ? 'Alterar foto do aluno' : 'Adicionar foto do aluno'}
-            title={
-              isMirroring
-                ? 'Edição desativada no modo de espelhamento'
-                : hasPhoto
-                ? 'Clique para visualizar ou alterar a foto'
-                : 'Clique para adicionar a foto do aluno'
-            }
-          >
-            {hasPhoto && currentFoto ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={currentFoto}
-                src={currentFoto}
-                alt={aluno?.nome || 'Foto do aluno'}
-                decoding="async"
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
-            ) : (
-              getInitials(aluno?.nome || '')
-            )}
-            {!isMirroring && (
-              <span className="ad-foto-thumb-badge" aria-hidden="true">
-                <Camera size={12} strokeWidth={2.5} />
-              </span>
-            )}
-          </button>
+            <div style={{ position: 'relative', flexShrink: 0 }}>
+              {isFotoRecusada ? (
+                <span className="ad-foto-thumb-refazer-pill" aria-hidden="true">
+                  REFAZER
+                </span>
+              ) : isFotoAnalisando ? (
+                <span className="ad-foto-thumb-analyzing-pill" aria-hidden="true">
+                  ANALISANDO
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={triggerOpenModal}
+                disabled={isMirroring}
+                className={`ad-foto-thumb-btn ${!isMirroring ? 'editable' : ''} ${
+                  isFotoRecusada ? 'rejected' : isFotoAnalisando ? 'analyzing' : ''
+                }`}
+                aria-label={
+                  isFotoRecusada
+                    ? 'Foto recusada pela catraca — refazer foto do aluno'
+                    : isFotoAnalisando
+                    ? 'Nova foto em análise pela catraca'
+                    : hasPhoto
+                    ? 'Alterar foto do aluno'
+                    : 'Adicionar foto do aluno'
+                }
+                title={
+                  isMirroring
+                    ? 'Edição desativada no modo de espelhamento'
+                    : isFotoRecusada
+                    ? 'Foto recusada pela catraca — clique para refazer'
+                    : isFotoAnalisando
+                    ? 'Nova foto sendo analisada pela catraca'
+                    : hasPhoto
+                    ? 'Clique para visualizar ou alterar a foto'
+                    : 'Clique para adicionar a foto do aluno'
+                }
+              >
+                {hasPhoto && currentFoto ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    key={currentFoto}
+                    src={currentFoto}
+                    alt={aluno?.nome || 'Foto do aluno'}
+                    decoding="async"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                ) : (
+                  getInitials(aluno?.nome || '')
+                )}
+                {!isMirroring && (
+                  <span
+                    className="ad-foto-thumb-badge"
+                    aria-hidden="true"
+                    style={
+                      isFotoRecusada
+                        ? { background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)', boxShadow: '0 2px 8px rgba(220, 38, 38, 0.45)' }
+                        : isFotoAnalisando
+                        ? { background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', boxShadow: '0 2px 8px rgba(217, 119, 6, 0.4)' }
+                        : undefined
+                    }
+                  >
+                    <Camera size={12} strokeWidth={2.5} />
+                  </span>
+                )}
+              </button>
+            </div>
 
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -949,54 +1170,152 @@ export function AlunoFotoSection({
                   fontWeight: 800,
                   textTransform: 'uppercase',
                   letterSpacing: '0.06em',
-                  color: '#4338ca',
+                  color: isFotoRecusada ? '#b91c1c' : isFotoAnalisando ? '#b45309' : '#4338ca',
                 }}
               >
                 Foto do Aluno
               </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '3px 9px',
-                  borderRadius: 999,
-                  fontSize: 10.5,
-                  fontWeight: 800,
-                  background: hasPhoto ? '#ecfdf5' : '#fffbeb',
-                  border: `1px solid ${hasPhoto ? '#a7f3d0' : '#fde68a'}`,
-                  color: hasPhoto ? '#047857' : '#b45309',
-                }}
-              >
+              {isFotoRecusada ? (
+                <span className="ad-foto-rejected-badge">
+                  <span className="ad-foto-attention-dot" aria-hidden="true" />
+                  <AlertTriangle size={11} strokeWidth={2.7} aria-hidden="true" />
+                  <span>Foto recusada • Refazer</span>
+                </span>
+              ) : isFotoAnalisando ? (
+                <span className="ad-foto-analyzing-badge">
+                  <Loader2 size={11} strokeWidth={2.8} className="animate-spin" aria-hidden="true" />
+                  <span>Analisando na catraca...</span>
+                </span>
+              ) : (
                 <span
                   style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    background: hasPhoto ? '#10b981' : '#f59e0b',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    fontSize: 10.5,
+                    fontWeight: 800,
+                    background: hasPhoto ? '#ecfdf5' : '#fffbeb',
+                    border: `1px solid ${hasPhoto ? '#a7f3d0' : '#fde68a'}`,
+                    color: hasPhoto ? '#047857' : '#b45309',
                   }}
-                />
-                {hasPhoto ? 'Foto cadastrada' : 'Sem foto'}
-              </span>
+                >
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      background: hasPhoto ? '#10b981' : '#f59e0b',
+                    }}
+                  />
+                  {hasPhoto ? 'Foto cadastrada' : 'Sem foto'}
+                </span>
+              )}
             </div>
-            <div className="ad-foto-inline-callout">
-              <span className="ad-foto-attention-badge">
-                <span className="ad-foto-attention-dot" aria-hidden="true" />
-                <AlertTriangle size={11} strokeWidth={2.7} aria-hidden="true" />
-                <span>Atenção</span>
-              </span>
-              <span
-                style={{
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                  color: '#78350f',
-                  lineHeight: 1.35,
-                  flex: '1 1 180px',
-                }}
-              >
-                Foto deve ser focada no rosto inteiro para que as catracas reconheçam
-              </span>
-            </div>
+
+            {isFotoRecusada && fotoBiometriaStatus ? (
+              <div className="ad-foto-inline-callout rejected" role="alert">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', width: '100%' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '2.5px 8px',
+                      borderRadius: 999,
+                      background: '#dc2626',
+                      color: '#ffffff',
+                      fontSize: 10,
+                      fontWeight: 900,
+                      letterSpacing: '0.05em',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Recusada pela catraca — Refazer foto
+                  </span>
+                  {fotoBiometriaStatus.dispositivoNome && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: '#991b1b',
+                      }}
+                    >
+                      • {fotoBiometriaStatus.dispositivoNome}
+                    </span>
+                  )}
+                </div>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 800,
+                    color: '#7f1d1d',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {fotoBiometriaStatus.motivoPtBr}{' '}
+                  <span style={{ fontWeight: 700, color: '#991b1b' }}>
+                    {fotoBiometriaStatus.dicaAcao}
+                  </span>
+                </span>
+              </div>
+            ) : isFotoAnalisando && fotoBiometriaStatus ? (
+              <div className="ad-foto-inline-callout analyzing" role="status">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', width: '100%' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '2.5px 8px',
+                      borderRadius: 999,
+                      background: '#d97706',
+                      color: '#ffffff',
+                      fontSize: 10,
+                      fontWeight: 900,
+                      letterSpacing: '0.05em',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    <Loader2 size={10} strokeWidth={2.8} className="animate-spin" />
+                    Aguardando validação da catraca
+                  </span>
+                </div>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 800,
+                    color: '#78350f',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {fotoBiometriaStatus.motivoPtBr}{' '}
+                  <span style={{ fontWeight: 700, color: '#92400e' }}>
+                    {fotoBiometriaStatus.dicaAcao}
+                  </span>
+                </span>
+              </div>
+            ) : (
+              <div className="ad-foto-inline-callout">
+                <span className="ad-foto-attention-badge">
+                  <span className="ad-foto-attention-dot" aria-hidden="true" />
+                  <AlertTriangle size={11} strokeWidth={2.7} aria-hidden="true" />
+                  <span>Atenção</span>
+                </span>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: '#78350f',
+                    lineHeight: 1.35,
+                    flex: '1 1 180px',
+                  }}
+                >
+                  Foto deve ser focada no rosto inteiro para que as catracas reconheçam
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1022,10 +1341,12 @@ export function AlunoFotoSection({
               type="button"
               onClick={triggerOpenModal}
               disabled={isSaving}
-              className="ad-foto-primary-btn"
+              className={`ad-foto-primary-btn ${isFotoRecusada ? 'rejected' : ''}`}
             >
               <Camera size={16} strokeWidth={2.4} />
-              <span>{hasPhoto ? 'Alterar Foto' : 'Adicionar Foto'}</span>
+              <span>
+                {isFotoRecusada ? 'Refazer Foto' : hasPhoto ? 'Alterar Foto' : 'Adicionar Foto'}
+              </span>
             </button>
           )}
         </div>
@@ -1062,7 +1383,11 @@ export function AlunoFotoSection({
         <div
           style={{
             padding: '16px 20px',
-            background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%)',
+            background: isFotoRecusada && !workingImage
+              ? 'linear-gradient(135deg, #dc2626 0%, #ef4444 55%, #b91c1c 100%)'
+              : isFotoAnalisando && !workingImage
+              ? 'linear-gradient(135deg, #d97706 0%, #f59e0b 55%, #b45309 100%)'
+              : 'linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%)',
             color: '#ffffff',
             display: 'flex',
             alignItems: 'center',
@@ -1098,6 +1423,10 @@ export function AlunoFotoSection({
               >
                 {workingImage
                   ? 'Ajustar Enquadramento'
+                  : isFotoRecusada
+                  ? 'Refazer Foto do Aluno'
+                  : isFotoAnalisando
+                  ? 'Foto em Análise na Catraca'
                   : hasPhoto
                   ? 'Foto do Perfil do Aluno'
                   : 'Adicionar Foto do Aluno'}
@@ -1430,51 +1759,160 @@ export function AlunoFotoSection({
               >
                 <div
                   style={{
-                    width: 144,
-                    height: 144,
-                    borderRadius: 28,
-                    overflow: 'hidden',
-                    background: 'linear-gradient(135deg, #e0e7ff 0%, #ede9fe 100%)',
-                    border: '3px solid #ffffff',
-                    boxShadow: '0 10px 26px rgba(79, 70, 229, 0.18)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#4338ca',
-                    fontSize: 42,
-                    fontWeight: 900,
+                    position: 'relative',
+                    display: 'inline-flex',
                   }}
                 >
-                  {hasPhoto && currentFoto ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={currentFoto}
-                      alt={aluno?.nome || 'Foto atual'}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                    />
-                  ) : (
-                    getInitials(aluno?.nome || '')
-                  )}
-                </div>
-
-                <div className="ad-foto-attention-callout">
-                  <span className="ad-foto-attention-badge">
-                    <span className="ad-foto-attention-dot" aria-hidden="true" />
-                    <AlertTriangle size={12} strokeWidth={2.7} aria-hidden="true" />
-                    <span>Atenção</span>
-                  </span>
-                  <p
+                  {isFotoRecusada ? (
+                    <span
+                      className="ad-foto-rejected-badge"
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        top: -10,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        zIndex: 2,
+                        border: '2px solid #ffffff',
+                      }}
+                    >
+                      <AlertTriangle size={10} strokeWidth={2.8} />
+                      <span>REFAZER</span>
+                    </span>
+                  ) : isFotoAnalisando ? (
+                    <span
+                      className="ad-foto-analyzing-badge"
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        top: -10,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        zIndex: 2,
+                        border: '2px solid #ffffff',
+                      }}
+                    >
+                      <Loader2 size={10} strokeWidth={2.8} className="animate-spin" />
+                      <span>ANALISANDO</span>
+                    </span>
+                  ) : null}
+                  <div
                     style={{
-                      margin: 0,
-                      fontSize: 13.5,
-                      fontWeight: 800,
-                      color: '#78350f',
-                      lineHeight: 1.4,
+                      width: 144,
+                      height: 144,
+                      borderRadius: 28,
+                      overflow: 'hidden',
+                      background: 'linear-gradient(135deg, #e0e7ff 0%, #ede9fe 100%)',
+                      border: isFotoRecusada
+                        ? '3px solid #ef4444'
+                        : isFotoAnalisando
+                        ? '3px solid #f59e0b'
+                        : '3px solid #ffffff',
+                      boxShadow: isFotoRecusada
+                        ? '0 0 0 4px rgba(239, 68, 68, 0.18), 0 10px 26px rgba(220, 38, 38, 0.24)'
+                        : isFotoAnalisando
+                        ? '0 0 0 4px rgba(245, 158, 11, 0.2), 0 10px 26px rgba(217, 119, 6, 0.2)'
+                        : '0 10px 26px rgba(79, 70, 229, 0.18)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#4338ca',
+                      fontSize: 42,
+                      fontWeight: 900,
                     }}
                   >
-                    Foto deve ser focada no rosto inteiro para que as catracas reconheçam
-                  </p>
+                    {hasPhoto && currentFoto ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={currentFoto}
+                        alt={aluno?.nome || 'Foto atual'}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      />
+                    ) : (
+                      getInitials(aluno?.nome || '')
+                    )}
+                  </div>
                 </div>
+
+                {isFotoRecusada && fotoBiometriaStatus ? (
+                  <div className="ad-foto-attention-callout rejected" role="alert">
+                    <span className="ad-foto-rejected-badge">
+                      <span className="ad-foto-attention-dot" aria-hidden="true" />
+                      <AlertTriangle size={12} strokeWidth={2.7} aria-hidden="true" />
+                      <span>Foto Recusada • Refazer</span>
+                    </span>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: '#7f1d1d',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {fotoBiometriaStatus.motivoPtBr}
+                    </p>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        color: '#991b1b',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {fotoBiometriaStatus.dicaAcao}
+                    </p>
+                  </div>
+                ) : isFotoAnalisando && fotoBiometriaStatus ? (
+                  <div className="ad-foto-attention-callout analyzing" role="status">
+                    <span className="ad-foto-analyzing-badge">
+                      <Loader2 size={12} strokeWidth={2.8} className="animate-spin" aria-hidden="true" />
+                      <span>Analisando na Catraca</span>
+                    </span>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: '#78350f',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {fotoBiometriaStatus.motivoPtBr}
+                    </p>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        color: '#92400e',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {fotoBiometriaStatus.dicaAcao}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="ad-foto-attention-callout">
+                    <span className="ad-foto-attention-badge">
+                      <span className="ad-foto-attention-dot" aria-hidden="true" />
+                      <AlertTriangle size={12} strokeWidth={2.7} aria-hidden="true" />
+                      <span>Atenção</span>
+                    </span>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: '#78350f',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      Foto deve ser focada no rosto inteiro para que as catracas reconheçam
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Botões de seleção (Galeria / Câmera) */}

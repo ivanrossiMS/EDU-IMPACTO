@@ -4,6 +4,7 @@ import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { invalidateAlunosCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { checkResponsavelRelationship } from '@/lib/server/notificationHelper'
 import { isValidStudentPhoto } from '@/lib/utils'
+import { attachResolvedBiometriaStatus } from '@/lib/server/portariaFotoStatusSync'
 
 export const dynamic = 'force-dynamic'
 
@@ -227,7 +228,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     ]
     const resolvedFoto = rawFotoCandidates.find((c) => isValidStudentPhoto(c)) || null
 
-    const formattedStudent = {
+    const formattedStudent: any = {
       ...student,
       ...d,
       foto: resolvedFoto,
@@ -244,6 +245,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       turma_segmento: turmaInfo?.dados?.segmento || turmaInfo?.segmento || student.segmento || student.dados?.segmento || '',
       turma_anoLetivo: turmaInfo?.ano !== undefined ? String(turmaInfo.ano) : (student.anoLetivo || student.ano_letivo || student.dados?.anoLetivo || '')
     }
+
+    await attachResolvedBiometriaStatus([formattedStudent])
 
     return NextResponse.json(
       { data: formattedStudent },

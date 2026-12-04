@@ -5,6 +5,7 @@ import { isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { isStudentAccessBlocked } from '@/lib/server/studentStatusHelper'
 import { runWithMeusAlunosInflight } from '@/lib/server/meusAlunosServerCache'
+import { attachResolvedBiometriaStatus } from '@/lib/server/portariaFotoStatusSync'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -37,6 +38,8 @@ const ALUNO_LIGHT_SELECT = [
   'dados_avatarUrl:dados->>avatarUrl',
   'dados_fotoUrl:dados->>fotoUrl',
   'dados_autorizadoSairSozinho:dados->autorizadoSairSozinho',
+  'dados_fotoBiometriaStatus:dados->fotoBiometriaStatus',
+  'dados_fotoAtualizadaEm:dados->>fotoAtualizadaEm',
 ].join(',')
 
 function normalizeProjectedAluno(row: any) {
@@ -65,6 +68,8 @@ function normalizeProjectedAluno(row: any) {
   if (row.dados_ano_letivo !== undefined && row.dados_ano_letivo !== null) dados.ano_letivo = row.dados_ano_letivo
   if (row.dados_historicoTurmas !== undefined && row.dados_historicoTurmas !== null) dados.historicoTurmas = row.dados_historicoTurmas
   if (row.dados_autorizadoSairSozinho !== undefined && row.dados_autorizadoSairSozinho !== null) dados.autorizadoSairSozinho = row.dados_autorizadoSairSozinho
+  if (row.dados_fotoBiometriaStatus !== undefined) dados.fotoBiometriaStatus = row.dados_fotoBiometriaStatus
+  if (row.dados_fotoAtualizadaEm !== undefined && row.dados_fotoAtualizadaEm !== null) dados.fotoAtualizadaEm = row.dados_fotoAtualizadaEm
 
   return {
     id: row.id,
@@ -305,6 +310,8 @@ export async function GET(request: Request) {
         if (t?.id) turmasMap[t.id] = { nome: t.nome, ano: t.ano || new Date().getFullYear() }
         if (t?.codigo) turmasMap[t.codigo] = { nome: t.nome, ano: t.ano || new Date().getFullYear() }
       })
+
+      await attachResolvedBiometriaStatus(alunos)
 
       return alunos.map((a: any) => {
         const pendentesAluno = pendingTitulos.filter((t: any) => {

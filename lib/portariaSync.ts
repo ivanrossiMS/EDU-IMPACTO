@@ -3,6 +3,7 @@ import { ControliDClient } from '@/lib/controlid'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho, isExitBlockingDevice } from '@/lib/portariaUtils'
 import { recordPortariaMovimentacao } from '@/lib/server/portariaMovimentacoesLogger'
+import { applyPortariaPhotoOutcomeToStudent } from '@/lib/server/portariaFotoStatusSync'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -224,6 +225,7 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
         console.log(`✅ [Portaria Sync Direto] Cadastro básico de "${student.nome}" enviado para "${dev.nome}"`)
 
         let fotoEnviada = false
+        let fotoErroDetalhe = ''
         // Enviar/atualizar foto facial se a opção estiver ativa
         if (config.reenviar_foto_ao_atualizar !== false && hasValidPhoto) {
           try {
@@ -231,20 +233,34 @@ export async function syncStudentToDevices(studentId: string, actionType: 'creat
             fotoEnviada = true
             console.log(`📸 [Portaria Sync Direto] Foto facial de "${student.nome}" enviada para "${dev.nome}"`)
           } catch (photoErr: any) {
-            console.warn(`⚠️ [Portaria Sync Direto] Foto falhou para "${student.nome}" em "${dev.nome}":`, photoErr.message)
+            fotoErroDetalhe = String(photoErr?.message || 'Falha ao enviar biometria facial para a catraca')
+            console.warn(`⚠️ [Portaria Sync Direto] Foto falhou para "${student.nome}" em "${dev.nome}":`, fotoErroDetalhe)
           }
         }
 
-        // Marcar como sincronizado com sucesso
+        // Marcar como sincronizado com sucesso (preservando eventual recusa biométrica da foto)
+        const syncUpdatedAt = new Date().toISOString()
         await supabase.from('portaria_sync').upsert({
           aluno_id: student.id,
           dispositivo_id: dev.id,
           status: 'sincronizado',
-          ultima_sync: new Date().toISOString(),
+          ultima_sync: syncUpdatedAt,
           foto_enviada: fotoEnviada,
-          erro_detalhe: '',
-          updated_at: new Date().toISOString()
+          erro_detalhe: fotoErroDetalhe,
+          updated_at: syncUpdatedAt
         }, { onConflict: 'aluno_id,dispositivo_id' })
+
+        if (hasValidPhoto && config.reenviar_foto_ao_atualizar !== false) {
+          await applyPortariaPhotoOutcomeToStudent({
+            alunoId: student.id,
+            fotoEnviada,
+            erroDetalhe: fotoErroDetalhe || null,
+            dispositivoId: dev.id,
+            dispositivoNome: dev.nome,
+            dispositivoIp: dev.ip,
+            atualizadoEm: syncUpdatedAt,
+          })
+        }
 
         deviceResults.push({
           dispositivoId: dev.id,

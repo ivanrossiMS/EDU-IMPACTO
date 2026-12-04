@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { resolveStudentAutorizadoSairSozinho, isBidirectional155Device } from '@/lib/portariaUtils'
 import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
+import { applyPortariaPhotoOutcomeToStudent } from '@/lib/server/portariaFotoStatusSync'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -353,24 +354,43 @@ export async function POST(req: NextRequest) {
           }
 
           // Transmite foto facial se disponível
-          if (op.aluno.foto && typeof op.aluno.foto === 'string' && op.aluno.foto.length > 50) {
+          let fotoEnviada = false
+          let fotoErroDetalhe: string | null = null
+          const temFoto = Boolean(op.aluno.foto && typeof op.aluno.foto === 'string' && op.aluno.foto.length > 50)
+          if (temFoto) {
             try {
               await op.client.setUserImage(op.numericId, op.aluno.foto)
-            } catch {}
+              fotoEnviada = true
+            } catch (photoErr: any) {
+              fotoErroDetalhe = String(photoErr?.message || 'Falha ao enviar biometria facial para a catraca')
+            }
           }
 
           // Marca como sincronizado no banco de dados
+          const syncNow = new Date().toISOString()
           await supabase
             .from('portaria_sync')
             .update({
               status: 'sincronizado',
-              ultima_sync: new Date().toISOString(),
-              foto_enviada: !!op.aluno.foto,
-              erro_detalhe: null,
-              updated_at: new Date().toISOString()
+              ultima_sync: syncNow,
+              foto_enviada: fotoEnviada,
+              erro_detalhe: fotoErroDetalhe,
+              updated_at: syncNow
             })
             .eq('aluno_id', op.aluno.id)
             .eq('dispositivo_id', op.dev.id)
+
+          if (temFoto) {
+            await applyPortariaPhotoOutcomeToStudent({
+              alunoId: op.aluno.id,
+              fotoEnviada,
+              erroDetalhe: fotoErroDetalhe,
+              dispositivoId: op.dev.id,
+              dispositivoNome: op.dev.nome,
+              dispositivoIp: op.dev.ip,
+              atualizadoEm: syncNow,
+            })
+          }
 
           transmittedDirectly++
         } catch (catErr: any) {

@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { ControliDClient } from '@/lib/controlid'
 import { resolveStudentAutorizadoSairSozinho, isExitBlockingDevice } from '@/lib/portariaUtils'
 import { recordPortariaMovimentacao, resolveActorFromUser } from '@/lib/server/portariaMovimentacoesLogger'
+import { applyPortariaPhotoOutcomeToStudent } from '@/lib/server/portariaFotoStatusSync'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -185,6 +186,8 @@ export async function POST(req: NextRequest) {
         // Tentar enviar fisicamente para o leitor iDFace
         let opSuccess = false
         let opError = ''
+        let fotoEnviada: boolean | null = null
+        let fotoErroDetalhe: string | null = null
 
         if (dev) {
           const client = getClientForDevice(dev)
@@ -223,7 +226,11 @@ export async function POST(req: NextRequest) {
                 if (a?.foto && typeof a.foto === 'string' && a.foto.length > 50) {
                   try {
                     await client.setUserImage(numericId, a.foto)
-                  } catch {}
+                    fotoEnviada = true
+                  } catch (photoErr: any) {
+                    fotoEnviada = false
+                    fotoErroDetalhe = String(photoErr?.message || 'Falha ao enviar biometria facial para a catraca')
+                  }
                 }
                 opSuccess = true
               }
@@ -235,17 +242,31 @@ export async function POST(req: NextRequest) {
 
         // Se operou com sucesso físico OU se a catraca não estava alcançável diretamente:
         if (opSuccess) {
+          const syncUpdatedAt = new Date().toISOString()
           await supabase
             .from('portaria_sync')
             .update({
               status: 'sincronizado',
-              ultima_sync: new Date().toISOString(),
-              erro_detalhe: null,
-              updated_at: new Date().toISOString()
+              ultima_sync: syncUpdatedAt,
+              ...(fotoEnviada !== null ? { foto_enviada: fotoEnviada } : {}),
+              erro_detalhe: fotoErroDetalhe || null,
+              updated_at: syncUpdatedAt
             })
             .eq('aluno_id', row.aluno_id)
             .eq('dispositivo_id', row.dispositivo_id)
             .in('status', ['pendente', 'erro'])
+
+          if (!isDelete && fotoEnviada !== null) {
+            await applyPortariaPhotoOutcomeToStudent({
+              alunoId: row.aluno_id,
+              fotoEnviada,
+              erroDetalhe: fotoErroDetalhe,
+              dispositivoId: row.dispositivo_id,
+              dispositivoNome: dev?.nome || null,
+              dispositivoIp: dev?.ip || null,
+              atualizadoEm: syncUpdatedAt,
+            })
+          }
 
           successCount++
         } else {

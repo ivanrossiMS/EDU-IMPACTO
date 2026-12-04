@@ -114,11 +114,13 @@ export function syncLocalStudentPhotoCaches(
   alunoId: string,
   matricula: string | undefined | null,
   nextFoto: string | null,
-  options?: { silent?: boolean }
+  options?: { silent?: boolean; fotoBiometriaStatus?: any }
 ) {
   if (!alunoId) return
   const cleanId = String(alunoId).trim()
   const cleanMat = matricula ? String(matricula).trim() : ''
+  const hasBioUpdate = Boolean(options && 'fotoBiometriaStatus' in options)
+  const nextBioStatus = hasBioUpdate ? (options?.fotoBiometriaStatus ?? null) : undefined
 
   setCachedStudentPhoto(cleanId, nextFoto)
   if (cleanMat && cleanMat !== cleanId) {
@@ -146,12 +148,14 @@ export function syncLocalStudentPhotoCaches(
       ...item,
       foto: nextFoto,
       foto_url: null,
+      ...(hasBioUpdate ? { fotoBiometriaStatus: nextBioStatus } : {}),
       dados: {
         ...(item.dados || {}),
         foto: nextFoto,
         foto_url: null,
         fotoUrl: null,
         avatarUrl: null,
+        ...(hasBioUpdate ? { fotoBiometriaStatus: nextBioStatus } : {}),
       },
     }
   }
@@ -182,6 +186,7 @@ export function syncLocalStudentPhotoCaches(
           alunoId: cleanId,
           matricula: cleanMat || undefined,
           foto: nextFoto,
+          ...(hasBioUpdate ? { fotoBiometriaStatus: nextBioStatus } : {}),
         },
       })
     )

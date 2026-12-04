@@ -10,6 +10,13 @@ import {
   normalizePhotoCacheKey,
 } from '../lib/server/studentPhotoServerCache.ts'
 import { clampCropOffsets, computePinchCropState } from '../lib/utils/studentPhotoCrop.ts'
+import {
+  isBiometricPhotoRejectionError,
+  translateControlIdPhotoErrorPtBr,
+  buildFotoBiometriaAnalisandoStatus,
+  buildFotoBiometriaRejectionStatus,
+  resolveFotoBiometriaStatus,
+} from '../lib/portariaFotoStatus.ts'
 
 test('studentPhotoServerCache: normaliza chaves, armazena e invalida corretamente', () => {
   invalidateServerPhotoCache()
@@ -203,4 +210,146 @@ test('contrato de segurança e sincronização bidirecional de foto entre Agenda
     'utf8'
   )
   assert.match(moduleRouting, /export function isStandaloneStudentSession/)
+
+  // Contrato de exibição de recusa biométrica e estado analisando ("REFAZER" / "ANALISANDO")
+  assert.match(headerCard, /ad-header-refazer-badge/)
+  assert.match(headerCard, /ad-header-analisando-badge/)
+  assert.match(headerCard, /REFAZER/)
+  assert.match(headerCard, /ANALISANDO/)
+  assert.match(fotoSection, /Foto recusada • Refazer/)
+  assert.match(fotoSection, /Analisando na catraca\.\.\./)
+  assert.match(fotoSection, /Recusada pela catraca — Refazer foto/)
+  assert.match(fotoSection, /Refazer Foto/)
+  assert.match(fotoSection, /setQueriesData/)
+  assert.match(perfilPage, /noCache:\s*true,\s*staleTime:\s*0/)
+  assert.match(layoutPage, /isFotoAnalisandoLive/)
+
+  const layoutCss = fs.readFileSync(
+    path.join(process.cwd(), 'app/agenda-digital/[slug]/agenda-layout.css'),
+    'utf8'
+  )
+  assert.match(layoutCss, /\.ad-header-refazer-badge[\s\S]*top:\s*3px/)
+  assert.match(layoutCss, /\.ad-header-analisando-badge[\s\S]*top:\s*3px/)
+
+  const syncQueueApi = fs.readFileSync(
+    path.join(process.cwd(), 'app/api/portaria/sync-queue/route.ts'),
+    'utf8'
+  )
+  assert.match(syncQueueApi, /applyPortariaPhotoOutcomeToStudent/)
+  assert.match(fotoApi, /resolveInitialStatusForReplacedPhoto/)
+})
+
+test('portariaFotoStatus: detecta recusas biométricas e traduz erros Control iD para português claro', () => {
+  assert.equal(
+    isBiometricPhotoRejectionError('Biometria recusada pela catraca (Face too close to image borders)'),
+    true
+  )
+  assert.equal(isBiometricPhotoRejectionError('Biometria recusada (No face detected)'), true)
+  assert.equal(isBiometricPhotoRejectionError('Timed out connecting to 192.168.1.150'), false)
+  assert.equal(isBiometricPhotoRejectionError('Aguardando daemon local'), false)
+  assert.equal(isBiometricPhotoRejectionError(''), false)
+
+  const borders = translateControlIdPhotoErrorPtBr(
+    'Biometria recusada pela catraca (Face too close to image borders)'
+  )
+  assert.match(borders.motivoPtBr, /bordas da imagem/i)
+  assert.match(borders.dicaAcao, /Refaça a foto/i)
+
+  const multi = translateControlIdPhotoErrorPtBr('Biometria recusada pela catraca (More than one face)')
+  assert.match(multi.motivoPtBr, /mais de um rosto/i)
+
+  const blurry = translateControlIdPhotoErrorPtBr('Image too blurry')
+  assert.match(blurry.motivoPtBr, /desfocada|nitidez/i)
+})
+
+test('portariaFotoStatus: resolveFotoBiometriaStatus prioriza estado do aluno e respeita nova foto após recusa antiga', () => {
+  const rejectedStatus = buildFotoBiometriaRejectionStatus({
+    erroDetalhe: 'Biometria recusada pela catraca (Face too close to image borders)',
+    dispositivoNome: 'Portaria Médio - PRINCIPAL',
+    dispositivoIp: '192.168.1.150',
+    atualizadoEm: '2026-12-04T08:00:08.000Z',
+  })
+
+  // 1. Quando aluno.dados.fotoBiometriaStatus está recusado
+  const resolvedDirect = resolveFotoBiometriaStatus({
+    id: '4697',
+    dados: { fotoBiometriaStatus: rejectedStatus },
+  })
+  assert.equal(resolvedDirect?.recusada, true)
+  assert.equal(resolvedDirect?.dispositivoNome, 'Portaria Médio - PRINCIPAL')
+  assert.match(resolvedDirect?.motivoPtBr || '', /bordas da imagem/i)
+
+  // 2. Fallback para registros existentes em portaria_sync anteriores ao deploy
+  const resolvedFromSync = resolveFotoBiometriaStatus(
+    { id: '4697', dados: {} },
+    [
+      {
+        foto_enviada: false,
+        erro_detalhe: 'Biometria recusada pela catraca (Face too close to image borders)',
+        updated_at: '2026-12-04T08:00:08.000Z',
+        dispositivo_nome: 'Portaria Médio - PRINCIPAL',
+      },
+    ]
+  )
+  assert.equal(resolvedFromSync?.recusada, true)
+  assert.match(resolvedFromSync?.motivoPtBr || '', /bordas da imagem/i)
+
+  // 3. Após envio de nova foto (fotoAtualizadaEm mais recente + fotoBiometriaStatus: null), recusa antiga não ressuscita
+  const clearedAfterNewUpload = resolveFotoBiometriaStatus(
+    {
+      id: '4697',
+      dados: {
+        fotoAtualizadaEm: '2026-12-04T09:00:00.000Z',
+        fotoBiometriaStatus: null,
+      },
+    },
+    [
+      {
+        foto_enviada: false,
+        erro_detalhe: 'Biometria recusada pela catraca (Face too close to image borders)',
+        updated_at: '2026-12-04T08:00:08.000Z',
+      },
+    ]
+  )
+  assert.equal(clearedAfterNewUpload, null)
+
+  // 4. Se uma nova sincronização após a recusa aceitou a foto (foto_enviada: true), limpa a recusa
+  const clearedAfterAccept = resolveFotoBiometriaStatus(
+    { id: '4697', dados: {} },
+    [
+      {
+        foto_enviada: false,
+        erro_detalhe: 'Biometria recusada pela catraca (Face too close to image borders)',
+        updated_at: '2026-12-04T08:00:08.000Z',
+      },
+      {
+        foto_enviada: true,
+        erro_detalhe: null,
+        updated_at: '2026-12-04T09:05:00.000Z',
+      },
+    ]
+  )
+  assert.equal(clearedAfterAccept, null)
+
+  // 5. Quando foto recusada é substituída, status muda para 'analisando' e não volta para recusa antiga
+  const analyzingStatus = buildFotoBiometriaAnalisandoStatus('2026-12-04T09:10:00.000Z')
+  const resolvedAnalyzing = resolveFotoBiometriaStatus(
+    {
+      id: '4697',
+      dados: {
+        fotoAtualizadaEm: '2026-12-04T09:10:00.000Z',
+        fotoBiometriaStatus: analyzingStatus,
+      },
+    },
+    [
+      {
+        foto_enviada: false,
+        erro_detalhe: 'Biometria recusada pela catraca (Face too close to image borders)',
+        updated_at: '2026-12-04T08:00:08.000Z',
+      },
+    ]
+  )
+  assert.equal(resolvedAnalyzing?.estado, 'analisando')
+  assert.equal(resolvedAnalyzing?.analisando, true)
+  assert.equal(resolvedAnalyzing?.recusada, false)
 })

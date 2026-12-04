@@ -19,6 +19,7 @@ import { hideSplashScreen } from '@/lib/capacitor/splash'
 import { LoadingGlass } from '@/components/LoadingGlass'
 import { supabase } from '@/lib/supabase'
 import { syncLocalStudentPhotoCaches } from '@/lib/utils/studentPhotoClient'
+import { resolveFotoBiometriaStatus } from '@/lib/portariaFotoStatus'
 
 import { apiFetch } from '@/lib/api/apiClient'
 
@@ -253,10 +254,14 @@ export default function ADInnerLayout({
         clientProfileCache.set(profileKey, { data, ts: Date.now() })
         setProfileData(data)
 
-        // Sincroniza a foto atualizada no localStorage (edu-meus-alunos-*) para evitar seed antigo
+        // Sincroniza a foto e o status biométrico atualizados no localStorage (edu-meus-alunos-*) para evitar seed antigo
         if (data?.aluno?.id) {
           const freshFoto = resolveValidStudentPhoto(data.aluno)
-          syncLocalStudentPhotoCaches(String(data.aluno.id), data.aluno.matricula || data.aluno.dados?.codigo, freshFoto, { silent: true })
+          const freshBio = data.aluno?.fotoBiometriaStatus ?? data.aluno?.dados?.fotoBiometriaStatus ?? null
+          syncLocalStudentPhotoCaches(String(data.aluno.id), data.aluno.matricula || data.aluno.dados?.codigo, freshFoto, {
+            silent: true,
+            fotoBiometriaStatus: freshBio,
+          })
         }
       } catch(e) {
         console.error('Failed to load profile data:', e)
@@ -316,16 +321,20 @@ export default function ADInnerLayout({
         if (!matchesItem) return item
 
         const nextFoto = detail.foto ?? null
+        const hasBioDetail = 'fotoBiometriaStatus' in detail
+        const nextBio = hasBioDetail ? (detail.fotoBiometriaStatus ?? null) : item.fotoBiometriaStatus
         return {
           ...item,
           foto: nextFoto,
           foto_url: null,
+          ...(hasBioDetail ? { fotoBiometriaStatus: nextBio } : {}),
           dados: {
             ...(item.dados || {}),
             foto: nextFoto,
             foto_url: null,
             fotoUrl: null,
             avatarUrl: null,
+            ...(hasBioDetail ? { fotoBiometriaStatus: nextBio } : {}),
           },
         }
       }
@@ -400,7 +409,10 @@ export default function ADInnerLayout({
           if (!matchesSlug) return
 
           const liveFoto = resolveValidStudentPhoto(updatedRow)
-          syncLocalStudentPhotoCaches(rId || slugStrForRt, rMat || rCod, liveFoto)
+          const liveBio = updatedRow?.dados?.fotoBiometriaStatus ?? null
+          syncLocalStudentPhotoCaches(rId || slugStrForRt, rMat || rCod, liveFoto, {
+            fotoBiometriaStatus: liveBio,
+          })
           queryClient.invalidateQueries({ queryKey: ['aluno', slugStrForRt] })
           if (rId && rId !== slugStrForRt) {
             queryClient.invalidateQueries({ queryKey: ['aluno', rId] })
@@ -439,6 +451,47 @@ export default function ADInnerLayout({
   const aluno = profileData?.aluno || null
   const vinculo = profileData?.vinculo || null
   const meusAlunos = profileData?.meusAlunos || []
+  const isFotoAnalisandoLive = Boolean(resolveFotoBiometriaStatus(aluno)?.analisando)
+
+  // Revalidação leve automática enquanto a catraca está analisando a nova foto
+  useEffect(() => {
+    if (!hydrated || !currentUser || !resolvedParams?.slug || !isFotoAnalisandoLive) return
+    const slugStr = String(resolvedParams.slug).trim()
+    const profileKey = `${slugStr}_${respId}_${isAlunoLogado}_${isMirrorModeActive}`
+    let active = true
+
+    const pollStatus = async () => {
+      try {
+        const res = await apiFetch(
+          `/api/agenda/perfil-acesso?slug=${slugStr}&responsavel_id=${respId}&is_aluno_profile=${isAlunoLogado}`,
+          { cache: 'no-store' }
+        )
+        if (!active || !res.ok) return
+        const freshData = await res.json().catch(() => null)
+        if (!active || !freshData?.aluno?.id) return
+
+        const freshBio = resolveFotoBiometriaStatus(freshData.aluno)
+        if (!freshBio?.analisando) {
+          clientProfileCache.set(profileKey, { data: freshData, ts: Date.now() })
+          setProfileData(freshData)
+          const freshFoto = resolveValidStudentPhoto(freshData.aluno)
+          syncLocalStudentPhotoCaches(
+            String(freshData.aluno.id),
+            freshData.aluno.matricula || freshData.aluno.dados?.codigo,
+            freshFoto,
+            { fotoBiometriaStatus: freshData.aluno?.fotoBiometriaStatus ?? null }
+          )
+          queryClient.invalidateQueries({ queryKey: ['aluno', slugStr] })
+        }
+      } catch {}
+    }
+
+    const timer = setInterval(pollStatus, 5000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [hydrated, currentUser, resolvedParams?.slug, respId, isAlunoLogado, isMirrorModeActive, isFotoAnalisandoLive, queryClient])
   const isBlockedAgenda = Boolean(
     aluno?.bloqueadoAgenda ||
     aluno?.bloqueadoAgendaDigital ||

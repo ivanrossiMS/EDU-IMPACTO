@@ -4,6 +4,7 @@ import crypto from 'crypto'
 import { syncStudentToDevices } from '@/lib/portariaSync'
 import { parseBooleanSairSozinho, resolveStudentAutorizadoSairSozinho } from '@/lib/portariaUtils'
 import { clearPerfilAcessoCache } from '@/lib/server/perfilAcessoCache'
+import { resolveInitialStatusForReplacedPhoto } from '@/lib/server/portariaFotoStatusSync'
 import { AutorizacaoSaidaComprovante, SCHOOL_TIMEZONE, formatDateTimeSchoolBR } from '@/lib/autorizacoes/saidaSozinhoUtils'
 import {
   cleanupOneSignalForInactiveStudent,
@@ -1639,13 +1640,21 @@ export async function PUT(request: Request) {
         row.dados.foto_url = null
         row.dados.fotoUrl = null
         row.dados.avatarUrl = null
+        row.dados.fotoBiometriaStatus = null
+        row.dados.fotoAtualizadaEm = new Date().toISOString()
       } else if (row.dados) {
         if (row.foto && isValidStudentPhoto(row.foto)) {
+          const changedPhoto = row.foto !== existingStudent.foto
           row.dados.foto = row.foto
           ;(row as any).foto_url = null
           row.dados.foto_url = null
           row.dados.fotoUrl = null
           row.dados.avatarUrl = null
+          if (changedPhoto) {
+            const photoTs = new Date().toISOString()
+            row.dados.fotoBiometriaStatus = await resolveInitialStatusForReplacedPhoto(existingStudent, photoTs)
+            row.dados.fotoAtualizadaEm = photoTs
+          }
         } else {
           if (!row.dados.foto && existingStudent.dados?.foto) row.dados.foto = existingStudent.dados.foto
           if (!row.dados.foto_url && existingStudent.dados?.foto_url) row.dados.foto_url = existingStudent.dados.foto_url
