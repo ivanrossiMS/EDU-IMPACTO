@@ -11,8 +11,8 @@ const securityHeaders = [
   { key: 'X-DNS-Prefetch-Control', value: 'on' },
   // Referrer policy
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-  // Permissions policy — restrict dangerous APIs
-  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), interest-cohort=()' },
+  // Permissions policy — allow camera on same-origin for guided biometric photo capture
+  { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(), interest-cohort=()' },
   // Content-Security-Policy — allow Capacitor native schemes and inline scripts
   {
     key: 'Content-Security-Policy',

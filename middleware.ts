@@ -52,6 +52,7 @@ const PUBLIC_PATHS = [
   '/api/matriculas/zapsign/webhook', // Webhook externo do ZapSign
   '/_next',             // assets Next.js
   '/favicon.ico',
+  '/mediapipe',
   '/pdf.worker',
   '/cmaps',
   '/standard_fonts',
@@ -356,9 +357,15 @@ export async function middleware(request: NextRequest) {
               return
             }
             const sessionOptions = { ...options };
-            const expires = new Date(Date.now() + SAFE_SESSION_SECONDS * 1000);
-            sessionOptions.maxAge = SAFE_SESSION_SECONDS;
-            sessionOptions.expires = expires;
+            const isSessionOnly = request.cookies.get('edu_keep_connected')?.value === '0';
+            if (isSessionOnly) {
+              delete sessionOptions.maxAge;
+              delete sessionOptions.expires;
+            } else {
+              const expires = new Date(Date.now() + SAFE_SESSION_SECONDS * 1000);
+              sessionOptions.maxAge = SAFE_SESSION_SECONDS;
+              sessionOptions.expires = expires;
+            }
             sessionOptions.path = options?.path || '/';
             sessionOptions.sameSite = options?.sameSite || 'lax';
             response.cookies.set(name, value, sessionOptions)
@@ -607,6 +614,6 @@ export const config = {
      * - favicon.ico
      * - Arquivos com extensão (ex: .png, .svg, .jpg)
      */
-    '/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|manifest.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|mjs|woff|woff2|ttf|bcmap|pfb|webmanifest)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|manifest.json|mediapipe/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|mjs|wasm|task|woff|woff2|ttf|bcmap|pfb|webmanifest)$).*)',
   ],
 }

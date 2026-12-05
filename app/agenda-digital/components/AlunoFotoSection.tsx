@@ -862,6 +862,7 @@ export function AlunoFotoSection({
         streamRef.current = stream
         if (videoRef.current) {
           videoRef.current.srcObject = stream
+          videoRef.current.setAttribute('playsinline', 'true')
           await videoRef.current.play().catch(() => {})
         }
         setIsStartingCamera(false)
@@ -921,6 +922,17 @@ export function AlunoFotoSection({
     }
   }, [applyAutoCrop, isAutoFraming, isSaving, workingImage])
 
+  // Garante vinculação do MediaStream ao <video> após renderização no iOS/Safari
+  useEffect(() => {
+    if (!isDialogOpen || !isLiveCameraOpen || !streamRef.current || !videoRef.current) return
+    const video = videoRef.current
+    if (video.srcObject !== streamRef.current) {
+      video.srcObject = streamRef.current
+      video.setAttribute('playsinline', 'true')
+      void video.play().catch(() => {})
+    }
+  }, [isDialogOpen, isLiveCameraOpen, isStartingCamera])
+
   // Loop de detecção facial ao vivo na câmera guiada
   useEffect(() => {
     if (!isDialogOpen || !isLiveCameraOpen || isStartingCamera) return
@@ -929,14 +941,14 @@ export function AlunoFotoSection({
     const tick = async (now: number) => {
       if (cancelled) return
       const video = videoRef.current
-      if (video && video.readyState >= 2 && now - lastDetectTsRef.current >= 120) {
+      if (video && video.readyState >= 2 && video.videoWidth > 0 && now - lastDetectTsRef.current >= 120) {
         lastDetectTsRef.current = now
         try {
           const res = await validateLiveVideoFrame(video, now)
           if (cancelled) return
           setLiveValidation(res)
 
-          if (res.valid) {
+          if (res.valid && res.reasonCode === 'OK') {
             if (validStreakStartRef.current === null) {
               validStreakStartRef.current = now
             }
@@ -956,11 +968,13 @@ export function AlunoFotoSection({
           }
         } catch {
           if (!cancelled) {
+            validStreakStartRef.current = null
+            setAutoCaptureProgress(0)
             setLiveValidation({
               valid: true,
               reasonCode: 'MODEL_ERROR',
               message: 'Guia manual ativo',
-              hint: 'Centralize o rosto no círculo e toque em Tirar Foto.',
+              hint: 'Centralize o rosto no círculo e toque em Tirar Foto Agora.',
               faceCount: 0,
             })
           }

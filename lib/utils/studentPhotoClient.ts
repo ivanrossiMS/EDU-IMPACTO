@@ -16,16 +16,84 @@ export { clampCropOffsets, computePinchCropState, drawCroppedStudentFrame, expor
 const MAX_WORKING_DIMENSION = 1400
 const MAX_RAW_FILE_BYTES = 25 * 1024 * 1024 // 25MB
 
-async function decodeImageBlob(blob: Blob): Promise<HTMLImageElement> {
+async function drawBlobToCanvas(blob: Blob): Promise<{
+  canvas: HTMLCanvasElement
+  width: number
+  height: number
+}> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' })
+      try {
+        const rawW = bitmap.width
+        const rawH = bitmap.height
+        if (rawW > 0 && rawH > 0) {
+          let targetW = rawW
+          let targetH = rawH
+          if (Math.max(rawW, rawH) > MAX_WORKING_DIMENSION) {
+            const ratio = MAX_WORKING_DIMENSION / Math.max(rawW, rawH)
+            targetW = Math.max(1, Math.round(rawW * ratio))
+            targetH = Math.max(1, Math.round(rawH * ratio))
+          }
+          const canvas = document.createElement('canvas')
+          canvas.width = targetW
+          canvas.height = targetH
+          const ctx = canvas.getContext('2d')
+          if (!ctx) throw new Error('Falha ao processar a imagem.')
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, targetW, targetH)
+          ctx.drawImage(bitmap, 0, 0, targetW, targetH)
+          return { canvas, width: targetW, height: targetH }
+        }
+      } finally {
+        bitmap.close()
+      }
+    } catch {
+      // Fallback para HTMLImageElement caso createImageBitmap falhe
+    }
+  }
+
   const objectUrl = URL.createObjectURL(blob)
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image()
-      el.onload = () => resolve(el)
+      el.onload = async () => {
+        try {
+          if (typeof el.decode === 'function') {
+            await el.decode().catch(() => {})
+          }
+        } catch {}
+        resolve(el)
+      }
       el.onerror = () => reject(new Error('Não foi possível abrir a imagem selecionada.'))
       el.src = objectUrl
     })
-    return img
+
+    const rawW = img.naturalWidth || img.width
+    const rawH = img.naturalHeight || img.height
+    if (!rawW || !rawH) {
+      throw new Error('Imagem inválida ou sem dimensões detectáveis.')
+    }
+
+    let targetW = rawW
+    let targetH = rawH
+    if (Math.max(rawW, rawH) > MAX_WORKING_DIMENSION) {
+      const ratio = MAX_WORKING_DIMENSION / Math.max(rawW, rawH)
+      targetW = Math.max(1, Math.round(rawW * ratio))
+      targetH = Math.max(1, Math.round(rawH * ratio))
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = targetW
+    canvas.height = targetH
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      throw new Error('Falha ao processar a imagem.')
+    }
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, targetW, targetH)
+    ctx.drawImage(img, 0, 0, targetW, targetH)
+    return { canvas, width: targetW, height: targetH }
   } finally {
     URL.revokeObjectURL(objectUrl)
   }
@@ -67,33 +135,7 @@ export async function prepareWorkingStudentImage(file: File): Promise<{
     workingBlob = Array.isArray(converted) ? converted[0] : converted
   }
 
-  const img = await decodeImageBlob(workingBlob)
-  const rawW = img.naturalWidth || img.width
-  const rawH = img.naturalHeight || img.height
-  if (!rawW || !rawH) {
-    throw new Error('Imagem inválida ou sem dimensões detectáveis.')
-  }
-
-  let targetW = rawW
-  let targetH = rawH
-  if (Math.max(rawW, rawH) > MAX_WORKING_DIMENSION) {
-    const ratio = MAX_WORKING_DIMENSION / Math.max(rawW, rawH)
-    targetW = Math.max(1, Math.round(rawW * ratio))
-    targetH = Math.max(1, Math.round(rawH * ratio))
-  }
-
-  const canvas = document.createElement('canvas')
-  canvas.width = targetW
-  canvas.height = targetH
-  const ctx = canvas.getContext('2d')
-  if (!ctx) {
-    throw new Error('Falha ao processar a imagem.')
-  }
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, targetW, targetH)
-  ctx.drawImage(img, 0, 0, targetW, targetH)
-
-  return { canvas, width: targetW, height: targetH }
+  return drawBlobToCanvas(workingBlob)
 }
 
 /**
