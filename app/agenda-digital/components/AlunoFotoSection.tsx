@@ -16,6 +16,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  SwitchCamera,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
@@ -578,7 +579,6 @@ export function AlunoFotoSection({
   const streamRef = useRef<MediaStream | null>(null)
   const rafIdRef = useRef<number | null>(null)
   const lastDetectTsRef = useRef<number>(0)
-  const validStreakStartRef = useRef<number | null>(null)
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const dragStateRef = useRef<{
@@ -621,8 +621,6 @@ export function AlunoFotoSection({
   const [isStartingCamera, setIsStartingCamera] = useState(false)
   const [cameraFacingMode, setCameraFacingMode] = useState<'user' | 'environment'>('user')
   const [liveValidation, setLiveValidation] = useState<FaceValidationResult | null>(null)
-  const [autoCaptureEnabled, setAutoCaptureEnabled] = useState(true)
-  const [autoCaptureProgress, setAutoCaptureProgress] = useState(0)
   const [cropValidation, setCropValidation] = useState<FaceValidationResult | null>(null)
   const [isValidatingCrop, setIsValidatingCrop] = useState(false)
   const [isAutoFraming, setIsAutoFraming] = useState(false)
@@ -651,8 +649,6 @@ export function AlunoFotoSection({
       cancelAnimationFrame(rafIdRef.current)
       rafIdRef.current = null
     }
-    validStreakStartRef.current = null
-    setAutoCaptureProgress(0)
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         try {
@@ -850,14 +846,27 @@ export function AlunoFotoSection({
       preloadFaceLandmarker('VIDEO')
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: targetFacing },
-            width: { ideal: 1080 },
-            height: { ideal: 1080 },
-          },
-          audio: false,
-        })
+        let stream: MediaStream
+        try {
+          // Tenta exact primeiro para garantir alternância real entre frontal e traseira no iOS e Android
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { exact: targetFacing },
+              width: { ideal: 1080 },
+              height: { ideal: 1080 },
+            },
+            audio: false,
+          })
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: targetFacing },
+              width: { ideal: 1080 },
+              height: { ideal: 1080 },
+            },
+            audio: false,
+          })
+        }
 
         streamRef.current = stream
         if (videoRef.current) {
@@ -933,7 +942,7 @@ export function AlunoFotoSection({
     }
   }, [isDialogOpen, isLiveCameraOpen, isStartingCamera])
 
-  // Loop de detecção facial ao vivo na câmera guiada
+  // Loop de detecção facial ao vivo na câmera guiada (sem captura automática — usuário clica para tirar)
   useEffect(() => {
     if (!isDialogOpen || !isLiveCameraOpen || isStartingCamera) return
     let cancelled = false
@@ -947,34 +956,13 @@ export function AlunoFotoSection({
           const res = await validateLiveVideoFrame(video, now)
           if (cancelled) return
           setLiveValidation(res)
-
-          if (res.valid && res.reasonCode === 'OK') {
-            if (validStreakStartRef.current === null) {
-              validStreakStartRef.current = now
-            }
-            const elapsed = now - validStreakStartRef.current
-            const pct = Math.min(100, Math.round((elapsed / 750) * 100))
-            setAutoCaptureProgress(pct)
-
-            if (autoCaptureEnabled && elapsed >= 750) {
-              validStreakStartRef.current = null
-              setAutoCaptureProgress(0)
-              void handleCaptureFromLiveVideo()
-              return
-            }
-          } else {
-            validStreakStartRef.current = null
-            setAutoCaptureProgress(0)
-          }
         } catch {
           if (!cancelled) {
-            validStreakStartRef.current = null
-            setAutoCaptureProgress(0)
             setLiveValidation({
               valid: true,
               reasonCode: 'MODEL_ERROR',
               message: 'Guia manual ativo',
-              hint: 'Centralize o rosto no círculo e toque em Tirar Foto Agora.',
+              hint: 'Centralize o rosto na oval e toque em Tirar Foto.',
               faceCount: 0,
             })
           }
@@ -994,7 +982,7 @@ export function AlunoFotoSection({
         rafIdRef.current = null
       }
     }
-  }, [autoCaptureEnabled, handleCaptureFromLiveVideo, isDialogOpen, isLiveCameraOpen, isStartingCamera])
+  }, [isDialogOpen, isLiveCameraOpen, isStartingCamera])
 
   // Validação biométrica contínua do recorte antes de liberar o envio
   useEffect(() => {
@@ -1846,10 +1834,6 @@ export function AlunoFotoSection({
                     ? 'rgba(245, 158, 11, 0.28)'
                     : 'rgba(239, 68, 68, 0.35)'
 
-                  // Perímetro aproximado da elipse (rx=92.4, ry=117.6 em viewBox 280x280)
-                  const ellipsePerimeter = 664
-                  const dashOffset = ellipsePerimeter * (1 - Math.max(0, Math.min(100, autoCaptureProgress)) / 100)
-
                   return (
                     <>
                       <div
@@ -1910,35 +1894,6 @@ export function AlunoFotoSection({
                           />
                         )}
 
-                        {/* Anel SVG de progresso para captura automática */}
-                        {isLiveOk && autoCaptureEnabled && autoCaptureProgress > 0 && (
-                          <svg
-                            viewBox="0 0 280 280"
-                            aria-hidden="true"
-                            style={{
-                              position: 'absolute',
-                              inset: 0,
-                              width: '100%',
-                              height: '100%',
-                              pointerEvents: 'none',
-                            }}
-                          >
-                            <ellipse
-                              cx="140"
-                              cy="140"
-                              rx="92.4"
-                              ry="117.6"
-                              fill="none"
-                              stroke="#4ade80"
-                              strokeWidth="5"
-                              strokeLinecap="round"
-                              strokeDasharray={ellipsePerimeter}
-                              strokeDashoffset={dashOffset}
-                              style={{ transition: 'stroke-dashoffset 0.1s linear' }}
-                            />
-                          </svg>
-                        )}
-
                         {isStartingCamera && (
                           <div
                             style={{
@@ -1959,35 +1914,6 @@ export function AlunoFotoSection({
                             <span>Abrindo câmera...</span>
                           </div>
                         )}
-
-                        {/* Botão rápido para alternar câmera frontal/traseira */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = cameraFacingMode === 'user' ? 'environment' : 'user'
-                            setCameraFacingMode(next)
-                            void startLiveCamera(next)
-                          }}
-                          aria-label="Alternar câmera frontal ou traseira"
-                          title="Inverter câmera"
-                          style={{
-                            position: 'absolute',
-                            top: 10,
-                            right: 10,
-                            width: 36,
-                            height: 36,
-                            borderRadius: '50%',
-                            border: '1px solid rgba(255,255,255,0.35)',
-                            background: 'rgba(15, 23, 42, 0.62)',
-                            color: '#ffffff',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <RefreshCw size={16} />
-                        </button>
                       </div>
 
                       {/* Feedback em tempo real sincronizado com a cor da borda */}
@@ -2017,36 +1943,17 @@ export function AlunoFotoSection({
                             : liveValidation?.message || 'Carregando detector facial...'}
                         </div>
                         <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.92 }}>
-                          {isLiveOk && autoCaptureEnabled && autoCaptureProgress > 0
-                            ? `Não se mexa — capturando (${autoCaptureProgress}%)`
+                          {isLiveOk
+                            ? 'Perfeito! Toque em Tirar Foto abaixo.'
                             : liveValidation?.hint || 'Posicione o rosto dentro da oval.'}
                         </div>
                       </div>
                     </>
                   )
                 })()}
-
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    fontSize: 12.5,
-                    fontWeight: 700,
-                    color: '#475569',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={autoCaptureEnabled}
-                    onChange={(e) => setAutoCaptureEnabled(e.target.checked)}
-                  />
-                  <span>Capturar automaticamente quando o rosto encaixar</span>
-                </label>
               </div>
 
-              <div style={{ display: 'flex', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
                   onClick={stopCameraStream}
@@ -2057,7 +1964,7 @@ export function AlunoFotoSection({
                     border: '1px solid #cbd5e1',
                     background: '#f8fafc',
                     color: '#475569',
-                    fontSize: 14,
+                    fontSize: 13.5,
                     fontWeight: 700,
                     cursor: 'pointer',
                   }}
@@ -2066,19 +1973,52 @@ export function AlunoFotoSection({
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    const next = cameraFacingMode === 'user' ? 'environment' : 'user'
+                    setCameraFacingMode(next)
+                    void startLiveCamera(next)
+                  }}
+                  disabled={isStartingCamera}
+                  aria-label="Virar câmera entre frontal e traseira"
+                  style={{
+                    flex: 1.2,
+                    minHeight: 46,
+                    borderRadius: 14,
+                    border: '1px solid #c7d2fe',
+                    background: '#eef2ff',
+                    color: '#4338ca',
+                    fontSize: 13.5,
+                    fontWeight: 800,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    cursor: isStartingCamera ? 'not-allowed' : 'pointer',
+                    opacity: isStartingCamera ? 0.6 : 1,
+                  }}
+                >
+                  <SwitchCamera size={17} />
+                  <span>Virar Câmera</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleCaptureFromLiveVideo}
                   disabled={isStartingCamera || !liveValidation?.valid}
                   className="ad-foto-primary-btn"
                   style={{
-                    flex: 2,
+                    flex: 1.8,
                     minHeight: 46,
-                    fontSize: 14.5,
+                    fontSize: 14,
+                    background:
+                      liveValidation?.valid && liveValidation.reasonCode === 'OK'
+                        ? 'linear-gradient(135deg, #16a34a 0%, #22c55e 100%)'
+                        : undefined,
                     opacity: isStartingCamera || !liveValidation?.valid ? 0.5 : 1,
                     cursor: isStartingCamera || !liveValidation?.valid ? 'not-allowed' : 'pointer',
                   }}
                 >
                   <Camera size={17} strokeWidth={2.4} />
-                  <span>{liveValidation?.valid ? 'Tirar Foto Agora' : 'Encaixe o Rosto'}</span>
+                  <span>{liveValidation?.valid ? 'Tirar Foto' : 'Encaixe o Rosto'}</span>
                 </button>
               </div>
 
