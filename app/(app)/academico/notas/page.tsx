@@ -83,6 +83,8 @@ export default function NotasPage() {
   
   // Dados simulados da importação
   const [importData, setImportData] = useState<any[]>([])
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set())
+  const [studentSearch, setStudentSearch] = useState('')
   
   const anosDisponiveis = useMemo(() => {
     const anos = cfgCalendarioLetivo.map((c: any) => c.ano).filter(Boolean)
@@ -195,6 +197,8 @@ export default function NotasPage() {
     setModalOpen(true)
     setCurrentStep('upload')
     setImportData([])
+    setSelectedIndices(new Set())
+    setStudentSearch('')
   }
 
   const renderModals = () => (
@@ -259,55 +263,194 @@ export default function NotasPage() {
                 )}
 
                 {/* Passo 2: Validação */}
-                {currentStep === 'validation' && (
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20, padding: '12px', background: '#f0fdf4', borderRadius: '10px', color: '#15803d' }}>
-                      <CheckCircle size={16} />
-                      <span style={{ fontSize: 13, fontWeight: 600 }}>{importData.length} alunos detectados com sucesso!</span>
-                    </div>
+                {currentStep === 'validation' && (() => {
+                  const normalizedQuery = studentSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                  const filteredImportItems = importData
+                    .map((data, index) => ({ data, index }))
+                    .filter(({ data }) => {
+                      if (!normalizedQuery) return true
+                      const nome = String(data.nomeERP || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                      const codigo = String(data.codigo || '').toLowerCase()
+                      return nome.includes(normalizedQuery) || codigo.includes(normalizedQuery)
+                    })
+                  const allFilteredSelected = filteredImportItems.length > 0 && filteredImportItems.every(({ index }) => selectedIndices.has(index))
+                  const selectedCount = selectedIndices.size
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '40vh', overflowY: 'auto', paddingRight: '8px' }}>
-                      {importData.map((data, index) => {
-                        const existingForBim = getBoletinsAluno(data.id).some((b: any) => {
-                          const d = typeof b.dados === 'string' ? JSON.parse(b.dados) : (b.dados || {})
-                          return normalizeBimLabel(b.bimestre || d?.bimestre) === normalizeBimLabel(data.bimestre)
-                        })
-                        return (
-                          <div key={index} style={{ padding: '16px', border: '1px solid #e2e8f0', borderRadius: '12px', background: '#f8fafc' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                              <div>
-                                <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{data.nomeERP}</div>
-                                <div style={{ fontSize: 11, color: '#64748b' }}>ID Detectado: {data.codigo}</div>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                {existingForBim && (
-                                  <span style={{ padding: '2px 8px', borderRadius: '4px', background: '#fef3c7', fontSize: 11, fontWeight: 700, color: '#b45309' }}>
-                                    Substituirá existente
-                                  </span>
-                                )}
-                                <span style={{ padding: '2px 8px', borderRadius: '4px', background: '#e2e8f0', fontSize: 11, fontWeight: 700, color: '#475569' }}>{data.bimestre}</span>
-                              </div>
-                            </div>
-                            <div style={{ fontSize: 12, color: '#64748b' }}>
-                              Disciplinas: {data.disciplinas.map((d:any) => `${d.nome} (Média: ${d.mediaF || d.mediaG})`).join(', ')}
-                            </div>
+                  const toggleStudentSelection = (index: number) => {
+                    setSelectedIndices(prev => {
+                      const next = new Set(prev)
+                      if (next.has(index)) next.delete(index)
+                      else next.add(index)
+                      return next
+                    })
+                  }
+
+                  const toggleSelectAllFiltered = () => {
+                    setSelectedIndices(prev => {
+                      const next = new Set(prev)
+                      if (allFilteredSelected) {
+                        filteredImportItems.forEach(({ index }) => next.delete(index))
+                      } else {
+                        filteredImportItems.forEach(({ index }) => next.add(index))
+                      }
+                      return next
+                    })
+                  }
+
+                  return (
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14, padding: '12px 14px', background: '#f0fdf4', borderRadius: '10px', color: '#15803d', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <CheckCircle size={16} />
+                          <span style={{ fontSize: 13, fontWeight: 600 }}>{importData.length} alunos detectados com sucesso!</span>
+                        </div>
+                        <span style={{ fontSize: 12, fontWeight: 700, background: '#dcfce7', color: '#166534', padding: '3px 10px', borderRadius: '999px' }}>
+                          {selectedCount} de {importData.length} selecionado{selectedCount === 1 ? '' : 's'}
+                        </span>
+                      </div>
+
+                      {/* Barra de busca e seleção em massa */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+                        <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
+                          <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                          <input
+                            type="text"
+                            value={studentSearch}
+                            onChange={e => setStudentSearch(e.target.value)}
+                            placeholder="Filtrar aluno por nome ou matrícula..."
+                            style={{ width: '100%', height: 36, paddingLeft: 34, paddingRight: studentSearch ? 30 : 12, borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12, color: '#0f172a', background: '#f8fafc', outline: 'none' }}
+                          />
+                          {studentSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setStudentSearch('')}
+                              title="Limpar busca"
+                              style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: '#94a3b8', cursor: 'pointer', display: 'flex', padding: 2 }}
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={toggleSelectAllFiltered}
+                          disabled={filteredImportItems.length === 0}
+                          style={{ height: 36, padding: '0 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12, fontWeight: 600, cursor: filteredImportItems.length === 0 ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', opacity: filteredImportItems.length === 0 ? 0.5 : 1 }}
+                        >
+                          {allFilteredSelected
+                            ? (normalizedQuery ? 'Desmarcar visíveis' : 'Desmarcar todos')
+                            : (normalizedQuery ? 'Selecionar visíveis' : 'Selecionar todos')}
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '38vh', overflowY: 'auto', paddingRight: '8px' }}>
+                        {filteredImportItems.length === 0 ? (
+                          <div style={{ textAlign: 'center', padding: '24px 16px', color: '#64748b', fontSize: 13, background: '#f8fafc', borderRadius: 12, border: '1px dashed #cbd5e1' }}>
+                            Nenhum aluno encontrado para &ldquo;{studentSearch}&rdquo;.
                           </div>
-                        )
-                      })}
-                    </div>
+                        ) : (
+                          filteredImportItems.map(({ data, index }) => {
+                            const isSelected = selectedIndices.has(index)
+                            const existingForBim = getBoletinsAluno(data.id).some((b: any) => {
+                              const d = typeof b.dados === 'string' ? JSON.parse(b.dados) : (b.dados || {})
+                              return normalizeBimLabel(b.bimestre || d?.bimestre) === normalizeBimLabel(data.bimestre)
+                            })
+                            return (
+                              <div
+                                key={index}
+                                onClick={() => toggleStudentSelection(index)}
+                                style={{
+                                  padding: '14px 16px',
+                                  border: `1.5px solid ${isSelected ? '#2563eb' : '#e2e8f0'}`,
+                                  borderRadius: '12px',
+                                  background: isSelected ? '#ffffff' : '#f8fafc',
+                                  opacity: isSelected ? 1 : 0.65,
+                                  cursor: 'pointer',
+                                  transition: 'all 0.15s ease',
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  gap: 12
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() => toggleStudentSelection(index)}
+                                  onClick={e => e.stopPropagation()}
+                                  aria-label={`Selecionar ${data.nomeERP}`}
+                                  style={{ marginTop: 3, width: 17, height: 17, accentColor: '#2563eb', cursor: 'pointer', flexShrink: 0 }}
+                                />
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                                    <div>
+                                      <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{data.nomeERP}</div>
+                                      <div style={{ fontSize: 11, color: '#64748b' }}>ID Detectado: {data.codigo}</div>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                      {!data.turma_id && (
+                                        <span style={{ padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', fontSize: 11, fontWeight: 700, color: '#b91c1c' }}>
+                                          Sem turma vinculada
+                                        </span>
+                                      )}
+                                      {existingForBim && (
+                                        <span style={{ padding: '2px 8px', borderRadius: '4px', background: '#fef3c7', fontSize: 11, fontWeight: 700, color: '#b45309' }}>
+                                          Substituirá existente
+                                        </span>
+                                      )}
+                                      <span style={{ padding: '2px 8px', borderRadius: '4px', background: '#e2e8f0', fontSize: 11, fontWeight: 700, color: '#475569' }}>{data.bimestre}</span>
+                                    </div>
+                                  </div>
+                                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                                    Disciplinas: {data.disciplinas.map((d:any) => `${d.nome} (Média: ${d.mediaF || d.mediaG})`).join(', ')}
+                                  </div>
+                                </div>
+                              </div>
+                            )
+                          })
+                        )}
+                      </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 24 }}>
-                      <button style={{ height: '40px', padding: '0 16px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', color: '#0f172a', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }} onClick={() => setCurrentStep('upload')}>Voltar</button>
-                      <button style={{ height: '40px', padding: '0 20px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }} onClick={() => setCurrentStep('preview')}>Ver Preview</button>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 24, flexWrap: 'wrap' }}>
+                        <div style={{ fontSize: 12, color: selectedCount === 0 ? '#dc2626' : '#64748b', fontWeight: selectedCount === 0 ? 600 : 400 }}>
+                          {selectedCount === 0
+                            ? 'Selecione ao menos 1 aluno para continuar.'
+                            : `${selectedCount} aluno${selectedCount === 1 ? '' : 's'} marcado${selectedCount === 1 ? '' : 's'} para atualização.`}
+                        </div>
+                        <div style={{ display: 'flex', gap: 12 }}>
+                          <button style={{ height: '40px', padding: '0 16px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', color: '#0f172a', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }} onClick={() => setCurrentStep('upload')}>Voltar</button>
+                          <button
+                            disabled={selectedCount === 0}
+                            style={{
+                              height: '40px',
+                              padding: '0 20px',
+                              background: selectedCount === 0 ? '#93c5fd' : '#2563eb',
+                              color: '#fff',
+                              border: 'none',
+                              borderRadius: '8px',
+                              fontSize: '13px',
+                              fontWeight: 600,
+                              cursor: selectedCount === 0 ? 'not-allowed' : 'pointer'
+                            }}
+                            onClick={() => setCurrentStep('preview')}
+                          >
+                            Ver Preview ({selectedCount})
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )
+                })()}
 
                 {/* Passo 3: Preview (Estilo Boletim ERP) */}
-                {currentStep === 'preview' && (
+                {currentStep === 'preview' && (() => {
+                  const selectedImportItems = importData.filter((_, index) => selectedIndices.has(index))
+                  return (
                   <div>
-                    <div style={{ maxHeight: '60vh', overflowY: 'auto', padding: '10px' }}>
-                      {importData.map((data, index) => (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, padding: '10px 14px', background: '#eff6ff', borderRadius: 10, border: '1px solid #bfdbfe', fontSize: 13, color: '#1e40af', fontWeight: 600 }}>
+                      <span>Exibindo {selectedImportItems.length} de {importData.length} aluno(s) selecionado(s) para atualização.</span>
+                    </div>
+                    <div style={{ maxHeight: '56vh', overflowY: 'auto', padding: '10px' }}>
+                      {selectedImportItems.map((data, index) => (
                         <div key={index} style={{ border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginBottom: 20 }}>
                           {/* Layout do Boletim (Simplificado para o preview) */}
                           <div style={{ background: 'linear-gradient(110deg, #1d4ed8 0%, #1e3a8a 100%)', padding: '16px 24px', color: '#fff' }}>
@@ -369,13 +512,14 @@ export default function NotasPage() {
 
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 24 }}>
                       <button style={{ height: '40px', padding: '0 16px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', color: '#0f172a', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }} onClick={() => setCurrentStep('validation')}>Voltar</button>
-                      <button disabled={uploading} style={{ height: '40px', padding: '0 20px', background: uploading ? '#93c5fd' : '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: uploading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }} onClick={handleConfirmImport}>
+                      <button disabled={uploading || selectedImportItems.length === 0} style={{ height: '40px', padding: '0 20px', background: (uploading || selectedImportItems.length === 0) ? '#93c5fd' : '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 600, cursor: (uploading || selectedImportItems.length === 0) ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }} onClick={handleConfirmImport}>
                         {uploading ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
-                        {uploading ? 'Salvando...' : 'Confirmar e Salvar'}
+                        {uploading ? 'Salvando...' : `Confirmar e Salvar (${selectedImportItems.length})`}
                       </button>
                     </div>
                   </div>
-                )}
+                  )
+                })()}
 
               </div>
             </div>
@@ -683,6 +827,8 @@ export default function NotasPage() {
       })
       
       setImportData(mappedData)
+      setSelectedIndices(new Set(mappedData.map((_: any, idx: number) => idx)))
+      setStudentSearch('')
       setProgress(100)
       setTimeout(() => {
         setUploading(false)
@@ -915,6 +1061,8 @@ export default function NotasPage() {
       })
       
       setImportData(mappedData)
+      setSelectedIndices(new Set(mappedData.map((_: any, idx: number) => idx)))
+      setStudentSearch('')
       setProgress(100)
       setStatusText('Concluído!')
       
@@ -930,10 +1078,13 @@ export default function NotasPage() {
   }
 
   async function handleConfirmImport() {
+    const selectedData = importData.filter((_, idx) => selectedIndices.has(idx))
+    if (selectedData.length === 0) return
+
     setUploading(true)
     const logs: string[] = []
     
-    for (const data of importData) {
+    for (const data of selectedData) {
       if (!data.turma_id) {
         logs.push(`- ${data.nomeERP} (Matrícula: ${data.codigo}): Sem turma vinculada.`)
         continue
@@ -966,10 +1117,10 @@ export default function NotasPage() {
 
     setTimeout(() => {
       if (logs.length > 0) {
-        const salvos = importData.length - logs.length
-        alert(`${salvos} notas foram enviadas com sucesso.\\n\\nIgnoramos ${logs.length} alunos pois eles não estão cadastrados no sistema ou não possuem turma vinculada:\\n\\n` + logs.join('\\n'))
+        const salvos = selectedData.length - logs.length
+        alert(`${salvos} notas foram enviadas com sucesso.\n\nIgnoramos ${logs.length} alunos pois eles não estão cadastrados no sistema ou não possuem turma vinculada:\n\n` + logs.join('\n'))
       } else {
-        alert('Todas as notas foram roteadas e importadas com sucesso!')
+        alert(`${selectedData.length} boletim(ns) atualizado(s) com sucesso!`)
       }
     }, 200)
   }
