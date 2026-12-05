@@ -286,19 +286,19 @@ function evaluateFaceLandmarks(params: {
 
   const metrics = extractFaceMetrics(allFaces[0], sourceWidth, sourceHeight)
 
-  // Converte coordenadas normalizadas da imagem inteira para o quadrado central do guia (no vídeo widescreeen/portrait)
-  const guideSidePx = mode === 'LIVE_VIDEO' ? Math.min(sourceWidth, sourceHeight) * 0.86 : Math.min(sourceWidth, sourceHeight)
-  const offsetX = (sourceWidth - guideSidePx) / 2
-  const offsetY = (sourceHeight - guideSidePx) / 2
+  // Converte coordenadas normalizadas da imagem inteira para o quadrado visível 1:1 (object-fit: cover)
+  const visibleSquarePx = Math.min(sourceWidth, sourceHeight)
+  const offsetX = (sourceWidth - visibleSquarePx) / 2
+  const offsetY = (sourceHeight - visibleSquarePx) / 2
 
-  const gxMin = (metrics.minX * sourceWidth - offsetX) / guideSidePx
-  const gxMax = (metrics.maxX * sourceWidth - offsetX) / guideSidePx
-  const gyMin = (metrics.minY * sourceHeight - offsetY) / guideSidePx
-  const gyMax = (metrics.maxY * sourceHeight - offsetY) / guideSidePx
+  const gxMin = (metrics.minX * sourceWidth - offsetX) / visibleSquarePx
+  const gxMax = (metrics.maxX * sourceWidth - offsetX) / visibleSquarePx
+  const gyMin = (metrics.minY * sourceHeight - offsetY) / visibleSquarePx
+  const gyMax = (metrics.maxY * sourceHeight - offsetY) / visibleSquarePx
   const faceHeightRatio = gyMax - gyMin
 
   // 1. Cabeça inclinada / foto deitada
-  const maxRoll = mode === 'LIVE_VIDEO' ? 11 : 13
+  const maxRoll = mode === 'LIVE_VIDEO' ? 10 : 12
   if (Math.abs(metrics.rollDeg) > maxRoll) {
     return {
       valid: false,
@@ -312,7 +312,7 @@ function evaluateFaceLandmarks(params: {
   }
 
   // 2. Olhando para o lado / cima / baixo
-  if (metrics.yawRatio > 0.36 || metrics.noseToEyeRatio < 0.06 || metrics.noseToEyeRatio > 0.46) {
+  if (metrics.yawRatio > 0.34 || metrics.noseToEyeRatio < 0.06 || metrics.noseToEyeRatio > 0.45) {
     return {
       valid: false,
       reasonCode: 'LOOKING_AWAY',
@@ -324,38 +324,48 @@ function evaluateFaceLandmarks(params: {
     }
   }
 
-  // 3. Tamanho do rosto no círculo
-  if (faceHeightRatio < 0.34) {
+  // 3. Tamanho do rosto na moldura
+  const minFaceH = mode === 'LIVE_VIDEO' ? 0.36 : 0.34
+  const maxFaceH = mode === 'LIVE_VIDEO' ? 0.72 : 0.78
+  if (faceHeightRatio < minFaceH) {
     return {
       valid: false,
       reasonCode: 'TOO_FAR',
-      message: 'Rosto muito distante',
-      hint: 'Aproxime o rosto até preencher melhor o círculo.',
+      message: 'Aproxime o rosto',
+      hint: 'Chegue mais perto até o rosto preencher a oval.',
       faceCount: 1,
       rollDeg: metrics.rollDeg,
       faceHeightRatio,
     }
   }
 
-  if (faceHeightRatio > 0.78) {
+  if (faceHeightRatio > maxFaceH) {
     return {
       valid: false,
       reasonCode: 'TOO_CLOSE',
-      message: 'Rosto muito próximo',
-      hint: 'Afaste um pouco para não cortar a testa ou o queixo.',
+      message: 'Afaste um pouco o rosto',
+      hint: 'Afaste o aparelho para não cortar a testa ou o queixo.',
       faceCount: 1,
       rollDeg: metrics.rollDeg,
       faceHeightRatio,
     }
   }
 
-  // 4. Encaixe dentro da área segura do círculo (com margem para cabelo e queixo)
-  if (gxMin < 0.11 || gxMax > 0.89 || gyMin < 0.08 || gyMax > 0.92) {
+  // 4. Encaixe exato dentro da oval (LIVE_VIDEO: 66%x84% centralizada) ou do círculo final (STATIC_CROP)
+  const minBoundX = mode === 'LIVE_VIDEO' ? 0.16 : 0.11
+  const maxBoundX = mode === 'LIVE_VIDEO' ? 0.84 : 0.89
+  const minBoundY = mode === 'LIVE_VIDEO' ? 0.09 : 0.08
+  const maxBoundY = mode === 'LIVE_VIDEO' ? 0.91 : 0.92
+
+  if (gxMin < minBoundX || gxMax > maxBoundX || gyMin < minBoundY || gyMax > maxBoundY) {
     return {
       valid: false,
       reasonCode: 'OUT_OF_FRAME',
-      message: 'Rosto fora do círculo',
-      hint: 'Centralize o rosto inteiro dentro da moldura pontilhada.',
+      message: 'Centralize o rosto na moldura',
+      hint:
+        mode === 'LIVE_VIDEO'
+          ? 'Encaixe o rosto inteiro dentro da oval.'
+          : 'Centralize o rosto inteiro dentro do círculo.',
       faceCount: 1,
       rollDeg: metrics.rollDeg,
       faceHeightRatio,

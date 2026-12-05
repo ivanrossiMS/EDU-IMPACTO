@@ -1832,125 +1832,199 @@ export function AlunoFotoSection({
           ) : isLiveCameraOpen ? (
             <>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
-                <div
-                  style={{
-                    position: 'relative',
-                    width: 280,
-                    height: 280,
-                    borderRadius: 24,
-                    overflow: 'hidden',
-                    background: '#0f172a',
-                    boxShadow: liveValidation?.valid
-                      ? '0 0 0 3px #22c55e, 0 12px 28px rgba(34, 197, 94, 0.25)'
-                      : '0 0 0 3px #f59e0b, 0 12px 28px rgba(15, 23, 42, 0.25)',
-                  }}
-                >
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    muted
-                    autoPlay
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
-                      transform: cameraFacingMode === 'user' ? 'scaleX(-1)' : 'none',
-                      display: 'block',
-                    }}
-                  />
+                {(() => {
+                  const isLiveOk = Boolean(liveValidation?.valid && liveValidation.reasonCode === 'OK')
+                  const isLiveLoading =
+                    isStartingCamera ||
+                    !liveValidation ||
+                    liveValidation.reasonCode === 'LOADING_MODEL' ||
+                    liveValidation.reasonCode === 'MODEL_ERROR'
+                  const borderColor = isLiveOk ? '#22c55e' : isLiveLoading ? '#f59e0b' : '#ef4444'
+                  const glowColor = isLiveOk
+                    ? 'rgba(34, 197, 94, 0.35)'
+                    : isLiveLoading
+                    ? 'rgba(245, 158, 11, 0.28)'
+                    : 'rgba(239, 68, 68, 0.35)'
 
-                  {/* Guia circular biométrica */}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      inset: 18,
-                      borderRadius: '50%',
-                      border: liveValidation?.valid
-                        ? '3px solid #22c55e'
-                        : '2.5px dashed rgba(248, 250, 252, 0.92)',
-                      boxShadow: '0 0 0 999px rgba(15, 23, 42, 0.42)',
-                      pointerEvents: 'none',
-                      transition: 'border-color 0.2s ease',
-                    }}
-                  />
+                  // Perímetro aproximado da elipse (rx=92.4, ry=117.6 em viewBox 280x280)
+                  const ellipsePerimeter = 664
+                  const dashOffset = ellipsePerimeter * (1 - Math.max(0, Math.min(100, autoCaptureProgress)) / 100)
 
-                  {isStartingCamera && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        inset: 0,
-                        background: 'rgba(15, 23, 42, 0.72)',
-                        color: '#ffffff',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 8,
-                        fontSize: 13,
-                        fontWeight: 700,
-                      }}
-                    >
-                      <Loader2 size={28} className="animate-spin" />
-                      <span>Abrindo câmera...</span>
-                    </div>
-                  )}
+                  return (
+                    <>
+                      <div
+                        style={{
+                          position: 'relative',
+                          width: 280,
+                          height: 280,
+                          borderRadius: 24,
+                          overflow: 'hidden',
+                          background: '#0f172a',
+                          boxShadow: `0 0 0 3px ${borderColor}, 0 12px 28px ${glowColor}`,
+                          transition: 'box-shadow 0.2s ease',
+                        }}
+                      >
+                        <video
+                          ref={videoRef}
+                          playsInline
+                          muted
+                          autoPlay
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            transform: cameraFacingMode === 'user' ? 'scaleX(-1)' : 'none',
+                            display: 'block',
+                          }}
+                        />
 
-                  {/* Botão rápido para alternar câmera frontal/traseira */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = cameraFacingMode === 'user' ? 'environment' : 'user'
-                      setCameraFacingMode(next)
-                      void startLiveCamera(next)
-                    }}
-                    aria-label="Alternar câmera frontal ou traseira"
-                    title="Inverter câmera"
-                    style={{
-                      position: 'absolute',
-                      top: 10,
-                      right: 10,
-                      width: 36,
-                      height: 36,
-                      borderRadius: '50%',
-                      border: '1px solid rgba(255,255,255,0.35)',
-                      background: 'rgba(15, 23, 42, 0.58)',
-                      color: '#ffffff',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <RefreshCw size={16} />
-                  </button>
-                </div>
+                        {/* Máscara escura ao redor da oval biométrica (estilo Gov.br / Banco) */}
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            position: 'absolute',
+                            top: '8%',
+                            left: '17%',
+                            width: '66%',
+                            height: '84%',
+                            borderRadius: '50%',
+                            border: `3px solid ${borderColor}`,
+                            boxShadow: '0 0 0 999px rgba(15, 23, 42, 0.56)',
+                            pointerEvents: 'none',
+                            transition: 'border-color 0.18s ease',
+                          }}
+                        />
 
-                {/* Feedback em tempo real do posicionamento */}
-                <div
-                  role="status"
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 14,
-                    background: liveValidation?.valid ? '#ecfdf5' : '#fffbeb',
-                    border: liveValidation?.valid ? '1px solid #86efac' : '1px solid #fde68a',
-                    color: liveValidation?.valid ? '#166534' : '#92400e',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 2,
-                    textAlign: 'center',
-                  }}
-                >
-                  <div style={{ fontSize: 13.5, fontWeight: 800 }}>
-                    {liveValidation?.message || 'Posicione o rosto no círculo'}
-                  </div>
-                  <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.9 }}>
-                    {liveValidation?.valid && autoCaptureEnabled && autoCaptureProgress > 0
-                      ? `Capturando automaticamente... ${autoCaptureProgress}%`
-                      : liveValidation?.hint || 'Mantenha a cabeça reta e bem iluminada.'}
-                  </div>
-                </div>
+                        {/* Linha sutil de referência dos olhos enquanto ainda ajusta */}
+                        {!isLiveOk && !isStartingCamera && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              position: 'absolute',
+                              top: '42%',
+                              left: '26%',
+                              width: '48%',
+                              borderTop: '1px dashed rgba(255, 255, 255, 0.38)',
+                              pointerEvents: 'none',
+                            }}
+                          />
+                        )}
+
+                        {/* Anel SVG de progresso para captura automática */}
+                        {isLiveOk && autoCaptureEnabled && autoCaptureProgress > 0 && (
+                          <svg
+                            viewBox="0 0 280 280"
+                            aria-hidden="true"
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              width: '100%',
+                              height: '100%',
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            <ellipse
+                              cx="140"
+                              cy="140"
+                              rx="92.4"
+                              ry="117.6"
+                              fill="none"
+                              stroke="#4ade80"
+                              strokeWidth="5"
+                              strokeLinecap="round"
+                              strokeDasharray={ellipsePerimeter}
+                              strokeDashoffset={dashOffset}
+                              style={{ transition: 'stroke-dashoffset 0.1s linear' }}
+                            />
+                          </svg>
+                        )}
+
+                        {isStartingCamera && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              background: 'rgba(15, 23, 42, 0.72)',
+                              color: '#ffffff',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 8,
+                              fontSize: 13,
+                              fontWeight: 700,
+                            }}
+                          >
+                            <Loader2 size={28} className="animate-spin" />
+                            <span>Abrindo câmera...</span>
+                          </div>
+                        )}
+
+                        {/* Botão rápido para alternar câmera frontal/traseira */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = cameraFacingMode === 'user' ? 'environment' : 'user'
+                            setCameraFacingMode(next)
+                            void startLiveCamera(next)
+                          }}
+                          aria-label="Alternar câmera frontal ou traseira"
+                          title="Inverter câmera"
+                          style={{
+                            position: 'absolute',
+                            top: 10,
+                            right: 10,
+                            width: 36,
+                            height: 36,
+                            borderRadius: '50%',
+                            border: '1px solid rgba(255,255,255,0.35)',
+                            background: 'rgba(15, 23, 42, 0.62)',
+                            color: '#ffffff',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <RefreshCw size={16} />
+                        </button>
+                      </div>
+
+                      {/* Feedback em tempo real sincronizado com a cor da borda */}
+                      <div
+                        role="status"
+                        style={{
+                          width: '100%',
+                          padding: '10px 14px',
+                          borderRadius: 14,
+                          background: isLiveOk ? '#ecfdf5' : isLiveLoading ? '#fffbeb' : '#fef2f2',
+                          border: isLiveOk
+                            ? '1px solid #86efac'
+                            : isLiveLoading
+                            ? '1px solid #fde68a'
+                            : '1px solid #fca5a5',
+                          color: isLiveOk ? '#166534' : isLiveLoading ? '#92400e' : '#991b1b',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2,
+                          textAlign: 'center',
+                          transition: 'background 0.2s ease, border-color 0.2s ease',
+                        }}
+                      >
+                        <div style={{ fontSize: 13.5, fontWeight: 800 }}>
+                          {isStartingCamera
+                            ? 'Iniciando câmera...'
+                            : liveValidation?.message || 'Carregando detector facial...'}
+                        </div>
+                        <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.92 }}>
+                          {isLiveOk && autoCaptureEnabled && autoCaptureProgress > 0
+                            ? `Não se mexa — capturando (${autoCaptureProgress}%)`
+                            : liveValidation?.hint || 'Posicione o rosto dentro da oval.'}
+                        </div>
+                      </div>
+                    </>
+                  )
+                })()}
 
                 <label
                   style={{
@@ -2053,6 +2127,8 @@ export function AlunoFotoSection({
                       borderRadius: '50%',
                       border: isValidatingCrop
                         ? '2px dashed rgba(255,255,255,0.85)'
+                        : cropValidation?.reasonCode === 'MODEL_ERROR'
+                        ? '2.5px dashed #f59e0b'
                         : cropValidation?.valid
                         ? '2.5px solid #22c55e'
                         : '2.5px dashed #ef4444',
@@ -2071,16 +2147,22 @@ export function AlunoFotoSection({
                     borderRadius: 14,
                     background: isValidatingCrop
                       ? '#f8fafc'
+                      : cropValidation?.reasonCode === 'MODEL_ERROR'
+                      ? '#fffbeb'
                       : cropValidation?.valid
                       ? '#ecfdf5'
                       : '#fef2f2',
                     border: isValidatingCrop
                       ? '1px solid #cbd5e1'
+                      : cropValidation?.reasonCode === 'MODEL_ERROR'
+                      ? '1px solid #fde68a'
                       : cropValidation?.valid
                       ? '1px solid #86efac'
                       : '1px solid #fecaca',
                     color: isValidatingCrop
                       ? '#334155'
+                      : cropValidation?.reasonCode === 'MODEL_ERROR'
+                      ? '#92400e'
                       : cropValidation?.valid
                       ? '#166534'
                       : '#991b1b',
@@ -2091,7 +2173,7 @@ export function AlunoFotoSection({
                 >
                   {isValidatingCrop ? (
                     <Loader2 size={18} className="animate-spin" style={{ flexShrink: 0 }} />
-                  ) : cropValidation?.valid ? (
+                  ) : cropValidation?.valid && cropValidation.reasonCode !== 'MODEL_ERROR' ? (
                     <ShieldCheck size={18} style={{ flexShrink: 0 }} />
                   ) : (
                     <AlertTriangle size={18} style={{ flexShrink: 0 }} />
