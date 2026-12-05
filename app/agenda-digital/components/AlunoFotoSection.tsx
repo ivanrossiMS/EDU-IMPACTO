@@ -774,9 +774,9 @@ export function AlunoFotoSection({
     }
   }, [isSaving, isProcessingFile, resetGestureState])
 
-  // Redesenha o canvas de preview sempre que zoom/pan/rotação/imagem mudarem
+  // Redesenha o canvas de preview sempre que zoom/pan/rotação/imagem/visibilidade mudarem
   useEffect(() => {
-    if (!isDialogOpen || !workingImage || !previewCanvasRef.current) return
+    if (!isDialogOpen || isProcessingFile || isLiveCameraOpen || !workingImage || !previewCanvasRef.current) return
     const canvas = previewCanvasRef.current
     const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1
     const renderSize = Math.round(280 * dpr)
@@ -787,7 +787,7 @@ export function AlunoFotoSection({
     const ctx = canvas.getContext('2d', { alpha: false })
     if (!ctx) return
     drawCroppedStudentFrame(ctx, renderSize, workingImage.canvas, workingImage.width, workingImage.height, cropState)
-  }, [isDialogOpen, workingImage, cropState])
+  }, [isDialogOpen, isProcessingFile, isLiveCameraOpen, workingImage, cropState])
 
   const applyAutoCrop = useCallback(async (canvas: HTMLCanvasElement, width: number, height: number) => {
     try {
