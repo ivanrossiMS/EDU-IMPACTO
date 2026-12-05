@@ -7,7 +7,7 @@ export interface CropFrameState {
 
 export function getRotatedDims(srcW: number, srcH: number, rotationDeg: number) {
   const norm = ((rotationDeg % 360) + 360) % 360
-  if (norm === 90 || norm === 270) {
+  if ((norm > 45 && norm < 135) || (norm > 225 && norm < 315)) {
     return { rotW: srcH, rotH: srcW }
   }
   return { rotW: srcW, rotH: srcH }

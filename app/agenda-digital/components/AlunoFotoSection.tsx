@@ -13,6 +13,9 @@ import {
   AlertTriangle,
   Lock,
   Move,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
@@ -29,6 +32,13 @@ import {
   prepareWorkingStudentImage,
   syncLocalStudentPhotoCaches,
 } from '@/lib/utils/studentPhotoClient'
+import {
+  FaceValidationResult,
+  computeAutoCropForWorkingImage,
+  preloadFaceLandmarker,
+  validateCroppedCanvasFace,
+  validateLiveVideoFrame,
+} from '@/lib/utils/faceValidation'
 
 interface AlunoFotoSectionProps {
   aluno: any
@@ -564,6 +574,11 @@ export function AlunoFotoSection({
   const cameraInputRef = useRef<HTMLInputElement | null>(null)
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const cropStageRef = useRef<HTMLDivElement | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const rafIdRef = useRef<number | null>(null)
+  const lastDetectTsRef = useRef<number>(0)
+  const validStreakStartRef = useRef<number | null>(null)
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
   const dragStateRef = useRef<{
@@ -601,6 +616,17 @@ export function AlunoFotoSection({
   const cropStateRef = useRef<CropFrameState>(INITIAL_CROP_STATE)
   cropStateRef.current = cropState
 
+  // Câmera guiada ao vivo e validação biométrica
+  const [isLiveCameraOpen, setIsLiveCameraOpen] = useState(false)
+  const [isStartingCamera, setIsStartingCamera] = useState(false)
+  const [cameraFacingMode, setCameraFacingMode] = useState<'user' | 'environment'>('user')
+  const [liveValidation, setLiveValidation] = useState<FaceValidationResult | null>(null)
+  const [autoCaptureEnabled, setAutoCaptureEnabled] = useState(true)
+  const [autoCaptureProgress, setAutoCaptureProgress] = useState(0)
+  const [cropValidation, setCropValidation] = useState<FaceValidationResult | null>(null)
+  const [isValidatingCrop, setIsValidatingCrop] = useState(false)
+  const [isAutoFraming, setIsAutoFraming] = useState(false)
+
   const alunoId = aluno?.id ? String(aluno.id) : ''
   const currentFoto = resolveValidStudentPhoto(aluno)
   const hasPhoto = Boolean(currentFoto)
@@ -620,21 +646,48 @@ export function AlunoFotoSection({
     dragStateRef.current = null
   }, [])
 
+  const stopCameraStream = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current)
+      rafIdRef.current = null
+    }
+    validStreakStartRef.current = null
+    setAutoCaptureProgress(0)
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        try {
+          track.stop()
+        } catch {}
+      }
+      streamRef.current = null
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null
+    }
+    setIsLiveCameraOpen(false)
+    setIsStartingCamera(false)
+    setLiveValidation(null)
+  }, [])
+
   const openModal = useCallback(() => {
     if (isMirroring) return
+    stopCameraStream()
     resetGestureState()
     setWorkingImage(null)
     setCropState(INITIAL_CROP_STATE)
+    setCropValidation(null)
     setErrorMsg(null)
+    preloadFaceLandmarker('IMAGE')
     const dialog = dialogRef.current
     if (dialog && !dialog.open) {
       dialog.showModal()
     }
     setIsDialogOpen(true)
-  }, [isMirroring, resetGestureState])
+  }, [isMirroring, resetGestureState, stopCameraStream])
 
   const closeModal = useCallback(() => {
     if (isSaving || isProcessingFile) return
+    stopCameraStream()
     resetGestureState()
     const dialog = dialogRef.current
     if (dialog && dialog.open) {
@@ -642,8 +695,9 @@ export function AlunoFotoSection({
     }
     setIsDialogOpen(false)
     setWorkingImage(null)
+    setCropValidation(null)
     setErrorMsg(null)
-  }, [isSaving, isProcessingFile, resetGestureState])
+  }, [isSaving, isProcessingFile, resetGestureState, stopCameraStream])
 
   const showInline = mode !== 'modal-only'
   const showModal = mode !== 'inline-only'
@@ -674,9 +728,11 @@ export function AlunoFotoSection({
 
     const handleClose = () => {
       dialog.returnValue = ''
+      stopCameraStream()
       resetGestureState()
       setIsDialogOpen(false)
       setWorkingImage(null)
+      setCropValidation(null)
       setErrorMsg(null)
     }
 
@@ -737,14 +793,30 @@ export function AlunoFotoSection({
     drawCroppedStudentFrame(ctx, renderSize, workingImage.canvas, workingImage.width, workingImage.height, cropState)
   }, [isDialogOpen, workingImage, cropState])
 
+  const applyAutoCrop = useCallback(async (canvas: HTMLCanvasElement, width: number, height: number) => {
+    try {
+      const auto = await computeAutoCropForWorkingImage(canvas, width, height)
+      if (auto.cropState) {
+        setCropState(auto.cropState)
+        return true
+      }
+    } catch {
+      // Fallback silencioso para estado inicial se modelo não carregar
+    }
+    setCropState(INITIAL_CROP_STATE)
+    return false
+  }, [])
+
   const handleSelectedFile = async (file: File | null | undefined) => {
     if (!file) return
+    stopCameraStream()
     setErrorMsg(null)
     setIsProcessingFile(true)
+    setCropValidation(null)
     try {
       const prepared = await prepareWorkingStudentImage(file)
       setWorkingImage(prepared)
-      setCropState(INITIAL_CROP_STATE)
+      await applyAutoCrop(prepared.canvas, prepared.width, prepared.height)
     } catch (err: any) {
       const msg = err?.message || 'Não foi possível carregar esta imagem.'
       setErrorMsg(msg)
@@ -754,6 +826,220 @@ export function AlunoFotoSection({
       if (cameraInputRef.current) cameraInputRef.current.value = ''
     }
   }
+
+  const startLiveCamera = useCallback(
+    async (facingOverride?: 'user' | 'environment') => {
+      if (isSaving || isProcessingFile) return
+      const targetFacing = facingOverride ?? cameraFacingMode
+
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        cameraInputRef.current?.click()
+        return
+      }
+
+      stopCameraStream()
+      setErrorMsg(null)
+      setWorkingImage(null)
+      setCropValidation(null)
+      setIsStartingCamera(true)
+      setIsLiveCameraOpen(true)
+      preloadFaceLandmarker('VIDEO')
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: targetFacing },
+            width: { ideal: 1080 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        })
+
+        streamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          await videoRef.current.play().catch(() => {})
+        }
+        setIsStartingCamera(false)
+      } catch (err: any) {
+        stopCameraStream()
+        const name = String(err?.name || '')
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          toast.info('Permissão da câmera não concedida no navegador. Abrindo câmera padrão do aparelho.')
+        }
+        cameraInputRef.current?.click()
+      }
+    },
+    [cameraFacingMode, isProcessingFile, isSaving, stopCameraStream]
+  )
+
+  const handleCaptureFromLiveVideo = useCallback(async () => {
+    const video = videoRef.current
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
+
+    const rawW = video.videoWidth
+    const rawH = video.videoHeight
+    const maxDim = 1400
+    const scale = Math.max(rawW, rawH) > maxDim ? maxDim / Math.max(rawW, rawH) : 1
+    const targetW = Math.max(1, Math.round(rawW * scale))
+    const targetH = Math.max(1, Math.round(rawH * scale))
+
+    const canvas = document.createElement('canvas')
+    canvas.width = targetW
+    canvas.height = targetH
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    // Captura sempre na orientação real (não espelhada) para a biometria da catraca
+    ctx.drawImage(video, 0, 0, targetW, targetH)
+    stopCameraStream()
+    setIsProcessingFile(true)
+    try {
+      setWorkingImage({ canvas, width: targetW, height: targetH })
+      await applyAutoCrop(canvas, targetW, targetH)
+    } finally {
+      setIsProcessingFile(false)
+    }
+  }, [applyAutoCrop, stopCameraStream])
+
+  const handleAutoFrameCurrentImage = useCallback(async () => {
+    if (!workingImage || isAutoFraming || isSaving) return
+    setIsAutoFraming(true)
+    try {
+      const ok = await applyAutoCrop(workingImage.canvas, workingImage.width, workingImage.height)
+      if (!ok) {
+        toast.error('Não foi possível localizar um único rosto para reenquadrar automaticamente.')
+      } else {
+        toast.success('Foto reenquadrada automaticamente!')
+      }
+    } finally {
+      setIsAutoFraming(false)
+    }
+  }, [applyAutoCrop, isAutoFraming, isSaving, workingImage])
+
+  // Loop de detecção facial ao vivo na câmera guiada
+  useEffect(() => {
+    if (!isDialogOpen || !isLiveCameraOpen || isStartingCamera) return
+    let cancelled = false
+
+    const tick = async (now: number) => {
+      if (cancelled) return
+      const video = videoRef.current
+      if (video && video.readyState >= 2 && now - lastDetectTsRef.current >= 120) {
+        lastDetectTsRef.current = now
+        try {
+          const res = await validateLiveVideoFrame(video, now)
+          if (cancelled) return
+          setLiveValidation(res)
+
+          if (res.valid) {
+            if (validStreakStartRef.current === null) {
+              validStreakStartRef.current = now
+            }
+            const elapsed = now - validStreakStartRef.current
+            const pct = Math.min(100, Math.round((elapsed / 750) * 100))
+            setAutoCaptureProgress(pct)
+
+            if (autoCaptureEnabled && elapsed >= 750) {
+              validStreakStartRef.current = null
+              setAutoCaptureProgress(0)
+              void handleCaptureFromLiveVideo()
+              return
+            }
+          } else {
+            validStreakStartRef.current = null
+            setAutoCaptureProgress(0)
+          }
+        } catch {
+          if (!cancelled) {
+            setLiveValidation({
+              valid: true,
+              reasonCode: 'MODEL_ERROR',
+              message: 'Guia manual ativo',
+              hint: 'Centralize o rosto no círculo e toque em Tirar Foto.',
+              faceCount: 0,
+            })
+          }
+        }
+      }
+
+      if (!cancelled) {
+        rafIdRef.current = requestAnimationFrame(tick)
+      }
+    }
+
+    rafIdRef.current = requestAnimationFrame(tick)
+    return () => {
+      cancelled = true
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+    }
+  }, [autoCaptureEnabled, handleCaptureFromLiveVideo, isDialogOpen, isLiveCameraOpen, isStartingCamera])
+
+  // Validação biométrica contínua do recorte antes de liberar o envio
+  useEffect(() => {
+    if (!isDialogOpen || !workingImage) {
+      setCropValidation(null)
+      setIsValidatingCrop(false)
+      return
+    }
+
+    let cancelled = false
+    setIsValidatingCrop(true)
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const checkCanvas = document.createElement('canvas')
+        checkCanvas.width = 320
+        checkCanvas.height = 320
+        const ctx = checkCanvas.getContext('2d', { alpha: false })
+        if (!ctx) return
+        drawCroppedStudentFrame(
+          ctx,
+          320,
+          workingImage.canvas,
+          workingImage.width,
+          workingImage.height,
+          cropState
+        )
+        const res = await validateCroppedCanvasFace(checkCanvas)
+        if (!cancelled) {
+          setCropValidation(res)
+        }
+      } catch {
+        if (!cancelled) {
+          setCropValidation({
+            valid: true,
+            reasonCode: 'MODEL_ERROR',
+            message: 'Validação automática indisponível neste aparelho',
+            hint: 'Verifique visualmente se o rosto está reto e centralizado.',
+            faceCount: 0,
+          })
+        }
+      } finally {
+        if (!cancelled) {
+          setIsValidatingCrop(false)
+        }
+      }
+    }, 150)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [cropState, isDialogOpen, workingImage])
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream()
+    }
+  }, [stopCameraStream])
 
   const applyNewZoom = (nextZoomRaw: number) => {
     if (!workingImage) return
@@ -1063,8 +1349,37 @@ export function AlunoFotoSection({
   }
 
   const handleSaveCroppedPhoto = async () => {
-    if (!workingImage || isSaving) return
+    if (!workingImage || isSaving || isValidatingCrop) return
+    if (cropValidation && !cropValidation.valid && cropValidation.reasonCode !== 'MODEL_ERROR') {
+      toast.error(`${cropValidation.message}: ${cropValidation.hint}`)
+      return
+    }
     try {
+      const finalCanvas = document.createElement('canvas')
+      finalCanvas.width = 500
+      finalCanvas.height = 500
+      const finalCtx = finalCanvas.getContext('2d', { alpha: false })
+      if (finalCtx) {
+        drawCroppedStudentFrame(
+          finalCtx,
+          500,
+          workingImage.canvas,
+          workingImage.width,
+          workingImage.height,
+          cropState
+        )
+        try {
+          const finalCheck = await validateCroppedCanvasFace(finalCanvas)
+          if (!finalCheck.valid && finalCheck.reasonCode !== 'MODEL_ERROR') {
+            setCropValidation(finalCheck)
+            toast.error(`${finalCheck.message}: ${finalCheck.hint}`)
+            return
+          }
+        } catch {
+          // Segue caso o modelo falhe em WebView restrito
+        }
+      }
+
       const dataUrl = exportCroppedStudentPhotoJpeg(
         workingImage.canvas,
         workingImage.width,
@@ -1410,7 +1725,9 @@ export function AlunoFotoSection({
                   color: '#ffffff',
                 }}
               >
-                {workingImage
+                {isLiveCameraOpen
+                  ? 'Tirar Foto Guiada'
+                  : workingImage
                   ? 'Ajustar Enquadramento'
                   : isFotoRecusada
                   ? 'Refazer Foto do Aluno'
@@ -1498,6 +1815,205 @@ export function AlunoFotoSection({
                 Otimizando resolução e formato automaticamente
               </div>
             </div>
+          ) : isLiveCameraOpen ? (
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+                <div
+                  style={{
+                    position: 'relative',
+                    width: 280,
+                    height: 280,
+                    borderRadius: 24,
+                    overflow: 'hidden',
+                    background: '#0f172a',
+                    boxShadow: liveValidation?.valid
+                      ? '0 0 0 3px #22c55e, 0 12px 28px rgba(34, 197, 94, 0.25)'
+                      : '0 0 0 3px #f59e0b, 0 12px 28px rgba(15, 23, 42, 0.25)',
+                  }}
+                >
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    autoPlay
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                      transform: cameraFacingMode === 'user' ? 'scaleX(-1)' : 'none',
+                      display: 'block',
+                    }}
+                  />
+
+                  {/* Guia circular biométrica */}
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      inset: 18,
+                      borderRadius: '50%',
+                      border: liveValidation?.valid
+                        ? '3px solid #22c55e'
+                        : '2.5px dashed rgba(248, 250, 252, 0.92)',
+                      boxShadow: '0 0 0 999px rgba(15, 23, 42, 0.42)',
+                      pointerEvents: 'none',
+                      transition: 'border-color 0.2s ease',
+                    }}
+                  />
+
+                  {isStartingCamera && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        background: 'rgba(15, 23, 42, 0.72)',
+                        color: '#ffffff',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        fontSize: 13,
+                        fontWeight: 700,
+                      }}
+                    >
+                      <Loader2 size={28} className="animate-spin" />
+                      <span>Abrindo câmera...</span>
+                    </div>
+                  )}
+
+                  {/* Botão rápido para alternar câmera frontal/traseira */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = cameraFacingMode === 'user' ? 'environment' : 'user'
+                      setCameraFacingMode(next)
+                      void startLiveCamera(next)
+                    }}
+                    aria-label="Alternar câmera frontal ou traseira"
+                    title="Inverter câmera"
+                    style={{
+                      position: 'absolute',
+                      top: 10,
+                      right: 10,
+                      width: 36,
+                      height: 36,
+                      borderRadius: '50%',
+                      border: '1px solid rgba(255,255,255,0.35)',
+                      background: 'rgba(15, 23, 42, 0.58)',
+                      color: '#ffffff',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <RefreshCw size={16} />
+                  </button>
+                </div>
+
+                {/* Feedback em tempo real do posicionamento */}
+                <div
+                  role="status"
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    borderRadius: 14,
+                    background: liveValidation?.valid ? '#ecfdf5' : '#fffbeb',
+                    border: liveValidation?.valid ? '1px solid #86efac' : '1px solid #fde68a',
+                    color: liveValidation?.valid ? '#166534' : '#92400e',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                    textAlign: 'center',
+                  }}
+                >
+                  <div style={{ fontSize: 13.5, fontWeight: 800 }}>
+                    {liveValidation?.message || 'Posicione o rosto no círculo'}
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.9 }}>
+                    {liveValidation?.valid && autoCaptureEnabled && autoCaptureProgress > 0
+                      ? `Capturando automaticamente... ${autoCaptureProgress}%`
+                      : liveValidation?.hint || 'Mantenha a cabeça reta e bem iluminada.'}
+                  </div>
+                </div>
+
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: '#475569',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoCaptureEnabled}
+                    onChange={(e) => setAutoCaptureEnabled(e.target.checked)}
+                  />
+                  <span>Capturar automaticamente quando o rosto encaixar</span>
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={stopCameraStream}
+                  style={{
+                    flex: 1,
+                    minHeight: 46,
+                    borderRadius: 14,
+                    border: '1px solid #cbd5e1',
+                    background: '#f8fafc',
+                    color: '#475569',
+                    fontSize: 14,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCaptureFromLiveVideo}
+                  disabled={isStartingCamera || !liveValidation?.valid}
+                  className="ad-foto-primary-btn"
+                  style={{
+                    flex: 2,
+                    minHeight: 46,
+                    fontSize: 14.5,
+                    opacity: isStartingCamera || !liveValidation?.valid ? 0.5 : 1,
+                    cursor: isStartingCamera || !liveValidation?.valid ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  <Camera size={17} strokeWidth={2.4} />
+                  <span>{liveValidation?.valid ? 'Tirar Foto Agora' : 'Encaixe o Rosto'}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  stopCameraStream()
+                  cameraInputRef.current?.click()
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#4f46e5',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  alignSelf: 'center',
+                }}
+              >
+                Usar câmera nativa do aparelho
+              </button>
+            </>
           ) : workingImage ? (
             <>
               {/* Stage interativo de recorte */}
@@ -1514,18 +2030,70 @@ export function AlunoFotoSection({
                     ref={previewCanvasRef}
                     style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }}
                   />
-                  {/* Guia visual sutil circular para visualização do avatar na tabela e cards */}
+                  {/* Guia visual circular com cor conforme validação biométrica */}
                   <div
                     aria-hidden="true"
                     style={{
                       position: 'absolute',
                       inset: 8,
                       borderRadius: '50%',
-                      border: '1.5px dashed rgba(255,255,255,0.85)',
-                      boxShadow: '0 0 0 999px rgba(15, 23, 42, 0.16)',
+                      border: isValidatingCrop
+                        ? '2px dashed rgba(255,255,255,0.85)'
+                        : cropValidation?.valid
+                        ? '2.5px solid #22c55e'
+                        : '2.5px dashed #ef4444',
+                      boxShadow: '0 0 0 999px rgba(15, 23, 42, 0.2)',
                       pointerEvents: 'none',
                     }}
                   />
+                </div>
+
+                {/* Card de validação biométrica obrigatória */}
+                <div
+                  role="status"
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    borderRadius: 14,
+                    background: isValidatingCrop
+                      ? '#f8fafc'
+                      : cropValidation?.valid
+                      ? '#ecfdf5'
+                      : '#fef2f2',
+                    border: isValidatingCrop
+                      ? '1px solid #cbd5e1'
+                      : cropValidation?.valid
+                      ? '1px solid #86efac'
+                      : '1px solid #fecaca',
+                    color: isValidatingCrop
+                      ? '#334155'
+                      : cropValidation?.valid
+                      ? '#166534'
+                      : '#991b1b',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  {isValidatingCrop ? (
+                    <Loader2 size={18} className="animate-spin" style={{ flexShrink: 0 }} />
+                  ) : cropValidation?.valid ? (
+                    <ShieldCheck size={18} style={{ flexShrink: 0 }} />
+                  ) : (
+                    <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 800, lineHeight: 1.25 }}>
+                      {isValidatingCrop
+                        ? 'Verificando encaixe do rosto...'
+                        : cropValidation?.message || 'Verificando imagem...'}
+                    </div>
+                    {!isValidatingCrop && cropValidation?.hint && (
+                      <div style={{ fontSize: 11.5, fontWeight: 600, opacity: 0.9, marginTop: 2 }}>
+                        {cropValidation.hint}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div
@@ -1627,13 +2195,39 @@ export function AlunoFotoSection({
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={handleAutoFrameCurrentImage}
+                    disabled={isSaving || isAutoFraming}
+                    style={{
+                      flex: 1,
+                      minWidth: 110,
+                      minHeight: 40,
+                      borderRadius: 12,
+                      border: '1px solid #c7d2fe',
+                      background: '#eef2ff',
+                      color: '#4338ca',
+                      fontSize: 12.5,
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      cursor: isSaving || isAutoFraming ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {isAutoFraming ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                    Reenquadrar
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleRotate90}
                     disabled={isSaving}
                     style={{
                       flex: 1,
+                      minWidth: 100,
                       minHeight: 40,
                       borderRadius: 12,
                       border: '1px solid #cbd5e1',
@@ -1653,10 +2247,11 @@ export function AlunoFotoSection({
 
                   <button
                     type="button"
-                    onClick={() => cameraInputRef.current?.click()}
+                    onClick={() => void startLiveCamera()}
                     disabled={isSaving}
                     style={{
                       flex: 1,
+                      minWidth: 105,
                       minHeight: 40,
                       borderRadius: 12,
                       border: '1px solid #cbd5e1',
@@ -1702,9 +2297,29 @@ export function AlunoFotoSection({
                 <button
                   type="button"
                   onClick={handleSaveCroppedPhoto}
-                  disabled={isSaving}
+                  disabled={
+                    isSaving ||
+                    isValidatingCrop ||
+                    (cropValidation !== null && !cropValidation.valid && cropValidation.reasonCode !== 'MODEL_ERROR')
+                  }
                   className="ad-foto-primary-btn"
-                  style={{ flex: 2, minHeight: 46, fontSize: 14.5 }}
+                  style={{
+                    flex: 2,
+                    minHeight: 46,
+                    fontSize: 14.5,
+                    opacity:
+                      isSaving ||
+                      isValidatingCrop ||
+                      (cropValidation !== null && !cropValidation.valid && cropValidation.reasonCode !== 'MODEL_ERROR')
+                        ? 0.5
+                        : 1,
+                    cursor:
+                      isSaving ||
+                      isValidatingCrop ||
+                      (cropValidation !== null && !cropValidation.valid && cropValidation.reasonCode !== 'MODEL_ERROR')
+                        ? 'not-allowed'
+                        : 'pointer',
+                  }}
                 >
                   {isSaving ? (
                     <>
@@ -1897,7 +2512,7 @@ export function AlunoFotoSection({
               <div className="ad-foto-source-grid">
                 <button
                   type="button"
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={() => void startLiveCamera()}
                   disabled={isSaving}
                   className="ad-foto-source-btn primary"
                 >
