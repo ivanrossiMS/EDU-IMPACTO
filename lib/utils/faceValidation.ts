@@ -31,43 +31,80 @@ export interface FaceValidationResult {
 const MEDIAPIPE_WASM_PATH = '/mediapipe/wasm'
 const MEDIAPIPE_MODEL_PATH = '/mediapipe/face_landmarker.task'
 
+function isBenignMediaPipeLog(args: unknown[]): boolean {
+  const first = typeof args[0] === 'string' ? args[0] : ''
+  return (
+    first.startsWith('INFO:') ||
+    first.includes('Created TensorFlow Lite XNNPACK delegate') ||
+    first.includes('GL version:')
+  )
+}
+
+function runSyncSuppressingMediaPipeInfo<T>(fn: () => T): T {
+  const origError = console.error
+  console.error = (...args: unknown[]) => {
+    if (isBenignMediaPipeLog(args)) return
+    origError.apply(console, args)
+  }
+  try {
+    return fn()
+  } finally {
+    console.error = origError
+  }
+}
+
+async function runAsyncSuppressingMediaPipeInfo<T>(fn: () => Promise<T>): Promise<T> {
+  const origError = console.error
+  console.error = (...args: unknown[]) => {
+    if (isBenignMediaPipeLog(args)) return
+    origError.apply(console, args)
+  }
+  try {
+    return await fn()
+  } finally {
+    console.error = origError
+  }
+}
+
 let imageLandmarkerPromise: Promise<FaceLandmarker> | null = null
 let videoLandmarkerPromise: Promise<FaceLandmarker> | null = null
 
 async function createFaceLandmarker(runningMode: 'IMAGE' | 'VIDEO'): Promise<FaceLandmarker> {
-  const vision = await import('@mediapipe/tasks-vision')
-  const filesetResolver = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH)
+  return runAsyncSuppressingMediaPipeInfo(async () => {
+    const vision = await import('@mediapipe/tasks-vision')
+    const filesetResolver = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH)
 
-  try {
-    return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
-      baseOptions: {
-        modelAssetPath: MEDIAPIPE_MODEL_PATH,
-        delegate: 'GPU',
-      },
-      runningMode,
-      numFaces: 3,
-      minFaceDetectionConfidence: 0.55,
-      minFacePresenceConfidence: 0.55,
-      minTrackingConfidence: 0.55,
-      outputFaceBlendshapes: false,
-      outputFacialTransformationMatrixes: false,
-    })
-  } catch {
-    // Fallback para CPU caso o WebView/dispositivo não suporte WebGL GPU delegate
-    return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
-      baseOptions: {
-        modelAssetPath: MEDIAPIPE_MODEL_PATH,
-        delegate: 'CPU',
-      },
-      runningMode,
-      numFaces: 3,
-      minFaceDetectionConfidence: 0.55,
-      minFacePresenceConfidence: 0.55,
-      minTrackingConfidence: 0.55,
-      outputFaceBlendshapes: false,
-      outputFacialTransformationMatrixes: false,
-    })
-  }
+    try {
+      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: {
+          modelAssetPath: MEDIAPIPE_MODEL_PATH,
+          delegate: 'GPU',
+        },
+        runningMode,
+        numFaces: 3,
+        minFaceDetectionConfidence: 0.55,
+        minFacePresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55,
+        outputFaceBlendshapes: false,
+        outputFacialTransformationMatrixes: false,
+      })
+    } catch {
+      // Fallback para CPU caso o WebView/dispositivo não suporte WebGL GPU delegate
+      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: {
+          modelAssetPath: MEDIAPIPE_MODEL_PATH,
+          delegate: 'CPU',
+        },
+        runningMode,
+        numFaces: 3,
+        minFaceDetectionConfidence: 0.55,
+        minFacePresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55,
+        outputFaceBlendshapes: false,
+        outputFacialTransformationMatrixes: false,
+      })
+    }
+  })
 }
 
 export function getImageFaceLandmarker(): Promise<FaceLandmarker> {
@@ -448,7 +485,7 @@ export async function validateLiveVideoFrame(
   }
 
   const landmarker = await getVideoFaceLandmarker()
-  const result = landmarker.detectForVideo(video, timestampMs)
+  const result = runSyncSuppressingMediaPipeInfo(() => landmarker.detectForVideo(video, timestampMs))
 
   return evaluateFaceLandmarks({
     allFaces: result.faceLandmarks || [],
@@ -471,7 +508,7 @@ export async function validateCroppedCanvasFace(canvas: HTMLCanvasElement): Prom
   }
 
   const landmarker = await getImageFaceLandmarker()
-  const result = landmarker.detect(canvas)
+  const result = runSyncSuppressingMediaPipeInfo(() => landmarker.detect(canvas))
 
   return evaluateFaceLandmarks({
     allFaces: result.faceLandmarks || [],
@@ -496,7 +533,7 @@ export async function computeAutoCropForWorkingImage(
   cropState: CropFrameState | null
 }> {
   const landmarker = await getImageFaceLandmarker()
-  const result = landmarker.detect(canvas)
+  const result = runSyncSuppressingMediaPipeInfo(() => landmarker.detect(canvas))
   const faces = result.faceLandmarks || []
 
   if (faces.length !== 1) {
