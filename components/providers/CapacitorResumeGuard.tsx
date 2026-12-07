@@ -161,7 +161,6 @@ export function CapacitorResumeGuard() {
         if (!isMounted) return
         StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {})
         StatusBar.setStyle({ style: Style.Dark }).catch(() => {})
-        StatusBar.setBackgroundColor({ color: '#0A0F24' }).catch(() => {})
       }).catch(() => {})
 
       import('@capacitor/app').then(({ App }) => {
@@ -172,7 +171,6 @@ export function CapacitorResumeGuard() {
           import('@capacitor/status-bar').then(({ StatusBar, Style }) => {
             StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {})
             StatusBar.setStyle({ style: Style.Dark }).catch(() => {})
-            StatusBar.setBackgroundColor({ color: '#0A0F24' }).catch(() => {})
           }).catch(() => {})
 
           const hasBarrier = await getLogoutBarrier()

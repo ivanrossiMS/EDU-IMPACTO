@@ -1,11 +1,18 @@
 import UIKit
 import Capacitor
 import Security
+import WebKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
+    private var startupWatchdogAttached = false
+    private var initialLoadCompleted = false
+    private var loadingObservation: NSKeyValueObservation?
+    private var showOverlayWorkItem: DispatchWorkItem?
+    private var timeoutWorkItem: DispatchWorkItem?
+    private weak var startupOverlayView: UIView?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // 1. Limpeza de resíduos de segurança em caso de nova instalação ou reinstalação pós-exclusão
@@ -14,13 +21,131 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 2. Garantir fundo escuro (#0A0F24) na janela e na WKWebView para eliminar qualquer flash branco na inicialização
         let darkBackground = UIColor(red: 10/255.0, green: 15/255.0, blue: 36/255.0, alpha: 1.0)
         window?.backgroundColor = darkBackground
-        if let bridgeVC = window?.rootViewController as? CAPBridgeViewController {
-            bridgeVC.view.backgroundColor = darkBackground
-            bridgeVC.webView?.backgroundColor = darkBackground
-            bridgeVC.webView?.isOpaque = false
-            bridgeVC.webView?.scrollView.backgroundColor = darkBackground
-        }
+        attachStartupWatchdogIfNeeded(darkBackground: darkBackground)
         return true
+    }
+
+    private func attachStartupWatchdogIfNeeded(darkBackground: UIColor) {
+        guard !startupWatchdogAttached,
+              let bridgeVC = window?.rootViewController as? CAPBridgeViewController,
+              let webView = bridgeVC.webView else {
+            return
+        }
+
+        startupWatchdogAttached = true
+        bridgeVC.view.backgroundColor = darkBackground
+        webView.backgroundColor = darkBackground
+        webView.isOpaque = false
+        webView.scrollView.backgroundColor = darkBackground
+
+        // Observa o estado de carregamento da WKWebView sem interferir no WKNavigationDelegate do Capacitor
+        loadingObservation = webView.observe(\.isLoading, options: [.new, .initial]) { [weak self, weak webView] _, change in
+            guard let self = self, let webView = webView else { return }
+            DispatchQueue.main.async {
+                let isLoading = change.newValue ?? webView.isLoading
+                let currentURL = webView.url?.absoluteString ?? ""
+                if !isLoading && !currentURL.isEmpty {
+                    self.completeInitialStartup()
+                }
+            }
+        }
+
+        // Após 2.5s (quando o SplashScreen começa a fechar), exibe feedback visual caso a rede ainda esteja conectando
+        let showWork = DispatchWorkItem { [weak self, weak bridgeVC, weak webView] in
+            guard let self = self,
+                  !self.initialLoadCompleted,
+                  let bridgeVC = bridgeVC,
+                  let webView = webView,
+                  webView.isLoading else { return }
+            self.presentStartupOverlay(in: bridgeVC.view, backgroundColor: darkBackground)
+        }
+        showOverlayWorkItem = showWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: showWork)
+
+        // Watchdog de 12s: evita esperar o timeout padrão de 60s da WKWebView em redes instáveis / Modo Avião + Wi-Fi
+        let timeoutWork = DispatchWorkItem { [weak self, weak webView] in
+            guard let self = self,
+                  !self.initialLoadCompleted,
+                  let webView = webView else { return }
+
+            let currentURL = webView.url?.absoluteString ?? ""
+            if currentURL.contains("offline-retry.html") {
+                self.completeInitialStartup()
+                return
+            }
+
+            if webView.isLoading || currentURL.isEmpty {
+                NSLog("[ImpactoEdu] Watchdog iOS (12s): carregamento inicial travado, abrindo offline-retry.html")
+                webView.stopLoading()
+                if let retryURL = Bundle.main.url(forResource: "offline-retry", withExtension: "html", subdirectory: "public") {
+                    webView.loadFileURL(retryURL, allowingReadAccessTo: retryURL.deletingLastPathComponent())
+                }
+                self.completeInitialStartup()
+            }
+        }
+        timeoutWorkItem = timeoutWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: timeoutWork)
+    }
+
+    private func presentStartupOverlay(in container: UIView, backgroundColor: UIColor) {
+        if startupOverlayView != nil { return }
+
+        let overlay = UIView(frame: container.bounds)
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.backgroundColor = backgroundColor
+        overlay.alpha = 0
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let indicator = UIActivityIndicatorView(style: .large)
+        indicator.color = UIColor(red: 96/255.0, green: 165/255.0, blue: 250/255.0, alpha: 1.0)
+        indicator.startAnimating()
+
+        let label = UILabel()
+        label.text = "Conectando ao Impacto Edu..."
+        label.textColor = UIColor(red: 148/255.0, green: 163/255.0, blue: 184/255.0, alpha: 1.0)
+        label.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+        label.textAlignment = .center
+
+        stack.addArrangedSubview(indicator)
+        stack.addArrangedSubview(label)
+        overlay.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor)
+        ])
+
+        container.addSubview(overlay)
+        startupOverlayView = overlay
+
+        UIView.animate(withDuration: 0.25) {
+            overlay.alpha = 1
+        }
+    }
+
+    private func completeInitialStartup() {
+        guard !initialLoadCompleted else { return }
+        initialLoadCompleted = true
+        showOverlayWorkItem?.cancel()
+        showOverlayWorkItem = nil
+        timeoutWorkItem?.cancel()
+        timeoutWorkItem = nil
+        loadingObservation?.invalidate()
+        loadingObservation = nil
+
+        if let overlay = startupOverlayView {
+            UIView.animate(withDuration: 0.25, animations: {
+                overlay.alpha = 0
+            }, completion: { _ in
+                overlay.removeFromSuperview()
+            })
+            startupOverlayView = nil
+        }
     }
 
     /**
@@ -77,7 +202,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        let darkBackground = UIColor(red: 10/255.0, green: 15/255.0, blue: 36/255.0, alpha: 1.0)
+        attachStartupWatchdogIfNeeded(darkBackground: darkBackground)
     }
 
     func applicationWillTerminate(_ application: UIApplication) {

@@ -132,17 +132,45 @@
         if (controller) controller.abort();
       }, 4500);
 
-      var isSameOrigin = typeof window !== "undefined" && window.location && window.location.origin.indexOf("impacto-edu.net") !== -1;
-      fetch(TARGET_URL + "manifest.webmanifest?_t=" + Date.now(), {
-        mode: isSameOrigin ? "same-origin" : "no-cors",
-        cache: "no-store",
-        signal: controller ? controller.signal : undefined
-      })
-        .then(function (res) {
+      var probeUrl = TARGET_URL + "manifest.webmanifest?_t=" + Date.now();
+      var nativeHttp = typeof window !== "undefined" &&
+        window.Capacitor &&
+        window.Capacitor.Plugins &&
+        window.Capacitor.Plugins.CapacitorHttp &&
+        typeof window.Capacitor.Plugins.CapacitorHttp.get === "function"
+        ? window.Capacitor.Plugins.CapacitorHttp
+        : null;
+
+      var checkPromise;
+      if (nativeHttp) {
+        checkPromise = nativeHttp.get({
+          url: probeUrl,
+          connectTimeout: 4500,
+          readTimeout: 4500,
+          headers: { "Cache-Control": "no-store" }
+        }).then(function (res) {
+          clearTimeout(timeoutId);
+          var status = res && typeof res.status === "number" ? res.status : 0;
+          if (status < 200 || status >= 400) {
+            throw new Error("HTTP " + status);
+          }
+        });
+      } else {
+        var isSameOrigin = typeof window !== "undefined" && window.location && window.location.origin.indexOf("impacto-edu.net") !== -1;
+        checkPromise = fetch(probeUrl, {
+          mode: isSameOrigin ? "same-origin" : "no-cors",
+          cache: "no-store",
+          signal: controller ? controller.signal : undefined
+        }).then(function (res) {
           clearTimeout(timeoutId);
           if (isSameOrigin && (!res || !res.ok)) {
             throw new Error("HTTP " + (res ? res.status : "error"));
           }
+        });
+      }
+
+      checkPromise
+        .then(function () {
           try {
             var lastRedir = Number(sessionStorage.getItem("edu_offline_last_redirect") || "0");
             if (!manual && Date.now() - lastRedir < 8000) {
@@ -166,7 +194,7 @@
 
     setInterval(function () {
       tryReconnect(false);
-    }, 3000);
+    }, 4000);
 
     window.addEventListener("online", function () {
       tryReconnect(true);

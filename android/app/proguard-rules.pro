@@ -1,21 +1,29 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Regras R8 / ProGuard para Impacto Edu (Capacitor + OneSignal + Plugins Nativos)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Manter metadados mínimos para stack traces legíveis no Play Console sem expor nomes de arquivos
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preservar classes Android Entry Points declaradas no AndroidManifest.xml
+-keep public class br.com.impactoedu.agenda.EduApp { *; }
+-keep public class br.com.impactoedu.agenda.MainActivity { *; }
+-keep public class br.com.impactoedu.agenda.CrashActivity { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preservar invocação via Reflection em EduApp.initOneSignalSafely()
+-keepclassmembers class com.onesignal.OneSignal {
+    public static void initWithContext(android.content.Context, java.lang.String);
+}
+
+# Preservar plugins Capacitor locais e de terceiros registrados via reflexão/anotação
+-keep @com.getcapacitor.annotation.CapacitorPlugin class * {
+    <init>(...);
+    @com.getcapacitor.PluginMethod <methods>;
+}
+-keepclassmembers class * extends com.getcapacitor.Plugin {
+    @com.getcapacitor.PluginMethod <methods>;
+}
+
+# Preservar interfaces JavaScript expostas ao WebView pelo Capacitor Bridge
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
