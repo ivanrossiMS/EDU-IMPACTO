@@ -1380,7 +1380,227 @@ export function QuestoesEditor({
   const totalTextosApoio = questoes.filter(q => isTextoApoio(q)).length
 
   return (
-    <div style={{ width: '100%' }}>
+    <div className="qe-root" style={{ width: '100%' }}>
+      <style>{`
+        .qe-root {
+          container: qe-root / inline-size;
+        }
+        .qe-toolbar {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 14px;
+          padding: 12px 20px;
+          border-radius: 16px;
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+          box-shadow: 0 4px 16px -4px rgba(0,0,0,0.03);
+          margin-bottom: 20px;
+        }
+        .qe-toolbar-metrics {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+          min-width: 0;
+        }
+        .qe-toolbar-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+          flex-shrink: 0;
+        }
+        .qe-content-grid {
+          width: 100%;
+        }
+        .qe-content-grid.has-sidebar {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 320px;
+          gap: 20px;
+          align-items: start;
+        }
+        .qe-sidebar-sticky {
+          position: sticky;
+          top: 24px;
+        }
+        .questao-card {
+          container: questao-card / inline-size;
+        }
+        .qe-card-header {
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          padding: 16px 20px;
+          cursor: pointer;
+          user-select: none;
+        }
+        .qe-card-num {
+          width: 36px;
+          height: 36px;
+          border-radius: 10px;
+          font-size: 14px;
+        }
+        .qe-card-badges {
+          display: flex;
+          align-items: center;
+          flex-wrap: nowrap;
+          gap: 5px;
+          margin-top: 5px;
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+        .qe-card-body {
+          padding: 20px 24px;
+          display: flex;
+          flex-direction: column;
+          gap: 18px;
+        }
+        .qe-enunciado-editor {
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          min-height: 120px;
+          padding: 16px 20px;
+          border-radius: 12px;
+          background: hsl(var(--bg-app));
+          border: 1px solid hsl(var(--border-subtle));
+          color: hsl(var(--text-primary));
+          font-size: 14px;
+          line-height: 1.6;
+          outline: none;
+          white-space: pre-wrap;
+          overflow-wrap: break-word;
+          word-break: break-word;
+        }
+        .qe-alt-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 8px 12px;
+        }
+        .qe-alt-content {
+          flex: 1;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .qe-alt-actions {
+          display: flex;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+        @media (max-width: 900px) {
+          .qe-content-grid.has-sidebar {
+            display: flex !important;
+            flex-direction: column !important;
+            gap: 16px !important;
+          }
+          .qe-sidebar-sticky {
+            position: static !important;
+            width: 100% !important;
+          }
+        }
+        @container qe-root (max-width: 820px) {
+          .qe-content-grid.has-sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+          }
+          .qe-sidebar-sticky {
+            position: static;
+            width: 100%;
+          }
+        }
+        @container qe-root (max-width: 720px) {
+          .qe-toolbar {
+            padding: 12px;
+            gap: 10px;
+            margin-bottom: 14px;
+            border-radius: 14px;
+          }
+          .qe-toolbar-metrics {
+            width: 100%;
+            gap: 6px;
+          }
+          .qe-toolbar-metrics > div {
+            flex: 1 1 auto;
+            min-width: 0 !important;
+            padding: 5px 10px !important;
+          }
+          .qe-toolbar-actions {
+            width: 100%;
+            flex-shrink: 1;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 7px;
+          }
+          .qe-toolbar-actions > button {
+            width: 100%;
+            justify-content: center;
+            padding: 8px 10px !important;
+            font-size: 11.5px !important;
+            min-height: 36px;
+          }
+          .qe-toolbar-actions > button:last-child:nth-child(odd) {
+            grid-column: 1 / -1;
+          }
+        }
+        @container questao-card (max-width: 540px) {
+          .questao-card {
+            border-radius: 14px !important;
+          }
+          .qe-card-header {
+            padding: 12px;
+            gap: 8px 10px;
+            flex-wrap: wrap;
+          }
+          .qe-card-num {
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            font-size: 12.5px;
+          }
+          .qe-card-badges {
+            flex-wrap: wrap;
+            overflow-x: visible;
+          }
+          .qe-card-header-actions {
+            margin-left: auto;
+          }
+          .qe-card-body {
+            padding: 12px;
+            gap: 14px;
+          }
+          .qe-enunciado-editor {
+            padding: 12px;
+            min-height: 92px;
+            font-size: 13.5px;
+          }
+          .qe-images-header {
+            flex-wrap: wrap !important;
+            gap: 6px !important;
+          }
+          .qe-alt-row {
+            flex-wrap: wrap;
+            align-items: flex-start;
+            gap: 8px;
+            padding: 10px;
+          }
+          .qe-alt-content {
+            flex: 1 1 calc(100% - 38px);
+          }
+          .qe-alt-actions {
+            width: 100%;
+            justify-content: flex-end;
+            padding-top: 6px;
+            border-top: 1px dashed hsl(var(--border-subtle));
+          }
+        }
+      `}</style>
       {isModalOpen && (
         <QuestaoUploadModal
           questao={editingIndex !== null ? questoes[editingIndex] : undefined}
@@ -1405,22 +1625,9 @@ export function QuestoesEditor({
         />
       )}
       {/* Stats and Actions Control Toolbar (COVERS THE ENTIRE HORIZONTAL LINE) */}
-      <div style={{
-        width: '100%',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: 14,
-        padding: '12px 20px',
-        borderRadius: 16,
-        background: 'hsl(var(--bg-surface))',
-        border: '1px solid hsl(var(--border-subtle))',
-        boxShadow: '0 4px 16px -4px rgba(0,0,0,0.03)',
-        marginBottom: 20
-      }}>
+      <div className="qe-toolbar">
         {/* Left: Metric Badges / Micro-KPIs */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="qe-toolbar-metrics">
           {/* Meta de Questões (se houver cota definida) */}
           {cotaQuestoes !== undefined && cotaQuestoes > 0 && (() => {
             const isCompleted = totalQuestoes >= cotaQuestoes;
@@ -1526,7 +1733,7 @@ export function QuestoesEditor({
 
         {/* Right: Action Buttons */}
         {!readOnly && showAddQuestao && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
+          <div className="qe-toolbar-actions">
             {comAlternativas > 0 && (
               <motion.button
                 type="button"
@@ -1657,7 +1864,7 @@ export function QuestoesEditor({
                     Painel de Gabarito Rápido ({comGabarito}/{comAlternativas} preenchidos)
                   </span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 320px', maxWidth: 500 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 220px', maxWidth: 500 }}>
                   <input
                     type="text"
                     value={quickGabaritoInput}
@@ -1750,13 +1957,7 @@ export function QuestoesEditor({
       </AnimatePresence>
 
       {/* Content Area: Grid if sidebarContent is present, or 100% full width otherwise */}
-      <div style={sidebarContent ? {
-        display: 'grid',
-        gridTemplateColumns: 'minmax(0, 1fr) 320px',
-        gap: 20,
-        alignItems: 'start',
-        width: '100%'
-      } : { width: '100%' }}>
+      <div className={sidebarContent ? 'qe-content-grid has-sidebar' : 'qe-content-grid'}>
         <div style={{ minWidth: 0 }}>
           {/* Empty State when no questions */}
           {questoes.length === 0 && (
@@ -1914,28 +2115,26 @@ export function QuestoesEditor({
 
             {/* Question header */}
             <div
-              onClick={() => updateQuestao(qIdx, 'expandido', q.expandido === false ? true : false)}
-              style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '16px 20px', cursor: 'pointer', userSelect: 'none' }}>
+              className="qe-card-header"
+              onClick={() => updateQuestao(qIdx, 'expandido', q.expandido === false ? true : false)}>
               {isTextoApoio(q) ? (
                 <div style={{ padding: '6px 12px', borderRadius: 10, background: 'rgba(168,85,247,0.15)', display: 'flex', alignItems: 'center', gap: 6, color: '#a855f7', fontWeight: 800, fontSize: 12, flexShrink: 0 }}>
                   <FileText size={15} /> APOIO
                 </div>
               ) : (
-                <div style={{ 
-                  width: 36, 
-                  height: 36, 
-                  borderRadius: 10, 
-                  background: 'linear-gradient(135deg, rgba(139,92,246,0.14), rgba(124,58,237,0.14))', 
-                  border: '1px solid rgba(139,92,246,0.25)',
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  justifyContent: 'center', 
-                  flexShrink: 0, 
-                  color: '#7c3aed', 
-                  fontWeight: 800, 
-                  fontSize: 14,
-                  boxShadow: '0 2px 6px rgba(139,92,246,0.12)'
-                }}>
+                <div
+                  className="qe-card-num"
+                  style={{ 
+                    background: 'linear-gradient(135deg, rgba(139,92,246,0.14), rgba(124,58,237,0.14))', 
+                    border: '1px solid rgba(139,92,246,0.25)',
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    justifyContent: 'center', 
+                    flexShrink: 0, 
+                    color: '#7c3aed', 
+                    fontWeight: 800, 
+                    boxShadow: '0 2px 6px rgba(139,92,246,0.12)'
+                  }}>
                   {q.numero}
                 </div>
               )}
@@ -1946,7 +2145,7 @@ export function QuestoesEditor({
                     return cleanTitle ? cleanTitle : <span style={{ color: 'hsl(var(--text-secondary))', fontStyle: 'italic' }}>Enunciado sem texto</span>
                   })()}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: 5, marginTop: 5, overflowX: 'auto', scrollbarWidth: 'none' }}>
+                <div className="qe-card-badges">
                   {discName && discStyle && (
                     <span style={{
                       display: 'inline-flex',
@@ -2080,7 +2279,7 @@ export function QuestoesEditor({
                   )}
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              <div className="qe-card-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                 {!readOnly && questoes.length > 1 && (
                   <>
                     <motion.button 
@@ -2139,7 +2338,7 @@ export function QuestoesEditor({
               {q.expandido !== false && (
                 <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.25 }}
                   style={{ borderTop: '1px solid hsl(var(--border-subtle))', overflow: 'hidden' }}>
-                  <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+                  <div className="qe-card-body">
 
                     {/* Enunciado */}
                     <div>
@@ -2257,13 +2456,13 @@ export function QuestoesEditor({
                         onMouseUp={() => saveCaret(qIdx)}
                         onFocus={() => saveCaret(qIdx)}
                         onPasteImage={(fileOrBlob, srcUrl) => handlePasteImageIntoQuestion(qIdx, fileOrBlob, srcUrl)}
-                        style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box', minHeight: 120, padding: '16px 20px', borderRadius: 12, background: 'hsl(var(--bg-app))', border: '1px solid hsl(var(--border-subtle))', color: 'hsl(var(--text-primary))', fontSize: 14, lineHeight: 1.6, outline: 'none', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', wordBreak: 'break-word' }}
+                        className="qe-enunciado-editor"
                       />
                     </div>
 
                     {/* Images */}
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'nowrap', gap: 8 }}>
+                      <div className="qe-images-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'nowrap', gap: 8 }}>
                         <label style={{ display: 'flex', alignItems: 'center', fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-secondary))', textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>
                           <ImageIcon size={12} style={{ marginRight: 4 }} />Imagens de Apoio ({(q.imagens || []).length})
                         </label>
@@ -3053,12 +3252,8 @@ export function QuestoesEditor({
                                       <span>CORRETA</span>
                                     </div>
                                   )}
-                                  <div className="alt-row"
+                                  <div className="alt-row qe-alt-row"
                                     style={{ 
-                                      display: 'flex', 
-                                      alignItems: 'center', 
-                                      gap: 10, 
-                                      padding: '8px 12px', 
                                       borderRadius: alt.correct ? '10px 0 10px 10px' : 10, 
                                       background: alt.correct ? 'rgba(16,185,129,0.05)' : 'hsl(var(--bg-app))', 
                                       border: `1.5px solid ${alt.correct ? '#10b981' : 'hsl(var(--border-subtle))'}`, 
@@ -3153,7 +3348,7 @@ export function QuestoesEditor({
                                     </div>
                                   </div>
                                 )}
-                                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <div className="qe-alt-content">
                                   {alt.imagem_url && (
                                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 8px', background: 'rgba(59,130,246,0.06)', borderRadius: 8, border: '1px solid rgba(59,130,246,0.2)', width: 'fit-content' }}>
                                       <img
@@ -3182,7 +3377,7 @@ export function QuestoesEditor({
                                   />
                                 </div>
                                 {!readOnly && (
-                                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                                  <div className="qe-alt-actions">
                                     <button
                                       type="button"
                                       onClick={() => setReorderOpen(reorderOpen === `${qIdx}-${aIdx}` ? null : `${qIdx}-${aIdx}`)}
@@ -3334,7 +3529,7 @@ export function QuestoesEditor({
         </div>
 
         {sidebarContent && (
-          <div style={{ position: 'sticky', top: 24 }}>
+          <div className="qe-sidebar-sticky">
             {sidebarContent}
           </div>
         )}

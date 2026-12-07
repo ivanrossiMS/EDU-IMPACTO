@@ -164,3 +164,8 @@ export function clearStudentPhotoCache(): void {
   pendingSinglePromise = null;
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('edu:logout-start', clearStudentPhotoCache);
+  window.addEventListener('edu:login-success', clearStudentPhotoCache);
+}
+

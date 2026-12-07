@@ -81,11 +81,7 @@ export function GlobalLogoutOverlay() {
     // ATENÇÃO: O overlay deve permanecer ativo desfocando a tela até que
     // o navegador conclua o carregamento da rota /login e desmonte o DOM atual.
     if (typeof window !== 'undefined') {
-      if (window.location.pathname !== '/login') {
-        window.location.replace('/login')
-      } else {
-        window.location.reload()
-      }
+      window.location.replace('/login')
     }
   }, [])
 

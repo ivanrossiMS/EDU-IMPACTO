@@ -19,6 +19,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener('edu:logout-start', () => {
     memCache.clear()
   })
+  window.addEventListener('edu:login-success', () => {
+    memCache.clear()
+  })
 }
 
 function getCacheEntry<T>(key: string): CacheEntry<T> | undefined {

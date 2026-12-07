@@ -367,19 +367,27 @@ export default function LoginPage() {
               signal: AbortSignal.timeout(3500)
             })
             if (!meRes.ok && (meRes.status === 401 || meRes.status === 403)) {
-              // Tenta silenciosamente renovar o token com o mutex centralizado
               const { supabase } = await import('@/lib/supabase')
-              const { refreshSessionCentralized, isNetworkOrTransientError } = await import('@/lib/auth/secureSession')
-              const { session: refreshSession, error: refreshErr, isOffline } = await refreshSessionCentralized(supabase)
-              
-              if (!refreshErr && refreshSession) {
-                console.log('[Login] Sessão renovada com sucesso via refresh_token centralizado.')
-              } else if (isOffline || isNetworkOrTransientError(refreshErr)) {
-                console.warn('[Login] Falha temporária de rede ao renovar sessão. Mantendo usuário local offline.')
-                // Preserva storedUser para continuidade do app em caso de falha de rede/offline
-              } else {
-                // Sessão comprovadamente inválida/inexistente no servidor! Limpa dados e libera formulário de login
-                console.warn('[Login] Sessão revogada ou ausente no servidor. Limpando credenciais locais.')
+              let shouldRefresh = meRes.status === 401
+              if (meRes.status === 403) {
+                shouldRefresh = false
+              }
+              if (shouldRefresh) {
+                const { refreshSessionCentralized, isNetworkOrTransientError } = await import('@/lib/auth/secureSession')
+                const { session: refreshSession, error: refreshErr, isOffline } = await refreshSessionCentralized(supabase)
+                if (!refreshErr && refreshSession) {
+                  console.log('[Login] Sessão renovada com sucesso via refresh_token centralizado.')
+                  shouldRefresh = false
+                } else if (isOffline || isNetworkOrTransientError(refreshErr)) {
+                  console.warn('[Login] Falha temporária de rede ao renovar sessão. Mantendo usuário local offline.')
+                  shouldRefresh = false
+                } else {
+                  shouldRefresh = true
+                }
+              }
+              if (meRes.status === 403 || shouldRefresh) {
+                // Sessão comprovadamente inválida/inexistente/bloqueada no servidor! Limpa dados e libera formulário de login
+                console.warn('[Login] Sessão revogada, bloqueada ou ausente no servidor. Limpando credenciais locais.')
                 await removeSettingAsync('edu-current-user').catch(() => {})
                 await removeSettingAsync('edu-current-perfil').catch(() => {})
                 if (typeof window !== 'undefined') {
@@ -595,10 +603,6 @@ export default function LoginPage() {
       return
     }
     setLoginLoading(true); setLoginError('')
-    
-    // Purga imediata síncrona de qualquer barreira residual antes da requisição
-    clearLogoutBarrierSync()
-    markExplicitLogin()
 
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 55000)
@@ -633,6 +637,26 @@ export default function LoginPage() {
       // Garante barreira de logout zerada logo após a confirmação da credencial
       clearLogoutBarrierSync()
       markExplicitLogin()
+
+      // Isolamento estrito entre sessões: limpa quaisquer caches residuais de conta anterior
+      if (typeof window !== 'undefined') {
+        try {
+          const newUid = authData?.user?.id
+          for (let i = window.localStorage.length - 1; i >= 0; i--) {
+            const k = window.localStorage.key(i)
+            if (
+              k &&
+              (k.startsWith('edu-meus-alunos-') ||
+                k.startsWith('ad_formularios_') ||
+                (k.startsWith('edu-user-photo-') && (!newUid || k !== `edu-user-photo-${newUid}`)) ||
+                (k.startsWith('edu-profile-extra-') && (!newUid || k !== `edu-profile-extra-${newUid}`)))
+            ) {
+              window.localStorage.removeItem(k)
+            }
+          }
+          window.dispatchEvent(new CustomEvent('edu:login-success', { detail: { userId: newUid } }))
+        } catch {}
+      }
     } catch (fetchErr: any) {
       clearTimeout(timeoutId)
       setLoginLoading(false)

@@ -195,3 +195,8 @@ export async function prefetchComunicadoMessages(
   inFlightRequests.set(requestScopeKey, promise);
   return promise;
 }
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('edu:logout-start', clearComunicadosRespostasCache);
+  window.addEventListener('edu:login-success', clearComunicadosRespostasCache);
+}

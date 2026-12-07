@@ -74,7 +74,21 @@ let cachedClientSession: { session: any; timestamp: number } | null = null
 let inflightGetSessionPromise: Promise<any | null> | null = null
 let lastAuthRecoveredDispatchAt = 0
 
+export function clearApiClientSessionCache(): void {
+  cachedClientSession = null
+  inflightGetSessionPromise = null
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('edu:logout-start', clearApiClientSessionCache)
+  window.addEventListener('edu:login-success', clearApiClientSessionCache)
+}
+
 async function getActiveClientSessionFast(): Promise<any | null> {
+  if (isUserLoggedOut()) {
+    clearApiClientSessionCache()
+    return null
+  }
   const now = Date.now()
   if (
     cachedClientSession &&

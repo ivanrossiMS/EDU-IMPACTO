@@ -693,10 +693,86 @@ export default function UploadSimuladoPage() {
         }
         .alt-row:hover { background: rgba(139,92,246,0.04) !important; }
         .questao-card:hover { border-color: rgba(139,92,246,0.3) !important; }
+        .studio-header-row1 {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          flex-wrap: nowrap;
+        }
+        .studio-header-actions {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          flex-wrap: nowrap;
+          flex-shrink: 0;
+        }
+        .studio-header-title {
+          font-size: 22px;
+          line-height: 1.35;
+          text-wrap: balance;
+        }
         
         @media (max-width: 900px) {
           .upload-page-container {
-            padding: 16px 12px !important;
+            padding: 12px 10px calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+          }
+          .studio-header-card {
+            padding: 14px 12px !important;
+            border-radius: 14px !important;
+            gap: 10px !important;
+            margin-bottom: 12px !important;
+          }
+          .studio-header-row1 {
+            flex-direction: column !important;
+            align-items: stretch !important;
+            gap: 10px !important;
+          }
+          .studio-header-actions {
+            width: 100% !important;
+            display: flex !important;
+            flex-wrap: wrap !important;
+            gap: 7px !important;
+            flex-shrink: 1 !important;
+          }
+          .studio-header-actions > button {
+            flex: 1 1 135px !important;
+            justify-content: center !important;
+            text-align: center !important;
+            padding: 8px 10px !important;
+            font-size: 11.5px !important;
+            min-height: 36px;
+          }
+          .studio-header-primary-cta {
+            flex: 1 1 100% !important;
+          }
+          .studio-header-title {
+            font-size: 18px !important;
+            line-height: 1.25 !important;
+          }
+          .discipline-selector-bar {
+            flex-direction: column !important;
+            align-items: stretch !important;
+            gap: 8px !important;
+            padding: 10px 12px !important;
+            margin-bottom: 14px !important;
+            border-radius: 14px !important;
+          }
+          .discipline-selector-pills > button {
+            flex: 1 1 auto !important;
+            justify-content: center !important;
+            padding: 7px 11px !important;
+            font-size: 12px !important;
+          }
+          .upload-sidebar-card {
+            padding: 14px !important;
+            border-radius: 16px !important;
+          }
+          .upload-footer-save-btn {
+            width: 100% !important;
+            justify-content: center !important;
+            padding: 13px 18px !important;
+            font-size: 14.5px !important;
           }
           .upload-header-flex {
             flex-direction: column !important;
@@ -742,7 +818,7 @@ export default function UploadSimuladoPage() {
         const activeStatus = activeRequisicao ? (reqStatuses[activeRequisicao.status] || reqStatuses['pendente']) : null
 
         return (
-          <div style={{
+          <div className="studio-header-card" style={{
             background: 'hsl(var(--bg-surface))',
             border: '1px solid hsl(var(--border-subtle))',
             borderRadius: 18,
@@ -753,8 +829,8 @@ export default function UploadSimuladoPage() {
             flexDirection: 'column',
             gap: 14
           }}>
-            {/* Row 1: Back Link (Left) | Action Buttons (Right) - STRICTLY 1 SINGLE LINE */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'nowrap' }}>
+            {/* Row 1: Back Link (Left) | Action Buttons (Right) */}
+            <div className="studio-header-row1">
               
               {/* Left: Back Link */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
@@ -783,9 +859,9 @@ export default function UploadSimuladoPage() {
                 </Link>
               </div>
 
-              {/* Right: Actions Group (Never wraps) */}
+              {/* Right: Actions Group */}
               {uploadStep === 'review' && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'nowrap', flexShrink: 0 }}>
+                <div className="studio-header-actions">
                   {!isProfessorViewAll && (
                     <motion.button 
                       onClick={() => { setUploadStep('idle'); setQuestoes([]) }}
@@ -835,6 +911,7 @@ export default function UploadSimuladoPage() {
                             </motion.button>
                           )}
                           <motion.button 
+                            className="studio-header-primary-cta"
                             onClick={() => handleSave(undefined, 'enviar_revisao')} 
                             disabled={saving}
                             whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
@@ -854,6 +931,7 @@ export default function UploadSimuladoPage() {
                             {saving ? <Loader2 size={13} className="animate-spin" /> : <XCircle size={14} />} Devolver para Revisão
                           </motion.button>
                           <motion.button 
+                            className="studio-header-primary-cta"
                             onClick={() => handleSave(undefined, 'aprovar')} 
                             disabled={saving}
                             whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
@@ -871,13 +949,11 @@ export default function UploadSimuladoPage() {
 
             {/* Row 2: Title (Full Width - Never truncated with ellipsis) */}
             <div>
-              <h1 style={{ 
-                fontSize: 22, 
+              <h1 className="studio-header-title" style={{ 
                 fontWeight: 800, 
                 color: 'hsl(var(--text-primary))', 
                 margin: 0, 
                 letterSpacing: '-0.02em', 
-                lineHeight: 1.35,
                 wordBreak: 'break-word',
                 whiteSpace: 'normal'
               }}>
@@ -919,7 +995,7 @@ export default function UploadSimuladoPage() {
 
       {/* ─── MULTI-DISCIPLINE SELECTOR TABS ─── */}
       {userRelevantRequisicoes.length > 1 && !showAll && (
-        <div style={{
+        <div className="discipline-selector-bar" style={{
           marginBottom: 24, padding: '12px 16px', background: 'hsl(var(--bg-surface))',
           borderRadius: 16, border: '1px solid hsl(var(--border-subtle))',
           display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap'
@@ -927,7 +1003,7 @@ export default function UploadSimuladoPage() {
           <span style={{ fontSize: 12, fontWeight: 700, color: 'hsl(var(--text-secondary))', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             Selecione a Matéria:
           </span>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flex: 1 }}>
+          <div className="discipline-selector-pills" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flex: 1 }}>
             {userRelevantRequisicoes.map((r: any) => {
               const isActive = activeRequisicao?.id === r.id
               const isEnviada = r.status === 'enviado' || r.status === 'aprovado' || !!r.enviado_em
@@ -969,7 +1045,7 @@ export default function UploadSimuladoPage() {
       {/* ─── SIDEBAR DEFINITION ─── */}
       {(() => {
         const renderSidebar = () => (
-          <div style={{ background: 'hsl(var(--bg-surface))', border: '1px solid hsl(var(--border-subtle))', borderRadius: 20, padding: 22, boxShadow: '0 4px 20px -4px rgba(0,0,0,0.03)' }}>
+          <div className="upload-sidebar-card" style={{ background: 'hsl(var(--bg-surface))', border: '1px solid hsl(var(--border-subtle))', borderRadius: 20, padding: 22, boxShadow: '0 4px 20px -4px rgba(0,0,0,0.03)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 16 }}>
               <h4 style={{ color: 'hsl(var(--text-primary))', fontSize: 14.5, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
                 <Users size={16} color="#8b5cf6" style={{ flexShrink: 0 }} />
@@ -1443,7 +1519,7 @@ export default function UploadSimuladoPage() {
                   footerContent={
                     !isProfessorViewAll ? (
                       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                        <motion.button onClick={() => handleSave()} disabled={saving}
+                        <motion.button className="upload-footer-save-btn" onClick={() => handleSave()} disabled={saving}
                           whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
                           style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 32px', borderRadius: 14, background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)', color: 'white', border: 'none', fontSize: 16, fontWeight: 800, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.7 : 1, boxShadow: '0 8px 24px rgba(139,92,246,0.3)' }}>
                           {saving ? <><Loader2 size={18} style={{ animation: 'spin 0.8s linear infinite' }} /> Salvando...</> : <><Save size={18} /> Salvar Questões de {activeRequisicao?.disciplina_nome || 'Simulado'}</>}

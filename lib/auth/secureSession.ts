@@ -307,22 +307,42 @@ export function clearLogoutBarrierSync(): void {
 }
 
 export async function getLogoutBarrier(): Promise<LogoutBarrierData | null> {
-  if (isExplicitlyLoggedOut === false && lastLogoutTimestamp === 0) {
-    return null;
-  }
+  // Nota: após reload de página ou cold start, isExplicitlyLoggedOut e lastLogoutTimestamp
+  // iniciam zerados em memória. Portanto, SEMPRE devemos consultar as camadas persistentes
+  // (localStorage, sessionStorage, cookie e Capacitor Preferences).
   if (typeof window !== 'undefined') {
     try {
-      const val = window.localStorage.getItem(LOGOUT_BARRIER_KEY);
+      const val =
+        window.localStorage.getItem(LOGOUT_BARRIER_KEY) ||
+        window.sessionStorage?.getItem(LOGOUT_BARRIER_KEY);
       if (val) {
         const parsed = JSON.parse(val);
         if (lastSavedAtTimestamp > 0 && parsed?.timestamp && parsed.timestamp <= lastSavedAtTimestamp) {
           clearLogoutBarrierSync();
           return null;
         }
+        isExplicitlyLoggedOut = true;
+        if (typeof parsed?.timestamp === 'number' && parsed.timestamp > lastLogoutTimestamp) {
+          lastLogoutTimestamp = parsed.timestamp;
+        }
         return parsed;
       }
     } catch {}
+
+    // Fallback: cookie de barreira de logout (caso localStorage tenha sido limpo antes do reload)
+    try {
+      if (typeof document !== 'undefined' && document.cookie.includes(`${LOGOUT_BARRIER_KEY}=1`)) {
+        const barrier: LogoutBarrierData = {
+          timestamp: lastLogoutTimestamp || Date.now(),
+          generationId: authGenerationId,
+        };
+        isExplicitlyLoggedOut = true;
+        if (!lastLogoutTimestamp) lastLogoutTimestamp = barrier.timestamp;
+        return barrier;
+      }
+    } catch {}
   }
+
   if (Capacitor.isNativePlatform()) {
     try {
       const { value } = await Preferences.get({ key: LOGOUT_BARRIER_KEY });
@@ -332,9 +352,17 @@ export async function getLogoutBarrier(): Promise<LogoutBarrierData | null> {
           clearLogoutBarrier().catch(() => {});
           return null;
         }
+        isExplicitlyLoggedOut = true;
+        if (typeof parsed?.timestamp === 'number' && parsed.timestamp > lastLogoutTimestamp) {
+          lastLogoutTimestamp = parsed.timestamp;
+        }
         return parsed;
       }
     } catch {}
+  }
+
+  if (isExplicitlyLoggedOut && lastLogoutTimestamp > 0) {
+    return { timestamp: lastLogoutTimestamp, generationId: authGenerationId };
   }
   return null;
 }
@@ -899,13 +927,40 @@ export async function clearSessionSecurely(userId?: string) {
       window.localStorage.removeItem('edu_auth_user');
       window.localStorage.removeItem('edu-current-user');
       window.localStorage.removeItem('edu-current-perfil');
+      window.localStorage.removeItem('edu-active-modules');
+      window.localStorage.removeItem('edu-active-unit');
+      window.localStorage.removeItem('edu-perfis-cache');
       if (userId) {
         window.localStorage.removeItem(`edu-user-photo-${userId}`);
         window.localStorage.removeItem(`edu-profile-extra-${userId}`);
         window.localStorage.removeItem(`edu-active-modules-${userId}`);
         window.localStorage.removeItem(`edu-active-unit-${userId}`);
+        window.localStorage.removeItem(`edu-meus-alunos-${userId}`);
       }
-      window.localStorage.removeItem('edu-active-modules');
+      // Limpeza exaustiva de caches por usuário para impedir mistura de dados entre sessões
+      for (let i = window.localStorage.length - 1; i >= 0; i--) {
+        const k = window.localStorage.key(i);
+        if (
+          k &&
+          (k.startsWith('edu_push_') ||
+            k.startsWith('edu-meus-alunos-') ||
+            k.startsWith('edu-user-photo-') ||
+            k.startsWith('edu-profile-extra-') ||
+            k.startsWith('edu-active-modules-') ||
+            k.startsWith('edu-active-unit-') ||
+            k.startsWith('ad_formularios_'))
+        ) {
+          window.localStorage.removeItem(k);
+        }
+      }
+      if (window.sessionStorage) {
+        for (let i = window.sessionStorage.length - 1; i >= 0; i--) {
+          const k = window.sessionStorage.key(i);
+          if (k && k !== LOGOUT_BARRIER_KEY) {
+            window.sessionStorage.removeItem(k);
+          }
+        }
+      }
     } catch {}
   }
 

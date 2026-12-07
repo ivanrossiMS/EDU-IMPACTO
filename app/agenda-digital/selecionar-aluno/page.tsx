@@ -21,9 +21,10 @@ import { Capacitor } from '@capacitor/core'
 const lastAuthMeSyncByUser = new Map<string, number>()
 
 function readCachedMeusAlunosSync(user: any): any[] | null {
-  const mem = getCachedMeusAlunosSync()
+  if (!user?.id) return null
+  const mem = getCachedMeusAlunosSync(user.id)
   if (mem !== null) return mem
-  if (typeof window === 'undefined' || !user?.id) return null
+  if (typeof window === 'undefined') return null
   const respId = user.responsavel_id || user.user_metadata?.responsavel_id || ''
   const emailBusca = (user.email || '').toLowerCase().trim()
   const keysToCheck = [

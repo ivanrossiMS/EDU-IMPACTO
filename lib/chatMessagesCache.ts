@@ -224,3 +224,8 @@ export function clearChatMessagesCache() {
     } catch (_) {}
   }
 }
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('edu:logout-start', clearChatMessagesCache)
+  window.addEventListener('edu:login-success', clearChatMessagesCache)
+}

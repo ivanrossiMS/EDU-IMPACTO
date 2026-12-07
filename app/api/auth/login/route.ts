@@ -592,8 +592,12 @@ export async function POST(request: NextRequest) {
           httpOnly: false,
         })
       } else {
-        (await cookies()).delete('edu_keep_connected')
-        response.cookies.delete('edu_keep_connected')
+        (await cookies()).set('edu_keep_connected', '0', { path: '/', sameSite: 'lax', httpOnly: false })
+        response.cookies.set('edu_keep_connected', '0', {
+          path: '/',
+          sameSite: 'lax',
+          httpOnly: false,
+        })
       }
       (await cookies()).delete('edu_logout_pending_barrier')
       response.cookies.delete('edu_logout_pending_barrier')

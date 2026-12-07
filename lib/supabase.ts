@@ -86,9 +86,11 @@ export function syncDocumentCookie(key: string, value: string) {
       }
     })
 
-    // Grava chunks com codificação segura base64url
+    // Grava chunks com codificação segura base64url (respeitando edu_keep_connected=0 na web)
+    const isSessionOnly = !Capacitor.isNativePlatform() && document.cookie.split('; ').some(c => c === 'edu_keep_connected=0')
+    const maxAgePart = isSessionOnly ? '' : `; max-age=${INFINITE_SESSION_SECONDS}`
     chunks.forEach(chunk => {
-      document.cookie = `${chunk.name}=${chunk.value}; path=/; max-age=${INFINITE_SESSION_SECONDS}; SameSite=Lax${securePart}`
+      document.cookie = `${chunk.name}=${chunk.value}; path=/${maxAgePart}; SameSite=Lax${securePart}`
     })
   } catch (e) {
     try {

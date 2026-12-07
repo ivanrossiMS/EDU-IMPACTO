@@ -17,11 +17,15 @@ export function ReactQueryProvider({ children }: { children: React.ReactNode }) 
   }))
 
   useEffect(() => {
-    const handleLogout = () => {
+    const handleClear = () => {
       queryClient.clear()
     }
-    window.addEventListener('edu:logout-start', handleLogout)
-    return () => window.removeEventListener('edu:logout-start', handleLogout)
+    window.addEventListener('edu:logout-start', handleClear)
+    window.addEventListener('edu:login-success', handleClear)
+    return () => {
+      window.removeEventListener('edu:logout-start', handleClear)
+      window.removeEventListener('edu:login-success', handleClear)
+    }
   }, [queryClient])
 
   return (

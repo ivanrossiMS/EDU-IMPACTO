@@ -33,25 +33,23 @@ import './agenda-layout.css'
 const clientProfileCache = new Map<string, { data: any; ts: number }>()
 const CLIENT_PROFILE_CACHE_TTL_MS = 60_000
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('edu:logout-start', () => clientProfileCache.clear())
+  window.addEventListener('edu:login-success', () => clientProfileCache.clear())
+}
+
 function getInitialSeededProfile(slug?: string, userId?: string): any | null {
-  if (!slug || typeof window === 'undefined') return null
+  if (!slug || !userId || typeof window === 'undefined') return null
   const slugStr = String(slug).trim()
+  const userPrefix = `${userId}_`
   for (const [k, v] of clientProfileCache.entries()) {
-    if (k.startsWith(`${slugStr}_`) && Date.now() - v.ts < CLIENT_PROFILE_CACHE_TTL_MS) {
+    if (k.startsWith(`${userPrefix}${slugStr}_`) && Date.now() - v.ts < CLIENT_PROFILE_CACHE_TTL_MS) {
       return v.data
     }
   }
   try {
-    const keysToTry = userId ? [`edu-meus-alunos-${userId}`] : []
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (k && k.startsWith('edu-meus-alunos-') && !keysToTry.includes(k)) {
-        keysToTry.push(k)
-      }
-    }
-    for (const key of keysToTry) {
-      const raw = localStorage.getItem(key)
-      if (!raw) continue
+    const raw = localStorage.getItem(`edu-meus-alunos-${userId}`)
+    if (raw) {
       const parsed = JSON.parse(raw)
       const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.alunos) ? parsed.alunos : [])
       const match = list.find((a: any) =>
@@ -178,7 +176,7 @@ export default function ADInnerLayout({
       }
     }
 
-    const profileKey = `${resolvedParams.slug}_${respId}_${isAlunoLogado}_${isMirrorModeActive}`
+    const profileKey = `${currentUser.id}_${resolvedParams.slug}_${respId}_${isAlunoLogado}_${isMirrorModeActive}`
     const cachedEntry = clientProfileCache.get(profileKey)
     const hasFreshMemoryCache = Boolean(
       cachedEntry && Date.now() - cachedEntry.ts < 2_500

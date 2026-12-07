@@ -23,6 +23,7 @@ export async function GET(request: Request) {
   const cookieStore = await cookies();
   const SAFE_SESSION_SECONDS = 31536000; // 1 ano (365 dias)
   const expiresDate = new Date(Date.now() + SAFE_SESSION_SECONDS * 1000);
+  const isSessionOnly = cookieStore.get('edu_keep_connected')?.value === '0';
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -42,13 +43,19 @@ export async function GET(request: Request) {
                 cookieStore.set(name, '', { ...options, maxAge: 0, path: '/' })
                 return
               }
-              cookieStore.set(name, value, {
+              const nextOpts: any = {
                 ...options,
                 path: options?.path || '/',
                 sameSite: options?.sameSite || 'lax',
-                maxAge: SAFE_SESSION_SECONDS,
-                expires: expiresDate,
-              })
+              };
+              if (isSessionOnly) {
+                delete nextOpts.maxAge;
+                delete nextOpts.expires;
+              } else {
+                nextOpts.maxAge = SAFE_SESSION_SECONDS;
+                nextOpts.expires = expiresDate;
+              }
+              cookieStore.set(name, value, nextOpts)
             }) 
           } catch {}
         },
@@ -242,8 +249,8 @@ export async function GET(request: Request) {
   if (!dbUser && !dbResp && !dbAluno) {
     await supabase.auth.signOut().catch(() => {});
     return NextResponse.json(
-      { error: 'Acesso bloqueado: Usuário ou matrícula inativa.', ip },
-      { status: 401, headers: NO_CACHE_HEADERS }
+      { error: 'Acesso bloqueado: Usuário ou matrícula inativa.', code: 'account_inactive', ip },
+      { status: 403, headers: NO_CACHE_HEADERS }
     );
   }
 

@@ -1616,18 +1616,29 @@ export default function ColaboradorNotasPage() {
 
                 {/* Bimestres Buttons */}
                 {modalBimestreTabs.length > 0 && (
-                  <div style={{
-                    display: 'flex',
-                    gap: 6,
-                    background: '#e2e8f0',
-                    padding: 4,
-                    borderRadius: 14,
-                    overflowX: 'auto',
-                    alignItems: 'center'
-                  }}>
+                  <div
+                    className="notas-modal-bimestres-tablist"
+                    role="tablist"
+                    aria-label="Períodos do boletim"
+                    style={{
+                      display: 'flex',
+                      gap: 6,
+                      background: '#e2e8f0',
+                      padding: 4,
+                      borderRadius: 14,
+                      overflowX: 'auto',
+                      scrollbarWidth: 'none',
+                      alignItems: 'center',
+                      maxWidth: '100%',
+                      boxSizing: 'border-box'
+                    }}
+                  >
                     {/* Botão Média Anual - Antes dos bimestres */}
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={isMediaAnual}
+                      className="notas-modal-bimestre-tab notas-modal-bimestre-tab--anual"
                       onClick={() => setModalBimestreId('media_anual')}
                       style={{
                         padding: '6px 14px',
@@ -1639,6 +1650,7 @@ export default function ColaboradorNotasPage() {
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
+                        justifyContent: 'center',
                         gap: 6,
                         background: isMediaAnual ? 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%)' : 'transparent',
                         color: isMediaAnual ? '#ffffff' : '#475569',
@@ -1647,7 +1659,7 @@ export default function ColaboradorNotasPage() {
                       }}
                       title="Calcular e visualizar a média anual das disciplinas com base nos bimestres lançados"
                     >
-                      <Calculator size={13} />
+                      <Calculator size={13} className="notas-modal-anual-icon" aria-hidden="true" />
                       <span>Média Anual</span>
                     </button>
 
@@ -1657,6 +1669,9 @@ export default function ColaboradorNotasPage() {
                         <button
                           key={tab.id}
                           type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          className="notas-modal-bimestre-tab"
                           onClick={() => setModalBimestreId(tab.id)}
                           style={{
                             padding: '6px 14px',
@@ -1666,6 +1681,9 @@ export default function ColaboradorNotasPage() {
                             fontSize: 12,
                             whiteSpace: 'nowrap',
                             cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
                             background: isSelected ? '#2563eb' : 'transparent',
                             color: isSelected ? '#ffffff' : (tab.hasData ? '#475569' : '#94a3b8'),
                             boxShadow: isSelected ? '0 2px 8px rgba(37,99,235,0.25)' : 'none',
@@ -2300,10 +2318,45 @@ export default function ColaboradorNotasPage() {
             line-height: 1.25 !important;
           }
           .notas-modal-switcher-row {
-            padding: 10px 18px !important;
+            padding: 10px 14px !important;
             flex-shrink: 0 !important;
             background: #f8fafc !important;
             border-bottom: 1px solid #f1f5f9 !important;
+            container: notas-modal-switcher / inline-size;
+          }
+          .notas-modal-bimestres-tablist {
+            width: 100% !important;
+            gap: 2px !important;
+            padding: 3px !important;
+          }
+          .notas-modal-bimestre-tab {
+            flex: 1 1 0% !important;
+            min-width: 0 !important;
+            min-block-size: 36px !important;
+            padding: 7px 2px !important;
+            font-size: clamp(10.5px, 3.35cqi, 12px) !important;
+            gap: 3px !important;
+            border-radius: 9px !important;
+          }
+          .notas-modal-bimestre-tab--anual {
+            flex: 0 0 auto !important;
+            padding: 7px 7px !important;
+          }
+          .notas-modal-anual-icon {
+            width: 12px !important;
+            height: 12px !important;
+            flex-shrink: 0 !important;
+          }
+          @container notas-modal-switcher (max-width: 280px) {
+            .notas-modal-bimestre-tab {
+              font-size: 10px !important;
+            }
+            .notas-modal-bimestre-tab--anual {
+              padding: 7px 6px !important;
+            }
+            .notas-modal-anual-icon {
+              display: none !important;
+            }
           }
           .notas-modal-body {
             padding: 16px 18px !important;

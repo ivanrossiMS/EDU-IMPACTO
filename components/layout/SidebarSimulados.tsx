@@ -27,6 +27,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Provas via Upload', shortLabel: 'Provas', profLabel: 'Minhas Provas', href: '/simulados/provas-upload', icon: <FileText size={18} />, section: 'Fluxos de Upload' },
   { label: 'Simulados via Upload', shortLabel: 'Simulados', profLabel: 'Meus Simulados', href: '/simulados/simulados-upload', icon: <BookOpen size={18} />, section: 'Fluxos de Upload' },
   { label: 'Redação via Upload', shortLabel: 'Redações', profLabel: 'Minhas Redações', href: '/simulados/redacao-upload', icon: <PenTool size={18} />, section: 'Fluxos de Upload' },
+  { label: 'Materiais Adaptados', shortLabel: 'Adaptados', href: '/simulados/materiais-adaptados', icon: <Sparkles size={18} />, section: 'Acervo' },
   { label: 'Arquivo Adaptadas', shortLabel: 'Adaptadas', href: '/simulados/arquivo-adaptadas', icon: <FolderArchive size={18} />, section: 'Acervo' },
   { label: 'Banco de Questões', shortLabel: 'Banco', href: '/simulados/banco', icon: <Library size={18} />, section: 'Acervo' },
   { label: 'Configurações', shortLabel: 'Config', href: '/simulados/configuracoes', icon: <Settings size={18} />, section: 'Sistema' },
@@ -86,7 +87,7 @@ export function SidebarSimulados() {
 
   const activeNavItems = NAV_ITEMS.filter(item => {
     if (isProfessor) {
-      return ['Dashboard', 'Provas via Upload', 'Simulados via Upload', 'Redação via Upload', 'Ajuda'].includes(item.label)
+      return ['Dashboard', 'Provas via Upload', 'Simulados via Upload', 'Redação via Upload', 'Materiais Adaptados', 'Ajuda'].includes(item.label)
     }
     return true
   }).map(item => {

@@ -586,3 +586,45 @@ test('Cenário 17: isPermanentTokenRevocation reconhece mensagens de sessão vaz
   assert.strictEqual(secureSession.isPermanentTokenRevocation({ message: 'Network connection failed' }), false);
 });
 
+test('Cenário 18: getLogoutBarrier detecta barreira persistente mesmo após reload de página (memória zerada)', async () => {
+  resetAllMocks();
+  isNative = false;
+
+  const barrierPayload = JSON.stringify({
+    timestamp: Date.now(),
+    generationId: 2,
+    userId: 'user_prev',
+  });
+  localStorageMock.setItem(secureSession.LOGOUT_BARRIER_KEY, barrierPayload);
+
+  // Importa uma nova instância do módulo simulando reload completo (isExplicitlyLoggedOut = false, lastLogoutTimestamp = 0)
+  const freshModule = await import(`../lib/auth/secureSession.ts?reload=${Date.now()}`);
+  assert.strictEqual(freshModule.isUserLoggedOut(), false);
+
+  const barrier = await freshModule.getLogoutBarrier();
+  assert.ok(barrier, 'getLogoutBarrier deve ler a barreira do localStorage mesmo com memória zerada');
+  assert.strictEqual(barrier.userId, 'user_prev');
+  assert.strictEqual(freshModule.isUserLoggedOut(), true, 'deve reidratar isUserLoggedOut em memória');
+});
+
+test('Cenário 19: clearSessionSecurely sem userId remove caches residuais da Agenda Digital no localStorage', async () => {
+  resetAllMocks();
+  isNative = false;
+
+  localStorageMock.setItem('edu-meus-alunos-userA', JSON.stringify([{ id: 'aluno_1' }]));
+  localStorageMock.setItem('edu-meus-alunos-respA@escola.com', JSON.stringify([{ id: 'aluno_1' }]));
+  localStorageMock.setItem('edu-user-photo-userA', 'https://example.com/a.jpg');
+  localStorageMock.setItem('edu-perfis-cache', JSON.stringify([{ nome: 'Família' }]));
+  localStorageMock.setItem('ad_formularios_draft', '{}');
+  localStorageMock.setItem('edu-theme', 'dark');
+
+  await secureSession.clearSessionSecurely();
+
+  assert.strictEqual(localStorageMock.getItem('edu-meus-alunos-userA'), null);
+  assert.strictEqual(localStorageMock.getItem('edu-meus-alunos-respA@escola.com'), null);
+  assert.strictEqual(localStorageMock.getItem('edu-user-photo-userA'), null);
+  assert.strictEqual(localStorageMock.getItem('edu-perfis-cache'), null);
+  assert.strictEqual(localStorageMock.getItem('ad_formularios_draft'), null);
+  assert.strictEqual(localStorageMock.getItem('edu-theme'), 'dark', 'preferência de tema deve ser preservada');
+});
+

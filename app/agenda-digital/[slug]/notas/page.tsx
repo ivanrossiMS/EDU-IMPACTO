@@ -567,7 +567,7 @@ export default function ADNotasPage({ params }: { params: any }) {
       </div>
 
       {/* Filters Card Ultra Modern */}
-      <div className="no-print" style={{
+      <div className="no-print ad-boletim-filters" style={{
         background: 'linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%)',
         border: '1.5px solid rgba(226, 232, 240, 0.85)',
         borderRadius: 22,
@@ -752,44 +752,42 @@ export default function ADNotasPage({ params }: { params: any }) {
 
         {/* Bimestres Segmented Control */}
         {bimestresDisponiveis.length > 0 && (
-          <div style={{ 
-            display: 'flex', 
-            gap: 4, 
-            background: 'rgba(241, 245, 249, 0.85)', 
-            border: '1px solid rgba(226, 232, 240, 0.8)',
-            padding: 4, 
-            borderRadius: 14,
-            overflowX: 'auto', 
-            scrollbarWidth: 'none', 
-            WebkitOverflowScrolling: 'touch',
-            alignItems: 'center',
-            boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.03)'
-          }}>
+          <div
+            className="ad-bimestres-tablist"
+            role="tablist"
+            aria-label="Períodos do boletim"
+            onKeyDown={(e) => {
+              const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+              if (!keys.includes(e.key)) return;
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+              const currentIdx = tabs.indexOf(e.target as HTMLButtonElement);
+              if (currentIdx === -1 || tabs.length === 0) return;
+              e.preventDefault();
+              let nextIdx = currentIdx;
+              if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = tabs.length - 1;
+              const targetTab = tabs[nextIdx];
+              const nextId = targetTab?.dataset.tabId;
+              if (nextId) {
+                setSelectedBimestreId(nextId);
+                targetTab.focus();
+              }
+            }}
+          >
             {/* Botão Média Anual - Antes dos bimestres */}
             <button
+              type="button"
+              role="tab"
+              data-tab-id="media_anual"
+              aria-selected={isMediaAnual}
+              tabIndex={isMediaAnual ? 0 : -1}
+              className={`ad-bimestre-tab ad-bimestre-tab--anual${isMediaAnual ? ' is-selected' : ''}`}
               onClick={() => setSelectedBimestreId('media_anual')}
-              style={{
-                flex: 1,
-                minWidth: 104,
-                padding: '9px 10px',
-                borderRadius: 10,
-                border: 'none',
-                fontWeight: 700,
-                fontSize: 12.5,
-                whiteSpace: 'nowrap',
-                transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-                background: isMediaAnual ? 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)' : 'transparent',
-                color: isMediaAnual ? '#ffffff' : '#64748b',
-                boxShadow: isMediaAnual ? '0 4px 12px rgba(37, 99, 235, 0.28), 0 1px 3px rgba(37, 99, 235, 0.16)' : 'none'
-              }}
               title="Calcular e visualizar a média anual das disciplinas com base nos bimestres lançados"
             >
-              <Calculator size={13.5} strokeWidth={2.4} />
+              <Calculator size={13.5} strokeWidth={2.4} className="ad-bimestre-anual-icon" aria-hidden="true" />
               <span>Média Anual</span>
             </button>
 
@@ -798,22 +796,13 @@ export default function ADNotasPage({ params }: { params: any }) {
               return (
                 <button
                   key={b.id}
+                  type="button"
+                  role="tab"
+                  data-tab-id={b.id}
+                  aria-selected={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  className={`ad-bimestre-tab${isSelected ? ' is-selected' : ''}`}
                   onClick={() => setSelectedBimestreId(b.id)}
-                  style={{
-                    flex: 1,
-                    minWidth: 72,
-                    padding: '9px 8px',
-                    borderRadius: 10,
-                    border: 'none',
-                    fontWeight: 700,
-                    fontSize: 12.5,
-                    whiteSpace: 'nowrap',
-                    transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-                    cursor: 'pointer',
-                    background: isSelected ? 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)' : 'transparent',
-                    color: isSelected ? '#ffffff' : '#64748b',
-                    boxShadow: isSelected ? '0 4px 12px rgba(37, 99, 235, 0.28), 0 1px 3px rgba(37, 99, 235, 0.16)' : 'none'
-                  }}
                 >
                   {b.nome.replace('Bimestre', 'Bim')}
                 </button>
@@ -1123,6 +1112,99 @@ export default function ADNotasPage({ params }: { params: any }) {
       </div>
       
       <style dangerouslySetInnerHTML={{__html:`
+        .ad-boletim-filters {
+          container: ad-boletim-filters / inline-size;
+        }
+        .ad-bimestres-tablist {
+          display: flex;
+          gap: 4px;
+          background: rgba(241, 245, 249, 0.85);
+          border: 1px solid rgba(226, 232, 240, 0.8);
+          padding: 4px;
+          border-radius: 14px;
+          overflow-x: auto;
+          scrollbar-width: none;
+          -webkit-overflow-scrolling: touch;
+          align-items: center;
+          box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.03);
+          width: 100%;
+          box-sizing: border-box;
+          min-width: 0;
+        }
+        .ad-bimestres-tablist::-webkit-scrollbar {
+          display: none;
+        }
+        .ad-bimestre-tab {
+          flex: 1 1 0%;
+          min-width: 0;
+          min-block-size: 36px;
+          padding: 8px 6px;
+          border-radius: 10px;
+          border: none;
+          font-weight: 700;
+          font-size: 12.5px;
+          white-space: nowrap;
+          transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          line-height: 1.15;
+          box-sizing: border-box;
+          background: transparent;
+          color: #64748b;
+          box-shadow: none;
+        }
+        .ad-bimestre-tab--anual {
+          flex: 1.4 1 auto;
+          padding: 8px 10px;
+        }
+        .ad-bimestre-tab.is-selected {
+          background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+          color: #ffffff;
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28), 0 1px 3px rgba(37, 99, 235, 0.16);
+        }
+        .ad-bimestre-anual-icon {
+          flex-shrink: 0;
+        }
+        @media (pointer: coarse) {
+          .ad-bimestre-tab {
+            min-block-size: 40px;
+          }
+        }
+        @container ad-boletim-filters (max-width: 440px) {
+          .ad-bimestres-tablist {
+            gap: 2px;
+            padding: 3px;
+          }
+          .ad-bimestre-tab {
+            padding: 8px 2px;
+            font-size: clamp(10.5px, 3.35cqi, 12.5px);
+            gap: 3px;
+            border-radius: 9px;
+          }
+          .ad-bimestre-tab--anual {
+            flex: 0 0 auto;
+            padding: 8px 7px;
+          }
+          .ad-bimestre-anual-icon {
+            width: 12px;
+            height: 12px;
+          }
+        }
+        @container ad-boletim-filters (max-width: 280px) {
+          .ad-bimestre-tab {
+            font-size: 10px;
+            padding: 8px 2px;
+          }
+          .ad-bimestre-tab--anual {
+            padding: 8px 6px;
+          }
+          .ad-bimestre-anual-icon {
+            display: none;
+          }
+        }
         @media (max-width: 480px) {
           .hide-on-mobile { display: none; }
         }

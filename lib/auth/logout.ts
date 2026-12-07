@@ -49,10 +49,17 @@ export async function performLogout(userId?: string): Promise<void> {
 async function executeLogout(userId?: string): Promise<void> {
   console.log('[Auth Logout] Iniciando logout cirúrgico e não-destrutivo...');
 
-  // 1. Ativa a barreira de logout persistente
+  // 1. Limpa sessionStorage antes de ativar a barreira para não apagar o próprio marcador de logout
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.clear();
+    } catch (_) {}
+  }
+
+  // 2. Ativa a barreira de logout persistente
   setLogoutBarrier(userId);
 
-  // 2. Limpa cookies de sessão no cliente imediatamente (proteção para logout offline)
+  // 3. Limpa cookies de sessão no cliente imediatamente (proteção para logout offline)
   clearSessionCookiesOnClient();
 
   // 2.5 Limpa caches em memória e stores Zustand para impedir vazamento entre sessões
@@ -123,7 +130,6 @@ async function executeLogout(userId?: string): Promise<void> {
       }
 
       window.localStorage.setItem(LOGOUT_FLAG, '1');
-      window.sessionStorage.clear();
       console.log('[Auth Logout] Chaves de autenticação do usuário removidas com sucesso.');
     } catch (error) {
       console.error('[Auth Logout] Erro ao limpar chaves do storage:', error);

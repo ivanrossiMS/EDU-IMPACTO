@@ -1450,6 +1450,7 @@ export default function UploadSimuladosGerenciamentoPage() {
       <style>{`
         .simulado-modern-card {
           background-color: hsl(var(--bg-surface));
+          container: simulado-card / inline-size;
           transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s ease;
         }
         .simulado-modern-card:hover {
@@ -1462,6 +1463,63 @@ export default function UploadSimuladosGerenciamentoPage() {
         .simulado-action-btn:hover {
           transform: translateY(-1px);
           filter: brightness(0.97);
+        }
+        .simulado-card-identity {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex: 1;
+          min-width: 260px;
+        }
+        .simulado-card-icon-box {
+          width: 40px;
+          height: 40px;
+          border-radius: 12px;
+        }
+        .simulado-card-title {
+          font-size: 15px;
+          line-height: 1.3;
+          text-wrap: balance;
+        }
+        .simulado-card-overflow-mobile {
+          display: none;
+        }
+        .toolbar-primary-link {
+          text-decoration: none;
+          display: inline-flex;
+        }
+        .simulado-req-grid {
+          padding: 11px 18px;
+          display: grid;
+          grid-template-columns: 1.25fr 1.45fr 1.25fr 1.1fr 0.95fr auto;
+          align-items: center;
+          gap: 12px;
+        }
+        .req-field-label {
+          font-size: 9.5px;
+          font-weight: 700;
+          color: hsl(var(--text-secondary));
+          letter-spacing: 0.05em;
+          text-transform: uppercase;
+        }
+        .req-prof-avatar {
+          width: 26px;
+          height: 26px;
+          font-size: 10px;
+        }
+        .req-prof-name {
+          font-size: 12.5px;
+          font-weight: 700;
+        }
+        .req-envio-link {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .req-questoes-bar {
+          width: 52px;
+          height: 6px;
         }
         .simulado-req-row {
           transition: background-color 0.15s ease;
@@ -1487,27 +1545,114 @@ export default function UploadSimuladosGerenciamentoPage() {
           outline: none !important;
         }
         @media (max-width: 960px) {
-          .simulados-upload-container { padding: 14px 10px !important; }
+          .simulados-upload-container { padding: 14px 10px calc(88px + env(safe-area-inset-bottom, 0px)) !important; }
           .provas-header-flex { flex-direction: column !important; align-items: stretch !important; gap: 12px !important; }
           .provas-header-flex button { width: 100% !important; justify-content: center !important; }
           .provas-filters-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 8px !important; }
-          .provas-filters-grid select { font-size: 12px !important; padding-left: 10px !important; padding-right: 24px !important; height: 42px !important; border-radius: 10px !important; }
-          .workspace-tabs-grid { grid-template-columns: 1fr !important; gap: 10px !important; }
-          .turma-accordion-header { padding: 12px 10px !important; }
-          .bimestre-group-container { padding: 12px 6px !important; }
-          .bimestre-card-box { padding: 12px 10px !important; }
-          .bimestre-header-flex { flex-direction: column !important; align-items: flex-start !important; gap: 10px !important; }
-          .bimestre-header-flex > div { width: 100% !important; justify-content: space-between !important; }
-          .simulado-card-header-flex { flex-direction: column !important; align-items: flex-start !important; gap: 12px !important; }
+          .provas-filters-grid select { font-size: 12px !important; padding-left: 10px !important; padding-right: 24px !important; height: 40px !important; border-radius: 10px !important; }
+          .workspace-tabs-grid { grid-template-columns: 1fr !important; gap: 8px !important; margin-bottom: 16px !important; }
+          .turma-accordion-header { padding: 12px 12px !important; gap: 8px !important; }
+          .bimestre-group-container { padding: 10px 8px !important; gap: 14px !important; }
+          .bimestre-card-box { padding: 10px 8px !important; border-radius: 12px !important; }
+          .bimestre-header-flex { flex-direction: column !important; align-items: stretch !important; gap: 8px !important; margin-bottom: 12px !important; }
+          .bimestre-header-meta { width: 100% !important; justify-content: flex-start !important; gap: 6px 10px !important; }
+          .bimestre-sort-bar { width: 100% !important; justify-content: space-between !important; }
+          .bimestre-sort-bar select { flex: 1 !important; height: 34px !important; }
+          .simulado-card-header-flex { flex-direction: column !important; align-items: stretch !important; gap: 10px !important; padding: 12px 12px 10px !important; }
           .simulado-card-toolbar { width: 100% !important; justify-content: flex-start !important; }
           .simulado-req-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-            gap: 12px !important;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px 12px;
           }
         }
-        @media (max-width: 560px) {
+        @media (max-width: 640px) {
+          .simulado-modern-card {
+            border-radius: 14px !important;
+          }
+        }
+        @container simulado-card (max-width: 600px) {
+          .simulado-card-identity {
+            min-width: 0;
+            width: 100%;
+            align-items: flex-start;
+            gap: 9px;
+          }
+          .simulado-card-icon-box {
+            width: 34px !important;
+            height: 34px !important;
+            border-radius: 10px !important;
+          }
+          .simulado-card-title {
+            font-size: 13.5px !important;
+            line-height: 1.28 !important;
+          }
+          .simulado-card-overflow-mobile {
+            display: inline-flex !important;
+            flex-shrink: 0;
+          }
+          .toolbar-secondary-desktop {
+            display: none !important;
+          }
+          .simulado-card-toolbar {
+            display: flex !important;
+            flex-wrap: wrap !important;
+            gap: 6px !important;
+            justify-content: flex-start !important;
+          }
+          .toolbar-primary-link {
+            flex: 1 1 auto;
+            min-width: 0;
+          }
+          .toolbar-primary-link > .toolbar-primary-action {
+            width: 100%;
+          }
+          .toolbar-primary-action {
+            flex: 1 1 auto;
+            justify-content: center !important;
+            min-height: 34px;
+            padding: 6px 10px !important;
+            font-size: 11.5px !important;
+            border-radius: 9px !important;
+          }
           .simulado-req-grid {
-            grid-template-columns: 1fr !important;
+            padding: 10px 12px !important;
+            grid-template-columns: minmax(0, 1fr) auto !important;
+            grid-template-areas:
+              "disc acoes"
+              "prof envio"
+              "questoes status";
+            gap: 7px 10px !important;
+            align-items: center !important;
+          }
+          .simulado-req-row:nth-child(even) {
+            background-color: rgba(148, 163, 184, 0.035);
+          }
+          .req-field-label {
+            display: none !important;
+          }
+          .req-col-disciplina { grid-area: disc; min-width: 0; }
+          .req-col-professor { grid-area: prof; min-width: 0; }
+          .req-col-envio { grid-area: envio; justify-self: end; text-align: right; }
+          .req-col-questoes { grid-area: questoes; min-width: 0; }
+          .req-col-status { grid-area: status; justify-self: end; }
+          .req-col-acoes { grid-area: acoes; justify-self: end; }
+          .req-prof-avatar {
+            width: 22px !important;
+            height: 22px !important;
+            font-size: 9px !important;
+          }
+          .req-prof-name {
+            font-size: 12px !important;
+            font-weight: 600 !important;
+          }
+          .req-envio-link {
+            justify-content: flex-end;
+            flex-wrap: nowrap !important;
+            gap: 5px !important;
+          }
+          .req-questoes-bar {
+            width: 44px !important;
+            height: 5px !important;
           }
         }
       `}</style>
@@ -2367,7 +2512,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                               >
                                 {/* Bimestre Header Line */}
                                 <div className="bimestre-header-flex" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                  <div className="bimestre-header-meta" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                                     <span style={{
                                       padding: '4px 12px',
                                       borderRadius: 8,
@@ -2392,7 +2537,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                   </div>
 
                                   {/* Sort Selector */}
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+                                  <div className="bimestre-sort-bar" style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
                                     <span style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', fontWeight: 600, whiteSpace: 'nowrap' }}>Ordenar:</span>
                                     <select
                                       value={currentSort}
@@ -2483,8 +2628,8 @@ export default function UploadSimuladosGerenciamentoPage() {
                                               : 'linear-gradient(90deg, rgba(139, 92, 246, 0.035) 0%, transparent 65%)'
                                           }}
                                         >
-                                          {/* Left: Position Stepper + Icon + Title & Meta */}
-                                          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 260 }}>
+                                          {/* Left: Position Stepper + Icon + Title & Meta (+ Mobile Overflow Menu) */}
+                                          <div className="simulado-card-identity">
                                             {/* Modern Compact Stepper Pill */}
                                             <div
                                               style={{
@@ -2566,10 +2711,8 @@ export default function UploadSimuladosGerenciamentoPage() {
 
                                             {/* Simulado Modern Icon Box */}
                                             <div
+                                              className="simulado-card-icon-box"
                                               style={{
-                                                width: 40,
-                                                height: 40,
-                                                borderRadius: 12,
                                                 background: isAdaptada
                                                   ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)'
                                                   : 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)',
@@ -2583,7 +2726,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                   : '0 4px 12px rgba(139, 92, 246, 0.25)'
                                               }}
                                             >
-                                              {isAdaptada ? <Sparkles size={18} /> : <FileText size={18} />}
+                                              {isAdaptada ? <Sparkles size={17} /> : <FileText size={17} />}
                                             </div>
 
                                             {/* Title + Badges + Author Meta */}
@@ -2591,13 +2734,12 @@ export default function UploadSimuladosGerenciamentoPage() {
                                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                                 <Link
                                                   href={openAllQuestionsUrl}
+                                                  className="simulado-card-title"
                                                   style={{
-                                                    fontSize: 15,
                                                     fontWeight: 800,
                                                     color: 'hsl(var(--text-primary))',
                                                     textDecoration: 'none',
-                                                    letterSpacing: '-0.01em',
-                                                    lineHeight: 1.3
+                                                    letterSpacing: '-0.01em'
                                                   }}
                                                   title="Clique para abrir todas as questões do simulado"
                                                 >
@@ -2682,6 +2824,124 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 )}
                                               </div>
                                             </div>
+
+                                            {/* Mobile-only Compact Overflow Menu for secondary card actions */}
+                                            <div className="simulado-card-overflow-mobile action-menu-container">
+                                              <DropdownMenu.Root>
+                                                <DropdownMenu.Trigger asChild>
+                                                  <button
+                                                    type="button"
+                                                    aria-label={`Mais opções do simulado ${simulado.titulo}`}
+                                                    title="Mais opções do simulado"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    style={{
+                                                      width: 34,
+                                                      height: 34,
+                                                      borderRadius: 10,
+                                                      border: '1px solid hsl(var(--border-subtle))',
+                                                      background: 'hsl(var(--bg-app))',
+                                                      color: 'hsl(var(--text-primary))',
+                                                      display: 'flex',
+                                                      alignItems: 'center',
+                                                      justifyContent: 'center',
+                                                      cursor: 'pointer',
+                                                      outline: 'none'
+                                                    }}
+                                                  >
+                                                    <MoreVertical size={16} />
+                                                  </button>
+                                                </DropdownMenu.Trigger>
+                                                <DropdownMenu.Portal>
+                                                  <DropdownMenu.Content
+                                                    align="end"
+                                                    side="bottom"
+                                                    sideOffset={6}
+                                                    collisionPadding={12}
+                                                    style={{
+                                                      minWidth: 220,
+                                                      background: 'hsl(var(--bg-elevated))',
+                                                      border: '1px solid hsl(var(--border-subtle))',
+                                                      borderRadius: 12,
+                                                      padding: 6,
+                                                      display: 'flex',
+                                                      flexDirection: 'column',
+                                                      gap: 2,
+                                                      boxShadow: '0 10px 30px -5px rgba(0, 0, 0, 0.25), 0 4px 12px -2px rgba(0, 0, 0, 0.12)',
+                                                      zIndex: 9999999,
+                                                      outline: 'none'
+                                                    }}
+                                                    onClick={(e) => e.stopPropagation()}
+                                                  >
+                                                    <div style={{ padding: '6px 10px 4px', fontSize: 10.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'hsl(var(--text-secondary))' }}>
+                                                      Ações do Simulado
+                                                    </div>
+
+                                                    <DropdownMenu.Item asChild>
+                                                      <div
+                                                        onClick={() => setHistoricoModalSimulado({ simulado })}
+                                                        style={{ minHeight: 38, padding: '6px 10px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, fontWeight: 600, color: '#7c3aed', cursor: 'pointer', userSelect: 'none', outline: 'none' }}
+                                                        className="menu-item-hover"
+                                                      >
+                                                        <History size={15} color="#7c3aed" /> Logs e Movimentações
+                                                      </div>
+                                                    </DropdownMenu.Item>
+
+                                                    {canUserManageConfig && (
+                                                      <DropdownMenu.Item asChild>
+                                                        <Link href={editConfigUrl} style={{ textDecoration: 'none', outline: 'none' }}>
+                                                          <div style={{ minHeight: 38, padding: '6px 10px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, fontWeight: 600, color: 'hsl(var(--text-primary))', cursor: 'pointer', userSelect: 'none' }} className="menu-item-hover">
+                                                            <Layers size={15} color="#7c3aed" /> Configurações
+                                                          </div>
+                                                        </Link>
+                                                      </DropdownMenu.Item>
+                                                    )}
+
+                                                    {!isAdaptada && canUserManageConfig && (
+                                                      <DropdownMenu.Item asChild>
+                                                        <div
+                                                          onClick={() => setAdaptarModalSimulado(simulado)}
+                                                          style={{ minHeight: 38, padding: '6px 10px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, fontWeight: 600, color: '#2563eb', cursor: 'pointer', userSelect: 'none', outline: 'none' }}
+                                                          className="menu-item-hover"
+                                                        >
+                                                          <BookOpen size={15} color="#2563eb" /> Criar Versão Adaptada
+                                                        </div>
+                                                      </DropdownMenu.Item>
+                                                    )}
+
+                                                    {!isAdaptada && relatedAdaptados.length > 0 && (
+                                                      <DropdownMenu.Item asChild>
+                                                        <div
+                                                          onClick={() => {
+                                                            setFilterBaseTitle(baseSimuladoTitle)
+                                                            setExpandedTurmasAdaptados(prev => ({ ...prev, [turma.turmaName]: true }))
+                                                            switchActiveView('adaptados')
+                                                          }}
+                                                          style={{ minHeight: 38, padding: '6px 10px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, fontWeight: 600, color: '#b45309', cursor: 'pointer', userSelect: 'none', outline: 'none' }}
+                                                          className="menu-item-hover"
+                                                        >
+                                                          <Sparkles size={15} color="#d97706" /> Ver Adaptadas ({relatedAdaptados.length})
+                                                        </div>
+                                                      </DropdownMenu.Item>
+                                                    )}
+
+                                                    {canUserDeleteOnCard && (
+                                                      <>
+                                                        <DropdownMenu.Separator style={{ height: 1, background: 'hsl(var(--border-subtle))', margin: '4px 0' }} />
+                                                        <DropdownMenu.Item asChild>
+                                                          <div
+                                                            onClick={() => openDeleteModal(simulado)}
+                                                            style={{ minHeight: 38, padding: '6px 10px', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 9, fontSize: 13, fontWeight: 600, color: '#ef4444', cursor: 'pointer', userSelect: 'none', outline: 'none' }}
+                                                            className="menu-item-hover"
+                                                          >
+                                                            <Trash2 size={15} color="#ef4444" /> {isProfView && otherReqsInCard.length > 0 ? 'Excluir minha parte' : 'Excluir simulado'}
+                                                          </div>
+                                                        </DropdownMenu.Item>
+                                                      </>
+                                                    )}
+                                                  </DropdownMenu.Content>
+                                                </DropdownMenu.Portal>
+                                              </DropdownMenu.Root>
+                                            </div>
                                           </div>
 
                                           {/* Right: Sleek Horizontal Action Toolbar */}
@@ -2696,10 +2956,10 @@ export default function UploadSimuladosGerenciamentoPage() {
                                             }}
                                           >
                                             {/* Editar Questões */}
-                                            <Link href={openAllQuestionsUrl} style={{ textDecoration: 'none' }}>
+                                            <Link href={openAllQuestionsUrl} className="toolbar-primary-link">
                                               <button
                                                 type="button"
-                                                className="simulado-action-btn"
+                                                className="simulado-action-btn toolbar-primary-action"
                                                 style={{
                                                   display: 'inline-flex',
                                                   alignItems: 'center',
@@ -2721,10 +2981,10 @@ export default function UploadSimuladosGerenciamentoPage() {
                                             </Link>
 
                                             {/* Imprimir */}
-                                            <Link href={openAllPrintUrl} style={{ textDecoration: 'none' }}>
+                                            <Link href={openAllPrintUrl} className="toolbar-primary-link">
                                               <button
                                                 type="button"
-                                                className="simulado-action-btn"
+                                                className="simulado-action-btn toolbar-primary-action"
                                                 style={{
                                                   display: 'inline-flex',
                                                   alignItems: 'center',
@@ -2748,7 +3008,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                             {/* Gabarito */}
                                             <button
                                               type="button"
-                                              className="simulado-action-btn"
+                                              className="simulado-action-btn toolbar-primary-action"
                                               onClick={() => setGabaritoModalId(simulado.id)}
                                               style={{
                                                 display: 'inline-flex',
@@ -2772,7 +3032,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                             {/* Logs / Histórico de Movimentações */}
                                             <button
                                               type="button"
-                                              className="simulado-action-btn"
+                                              className="simulado-action-btn toolbar-secondary-desktop"
                                               onClick={() => setHistoricoModalSimulado({ simulado })}
                                               style={{
                                                 display: 'inline-flex',
@@ -2795,7 +3055,7 @@ export default function UploadSimuladosGerenciamentoPage() {
 
                                             {/* Config */}
                                             {canUserManageConfig && (
-                                              <Link href={editConfigUrl} style={{ textDecoration: 'none' }}>
+                                              <Link href={editConfigUrl} className="toolbar-secondary-desktop" style={{ textDecoration: 'none' }}>
                                                 <button
                                                   type="button"
                                                   className="simulado-action-btn"
@@ -2822,10 +3082,10 @@ export default function UploadSimuladosGerenciamentoPage() {
 
                                             {/* IA Inclusiva (when Adapted) OR Adaptar + Ver Adaptadas (when Regular) */}
                                             {isAdaptada ? (
-                                              <Link href={estudioAdaptadaUrl} style={{ textDecoration: 'none' }}>
+                                              <Link href={estudioAdaptadaUrl} className="toolbar-primary-link">
                                                 <button
                                                   type="button"
-                                                  className="simulado-action-btn"
+                                                  className="simulado-action-btn toolbar-primary-action"
                                                   style={{
                                                     display: 'inline-flex',
                                                     alignItems: 'center',
@@ -2850,7 +3110,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 {canUserManageConfig && (
                                                   <button
                                                     type="button"
-                                                    className="simulado-action-btn"
+                                                    className="simulado-action-btn toolbar-secondary-desktop"
                                                     onClick={() => setAdaptarModalSimulado(simulado)}
                                                     style={{
                                                       display: 'inline-flex',
@@ -2875,7 +3135,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 {relatedAdaptados.length > 0 && (
                                                   <button
                                                     type="button"
-                                                    className="simulado-action-btn"
+                                                    className="simulado-action-btn toolbar-primary-action"
                                                     onClick={() => {
                                                       setFilterBaseTitle(baseSimuladoTitle)
                                                       setExpandedTurmasAdaptados(prev => ({ ...prev, [turma.turmaName]: true }))
@@ -2907,7 +3167,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                             {canUserDeleteOnCard && (
                                               <button
                                                 type="button"
-                                                className="simulado-action-btn"
+                                                className="simulado-action-btn toolbar-secondary-desktop"
                                                 onClick={() => openDeleteModal(simulado)}
                                                 style={{
                                                   display: 'inline-flex',
@@ -2988,17 +3248,12 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 key={`${simulado.id}_${req.id || rIdx}`}
                                                 className={isAdaptada ? 'simulado-req-row simulado-req-row-adaptado simulado-req-grid' : 'simulado-req-row simulado-req-grid'}
                                                 style={{
-                                                  padding: '11px 18px',
-                                                  borderBottom: isLastRow ? 'none' : '1px solid hsl(var(--border-subtle))',
-                                                  display: 'grid',
-                                                  gridTemplateColumns: '1.25fr 1.45fr 1.25fr 1.1fr 0.95fr auto',
-                                                  alignItems: 'center',
-                                                  gap: 12
+                                                  borderBottom: isLastRow ? 'none' : '1px solid hsl(var(--border-subtle))'
                                                 }}
                                               >
                                                 {/* 1. DISCIPLINA */}
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                                                  <span style={{ fontSize: 9.5, fontWeight: 700, color: 'hsl(var(--text-secondary))', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                                                <div className="req-col-disciplina" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                                                  <span className="req-field-label">
                                                     Disciplina
                                                   </span>
                                                   <Link
@@ -3031,26 +3286,24 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 </div>
 
                                                 {/* 2. PROFESSOR */}
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                                                  <span style={{ fontSize: 9.5, fontWeight: 700, color: 'hsl(var(--text-secondary))', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                                                <div className="req-col-professor" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                                                  <span className="req-field-label">
                                                     Professor
                                                   </span>
                                                   <Link
                                                     href={reqEditUrl}
-                                                    style={{ textDecoration: 'none', color: 'inherit', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}
+                                                    style={{ textDecoration: 'none', color: 'inherit', display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}
                                                     title={`Professor ${profName} (${disciplinaNome})`}
                                                     className="prof-link-hover"
                                                   >
                                                     <div
+                                                      className="req-prof-avatar"
                                                       style={{
-                                                        width: 26,
-                                                        height: 26,
                                                         borderRadius: '50%',
                                                         background: isAdaptada
                                                           ? 'linear-gradient(135deg, #f59e0b, #d97706)'
                                                           : 'linear-gradient(135deg, #8b5cf6, #6d28d9)',
                                                         color: 'white',
-                                                        fontSize: 10,
                                                         fontWeight: 800,
                                                         display: 'flex',
                                                         alignItems: 'center',
@@ -3061,10 +3314,8 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                       {getTeacherInitials(profName)}
                                                     </div>
                                                     <span
-                                                      className="prof-name-text"
+                                                      className="prof-name-text req-prof-name"
                                                       style={{
-                                                        fontSize: 12.5,
-                                                        fontWeight: 700,
                                                         color: 'hsl(var(--text-primary))',
                                                         whiteSpace: 'nowrap',
                                                         overflow: 'hidden',
@@ -3078,16 +3329,17 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 </div>
 
                                                 {/* 3. CRIAÇÃO / ENVIO */}
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                                                  <span style={{ fontSize: 9.5, fontWeight: 700, color: 'hsl(var(--text-secondary))', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                                                <div className="req-col-envio" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                                                  <span className="req-field-label">
                                                     Criação / Envio
                                                   </span>
                                                   <Link
                                                     href={reqEditUrl}
-                                                    style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                                                    className="req-envio-link"
+                                                    style={{ textDecoration: 'none' }}
                                                     title={`Visualizar questões de ${disciplinaNome}`}
                                                   >
-                                                    <span style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                                                    <span style={{ fontSize: 11.5, color: 'hsl(var(--text-secondary))', fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                                                       {dateCriacaoStr}
                                                     </span>
                                                     <span
@@ -3097,8 +3349,9 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                         gap: 4,
                                                         padding: '2px 7px',
                                                         borderRadius: 9999,
-                                                        fontSize: 11,
+                                                        fontSize: 10.5,
                                                         fontWeight: 700,
+                                                        whiteSpace: 'nowrap',
                                                         background: isReqEnviada ? 'rgba(16, 185, 129, 0.1)' : 'rgba(245, 158, 11, 0.1)',
                                                         color: isReqEnviada ? '#059669' : '#d97706'
                                                       }}
@@ -3110,22 +3363,21 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 </div>
 
                                                 {/* 4. QUESTÕES + PROGRESS BAR */}
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                                                  <span style={{ fontSize: 9.5, fontWeight: 700, color: 'hsl(var(--text-secondary))', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                                                <div className="req-col-questoes" style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                                                  <span className="req-field-label">
                                                     Questões
                                                   </span>
                                                   <Link
                                                     href={reqEditUrl}
-                                                    style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 8 }}
+                                                    style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 7 }}
                                                     title={`${reqUploadedCount} de ${reqTotalRequested} questões enviadas`}
                                                   >
-                                                    <span style={{ fontSize: 13, fontWeight: 800, color: 'hsl(var(--text-primary))', fontVariantNumeric: 'tabular-nums' }}>
+                                                    <span style={{ fontSize: 12.5, fontWeight: 800, color: 'hsl(var(--text-primary))', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                                                       {meQuestoesRatio}
                                                     </span>
                                                     <div
+                                                      className="req-questoes-bar"
                                                       style={{
-                                                        width: 52,
-                                                        height: 6,
                                                         borderRadius: 999,
                                                         background: 'hsl(var(--bg-app))',
                                                         border: '1px solid hsl(var(--border-subtle))',
@@ -3151,8 +3403,8 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 </div>
 
                                                 {/* 5. STATUS */}
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                                                  <span style={{ fontSize: 9.5, fontWeight: 700, color: 'hsl(var(--text-secondary))', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                                                <div className="req-col-status" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                                                  <span className="req-field-label">
                                                     Status
                                                   </span>
                                                   <DropdownMenu.Root>
@@ -3282,7 +3534,7 @@ export default function UploadSimuladosGerenciamentoPage() {
                                                 </div>
 
                                                 {/* 6. AÇÕES DA DISCIPLINA */}
-                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }} className="action-menu-container">
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }} className="action-menu-container req-col-acoes">
                                                   <Link href={reqEditUrl} style={{ textDecoration: 'none' }}>
                                                     <button
                                                       type="button"
