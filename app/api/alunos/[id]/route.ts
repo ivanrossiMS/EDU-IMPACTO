@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { resolveUserRole, requireStaff } from '@/lib/server/authGuard'
+import { resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { invalidateAlunosCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { checkResponsavelRelationship } from '@/lib/server/notificationHelper'
@@ -14,13 +14,14 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
   try {
     const { id } = await context.params
+    const safeId = String(id || '').replace(/"/g, '').trim()
 
     // The ID could be the aluno's UUID, matricula, or dados.codigo
     // Try to find the student by any of these identifiers
     const { data: byId } = await supabase
       .from('alunos')
       .select('*')
-      .or(`id.eq.${id},matricula.eq.${id}`)
+      .or(`id.eq."${safeId}",matricula.eq."${safeId}"`)
       .limit(1)
       .maybeSingle()
 
@@ -31,7 +32,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     }
 
     if (!isStaff && user) {
-      const checkId = user.user_metadata?.responsavel_id || user.user_metadata?.aluno_id || user.id
+      const checkId = user.app_metadata?.responsavel_id || user.app_metadata?.aluno_id || user.id
       const isRelated = await checkResponsavelRelationship(String(checkId), String(student.id), user.email)
       if (!isRelated) {
         return NextResponse.json({ error: 'Acesso negado aos dados deste aluno.' }, { status: 403 })
@@ -258,18 +259,70 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const { errorResponse } = await requireStaff(request)
-  if (errorResponse) return errorResponse
+  const { user, isStaff, errorResponse } = await resolveUserRole(request)
+  if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
   try {
     const { id } = await context.params
+    const safeId = String(id || '').replace(/"/g, '').trim()
+
+    const { data: student } = await supabase
+      .from('alunos')
+      .select('id, matricula, dados')
+      .or(`id.eq."${safeId}",matricula.eq."${safeId}"`)
+      .limit(1)
+      .maybeSingle()
+
+    if (!student) {
+      return NextResponse.json({ error: 'Aluno não encontrado' }, { status: 404 })
+    }
+
+    if (!isStaff) {
+      const familyScope = await resolveFamilyScope(user)
+      const studentIdStr = String(student.id).trim()
+      const matriculaStr = student.matricula ? String(student.matricula).trim() : ''
+      const checkId = user.app_metadata?.responsavel_id || user.app_metadata?.aluno_id || user.id
+      const isRelated =
+        familyScope.alunoIds.has(studentIdStr) ||
+        (matriculaStr !== '' && familyScope.alunoIds.has(matriculaStr)) ||
+        (await checkResponsavelRelationship(String(checkId), studentIdStr, user.email))
+
+      if (!isRelated) {
+        return NextResponse.json({ error: 'Acesso negado para atualizar os dados deste aluno.' }, { status: 403 })
+      }
+    }
+
     const body = await request.json()
-    
     const { email, telefone } = body
 
     const updates: any = {}
-    if (email !== undefined) updates.email = email
-    if (telefone !== undefined) updates.telefone = telefone
+    const nextDados: Record<string, any> =
+      student.dados && typeof student.dados === 'object' && !Array.isArray(student.dados)
+        ? { ...student.dados }
+        : {}
+    let touchedDados = false
+
+    if (email !== undefined) {
+      const cleanEmail = String(email || '').trim().toLowerCase()
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+        return NextResponse.json({ error: 'Informe um e-mail válido.' }, { status: 400 })
+      }
+      updates.email = cleanEmail
+      nextDados.email = cleanEmail
+      touchedDados = true
+    }
+
+    if (telefone !== undefined) {
+      const cleanTel = String(telefone || '').trim().slice(0, 40)
+      updates.telefone = cleanTel
+      nextDados.telefone = cleanTel
+      nextDados.celular = cleanTel
+      touchedDados = true
+    }
+
+    if (touchedDados) {
+      updates.dados = nextDados
+    }
 
     if (Object.keys(updates).length === 0) {
       return NextResponse.json({ error: 'Nenhum dado para atualizar' }, { status: 400 })
@@ -278,7 +331,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const { data, error } = await supabase
       .from('alunos')
       .update(updates)
-      .eq('id', id)
+      .eq('id', student.id)
       .select()
       .single()
 

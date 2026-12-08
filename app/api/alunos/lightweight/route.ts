@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
-import { requireAuth } from '@/lib/server/authGuard'
+import { resolveUserRole, getAuthorizedAlunoIdsForUser } from '@/lib/server/authGuard'
 import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import { lightweightAlunosCache as inMemoryCache } from '@/lib/server/turmasGruposCache'
 
@@ -12,8 +12,8 @@ const CACHE_TTL_MS = 1000 * 60 * 5; // 5 minutos
 
 export async function GET(req: Request) {
   try {
-    const { user, errorResponse } = await requireAuth()
-    if (errorResponse) return errorResponse
+    const { user, isStaff, errorResponse } = await resolveUserRole(req)
+    if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
     const url = new URL(req.url)
     const search = (url.searchParams.get('search') || '').trim()
@@ -23,7 +23,7 @@ export async function GET(req: Request) {
     const from   = (page - 1) * limit
     const to     = from + limit - 1
 
-    const cacheKey = url.search;
+    const cacheKey = isStaff ? url.search : `${url.search}::user:${user.id}`;
     if (!search) {
       if (inMemoryCache.has(cacheKey)) {
         const entry = inMemoryCache.get(cacheKey)!;
@@ -177,7 +177,14 @@ export async function GET(req: Request) {
       })
     }
 
-    const responseData = { data: formatted, total: (turma || (anoParam && !turma)) ? formatted.length : (count || 0), page, limit };
+    if (!isStaff) {
+      const allowedIds = await getAuthorizedAlunoIdsForUser(user)
+      formatted = formatted.filter((aluno: any) =>
+        allowedIds.has(String(aluno.id)) || (aluno.matricula && allowedIds.has(String(aluno.matricula)))
+      )
+    }
+
+    const responseData = { data: formatted, total: (!isStaff || turma || (anoParam && !turma)) ? formatted.length : (count || 0), page, limit };
     
     if (!search) {
       inMemoryCache.set(cacheKey, { data: responseData, ts: Date.now() });

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
 import { supabaseServer } from '@/lib/supabaseServer'
 
 export const dynamic = 'force-dynamic'
@@ -9,8 +9,8 @@ export const dynamic = 'force-dynamic'
  * Retorna lista de IDs de notificações que já foram lidas por este usuário.
  */
 export async function GET(request: Request) {
-  const { errorResponse } = await requireAuth(request)
-  if (errorResponse) return errorResponse
+  const { user, isStaff, errorResponse } = await resolveUserRole(request)
+  if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
   try {
     const { searchParams } = new URL(request.url)
@@ -18,9 +18,18 @@ export async function GET(request: Request) {
     const systemUserId = searchParams.get('systemUserId')
     const colaboradorId = searchParams.get('colaboradorId')
 
-    const userIds = [userId, systemUserId, colaboradorId]
+    let userIds = [userId, systemUserId, colaboradorId]
       .filter((id): id is string => Boolean(id && typeof id === 'string' && id.trim().length > 0))
       .map(id => id.trim())
+
+    if (!isStaff) {
+      const scope = await resolveFamilyScope(user)
+      const allowed = new Set<string>([String(user.id), ...scope.alunoIds, ...scope.responsavelIds])
+      userIds = userIds.filter(id => allowed.has(id))
+      if (userIds.length === 0) {
+        userIds = Array.from(allowed)
+      }
+    }
 
     if (userIds.length === 0) {
       return NextResponse.json({ ok: true, reads: [] })
@@ -57,8 +66,8 @@ export async function GET(request: Request) {
  * Registra leitura de uma ou mais notificações para um colaborador individual.
  */
 export async function POST(request: Request) {
-  const { errorResponse } = await requireAuth(request)
-  if (errorResponse) return errorResponse
+  const { user, isStaff, errorResponse } = await resolveUserRole(request)
+  if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
   try {
     const body = await request.json()
@@ -66,6 +75,14 @@ export async function POST(request: Request) {
 
     if (!userId || !Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: 'Parâmetros incompletos' }, { status: 400 })
+    }
+
+    if (!isStaff) {
+      const scope = await resolveFamilyScope(user)
+      const allowed = new Set<string>([String(user.id), ...scope.alunoIds, ...scope.responsavelIds])
+      if (!allowed.has(String(userId).trim())) {
+        return NextResponse.json({ error: 'Acesso negado para registrar leitura de outro usuário.' }, { status: 403 })
+      }
     }
 
     const now = new Date().toISOString()

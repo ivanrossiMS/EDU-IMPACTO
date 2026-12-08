@@ -12,6 +12,19 @@ const FALLBACK_KEY = 'matriculas_contratos_list'
  */
 export async function POST(request: Request) {
   try {
+    const webhookSecret = process.env.ZAPSIGN_WEBHOOK_SECRET
+    if (webhookSecret) {
+      const url = new URL(request.url)
+      const provided =
+        request.headers.get('x-zapsign-secret') ||
+        request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ||
+        url.searchParams.get('secret') ||
+        ''
+      if (provided !== webhookSecret) {
+        return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
+      }
+    }
+
     const payload = await request.json()
     console.log('[ZapSign Webhook] Evento recebido:', payload?.event_type || payload?.status, payload?.token)
 
@@ -22,7 +35,19 @@ export async function POST(request: Request) {
 
     const eventType = payload?.event_type || ''
     const docStatus = payload?.status || ''
-    const signedFile = payload?.signed_file || null
+    const rawSignedFile = payload?.signed_file || null
+    let signedFile: string | null = null
+    if (typeof rawSignedFile === 'string' && rawSignedFile.trim()) {
+      try {
+        const parsed = new URL(rawSignedFile.trim())
+        if (
+          parsed.protocol === 'https:' &&
+          (parsed.hostname.endsWith('zapsign.com.br') || parsed.hostname.endsWith('amazonaws.com'))
+        ) {
+          signedFile = parsed.toString()
+        }
+      } catch {}
+    }
 
     let novoStatus: string | null = null
 

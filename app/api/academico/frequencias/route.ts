@@ -95,15 +95,19 @@ export async function GET(request: Request) {
       q = q.in('aluno_id', Array.from(allowedAlunoIds))
     }
 
+    const quoteToken = (v: string) => `"${String(v || '').replace(/"/g, '').trim()}"`
+    const safeStudentIds = studentIds.map(quoteToken)
+
     if (turmaId) {
-      if (studentIds.length > 0 && studentIds.length <= 100) {
-        q = q.or(`turma_id.eq.${turmaId},aluno_id.in.(${studentIds.join(',')})`)
+      if (safeStudentIds.length > 0 && safeStudentIds.length <= 100) {
+        q = q.or(`turma_id.eq.${quoteToken(turmaId)},aluno_id.in.(${safeStudentIds.join(',')})`)
       } else {
         q = q.eq('turma_id', turmaId)
       }
     } else if (turmaIds && turmaIds.length > 0) {
-      if (studentIds.length > 0 && studentIds.length <= 100) {
-        q = q.or(`turma_id.in.(${turmaIds.join(',')}),aluno_id.in.(${studentIds.join(',')})`)
+      const safeTurmaIds = turmaIds.map(quoteToken)
+      if (safeStudentIds.length > 0 && safeStudentIds.length <= 100) {
+        q = q.or(`turma_id.in.(${safeTurmaIds.join(',')}),aluno_id.in.(${safeStudentIds.join(',')})`)
       } else {
         q = q.in('turma_id', turmaIds)
       }

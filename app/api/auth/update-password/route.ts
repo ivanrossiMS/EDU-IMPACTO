@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient, findAuthUserByEmail as findAuthUserByEmailFast, invalidateAuthUsersCache } from '@/lib/server/supabaseAdminSingleton'
-import { clearAuthGuardCache } from '@/lib/server/authGuard'
+import { clearAuthGuardCache, requireStaff } from '@/lib/server/authGuard'
+import { verifyCreationToken } from '@/lib/server/firstAccessSecurity'
 import {
   isStudentAccessBlocked,
   isResponsavelAccessBlocked,
@@ -28,7 +29,35 @@ const isSamePasswordError = (err: any): boolean => {
 
 export async function POST(request: Request) {
   try {
-    const { userIdLegacy, newPass, registeredEmail, isRecovery } = await request.json()
+    const body = await request.json()
+    const { userIdLegacy, newPass, registeredEmail, creationToken } = body
+
+    // Exige creationToken validado por OTP OU sessão administrativa autorizada (requireStaff)
+    let isAuthorized = false
+    if (creationToken && typeof creationToken === 'string') {
+      const tokenCheck = await verifyCreationToken(creationToken)
+      if (tokenCheck.valid && tokenCheck.user) {
+        const expectedLegacyId =
+          tokenCheck.user.userType === 'aluno'
+            ? `aluno-${tokenCheck.user.realId}`
+            : tokenCheck.user.userType === 'responsavel'
+              ? `responsavel-${tokenCheck.user.realId}`
+              : tokenCheck.user.realId
+        if (!userIdLegacy || userIdLegacy === expectedLegacyId || userIdLegacy === tokenCheck.user.userId) {
+          isAuthorized = true
+        }
+      }
+    }
+
+    if (!isAuthorized) {
+      const staffCheck = await requireStaff(request)
+      if (staffCheck.errorResponse) {
+        return NextResponse.json(
+          { error: 'Não autorizado. Utilize o fluxo oficial de Primeiro Acesso com verificação por código (OTP).' },
+          { status: 401 }
+        )
+      }
+    }
 
     if (!userIdLegacy || !newPass) {
       return NextResponse.json({ error: 'Usuário e nova senha são obrigatórios' }, { status: 400 })

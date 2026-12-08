@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
-import { requireAuth } from '@/lib/server/authGuard'
+import { resolveUserRole, getAuthorizedAlunoIdsForUser } from '@/lib/server/authGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -154,8 +154,8 @@ async function getOrRefreshStudents(): Promise<CachedStudent[]> {
 }
 
 export async function GET(request: Request) {
-  const { user, errorResponse } = await requireAuth(request)
-  if (errorResponse) return errorResponse
+  const { user, isStaff, errorResponse } = await resolveUserRole(request)
+  if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
   try {
     const url = new URL(request.url)
@@ -175,6 +175,7 @@ export async function GET(request: Request) {
     }
 
     const allStudents = await getOrRefreshStudents()
+    const allowedIds = !isStaff ? await getAuthorizedAlunoIdsForUser(user) : null
 
     const cleanDigits = q.replace(/\D/g, '')
     const isNumericOnly = /^\d+$/.test(q)
@@ -183,6 +184,9 @@ export async function GET(request: Request) {
 
     // Filtra instantaneamente em memória (< 0.1ms para ~600 alunos)
     const matched = allStudents.filter(student => {
+      if (allowedIds && !allowedIds.has(student.id) && !allowedIds.has(student.matricula)) {
+        return false
+      }
       // 1. Se digitou apenas números (ex: matrícula, código ou CPF)
       if (isNumericOnly && cleanDigits.length >= 2) {
         if (student.matricula.includes(cleanDigits) || student.id.includes(cleanDigits)) {

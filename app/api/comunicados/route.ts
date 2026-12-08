@@ -256,7 +256,7 @@ export async function GET(request: Request) {
   let allTurmasForFilter: any[] = [];
 
   if (alunoId) {
-    const checkId = user.user_metadata?.responsavel_id || user.user_metadata?.aluno_id || user.id;
+    const checkId = user.app_metadata?.responsavel_id || user.app_metadata?.aluno_id || user.id;
     // Busca validação IDOR, dados do aluno e turmas/grupos em PARALELO (economiza 1 roundtrip inteiro ao banco)
     const [isOwner, alunoRes, { allTurmas, allGrupos }] = await Promise.all([
       isFamilyOrStudent ? checkResponsavelRelationship(checkId, alunoId, user.email) : Promise.resolve(true),
@@ -578,8 +578,10 @@ export async function GET(request: Request) {
   }
 
   if (searchParam && searchParam.trim()) {
-    const s = searchParam.trim().replace(/[%_"]/g, ' ');
-    query = query.or(`titulo.ilike.%${s}%,texto.ilike.%${s}%,dados->>conteudo.ilike.%${s}%`);
+    const s = searchParam.trim().replace(/[%_",()\\]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (s) {
+      query = query.or(`titulo.ilike.%${s}%,texto.ilike.%${s}%,dados->>conteudo.ilike.%${s}%`);
+    }
   }
 
   const dateParam = searchParams.get('date') || searchParams.get('data_dia');
@@ -1524,10 +1526,9 @@ export async function POST(request: Request) {
   const authClient = await createProtectedClient(bearerToken)
   const supabase = authClient;
 
-  const perfil = user.user_metadata?.perfil || '';
-  const cargo = user.user_metadata?.cargo || '';
-  if (perfil === 'Família' || perfil === 'Responsável' || cargo === 'Responsável' || cargo === 'Aluno' || perfil === 'Aluno') {
-    return NextResponse.json({ error: 'Acesso negado: Famílias e Alunos não podem criar comunicados.' }, { status: 403 });
+  const roleCtx = await resolveUserRole(request);
+  if (!roleCtx.isStaff) {
+    return NextResponse.json({ error: 'Acesso negado: Apenas colaboradores podem criar comunicados.' }, { status: 403 });
   }
 
   console.log("==> POST /api/comunicados CALLED!");

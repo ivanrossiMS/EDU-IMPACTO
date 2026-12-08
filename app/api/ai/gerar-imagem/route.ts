@@ -58,8 +58,11 @@ Crie um ÚNICO prompt curto (máx 40 palavras), EXCLUSIVAMENTE EM INGLÊS, muito
     }
     
     const arrayBuffer = await imgRes.arrayBuffer();
+    const mimeType = (imgRes.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+    if (!mimeType.startsWith('image/') || mimeType === 'image/svg+xml') {
+      throw new Error('Tipo de imagem inválido retornado pelo provedor');
+    }
     const base64 = Buffer.from(arrayBuffer).toString('base64');
-    const mimeType = imgRes.headers.get('content-type') || 'image/jpeg';
     const dataUrl = `data:${mimeType};base64,${base64}`;
 
     return NextResponse.json({ success: true, prompt: imagePrompt, base64Image: dataUrl });

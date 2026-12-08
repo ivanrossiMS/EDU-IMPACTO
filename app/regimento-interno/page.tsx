@@ -980,28 +980,10 @@ export default function RegimentoInternoPage() {
         setFaLoading(false);
       }
     } else {
-      // Primeiro Acesso
-      try {
-        const res = await fetch('/api/auth/verify-first-access', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: faQuery.trim().toLowerCase() })
-        });
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || 'Nenhum cadastro encontrado. Verifique com a administração.');
-        }
-
-        const { user } = await res.json();
-        setFaUser(user);
-        setModalStep('first_access_create');
-        setFaRegEmail(user.email || '');
-      } catch (err: any) {
-        setFaError(err.message);
-      } finally {
-        setFaLoading(false);
-      }
+      // Primeiro Acesso — redireciona para o fluxo oficial com verificação OTP em /login
+      window.location.href = '/login?step=first_access'
+      setFaLoading(false)
+      return
     }
   };
 

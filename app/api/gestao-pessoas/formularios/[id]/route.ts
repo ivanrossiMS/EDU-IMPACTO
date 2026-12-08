@@ -75,16 +75,24 @@ export async function GET(
     const hasModuleAccess = await checkUserHasGPAccess(roleCtx)
     const allowWithoutModule = Boolean(form.settings?.allowAccessWithoutModule)
 
-    // Se o formulário NÃO for público nem permitir acesso sem o módulo e o usuário logado não tiver permissão
-    if (!isPublicForm && !allowWithoutModule && isAuthenticated && !hasModuleAccess) {
-      return NextResponse.json(
-        {
-          error:
-            'Você não possui acesso a este formulário pois ele é restrito ao Módulo de Gestão de Pessoas.',
-          restrictedModule: true,
-        },
-        { status: 403 }
-      )
+    // Se o formulário NÃO for público nem permitir acesso sem o módulo, exige autenticação e acesso ao módulo
+    if (!isPublicForm && !allowWithoutModule) {
+      if (!isAuthenticated) {
+        return NextResponse.json(
+          { error: 'Não autorizado. Faça login para acessar este formulário.' },
+          { status: 401 }
+        )
+      }
+      if (!hasModuleAccess) {
+        return NextResponse.json(
+          {
+            error:
+              'Você não possui acesso a este formulário pois ele é restrito ao Módulo de Gestão de Pessoas.',
+            restrictedModule: true,
+          },
+          { status: 403 }
+        )
+      }
     }
 
     const allResponses = await loadFormResponses(id)

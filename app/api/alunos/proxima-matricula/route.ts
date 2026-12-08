@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireStaff } from '@/lib/server/authGuard'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
   try {
-    const { user, errorResponse } = await requireAuth(request)
+    const { user, errorResponse } = await requireStaff(request)
     if (errorResponse) return errorResponse
 
     // Busca paginada leve para determinar o próximo código/matrícula sequencial sem teto de 1.000 linhas do PostgREST

@@ -34,6 +34,40 @@ const isSamePasswordError = (err: any): boolean => {
 }
 
 function resolveSafeOrigin(request: Request, clientOrigin?: string): string {
+  const allowedOrigins = new Set<string>([
+    'https://impacto-edu.net',
+    'https://www.impacto-edu.net',
+    'https://resilient-cuchufli-2b4125.netlify.app',
+  ])
+
+  const envUrls = [
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.URL,
+    process.env.DEPLOY_PRIME_URL,
+  ]
+  for (const raw of envUrls) {
+    if (!raw) continue
+    try {
+      const u = new URL(raw.trim())
+      if (u.protocol === 'https:' || (process.env.NODE_ENV !== 'production' && u.protocol === 'http:')) {
+        allowedOrigins.add(u.origin)
+      }
+    } catch {}
+  }
+
+  try {
+    const reqUrl = new URL(request.url)
+    if (
+      reqUrl.hostname === 'localhost' ||
+      reqUrl.hostname === '127.0.0.1' ||
+      reqUrl.hostname.endsWith('.impacto-edu.net') ||
+      reqUrl.hostname.endsWith('.netlify.app')
+    ) {
+      allowedOrigins.add(reqUrl.origin)
+    }
+  } catch {}
+
   const candidates = [
     clientOrigin,
     request.headers.get('origin'),
@@ -44,17 +78,18 @@ function resolveSafeOrigin(request: Request, clientOrigin?: string): string {
   for (const c of candidates) {
     try {
       const u = new URL(c.trim())
-      if (u.protocol === 'http:' || u.protocol === 'https:') {
+      if (allowedOrigins.has(u.origin)) {
         return u.origin
       }
     } catch {}
   }
 
   try {
-    return new URL(request.url).origin
-  } catch {
-    return 'https://resilient-cuchufli-2b4125.netlify.app'
-  }
+    const reqOrigin = new URL(request.url).origin
+    if (allowedOrigins.has(reqOrigin)) return reqOrigin
+  } catch {}
+
+  return process.env.NEXT_PUBLIC_SITE_URL || 'https://impacto-edu.net'
 }
 
 export async function POST(request: Request) {

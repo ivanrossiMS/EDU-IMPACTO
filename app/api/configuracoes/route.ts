@@ -40,6 +40,14 @@ const SENSITIVE_STAFF_ONLY_CONFIG_KEYS = new Set([
   'rh_folha_processada',
   'storage_auto_clean',
   'ocorrencias_push_config',
+  'first_access_otp_state',
+  'first_access_otp_rate_limit',
+  'cfgWhatsAppMatriculas',
+  'cfgWhatsAppValores',
+  'cfgSmtp',
+  'smtp_config',
+  'isaac_config',
+  'mercadopago_config',
 ]);
 
 // IDs de caixas simulados que não devem permanecer no banco de dados
@@ -66,7 +74,13 @@ function filterOutSimulatedCaixas(list: any): { cleaned: any[]; removed: boolean
 
 function isSensitiveConfigKey(k: string): boolean {
   const clean = String(k || '').trim()
-  return SENSITIVE_STAFF_ONLY_CONFIG_KEYS.has(clean) || clean.startsWith('import_batch_')
+  return (
+    SENSITIVE_STAFF_ONLY_CONFIG_KEYS.has(clean) ||
+    clean.startsWith('import_batch_') ||
+    clean.startsWith('gp_form_recovery_') ||
+    clean.startsWith('matricula_pdf_') ||
+    clean.startsWith('first_access_')
+  )
 }
 
 export async function GET(request: Request) {
@@ -181,15 +195,13 @@ export async function GET(request: Request) {
   }
 
 
-  // ── All configs ─────────────────────────────────────────────────
-  const { resolveUserRole } = await import('@/lib/server/authGuard')
-  const { isStaff } = await resolveUserRole(request)
+  // ── All configs (restrito a staff) ──────────────────────────────
+  const { requireStaff } = await import('@/lib/server/authGuard')
+  const { errorResponse: staffErr } = await requireStaff(request)
+  if (staffErr) return staffErr
   const { data, error } = await supabase.from('configuracoes').select('*')
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  const filteredData = isStaff
-    ? (data || [])
-    : (data || []).filter((item: any) => !isSensitiveConfigKey(String(item.chave || '')))
-  return NextResponse.json(filteredData, { headers: cacheHeaders })
+  return NextResponse.json(data || [], { headers: cacheHeaders })
 }
 
 // POST /api/configuracoes  { chave: 'cfgDisciplinas', valor: [...] }

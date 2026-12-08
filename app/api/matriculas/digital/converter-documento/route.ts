@@ -6,7 +6,7 @@
  */
 
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireStaff } from '@/lib/server/authGuard'
 import { convertDocumentBufferToPdf } from '@/lib/converters/documentToPdfServer'
 
 export const dynamic = 'force-dynamic'
@@ -18,7 +18,7 @@ function formatBytes(bytes: number): string {
 }
 
 export async function POST(request: Request) {
-  const { user, errorResponse } = await requireAuth(request)
+  const { user, errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   try {
@@ -66,6 +66,12 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: 'O arquivo enviado parece vazio ou corrompido.' },
         { status: 400 }
+      )
+    }
+    if (buffer.length > 25 * 1024 * 1024) {
+      return NextResponse.json(
+        { error: 'Arquivo excede o limite de 25 MB.' },
+        { status: 413 }
       )
     }
 

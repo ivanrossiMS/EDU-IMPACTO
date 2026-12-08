@@ -487,9 +487,9 @@ export async function middleware(request: NextRequest) {
       return redirectResponse
     }
 
-    // Se houve erro de rede/timeout OU se o cliente possui cookie de sessão do projeto / app móvel,
+    // Se o cliente possui cookie de sessão do projeto / app móvel Capacitor,
     // permite o carregamento da página para que o client-side restaure do Keychain/Preferences
-    if (isTransientError || hasAuthCookie || hasKeepConnected || isCapacitorClient) {
+    if (hasAuthCookie || isCapacitorClient) {
       return response
     }
 

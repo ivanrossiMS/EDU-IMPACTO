@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import { NextResponse } from 'next/server'
 import {
   getAdminClient,
@@ -33,28 +34,59 @@ const isSamePasswordError = (err: any): boolean => {
   )
 }
 
-function generateRandomPassword(length = 8): string {
+function generateRandomPassword(length = 10): string {
   const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
   const lower = 'abcdefghjkmnpqrstuvwxyz'
   const digits = '23456789'
   const all = upper + lower + digits
 
-  let pass = ''
-  pass += upper.charAt(Math.floor(Math.random() * upper.length))
-  pass += lower.charAt(Math.floor(Math.random() * lower.length))
-  pass += digits.charAt(Math.floor(Math.random() * digits.length))
+  const chars: string[] = [
+    upper.charAt(crypto.randomInt(upper.length)),
+    lower.charAt(crypto.randomInt(lower.length)),
+    digits.charAt(crypto.randomInt(digits.length)),
+  ]
 
   for (let i = 3; i < length; i++) {
-    pass += all.charAt(Math.floor(Math.random() * all.length))
+    chars.push(all.charAt(crypto.randomInt(all.length)))
   }
 
-  return pass
-    .split('')
-    .sort(() => Math.random() - 0.5)
-    .join('')
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1)
+    ;[chars[i], chars[j]] = [chars[j], chars[i]]
+  }
+
+  return chars.join('')
 }
 
 function resolveBaseOrigin(request: Request, clientOrigin?: string): string {
+  const allowedOrigins = new Set<string>([
+    'https://impacto-edu.net',
+    'https://www.impacto-edu.net',
+    'https://resilient-cuchufli-2b4125.netlify.app',
+  ])
+
+  for (const raw of [process.env.NEXT_PUBLIC_SITE_URL, process.env.NEXT_PUBLIC_APP_URL, process.env.URL, process.env.DEPLOY_PRIME_URL]) {
+    if (!raw) continue
+    try {
+      const u = new URL(raw.trim())
+      if (u.protocol === 'https:' || (process.env.NODE_ENV !== 'production' && u.protocol === 'http:')) {
+        allowedOrigins.add(u.origin)
+      }
+    } catch {}
+  }
+
+  try {
+    const reqUrl = new URL(request.url)
+    if (
+      reqUrl.hostname === 'localhost' ||
+      reqUrl.hostname === '127.0.0.1' ||
+      reqUrl.hostname.endsWith('.impacto-edu.net') ||
+      reqUrl.hostname.endsWith('.netlify.app')
+    ) {
+      allowedOrigins.add(reqUrl.origin)
+    }
+  } catch {}
+
   const candidates = [
     clientOrigin,
     request.headers.get('origin'),
@@ -65,17 +97,18 @@ function resolveBaseOrigin(request: Request, clientOrigin?: string): string {
   for (const c of candidates) {
     try {
       const u = new URL(c.trim())
-      if (u.protocol === 'http:' || u.protocol === 'https:') {
+      if (allowedOrigins.has(u.origin)) {
         return u.origin
       }
     } catch {}
   }
 
   try {
-    return new URL(request.url).origin
-  } catch {
-    return 'https://impacto-edu.net'
-  }
+    const reqOrigin = new URL(request.url).origin
+    if (allowedOrigins.has(reqOrigin)) return reqOrigin
+  } catch {}
+
+  return process.env.NEXT_PUBLIC_SITE_URL || 'https://impacto-edu.net'
 }
 
 export async function POST(request: Request) {

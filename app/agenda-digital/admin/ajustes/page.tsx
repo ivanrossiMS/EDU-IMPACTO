@@ -44,6 +44,9 @@ import { clearComunicadosRespostasCache } from '@/lib/comunicadosRespostasCache'
 import { Users, UserCheck } from 'lucide-react'
 import { AdminWhatsAppContactsManager } from '@/components/AdminWhatsAppContactsManager'
 import { AdminChatSettingsManager } from '@/components/AdminChatSettingsManager'
+import { AdminPerfisEquipesManager } from '@/components/AdminPerfisEquipesManager'
+import { useSupabaseArray } from '@/lib/useSupabaseCollection'
+import { extractEquipesEscolares } from '@/lib/agenda/equipePerfis'
 
 const MESH_THEMES = [
   {
@@ -122,7 +125,8 @@ const GREETING_TEMPLATES = [
 
 export default function ADAdminAjustes() {
   const queryClient = useQueryClient()
-  const { bannerUrl, setBannerUrl, adConfig, setAdConfig, adAlert } = useAgendaDigital()
+  const { bannerUrl, setBannerUrl, adConfig, setAdConfig, adAlert, chatGroups = [] } = useAgendaDigital()
+  const [equipesRaw = []] = useSupabaseArray<any>('agenda/equipes', [], { refreshIntervalMs: 0 })
   const [activeTab, setActiveTab] = useState('permissoes')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const saudacaoFileInputRef = useRef<HTMLInputElement>(null)
@@ -144,6 +148,19 @@ export default function ADAdminAjustes() {
   useEffect(() => {
     setLocalBanner(bannerUrl)
   }, [bannerUrl])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const tabParam = new URLSearchParams(window.location.search).get('tab')
+    if (tabParam && ['permissoes', 'perfis', 'chat', 'notificacoes', 'personalizacao', 'saudacao', 'whatsapp'].includes(tabParam)) {
+      setActiveTab(tabParam)
+    }
+  }, [])
+
+  const equipesEscolaresCount = useMemo(
+    () => extractEquipesEscolares(chatGroups, equipesRaw).length,
+    [chatGroups, equipesRaw]
+  )
 
   // Detecta alterações não salvas
   const hasUnsavedChanges = useMemo(() => {
@@ -456,6 +473,15 @@ export default function ADAdminAjustes() {
       color: '#4f46e5',
       bg: '#eef2ff',
       badge: `${activePermsCount}/8`
+    },
+    {
+      id: 'perfis',
+      label: 'Perfis',
+      sub: 'Menus por equipe escolar',
+      icon: Users,
+      color: '#0891b2',
+      bg: '#ecfeff',
+      badge: `${equipesEscolaresCount}`
     },
     {
       id: 'chat',
@@ -3537,6 +3563,19 @@ export default function ADAdminAjustes() {
                   body: JSON.stringify({ chave: 'ad_config', valor: newConfig })
                 }).catch(console.error)
               }}
+            />
+          )}
+
+          {/* ════════════════════════════════════════════════════════════════════
+              ABA 7: PERFIS DAS EQUIPES ESCOLARES
+          ════════════════════════════════════════════════════════════════════ */}
+          {activeTab === 'perfis' && (
+            <AdminPerfisEquipesManager
+              localConfig={localConfig}
+              setLocalConfig={setLocalConfig}
+              onSaveAll={handleSave}
+              isSaving={isSaving}
+              hasUnsavedChanges={hasUnsavedChanges}
             />
           )}
         </div>

@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireStaff } from '@/lib/server/authGuard'
 import { GoogleGenAI } from '@google/genai'
 
 export const maxDuration = 60
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: NextRequest) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireStaff(req)
   if (errorResponse) return errorResponse
 
   if (!process.env.GEMINI_API_KEY) {
@@ -16,8 +16,8 @@ export async function POST(req: NextRequest) {
   try {
     const { prompt, variaveisDisponiveis } = await req.json()
 
-    if (!prompt) {
-      return NextResponse.json({ error: 'O prompt é obrigatório' }, { status: 400 })
+    if (!prompt || typeof prompt !== 'string' || prompt.trim().length > 4000) {
+      return NextResponse.json({ error: 'O prompt é obrigatório e deve ter no máximo 4000 caracteres.' }, { status: 400 })
     }
 
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })

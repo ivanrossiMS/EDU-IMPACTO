@@ -48,10 +48,8 @@ export async function POST(request: Request) {
         String(user.id),
         dbUser?.id ? String(dbUser.id) : null,
         dbUser?.auth_id ? String(dbUser.auth_id) : null,
-        user.user_metadata?.responsavel_id ? String(user.user_metadata.responsavel_id) : null,
-        user.user_metadata?.aluno_id ? String(user.user_metadata.aluno_id) : null,
-        user.user_metadata?.uid_legacy ? String(user.user_metadata.uid_legacy) : null,
-        user.user_metadata?.slug ? String(user.user_metadata.slug) : null,
+        user.app_metadata?.responsavel_id ? String(user.app_metadata.responsavel_id) : null,
+        user.app_metadata?.aluno_id ? String(user.app_metadata.aluno_id) : null,
         ...Array.from(authorizedAlunoIds),
         ...Array.from(authorizedRespIds),
       ]
@@ -69,8 +67,8 @@ export async function POST(request: Request) {
         `dados->>auth_id.eq."${safeUid}"`,
         `dados->>user_id.eq."${safeUid}"`,
       ]
-      if (user.user_metadata?.responsavel_id) {
-        orFilters.push(`id.eq."${String(user.user_metadata.responsavel_id).replace(/"/g, '')}"`)
+      if (user.app_metadata?.responsavel_id) {
+        orFilters.push(`id.eq."${String(user.app_metadata.responsavel_id).replace(/"/g, '')}"`)
       }
       if (userEmail) orFilters.push(`email.ilike."${userEmail}"`)
       const { data: respRows } = await adminClient

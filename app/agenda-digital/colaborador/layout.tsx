@@ -11,11 +11,13 @@ import { UserAvatar } from '@/components/UserAvatar'
 import React, { useState, useEffect } from 'react'
 import { 
   Bell, MessageSquare, Image as ImageIcon, Calendar, 
-  UserCog, Users, X, LogOut, Briefcase, ShieldCheck, CheckCircle2, FileText, MonitorSmartphone, AlertTriangle, ArrowLeftRight
+  UserCog, Users, X, LogOut, Briefcase, ShieldCheck, CheckCircle2, FileText, MonitorSmartphone, AlertTriangle, ArrowLeftRight, Lock
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { hideSplashScreen } from '@/lib/capacitor/splash'
 import { isFamilyOrStudent, getAgendaDigitalDestination } from '@/lib/auth/moduleRouting'
+import { useEquipeMenuPermissions } from '@/lib/agenda/useEquipeMenuPermissions'
+import { getColaboradorPageKeyFromPath } from '@/lib/agenda/equipePerfis'
 
 export default function AgendaDigitalColaboradorLayout({ 
   children 
@@ -24,10 +26,27 @@ export default function AgendaDigitalColaboradorLayout({
 }) {
   const { currentUser, hydrated, setCurrentUser, setLoadingPath } = useApp()
   const { adConfig, setAdLoading } = useAgendaDigital();
+  const {
+    canAccessColaboradorPage,
+    firstAllowedColaboradorPage,
+    firstAllowedAdminPage,
+    hasAnyAdminPageAccess,
+    isRoleAdmin,
+    userEquipes,
+    permissionsReady,
+  } = useEquipeMenuPermissions()
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
   const [isLoading, setIsLoading] = useState(true)
+
+  const currentColabPageKey = getColaboradorPageKeyFromPath(pathname)
+  const isRouteRestricted = Boolean(
+    permissionsReady &&
+    currentColabPageKey &&
+    !canAccessColaboradorPage(currentColabPageKey)
+  )
+  const mirrorQueryStr = searchParams?.toString() ? `?${searchParams.toString()}` : ''
 
   const espelharId = searchParams.get('espelhar_colaborador')
   const isUserActiveStaff = Boolean(
@@ -497,8 +516,7 @@ export default function AgendaDigitalColaboradorLayout({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
               <button 
                 onClick={() => {
-                  const isAdmin = ['Direção', 'Administrador', 'Diretor Geral', 'Administrador Master'].includes(currentUser?.perfil || '') || ['Direção', 'Administrador', 'Diretor Geral', 'Administrador Master'].includes(currentUser?.cargo || '')
-                  if (isAdmin) {
+                  if (isRoleAdmin || hasAnyAdminPageAccess) {
                     router.push('/agenda-digital/selecionar-perfil-admin')
                   } else {
                     router.push('/agenda-digital/selecionar-aluno')
@@ -527,7 +545,80 @@ export default function AgendaDigitalColaboradorLayout({
       <div className="ad-main-grid" style={{ marginTop: 0 }}>
         {/* Page Content Area */}
         <div className="ad-content-page-area" style={{ flex: 1, minWidth: 0 }}>
-          {children}
+          {isRouteRestricted ? (
+            <div style={{
+              background: '#ffffff',
+              borderRadius: 24,
+              border: '1px solid #e2e8f0',
+              padding: '48px 28px',
+              textAlign: 'center',
+              maxWidth: 560,
+              margin: '24px auto',
+              boxShadow: '0 10px 30px rgba(15, 23, 42, 0.05)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 14,
+            }}>
+              <div style={{
+                width: 60,
+                height: 60,
+                borderRadius: 18,
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#ef4444',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}>
+                <Lock size={26} />
+              </div>
+              <h3 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#0f172a', fontFamily: 'Outfit, sans-serif' }}>
+                Acesso Restrito pela Equipe
+              </h3>
+              <p style={{ margin: 0, fontSize: 14, color: '#64748b', lineHeight: 1.55 }}>
+                Esta página está configurada como restrita para {userEquipes.length > 0 ? `a equipe ${userEquipes.map(e => e.nome).join(', ')}` : 'o seu perfil de equipe'}.
+              </p>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
+                {firstAllowedColaboradorPage && (
+                  <button
+                    type="button"
+                    onClick={() => router.replace(`${firstAllowedColaboradorPage.href}${mirrorQueryStr}`)}
+                    style={{
+                      padding: '10px 18px',
+                      borderRadius: 12,
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #4f46e5, #6366f1)',
+                      color: '#ffffff',
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Ir para {firstAllowedColaboradorPage.shortLabel}
+                  </button>
+                )}
+                {!isMirrorMode && firstAllowedAdminPage && (
+                  <button
+                    type="button"
+                    onClick={() => router.replace(firstAllowedAdminPage.href)}
+                    style={{
+                      padding: '10px 18px',
+                      borderRadius: 12,
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#334155',
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Abrir Painel Admin
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : children}
         </div>
       </div>
     </div>

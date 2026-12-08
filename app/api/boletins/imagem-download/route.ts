@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import crypto from 'crypto'
+import { requireAuth } from '@/lib/server/authGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,6 +40,9 @@ function sanitizeFileName(raw?: string | null): string {
 }
 
 export async function POST(req: NextRequest) {
+  const { errorResponse } = await requireAuth(req)
+  if (errorResponse) return errorResponse
+
   try {
     let buffer: Buffer | null = null
     let rawFileName = 'Boletim_Escolar.png'
@@ -68,8 +72,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const MAX_BOLETIM_BYTES = 15 * 1024 * 1024 // 15 MB
     if (!buffer || buffer.length === 0) {
       return NextResponse.json({ error: 'Imagem inválida ou vazia.' }, { status: 400 })
+    }
+    if (buffer.length > MAX_BOLETIM_BYTES) {
+      return NextResponse.json({ error: 'Imagem excede o limite de 15 MB.' }, { status: 413 })
     }
 
     const safeFileName = sanitizeFileName(rawFileName)
@@ -109,6 +117,10 @@ export async function POST(req: NextRequest) {
     }
 
     const cache = getCache()
+    if (cache.size >= 100) {
+      const oldestKey = cache.keys().next().value
+      if (oldestKey) cache.delete(oldestKey)
+    }
     cache.set(id, {
       buffer,
       fileName: safeFileName,

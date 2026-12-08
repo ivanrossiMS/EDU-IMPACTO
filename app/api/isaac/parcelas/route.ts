@@ -75,7 +75,7 @@ export async function GET(request: Request) {
 
     if (alunoIdParam) {
       const cleanAlunoId = String(alunoIdParam).trim()
-      const checkId = user?.user_metadata?.responsavel_id || user?.user_metadata?.aluno_id || user?.id
+      const checkId = user?.app_metadata?.responsavel_id || user?.app_metadata?.aluno_id || user?.id
       const [isAuthorized, alunoRes, linksRes] = await Promise.all([
         !isAuthorizedStaff ? checkResponsavelRelationship(checkId, cleanAlunoId, user?.email) : Promise.resolve(true),
         supabase

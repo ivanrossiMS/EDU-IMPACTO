@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { resolveUserRole, getAuthorizedAlunoIdsForUser } from '@/lib/server/authGuard'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { getServerPhotoCache, setServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
@@ -11,7 +11,7 @@ async function getPhotosForIds(ids: string[]) {
     new Set(
       ids
         .map(id => String(id || '').trim().replace(/^a_?/, '').replace(/^_*(ALU)?/, ''))
-        .filter(Boolean)
+        .filter(id => /^[a-zA-Z0-9_-]{1,64}$/.test(id))
     )
   )
 
@@ -86,12 +86,20 @@ async function getPhotosForIds(ids: string[]) {
 
 export async function GET(req: Request) {
   try {
-    const { user, errorResponse } = await requireAuth(req)
-    if (errorResponse) return errorResponse
+    const { user, isStaff, errorResponse } = await resolveUserRole(req)
+    if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
     const url = new URL(req.url)
     const idsParam = url.searchParams.get('ids') || ''
-    const ids = idsParam.split(',').map(s => s.trim()).filter(Boolean)
+    let ids = idsParam.split(',').map(s => s.trim()).filter(Boolean)
+
+    if (!isStaff) {
+      const allowedIds = await getAuthorizedAlunoIdsForUser(user)
+      ids = ids.filter(rawId => {
+        const clean = rawId.replace(/^a_?/, '').replace(/^_*(ALU)?/, '')
+        return allowedIds.has(rawId) || allowedIds.has(clean)
+      })
+    }
 
     const photos = await getPhotosForIds(ids)
     return NextResponse.json({ photos })
@@ -103,11 +111,19 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const { user, errorResponse } = await requireAuth(req)
-    if (errorResponse) return errorResponse
+    const { user, isStaff, errorResponse } = await resolveUserRole(req)
+    if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
     const body = await req.json().catch(() => ({}))
-    const ids = Array.isArray(body?.ids) ? body.ids : []
+    let ids = Array.isArray(body?.ids) ? body.ids.map((s: any) => String(s || '').trim()).filter(Boolean) : []
+
+    if (!isStaff) {
+      const allowedIds = await getAuthorizedAlunoIdsForUser(user)
+      ids = ids.filter((rawId: string) => {
+        const clean = rawId.replace(/^a_?/, '').replace(/^_*(ALU)?/, '')
+        return allowedIds.has(rawId) || allowedIds.has(clean)
+      })
+    }
 
     const photos = await getPhotosForIds(ids)
     return NextResponse.json({ photos })

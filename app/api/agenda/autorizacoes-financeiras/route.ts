@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireAuth, resolveUserRole } from '@/lib/server/authGuard'
 import { createAdminClient } from '@/lib/server/supabaseServerFactory'
 import { clearPerfilAcessoCache } from '@/lib/server/perfilAcessoCache'
 import { sendPushNotification } from '@/lib/server/pushService'
@@ -34,7 +34,7 @@ const ADMIN_ROLES = [
 ]
 
 async function resolveCallerResp(supabase: any, user: any) {
-  const metaRespId = user?.user_metadata?.responsavel_id || (user as any)?.responsavel_id
+  const metaRespId = user?.app_metadata?.responsavel_id
   let callerRespId = metaRespId ? String(metaRespId).trim() : null
   let callerNome = user?.user_metadata?.nome || user?.user_metadata?.name || user?.email || 'Responsável Financeiro'
   let callerEmail = user?.email || ''
@@ -47,11 +47,17 @@ async function resolveCallerResp(supabase: any, user: any) {
       .maybeSingle()
     if (resp?.nome) callerNome = resp.nome
     if (resp?.email) callerEmail = resp.email
-  } else if (user?.email) {
+  } else {
+    const safeUid = String(user?.id || '').replace(/"/g, '')
+    const orConds = [`auth_id.eq."${safeUid}"`, `dados->>auth_id.eq."${safeUid}"`, `dados->>user_id.eq."${safeUid}"`]
+    if (user?.email) {
+      orConds.push(`email.ilike."${String(user.email).trim().replace(/"/g, '')}"`)
+    }
     const { data: resp } = await supabase
       .from('responsaveis')
       .select('id, nome, email')
-      .ilike('email', user.email.trim())
+      .or(orConds.join(','))
+      .limit(1)
       .maybeSingle()
     if (resp?.id) {
       callerRespId = String(resp.id)
@@ -77,10 +83,15 @@ export async function GET(request: Request) {
     }
 
     const supabase = createAdminClient()
-    const { callerRespId, callerNome } = await resolveCallerResp(supabase, user)
+    const [{ callerRespId, callerNome }, roleCtx] = await Promise.all([
+      resolveCallerResp(supabase, user),
+      resolveUserRole(request),
+    ])
 
-    const userRole = user?.user_metadata?.perfil || user?.user_metadata?.cargo || ''
-    const isStaff = ADMIN_ROLES.includes(userRole)
+    const isStaff = Boolean(
+      roleCtx.isStaff &&
+      (ADMIN_ROLES.includes(roleCtx.perfil || '') || ADMIN_ROLES.includes(roleCtx.cargo || ''))
+    )
 
     // 1. Buscar dados do aluno
     const { data: aluno, error: alunoError } = await supabase
@@ -239,10 +250,15 @@ export async function POST(request: Request) {
     }
 
     const supabase = createAdminClient()
-    const { callerRespId, callerNome, callerEmail } = await resolveCallerResp(supabase, user)
+    const [{ callerRespId, callerNome, callerEmail }, roleCtx] = await Promise.all([
+      resolveCallerResp(supabase, user),
+      resolveUserRole(request),
+    ])
 
-    const userRole = user?.user_metadata?.perfil || user?.user_metadata?.cargo || ''
-    const isStaff = ADMIN_ROLES.includes(userRole)
+    const isStaff = Boolean(
+      roleCtx.isStaff &&
+      (ADMIN_ROLES.includes(roleCtx.perfil || '') || ADMIN_ROLES.includes(roleCtx.cargo || ''))
+    )
 
     // 1. Buscar aluno e validar autoridade
     const { data: aluno, error: alunoError } = await supabase

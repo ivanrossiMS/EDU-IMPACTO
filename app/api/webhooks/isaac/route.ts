@@ -71,9 +71,17 @@ export async function POST(request: Request) {
       installmentData = resp?.data || resp
     } catch (err: any) {
       console.error(`[Isaac Webhook] Erro ao consultar parcela ${installmentId} no Isaac:`, err.message)
+      return NextResponse.json(
+        { error: 'Não foi possível verificar o status da parcela na API do Isaac.' },
+        { status: 502 }
+      )
     }
 
-    const status = installmentData?.status || body.data?.status
+    if (!installmentData) {
+      return NextResponse.json({ error: 'Parcela não localizada no Isaac.' }, { status: 404 })
+    }
+
+    const status = installmentData.status
     const studentExternalId = installmentData?.student?.external_id || body.data?.student?.external_id
     const studentName = installmentData?.student?.name || body.data?.student?.name || 'Aluno'
     const guardianName = installmentData?.guardian?.name || body.data?.guardian?.name || 'Responsável'

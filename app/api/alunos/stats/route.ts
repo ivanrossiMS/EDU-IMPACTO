@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireStaff } from '@/lib/server/authGuard'
 import { isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
@@ -14,7 +14,7 @@ const gStats = globalThis as unknown as {
 
 export async function GET(request: Request) {
   try {
-    const { user, errorResponse } = await requireAuth()
+    const { user, errorResponse } = await requireStaff(request)
     if (errorResponse) return errorResponse
 
     const now = Date.now()

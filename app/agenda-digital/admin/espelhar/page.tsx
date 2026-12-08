@@ -122,7 +122,7 @@ export default function EspelharAgendaPage() {
   }
 
   const handleSelectColaborador = (colabId: string, colabNome: string, colabCargo: string, colabFoto?: string, colabPerfil?: string) => {
-    let url = `/agenda-digital/colaborador/comunicados?espelhar_colaborador=${colabId}&espelhar_nome=${encodeURIComponent(colabNome)}&espelhar_cargo=${encodeURIComponent(colabCargo || 'Colaborador')}`;
+    let url = `/agenda-digital/colaborador?espelhar_colaborador=${colabId}&espelhar_nome=${encodeURIComponent(colabNome)}&espelhar_cargo=${encodeURIComponent(colabCargo || 'Colaborador')}`;
     if (colabFoto) url += `&espelhar_foto=${encodeURIComponent(colabFoto)}`;
     if (colabPerfil) url += `&espelhar_perfil=${encodeURIComponent(colabPerfil)}`;
     router.push(url)

@@ -7,6 +7,7 @@ import { useQueryComunicados, useQueryMomentos } from '@/lib/hooks/useAgendaQuer
 import { useQueryClient } from '@tanstack/react-query'
 import { usePathname } from 'next/navigation'
 import { apiFetch } from '@/lib/api/apiClient'
+import type { PerfisEquipesMap } from './agenda/equipePerfis'
 
 export interface ADComunicado {
   id: string
@@ -167,6 +168,7 @@ export interface ADConfig {
     ordem: number
   }>
   chatAuto?: ADChatAutoConfig
+  perfisEquipes?: PerfisEquipesMap
 }
 
 interface ADContextState {

@@ -11,6 +11,7 @@ import { LoadingGlass } from '@/components/LoadingGlass'
 import { ImpactoLoader } from '@/components/ui/ImpactoLoader'
 import { triggerHaptic } from '@/lib/utils/haptics'
 import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
+import { useEquipeMenuPermissions } from '@/lib/agenda/useEquipeMenuPermissions'
 
 // Helper function to abbreviate Portuguese surnames to fit single line
 function formatShortName(name: string): string {
@@ -207,9 +208,26 @@ const ADMIN_FOOTER_ACTION_STYLES = `
 function SelecionarPerfilAdminContent() {
   const { currentUser, setCurrentUser, setLoadingPath } = useApp()
   const searchParams = useSearchParams()
-  const redirectTarget = searchParams.get('redirect') || 'comunicados'
+  const rawRedirect = searchParams.get('redirect')
+  const redirectTarget = rawRedirect || 'comunicados'
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [meusAlunos, setMeusAlunos] = useState<any[]>([])
+  const {
+    isRoleAdmin,
+    hasAnyAdminPageAccess,
+    firstAllowedAdminPage,
+    firstAllowedColaboradorPage,
+    userEquipes,
+  } = useEquipeMenuPermissions()
+  const canAccessAdminPanel = isRoleAdmin || hasAnyAdminPageAccess
+  const adminHref = rawRedirect
+    ? `/agenda-digital/admin/${rawRedirect}`
+    : isRoleAdmin
+      ? `/agenda-digital/admin/${redirectTarget}`
+      : (firstAllowedAdminPage?.href || `/agenda-digital/admin/${redirectTarget}`)
+  const colabHref = rawRedirect
+    ? `/agenda-digital/colaborador/${rawRedirect}`
+    : (firstAllowedColaboradorPage?.href || `/agenda-digital/colaborador/${redirectTarget}`)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -853,9 +871,8 @@ function SelecionarPerfilAdminContent() {
 
       {/* Main content Area */}
       <main className="portal-sections-grid">
-        {/* SECTION 1: ADMIN MASTER */}
-        {(['Administrador', 'Diretor Geral', 'Administrador Master', 'Direção'].includes(currentUser?.perfil || '') ||
-          ['Administrador', 'Diretor Geral', 'Administrador Master', 'Direção'].includes(currentUser?.cargo || '')) && (
+        {/* SECTION 1: ADMIN MASTER / EQUIPE COM ACESSO ADMIN */}
+        {canAccessAdminPanel && (
           <section className="animate-reveal delay-1">
             <div className="portal-section-header">
               <h2 className="portal-section-title">
@@ -863,13 +880,13 @@ function SelecionarPerfilAdminContent() {
                 Acesso Administração
               </h2>
               <span className="portal-section-badge" style={{ color: '#8b5cf6', background: 'rgba(139, 92, 246, 0.08)', borderColor: 'rgba(139, 92, 246, 0.15)' }}>
-                Master
+                {isRoleAdmin ? 'Master' : (userEquipes[0]?.nome || 'Equipe')}
               </span>
             </div>
 
             <div className="cards-column">
               <Link
-                href={`/agenda-digital/admin/${redirectTarget}`}
+                href={adminHref}
                 onClick={() => void triggerHaptic('selection')}
                 className="portal-modern-card admin-theme"
               >
@@ -880,9 +897,13 @@ function SelecionarPerfilAdminContent() {
                 <div className="card-info">
                   <h3 className="card-title">Gestão Geral da Agenda</h3>
                   <div className="card-subtitle">
-                    <span className="card-subtitle-tag" style={{ color: '#8b5cf6', fontWeight: 800 }}>Acesso Irrestrito</span>
+                    <span className="card-subtitle-tag" style={{ color: '#8b5cf6', fontWeight: 800 }}>
+                      {isRoleAdmin ? 'Acesso Irrestrito' : 'Acesso da Equipe'}
+                    </span>
                     <span className="card-dot-separator" />
-                    <span className="card-subtitle-desc">Painel de Controle</span>
+                    <span className="card-subtitle-desc">
+                      {isRoleAdmin ? 'Painel de Controle' : (firstAllowedAdminPage?.label || 'Painel Administrativo')}
+                    </span>
                   </div>
                 </div>
 
@@ -910,7 +931,7 @@ function SelecionarPerfilAdminContent() {
 
           <div className="cards-column">
             <Link
-              href={`/agenda-digital/colaborador/${redirectTarget}`}
+              href={colabHref}
               onClick={() => void triggerHaptic('selection')}
               className="portal-modern-card collaborator-theme"
             >

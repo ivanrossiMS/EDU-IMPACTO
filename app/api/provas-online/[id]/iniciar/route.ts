@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import {
   dbGetProvaById,
@@ -22,8 +22,8 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { user, errorResponse } = await requireAuth(request)
-  if (errorResponse) return errorResponse
+  const { user, dbUser, isStaff: isStaffUser, perfil: authPerfil, cargo: authCargo, errorResponse } = await resolveUserRole(request)
+  if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
   const { id: provaId } = await params
   const prova = await dbGetProvaById(provaId)
@@ -37,16 +37,17 @@ export async function POST(
   const adminClient = getAdminClient()
 
   // 1. Resolve student record
-  const targetAlunoId = body.alunoId || searchParams.get('aluno_id') || searchParams.get('slug') || user.user_metadata?.aluno_id
+  const rawTargetAlunoId = body.alunoId || searchParams.get('aluno_id') || searchParams.get('slug') || user.app_metadata?.aluno_id
+  const targetAlunoId = rawTargetAlunoId ? String(rawTargetAlunoId).replace(/"/g, '').trim() : ''
   let dbAluno: any = null
   if (targetAlunoId || user.email) {
     const conds: string[] = []
     if (targetAlunoId) {
-      conds.push(`id.eq.${targetAlunoId}`)
-      conds.push(`matricula.eq.${targetAlunoId}`)
+      conds.push(`id.eq."${targetAlunoId}"`)
+      conds.push(`matricula.eq."${targetAlunoId}"`)
     }
     if (user.email && !targetAlunoId) {
-      conds.push(`email.ilike.${user.email.trim()}`)
+      conds.push(`email.ilike."${String(user.email).trim().replace(/"/g, '')}"`)
     }
     const { data } = await adminClient
       .from('alunos')
@@ -57,19 +58,19 @@ export async function POST(
     dbAluno = data
   }
 
-  // Check if caller is a parent trying to take test
-  const { data: dbUser } = await adminClient
-    .from('system_users')
-    .select('id, perfil, cargo')
-    .or(`id.eq.${user.id},auth_id.eq.${user.id}`)
-    .maybeSingle()
+  const cargo = dbUser?.cargo || authCargo || user.app_metadata?.cargo || ''
+  const perfil = dbUser?.perfil || authPerfil || user.app_metadata?.perfil || ''
+  const appRoleType = String(user.app_metadata?.role_type || '').toLowerCase()
 
-  const cargo = dbUser?.cargo || user.user_metadata?.cargo || ''
-  const perfil = dbUser?.perfil || user.user_metadata?.perfil || ''
-  const isStaffUser = Boolean(dbUser) && cargo !== 'Aluno' && perfil !== 'Aluno' && perfil !== 'Família' && perfil !== 'Responsável'
-
-  const isCallerStudent = cargo === 'Aluno' || perfil === 'Aluno' || (user.user_metadata?.userType === 'aluno')
-  const isResponsible = cargo === 'Responsável' || perfil === 'Família' || perfil === 'Responsável' || Boolean(user.user_metadata?.responsavel_id)
+  const familyScope = !isStaffUser ? await resolveFamilyScope(user) : null
+  const isResponsible = !isStaffUser && (
+    appRoleType === 'responsavel' ||
+    (familyScope ? familyScope.responsavelIds.size > 0 : false)
+  )
+  const isCallerStudent = !isStaffUser && (
+    appRoleType === 'aluno' ||
+    (!isResponsible && familyScope ? familyScope.alunoIds.size > 0 : false)
+  )
 
   if (isResponsible && !isCallerStudent) {
     return NextResponse.json({
@@ -78,11 +79,13 @@ export async function POST(
   }
 
   if (!isStaffUser && dbAluno) {
-    const authAlunoId = String(user.user_metadata?.aluno_id || '')
-    const authMatricula = String(user.user_metadata?.matricula || '')
+    const authAlunoId = String(user.app_metadata?.aluno_id || '')
+    const authMatricula = String(user.app_metadata?.matricula || '')
     const authEmail = String(user.email || '').trim().toLowerCase()
     const alunoEmail = String(dbAluno.email || '').trim().toLowerCase()
     const matchesOwnStudent =
+      Boolean(familyScope?.alunoIds.has(String(dbAluno.id))) ||
+      Boolean(dbAluno.matricula && familyScope?.alunoIds.has(String(dbAluno.matricula))) ||
       String(dbAluno.id) === String(user.id) ||
       (authAlunoId && (String(dbAluno.id) === authAlunoId || String(dbAluno.matricula) === authAlunoId)) ||
       (authMatricula && String(dbAluno.matricula) === authMatricula) ||
@@ -95,9 +98,9 @@ export async function POST(
     }
   }
 
-  const alunoId = dbAluno?.id || user.user_metadata?.aluno_id || user.id
+  const alunoId = dbAluno?.id || user.app_metadata?.aluno_id || user.id
   const alunoNome = dbAluno?.nome || user.user_metadata?.nome || user.email?.split('@')[0] || 'Aluno'
-  const alunoMatricula = dbAluno?.matricula || user.user_metadata?.matricula || ''
+  const alunoMatricula = dbAluno?.matricula || user.app_metadata?.matricula || ''
   const turmaId = dbAluno?.turma || prova.turmas[0] || ''
 
   // 2. Fetch existing attempts for this student

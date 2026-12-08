@@ -51,7 +51,7 @@ export async function POST(request: Request) {
     }
 
     // Valida o token criptográfico emitido após o sucesso do OTP
-    const verification = verifyCreationToken(creationToken)
+    const verification = await verifyCreationToken(creationToken)
     if (!verification.valid || !verification.user) {
       return NextResponse.json(
         { error: verification.error || 'Token de autorização expirou. Reinicie o Primeiro Acesso.' },

@@ -19,6 +19,7 @@ interface DestinatariosModalProps {
   initialSelected?: {id: string, name: string, type?: 'turma' | 'funcionario' | 'aluno' | 'grupo'}[]
   allowedTurmasIds?: string[]
   allowedGruposIds?: string[]
+  initialAno?: string
   currentUserId?: string
   hideFilterTabs?: boolean
   hideAllColabsButton?: boolean
@@ -320,8 +321,15 @@ function isEquipeEscolarGrupo(g: any): boolean {
   if (
     g.isEquipeEscolar === true || g.isEquipeEscolar === 'true' || g.isEquipeEscolar === 1 ||
     g.dados?.isEquipeEscolar === true || g.dados?.isEquipeEscolar === 'true' || g.dados?.isEquipeEscolar === 1 ||
-    g.ano === 'Equipe Escolar' || g.dados?.ano === 'Equipe Escolar'
+    g.ano === 'Equipe Escolar' || g.dados?.ano === 'Equipe Escolar' ||
+    g.tipo === 'equipe' || g.dados?.tipo === 'equipe'
   ) return true
+
+  // Grupos sincronizados de turmas acadêmicas do ERP nunca devem ser classificados como Equipe Escolar
+  // apenas por estarem sem alunosIds diretos ou por heurística de nome.
+  const isSyncedTurma = Boolean(g.syncId || String(g.id || '').startsWith('sync-'))
+  if (isSyncedTurma) return false
+
   const n = String(g.nome || '').toLowerCase()
   if (
     n.includes('coordenação') ||
@@ -364,6 +372,7 @@ export function DestinatariosModal({
   initialSelected = [], 
   allowedTurmasIds, 
   allowedGruposIds, 
+  initialAno,
   currentUserId,
   hideFilterTabs = false,
   hideAllColabsButton = false
@@ -387,6 +396,15 @@ export function DestinatariosModal({
   const [alunos = [], _setA, { loading: loadingAlunos }] = useSupabaseArray<any>('alunos/lightweight?limit=2000', [], { enabled: isOpen })
   const [colaboradores = [], _setC, { loading: loadingColabs }] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000', [], { enabled: isOpen })
 
+  const anoVigenteCfg = useMemo(() => {
+    const vigente = (data?.cfgCalendarioLetivo || []).find((c: any) =>
+      c?.isVigente === true ||
+      c?.isVigente === 'true' ||
+      String(c?.status || '').toLowerCase() === 'aberto'
+    )
+    return vigente?.ano ? String(vigente.ano) : ''
+  }, [data?.cfgCalendarioLetivo])
+
   // As turmas da Agenda Digital são estritamente os grupos ativos da Gestão de Turmas (Imagem 2)
   const turmas = useMemo(() => {
     const digitalTurmaGroups = (gruposManuais || []).filter((g: any) => !isEquipeEscolarGrupo(g))
@@ -398,9 +416,12 @@ export function DestinatariosModal({
         const rawTurmaId = syncId ? syncId.replace(/^sync-/, '') : g.id
         const matchedErp = rawTurmas.find((t: any) => String(t.id) === rawTurmaId || String(t.nome).trim().toLowerCase() === String(g.nome).trim().toLowerCase())
         
-        const ano = g.ano !== undefined && g.ano !== null && String(g.ano) !== '' 
-          ? String(g.ano) 
-          : (matchedErp?.ano ? String(matchedErp.ano) : (matchedErp?.anoLetivo || '2026'))
+        const rawGroupAno = g.ano !== undefined && g.ano !== null && String(g.ano).trim() !== ''
+          ? String(g.ano).trim()
+          : (g.anoLetivo || g.ano_letivo || g.dados?.anoLetivo || '')
+        const ano = rawGroupAno
+          ? String(rawGroupAno)
+          : (matchedErp?.ano ? String(matchedErp.ano) : (matchedErp?.anoLetivo || matchedErp?.ano_letivo || matchedErp?.dados?.anoLetivo || anoVigenteCfg || new Date().getFullYear().toString()))
 
         return {
           id: rawTurmaId,
@@ -434,7 +455,7 @@ export function DestinatariosModal({
     }
 
     return sourceList
-  }, [gruposManuais, rawTurmas, allowedTurmasIds ? JSON.stringify(allowedTurmasIds) : null])
+  }, [gruposManuais, rawTurmas, anoVigenteCfg, allowedTurmasIds ? JSON.stringify(allowedTurmasIds) : null])
 
   // Safety fallback: evita ficar eternamente preso se uma escola não tiver alunos no banco
   const [loadTimeoutPassed, setLoadTimeoutPassed] = useState(false)
@@ -464,18 +485,26 @@ export function DestinatariosModal({
   const availableAnos = useMemo(() => {
     const anos = new Set<string>()
     turmas.forEach((t: any) => {
-      const a = t?.ano !== undefined ? String(t.ano) : (t.anoLetivo || t.ano_letivo || t.dados?.anoLetivo || '')
-      if (a) anos.add(a)
+      const a = String(t?.ano !== undefined ? t.ano : (t.anoLetivo || t.ano_letivo || t.dados?.anoLetivo || '')).trim()
+      if (a && a.toLowerCase() !== 'todos' && a.toLowerCase() !== 'equipe escolar') {
+        anos.add(a)
+      }
     })
     return Array.from(anos).sort((a, b) => b.localeCompare(a))
   }, [turmas])
 
   const defaultAno = useMemo(() => {
     if (availableAnos.length === 0) return ''
+    if (initialAno && initialAno !== 'todos' && availableAnos.includes(String(initialAno))) {
+      return String(initialAno)
+    }
+    if (anoVigenteCfg && availableAnos.includes(anoVigenteCfg)) {
+      return anoVigenteCfg
+    }
     const currentYear = new Date().getFullYear().toString()
     if (availableAnos.includes(currentYear)) return currentYear
     return availableAnos[0] || ''
-  }, [availableAnos])
+  }, [availableAnos, initialAno, anoVigenteCfg])
 
   const effectiveAno = selectedAno || defaultAno
 
@@ -483,8 +512,8 @@ export function DestinatariosModal({
     if (availableAnos.length === 0) return turmas
     if (!effectiveAno) return turmas
     return turmas.filter((t: any) => {
-      const a = t?.ano !== undefined ? String(t.ano) : (t.anoLetivo || t.ano_letivo || t.dados?.anoLetivo || '')
-      return a === effectiveAno
+      const a = String(t?.ano !== undefined ? t.ano : (t.anoLetivo || t.ano_letivo || t.dados?.anoLetivo || '')).trim()
+      return !a || a.toLowerCase() === 'todos' || a === effectiveAno
     })
   }, [turmas, effectiveAno, availableAnos])
 
@@ -816,9 +845,9 @@ export function DestinatariosModal({
       const isGlobal = g.isGlobalAccess === true || g.isGlobalAccess === 'true' || g.isGlobalAccess === 1
       if (isSyncedTurma && !isGlobal) return false
       if (allowedGruposIds && !allowedGruposIds.includes(String(g.id))) return false
-      if (selectedAno) {
-        const a = g?.ano !== undefined ? String(g.ano) : (g.anoLetivo || g.ano_letivo || g.dados?.anoLetivo || '')
-        if (a && a !== selectedAno) return false
+      if (effectiveAno) {
+        const a = String(g?.ano !== undefined ? g.ano : (g.anoLetivo || g.ano_letivo || g.dados?.anoLetivo || '')).trim()
+        if (a && a.toLowerCase() !== 'todos' && a !== effectiveAno) return false
       }
       return true
     })
@@ -881,7 +910,7 @@ export function DestinatariosModal({
     }
 
     return { turmasListItems: items, turmasLeafIds: leafIds }
-  }, [filteredTurmas, gruposManuais, allowedGruposIds ? JSON.stringify(allowedGruposIds) : null, selectedAno, alunosByTurmaRef, alunosById, colaboradoresById, colaboradoresByTurmaId, isLoadingData])
+  }, [filteredTurmas, gruposManuais, allowedGruposIds ? JSON.stringify(allowedGruposIds) : null, effectiveAno, selectedAno, alunosByTurmaRef, alunosById, colaboradoresById, colaboradoresByTurmaId, isLoadingData])
 
   // 2. Grupos Exclusivos da Equipe Escolar
   const { equipeListItems, equipeLeafIds, allSchoolColabs } = useMemo(() => {

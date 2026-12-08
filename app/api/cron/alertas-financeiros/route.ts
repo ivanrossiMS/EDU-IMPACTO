@@ -54,10 +54,6 @@ async function verifyCallerAuth(request: Request): Promise<{ authorized: boolean
     return { authorized: true }
   }
 
-  if (!process.env.CRON_SECRET && request.headers.get('x-vercel-cron') === '1') {
-    return { authorized: true }
-  }
-
   // 2. Chamadas em ambiente de desenvolvimento local
   const host = request.headers.get('host') || ''
   if (process.env.NODE_ENV === 'development' && (host.includes('localhost') || host.includes('127.0.0.1'))) {

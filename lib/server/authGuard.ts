@@ -579,9 +579,9 @@ export async function resolveFamilyScope(user: any): Promise<{ alunoIds: Set<str
     const candidateAlunoIds = new Set<string>()
     const responsavelIds = new Set<string>()
 
-    const metaAlunoId = String(user.user_metadata?.aluno_id || user.app_metadata?.aluno_id || '').trim()
-    const metaRespId = String(user.user_metadata?.responsavel_id || user.app_metadata?.responsavel_id || '').trim()
-    const metaMatricula = String(user.user_metadata?.matricula || user.app_metadata?.matricula || '').trim()
+    const metaAlunoId = String(user.app_metadata?.aluno_id || '').trim()
+    const metaRespId = String(user.app_metadata?.responsavel_id || '').trim()
+    const metaMatricula = String(user.app_metadata?.matricula || '').trim()
     const rawEmail = String(user.email || '').trim().toLowerCase()
     const isVirtualStudentEmail =
       rawEmail.endsWith('@impactoedu.local') || rawEmail.endsWith('@aluno.impacto.edu.br')

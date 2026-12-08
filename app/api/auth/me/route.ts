@@ -164,21 +164,22 @@ export async function GET(request: Request) {
   };
 
   const fetchDbResp = async (extraRespId?: string): Promise<any> => {
-    const targetRespId = extraRespId || user.user_metadata?.responsavel_id;
+    const targetRespId = extraRespId || user.app_metadata?.responsavel_id;
     try {
-      const respConds: string[] = [];
-      if (targetRespId) respConds.push(`id.eq.${targetRespId}`);
-      if (user.email) respConds.push(`email.ilike.${user.email.trim()}`);
+      const respConds: string[] = [`auth_id.eq."${String(user.id).replace(/"/g, '')}"`, `id.eq."${String(user.id).replace(/"/g, '')}"`];
+      if (targetRespId) respConds.push(`id.eq."${String(targetRespId).replace(/"/g, '')}"`);
+      if (user.email) respConds.push(`email.ilike."${user.email.trim().replace(/"/g, '')}"`);
       if (respConds.length > 0) {
         const { data } = await supabaseAdmin
           .from('responsaveis')
-          .select('id, nome, email, dados')
+          .select('id, auth_id, nome, email, dados')
           .or(respConds.join(','))
           .limit(5);
         const rows = Array.isArray(data) ? data : [];
         return (
+          rows.find((r: any) => String(r.auth_id || '').trim() === String(user.id).trim() || String(r.id).trim() === String(user.id).trim()) ||
           rows.find((r: any) => String(r.email || '').trim().toLowerCase() === cleanUserEmail) ||
-          rows.find((r: any) => !r.email && String(r.id) === String(targetRespId)) ||
+          rows.find((r: any) => !r.email && targetRespId && String(r.id) === String(targetRespId)) ||
           null
         );
       }
@@ -187,11 +188,11 @@ export async function GET(request: Request) {
   };
 
   const fetchDbAluno = async (extraAlunoId?: string): Promise<any> => {
-    const targetAlunoId = extraAlunoId || user.user_metadata?.aluno_id;
+    const targetAlunoId = extraAlunoId || user.app_metadata?.aluno_id;
     try {
-      const alunoConds: string[] = [];
-      if (targetAlunoId) alunoConds.push(`id.eq.${targetAlunoId}`);
-      if (user.email && !isVirtualStudentEmail) alunoConds.push(`email.ilike.${user.email.trim()}`);
+      const alunoConds: string[] = [`id.eq."${String(user.id).replace(/"/g, '')}"`, `dados->>auth_id.eq."${String(user.id).replace(/"/g, '')}"`];
+      if (targetAlunoId) alunoConds.push(`id.eq."${String(targetAlunoId).replace(/"/g, '')}"`);
+      if (user.email && !isVirtualStudentEmail) alunoConds.push(`email.ilike."${user.email.trim().replace(/"/g, '')}"`);
       if (alunoConds.length > 0) {
         const { data } = await supabaseAdmin
           .from('alunos')
@@ -204,7 +205,7 @@ export async function GET(request: Request) {
             const aEmail = String(a.email || a.dados?.email || '').trim().toLowerCase();
             return isVirtualStudentEmail
               ? String(a.id) === String(targetAlunoId)
-              : aEmail === cleanUserEmail || (!aEmail && String(a.id) === String(targetAlunoId));
+              : String(a.id) === String(user.id) || String(a.dados?.auth_id || '') === String(user.id) || aEmail === cleanUserEmail || (!aEmail && targetAlunoId && String(a.id) === String(targetAlunoId));
           }) || null
         );
       }
@@ -218,10 +219,10 @@ export async function GET(request: Request) {
     fetchDbAluno()
   ]);
 
-  if (dbUser?.dados?.responsavel_id && !dbResp && dbUser.dados.responsavel_id !== user.user_metadata?.responsavel_id) {
+  if (dbUser?.dados?.responsavel_id && !dbResp && dbUser.dados.responsavel_id !== user.app_metadata?.responsavel_id) {
     dbResp = await fetchDbResp(dbUser.dados.responsavel_id);
   }
-  if (dbUser?.dados?.aluno_id && !dbAluno && dbUser.dados.aluno_id !== user.user_metadata?.aluno_id) {
+  if (dbUser?.dados?.aluno_id && !dbAluno && dbUser.dados.aluno_id !== user.app_metadata?.aluno_id) {
     dbAluno = await fetchDbAluno(dbUser.dados.aluno_id);
   }
 

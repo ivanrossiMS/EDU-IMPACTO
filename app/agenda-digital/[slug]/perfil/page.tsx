@@ -647,12 +647,30 @@ export default function ADPerfilPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [field]: value })
       })
-      if (!res.ok) throw new Error('Falha ao salvar')
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}))
+        throw new Error(errData.error || 'Falha ao salvar')
+      }
 
-      queryClient.setQueryData(['aluno', slug], (old: any) => {
+      const json = await res.json().catch(() => ({}))
+      const savedValue = json?.data?.[field] ?? value
+
+      queryClient.setQueriesData({ queryKey: ['aluno', slug] }, (old: any) => {
         if (!old?.data) return old
-        return { ...old, data: { ...old.data, [field]: value } }
+        return {
+          ...old,
+          data: {
+            ...old.data,
+            [field]: savedValue,
+            dados: {
+              ...(old.data.dados || {}),
+              [field]: savedValue,
+              ...(field === 'telefone' ? { celular: savedValue } : {}),
+            },
+          },
+        }
       })
+      queryClient.invalidateQueries({ queryKey: ['aluno', slug] })
 
       if (field === 'email') setIsEditingEmail(false)
       if (field === 'telefone') setIsEditingPhone(false)

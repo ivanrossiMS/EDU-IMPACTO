@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireStaff } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireAuth(request)
+  const { errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   try {

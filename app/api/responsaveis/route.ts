@@ -227,20 +227,24 @@ export async function GET(request: Request) {
     }
 
     if (search) {
-      const searchClean = search.trim()
-      const cleanDigits = searchClean.replace(/\D/g, '')
-      if (cleanDigits.length >= 3) {
-        query = query.or(`nome.ilike.%${searchClean}%,email.ilike.%${searchClean}%,telefone.ilike.%${searchClean}%,rfid.ilike.%${searchClean}%,dados->>cpf.ilike.%${cleanDigits}%`)
-      } else {
-        query = query.or(`nome.ilike.%${searchClean}%,email.ilike.%${searchClean}%,telefone.ilike.%${searchClean}%,rfid.ilike.%${searchClean}%`)
+      const searchClean = search.trim().replace(/[,()"'\\]/g, ' ').replace(/\s+/g, ' ').trim()
+      const cleanDigits = search.replace(/\D/g, '')
+      if (searchClean) {
+        if (cleanDigits.length >= 3) {
+          query = query.or(`nome.ilike.%${searchClean}%,email.ilike.%${searchClean}%,telefone.ilike.%${searchClean}%,rfid.ilike.%${searchClean}%,dados->>cpf.ilike.%${cleanDigits}%`)
+        } else {
+          query = query.or(`nome.ilike.%${searchClean}%,email.ilike.%${searchClean}%,telefone.ilike.%${searchClean}%,rfid.ilike.%${searchClean}%`)
+        }
       }
     }
 
     if (rfid) {
-      const cleanRfid = rfid.trim()
-      const strippedRfid = cleanRfid.replace(/^0+/, '') || cleanRfid
-      const paddedRfid = strippedRfid.padStart(10, '0')
-      query = query.or(`rfid.eq.${cleanRfid},rfid.eq.${strippedRfid},rfid.eq.${paddedRfid}`)
+      const cleanRfid = rfid.trim().replace(/[^a-zA-Z0-9_-]/g, '')
+      if (cleanRfid) {
+        const strippedRfid = cleanRfid.replace(/^0+/, '') || cleanRfid
+        const paddedRfid = strippedRfid.padStart(10, '0')
+        query = query.or(`rfid.eq."${cleanRfid}",rfid.eq."${strippedRfid}",rfid.eq."${paddedRfid}"`)
+      }
     }
 
     let queryExec = query.order('nome')

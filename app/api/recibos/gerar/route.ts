@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireFinanceOrAdmin } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { createClient } from '@supabase/supabase-js'
 import { randomUUID } from 'crypto'
@@ -55,7 +55,7 @@ async function getNextReceiptNumber(supabase: ReturnType<typeof createClient>): 
 }
 
 export async function POST(req: NextRequest) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireFinanceOrAdmin(req)
   if (errorResponse) return errorResponse
 
   try {

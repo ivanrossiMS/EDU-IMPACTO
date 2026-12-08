@@ -94,7 +94,7 @@ export async function GET(request: Request) {
                     id: r.id,
                     nome: r.nome,
                     cargo: r.cargo,
-                    cpf: r.cpf,
+                    cpf: r.cpf ? maskCpf(r.cpf) : null,
                     estiloCaligrafico: estilo,
                     assinaturaBase64: estilo === 'custom' ? (matchPos?.assinaturaBase64 || r.assinaturaBase64 || null) : null,
                   }

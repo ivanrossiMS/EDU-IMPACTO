@@ -17,6 +17,9 @@ export const dynamic = 'force-dynamic'
 const isValidEmail = (email: string) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && !email.endsWith('@impactoedu.local')
 
+const OTP_COOLDOWN_MS = 60 * 1000
+const otpSendCooldownMap = new Map<string, number>()
+
 export async function POST(request: Request) {
   try {
     const { query } = await request.json().catch(() => ({}))
@@ -32,6 +35,26 @@ export async function POST(request: Request) {
         { error: 'Informe um e-mail válido (ex: seu.nome@exemplo.com).' },
         { status: 400 }
       )
+    }
+
+    const clientIp = (request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown').split(',')[0].trim()
+    const nowMs = Date.now()
+    for (const [k, exp] of otpSendCooldownMap.entries()) {
+      if (exp <= nowMs) otpSendCooldownMap.delete(k)
+    }
+    const emailCooldownUntil = otpSendCooldownMap.get(`email:${q}`) || 0
+    const ipCooldownUntil = otpSendCooldownMap.get(`ip:${clientIp}`) || 0
+    const activeUntil = Math.max(emailCooldownUntil, ipCooldownUntil)
+    if (activeUntil > nowMs) {
+      const waitSecs = Math.max(1, Math.ceil((activeUntil - nowMs) / 1000))
+      return NextResponse.json(
+        { error: `Aguarde ${waitSecs} segundos antes de solicitar um novo código.`, cooldownSeconds: waitSecs },
+        { status: 429 }
+      )
+    }
+    otpSendCooldownMap.set(`email:${q}`, nowMs + OTP_COOLDOWN_MS)
+    if (clientIp !== 'unknown') {
+      otpSendCooldownMap.set(`ip:${clientIp}`, nowMs + 10_000)
     }
 
     const supabaseAdmin = getAdminClient()
@@ -83,7 +106,6 @@ export async function POST(request: Request) {
             error:
               "Sua senha já foi configurada. Acesse pelo Login normal ou use 'Esqueci minha senha' para redefinir.",
             alreadyConfigured: true,
-            user: userPayload,
           },
           { status: 409 }
         )

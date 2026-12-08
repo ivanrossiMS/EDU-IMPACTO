@@ -99,7 +99,7 @@ function AgendaDigitalIndexContent() {
       if (isAdmin) {
         router.replace('/agenda-digital/selecionar-perfil-admin');
       } else if (isStaff && !hasDualRole) {
-        router.replace(`/agenda-digital/colaborador/${redirect}${paramStr}`);
+        router.replace(searchParams.get('redirect') ? `/agenda-digital/colaborador/${redirect}${paramStr}` : `/agenda-digital/colaborador${paramStr}`);
       } else {
         router.replace(`/agenda-digital/selecionar-aluno${paramStr}`);
       }
@@ -124,7 +124,7 @@ function AgendaDigitalIndexContent() {
       // Se o destino for colaborador explicitamente
       if (perfilDestino === 'colaborador') {
         clearTimeout(failsafeTimer);
-        router.replace(`/agenda-digital/colaborador/${redirect}${paramStr}`);
+        router.replace(searchParams.get('redirect') ? `/agenda-digital/colaborador/${redirect}${paramStr}` : `/agenda-digital/colaborador${paramStr}`);
         return;
       }
       
@@ -141,7 +141,7 @@ function AgendaDigitalIndexContent() {
       // Se é colaborador puro (sem filhos/responsável vinculados), vai direto para colaborador sem esperar
       if (isStaff && !hasDualRole) {
         clearTimeout(failsafeTimer);
-        router.replace(`/agenda-digital/colaborador/${redirect}${paramStr}`);
+        router.replace(searchParams.get('redirect') ? `/agenda-digital/colaborador/${redirect}${paramStr}` : `/agenda-digital/colaborador${paramStr}`);
         return;
       }
 
@@ -196,7 +196,7 @@ function AgendaDigitalIndexContent() {
             return;
           }
           if (Array.isArray(data) && data.length === 0 && isStaff) {
-            router.replace(`/agenda-digital/colaborador/${redirect}${paramStr}`);
+            router.replace(searchParams.get('redirect') ? `/agenda-digital/colaborador/${redirect}${paramStr}` : `/agenda-digital/colaborador${paramStr}`);
             return;
           }
           if (Array.isArray(data) && data.length > 1) {
@@ -209,7 +209,7 @@ function AgendaDigitalIndexContent() {
           clearTimeout(failsafeTimer);
           console.error('Erro ao buscar alunos:', e);
           if (isStaff) {
-            router.replace(`/agenda-digital/colaborador/${redirect}${paramStr}`);
+            router.replace(searchParams.get('redirect') ? `/agenda-digital/colaborador/${redirect}${paramStr}` : `/agenda-digital/colaborador${paramStr}`);
           } else {
             router.replace(`/agenda-digital/selecionar-aluno${paramStr}`);
           }

@@ -15,6 +15,34 @@ export const dynamic = 'force-dynamic'
 const isValidEmail = (email: string) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && !email.endsWith('@impactoedu.local')
 
+const LOGIN_WINDOW_MS = 5 * 60 * 1000
+const LOGIN_MAX_FAILURES = 10
+const loginFailureMap = new Map<string, { count: number; resetAt: number }>()
+
+function checkLoginRateLimit(key: string): number | null {
+  const now = Date.now()
+  const entry = loginFailureMap.get(key)
+  if (!entry || entry.resetAt <= now) {
+    if (entry) loginFailureMap.delete(key)
+    return null
+  }
+  if (entry.count >= LOGIN_MAX_FAILURES) {
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
+  }
+  return null
+}
+
+function recordLoginFailure(key: string) {
+  const now = Date.now()
+  if (loginFailureMap.size > 2000) loginFailureMap.clear()
+  const entry = loginFailureMap.get(key)
+  if (!entry || entry.resetAt <= now) {
+    loginFailureMap.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS })
+  } else {
+    entry.count += 1
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const { email: rawLogin, password, keepConnected } = await request.json()
@@ -24,6 +52,16 @@ export async function POST(request: NextRequest) {
     }
 
     const loginInput = rawLogin.trim().toLowerCase()
+    const clientIp = (request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown').split(',')[0].trim()
+    const waitEmail = checkLoginRateLimit(`email:${loginInput}`)
+    const waitIp = clientIp !== 'unknown' ? checkLoginRateLimit(`ip:${clientIp}`) : null
+    const waitSecs = Math.max(waitEmail || 0, waitIp || 0)
+    if (waitSecs > 0) {
+      return NextResponse.json(
+        { error: `Muitas tentativas de login. Aguarde ${waitSecs} segundos e tente novamente.` },
+        { status: 429 }
+      )
+    }
 
     if (!isValidEmail(loginInput)) {
       return NextResponse.json(
@@ -57,7 +95,7 @@ export async function POST(request: NextRequest) {
       supabaseAdmin
         .from('alunos')
         .select('id, nome, email, matricula, status, foto, dados')
-        .or(`email.ilike.${loginInput},dados->>email.ilike.${loginInput}`)
+        .or(`email.ilike."${loginInput.replace(/"/g, '')}",dados->>email.ilike."${loginInput.replace(/"/g, '')}"`)
         .limit(5)
         .then(r => r.data || []),
     ])
@@ -249,11 +287,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Erro de conexão com o banco de dados (Timeout 522). O projeto no Supabase pode estar acordando ou em pausa. Verifique o painel do Supabase.' }, { status: 504 })
       }
 
-      // Friendly messages per user type
-      if (userType === 'aluno') {
-        return NextResponse.json({ error: 'E-mail ou senha incorreta. Se nunca acessou, clique em "Primeiro Acesso".' }, { status: 200 })
-      }
-      return NextResponse.json({ error: 'Credenciais inválidas.' }, { status: 200 })
+      recordLoginFailure(`email:${loginInput}`)
+      if (clientIp !== 'unknown') recordLoginFailure(`ip:${clientIp}`)
+      return NextResponse.json({ error: 'E-mail ou senha incorretos. Se nunca acessou, clique em "Primeiro Acesso".' }, { status: 200 })
     }
 
     // ── Enrich metadata & Database validation based on actual DB tables ──────────────────────────

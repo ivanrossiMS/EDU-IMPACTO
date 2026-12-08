@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
-import { requireAuth } from '@/lib/server/authGuard'
+import { resolveUserRole, getAuthorizedAlunoIdsForUser } from '@/lib/server/authGuard'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
 export const dynamic = 'force-dynamic'
@@ -9,8 +9,8 @@ const anivCache = new Map<string, { data: any, expires: number }>()
 const anivInflight = new Map<string, Promise<any>>()
 
 export async function GET(req: Request) {
-  const { errorResponse } = await requireAuth(req)
-  if (errorResponse) return errorResponse
+  const { user, isStaff, errorResponse } = await resolveUserRole(req)
+  if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
   try {
     const { searchParams } = new URL(req.url)
@@ -168,6 +168,11 @@ export async function GET(req: Request) {
     }
 
     const payload = await promise
+    if (!isStaff) {
+      const allowedIds = await getAuthorizedAlunoIdsForUser(user)
+      const filtered = (payload.data || []).filter((a: any) => allowedIds.has(String(a.id)))
+      return NextResponse.json({ data: filtered, meta: { total: filtered.length } })
+    }
     return NextResponse.json(payload)
   } catch (err: any) {
     console.error('[API alunos/aniversariantes] Error:', err)

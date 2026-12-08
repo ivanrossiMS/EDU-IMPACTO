@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAuth, getAuthorizedAlunoIdsForUser, getAuthorizedResponsavelIdsForUser } from '@/lib/server/authGuard'
+import { requireAuth, getAuthorizedAlunoIdsForUser, getAuthorizedResponsavelIdsForUser, fetchAuthoritativeSystemUser } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { sendAgendaPushNotification, getComentariosComunicadosConfig } from '@/lib/server/agendaNotifications'
 import { getColaboradorIds, getInstitutionalMasterAdminIds } from '@/lib/server/notificationHelper'
@@ -36,62 +36,31 @@ async function checkIsStaffOrAuthor({
   groupedAutorId?: string | null;
   espelharColabId?: string | null;
 }): Promise<{ isStaff: boolean; isAuthor: boolean; canViewAllThreads: boolean }> {
-  const perfil = user.user_metadata?.perfil || '';
-  const cargo = user.user_metadata?.cargo || '';
-  const pNorm = normalizeRole(perfil);
-  const cNorm = normalizeRole(cargo);
+  const dbUser = await fetchAuthoritativeSystemUser(user);
+  const isActiveDbUser = Boolean(dbUser && String(dbUser.status || 'ativo').trim().toLowerCase() !== 'inativo');
+  const dbUserPerfil = isActiveDbUser ? normalizeRole(dbUser?.perfil) : '';
+  const dbUserCargo = isActiveDbUser ? normalizeRole(dbUser?.cargo) : '';
+  const dbUserId = isActiveDbUser ? String(dbUser?.id || '') : '';
+  const dbUserNome = isActiveDbUser ? String(dbUser?.nome || '') : '';
+  const dbColabId = isActiveDbUser ? String(dbUser?.dados?.colaborador_id || dbUser?.dados?.uid_legacy || '') : '';
 
-  const hasStaffKeyword = STAFF_KEYWORDS.some(kw => pNorm.includes(kw) || cNorm.includes(kw));
-
-  const isFamilyOrStudent = 
-    (pNorm === 'familia' || pNorm === 'responsavel' || pNorm === 'aluno' || cNorm === 'responsavel' || cNorm === 'aluno') &&
-    !user.user_metadata?.colaborador_id &&
-    !user.user_metadata?.system_user_id &&
-    !hasStaffKeyword;
-
-  let isStaff = !isFamilyOrStudent && (
-    hasStaffKeyword || 
-    Boolean(user.user_metadata?.colaborador_id || user.user_metadata?.system_user_id || user.user_metadata?.uid_legacy)
+  const isStaff = isActiveDbUser && !(
+    dbUserPerfil === 'familia' ||
+    dbUserPerfil === 'responsavel' ||
+    dbUserPerfil === 'aluno' ||
+    dbUserCargo === 'responsavel' ||
+    dbUserCargo === 'aluno'
   );
-
-  let dbUserPerfil = '';
-  let dbUserCargo = '';
-  let dbUserId = '';
-  let dbUserNome = '';
-  let dbColabId = '';
-  if (!isFamilyOrStudent) {
-    try {
-      const { data: dbUser } = await supabase
-        .from('system_users')
-        .select('id, nome, perfil, cargo, status, dados')
-        .or(`id.eq."${user.id}",auth_id.eq."${user.id}",email.ilike."${user.email || ''}"`)
-        .eq('status', 'ativo')
-        .maybeSingle();
-
-      if (dbUser) {
-        isStaff = true;
-        dbUserId = String(dbUser.id || '');
-        dbUserNome = String(dbUser.nome || '');
-        dbColabId = String(dbUser.dados?.colaborador_id || dbUser.dados?.uid_legacy || '');
-        dbUserPerfil = normalizeRole(dbUser.perfil);
-        dbUserCargo = normalizeRole(dbUser.cargo);
-      }
-    } catch (e) {
-      console.warn('Erro ao checar system_users:', e);
-    }
-  }
 
   const perfisAdmin = ['diretor geral', 'diretora geral', 'administrador', 'admin', 'master', 'direcao', 'diretor(a)', 'adm'];
   const cargosAdmin = ['administrador master', 'diretor geral', 'diretora geral', 'direcao', 'diretor(a)', 'administrador', 'admin', 'master', 'adm'];
   const isAdmin = isStaff && (
-    perfisAdmin.includes(pNorm) ||
-    cargosAdmin.includes(cNorm) ||
     perfisAdmin.includes(dbUserPerfil) ||
     cargosAdmin.includes(dbUserCargo) ||
-    pNorm.includes('administrador master') ||
-    cNorm.includes('administrador master') ||
-    pNorm.includes('diretor geral') ||
-    cNorm.includes('diretor geral')
+    dbUserPerfil.includes('administrador master') ||
+    dbUserCargo.includes('administrador master') ||
+    dbUserPerfil.includes('diretor geral') ||
+    dbUserCargo.includes('diretor geral')
   );
 
   let isAuthor = false;
@@ -105,12 +74,6 @@ async function checkIsStaffOrAuthor({
       dbUserId.replace(/^f_?/, ''),
       dbColabId,
       dbColabId.replace(/^f_?/, ''),
-      String(user.user_metadata?.colaborador_id || ''),
-      String(user.user_metadata?.colaborador_id || '').replace(/^f_?/, ''),
-      String(user.user_metadata?.system_user_id || ''),
-      String(user.user_metadata?.system_user_id || '').replace(/^f_?/, ''),
-      String(user.user_metadata?.uid_legacy || ''),
-      String(user.user_metadata?.uid_legacy || '').replace(/^f_?/, ''),
       String(effectiveEspelhar || ''),
       String(effectiveEspelhar || '').replace(/^f_?/, '')
     ].filter(Boolean).map(s => s.toLowerCase()));

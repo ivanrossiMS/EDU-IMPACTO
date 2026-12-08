@@ -95,10 +95,11 @@ export async function GET(request: Request) {
     let studentIdsToMatch = studentId ? [String(studentId).trim()] : []
     if (studentId) {
       // Obter id e matricula para filtrar de forma completa e resiliente
+      const safeStudentId = String(studentId).replace(/"/g, '').trim()
       const { data: dbAluno } = await supabase
         .from('alunos')
         .select('id, matricula')
-        .or(`id.eq.${studentId},matricula.eq.${studentId}`)
+        .or(`id.eq."${safeStudentId}",matricula.eq."${safeStudentId}"`)
         .limit(1)
         .maybeSingle()
 
@@ -127,7 +128,7 @@ export async function GET(request: Request) {
           return NextResponse.json({ error: 'Autenticação necessária para consultar chamadas deste aluno.' }, { status: 401 })
         }
         const { checkResponsavelRelationship } = await import('@/lib/server/notificationHelper')
-        const checkId = user.user_metadata?.responsavel_id || user.user_metadata?.aluno_id || user.id
+        const checkId = user.app_metadata?.responsavel_id || user.app_metadata?.aluno_id || user.id
         
         let hasAccess = false
         for (const targetId of studentIdsToMatch) {

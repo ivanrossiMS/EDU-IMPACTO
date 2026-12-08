@@ -4,11 +4,13 @@ import { performLogout } from "@/lib/auth/logout";
 import { useApp } from '@/lib/context'
 import { useState, useEffect } from 'react'
 import { getInitials } from '@/lib/utils'
-import { ChevronDown, LogOut, ArrowLeftRight, MonitorSmartphone, Sliders, Sparkles } from 'lucide-react'
+import { ChevronDown, LogOut, ArrowLeftRight, MonitorSmartphone, Sliders, Sparkles, Lock } from 'lucide-react'
 import { useRouter, usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { LoadingGlass } from '@/components/LoadingGlass'
 import { hideSplashScreen } from '@/lib/capacitor/splash'
+import { useEquipeMenuPermissions } from '@/lib/agenda/useEquipeMenuPermissions'
+import { getAdminPageKeyFromPath } from '@/lib/agenda/equipePerfis'
 
 const SECTION_LABELS: Record<string, { title: string; subtitle: string }> = {
   '/agenda-digital/admin': { title: 'Painel de Controle', subtitle: 'Visão executiva e operacional em tempo real' },
@@ -35,12 +37,24 @@ export default function AgendaDigitalAdminLayout({
   const [showUserMenu, setShowUserMenu] = useState(false)
   const router = useRouter()
   const pathname = usePathname()
+  const {
+    isRoleAdmin,
+    hasAnyAdminPageAccess,
+    canAccessAdminPage,
+    firstAllowedAdminPage,
+    firstAllowedColaboradorPage,
+    userEquipes,
+    permissionsReady,
+  } = useEquipeMenuPermissions()
 
   const allowed = ['Direção', 'Administrador', 'Diretor Geral', 'Administrador Master']
   const p = currentUser?.perfil
   const cargo = currentUser?.cargo
   const isActiveStatus = String((currentUser as any)?.status || 'ativo').trim().toLowerCase() !== 'inativo'
-  const isAllowed = Boolean(currentUser && isActiveStatus && (allowed.includes(p as string) || allowed.includes(cargo as string)))
+  const isStaff = Boolean(currentUser && isActiveStatus && !['Família', 'Responsável', 'Aluno'].includes(p || '') && !['Responsável', 'Aluno'].includes(cargo || ''))
+  const isRoleAllowed = Boolean(currentUser && isActiveStatus && (allowed.includes(p as string) || allowed.includes(cargo as string)))
+  const isAllowed = Boolean(isRoleAllowed || isRoleAdmin || (isStaff && permissionsReady && hasAnyAdminPageAccess))
+  const awaitingTeamCheck = Boolean(currentUser && isStaff && !isRoleAllowed && !permissionsReady)
 
   useEffect(() => {
     if (!hydrated) return;
@@ -48,17 +62,17 @@ export default function AgendaDigitalAdminLayout({
       router.replace('/login')
       return;
     }
+    if (awaitingTeamCheck) return;
     if (!isAllowed) {
-      const isStaff = !['Família', 'Responsável', 'Aluno'].includes(p || '') && !['Responsável', 'Aluno'].includes(cargo || '');
       if (isStaff) {
-        router.replace('/agenda-digital/colaborador/comunicados')
+        router.replace(firstAllowedColaboradorPage?.href || '/agenda-digital/colaborador/comunicados')
       } else {
         router.replace('/agenda-digital/selecionar-aluno')
       }
       return;
     }
     hideSplashScreen(300)
-  }, [hydrated, currentUser, isAllowed, p, cargo, router])
+  }, [hydrated, currentUser, isAllowed, awaitingTeamCheck, isStaff, firstAllowedColaboradorPage, router])
 
   const { setLoadingPath } = useApp()
   const handleLogout = async () => {
@@ -66,9 +80,16 @@ export default function AgendaDigitalAdminLayout({
     await performLogout()
   }
 
-  if (!hydrated || !isAllowed) {
+  if (!hydrated || awaitingTeamCheck || !isAllowed) {
     return <LoadingGlass />
   }
+
+  const currentAdminPageKey = getAdminPageKeyFromPath(pathname)
+  const isAdminRouteRestricted = Boolean(
+    permissionsReady &&
+    currentAdminPageKey &&
+    !canAccessAdminPage(currentAdminPageKey)
+  )
 
   const nomeUsuario = currentUser?.nome || 'Administrador'
   const initials = getInitials(nomeUsuario)
@@ -170,40 +191,44 @@ export default function AgendaDigitalAdminLayout({
         {/* Atalhos Rápidos + Usuário logado */}
         <div className="ad-admin-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           <div className="ad-admin-quick-topbar-links" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Link href="/agenda-digital/admin/espelhar" style={{ textDecoration: 'none' }}>
-              <button
-                type="button"
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px',
-                  borderRadius: 10, background: 'hsl(var(--bg-main))',
-                  border: '1px solid hsl(var(--border-subtle))',
-                  color: 'hsl(var(--text-muted))', fontSize: 12, fontWeight: 600,
-                  cursor: 'pointer', transition: 'all 0.15s'
-                }}
-                onMouseEnter={e => { e.currentTarget.style.color = '#6366f1'; e.currentTarget.style.borderColor = 'rgba(99,102,241,0.35)' }}
-                onMouseLeave={e => { e.currentTarget.style.color = 'hsl(var(--text-muted))'; e.currentTarget.style.borderColor = 'hsl(var(--border-subtle))' }}
-              >
-                <MonitorSmartphone size={14} />
-                <span>Espelhar</span>
-              </button>
-            </Link>
-            <Link href="/agenda-digital/admin/ajustes" style={{ textDecoration: 'none' }}>
-              <button
-                type="button"
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px',
-                  borderRadius: 10, background: 'hsl(var(--bg-main))',
-                  border: '1px solid hsl(var(--border-subtle))',
-                  color: 'hsl(var(--text-muted))', fontSize: 12, fontWeight: 600,
-                  cursor: 'pointer', transition: 'all 0.15s'
-                }}
-                onMouseEnter={e => { e.currentTarget.style.color = '#6366f1'; e.currentTarget.style.borderColor = 'rgba(99,102,241,0.35)' }}
-                onMouseLeave={e => { e.currentTarget.style.color = 'hsl(var(--text-muted))'; e.currentTarget.style.borderColor = 'hsl(var(--border-subtle))' }}
-              >
-                <Sliders size={14} />
-                <span>Ajustes</span>
-              </button>
-            </Link>
+            {canAccessAdminPage('admin:espelhar') && (
+              <Link href="/agenda-digital/admin/espelhar" style={{ textDecoration: 'none' }}>
+                <button
+                  type="button"
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px',
+                    borderRadius: 10, background: 'hsl(var(--bg-main))',
+                    border: '1px solid hsl(var(--border-subtle))',
+                    color: 'hsl(var(--text-muted))', fontSize: 12, fontWeight: 600,
+                    cursor: 'pointer', transition: 'all 0.15s'
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.color = '#6366f1'; e.currentTarget.style.borderColor = 'rgba(99,102,241,0.35)' }}
+                  onMouseLeave={e => { e.currentTarget.style.color = 'hsl(var(--text-muted))'; e.currentTarget.style.borderColor = 'hsl(var(--border-subtle))' }}
+                >
+                  <MonitorSmartphone size={14} />
+                  <span>Espelhar</span>
+                </button>
+              </Link>
+            )}
+            {canAccessAdminPage('admin:ajustes') && (
+              <Link href="/agenda-digital/admin/ajustes" style={{ textDecoration: 'none' }}>
+                <button
+                  type="button"
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px',
+                    borderRadius: 10, background: 'hsl(var(--bg-main))',
+                    border: '1px solid hsl(var(--border-subtle))',
+                    color: 'hsl(var(--text-muted))', fontSize: 12, fontWeight: 600,
+                    cursor: 'pointer', transition: 'all 0.15s'
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.color = '#6366f1'; e.currentTarget.style.borderColor = 'rgba(99,102,241,0.35)' }}
+                  onMouseLeave={e => { e.currentTarget.style.color = 'hsl(var(--text-muted))'; e.currentTarget.style.borderColor = 'hsl(var(--border-subtle))' }}
+                >
+                  <Sliders size={14} />
+                  <span>Ajustes</span>
+                </button>
+              </Link>
+            )}
           </div>
 
           <div style={{ position: 'relative' }}>
@@ -282,7 +307,80 @@ export default function AgendaDigitalAdminLayout({
 
       {/* Conteúdo Limpo */}
       <div className="ad-admin-layout-container">
-        {children}
+        {isAdminRouteRestricted ? (
+          <div style={{
+            background: '#ffffff',
+            borderRadius: 24,
+            border: '1px solid #e2e8f0',
+            padding: '48px 28px',
+            textAlign: 'center',
+            maxWidth: 560,
+            margin: '24px auto',
+            boxShadow: '0 10px 30px rgba(15, 23, 42, 0.05)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 14,
+          }}>
+            <div style={{
+              width: 60,
+              height: 60,
+              borderRadius: 18,
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#ef4444',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}>
+              <Lock size={26} />
+            </div>
+            <h3 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#0f172a', fontFamily: 'Outfit, sans-serif' }}>
+              Página Restrita para sua Equipe
+            </h3>
+            <p style={{ margin: 0, fontSize: 14, color: '#64748b', lineHeight: 1.55 }}>
+              Esta área administrativa está restrita para {userEquipes.length > 0 ? `a equipe ${userEquipes.map(e => e.nome).join(', ')}` : 'o seu perfil atual'}.
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
+              {firstAllowedAdminPage && (
+                <button
+                  type="button"
+                  onClick={() => router.replace(firstAllowedAdminPage.href)}
+                  style={{
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #4f46e5, #6366f1)',
+                    color: '#ffffff',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Ir para {firstAllowedAdminPage.shortLabel}
+                </button>
+              )}
+              {firstAllowedColaboradorPage && (
+                <button
+                  type="button"
+                  onClick={() => router.replace(firstAllowedColaboradorPage.href)}
+                  style={{
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#334155',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Área do Colaborador
+                </button>
+              )}
+            </div>
+          </div>
+        ) : children}
       </div>
 
       {/* Fechar menu ao clicar fora */}

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireAuth, fetchAuthoritativeSystemUser } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import {
@@ -13,16 +13,14 @@ import {
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
-async function checkIsAdmin(userId: string, userMetadata: any) {
-  const supabase = await createProtectedClient()
-  const { data: dbUser } = await supabase
-    .from('system_users')
-    .select('perfil, cargo')
-    .eq('id', userId)
-    .maybeSingle()
+async function checkIsAdmin(user: any) {
+  const dbUser = await fetchAuthoritativeSystemUser(user)
+  if (!dbUser || String(dbUser.status || 'ativo').trim().toLowerCase() === 'inativo') {
+    return false
+  }
 
-  const perfil = dbUser?.perfil || userMetadata?.perfil || ''
-  const cargo = dbUser?.cargo || userMetadata?.cargo || ''
+  const perfil = dbUser.perfil || ''
+  const cargo = dbUser.cargo || ''
 
   return (
     perfil === 'Administrador' ||
@@ -36,10 +34,10 @@ async function checkIsAdmin(userId: string, userMetadata: any) {
 
 // ── GET: Consulta filtrada e paginada de logs de auditoria ───────────────────
 export async function GET(request: Request) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireAuth(request)
   if (errorResponse) return errorResponse
 
-  const isAdmin = await checkIsAdmin(user.id, user.user_metadata)
+  const isAdmin = await checkIsAdmin(user)
   if (!isAdmin) {
     return NextResponse.json(
       { error: 'Acesso negado. Apenas administradores podem visualizar os logs de auditoria.' },
@@ -283,10 +281,10 @@ export async function POST(request: Request) {
 
 // ── DELETE: Exclusão manual por data / período / purga ─────────────────────
 export async function DELETE(request: Request) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireAuth(request)
   if (errorResponse) return errorResponse
 
-  const isAdmin = await checkIsAdmin(user.id, user.user_metadata)
+  const isAdmin = await checkIsAdmin(user)
   if (!isAdmin) {
     return NextResponse.json(
       { error: 'Acesso negado. Apenas administradores podem excluir logs do sistema.' },

@@ -248,6 +248,14 @@ function processHtmlFallback(html: string): string {
  * Formats comunicado body content into HTML with safe, auto-linked, blue-bold
  * external links configured to open outside the app.
  */
+function sanitizeDangerousHtml(html: string): string {
+  return html
+    .replace(/<(script|iframe|object|embed|svg|math|base|meta|link|form)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|iframe|object|embed|svg|math|base|meta|link|form)\b[^>]*\/?>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src|action|formaction)\s*=\s*(["'])\s*(?:javascript|vbscript|data:text\/html)[^"']*\2/gi, '$1=$2#$2')
+}
+
 export function formatComunicadoHtml(rawContent: string | null | undefined): {
   html: string
   hasHtmlTags: boolean
@@ -259,9 +267,11 @@ export function formatComunicadoHtml(rawContent: string | null | undefined): {
   const hasHtmlTags = /<[a-z][\s\S]*>/i.test(rawContent)
   const initialHtml = hasHtmlTags ? rawContent : convertPlainTextToHtml(rawContent)
 
-  const html = typeof document !== 'undefined'
+  const processed = typeof document !== 'undefined'
     ? processHtmlInDom(initialHtml)
     : processHtmlFallback(initialHtml)
+
+  const html = sanitizeDangerousHtml(processed)
 
   return { html, hasHtmlTags }
 }

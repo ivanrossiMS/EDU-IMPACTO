@@ -21,7 +21,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const result = verifyFirstAccessOtp(otpToken, code)
+    const result = await verifyFirstAccessOtp(otpToken, code)
 
     if (!result.success) {
       return NextResponse.json(

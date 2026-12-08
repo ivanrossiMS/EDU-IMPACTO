@@ -357,44 +357,131 @@ export default function ADMomentosPage() {
     return Array.from(ids);
   }, [colaboradores, effectiveUser, currentUser, isMirroring]);
 
-  // Helper para verificar se o colaborador atual é membro de um grupo de agenda_grupos
+  // Helper para verificar se o colaborador atual é membro explícito de um grupo de agenda_grupos
+  const isExplicitColabInGroup = React.useCallback((g: any) => {
+    if (!g) return false;
+    const normalizeName = (s: any) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    const myName = normalizeName(isMirroring ? effectiveUser?.nome : (effectiveUser?.nome || currentUser?.nome));
+
+    const checkList = (raw: any) => {
+      if (!raw) return false;
+      let arr = raw;
+      if (typeof arr === 'string') {
+        try { arr = JSON.parse(arr); } catch { arr = [arr]; }
+      }
+      if (!Array.isArray(arr)) arr = [arr];
+      return arr.some((cid: any) => {
+        if (!cid) return false;
+        const clean = String(typeof cid === 'object' ? (cid.id || cid.usuarioId || cid.colaborador_id || '') : cid).replace(/^f_?/, '').trim().toLowerCase();
+        const cNome = typeof cid === 'object' ? normalizeName(cid.nome || cid.name) : '';
+        return (clean && candidateColabIds.includes(clean)) || (myName && cNome && cNome === myName);
+      });
+    };
+
+    return (
+      checkList(g.colaboradoresIds || g.dados?.colaboradoresIds) ||
+      checkList(g.membrosIds || g.dados?.membrosIds) ||
+      checkList(g.funcionariosIds || g.dados?.funcionariosIds) ||
+      checkList(g.usuariosIds || g.dados?.usuariosIds) ||
+      checkList(g.colaboradores || g.dados?.colaboradores) ||
+      checkList(g.professoresIds || g.dados?.professoresIds)
+    );
+  }, [candidateColabIds, effectiveUser, currentUser, isMirroring]);
+
+  // Helper para verificar se o colaborador atual é membro de um grupo de agenda_grupos (inclui acesso global)
   const isColabInGroup = React.useCallback((g: any) => {
     if (!g) return false;
-    let colabs = g.colaboradoresIds || g.dados?.colaboradoresIds || [];
-    if (typeof colabs === 'string') {
-      try { colabs = JSON.parse(colabs); } catch (e) { colabs = []; }
+    if (g.isGlobalAccess === true || g.isGlobalAccess === 'true' || g.isGlobalAccess === 1 || g.dados?.isGlobalAccess === true) {
+      return true;
     }
-    if (!Array.isArray(colabs)) colabs = [];
-
-    // Se o grupo tem acesso global explícito para todos
-    if (g.isGlobalAccess === true || g.dados?.isGlobalAccess === true) return true;
-
-    const myName = String(effectiveUser?.nome || currentUser?.nome || '').trim().toLowerCase();
-    const hasMatch = colabs.some((cid: any) => {
-      const clean = String(typeof cid === 'object' ? (cid.id || cid.usuarioId || '') : cid).replace(/^f_?/, '').trim().toLowerCase();
-      const cNome = typeof cid === 'object' ? String(cid.nome || '').trim().toLowerCase() : '';
-      return candidateColabIds.includes(clean) || (myName && cNome && cNome === myName);
-    });
-
-    return hasMatch;
-  }, [candidateColabIds, effectiveUser, currentUser]);
+    return isExplicitColabInGroup(g);
+  }, [isExplicitColabInGroup]);
 
   // Helper para verificar se o colaborador atual é membro de uma equipe em agenda_equipes
   const isColabInEquipe = React.useCallback((e: any) => {
     if (!e) return false;
     let colabs = e.membrosIds || e.colaboradoresIds || e.dados?.membrosIds || e.dados?.colaboradoresIds || [];
     if (typeof colabs === 'string') {
-      try { colabs = JSON.parse(colabs); } catch (e) { colabs = []; }
+      try { colabs = JSON.parse(colabs); } catch (err) { colabs = []; }
     }
     if (!Array.isArray(colabs)) colabs = [];
 
-    const myName = String(effectiveUser?.nome || currentUser?.nome || '').trim().toLowerCase();
+    const myName = String((isMirroring ? effectiveUser?.nome : (effectiveUser?.nome || currentUser?.nome)) || '').trim().toLowerCase();
     return colabs.some((cid: any) => {
       const clean = String(typeof cid === 'object' ? (cid.id || cid.usuarioId || '') : cid).replace(/^f_?/, '').trim().toLowerCase();
       const cNome = typeof cid === 'object' ? String(cid.nome || '').trim().toLowerCase() : '';
-      return candidateColabIds.includes(clean) || (myName && cNome && cNome === myName);
+      return (clean && candidateColabIds.includes(clean)) || (myName && cNome && cNome === myName);
     });
-  }, [candidateColabIds, effectiveUser, currentUser]);
+  }, [candidateColabIds, effectiveUser, currentUser, isMirroring]);
+
+  // Identifica se o colaborador atual pertence à Equipe Escolar (acesso completo às turmas/grupos para envio de Momentos)
+  const isEquipeEscolar = useMemo(() => {
+    if (isMasterAdmin) return true;
+    if (!effectiveUser?.id && !currentUser?.id) return false;
+
+    const normalizeRole = (v: any) =>
+      String(v || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const userPerfil = normalizeRole(isMirroring ? effectiveUser?.perfil : (effectiveUser?.perfil || currentUser?.perfil));
+    const userCargo = normalizeRole(isMirroring ? effectiveUser?.cargo : (effectiveUser?.cargo || currentUser?.cargo));
+    const userAcesso = normalizeRole(isMirroring ? (effectiveUser as any)?.acesso : ((effectiveUser as any)?.acesso || (currentUser as any)?.acesso));
+
+    const isTeacher = userCargo.includes('professor') || userPerfil.includes('professor');
+
+    const staffRoles = [
+      'administrador master', 'administrador', 'admin', 'master',
+      'diretor geral', 'diretora geral', 'diretor', 'diretora', 'direcao', 'diretoria',
+      'coordenador geral', 'coordenadora geral', 'coordenador', 'coordenadora',
+      'coordenador pedagogico', 'coordenadora pedagogica', 'coordenacao',
+      'orientador', 'orientadora', 'orientador pedagogico', 'orientadora pedagogica',
+      'secretaria', 'secretario', 'auxiliar administrativo',
+      'financeiro', 'tesouraria', 'recepcao', 'recepcionista',
+      'inspetor', 'inspetora', 'inspetores',
+      'apoio pedagogico', 'apoio', 'equipe escolar', 'institucional', 'gestor', 'gestora'
+    ];
+
+    const hasStaffRole = !isTeacher && (
+      staffRoles.some(r => userPerfil.includes(r) || userCargo.includes(r)) ||
+      userAcesso === 'institucional' ||
+      Boolean((effectiveUser as any)?.isMasterAdmin || (!isMirroring && (currentUser as any)?.isMasterAdmin))
+    );
+
+    if (hasStaffRole) return true;
+
+    const isInEquipeGroup = (chatGroups || []).some((g: any) => {
+      if (!g) return false;
+      const syncId = String(g.syncId || g.dados?.syncId || g.id || '');
+      const gNomeNorm = normalizeRole(g.nome || g.dados?.nome);
+      const gAnoNorm = normalizeRole(g.ano || g.dados?.ano);
+      const gCatNorm = normalizeRole(g.categoria || g.dados?.categoria);
+      const isExplicitEquipe = (
+        g.isEquipeEscolar === true || g.isEquipeEscolar === 'true' || g.isEquipeEscolar === 1 || g.dados?.isEquipeEscolar === true ||
+        g.isGlobalAccess === true || g.isGlobalAccess === 'true' || g.isGlobalAccess === 1 || g.dados?.isGlobalAccess === true ||
+        gAnoNorm === 'equipe escolar' ||
+        gCatNorm.includes('equipe') ||
+        g.tipo === 'equipe'
+      );
+      const isNamedStaffGroup = !syncId.startsWith('sync-') && (
+        gNomeNorm.includes('equipe escolar') ||
+        gNomeNorm.includes('coordenacao') ||
+        gNomeNorm.includes('direcao') ||
+        gNomeNorm.includes('inspetor') ||
+        gNomeNorm.includes('secretaria') ||
+        gNomeNorm.includes('financeiro') ||
+        gNomeNorm.includes('recepcao')
+      );
+      if (!isExplicitEquipe && !isNamedStaffGroup) return false;
+      return isExplicitColabInGroup(g);
+    });
+
+    if (isInEquipeGroup) return true;
+
+    return (equipesList || []).some((e: any) => isColabInEquipe(e));
+  }, [isMasterAdmin, effectiveUser, currentUser, isMirroring, chatGroups, equipesList, isExplicitColabInGroup, isColabInEquipe]);
 
   // Grupos e turmas aos quais o colaborador atual pertence ou tem vínculo
   const myStaffGroups = useMemo(() => {
@@ -522,7 +609,7 @@ export default function ADMomentosPage() {
 
     // 5. Grupos de turmas digitais onde o colaborador atua diretamente
     (chatGroups || []).forEach((g: any) => {
-      if (isColabInGroup(g)) {
+      if (isExplicitColabInGroup(g)) {
         if (g.id) linkedIds.add(String(g.id));
         if (g.syncId) linkedIds.add(String(g.syncId).replace(/^sync-/, ''));
         if (g.nome) linkedIds.add(String(g.nome).trim());
@@ -530,7 +617,7 @@ export default function ADMomentosPage() {
     });
 
     return Array.from(linkedIds);
-  }, [myStaffGroups, turmas, chatGroups, equipesList, candidateColabIds, effectiveUser, currentUser, isColabInGroup, isColabInEquipe]);
+  }, [myStaffGroups, turmas, chatGroups, equipesList, candidateColabIds, effectiveUser, currentUser, isColabInGroup, isExplicitColabInGroup, isColabInEquipe]);
 
   // Todos os grupos da Equipe Escolar cadastrados (para o Admin Master e fallback)
   const equipeEscolarGrupos = useMemo(() => {
@@ -2870,7 +2957,8 @@ export default function ADMomentosPage() {
         onClose={() => setShowDestModal(false)}
         initialSelected={newPost.targetClasses}
         onAdd={res => setNewPost({ ...newPost, targetClasses: res as any })}
-        allowedTurmasIds={isMasterAdmin ? undefined : myLinkedTurmaIds}
+        allowedTurmasIds={isEquipeEscolar ? undefined : myLinkedTurmaIds}
+        initialAno={selectedYear && selectedYear !== 'todos' ? selectedYear : anoVigente}
         currentUserId={effectiveUser?.id}
         hideFilterTabs={true}
         hideAllColabsButton={true}

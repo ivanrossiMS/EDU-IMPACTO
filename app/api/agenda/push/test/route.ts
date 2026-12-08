@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireAuth, resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { getAdminClient, getAllAuthUsersCached } from '@/lib/server/supabaseAdminSingleton'
 import {
@@ -15,29 +15,21 @@ export const dynamic = 'force-dynamic'
 
 const ALLOWED_PROFILES = ['Direção', 'Administrador', 'Diretor Geral', 'Administrador Master']
 
-async function verifyAdminAuth(): Promise<
+async function verifyAdminAuth(request?: Request): Promise<
   | { authorized: true; user: any; errorResponse?: never }
   | { authorized: false; errorResponse: NextResponse; user?: never }
 > {
-  const { user, errorResponse } = await requireAuth()
-  if (errorResponse || !user) {
+  const roleCtx = await resolveUserRole(request)
+  if (roleCtx.errorResponse || !roleCtx.user) {
     return {
       authorized: false,
-      errorResponse: errorResponse || NextResponse.json({ error: 'Não autorizado.' }, { status: 401 }),
+      errorResponse: roleCtx.errorResponse || NextResponse.json({ error: 'Não autorizado.' }, { status: 401 }),
     }
   }
 
-  const supabase = supabaseServer
-  const { data: dbUser } = await supabase
-    .from('system_users')
-    .select('id, perfil, cargo, nome, email')
-    .eq('id', user.id)
-    .maybeSingle()
-
-  const perfil = dbUser?.perfil || (user.user_metadata?.perfil as string) || ''
-  const cargo = dbUser?.cargo || (user.user_metadata?.cargo as string) || ''
-
-  const isAllowed = ALLOWED_PROFILES.includes(perfil) || ALLOWED_PROFILES.includes(cargo)
+  const perfil = roleCtx.perfil || ''
+  const cargo = roleCtx.cargo || ''
+  const isAllowed = roleCtx.isStaff && (ALLOWED_PROFILES.includes(perfil) || ALLOWED_PROFILES.includes(cargo))
 
   if (!isAllowed) {
     return {
@@ -49,7 +41,7 @@ async function verifyAdminAuth(): Promise<
     }
   }
 
-  return { authorized: true, user: dbUser || user }
+  return { authorized: true, user: roleCtx.dbUser || roleCtx.user }
 }
 
 function formatDeviceModel(model: string, type: string): string {
@@ -2838,13 +2830,50 @@ export async function POST(request: Request) {
   let authUser: any = null
 
   if (targetSubId) {
-    const { user, errorResponse } = await requireAuth()
-    if (errorResponse || !user) {
-      return errorResponse || NextResponse.json({ error: 'Não autorizado para teste de dispositivo.' }, { status: 401 })
+    const roleCtx = await resolveUserRole(request)
+    if (roleCtx.errorResponse || !roleCtx.user) {
+      return roleCtx.errorResponse || NextResponse.json({ error: 'Não autorizado para teste de dispositivo.' }, { status: 401 })
     }
-    authUser = user
+    const isAdminCaller = roleCtx.isStaff && (ALLOWED_PROFILES.includes(roleCtx.perfil || '') || ALLOWED_PROFILES.includes(roleCtx.cargo || ''))
+    if (!isAdminCaller) {
+      // Usuário não-admin só pode enviar teste para a própria subscription registrada no OneSignal
+      const cleanSubId = String(targetSubId).trim()
+      const osAppId = process.env.ONESIGNAL_APP_ID || process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID
+      const osKey = process.env.ONESIGNAL_REST_API_KEY
+      let ownsSubscription = false
+      if (osAppId && osKey && /^[a-zA-Z0-9_-]{8,128}$/.test(cleanSubId)) {
+        try {
+          const pRes = await fetch(`https://onesignal.com/api/v1/players/${encodeURIComponent(cleanSubId)}?app_id=${encodeURIComponent(osAppId)}`, {
+            headers: { Authorization: `Basic ${osKey}` },
+            cache: 'no-store',
+          })
+          if (pRes.ok) {
+            const pData = await pRes.json().catch(() => ({}))
+            const scope = await resolveFamilyScope(roleCtx.user)
+            const allowedIds = new Set<string>([
+              String(roleCtx.user.id),
+              ...(roleCtx.dbUser?.id ? [String(roleCtx.dbUser.id)] : []),
+              ...Array.from(scope.alunoIds),
+              ...Array.from(scope.responsavelIds),
+            ])
+            const extId = String(pData?.external_user_id || '').trim()
+            const tagUserId = String(pData?.tags?.user_id || pData?.tags?.responsavel_id || pData?.tags?.aluno_id || '').trim()
+            if ((extId && allowedIds.has(extId)) || (tagUserId && allowedIds.has(tagUserId))) {
+              ownsSubscription = true
+            }
+          }
+        } catch {}
+      }
+      if (!ownsSubscription) {
+        return NextResponse.json(
+          { error: 'Acesso negado: você só pode testar notificações no seu próprio dispositivo.' },
+          { status: 403 }
+        )
+      }
+    }
+    authUser = roleCtx.user
   } else {
-    const auth = await verifyAdminAuth()
+    const auth = await verifyAdminAuth(request)
     if (!auth.authorized) return auth.errorResponse!
     authUser = auth.user
   }

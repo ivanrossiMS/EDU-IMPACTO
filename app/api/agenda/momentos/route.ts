@@ -1,5 +1,5 @@
 import { NextResponse, after } from 'next/server'
-import { requireAuth, requireStaff, fetchAuthoritativeSystemUser } from '@/lib/server/authGuard'
+import { requireStaff, resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
@@ -16,8 +16,8 @@ export const revalidate = 0
 export const maxDuration = 60
 
 export async function GET(request: Request) {
-  const { user, errorResponse } = await requireAuth(request)
-  if (errorResponse) return errorResponse
+  const { user, dbUser, isStaff, perfil: effectivePerfil, cargo: effectiveCargo, errorResponse } = await resolveUserRole(request)
+  if (errorResponse || !user) return errorResponse || NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
 
   try {
     const supabase = supabaseServer; // Bypass RLS as we manually enforce strict filtering in this route
@@ -31,56 +31,42 @@ export async function GET(request: Request) {
     const colaboradorId = searchParams.get('colaborador_id') || searchParams.get('espelhar_colaborador')
     const scopeParam = searchParams.get('scope') || searchParams.get('admin')
 
-    // VERIFICAÇÃO DE PERFIL E IDOR (usa cache de 60s de fetchAuthoritativeSystemUser em vez de query direta a cada chamada)
-    const perfil = (user.user_metadata?.perfil || '').trim();
-    const cargo = (user.user_metadata?.cargo || '').trim();
-
-    const dbUser = await fetchAuthoritativeSystemUser(user);
-
-    const effectivePerfil = dbUser?.perfil || perfil;
-    const effectiveCargo = dbUser?.cargo || cargo;
-
     const perfisMasterAdmin = ['administrador master', 'administrador', 'admin', 'diretor geral', 'diretora geral', 'master'];
-    const isAdmin = perfisMasterAdmin.some(p => p === effectivePerfil.toLowerCase() || p === effectiveCargo.toLowerCase());
+    const isAdmin = isStaff && perfisMasterAdmin.some(p => p === (effectivePerfil || '').toLowerCase() || p === (effectiveCargo || '').toLowerCase());
 
-    const hasDualRole = Boolean(user.user_metadata?.hasDualRole || user.user_metadata?.responsavel_id || dbUser?.dados?.responsavel_id);
+    const familyScope = await resolveFamilyScope(user);
+    const hasDualRole = isStaff && (familyScope.alunoIds.size > 0 || familyScope.responsavelIds.size > 0 || Boolean(dbUser?.dados?.responsavel_id));
 
     const isFamilyOrStudentProfile = (
-      effectivePerfil === 'Família' || 
-      effectivePerfil === 'Responsável' || 
-      effectiveCargo === 'Responsável' || 
-      effectiveCargo === 'Aluno' || 
-      effectivePerfil === 'Aluno' ||
+      !isStaff ||
       (Boolean(alunoId) && hasDualRole)
     );
 
-    // BLINDAGEM IDOR: Se for perfil de família ou aluno, validar obrigatoriamente a relação (com cache em checkResponsavelRelationship)
+    // BLINDAGEM IDOR: Se for perfil de família ou aluno, validar obrigatoriamente a relação (com cache em resolveFamilyScope)
     if (isFamilyOrStudentProfile) {
       if (!alunoId) {
         return NextResponse.json({ error: 'Acesso negado: ID do aluno não informado.' }, { status: 403 });
       }
 
-      const candidateRespIds = new Set<string>();
-      if (user.user_metadata?.responsavel_id) candidateRespIds.add(String(user.user_metadata.responsavel_id));
-      if (user.user_metadata?.aluno_id) candidateRespIds.add(String(user.user_metadata.aluno_id));
-      if (user.id) candidateRespIds.add(String(user.id));
-      if (dbUser?.id) candidateRespIds.add(String(dbUser.id));
-      if (dbUser?.dados?.responsavel_id) candidateRespIds.add(String(dbUser.dados.responsavel_id));
-      if (dbUser?.dados?.aluno_id) candidateRespIds.add(String(dbUser.dados.aluno_id));
+      const cleanAlunoId = String(alunoId).replace(/^(a_|_ALU)/, '').trim();
+      let isAuthorized = familyScope.alunoIds.has(cleanAlunoId) || familyScope.alunoIds.has(String(alunoId).trim());
 
-      let isAuthorized = false;
-      const cleanAlunoId = String(alunoId).replace(/^(a_|_ALU)/, '');
+      if (!isAuthorized) {
+        const candidateRespIds = new Set<string>();
+        if (user.app_metadata?.responsavel_id) candidateRespIds.add(String(user.app_metadata.responsavel_id));
+        if (user.app_metadata?.aluno_id) candidateRespIds.add(String(user.app_metadata.aluno_id));
+        if (user.id) candidateRespIds.add(String(user.id));
+        if (dbUser?.id) candidateRespIds.add(String(dbUser.id));
+        if (dbUser?.dados?.responsavel_id) candidateRespIds.add(String(dbUser.dados.responsavel_id));
+        if (dbUser?.dados?.aluno_id) candidateRespIds.add(String(dbUser.dados.aluno_id));
+        for (const rId of familyScope.responsavelIds) candidateRespIds.add(String(rId));
 
-      for (const checkId of candidateRespIds) {
-        const cleanCheckId = String(checkId).replace(/^(a_|_ALU)/, '');
-        if (cleanCheckId === cleanAlunoId) {
-          isAuthorized = true;
-          break;
-        }
-        const hasRel = await checkResponsavelRelationship(checkId, alunoId, user.email);
-        if (hasRel) {
-          isAuthorized = true;
-          break;
+        for (const checkId of candidateRespIds) {
+          const hasRel = await checkResponsavelRelationship(checkId, alunoId, user.email);
+          if (hasRel) {
+            isAuthorized = true;
+            break;
+          }
         }
       }
 
@@ -450,15 +436,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   try {
-    const perfil = user.user_metadata?.perfil || '';
-    const cargo = user.user_metadata?.cargo || '';
-    if (perfil === 'Família' || perfil === 'Responsável' || cargo === 'Responsável' || cargo === 'Aluno' || perfil === 'Aluno') {
-      return NextResponse.json({ error: 'Acesso negado: Famílias não podem publicar Momentos.' }, { status: 403 });
-    }
 
     const body = await request.json()
     const supabase = await createProtectedClient()

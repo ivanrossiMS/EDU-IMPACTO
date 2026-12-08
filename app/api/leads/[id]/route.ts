@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireStaff } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireStaff(_req)
   if (errorResponse) return errorResponse
 
   const supabase = await createProtectedClient();
@@ -16,7 +16,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
 }
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   const supabase = await createProtectedClient();
@@ -42,7 +42,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 }
 
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireStaff(_req)
   if (errorResponse) return errorResponse
 
   const supabase = await createProtectedClient();

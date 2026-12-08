@@ -61,6 +61,8 @@ import { useQuery } from '@tanstack/react-query'
 import { TrocarModuloModal } from '@/components/layout/TrocarModuloModal'
 import { isFamilyOrStudent, isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
 import { triggerHaptic } from '@/lib/utils/haptics'
+import { useEquipeMenuPermissions } from '@/lib/agenda/useEquipeMenuPermissions'
+import { getColaboradorSidebarPageKey, getSidebarMenuPageKey } from '@/lib/agenda/equipePerfis'
 
 const menuItems = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, href: '/agenda-digital/admin' },
@@ -101,6 +103,12 @@ export function ADSidebar() {
 
   const { currentUser, setCurrentUser, setLoadingPath } = useApp()
   const { adConfig } = useAgendaDigital()
+  const {
+    canAccessColaboradorPage,
+    canAccessAdminPage,
+    hasAnyAdminPageAccess,
+    isRoleAdmin,
+  } = useEquipeMenuPermissions()
   const isMobile = useIsMobile()
   const [isCollapsed, setIsCollapsed] = useState(false)
 
@@ -170,7 +178,12 @@ export function ADSidebar() {
 
   const isCollaboratorAgenda = pathname?.startsWith('/agenda-digital/colaborador') || alunoId === 'colaborador'
   const isAdminSection = pathname?.startsWith('/agenda-digital/admin')
-  const shouldShowSwitchProfile = !isCollaboratorAgenda && Boolean(isAdminUser || isAdminSection)
+  const canSwitchAdminProfile = Boolean(isAdminUser || isRoleAdmin || hasAnyAdminPageAccess)
+  const shouldShowSwitchProfile = Boolean(
+    (!isCollaboratorAgenda && (canSwitchAdminProfile || isAdminSection)) ||
+    (isCollaboratorAgenda && !isMirroring && canSwitchAdminProfile)
+  )
+  const canOpenColabProfile = canAccessColaboradorPage('perfil')
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -244,7 +257,11 @@ export function ADSidebar() {
         { id: 'push-teste', label: 'Testar Push', icon: Radio, href: '/agenda-digital/admin/push-teste' },
         { id: 'ajustes', label: 'Ajustes', icon: Settings, href: '/agenda-digital/admin/ajustes' },
         { id: 'modulos', label: 'Trocar Módulo', icon: Grid, href: '/login?step=choose_system' }
-      ]
+      ].filter(item => {
+        if (item.id === 'modulos') return true
+        const pageKey = getSidebarMenuPageKey(item.id)
+        return pageKey ? canAccessAdminPage(pageKey) : true
+      })
     }
     if (alunoId) {
       const perms = adConfig?.permissoes
@@ -261,7 +278,9 @@ export function ADSidebar() {
         { id: 'modulos', label: 'Trocar Módulo', icon: Grid, href: '/login?step=choose_system' }
       ].filter(item => {
         if (alunoId === 'colaborador') {
-          return ['comunicados', 'Galeria', 'Agenda', 'Frequência', 'Notas', 'Ocorrências', 'Perfil', 'Trocar Módulo'].includes(item.label)
+          if (item.id === 'modulos') return true
+          const colabKey = getColaboradorSidebarPageKey(item.id)
+          return colabKey ? canAccessColaboradorPage(colabKey) : false
         }
         // Ocultar sempre "Trocar Módulo" na visão de aluno/família
         if (item.label === 'Trocar Módulo') return false
@@ -274,7 +293,7 @@ export function ADSidebar() {
       })
     }
     return []
-  }, [isFamily, isSlugPath, alunoId, adConfig?.permissoes])
+  }, [isFamily, isSlugPath, alunoId, adConfig?.permissoes, canAccessAdminPage, canAccessColaboradorPage])
 
   useEffect(() => {
     const handleScroll = () => {
@@ -479,7 +498,12 @@ export function ADSidebar() {
           <div style={{ flex: 1, padding: '0 16px', overflowY: 'auto', overflowX: 'hidden' }} className="no-scrollbar">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {/* Seção ERP/Admin — hidden on student slug paths; only shown on /agenda-digital/admin/* */}
-              {!isFamily && !isSlugPath && alunoId !== "colaborador" && menuItems.map((item) => {
+              {!isFamily && !isSlugPath && alunoId !== "colaborador" && menuItems
+                .filter(item => {
+                  const pageKey = getSidebarMenuPageKey(item.id)
+                  return pageKey ? canAccessAdminPage(pageKey) : true
+                })
+                .map((item) => {
                 const isActive = pathname === item.href || (item.href !== '/agenda-digital' && pathname.startsWith(item.href))
                 return (
                   <Link key={item.id} href={item.href} onClick={() => void triggerHaptic('selection')} style={{ textDecoration: 'none' }}>
@@ -562,7 +586,8 @@ export function ADSidebar() {
                     { label: 'Meu Perfil', href: `/agenda-digital/${alunoId}/perfil`, icon: UserCog },
                   ].filter(item => {
                     if (alunoId === 'colaborador') {
-                      return ['Comunicados', 'Galeria', 'Calendário', 'Frequência', 'Notas', 'Ocorrências', 'Meu Perfil'].includes(item.label)
+                      const colabKey = getColaboradorSidebarPageKey(item.label)
+                      return colabKey ? canAccessColaboradorPage(colabKey) : false
                     }
                     
                     let isFin = false;
@@ -761,10 +786,10 @@ export function ADSidebar() {
                           whileHover={{ scale: 1.02, backgroundColor: 'rgba(168, 85, 247, 0.16)', color: '#ffffff' }}
                           whileTap={{ scale: 0.97 }}
                           onClick={() => {
-                            if (isCollaboratorAgenda) {
-                              router.push(appendMirrorParams('/agenda-digital/colaborador/perfil'));
-                            } else if (shouldShowSwitchProfile) {
+                            if (shouldShowSwitchProfile) {
                               router.push('/agenda-digital/selecionar-perfil-admin');
+                            } else if (isCollaboratorAgenda) {
+                              router.push(appendMirrorParams(canOpenColabProfile ? '/agenda-digital/colaborador/perfil' : '/meu-perfil'));
                             } else {
                               router.push('/meu-perfil');
                             }
@@ -881,10 +906,10 @@ export function ADSidebar() {
                           whileHover={{ scale: 1.1, backgroundColor: 'rgba(168, 85, 247, 0.18)' }}
                           whileTap={{ scale: 0.95 }}
                           onClick={() => {
-                            if (isCollaboratorAgenda) {
-                              router.push(appendMirrorParams('/agenda-digital/colaborador/perfil'));
-                            } else if (shouldShowSwitchProfile) {
+                            if (shouldShowSwitchProfile) {
                               router.push('/agenda-digital/selecionar-perfil-admin');
+                            } else if (isCollaboratorAgenda) {
+                              router.push(appendMirrorParams(canOpenColabProfile ? '/agenda-digital/colaborador/perfil' : '/meu-perfil'));
                             } else {
                               router.push('/meu-perfil');
                             }

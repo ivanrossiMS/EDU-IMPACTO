@@ -17,6 +17,9 @@ export async function POST(req: Request) {
     if (!file) {
       return NextResponse.json({ error: 'Nenhum arquivo enviado.' }, { status: 400 })
     }
+    if (file.size > 25 * 1024 * 1024) {
+      return NextResponse.json({ error: 'O arquivo PDF excede o limite de 25 MB.' }, { status: 413 })
+    }
 
     const arrayBuffer = await file.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)

@@ -1746,7 +1746,7 @@ function SelecionarAlunoContent() {
 
             <div className="cards-column">
               <Link 
-                href={`/agenda-digital/colaborador/${redirectTarget}${getForwardParams()}`} 
+                href={`${rawRedirect && rawRedirect !== 'chat' ? `/agenda-digital/colaborador/${redirectTarget}` : '/agenda-digital/colaborador'}${getForwardParams()}`} 
                 onClick={() => {
                   void triggerHaptic('selection')
                   setLoadingCardId('colaborador')

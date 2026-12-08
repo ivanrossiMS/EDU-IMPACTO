@@ -37,6 +37,9 @@ export async function POST(request: Request) {
 
       for (const file of files.slice(0, 10)) {
         if (!file || !file.type.startsWith('image/')) continue
+        if (file.size > 10 * 1024 * 1024) {
+          return NextResponse.json({ error: `A imagem "${file.name}" excede o limite de 10 MB.` }, { status: 413 })
+        }
         const buf = Buffer.from(await file.arrayBuffer())
         const b64 = buf.toString('base64')
         paginasLivro.push({

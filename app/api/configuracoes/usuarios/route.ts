@@ -471,7 +471,7 @@ export async function POST(req: Request) {
       .eq('email', 'direcao@colegioimpacto.net')
       .maybeSingle();
 
-    if (masterCheck || (count && count > 0 && !isMasterSetup)) {
+    if (count && count > 0) {
       const { errorResponse: staffErr } = await requireStaff(req)
       if (staffErr) return staffErr
       const { errorResponse: adminErr } = await requireAdminOrDirecao(req)
@@ -481,7 +481,7 @@ export async function POST(req: Request) {
     let supabaseClientToUse;
     let authUserIdToLink: string | null = null;
 
-    if (count === 0 || (isMasterSetup && !masterCheck)) {
+    if (count === 0) {
        // Bootstrap Mode — bypass RLS
        supabaseClientToUse = supabaseAdmin;
     } else {

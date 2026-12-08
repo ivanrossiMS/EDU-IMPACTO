@@ -212,12 +212,15 @@ export async function GET(request: Request) {
     }
 
     if (search) {
-      // Busca por nome, ID, matricula, e-mail, CPF ou RGA
+      // Busca por nome, ID, matricula, e-mail, CPF ou RGA (sanitizada contra injeção em filtro PostgREST)
+      const safeSearch = search.replace(/[,()"'\\]/g, ' ').replace(/\s+/g, ' ').trim()
       const cleanDigits = search.replace(/\D/g, '')
-      if (cleanDigits.length >= 3) {
-        query = query.or(`nome.ilike.%${search}%,id.ilike.%${search}%,matricula.ilike.%${search}%,email.ilike.%${search}%,dados->>cpf.ilike.%${cleanDigits}%,dados->>rga.ilike.%${search}%,dados->>idCenso.ilike.%${search}%,dados->>id_censo.ilike.%${search}%`)
-      } else {
-        query = query.or(`nome.ilike.%${search}%,id.ilike.%${search}%,matricula.ilike.%${search}%,email.ilike.%${search}%,dados->>rga.ilike.%${search}%,dados->>idCenso.ilike.%${search}%,dados->>id_censo.ilike.%${search}%`)
+      if (safeSearch) {
+        if (cleanDigits.length >= 3) {
+          query = query.or(`nome.ilike.%${safeSearch}%,id.ilike.%${safeSearch}%,matricula.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,dados->>cpf.ilike.%${cleanDigits}%,dados->>rga.ilike.%${safeSearch}%,dados->>idCenso.ilike.%${safeSearch}%,dados->>id_censo.ilike.%${safeSearch}%`)
+        } else {
+          query = query.or(`nome.ilike.%${safeSearch}%,id.ilike.%${safeSearch}%,matricula.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,dados->>rga.ilike.%${safeSearch}%,dados->>idCenso.ilike.%${safeSearch}%,dados->>id_censo.ilike.%${safeSearch}%`)
+        }
       }
     }
 

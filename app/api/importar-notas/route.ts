@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireStaff } from '@/lib/server/authGuard'
 import { extractBoletinsFromPdfBuffer } from '@/lib/server/boletimPdfExtractor'
 
 export async function POST(request: Request) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   try {
@@ -13,6 +13,9 @@ export async function POST(request: Request) {
     
     if (!file) {
       return NextResponse.json({ error: 'Nenhum arquivo enviado' }, { status: 400 })
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Arquivo excede o limite de 25 MB.' }, { status: 413 })
     }
 
     console.log('API Route: Arquivo recebido:', file.name)

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuth } from '@/lib/server/authGuard'
+import { requireFinanceOrAdmin } from '@/lib/server/authGuard'
 import { createClient } from '@supabase/supabase-js'
 import { randomUUID } from 'crypto'
 import { createHash } from 'crypto'
@@ -38,7 +38,7 @@ function generateHash(data: {
  *   evento_id, evento_descricao, dados_bancarios
  */
 export async function POST(req: NextRequest) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireFinanceOrAdmin(req)
   if (errorResponse) return errorResponse
 
   const supabase = getSupabase()
