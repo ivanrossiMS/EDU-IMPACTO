@@ -32,6 +32,9 @@ export interface ADComunicado {
   anexos: any[]
   leituras: Record<string, string>
   ciencias: Record<string, string>
+  curtidas?: any[]
+  curtidas_count?: number
+  curtido_por_mim?: boolean
   status: 'rascunho' | 'agendado' | 'enviado'
   autorFoto?: string | null
   cobranca?: any

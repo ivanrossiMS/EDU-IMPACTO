@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server'
 import { requireAuth, getAuthorizedAlunoIdsForUser, getAuthorizedResponsavelIdsForUser, fetchAuthoritativeSystemUser } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
+import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { sendAgendaPushNotification, getComentariosComunicadosConfig } from '@/lib/server/agendaNotifications'
 import { getColaboradorIds, getInstitutionalMasterAdminIds } from '@/lib/server/notificationHelper'
+import { deleteStorageFilesByUrls } from '@/lib/upload/storageServer'
+import { extractRespostaAttachmentUrls, sanitizeComunicadoResposta } from '@/lib/comunicadosRespostasUtils'
+import { canUserDeleteComunicadoResposta, canUserPostAsRemetente } from '@/lib/server/comunicadosRespostasAuth'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,7 +39,7 @@ async function checkIsStaffOrAuthor({
   comunicadoId?: string | null;
   groupedAutorId?: string | null;
   espelharColabId?: string | null;
-}): Promise<{ isStaff: boolean; isAuthor: boolean; canViewAllThreads: boolean }> {
+}): Promise<{ isStaff: boolean; isAuthor: boolean; canViewAllThreads: boolean; dbUser: any }> {
   const dbUser = await fetchAuthoritativeSystemUser(user);
   const isActiveDbUser = Boolean(dbUser && String(dbUser.status || 'ativo').trim().toLowerCase() !== 'inativo');
   const dbUserPerfil = isActiveDbUser ? normalizeRole(dbUser?.perfil) : '';
@@ -133,11 +137,11 @@ async function checkIsStaffOrAuthor({
     canViewAllThreads = Boolean(isAuthor);
   }
 
-  return { isStaff, isAuthor, canViewAllThreads };
+  return { isStaff, isAuthor, canViewAllThreads, dbUser };
 }
 
 export async function GET(request: Request) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireAuth(request)
   if (errorResponse) return errorResponse
 
   const supabase = await createProtectedClient();
@@ -256,10 +260,10 @@ export async function GET(request: Request) {
     const userCandidateIds = new Set<string>([
       String(user.id),
       String(user.id).replace(/^f_?/, ''),
-      String(user.user_metadata?.aluno_id || ''),
-      String(user.user_metadata?.aluno_id || '').replace(/^f_?/, ''),
-      String(user.user_metadata?.responsavel_id || ''),
-      String(user.user_metadata?.responsavel_id || '').replace(/^f_?/, ''),
+      String(user.app_metadata?.aluno_id || ''),
+      String(user.app_metadata?.aluno_id || '').replace(/^f_?/, ''),
+      String(user.app_metadata?.responsavel_id || ''),
+      String(user.app_metadata?.responsavel_id || '').replace(/^f_?/, ''),
       ...(isStaff ? [
         String(user.user_metadata?.colaborador_id || ''),
         String(user.user_metadata?.colaborador_id || '').replace(/^f_?/, ''),
@@ -276,7 +280,7 @@ export async function GET(request: Request) {
 
     let effectiveRemetente = remetenteId;
     if (!effectiveRemetente || (!canViewAllThreads && !userCandidateIds.has(effectiveRemetente.replace(/^f_?/, '').toLowerCase()))) {
-      effectiveRemetente = user.user_metadata?.aluno_id || user.user_metadata?.responsavel_id || Array.from(authAlunoIds)[0] || Array.from(authRespIds)[0] || (isStaff ? (user.user_metadata?.colaborador_id || effectiveEspelhar) : null) || user.id;
+      effectiveRemetente = user.app_metadata?.aluno_id || user.app_metadata?.responsavel_id || Array.from(authAlunoIds)[0] || Array.from(authRespIds)[0] || (isStaff ? (user.user_metadata?.colaborador_id || effectiveEspelhar) : null) || user.id;
     }
 
     const cleanRemetente = String(effectiveRemetente).replace(/^f_?/, '');
@@ -389,23 +393,9 @@ export async function GET(request: Request) {
   };
 
   const formattedData = (data || []).map((row: any) => {
-    let reacoes = Array.isArray(row.reacoes) ? row.reacoes : [];
-    let anexos = Array.isArray(row.anexos) ? row.anexos : [];
-
-    if (reacoes.length === 0 && anexos.length > 0) {
-      const rxItem = anexos.find((a: any) => typeof a === 'object' && a !== null && a.__reactions__);
-      if (rxItem && Array.isArray(rxItem.__reactions__)) {
-        reacoes = rxItem.__reactions__;
-      }
-    }
-
-    const authorItem = anexos.find((a: any) => typeof a === 'object' && a !== null && a.__author__);
-    const authorMeta = authorItem?.__author__;
-
-    const cleanAnexos = anexos.filter((a: any) => !(typeof a === 'object' && a !== null && (a.__reactions__ || a.__author__)));
-
-    let autorFoto = authorMeta?.foto || null;
-    let autorId = authorMeta?.id || null;
+    const sanitized = sanitizeComunicadoResposta(row);
+    let autorFoto = sanitized.autor_foto;
+    let autorId = sanitized.autor_id;
 
     if (!autorFoto && row.is_admin && row.remetente_nome) {
       const adminInfo = findAdminPhoto(row.remetente_nome);
@@ -416,9 +406,7 @@ export async function GET(request: Request) {
     }
 
     return {
-      ...row,
-      anexos: cleanAnexos,
-      reacoes,
+      ...sanitized,
       autor_foto: autorFoto,
       autor_id: autorId
     };
@@ -428,7 +416,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { user, errorResponse } = await requireAuth()
+  const { user, errorResponse } = await requireAuth(request)
   if (errorResponse) return errorResponse
 
   const supabase = await createProtectedClient();
@@ -437,19 +425,39 @@ export async function POST(request: Request) {
     const { searchParams } = new URL(request.url);
     const espelharColabId = body.espelhar_colaborador || searchParams.get('espelhar_colaborador');
     
-    // Validate required fields
-    if (!body.comunicado_id || !body.remetente_id || !body.conteudo) {
+    // Validate required fields (permite envio de anexo sem texto)
+    const rawInputAnexos = Array.isArray(body.anexos) ? body.anexos : [];
+    const conteudoStr = typeof body.conteudo === 'string' ? body.conteudo : '';
+    if (!body.comunicado_id || !body.remetente_id || (!conteudoStr.trim() && rawInputAnexos.length === 0)) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
     // Identifica se o remetente atua como autoridade escolar / staff
-    const { canViewAllThreads } = await checkIsStaffOrAuthor({
+    const { isStaff, canViewAllThreads } = await checkIsStaffOrAuthor({
       user,
       supabase,
       comunicadoId: body.comunicado_id,
       espelharColabId
     });
     const serverIsAdmin = canViewAllThreads;
+
+    let postAuthRespIds: Set<string> | undefined;
+    if (!isStaff) {
+      const [authAlunoIds, authRespIds] = await Promise.all([
+        getAuthorizedAlunoIdsForUser(user),
+        getAuthorizedResponsavelIdsForUser(user)
+      ]);
+      postAuthRespIds = authRespIds;
+      if (!canUserPostAsRemetente({
+        user,
+        remetenteId: String(body.remetente_id),
+        isStaff,
+        authAlunoIds,
+        authRespIds
+      })) {
+        return NextResponse.json({ error: 'Sem permissão para enviar mensagem neste vínculo' }, { status: 403 });
+      }
+    }
 
     let finalComunicadoId = body.comunicado_id;
 
@@ -550,12 +558,18 @@ export async function POST(request: Request) {
       }
     }
 
-    const rawAnexos = Array.isArray(body.anexos) ? [...body.anexos] : [];
+    const resolvedAuthorRespId =
+      user.app_metadata?.responsavel_id ||
+      (postAuthRespIds && postAuthRespIds.size === 1 ? Array.from(postAuthRespIds)[0] : null) ||
+      user.user_metadata?.responsavel_id ||
+      null;
+
+    const rawAnexos = [...rawInputAnexos];
     rawAnexos.push({
       __author__: {
         id: authorId,
         auth_id: user.id,
-        responsavel_id: user.user_metadata?.responsavel_id || null,
+        responsavel_id: resolvedAuthorRespId,
         email: user.email ? String(user.email).toLowerCase().trim() : null,
         nome: body.remetente_nome || user.user_metadata?.nome || user.user_metadata?.name || (serverIsAdmin ? 'Administrador' : 'Responsável'),
         foto: authorFoto
@@ -566,7 +580,7 @@ export async function POST(request: Request) {
       comunicado_id: finalComunicadoId,
       remetente_id: body.remetente_id,
       remetente_nome: body.remetente_nome || 'Usuário',
-      conteudo: body.conteudo,
+      conteudo: conteudoStr,
       anexos: rawAnexos,
       is_admin: serverIsAdmin  // Determinado pelo servidor, não pelo cliente
     };
@@ -585,7 +599,9 @@ export async function POST(request: Request) {
 
     // ── Notificações Push e In-App bidirecionais ──
     try {
-      const msgTexto = body.conteudo.length > 50 ? body.conteudo.substring(0, 50) + '...' : body.conteudo;
+      const msgTexto = conteudoStr.trim()
+        ? (conteudoStr.length > 50 ? conteudoStr.substring(0, 50) + '...' : conteudoStr)
+        : '📎 Anexo enviado';
       const remetenteNome = body.remetente_nome || user.user_metadata?.nome || user.user_metadata?.name || (serverIsAdmin ? 'A Escola' : 'Usuário');
 
       if (!comentariosCfg.pushComentariosComunicados) {
@@ -970,13 +986,10 @@ export async function POST(request: Request) {
       console.error("Erro ao resetar status LIDO:", resetErr);
     }
 
-    const cleanAnexos = Array.isArray(data.anexos)
-      ? data.anexos.filter((a: any) => !(typeof a === 'object' && a !== null && (a.__reactions__ || a.__author__)))
-      : [];
+    const sanitizedPost = sanitizeComunicadoResposta(data);
 
     return NextResponse.json({
-      ...data,
-      anexos: cleanAnexos,
+      ...sanitizedPost,
       reacoes: [],
       autor_foto: authorFoto,
       autor_id: authorId
@@ -987,11 +1000,11 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const { user, errorResponse } = await requireAuth();
+  const { user, errorResponse } = await requireAuth(request);
   if (errorResponse) return errorResponse;
 
   try {
-    const supabase = await createProtectedClient();
+    const adminClient = getAdminClient();
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     const espelharColabId = searchParams.get('espelhar_colaborador');
@@ -1001,43 +1014,63 @@ export async function DELETE(request: Request) {
     }
 
     // Buscar a mensagem atual
-    const { data: msg, error: fetchErr } = await supabase.from('comunicados_respostas').select('*').eq('id', id).single();
+    const { data: msg, error: fetchErr } = await adminClient
+      .from('comunicados_respostas')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
     
     if (fetchErr || !msg) {
       return NextResponse.json({ error: 'Mensagem não encontrada' }, { status: 404 });
     }
 
     // Identificar permissão institucional (staff) ou autoria do comunicado
-    const { canViewAllThreads } = await checkIsStaffOrAuthor({
+    const { isStaff, canViewAllThreads, dbUser } = await checkIsStaffOrAuthor({
       user,
-      supabase,
+      supabase: adminClient,
       comunicadoId: msg.comunicado_id,
       espelharColabId
     });
-    const isAdmin = canViewAllThreads;
-
-    const currentUserId = user.id;
 
     // Regras de exclusão:
     // 1. Staff / Admin / Autor pode excluir qualquer mensagem para moderação
-    // 2. O aluno/família só pode excluir a PRÓPRIA mensagem.
-    if (!isAdmin) {
-      const allowedIds = [
-        currentUserId,
-        user.user_metadata?.aluno_id,
-        user.user_metadata?.responsavel_id,
-        user.user_metadata?.slug
-      ].filter(Boolean).map(String);
+    // 2. O aluno/família (ou colaborador sem moderação global) só pode excluir a PRÓPRIA mensagem.
+    let allowed = canViewAllThreads;
+    if (!allowed) {
+      const [authAlunoIds, authRespIds] = !isStaff
+        ? await Promise.all([getAuthorizedAlunoIdsForUser(user), getAuthorizedResponsavelIdsForUser(user)])
+        : [new Set<string>(), new Set<string>()];
 
-      if (!allowedIds.includes(String(msg.remetente_id))) {
-         return NextResponse.json({ error: 'Sem permissão para excluir esta mensagem' }, { status: 403 });
-      }
+      allowed = canUserDeleteComunicadoResposta({
+        user,
+        msg,
+        isStaff,
+        canViewAllThreads,
+        dbUser,
+        authAlunoIds,
+        authRespIds
+      });
     }
 
-    const { error: delErr } = await supabase.from('comunicados_respostas').delete().eq('id', id);
+    if (!allowed) {
+      return NextResponse.json({ error: 'Sem permissão para excluir esta mensagem' }, { status: 403 });
+    }
+
+    const attachmentUrls = extractRespostaAttachmentUrls(msg.anexos);
+
+    const { error: delErr } = await adminClient
+      .from('comunicados_respostas')
+      .delete()
+      .eq('id', id);
 
     if (delErr) {
       return NextResponse.json({ error: delErr.message }, { status: 400 });
+    }
+
+    if (attachmentUrls.length > 0) {
+      deleteStorageFilesByUrls(attachmentUrls).catch(err => {
+        console.error('Erro ao deletar anexos da resposta no storage:', err);
+      });
     }
 
     return NextResponse.json({ success: true }, { status: 200 });

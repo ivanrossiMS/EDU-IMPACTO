@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useRef, useMemo, useCallback, useId } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { X, Paperclip, FileText, CheckCircle2, ShieldAlert, Calendar, Mic, Send, Share, Bookmark, MoreHorizontal, Edit2, Trash2, Loader2, CreditCard, Info, ExternalLink, Vote, Smile, MessageSquare, ChevronRight, Users, Maximize2, Printer, Search, RefreshCw, Copy, Check, Phone, MessageCircle, UserCheck, RotateCcw, Clock, FileSpreadsheet, DollarSign, ShieldCheck, BellRing, AlertTriangle } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { X, Paperclip, FileText, CheckCircle2, ShieldAlert, Calendar, Mic, Send, Share, Bookmark, MoreHorizontal, Edit2, Trash2, Loader2, CreditCard, Info, ExternalLink, Vote, Smile, MessageSquare, ChevronRight, Users, Maximize2, Printer, Search, RefreshCw, Copy, Check, Phone, MessageCircle, UserCheck, RotateCcw, Clock, FileSpreadsheet, DollarSign, ShieldCheck, BellRing, AlertTriangle, Heart } from 'lucide-react'
 import Image from 'next/image'
 import Portal from '@/components/Portal'
 import { UserAvatar } from '@/components/UserAvatar'
@@ -13,10 +14,19 @@ import { EnqueteWidget } from '@/components/agenda/enquetes/EnqueteWidget'
 import { AutorizacaoWidget } from '@/components/agenda/autorizacoes/AutorizacaoWidget'
 import { triggerHaptic } from '@/lib/utils/haptics'
 import { ImagePinchZoomModal } from '@/components/agenda/ImagePinchZoomModal'
+import { ChatMediaViewerModal, type ChatMediaItem } from '@/components/chat/ChatMediaViewerModal'
 import { ComunicadoDestinatariosModal } from '@/components/agenda/ComunicadoDestinatariosModal'
 import { apiFetch } from '@/lib/api/apiClient'
 import { isCobrancaPaidStatus, resolveCobrancaPaymentTimestamp } from '@/lib/cobrancasUtils'
 import { formatComunicadoHtml, handleComunicadoContentClick } from '@/lib/utils/comunicadoLinks'
+import { buildAttachmentViewerItem, sanitizeComunicadoResposta } from '@/lib/comunicadosRespostasUtils'
+import {
+  buildCandidateViewerIds,
+  getComunicadoCurtidasCount,
+  hasViewerLikedComunicado,
+  isCurtidaFromViewer,
+  normalizeCurtidasList,
+} from '@/lib/comunicadosCurtidasUtils'
 
 // Helpers
 const parseAnexo = (anexoData: any) => {
@@ -232,9 +242,14 @@ export function ComunicadoViewModal({
   canManageAutorizacao,
   currentUserObj
 }: ComunicadoViewModalProps) {
+  const queryClient = useQueryClient()
   const [comunicado, setComunicado] = useState<any>(initialComunicado)
   const [isLoadingFull, setIsLoadingFull] = useState(!initialComunicado.conteudo && !initialComunicado.texto)
   const [internalMaximizedImage, setInternalMaximizedImage] = useState<string | null>(null)
+  const [isTogglingCurtida, setIsTogglingCurtida] = useState(false)
+  const [justLikedPulse, setJustLikedPulse] = useState(false)
+  const curtidaPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [internalMediaViewerItem, setInternalMediaViewerItem] = useState<ChatMediaItem | null>(null)
 
   const effectiveIsAlunoView = useMemo(() => {
     if (isAdminMode || isStaff) return false
@@ -530,9 +545,10 @@ export function ComunicadoViewModal({
 
   const filterAuthorizedMessages = useCallback((rawMsgs: any[]) => {
     if (!Array.isArray(rawMsgs)) return [];
-    if (isAdminMode) return rawMsgs;
+    const sanitized = rawMsgs.map((m: any) => sanitizeComunicadoResposta(m));
+    if (isAdminMode) return sanitized;
     const cleanSlug = String(currentUserSlug || '').trim().toLowerCase().replace(/^f_?/, '');
-    return rawMsgs.filter((m: any) => {
+    return sanitized.filter((m: any) => {
       const rId = String(m.remetente_id || '').trim().toLowerCase().replace(/^f_?/, '');
       const dId = String(m.destinatario_id || '').trim().toLowerCase().replace(/^f_?/, '');
       return rId === cleanSlug || dId === cleanSlug;
@@ -1169,7 +1185,7 @@ export function ComunicadoViewModal({
         url = `/api/comunicados_respostas?comunicado_id=${encodeURIComponent(comunicado.id)}&remetente_id=${encodeURIComponent(currentUserSlug)}${espelharParam}`;
       }
       
-      const res = await fetch(url)
+      const res = await apiFetch(url)
       if (res.ok) {
         const data = await res.json()
         if (Array.isArray(data)) {
@@ -1235,9 +1251,10 @@ export function ComunicadoViewModal({
       if (eventType === 'INSERT' && newMsg) {
         const authorized = filterAuthorizedMessages([newMsg]);
         if (authorized.length === 0) return;
+        const sanitizedMsg = authorized[0];
         setMessages(prev => {
-          if (prev.some(m => m.id === newMsg.id)) return prev;
-          const next = [...prev, newMsg];
+          if (prev.some(m => m.id === sanitizedMsg.id)) return prev;
+          const next = [...prev, sanitizedMsg];
           if (isAdminMode) {
             setGlobalCachedMessages(comunicado.id, next);
           }
@@ -1287,14 +1304,15 @@ export function ComunicadoViewModal({
         }
       }
 
-      const res = await fetch('/api/comunicados_respostas', {
+      const res = await apiFetch('/api/comunicados_respostas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       })
 
       if (res.ok) {
-        const data = await res.json()
+        const rawData = await res.json()
+        const data = sanitizeComunicadoResposta(rawData)
         setMessages(prev => {
           const next = [...prev, data];
           setGlobalCachedMessages(comunicado.id, next);
@@ -1308,9 +1326,13 @@ export function ComunicadoViewModal({
         setNewMessage('')
         setPendingAnexos([])
         setTimeout(() => scrollToBottom(true), 100)
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        alert(`Erro ao enviar mensagem: ${errData.error || 'Tente novamente.'}`);
       }
     } catch (e) {
       console.error('Error sending message', e)
+      alert('Erro ao enviar mensagem. Verifique sua conexão e tente novamente.');
     } finally {
       setIsSending(false)
     }
@@ -1320,7 +1342,7 @@ export function ComunicadoViewModal({
     if (!confirm('Tem certeza que deseja excluir esta mensagem?')) return;
     setDeletingId(msgId);
     try {
-      let delUrl = `/api/comunicados_respostas?id=${msgId}`;
+      let delUrl = `/api/comunicados_respostas?id=${encodeURIComponent(msgId)}`;
       if (typeof window !== 'undefined') {
         const urlParams = new URLSearchParams(window.location.search);
         const espColab = urlParams.get('espelhar_colaborador');
@@ -1329,16 +1351,21 @@ export function ComunicadoViewModal({
         }
       }
 
-      const res = await fetch(delUrl, { method: 'DELETE' });
+      const res = await apiFetch(delUrl, { method: 'DELETE' });
       if (res.ok) {
         setMessages(prev => {
           const next = prev.filter(m => m.id !== msgId);
           setGlobalCachedMessages(comunicado.id, next);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('agenda-digital:conversas-updated', {
+              detail: { comunicadoId: comunicado.id, total: next.length, messages: next }
+            }));
+          }
           return next;
         });
       } else {
-        const errorData = await res.json();
-        alert(`Erro ao excluir mensagem: ${errorData.error}`);
+        const errorData = await res.json().catch(() => ({}));
+        alert(`Erro ao excluir mensagem: ${errorData.error || 'Não foi possível excluir a mensagem.'}`);
       }
     } catch (e) {
       console.error('Error deleting message', e);
@@ -1354,6 +1381,189 @@ export function ComunicadoViewModal({
     window.addEventListener('click', handleClickOutside);
     return () => window.removeEventListener('click', handleClickOutside);
   }, [activeReactionMsgId]);
+
+  const viewerCurtidaCandidateIds = useMemo(
+    () => [
+      currentUserSlug,
+      currentUserObj?.id,
+      currentUserObj?.responsavel_id,
+      currentUserObj?.aluno_id,
+      currentUserObj?.colaborador_id,
+      currentUserObj?.dados?.responsavel_id,
+      currentUserObj?.dados?.aluno_id,
+      currentUserObj?.dados?.colaborador_id,
+    ],
+    [currentUserSlug, currentUserObj]
+  )
+
+  const curtidasCount = getComunicadoCurtidasCount(comunicado)
+  const hasLikedComunicado = hasViewerLikedComunicado(comunicado, viewerCurtidaCandidateIds)
+
+  useEffect(() => {
+    return () => {
+      if (curtidaPulseTimerRef.current) clearTimeout(curtidaPulseTimerRef.current)
+    }
+  }, [])
+
+  const applyComunicadoCurtidaState = useCallback(
+    (targetId: string, nextPatch: { curtidas: any[]; curtidas_count: number; curtido_por_mim: boolean }) => {
+      const idStr = String(targetId)
+      const mergePatch = (item: any) => {
+        if (!item || String(item.id) !== idStr) return item
+        return {
+          ...item,
+          curtidas: nextPatch.curtidas,
+          curtidas_count: nextPatch.curtidas_count,
+          curtido_por_mim: nextPatch.curtido_por_mim,
+          dados: item.dados
+            ? {
+                ...item.dados,
+                curtidas: nextPatch.curtidas,
+                curtidas_count: nextPatch.curtidas_count,
+                curtido_por_mim: nextPatch.curtido_por_mim,
+              }
+            : item.dados,
+        }
+      }
+
+      setComunicado((curr: any) => mergePatch(curr))
+
+      queryClient.setQueriesData({ queryKey: ['agenda', 'comunicados'] }, (old: any) => {
+        if (!old) return old
+        if (Array.isArray(old.pages)) {
+          return {
+            ...old,
+            pages: old.pages.map((page: any[]) => page.map(mergePatch)),
+          }
+        }
+        if (Array.isArray(old.items)) {
+          return {
+            ...old,
+            items: old.items.map(mergePatch),
+          }
+        }
+        return old
+      })
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('ad:comunicados-update', {
+            detail: {
+              item: {
+                id: idStr,
+                curtidas: nextPatch.curtidas,
+                curtidas_count: nextPatch.curtidas_count,
+                curtido_por_mim: nextPatch.curtido_por_mim,
+                dados: {
+                  curtidas: nextPatch.curtidas,
+                  curtidas_count: nextPatch.curtidas_count,
+                  curtido_por_mim: nextPatch.curtido_por_mim,
+                },
+              },
+              source: 'curtir',
+            },
+          })
+        )
+      }
+    },
+    [queryClient]
+  )
+
+  const handleToggleCurtida = useCallback(async () => {
+    if (!comunicado?.id || isTogglingCurtida) return
+
+    let isMirroring = false
+    if (typeof window !== 'undefined') {
+      try {
+        const sp = new URLSearchParams(window.location.search)
+        isMirroring = Boolean(sp.get('espelhar_responsavel') || sp.get('espelhar_aluno') === 'true')
+      } catch (_) {}
+    }
+    if (isMirroring) {
+      alert('Modo espelhamento: curtidas ficam disponíveis apenas para o usuário autenticado.')
+      return
+    }
+
+    const prevCurtidas = normalizeCurtidasList(comunicado.curtidas ?? comunicado.dados?.curtidas)
+    const prevCount = getComunicadoCurtidasCount(comunicado)
+    const prevHasLiked = hasViewerLikedComunicado(comunicado, viewerCurtidaCandidateIds)
+
+    const nextHasLiked = !prevHasLiked
+    const nextCount = Math.max(0, prevCount + (nextHasLiked ? 1 : -1))
+    const idSet = buildCandidateViewerIds(viewerCurtidaCandidateIds)
+    const actorId = String(currentUserObj?.responsavel_id || currentUserObj?.id || currentUserSlug || 'me')
+    const optimisticCurtidas = nextHasLiked
+      ? [
+          ...prevCurtidas,
+          {
+            user_id: actorId,
+            user_name: currentUserName || 'Você',
+            created_at: new Date().toISOString(),
+          },
+        ]
+      : prevCurtidas.filter(entry => !isCurtidaFromViewer(entry, idSet))
+
+    triggerHaptic('selection')
+    if (nextHasLiked) {
+      setJustLikedPulse(true)
+      if (curtidaPulseTimerRef.current) clearTimeout(curtidaPulseTimerRef.current)
+      curtidaPulseTimerRef.current = setTimeout(() => setJustLikedPulse(false), 450)
+    } else {
+      setJustLikedPulse(false)
+    }
+
+    applyComunicadoCurtidaState(String(comunicado.id), {
+      curtidas: optimisticCurtidas,
+      curtidas_count: nextCount,
+      curtido_por_mim: nextHasLiked,
+    })
+
+    setIsTogglingCurtida(true)
+    try {
+      const res = await apiFetch('/api/comunicados/curtir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          comunicadoId: comunicado.id,
+          alunoId: !isAdminMode && !isStaff && currentUserSlug && currentUserSlug !== 'admin' ? currentUserSlug : undefined,
+        }),
+      })
+
+      if (res.ok) {
+        const data = await res.json()
+        applyComunicadoCurtidaState(String(comunicado.id), {
+          curtidas: Array.isArray(data.curtidas) ? data.curtidas : optimisticCurtidas,
+          curtidas_count: typeof data.curtidas_count === 'number' ? data.curtidas_count : nextCount,
+          curtido_por_mim: typeof data.curtido_por_mim === 'boolean' ? data.curtido_por_mim : nextHasLiked,
+        })
+      } else {
+        applyComunicadoCurtidaState(String(comunicado.id), {
+          curtidas: prevCurtidas,
+          curtidas_count: prevCount,
+          curtido_por_mim: prevHasLiked,
+        })
+      }
+    } catch (err) {
+      console.error('Erro ao curtir comunicado:', err)
+      applyComunicadoCurtidaState(String(comunicado.id), {
+        curtidas: prevCurtidas,
+        curtidas_count: prevCount,
+        curtido_por_mim: prevHasLiked,
+      })
+    } finally {
+      setIsTogglingCurtida(false)
+    }
+  }, [
+    comunicado,
+    isTogglingCurtida,
+    viewerCurtidaCandidateIds,
+    currentUserObj,
+    currentUserSlug,
+    currentUserName,
+    isAdminMode,
+    isStaff,
+    applyComunicadoCurtidaState,
+  ])
 
   const handleToggleReaction = async (messageId: string, emoji: string) => {
     const myId = currentUserSlug;
@@ -1393,7 +1603,7 @@ export function ComunicadoViewModal({
         if (espColab) espelharParam = espColab;
       }
 
-      const res = await fetch('/api/comunicados_respostas/react', {
+      const res = await apiFetch('/api/comunicados_respostas/react', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1449,33 +1659,35 @@ export function ComunicadoViewModal({
     }
   }
 
-  const handleDownload = (parsed: any) => {
-    if (parsed.url) {
-      const isCapacitor = typeof window !== 'undefined' && (window as any).Capacitor;
-      
-      if (!isCapacitor && (parsed.url.toLowerCase().endsWith('.pdf') || parsed.mime === 'application/pdf')) {
-         if (setMaximizedPdfStr) {
-           setMaximizedPdfStr(parsed.url);
-           return;
-         }
-      }
-      
-      if (isCapacitor) {
-        // No Capacitor, iframe de PDF falha no iOS. target="_blank" em tags <a> também falha.
-        // O ideal é usar window.open com _system.
-        window.open(parsed.url, '_system') || window.open(parsed.url, '_blank');
-      } else {
-        const a = document.createElement('a');
-        a.href = parsed.url;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      }
-    } else {
-      alert(`Falha ao abrir ${parsed.name}`)
+  const handleOpenAttachmentInApp = useCallback((anexoItem: any, fallbackName = 'Anexo') => {
+    const viewerItem = buildAttachmentViewerItem(anexoItem, fallbackName)
+    if (!viewerItem) {
+      alert(`Falha ao abrir ${fallbackName}`)
+      return
     }
+
+    if (viewerItem.type === 'image') {
+      const imgSrc = /\.(heic|heif)(\?|$)/i.test(viewerItem.url)
+        ? `/api/chat/media/preview?url=${encodeURIComponent(viewerItem.url)}`
+        : viewerItem.url
+      if (setMaximizedImageStr) {
+        setMaximizedImageStr(imgSrc)
+      } else {
+        setInternalMaximizedImage(imgSrc)
+      }
+      return
+    }
+
+    if (viewerItem.type === 'video' && setMaximizedVideoStr) {
+      setMaximizedVideoStr(viewerItem.url)
+      return
+    }
+
+    setInternalMediaViewerItem(viewerItem)
+  }, [setMaximizedImageStr, setMaximizedVideoStr])
+
+  const handleDownload = (parsed: any) => {
+    handleOpenAttachmentInApp(parsed, parsed?.name || 'Anexo')
   }
 
   const handleGeneratePaymentForCob = async (cob: any, dest: any) => {
@@ -2357,6 +2569,7 @@ export function ComunicadoViewModal({
           }
           .cvm-input-area {
             flex: 1;
+            min-width: 0;
             background: #f1f5f9;
             border-radius: 24px;
             display: flex;
@@ -2372,12 +2585,50 @@ export function ComunicadoViewModal({
           }
           .cvm-input-area input {
             flex: 1;
+            min-width: 0;
+            width: 100%;
             background: transparent;
             border: none;
             outline: none;
             font-size: 16px;
             padding: 10px 0;
             color: #0f172a;
+          }
+          @media (max-width: 767px) {
+            .cvm-footer {
+              padding: 10px 12px;
+              padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+              gap: 8px;
+            }
+            .cvm-input-area {
+              padding: 3px 12px;
+            }
+          }
+          .cvm-like-btn {
+            transition: transform 150ms ease-out, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease, color 180ms ease;
+          }
+          .cvm-like-btn:hover:not(:disabled) {
+            border-color: rgba(244, 63, 94, 0.35) !important;
+            color: #e11d48 !important;
+            background: #fff1f2 !important;
+          }
+          .cvm-like-btn:active:not(:disabled) {
+            transform: scale(0.93);
+          }
+          .cvm-like-btn:focus-visible {
+            outline: 2px solid #e11d48;
+            outline-offset: 2px;
+          }
+          @keyframes cvmHeartPop {
+            0% { transform: scale(1); }
+            40% { transform: scale(1.28); }
+            75% { transform: scale(0.94); }
+            100% { transform: scale(1); }
+          }
+          @media (prefers-reduced-motion: no-preference) {
+            .cvm-like-btn.is-pulsing .cvm-like-heart-icon {
+              animation: cvmHeartPop 380ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
           }
           .cvm-input-area input::placeholder {
             color: #94a3b8;
@@ -3852,7 +4103,7 @@ export function ComunicadoViewModal({
                     <div style={{ height: 1, background: '#e2e8f0', margin: '8px 0' }} />
                     <h3 style={{ fontSize: 14, fontWeight: 700, color: '#64748b', margin: 0, textTransform: 'uppercase', letterSpacing: 0.5 }}>{isAdminMode ? `Conversa com ${formatShortName(adminThreads.find(t => t.studentId === selectedThreadId)?.studentName || '')}` : 'Respostas Privadas ao Envio'}</h3>
                     {messagesToShow.length > 0 ? messagesToShow.map((msg, idx) => {
-                      const isMe = isAdminMode ? msg.is_admin : (msg.remetente_id === currentUserSlug && !msg.is_admin)
+                      const isMe = isAdminMode ? msg.is_admin : (String(msg.remetente_id) === String(currentUserSlug) && !msg.is_admin)
                       
                       let alunoObj = alunos.find((a: any) => {
                         if (!a || !a.id) return false;
@@ -4032,10 +4283,30 @@ export function ComunicadoViewModal({
                                   {msg.conteudo}
                                   {msg.anexos && msg.anexos.length > 0 && (
                                     <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                      {msg.anexos.map((url, i) => (
-                                        <a key={i} href={url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 10px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, textDecoration: 'none', color: '#3b82f6', fontSize: 12, fontWeight: 600 }}>
+                                      {msg.anexos.map((anexoItem, i) => (
+                                        <button
+                                          key={i}
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleOpenAttachmentInApp(anexoItem, `Anexo ${i + 1}`);
+                                          }}
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 4,
+                                            padding: '6px 10px',
+                                            background: '#f8fafc',
+                                            border: '1px solid #e2e8f0',
+                                            borderRadius: 8,
+                                            color: '#3b82f6',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            cursor: 'pointer'
+                                          }}
+                                        >
                                           <FileText size={14} /> Anexo {i + 1}
-                                        </a>
+                                        </button>
                                       ))}
                                     </div>
                                   )}
@@ -4151,9 +4422,9 @@ export function ComunicadoViewModal({
           </div>
 
           {/* FOOTER - FIXED INPUT */}
-          {canReply && (!isAdminMode || selectedThreadId) && (
+          {canReply && (!isAdminMode || selectedThreadId) ? (
             <div className="cvm-footer">
-              <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 40, height: 40, borderRadius: '50%', background: '#f8fafc', color: '#64748b' }}>
+              <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', width: 40, height: 40, borderRadius: '50%', background: '#f8fafc', color: '#64748b', flexShrink: 0 }}>
                 <input type="file" style={{ display: 'none' }} multiple onChange={handleFileUpload} disabled={isUploading} />
                 <Paperclip size={20} />
               </label>
@@ -4181,12 +4452,67 @@ export function ComunicadoViewModal({
                 />
               </div>
 
+              <button
+                type="button"
+                className={`cvm-like-btn${hasLikedComunicado ? ' is-liked' : ''}${justLikedPulse ? ' is-pulsing' : ''}`}
+                onClick={handleToggleCurtida}
+                disabled={isTogglingCurtida}
+                aria-pressed={hasLikedComunicado}
+                aria-label={hasLikedComunicado ? `Remover curtida (${curtidasCount})` : `Curtir (${curtidasCount})`}
+                title={hasLikedComunicado ? 'Remover curtida' : 'Curtir'}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: curtidasCount > 0 ? 5 : 0,
+                  height: 44,
+                  minWidth: 44,
+                  padding: curtidasCount > 0 ? '0 12px' : 0,
+                  borderRadius: 9999,
+                  flexShrink: 0,
+                  background: hasLikedComunicado
+                    ? 'linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%)'
+                    : '#f8fafc',
+                  border: hasLikedComunicado
+                    ? '1px solid rgba(244, 63, 94, 0.38)'
+                    : '1px solid #e2e8f0',
+                  color: hasLikedComunicado ? '#e11d48' : '#64748b',
+                  boxShadow: hasLikedComunicado
+                    ? '0 4px 12px -2px rgba(244, 63, 94, 0.24)'
+                    : '0 1px 2px rgba(15, 23, 42, 0.04)',
+                  cursor: isTogglingCurtida ? 'wait' : 'pointer',
+                }}
+              >
+                <Heart
+                  size={18}
+                  strokeWidth={2.2}
+                  className="cvm-like-heart-icon"
+                  style={{
+                    fill: hasLikedComunicado ? '#f43f5e' : 'none',
+                    color: hasLikedComunicado ? '#e11d48' : 'currentColor',
+                  }}
+                />
+                {curtidasCount > 0 && (
+                  <span
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 800,
+                      fontVariantNumeric: 'tabular-nums',
+                      lineHeight: 1,
+                      color: hasLikedComunicado ? '#be123c' : '#475569',
+                    }}
+                  >
+                    {curtidasCount}
+                  </span>
+                )}
+              </button>
+
               <button 
                 onClick={handleSend}
                 disabled={isSending || isUploading || (!newMessage.trim() && pendingAnexos.length === 0)}
                 style={{ 
                   display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                  width: 44, height: 44, borderRadius: '50%', 
+                  width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
                   background: (!newMessage.trim() && pendingAnexos.length === 0) ? '#e2e8f0' : 'linear-gradient(135deg, #4f46e5 0%, #312e81 100%)', 
                   color: (!newMessage.trim() && pendingAnexos.length === 0) ? '#94a3b8' : '#ffffff', 
                   border: 'none', 
@@ -4200,14 +4526,67 @@ export function ComunicadoViewModal({
                 {isSending ? <Loader2 size={20} className="animate-spin" /> : <Send size={18} style={{ marginLeft: 2, transform: 'none' }} />}
               </button>
             </div>
-          )}
+          ) : (!isAdminMode && (
+            <div className="cvm-footer" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className={`cvm-like-btn${hasLikedComunicado ? ' is-liked' : ''}${justLikedPulse ? ' is-pulsing' : ''}`}
+                onClick={handleToggleCurtida}
+                disabled={isTogglingCurtida}
+                aria-pressed={hasLikedComunicado}
+                aria-label={hasLikedComunicado ? `Remover curtida (${curtidasCount})` : `Curtir (${curtidasCount})`}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 7,
+                  height: 40,
+                  padding: '0 16px',
+                  borderRadius: 9999,
+                  background: hasLikedComunicado
+                    ? 'linear-gradient(135deg, #fff1f2 0%, #ffe4e6 100%)'
+                    : '#f8fafc',
+                  border: hasLikedComunicado
+                    ? '1px solid rgba(244, 63, 94, 0.38)'
+                    : '1px solid #e2e8f0',
+                  color: hasLikedComunicado ? '#be123c' : '#475569',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  boxShadow: hasLikedComunicado
+                    ? '0 4px 12px -2px rgba(244, 63, 94, 0.24)'
+                    : '0 1px 2px rgba(15, 23, 42, 0.04)',
+                  cursor: isTogglingCurtida ? 'wait' : 'pointer',
+                }}
+              >
+                <Heart
+                  size={17}
+                  strokeWidth={2.2}
+                  className="cvm-like-heart-icon"
+                  style={{
+                    fill: hasLikedComunicado ? '#f43f5e' : 'none',
+                    color: hasLikedComunicado ? '#e11d48' : '#64748b',
+                  }}
+                />
+                <span>{hasLikedComunicado ? 'Curtido' : 'Curtir'}</span>
+                {curtidasCount > 0 && (
+                  <span style={{ fontVariantNumeric: 'tabular-nums', opacity: 0.9 }}>({curtidasCount})</span>
+                )}
+              </button>
+            </div>
+          ))}
 
           {pendingAnexos.length > 0 && (
             <div style={{ position: 'absolute', bottom: 70, left: 20, display: 'flex', gap: 8, background: '#fff', padding: 8, borderRadius: 12, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
               {pendingAnexos.map((url, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 4, background: '#f8fafc', padding: '4px 8px', borderRadius: 8, fontSize: 12 }}>
-                  <FileText size={14} /> Anexo {i+1}
-                  <button onClick={() => setPendingAnexos(prev => prev.filter((_, idx) => idx !== i))} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><X size={14} /></button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAttachmentInApp(url, `Anexo ${i + 1}`)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', color: '#3b82f6', fontWeight: 600, fontSize: 12, cursor: 'pointer', padding: 0 }}
+                  >
+                    <FileText size={14} /> Anexo {i+1}
+                  </button>
+                  <button type="button" onClick={() => setPendingAnexos(prev => prev.filter((_, idx) => idx !== i))} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><X size={14} /></button>
                 </div>
               ))}
             </div>
@@ -6294,6 +6673,15 @@ export function ComunicadoViewModal({
           />
         )}
       </AnimatePresence>
+
+      {internalMediaViewerItem && (
+        <Portal>
+          <ChatMediaViewerModal
+            media={internalMediaViewerItem}
+            onClose={() => setInternalMediaViewerItem(null)}
+          />
+        </Portal>
+      )}
     </Portal>
   )
 }

@@ -36,6 +36,7 @@ import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import { getEventExclusiveUser, matchesExclusiveUser, canUserViewExclusiveEvent } from '@/lib/calendarEventUtils'
 import { Capacitor } from '@capacitor/core'
 import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
+import { normalizeCurtidasList, buildCandidateViewerIds, isCurtidaFromViewer } from '@/lib/comunicadosCurtidasUtils'
 
 interface RealtimeProviderProps {
   children?: React.ReactNode
@@ -841,6 +842,25 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
 
       const match = evaluateEventTarget(merged)
 
+      const rawCurtidas = normalizeCurtidasList(merged.curtidas)
+      const curUser = currentUserRef.current as any
+      const viewerCurtidaIds = buildCandidateViewerIds([
+        curUser?.id,
+        curUser?.responsavel_id,
+        curUser?.aluno_id,
+        curUser?.colaborador_id,
+        curUser?.dados?.responsavel_id,
+        curUser?.dados?.aluno_id,
+        curUser?.dados?.colaborador_id,
+        alunoIdRef.current,
+        ...myCandidateStaffIdsRef.current,
+      ])
+      const curtidoPorMim = rawCurtidas.some(entry => isCurtidaFromViewer(entry, viewerCurtidaIds))
+      const shouldSanitizeCurtidas = isFamilyRef.current && !isStaffUserRef.current
+      const scopedCurtidas = shouldSanitizeCurtidas
+        ? rawCurtidas.filter(entry => isCurtidaFromViewer(entry, viewerCurtidaIds))
+        : rawCurtidas
+
       const normalizedItem = {
         ...merged,
         id: String(row.id),
@@ -855,6 +875,9 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
         anexos: Array.isArray(merged.anexos) ? merged.anexos : [],
         leituras: merged.leituras && typeof merged.leituras === 'object' ? merged.leituras : {},
         ciencias: merged.ciencias && typeof merged.ciencias === 'object' ? merged.ciencias : {},
+        curtidas: scopedCurtidas,
+        curtidas_count: rawCurtidas.length,
+        curtido_por_mim: curtidoPorMim,
         destino: merged.destino || row.destino || 'todos'
       }
 

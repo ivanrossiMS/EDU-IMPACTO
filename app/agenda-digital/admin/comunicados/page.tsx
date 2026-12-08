@@ -15,7 +15,7 @@ import {
   Send as SendIcon, Clock, Paperclip, MoreHorizontal, X,
   Bold, Italic, Link as LinkIcon, List, Underline, BadgeDollarSign, Smile, FileBarChart,
   ClipboardList, BookOpen, GraduationCap, Calendar, Users, User, MessageSquare, Layout, FileCheck, Menu, Loader2, Activity, Trash, RotateCw, ChevronDown,
-  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, Layers
+  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, Layers, Heart
 } from 'lucide-react'
 import { DestinatariosModal } from '../../components/agenda/DestinatariosModal'
 import NovoComunicadoModal from '../../components/agenda/NovoComunicadoModal'
@@ -40,6 +40,7 @@ import { seedComunicadosRespostasCache, prefetchComunicadoMessages, getGlobalCac
 import { RelatorioFrequenciaMensalModal } from '@/components/agenda/RelatorioFrequenciaMensalModal'
 import { apiFetch } from '@/lib/api/apiClient'
 import { formatComunicadoHtml, handleComunicadoContentClick } from '@/lib/utils/comunicadoLinks'
+import { getComunicadoCurtidasCount } from '@/lib/comunicadosCurtidasUtils'
 
 const ClientPortal = ({ children }: { children: React.ReactNode }) => {
   const [mounted, setMounted] = useState(false);
@@ -2397,6 +2398,31 @@ export default function ADAdminComunicados() {
                     )}
 
                     {/* Date & Time */}
+                    {(() => {
+                      const curtidasCount = getComunicadoCurtidasCount(c);
+                      if (curtidasCount <= 0) return null;
+                      return (
+                        <div
+                          title={`${curtidasCount} ${curtidasCount === 1 ? 'curtida' : 'curtidas'}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            background: '#fff1f2',
+                            color: '#e11d48',
+                            border: '1px solid rgba(244, 63, 94, 0.25)',
+                            padding: '3px 9px',
+                            borderRadius: 99,
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums'
+                          }}
+                        >
+                          <Heart size={11.5} fill="#f43f5e" color="#e11d48" />
+                          <span>{curtidasCount}</span>
+                        </div>
+                      );
+                    })()}
                     <div style={{ fontSize: 11.5, fontWeight: 600, color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <Clock size={12} />
                       {dateObj ? `${dateObj.toLocaleDateString('pt-BR')} às ${dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '--'}

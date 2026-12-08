@@ -760,9 +760,24 @@ async function batchResolveSenders(logs: any[], supabase: any): Promise<Map<stri
       }
     }
 
-    // 5. Comunicados (e respostas de comunicados)
+    // 5. Comunicados (e respostas/curtidas de comunicados)
     if (!sender && l.type === 'comunicados') {
-      if (titleStr.startsWith('💬 Resposta de ')) {
+      if (meta?.is_like || itemIdStr.startsWith('comunicado_like_') || titleStr.includes('Nova Curtida')) {
+        const likerName = meta?.sender_name || msgStr.match(/^(.+?)\s+curtiu\s+/i)?.[1]?.trim()
+        const u = findUser(l.user_id || meta?.sender_id, likerName)
+        if (u) {
+          sender = buildColabSender(u, likerName)
+        } else if (likerName) {
+          sender = {
+            nome: likerName,
+            friendlyName: getFriendlySenderName(likerName),
+            subtitulo: meta?.sender_cargo || 'Curtida em Comunicado',
+            tipo: (meta?.sender_type as any) || 'responsavel',
+            foto: null,
+            initials: getSenderInitials(likerName),
+          }
+        }
+      } else if (titleStr.startsWith('💬 Resposta de ')) {
         const repName = titleStr.replace(/^💬\s*Resposta de\s+/i, '').trim()
         if (repName) {
           sender = {

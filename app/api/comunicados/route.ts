@@ -13,6 +13,12 @@ import { getCachedTurmasAndGrupos, getCachedEquipes, getCachedSystemUsers } from
 import { sanitizeAutorizacaoForViewer } from '@/lib/autorizacoes/autorizacaoUtils'
 import { sanitizeEnqueteForViewer } from '@/lib/enquetes/enqueteUtils'
 import { recordFeedDeliveries } from '@/lib/server/comunicadoDeliveryService'
+import {
+  normalizeCurtidasList,
+  mergeCurtidasLists,
+  buildCandidateViewerIds,
+  isCurtidaFromViewer,
+} from '@/lib/comunicadosCurtidasUtils'
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 export const maxDuration = 60
@@ -61,6 +67,8 @@ function normalizeRow(row: any) {
   // Ensure critical fields are always safe types
   merged.leituras = merged.leituras && typeof merged.leituras === 'object' && !Array.isArray(merged.leituras) ? merged.leituras : {}
   merged.ciencias = merged.ciencias && typeof merged.ciencias === 'object' && !Array.isArray(merged.ciencias) ? merged.ciencias : {}
+  merged.curtidas = normalizeCurtidasList(merged.curtidas)
+  merged.curtidas_count = merged.curtidas.length
   merged.turmas = Array.isArray(merged.turmas) ? merged.turmas : []
   merged.alunosIds = Array.isArray(merged.alunosIds) ? merged.alunosIds : []
   merged.status = merged.status || 'enviado'
@@ -688,6 +696,7 @@ export async function GET(request: Request) {
   let allRespostas: any[] = [];
   let cachedSysUsers: any[] = [];
   const colabToStuIds = new Map<string, string[]>();
+  const extraCurtidasByColab = new Map<string, any[]>();
 
   if (itemIds.length > 0) {
      // 1. Identificar relatórios consolidados (COLAB / TURMA) que necessitam de agregação dos relatórios de alunos (STU)
@@ -825,7 +834,12 @@ export async function GET(request: Request) {
        idChunks.push(combinedReadsAndRespostasIds.slice(i, i + CHUNK_SIZE));
      }
 
-     const [readsChunks, cienciasRes, respostasChunks, sysUsersRes] = await Promise.all([
+     const stuIdChunks: string[][] = [];
+     for (let i = 0; i < allStuIds.length; i += CHUNK_SIZE) {
+       stuIdChunks.push(allStuIds.slice(i, i + CHUNK_SIZE));
+     }
+
+     const [readsChunks, cienciasRes, respostasChunks, sysUsersRes, stuCurtidasChunks] = await Promise.all([
        Promise.all(
          idChunks.map(chunk =>
            supabaseServer
@@ -844,7 +858,17 @@ export async function GET(request: Request) {
              .order('created_at', { ascending: true })
          )
        ),
-       getCachedSystemUsers().catch(() => [] as any[])
+       getCachedSystemUsers().catch(() => [] as any[]),
+       stuIdChunks.length > 0
+         ? Promise.all(
+             stuIdChunks.map(chunk =>
+               supabaseServer
+                 .from('comunicados')
+                 .select('id, curtidas:dados->curtidas')
+                 .in('id', chunk)
+             )
+           )
+         : Promise.resolve([] as any[])
      ]);
      allReads = readsChunks.flatMap(r => r.data || []);
      allCiencias = cienciasRes.data || [];
@@ -852,8 +876,14 @@ export async function GET(request: Request) {
        .flatMap(r => r.data || [])
        .sort((a: any, b: any) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
      cachedSysUsers = sysUsersRes;
+     const stuCurtidasById = new Map<string, any[]>();
+     stuCurtidasChunks.flatMap((r: any) => r?.data || []).forEach((s: any) => {
+       if (s?.id && Array.isArray(s.curtidas) && s.curtidas.length > 0) {
+         stuCurtidasById.set(String(s.id), s.curtidas);
+       }
+     });
 
-     // 3. Replicar leituras e respostas dos relatórios individuais (STU) para os seus respectivos consolidados (COLAB)
+     // 3. Replicar leituras, respostas e curtidas dos relatórios individuais (STU) para os seus respectivos consolidados (COLAB)
      if (colabToStuIds.size > 0) {
        const extraReads: any[] = [];
        const extraRespostas: any[] = [];
@@ -861,6 +891,15 @@ export async function GET(request: Request) {
        colabToStuIds.forEach((stuIds, colabId) => {
          if (stuIds.length === 0) return;
          const stuIdSet = new Set(stuIds);
+         const colabCurtidasAcc: any[] = [];
+
+         stuIds.forEach(sId => {
+           const cList = stuCurtidasById.get(String(sId));
+           if (cList && cList.length > 0) colabCurtidasAcc.push(...cList);
+         });
+         if (colabCurtidasAcc.length > 0) {
+           extraCurtidasByColab.set(colabId, colabCurtidasAcc);
+         }
 
          allReads.forEach(r => {
            if (stuIdSet.has(String(r.content_id))) {
@@ -1375,6 +1414,41 @@ export async function GET(request: Request) {
             userStaffCandidateIds.has(String(r.remetente_id).replace(/^f_?/, '').toLowerCase()) ||
             (r.is_admin && userStaffCandidateIds.has(String(r.destinatario_id || '').replace(/^f_?/, '').toLowerCase()))
           );
+        }
+      }
+
+      // Consolidar curtidas (incluindo relatórios filhos STU -> COLAB) e calcular contagem/status para o viewer
+      const colabExtraCurtidas = extraCurtidasByColab.get(String(row.id)) || [];
+      const fullCurtidas = colabExtraCurtidas.length > 0
+        ? mergeCurtidasLists(merged.curtidas, colabExtraCurtidas)
+        : normalizeCurtidasList(merged.curtidas);
+
+      const viewerCurtidaIds = isFamilyOrStudent
+        ? buildCandidateViewerIds([studentParamId, alunoMetaId, responsavelParamId, currentUserId, userSlugMeta])
+        : buildCandidateViewerIds(Array.from(viewerStaffCandidateIds));
+
+      merged.curtidas_count = fullCurtidas.length;
+      merged.curtido_por_mim = fullCurtidas.some(entry => isCurtidaFromViewer(entry, viewerCurtidaIds));
+      if (isFamilyOrStudent && !isAdmin) {
+        const ownCurtidas = fullCurtidas.filter(entry => isCurtidaFromViewer(entry, viewerCurtidaIds));
+        merged.curtidas = ownCurtidas;
+        if (merged.dados) {
+          merged.dados = {
+            ...merged.dados,
+            curtidas: ownCurtidas,
+            curtidas_count: fullCurtidas.length,
+            curtido_por_mim: merged.curtido_por_mim,
+          };
+        }
+      } else {
+        merged.curtidas = fullCurtidas;
+        if (merged.dados) {
+          merged.dados = {
+            ...merged.dados,
+            curtidas: fullCurtidas,
+            curtidas_count: fullCurtidas.length,
+            curtido_por_mim: merged.curtido_por_mim,
+          };
         }
       }
 
@@ -2461,6 +2535,7 @@ export async function PUT(request: Request) {
         : (incomingTopLevel.stuIds || incomingNestedDados?.stuIds || []),
       leituras: incomingTopLevel.leituras ?? incomingNestedDados?.leituras ?? existingCom?.dados?.leituras ?? {},
       ciencias: incomingTopLevel.ciencias ?? incomingNestedDados?.ciencias ?? existingCom?.dados?.ciencias ?? {},
+      curtidas: incomingTopLevel.curtidas ?? incomingNestedDados?.curtidas ?? existingCom?.dados?.curtidas ?? [],
     }
     const built = await enrichGruposRecipients(buildRow(mergedPayload))
     const dados = built.dados
@@ -3038,6 +3113,7 @@ function buildRow(c: any) {
     stuIds: Array.isArray(rest.stuIds) ? rest.stuIds : (Array.isArray(c.stuIds) ? c.stuIds : []),
     leituras: (rest.leituras && typeof rest.leituras === 'object' && !Array.isArray(rest.leituras)) ? rest.leituras : {},
     ciencias: (rest.ciencias && typeof rest.ciencias === 'object' && !Array.isArray(rest.ciencias)) ? rest.ciencias : {},
+    curtidas: normalizeCurtidasList(rest.curtidas),
     anexos: stripInlineBase64FromAnexos(Array.isArray(rest.anexos) ? rest.anexos : []),
     enquete: rest.enquete || c.enquete || null,
     autorizacao: rest.autorizacao || c.autorizacao || null,

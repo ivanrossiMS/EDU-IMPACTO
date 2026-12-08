@@ -23,6 +23,7 @@ import { ComunicadoSkeleton } from '../../components/ComunicadoSkeleton'
 import { ReportPayloadView } from '@/components/DynamicReports/ReportPayloadView'
 import { apiFetch } from '@/lib/api/apiClient'
 import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
+import { ComunicadoCurtidasPill } from '@/components/agenda/ComunicadoCurtidasPill'
 
 
 // Helper to abbreviate names for mobile (e.g., "Maria Auxiliadora de Araújo Honório" -> "Maria A. de A. Honório")
@@ -1336,12 +1337,12 @@ export default function ADComunicadosPage({ params }: { params: any }) {
                     }} />
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'relative', zIndex: 1 }}>
-                    <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, position: 'relative', zIndex: 1 }}>
+                    <div style={{ display: 'flex', gap: 14, alignItems: 'center', flex: 1, minWidth: 0 }}>
                       <UserAvatar userId={c.autorId} name={c.autor} fotoUrl={c.autorFoto} size={56} />
-                      <div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
-                          {c.fixado && <Pin size={13} color="#f59e0b" style={{ fill: '#f59e0b' }} />}
+                          {c.fixado && <Pin size={13} color="#f59e0b" style={{ fill: '#f59e0b', flexShrink: 0 }} />}
                           <h3 className="ad-com-card-title" style={{ fontSize: 16, fontWeight: 800, margin: 0, color: '#0f172a', lineHeight: 1.2, letterSpacing: -0.3 }}>{c.titulo}</h3>
                         </div>
                         <div className="ad-com-author" style={{ fontSize: 11, color: '#64748b', display: 'flex', flexWrap: 'nowrap', gap: 4, alignItems: 'center', lineHeight: 1.2, minWidth: 0 }}>
@@ -1350,8 +1351,8 @@ export default function ADComunicadosPage({ params }: { params: any }) {
                       </div>
                     </div>
                     
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                          {/* Status Badge */}
                          {!isRead ? (
                            <span 
@@ -1361,11 +1362,13 @@ export default function ADComunicadosPage({ params }: { params: any }) {
                                color: '#fff', 
                                border: 'none', 
                                boxShadow: '0 2px 8px rgba(0,210,255,0.25)', 
-                               padding: '2px 7px', 
-                               fontSize: '8px', 
+                               padding: hasUnreadConversation ? '2px 5.5px' : '2px 7px', 
+                               fontSize: hasUnreadConversation ? '7.5px' : '8px', 
                                fontWeight: 800, 
-                               letterSpacing: 0.4, 
-                               lineHeight: 1.2,
+                               letterSpacing: hasUnreadConversation ? 0.2 : 0.4, 
+                               lineHeight: 1.15,
+                               whiteSpace: 'nowrap',
+                               flexShrink: 0,
                                borderRadius: 6 
                              }}
                            >
@@ -1382,7 +1385,9 @@ export default function ADComunicadosPage({ params }: { params: any }) {
                                fontSize: '8px', 
                                fontWeight: 600, 
                                letterSpacing: 0.4, 
-                               lineHeight: 1.2,
+                               lineHeight: 1.15,
+                               whiteSpace: 'nowrap',
+                               flexShrink: 0,
                                borderRadius: 6 
                              }}
                            >
@@ -1516,6 +1521,17 @@ export default function ADComunicadosPage({ params }: { params: any }) {
                            </div>
                          );
                        })()}
+
+                       <ComunicadoCurtidasPill
+                         comunicado={c}
+                         candidateIds={[
+                           currentReaderId,
+                           legacyResponsavelId,
+                           legacyAlunoId,
+                           resolvedParams?.slug,
+                           currentUser?.id,
+                         ]}
+                       />
                     </div>
                   </div>
                   

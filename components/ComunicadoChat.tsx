@@ -5,6 +5,10 @@ import { Paperclip, Send, Loader2, X, FileText, Clock, CheckCheck } from 'lucide
 import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
 import { supabase } from '@/lib/supabase'
 import { triggerHaptic } from '@/lib/utils/haptics'
+import { apiFetch } from '@/lib/api/apiClient'
+import { buildAttachmentViewerItem, sanitizeComunicadoResposta } from '@/lib/comunicadosRespostasUtils'
+import Portal from '@/components/Portal'
+import { ChatMediaViewerModal, type ChatMediaItem } from '@/components/chat/ChatMediaViewerModal'
 
 interface ChatMessage {
   id: string
@@ -53,6 +57,7 @@ export function ComunicadoChat({ comunicadoId, remetenteId, remetenteNome, remet
   const [isSending, setIsSending] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [pendingAnexos, setPendingAnexos] = useState<string[]>([])
+  const [viewerMedia, setViewerMedia] = useState<ChatMediaItem | null>(null)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
@@ -61,7 +66,7 @@ export function ComunicadoChat({ comunicadoId, remetenteId, remetenteNome, remet
       const url = isAdmin 
         ? `/api/comunicados_respostas?comunicado_id=${comunicadoId}&admin=true`
         : `/api/comunicados_respostas?comunicado_id=${comunicadoId}&remetente_id=${remetenteId}`;
-      const res = await fetch(url)
+      const res = await apiFetch(url)
       if (res.ok) {
         const data = await res.json()
         setMessages(data)
@@ -91,7 +96,7 @@ export function ComunicadoChat({ comunicadoId, remetenteId, remetenteNome, remet
           filter: `comunicado_id=eq.${comunicadoId}`
         },
         (payload: any) => {
-          const newRow = payload.new as ChatMessage
+          const newRow = sanitizeComunicadoResposta(payload.new) as ChatMessage
           if (!newRow) return
 
           // Filtro de privacidade para não-admins
@@ -165,7 +170,7 @@ export function ComunicadoChat({ comunicadoId, remetenteId, remetenteNome, remet
         is_admin: isAdmin
       }
 
-      const res = await fetch('/api/comunicados_respostas', {
+      const res = await apiFetch('/api/comunicados_respostas', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -287,14 +292,22 @@ export function ComunicadoChat({ comunicadoId, remetenteId, remetenteNome, remet
 
                     {msg.anexos && msg.anexos.length > 0 && (
                       <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {msg.anexos.map((url, i) => (
-                          <a key={i} href={url} target="_blank" rel="noreferrer" style={{ 
-                            display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', 
-                            background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, textDecoration: 'none', color: '#3b82f6',
-                            fontSize: 11, fontWeight: 500
-                          }}>
+                        {msg.anexos.map((anexoItem, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => {
+                              const item = buildAttachmentViewerItem(anexoItem, `Anexo ${i + 1}`)
+                              if (item) setViewerMedia(item)
+                            }}
+                            style={{
+                              display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px',
+                              background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, color: '#3b82f6',
+                              fontSize: 11, fontWeight: 500, cursor: 'pointer'
+                            }}
+                          >
                             <FileText size={12} /> Anexo {i + 1}
-                          </a>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -392,6 +405,11 @@ export function ComunicadoChat({ comunicadoId, remetenteId, remetenteNome, remet
         </div>
       </div>
       
+      {viewerMedia && (
+        <Portal>
+          <ChatMediaViewerModal media={viewerMedia} onClose={() => setViewerMedia(null)} />
+        </Portal>
+      )}
     </div>
   )
 }

@@ -387,8 +387,17 @@ export async function sendAgendaPushNotification({
 
       if (notifs) {
         const isCommentPush = Boolean(metadata?.is_comment || String(itemId || '').startsWith('resp-'))
+        const isLikePush = Boolean(
+          metadata?.is_like ||
+          metadata?.action === 'like' ||
+          String(itemId || '').startsWith('comunicado_like_')
+        )
         const configMap: Record<string, boolean | undefined> = {
-          comunicados: isCommentPush ? (notifs.pushComentariosComunicados !== false) : notifs.pushComunicados,
+          comunicados: isCommentPush
+            ? (notifs.pushComentariosComunicados !== false)
+            : isLikePush
+              ? (notifs.pushCurtidasComunicados !== false)
+              : notifs.pushComunicados,
           momentos:    notifs.pushMomentos,
           calendario:  notifs.pushCalendario,
           frequencia:  notifs.pushFrequencia,

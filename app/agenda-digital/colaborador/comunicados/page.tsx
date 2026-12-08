@@ -33,6 +33,7 @@ import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
 import { compressImage, compressVideo } from '@/lib/mediaCompressor'
 import { ComunicadoSkeleton } from '../../components/ComunicadoSkeleton'
 import { apiFetch } from '@/lib/api/apiClient'
+import { ComunicadoCurtidasPill } from '@/components/agenda/ComunicadoCurtidasPill'
 
 // Helper to abbreviate names for mobile
 function abbreviateName(name: string): string {
@@ -1603,9 +1604,11 @@ function ColaboradorComunicadosContent() {
           box-shadow: 0 4px 14px -2px rgba(99, 102, 241, 0.18), 0 0 0 2.5px rgba(99, 102, 241, 0.12) !important;
         }
         .badge-status {
-          font-size: 8px !important;
+          font-size: 7.5px !important;
           padding: 2px 6px !important;
-          line-height: 1.2 !important;
+          line-height: 1.15 !important;
+          white-space: nowrap !important;
+          flex-shrink: 0 !important;
         }
         .ad-com-author {
           font-size: 11px !important;
@@ -1868,9 +1871,11 @@ function ColaboradorComunicadosContent() {
           
           /* Badges smaller */
           .badge-status {
-            font-size: 8px !important;
-            padding: 1.5px 6px !important;
-            line-height: 1.2 !important;
+            font-size: 7.5px !important;
+            padding: 2px 5.5px !important;
+            line-height: 1.15 !important;
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
           }
         }
       `}} />
@@ -2308,12 +2313,12 @@ function ColaboradorComunicadosContent() {
                     }} />
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'relative', zIndex: 1 }}>
-                    <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, position: 'relative', zIndex: 1 }}>
+                    <div style={{ display: 'flex', gap: 14, alignItems: 'center', flex: 1, minWidth: 0 }}>
                       <UserAvatar userId={c.autorId} name={c.autor} fotoUrl={c.autorFoto} size={56} />
-                      <div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
-                          {c.fixado && <Pin size={13} color="#f59e0b" style={{ fill: '#f59e0b' }} />}
+                          {c.fixado && <Pin size={13} color="#f59e0b" style={{ fill: '#f59e0b', flexShrink: 0 }} />}
                           <h3 className="ad-com-card-title" style={{ fontSize: 16, fontWeight: 800, margin: 0, color: '#0f172a', lineHeight: 1.2, letterSpacing: -0.3 }}>{c.titulo}</h3>
                         </div>
                         <div className="ad-com-author" style={{ fontSize: 11, color: '#64748b', display: 'flex', flexWrap: 'nowrap', gap: 4, alignItems: 'center', lineHeight: 1.2, minWidth: 0 }}>
@@ -2322,11 +2327,11 @@ function ColaboradorComunicadosContent() {
                       </div>
                     </div>
                     
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
+                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                          {/* Priority badges */}
-                         {c.prioridade === 'alta' && <span className="badge badge-status" style={{ background: 'rgba(239,68,68,0.1)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.2)', padding: '2px 6px', fontSize: '8px' }}>Alta Prioridade</span>}
-                         {c.prioridade === 'urgente' && <span className="badge badge-status" style={{ background: 'rgba(249,115,22,0.1)', color: '#f97316', border: '1px solid rgba(249,115,22,0.2)', padding: '2px 6px', fontSize: '8px' }}>Urgente</span>}
+                         {c.prioridade === 'alta' && <span className="badge badge-status" style={{ background: 'rgba(239,68,68,0.1)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.2)', padding: '2px 6px', fontSize: '7.5px', whiteSpace: 'nowrap', flexShrink: 0 }}>Alta Prioridade</span>}
+                         {c.prioridade === 'urgente' && <span className="badge badge-status" style={{ background: 'rgba(249,115,22,0.1)', color: '#f97316', border: '1px solid rgba(249,115,22,0.2)', padding: '2px 6px', fontSize: '7.5px', whiteSpace: 'nowrap', flexShrink: 0 }}>Urgente</span>}
                          
                          {/* Status Badge */}
                          {!isRead ? (
@@ -2337,11 +2342,13 @@ function ColaboradorComunicadosContent() {
                                color: '#fff', 
                                border: 'none', 
                                boxShadow: '0 2px 8px rgba(0,210,255,0.25)', 
-                               padding: '2px 7px', 
-                               fontSize: '8px', 
+                               padding: hasUnreadConversation ? '2px 5.5px' : '2px 7px', 
+                               fontSize: hasUnreadConversation ? '7.5px' : '8px', 
                                fontWeight: 800, 
-                               letterSpacing: 0.4, 
-                               lineHeight: 1.2,
+                               letterSpacing: hasUnreadConversation ? 0.2 : 0.4, 
+                               lineHeight: 1.15,
+                               whiteSpace: 'nowrap',
+                               flexShrink: 0,
                                borderRadius: 6 
                              }}
                            >
@@ -2358,7 +2365,9 @@ function ColaboradorComunicadosContent() {
                                fontSize: '8px', 
                                fontWeight: 600, 
                                letterSpacing: 0.4, 
-                               lineHeight: 1.2,
+                               lineHeight: 1.15,
+                               whiteSpace: 'nowrap',
+                               flexShrink: 0,
                                borderRadius: 6 
                              }}
                            >
@@ -2550,6 +2559,15 @@ function ColaboradorComunicadosContent() {
                            </div>
                          );
                        })()}
+
+                       <ComunicadoCurtidasPill
+                         comunicado={c}
+                         candidateIds={[
+                           userSlug,
+                           effectiveUser?.id,
+                           (effectiveUser as any)?.colaborador_id,
+                         ]}
+                       />
 
                     </div>
                   </div>
