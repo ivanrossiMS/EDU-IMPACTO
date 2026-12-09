@@ -8,13 +8,14 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import { 
   Search, Filter, Plus, X, Upload, FileText, CheckCircle, 
   AlertTriangle, Printer, Download, ArrowLeft, ChevronRight,
-  BookOpen, Calendar, Trash2, Edit, Save, Loader2
+  BookOpen, Calendar, Trash2, Edit, Save, Loader2, Eye
 } from 'lucide-react'
 import { useApiQuery } from '@/hooks/useApi'
 import { useQueryClient } from '@tanstack/react-query'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
+import { AlunoBoletimModal } from '@/app/agenda-digital/components/AlunoBoletimModal'
 
 // Cores para os segmentos
 const SEG_COLORS: Record<string,string> = { EI:'#10b981', EF1:'#3b82f6', EF2:'#8b5cf6', EM:'#f59e0b', EJA:'#ec4899' }
@@ -74,8 +75,10 @@ export default function NotasPage() {
   const [progress, setProgress] = useState(0)
   const [statusText, setStatusText] = useState('Lendo arquivo...')
   
-  // Estado para visualizar boletim
+  // Estado para visualizar boletim (tabela administrativa por bimestre)
   const [boletimParaVisualizar, setBoletimParaVisualizar] = useState<any>(null)
+  // Estado para visualizar o boletim completo com a interface da Agenda Digital do Responsável
+  const [alunoVisaoResponsavel, setAlunoVisaoResponsavel] = useState<any>(null)
   // Estado para exclusão de boletim
   const [boletimParaExcluir, setBoletimParaExcluir] = useState<string | null>(null)
   const [showSuccessExclusao, setShowSuccessExclusao] = useState(false)
@@ -609,6 +612,7 @@ export default function NotasPage() {
                       const res = await fetch(`/api/boletins?id=${boletimParaExcluir}`, { method: 'DELETE' })
                       if (res.ok) {
                         queryClient.invalidateQueries({ queryKey: ['boletins', turmaObj?.id || ''] })
+                        queryClient.invalidateQueries({ queryKey: ['boletins-student-modal'] })
                         setBoletimParaExcluir(null)
                         setShowSuccessExclusao(true)
                       } else {
@@ -1114,6 +1118,7 @@ export default function NotasPage() {
     
     // Invalida queries independentemente de ter havido erros parciais
     queryClient.invalidateQueries({ queryKey: ['boletins'] })
+    queryClient.invalidateQueries({ queryKey: ['boletins-student-modal'] })
 
     setTimeout(() => {
       if (logs.length > 0) {
@@ -1153,6 +1158,7 @@ export default function NotasPage() {
       
       queryClient.setQueryData(['boletins', turmaObj.id], { data: [] })
       queryClient.invalidateQueries({ queryKey: ['boletins'] })
+      queryClient.invalidateQueries({ queryKey: ['boletins-student-modal'] })
       alert('Todos os boletins da turma foram excluídos!')
     } catch (err: any) {
       alert(err.message)
@@ -1207,7 +1213,10 @@ export default function NotasPage() {
         anoLetivo={anoLetivoSel || new Date().getFullYear()}
         alunosDaTurma={alunosDaTurma}
         boletins={boletins}
-        onSaved={() => queryClient.invalidateQueries({ queryKey: ['boletins'] })}
+        onSaved={() => {
+          queryClient.invalidateQueries({ queryKey: ['boletins'] })
+          queryClient.invalidateQueries({ queryKey: ['boletins-student-modal'] })
+        }}
       />
 
       {/* Grid de Alunos em Caixas */}
@@ -1223,9 +1232,9 @@ export default function NotasPage() {
             const boletins = getBoletinsAluno(aluno.id)
             
             return (
-              <div key={aluno.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div key={aluno.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div style={{ width: 40, height: 40, borderRadius: 10, background: 'rgba(37, 99, 235, 0.1)', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700 }}>
+                  <div style={{ width: 40, height: 40, borderRadius: 10, background: 'rgba(37, 99, 235, 0.1)', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, fontWeight: 700, flexShrink: 0 }}>
                     {getInitials(aluno.nome)}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -1233,6 +1242,44 @@ export default function NotasPage() {
                     <div style={{ fontSize: 12, color: '#64748b' }}>Matrícula: {aluno.matricula || '—'}</div>
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAlunoVisaoResponsavel({
+                      ...aluno,
+                      turmaDisplay: turmaObj?.nome || aluno.turma_nome || aluno.turma || '',
+                    })
+                  }
+                  style={{
+                    width: '100%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 7,
+                    padding: '8px 12px',
+                    borderRadius: 10,
+                    border: '1px solid #dbeafe',
+                    background: 'linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)',
+                    color: '#1d4ed8',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#dbeafe'
+                    e.currentTarget.style.borderColor = '#bfdbfe'
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)'
+                    e.currentTarget.style.borderColor = '#dbeafe'
+                  }}
+                  title="Abrir visualização idêntica à Agenda Digital do Responsável"
+                >
+                  <Eye size={14} />
+                  Ver como Responsável
+                </button>
                 
                 <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 8 }}>Boletins Importados</div>
@@ -1277,6 +1324,14 @@ export default function NotasPage() {
         )}
       </div>
       {renderModals()}
+      <AlunoBoletimModal
+        student={alunoVisaoResponsavel}
+        onClose={() => setAlunoVisaoResponsavel(null)}
+        turmas={turmas}
+        initialAno={String(anoLetivoSel || turmaObj?.ano || new Date().getFullYear())}
+        initialBimestre="media_anual"
+        initialBoletins={boletins}
+      />
     </div>
   )
 }
