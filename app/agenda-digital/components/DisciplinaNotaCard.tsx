@@ -8,6 +8,7 @@ import {
   isNotaPendente,
   resolveBonusExibicao,
   resolveMediaExibicao,
+  resolveRecuperacaoAnualLabels,
   type NotaEvalTone,
 } from '@/lib/notasEngine'
 
@@ -177,6 +178,12 @@ export function DisciplinaNotaCardStyles() {
 
           .disciplina-extras-row[data-cols="2"] {
             grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+
+          @container disc-card (max-width: 355px) {
+            .disciplina-extras-row--anual[data-cols="2"] {
+              grid-template-columns: minmax(0, 1fr);
+            }
           }
 
           @container disc-card (max-width: 315px) {
@@ -996,29 +1003,29 @@ export function DisciplinaAnualCard({
         {/* Separated Semestral Recuperação Chips when present */}
         {bimsWithRec.length > 0 && (
           <div
-            className="disciplina-extras-row"
+            className="disciplina-extras-row disciplina-extras-row--anual"
             data-cols={bimsWithRec.length > 1 ? '2' : '1'}
             style={{ marginTop: 'auto' }}
           >
             {bimsWithRec.map((b) => {
               const recMetrics = getNotaEvalMetrics(b.rec)
-              const semTitle =
-                b.bimNum === 2
-                  ? `Recuperação do 1º Semestre: ${recMetrics.display}`
-                  : b.bimNum === 4
-                    ? `Recuperação do 2º Semestre: ${recMetrics.display}`
-                    : `Recuperação (${b.bimNum}º Bim): ${recMetrics.display}`
+              const isDualRec = bimsWithRec.length > 1
+              const { chipLabel, tooltip } = resolveRecuperacaoAnualLabels(
+                b.bimNum,
+                recMetrics.display,
+                b.bimNome
+              )
 
               return (
                 <div
                   key={`rec-${b.bimNum}`}
-                  title={semTitle}
+                  title={tooltip}
                   className="disciplina-extra-chip"
                   style={{
                     background: '#fffbeb',
                     border: '1px solid #fde68a',
                     borderRadius: 10,
-                    padding: '6px 9px',
+                    padding: isDualRec ? '6px 8px' : '6px 9px',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 4,
@@ -1030,28 +1037,32 @@ export function DisciplinaAnualCard({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: 6,
+                      gap: isDualRec ? 4 : 6,
                     }}
                   >
                     <span
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: 4,
-                        fontSize: 10,
+                        gap: isDualRec ? 3 : 4,
+                        fontSize: isDualRec ? 9.5 : 10,
                         fontWeight: 700,
                         color: '#b45309',
+                        whiteSpace: 'nowrap',
+                        minInlineSize: 0,
                       }}
                     >
-                      <RotateCcw size={10} style={{ flexShrink: 0 }} />
-                      Recuperação ({b.bimNum}º)
+                      <RotateCcw size={isDualRec ? 9.5 : 10} style={{ flexShrink: 0 }} />
+                      {chipLabel}
                     </span>
                     <strong
                       style={{
-                        fontSize: 11,
+                        fontSize: isDualRec ? 10.5 : 11,
                         fontWeight: 800,
                         color: recMetrics.score !== null && recMetrics.score >= 7.0 ? '#047857' : '#d97706',
                         fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
                       }}
                     >
                       {recMetrics.display}

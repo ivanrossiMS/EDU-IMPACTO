@@ -1391,4 +1391,30 @@ export function getNotaEvalMetrics(val: any): NotaEvalMetrics {
   }
 }
 
+export interface RecuperacaoAnualLabels {
+  chipLabel: string
+  tooltip: string
+}
+
+/**
+ * Resolve o rótulo curto exibido no chip de recuperação da Média Anual (ex.: "Recuperação (2º Bim)")
+ * e o tooltip explicativo associando o bimestre de lançamento ao respectivo semestre.
+ */
+export function resolveRecuperacaoAnualLabels(
+  bimNum: number,
+  displayVal: string,
+  bimNome?: string
+): RecuperacaoAnualLabels {
+  const bimTag = bimNum > 0 ? `${bimNum}º Bim` : (String(bimNome || '').trim() || 'Bimestre')
+  const chipLabel = `Recuperação (${bimTag})`
+  const tooltip =
+    bimNum === 2
+      ? `Recuperação do 1º Semestre (${bimTag}): ${displayVal}`
+      : bimNum === 4
+        ? `Recuperação do 2º Semestre (${bimTag}): ${displayVal}`
+        : `${chipLabel}: ${displayVal}`
+
+  return { chipLabel, tooltip }
+}
+
 
