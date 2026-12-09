@@ -110,17 +110,17 @@ test('Média Anual - Semestres e Recuperação Semestral', async (t) => {
     assert.equal(res.mediaAnualFormatada, '8,5')
   })
 
-  await t.test('8. Rótulos e tooltips dos chips de recuperação anual exibem o bimestre explicitamente', () => {
+  await t.test('8. Rótulos e tooltips dos chips de recuperação anual exibem o semestre correspondente', () => {
     assert.deepEqual(resolveRecuperacaoAnualLabels(2, '5,00'), {
-      chipLabel: 'Recuperação (2º Bim)',
-      tooltip: 'Recuperação do 1º Semestre (2º Bim): 5,00',
+      chipLabel: 'Rec. 1º Semestre',
+      tooltip: 'Recuperação do 1º Semestre (1º e 2º Bim): 5,00',
     })
     assert.deepEqual(resolveRecuperacaoAnualLabels(4, '7,50'), {
-      chipLabel: 'Recuperação (4º Bim)',
-      tooltip: 'Recuperação do 2º Semestre (4º Bim): 7,50',
+      chipLabel: 'Rec. 2º Semestre',
+      tooltip: 'Recuperação do 2º Semestre (3º e 4º Bim): 7,50',
     })
     assert.deepEqual(resolveRecuperacaoAnualLabels(1, '6,00'), {
-      chipLabel: 'Recuperação (1º Bim)',
+      chipLabel: 'Rec. (1º Bim)',
       tooltip: 'Recuperação (1º Bim): 6,00',
     })
   })

@@ -1397,24 +1397,34 @@ export interface RecuperacaoAnualLabels {
 }
 
 /**
- * Resolve o rótulo curto exibido no chip de recuperação da Média Anual (ex.: "Recuperação (2º Bim)")
- * e o tooltip explicativo associando o bimestre de lançamento ao respectivo semestre.
+ * Resolve o rótulo curto exibido no chip de recuperação da Média Anual
+ * (ex.: "Rec. 1º Semestre" no 2º bimestre e "Rec. 2º Semestre" no 4º bimestre)
+ * e o tooltip explicativo associando os bimestres do respectivo semestre.
  */
 export function resolveRecuperacaoAnualLabels(
   bimNum: number,
   displayVal: string,
   bimNome?: string
 ): RecuperacaoAnualLabels {
-  const bimTag = bimNum > 0 ? `${bimNum}º Bim` : (String(bimNome || '').trim() || 'Bimestre')
-  const chipLabel = `Recuperação (${bimTag})`
-  const tooltip =
-    bimNum === 2
-      ? `Recuperação do 1º Semestre (${bimTag}): ${displayVal}`
-      : bimNum === 4
-        ? `Recuperação do 2º Semestre (${bimTag}): ${displayVal}`
-        : `${chipLabel}: ${displayVal}`
+  if (bimNum === 2) {
+    return {
+      chipLabel: 'Rec. 1º Semestre',
+      tooltip: `Recuperação do 1º Semestre (1º e 2º Bim): ${displayVal}`,
+    }
+  }
 
-  return { chipLabel, tooltip }
+  if (bimNum === 4) {
+    return {
+      chipLabel: 'Rec. 2º Semestre',
+      tooltip: `Recuperação do 2º Semestre (3º e 4º Bim): ${displayVal}`,
+    }
+  }
+
+  const bimTag = bimNum > 0 ? `${bimNum}º Bim` : (String(bimNome || '').trim() || 'Bimestre')
+  return {
+    chipLabel: `Rec. (${bimTag})`,
+    tooltip: `Recuperação (${bimTag}): ${displayVal}`,
+  }
 }
 
 
