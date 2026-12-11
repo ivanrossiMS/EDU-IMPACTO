@@ -18,6 +18,12 @@ import {
   syncResponsavelAuthOnEmailChange,
   syncAlunoAuthOnEmailChange,
 } from '@/lib/server/supabaseAdminSingleton'
+import {
+  extractResponsavelEmail,
+  extractStudentEmail,
+  findEmailConflict,
+  normalizeEmail,
+} from '@/lib/server/emailUniqueness'
 import { v4 as uuidv4 } from 'uuid'
 import { NextResponse } from 'next/server'
 import {
@@ -1452,12 +1458,12 @@ export async function POST(request: Request) {
       }
     }
 
-    // 0.1 Verifica duplicidade de E-mail do Aluno
+    // 0.1 Verifica duplicidade/vínculo de E-mail do Aluno em todas as entidades
     if (row.email && row.email.trim()) {
-      const emailLower = row.email.trim().toLowerCase()
-      const { data: existingStudentEmail } = await supabase.from('alunos').select('id, nome').eq('email', emailLower).maybeSingle()
-      if (existingStudentEmail) {
-        return NextResponse.json({ error: `Este e-mail já está sendo utilizado por outro aluno (${existingStudentEmail.nome})!` }, { status: 400 })
+      const emailLower = normalizeEmail(row.email)
+      const conflict = await findEmailConflict(emailLower)
+      if (conflict.conflict) {
+        return NextResponse.json({ error: conflict.message }, { status: 400 })
       }
     }
 
@@ -1775,15 +1781,6 @@ export async function PUT(request: Request) {
 
     console.info(`[${new Date().toISOString()}] PUT Aluno: ${row.nome} (ID: ${id})\n`)
 
-    // 0. Verifica duplicidade de E-mail do Aluno
-    if (row.email && row.email.trim()) {
-      const emailLower = row.email.trim().toLowerCase()
-      const { data: existingStudentEmail } = await supabase.from('alunos').select('id, nome').eq('email', emailLower).neq('id', id).maybeSingle()
-      if (existingStudentEmail) {
-        return NextResponse.json({ error: `Este e-mail já está sendo utilizado por outro aluno (${existingStudentEmail.nome})!` }, { status: 400 })
-      }
-    }
-
     // 0.1 Buscar dados prévios do aluno para garantir preservação do histórico de turmas e campos existentes
     const { data: existingStudent } = await supabase
       .from('alunos')
@@ -1850,6 +1847,31 @@ export async function PUT(request: Request) {
         delete row.dados.obs
         delete row.dados.codigo
         delete row.dados.matricula
+      }
+    }
+
+    // 0.2 Verifica duplicidade/vínculo de E-mail do Aluno (somente novos e-mails ao alterar)
+    const prevStudentEmail = extractStudentEmail(existingStudent)
+    if (row.email && row.email.trim()) {
+      const emailLower = normalizeEmail(row.email)
+      if (emailLower !== prevStudentEmail) {
+        const conflict = await findEmailConflict(emailLower, {
+          alunoId: String(id),
+          authUserId: existingStudent?.dados?.auth_id ? String(existingStudent.dados.auth_id) : null,
+        })
+        if (conflict.conflict) {
+          return NextResponse.json({ error: conflict.message }, { status: 400 })
+        }
+      } else {
+        const { data: existingStudentEmail } = await supabase
+          .from('alunos')
+          .select('id, nome')
+          .eq('email', emailLower)
+          .neq('id', id)
+          .maybeSingle()
+        if (existingStudentEmail) {
+          return NextResponse.json({ error: `Este e-mail já está sendo utilizado por outro aluno (${existingStudentEmail.nome})!` }, { status: 400 })
+        }
       }
     }
 
@@ -2085,6 +2107,35 @@ export async function PUT(request: Request) {
           previousAutorizado: prevSair,
         }
         row.dados.autorizacaoSairSozinhoComprovante = staffSaidaComprovante
+      }
+    }
+
+    // Pré-validação de alteração de e-mail dos responsáveis vinculados (antes de persistir o aluno)
+    if (isStaff && !isFamilyOrStudent) {
+      const incomingResps = (body.responsaveis || body._responsaveis || []).filter(
+        (r: any) => r?.nome && r.nome.trim() !== ''
+      )
+      for (const resp of incomingResps) {
+        const isNewResp = !resp.id || (typeof resp.id === 'string' && resp.id.startsWith('TEMP-')) || resp.id === ''
+        if (isNewResp) continue
+        const nextRespEmail = normalizeEmail(resp.email ?? resp.dados?.email)
+        if (!nextRespEmail) continue
+        const { data: prevResp } = await supabase
+          .from('responsaveis')
+          .select('id, email, auth_id, dados')
+          .eq('id', resp.id)
+          .maybeSingle()
+        if (!prevResp) continue
+        const prevRespEmail = extractResponsavelEmail(prevResp)
+        if (nextRespEmail !== prevRespEmail) {
+          const respConflict = await findEmailConflict(nextRespEmail, {
+            responsavelId: String(prevResp.id),
+            authUserId: prevResp.auth_id || prevResp.dados?.auth_id || null,
+          })
+          if (respConflict.conflict) {
+            return NextResponse.json({ error: respConflict.message }, { status: 400 })
+          }
+        }
       }
     }
 

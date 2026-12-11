@@ -511,6 +511,7 @@ export default function ADPerfilPage() {
 
   const [isEditingEmail, setIsEditingEmail] = useState(false)
   const [emailInput, setEmailInput] = useState('')
+  const [emailError, setEmailError] = useState('')
   const [isEditingPhone, setIsEditingPhone] = useState(false)
   const [phoneInput, setPhoneInput] = useState('')
   const [isSaving, setIsSaving] = useState(false)
@@ -641,6 +642,21 @@ export default function ADPerfilPage() {
 
   const handleSaveField = async (field: 'email' | 'telefone', value: string) => {
     try {
+      if (field === 'email') {
+        setEmailError('')
+        const normalized = value.trim().toLowerCase()
+        if (
+          normalized &&
+          (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized) ||
+            normalized.endsWith('@impactoedu.local'))
+        ) {
+          const msg = 'Informe um e-mail válido.'
+          setEmailError(msg)
+          toast.error(msg)
+          return
+        }
+      }
+
       setIsSaving(true)
       const res = await apiFetch(`/api/alunos/${aluno.id}`, {
         method: 'PATCH',
@@ -672,11 +688,20 @@ export default function ADPerfilPage() {
       })
       queryClient.invalidateQueries({ queryKey: ['aluno', slug] })
 
-      if (field === 'email') setIsEditingEmail(false)
+      if (field === 'email') {
+        setIsEditingEmail(false)
+        setEmailError('')
+      }
       if (field === 'telefone') setIsEditingPhone(false)
       toast.success('Informação atualizada com sucesso!')
     } catch (err) {
-      alert('Erro ao atualizar: ' + (err as Error).message)
+      const msg = (err as Error).message || 'Falha ao atualizar'
+      if (field === 'email') {
+        setEmailError(msg)
+        toast.error(msg)
+      } else {
+        alert('Erro ao atualizar: ' + msg)
+      }
     } finally {
       setIsSaving(false)
     }
@@ -1000,8 +1025,8 @@ export default function ADPerfilPage() {
                       background: '#ffffff',
                       padding: 16,
                       borderRadius: 18,
-                      border: isEditingEmail ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
-                      boxShadow: isEditingEmail ? '0 0 0 3px rgba(79, 70, 229, 0.1)' : '0 2px 8px rgba(15, 23, 42, 0.02)',
+                      border: isEditingEmail ? (emailError ? '1.5px solid #ef4444' : '1.5px solid #4f46e5') : '1px solid #e2e8f0',
+                      boxShadow: isEditingEmail ? (emailError ? '0 0 0 3px rgba(239, 68, 68, 0.1)' : '0 0 0 3px rgba(79, 70, 229, 0.1)') : '0 2px 8px rgba(15, 23, 42, 0.02)',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 8,
@@ -1031,7 +1056,7 @@ export default function ADPerfilPage() {
                       {!isEditingEmail && !isMirroring && (
                         <button
                           type="button"
-                          onClick={() => { setIsEditingEmail(true); setEmailInput(aluno.email || '') }}
+                          onClick={() => { setIsEditingEmail(true); setEmailInput(aluno.email || ''); setEmailError('') }}
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -1055,19 +1080,28 @@ export default function ADPerfilPage() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
                         <input 
                           value={emailInput} 
-                          onChange={e => setEmailInput(e.target.value)} 
+                          onChange={e => {
+                            setEmailInput(e.target.value)
+                            if (emailError) setEmailError('')
+                          }} 
                           placeholder="aluno@email.com"
                           style={{
                             width: '100%',
                             padding: '10px 12px',
                             borderRadius: 10,
-                            border: '1px solid #cbd5e1',
+                            border: emailError ? '1px solid #ef4444' : '1px solid #cbd5e1',
                             fontSize: 14,
                             fontWeight: 600,
                             color: '#0f172a',
                             outline: 'none',
                           }}
                         />
+                        {emailError && (
+                          <div style={{ fontSize: 12, fontWeight: 700, color: '#dc2626', display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                            <span>{emailError}</span>
+                          </div>
+                        )}
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button
                             type="button"
@@ -1089,7 +1123,7 @@ export default function ADPerfilPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setIsEditingEmail(false)}
+                            onClick={() => { setIsEditingEmail(false); setEmailError('') }}
                             disabled={isSaving}
                             style={{
                               flex: 1,

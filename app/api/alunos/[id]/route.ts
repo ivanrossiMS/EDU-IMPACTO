@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server'
-import { resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
+import { resolveUserRole, resolveFamilyScope, clearAuthGuardCache } from '@/lib/server/authGuard'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { invalidateAlunosCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
+import { clearPerfilAcessoCache } from '@/lib/server/perfilAcessoCache'
+import { syncAlunoAuthOnEmailChange } from '@/lib/server/supabaseAdminSingleton'
+import {
+  extractStudentEmail,
+  findEmailConflict,
+  isValidRealEmail,
+  normalizeEmail,
+} from '@/lib/server/emailUniqueness'
 import { checkResponsavelRelationship } from '@/lib/server/notificationHelper'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { attachResolvedBiometriaStatus } from '@/lib/server/portariaFotoStatusSync'
@@ -268,7 +276,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     const { data: student } = await supabase
       .from('alunos')
-      .select('id, matricula, dados')
+      .select('id, nome, email, matricula, dados')
       .or(`id.eq."${safeId}",matricula.eq."${safeId}"`)
       .limit(1)
       .maybeSingle()
@@ -302,13 +310,29 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         : {}
     let touchedDados = false
 
+    const currentEmail = extractStudentEmail(student)
+    let emailChanged = false
+    let cleanEmail = currentEmail
+
     if (email !== undefined) {
-      const cleanEmail = String(email || '').trim().toLowerCase()
-      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      cleanEmail = normalizeEmail(email)
+      if (cleanEmail && !isValidRealEmail(cleanEmail)) {
         return NextResponse.json({ error: 'Informe um e-mail válido.' }, { status: 400 })
       }
+      if (cleanEmail && cleanEmail !== currentEmail) {
+        const conflict = await findEmailConflict(cleanEmail, {
+          alunoId: String(student.id),
+          authUserId: student.dados?.auth_id ? String(student.dados.auth_id) : null,
+        })
+        if (conflict.conflict) {
+          return NextResponse.json({ error: conflict.message }, { status: 400 })
+        }
+      }
+      emailChanged = cleanEmail !== currentEmail
       updates.email = cleanEmail
       nextDados.email = cleanEmail
+      if ('emailAluno' in nextDados) nextDados.emailAluno = cleanEmail
+      if ('email_aluno' in nextDados) nextDados.email_aluno = cleanEmail
       touchedDados = true
     }
 
@@ -338,6 +362,23 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (error) throw error
 
     invalidateAlunosCache()
+    clearPerfilAcessoCache(String(student.id))
+    if (student.matricula) {
+      clearPerfilAcessoCache(String(student.matricula))
+    }
+
+    if (emailChanged) {
+      await syncAlunoAuthOnEmailChange({
+        alunoId: String(student.id),
+        matricula: String(student.matricula || student.dados?.codigo || student.id),
+        oldEmail: currentEmail || null,
+        newEmail: cleanEmail || null,
+        nome: student.nome || null,
+        existingAuthId: student.dados?.auth_id ? String(student.dados.auth_id) : null,
+      })
+      clearAuthGuardCache()
+    }
+
     return NextResponse.json({ data })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 })

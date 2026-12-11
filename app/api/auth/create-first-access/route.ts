@@ -15,6 +15,7 @@ import {
   isResponsavelAccessBlocked,
   checkResponsavelHasActiveStudent,
 } from '@/lib/server/studentStatusHelper'
+import { findEmailConflict } from '@/lib/server/emailUniqueness'
 
 export const dynamic = 'force-dynamic'
 
@@ -167,6 +168,17 @@ export async function POST(request: Request) {
         )
       }
 
+      if (customEmail && customEmail !== storedEmail) {
+        const conflict = await findEmailConflict(customEmail, {
+          systemUserId: String(sysUser.id),
+          authUserId: sysUser.auth_id || sysUser.id,
+          funcionarioId: sysUser.dados?.funcionario_id || null,
+        })
+        if (conflict.conflict) {
+          return NextResponse.json({ error: conflict.message }, { status: 400 })
+        }
+      }
+
       nomeDestinatario = sysUser.nome || 'Colaborador'
       perfilOuCargo = sysUser.cargo || sysUser.perfil || 'Colaborador'
       loginIdentifier = finalEmail
@@ -303,6 +315,16 @@ export async function POST(request: Request) {
         )
       }
 
+      if (customEmail && customEmail !== storedEmail) {
+        const conflict = await findEmailConflict(customEmail, {
+          responsavelId: String(resp.id),
+          authUserId: resp.auth_id || null,
+        })
+        if (conflict.conflict) {
+          return NextResponse.json({ error: conflict.message }, { status: 400 })
+        }
+      }
+
       nomeDestinatario = resp.nome || 'Responsável'
       perfilOuCargo = 'Responsável'
       loginIdentifier = finalEmail
@@ -436,6 +458,16 @@ export async function POST(request: Request) {
           { error: 'Informe um e-mail válido para criar o acesso deste aluno (o login é realizado com e-mail e senha).' },
           { status: 400 }
         )
+      }
+
+      if (customEmail && customEmail !== storedEmail) {
+        const conflict = await findEmailConflict(customEmail, {
+          alunoId: String(aluno.id),
+          authUserId: aluno.dados?.auth_id || null,
+        })
+        if (conflict.conflict) {
+          return NextResponse.json({ error: conflict.message }, { status: 400 })
+        }
       }
 
       nomeDestinatario = aluno.nome || 'Estudante'

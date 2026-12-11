@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireStaff, requireAdminOrDirecao, clearAuthGuardCache } from '@/lib/server/authGuard'
 import { getAdminClient, invalidateAuthUsersCache } from '@/lib/server/supabaseAdminSingleton'
+import { findEmailConflict, normalizeEmail } from '@/lib/server/emailUniqueness'
 import { invalidateColaboradoresCache } from '@/lib/server/colaboradoresCache'
 import { syncCollaboratorAccessStatus } from '@/lib/server/studentStatusHelper'
 
@@ -28,6 +29,28 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     .select('id, auth_id, email, nome, cargo, perfil, status, dados')
     .eq('id', id)
     .maybeSingle()
+
+  const prevEmail = normalizeEmail(oldUser?.email)
+  const incomingEmail = fixedBody.email !== undefined ? normalizeEmail(fixedBody.email) : prevEmail
+  if (incomingEmail && incomingEmail !== prevEmail) {
+    const linkedFunc = prevEmail
+      ? (
+          await supabaseAdmin
+            .from('funcionarios')
+            .select('id')
+            .ilike('email', prevEmail)
+            .maybeSingle()
+        ).data
+      : null
+    const conflict = await findEmailConflict(incomingEmail, {
+      systemUserId: String(id),
+      authUserId: oldUser?.auth_id || oldUser?.id || null,
+      funcionarioId: linkedFunc?.id || oldUser?.dados?.funcionario_id || null,
+    })
+    if (conflict.conflict) {
+      return NextResponse.json({ error: conflict.message }, { status: 400 })
+    }
+  }
 
   const { data, error } = await supabaseAdmin.from('system_users').update(fixedBody).eq('id', id).select().single()
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

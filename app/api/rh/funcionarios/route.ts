@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireStaff, resolveUserRole, clearAuthGuardCache } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { getAdminClient, findAuthUserByEmail, invalidateAuthUsersCache } from '@/lib/server/supabaseAdminSingleton'
+import { findEmailConflict, normalizeEmail } from '@/lib/server/emailUniqueness'
 import { invalidateColaboradoresCache } from '@/lib/server/colaboradoresCache'
 import { syncCollaboratorAccessStatus } from '@/lib/server/studentStatusHelper'
 
@@ -641,6 +642,28 @@ export async function PUT(request: Request) {
 
     const row = buildFuncionarioDbRow(body, id, oldFunc?.dados)
     const { id: _ignoreId, ...updateFields } = row
+
+    const oldEmail = normalizeEmail(oldFunc?.email)
+    const nextEmail = normalizeEmail(row.email)
+    if (nextEmail && nextEmail !== oldEmail) {
+      const linkedSys = oldEmail
+        ? (
+            await supabaseAdmin
+              .from('system_users')
+              .select('id, auth_id')
+              .ilike('email', oldEmail)
+              .maybeSingle()
+          ).data
+        : null
+      const conflict = await findEmailConflict(nextEmail, {
+        funcionarioId: String(id),
+        systemUserId: linkedSys?.id ? String(linkedSys.id) : null,
+        authUserId: linkedSys?.auth_id ? String(linkedSys.auth_id) : null,
+      })
+      if (conflict.conflict) {
+        return NextResponse.json({ error: conflict.message }, { status: 400 })
+      }
+    }
 
     const { data, error } = await supabaseAdmin
       .from('funcionarios')

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { getAdminClient, syncResponsavelAuthOnEmailChange, getAllAuthUsersCached } from '@/lib/server/supabaseAdminSingleton'
+import { extractResponsavelEmail, findEmailConflict, normalizeEmail } from '@/lib/server/emailUniqueness'
 import {
   requireStaff,
   resolveUserRole,
@@ -607,6 +608,18 @@ export async function PUT(request: Request) {
 
     const dataToSave = prepareResponsavelData(body, existingResp?.dados)
     delete dataToSave.id // id é usado na cláusula .eq('id', id)
+
+    const oldEmail = extractResponsavelEmail(existingResp)
+    const nextEmail = normalizeEmail(dataToSave.email ?? dataToSave.dados?.email ?? oldEmail)
+    if (nextEmail && nextEmail !== oldEmail) {
+      const conflict = await findEmailConflict(nextEmail, {
+        responsavelId: String(id),
+        authUserId: existingResp?.auth_id || existingResp?.dados?.auth_id || null,
+      })
+      if (conflict.conflict) {
+        return NextResponse.json({ error: conflict.message }, { status: 400 })
+      }
+    }
     
     const { data: queryData, error } = await supabase
       .from('responsaveis')
