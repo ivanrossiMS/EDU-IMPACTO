@@ -79,7 +79,8 @@ function isSensitiveConfigKey(k: string): boolean {
     clean.startsWith('import_batch_') ||
     clean.startsWith('gp_form_recovery_') ||
     clean.startsWith('matricula_pdf_') ||
-    clean.startsWith('first_access_')
+    clean.startsWith('first_access_') ||
+    clean.startsWith('notas_whatsapp_')
   )
 }
 

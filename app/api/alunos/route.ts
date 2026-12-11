@@ -32,6 +32,11 @@ import { isValidStudentPhoto } from '@/lib/utils'
 import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { invalidateAlunosCache, invalidateGruposCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
+import {
+  getStudentRefKeys,
+  matchesEmailFilters,
+  normalizeEmailFilter,
+} from '@/lib/alunosEmailFilter'
 
 export const dynamic = 'force-dynamic'
 
@@ -189,6 +194,9 @@ export async function GET(request: Request) {
     const observacoesParam = url.searchParams.get('observacoes') || 'todos'
     let integralIntermediario = url.searchParams.get('integralIntermediario') || ''
     const anoParam = url.searchParams.get('ano') || url.searchParams.get('anoLetivo') || ''
+    const emailAluno = normalizeEmailFilter(url.searchParams.get('emailAluno'))
+    const emailResponsavel = normalizeEmailFilter(url.searchParams.get('emailResponsavel'))
+    const hasEmailFilter = emailAluno !== 'todos' || emailResponsavel !== 'todos'
 
     const from = (page - 1) * limit
     const to = from + limit - 1
@@ -199,98 +207,25 @@ export async function GET(request: Request) {
       ? 'id, nome, matricula, turma, status, email, telefone, responsavel, responsavel_financeiro, responsavel_pedagogico, dados'
       : 'id, nome, matricula, turma, serie, turno, status, email, data_nascimento, responsavel, responsavel_financeiro, responsavel_pedagogico, telefone, inadimplente, risco_evasao, media, frequencia, obs, unidade, foto, foto_url, dados, updated_at, created_at'
 
-    let query = supabase
-      .from('alunos')
-      .select(queryFields as any, { count: 'exact' })
-
+    let allowedAlunoIdList: string[] | null = null
     if (!isStaff) {
       const allowedAlunoIds = await getAuthorizedAlunoIdsForUser(user)
       if (!allowedAlunoIds || allowedAlunoIds.size === 0) {
         return NextResponse.json({ data: [], total: 0, page, limit })
       }
-      query = query.in('id', Array.from(allowedAlunoIds))
+      allowedAlunoIdList = Array.from(allowedAlunoIds)
     }
 
-    if (search) {
-      // Busca por nome, ID, matricula, e-mail, CPF ou RGA (sanitizada contra injeção em filtro PostgREST)
-      const safeSearch = search.replace(/[,()"'\\]/g, ' ').replace(/\s+/g, ' ').trim()
-      const cleanDigits = search.replace(/\D/g, '')
-      if (safeSearch) {
-        if (cleanDigits.length >= 3) {
-          query = query.or(`nome.ilike.%${safeSearch}%,id.ilike.%${safeSearch}%,matricula.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,dados->>cpf.ilike.%${cleanDigits}%,dados->>rga.ilike.%${safeSearch}%,dados->>idCenso.ilike.%${safeSearch}%,dados->>id_censo.ilike.%${safeSearch}%`)
-        } else {
-          query = query.or(`nome.ilike.%${safeSearch}%,id.ilike.%${safeSearch}%,matricula.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,dados->>rga.ilike.%${safeSearch}%,dados->>idCenso.ilike.%${safeSearch}%,dados->>id_censo.ilike.%${safeSearch}%`)
-        }
-      }
-    }
-
-    if (status === 'ativo') {
-      // Se selecionou Apenas Ativos, pega matriculados/nulos
-      query = query.or('status.neq.inativo,status.is.null')
-    } else if (status === 'inativo') {
-      // Se selecionou Apenas Inativos
-      query = query.eq('status', 'inativo')
-    } else if (status === 'todos') {
-      // Regra de Negócio: 'todos' representa "Todos (Ativos)" — sempre oculta inativos mesmo durante busca.
-      // Para buscar incluindo inativos, utiliza-se 'todos_com_inativos' ou 'inativo'.
-      query = query.or('status.neq.inativo,status.is.null')
-    } else if (status === 'com_observacoes') {
-      query = query.or('status.neq.inativo,status.is.null')
-      query = query.or('obs.neq."",dados->observacoes.neq.[]')
-    } else if (status === 'sem_observacoes') {
-      query = query.or('status.neq.inativo,status.is.null')
-      query = query.or('obs.is.null,obs.eq.""').or('dados->observacoes.is.null,dados->observacoes.eq.[]')
-    } else if (status === 'matriculado_vazio') {
-      query = query.or('status.eq.MATRICULADO,status.eq.matriculado,status.is.null')
-    } else if (status === 'pode_sair_sim') {
-      query = query.or('status.neq.inativo,status.is.null')
-      query = query.filter('dados->autorizadoSairSozinho', 'eq', 'true')
-    } else if (status === 'pode_sair_nao') {
-      query = query.or('status.neq.inativo,status.is.null')
-      query = query.or('dados->autorizadoSairSozinho.eq.false,dados->autorizadoSairSozinho.is.null')
-    } else if (status === 'integral_sim') {
-      query = query.or('status.neq.inativo,status.is.null')
-      integralIntermediario = 'sim'
-    } else if (status === 'integral_nao') {
-      query = query.or('status.neq.inativo,status.is.null')
-      integralIntermediario = 'nao'
-    } else if (status === 'com_responsaveis' || status === 'sem_responsaveis') {
-      query = query.or('status.neq.inativo,status.is.null')
+    let alunosComResponsaveisIds: string[] = []
+    if (status === 'com_responsaveis' || status === 'sem_responsaveis') {
       // Como os responsáveis estão em uma tabela de relacionamento (aluno_responsavel) e também em campos de texto,
       // buscamos os alunos que possuem vínculo ativo na tabela para cruzar com a query principal.
       const { data: ar } = await supabase.from('aluno_responsavel').select('aluno_id').limit(10000);
-      const alunosComResponsaveisIds = ar ? [...new Set(ar.map((x: any) => x.aluno_id))] : [];
-      
-      if (status === 'com_responsaveis') {
-        // Alunos que têm vínculo na tabela OU possuem os campos de texto preenchidos
-        if (alunosComResponsaveisIds.length > 0) {
-          query = query.or(`id.in.(${alunosComResponsaveisIds.join(',')}),responsavel.neq."",responsavel_financeiro.neq."",responsavel_pedagogico.neq.""`)
-        } else {
-          query = query.or('responsavel.neq."",responsavel_financeiro.neq."",responsavel_pedagogico.neq.""')
-        }
-      } else if (status === 'sem_responsaveis') {
-        // Alunos que NÃO têm vínculo na tabela E possuem os campos de texto vazios
-        if (alunosComResponsaveisIds.length > 0) {
-          query = query.not('id', 'in', `(${alunosComResponsaveisIds.join(',')})`)
-                       .or('responsavel.is.null,responsavel.eq.""')
-                       .or('responsavel_financeiro.is.null,responsavel_financeiro.eq.""')
-                       .or('responsavel_pedagogico.is.null,responsavel_pedagogico.eq.""')
-        } else {
-          query = query.or('responsavel.is.null,responsavel.eq.""')
-                       .or('responsavel_financeiro.is.null,responsavel_financeiro.eq.""')
-                       .or('responsavel_pedagogico.is.null,responsavel_pedagogico.eq.""')
-        }
-      }
-    } else if (status === 'com_turma') {
-      query = query.or('status.neq.inativo,status.is.null')
-      query = query.not('turma', 'is', null).neq('turma', '')
-    } else if (status === 'sem_turma') {
-      query = query.or('status.neq.inativo,status.is.null')
-      query = query.or('turma.is.null,turma.eq.')
+      alunosComResponsaveisIds = ar ? [...new Set(ar.map((x: any) => x.aluno_id))] : [];
     }
-    // se for todos_com_inativos, não aplica filtro de status
 
     let targetTurma: any = null
+    const turmaOrClauses: string[] = []
     if (turma) {
       const { data: tRes1 } = await supabase.from('turmas').select('*').eq('id', turma).maybeSingle()
       if (tRes1) {
@@ -307,17 +242,13 @@ export async function GET(request: Request) {
         targetTurma?.nome ? String(targetTurma.nome) : null,
       ].filter(Boolean))) as string[]
 
-      const orClauses: string[] = []
       turmaTokens.forEach(tok => {
         const safe = /[ ,()\/]/.test(tok) ? `"${tok.replace(/"/g, '\\"')}"` : tok
-        orClauses.push(`turma.eq.${safe}`)
-        orClauses.push(`dados->>turma.eq.${safe}`)
-        orClauses.push(`dados->historicoTurmas.cs.[{"serieTurma":"${tok}"}]`)
-        orClauses.push(`dados->historicoTurmas.cs.[{"turma":"${tok}"}]`)
+        turmaOrClauses.push(`turma.eq.${safe}`)
+        turmaOrClauses.push(`dados->>turma.eq.${safe}`)
+        turmaOrClauses.push(`dados->historicoTurmas.cs.[{"serieTurma":"${tok}"}]`)
+        turmaOrClauses.push(`dados->historicoTurmas.cs.[{"turma":"${tok}"}]`)
       })
-      if (orClauses.length > 0) {
-        query = query.or(orClauses.join(','))
-      }
     }
 
     let effectiveTurno = turno
@@ -337,7 +268,7 @@ export async function GET(request: Request) {
       return cachedAllTurmas
     }
 
-    // Aplicação de Filtros Avançados
+    let safeIntegralRefs = ''
     if (integralIntermediario === 'sim' || integralIntermediario === 'true' || integralIntermediario === 'nao' || integralIntermediario === 'false') {
       const allTurmas = await ensureCachedTurmas()
       const integralTurmas = allTurmas.filter((t: any) => {
@@ -353,54 +284,12 @@ export async function GET(request: Request) {
       const integralRefs = Array.from(new Set(
         integralTurmas.flatMap((t: any) => [t.id, t.codigo, t.nome]).filter(Boolean).map((r: any) => String(r).trim())
       ))
-      const safeIntegralRefs = integralRefs
+      safeIntegralRefs = integralRefs
         .map(r => /[ ,()\/]/.test(r) ? `"${r.replace(/"/g, '\\"')}"` : r)
         .join(',')
+    }
 
-      if (integralIntermediario === 'sim' || integralIntermediario === 'true') {
-        if (status !== 'inativo') {
-          query = query.or('status.neq.inativo,status.is.null')
-        }
-        const simOrClauses = [
-          'dados->isIntegralIntermediario.eq.true',
-          'dados->>isIntegralIntermediario.eq.true',
-          'dados->>modalidade.ilike.%integral%',
-          'dados->>modalidade.ilike.%intermedi%',
-          'turno.ilike.%integral%',
-          'turno.ilike.%intermedi%',
-          'dados->>turno.ilike.%integral%',
-          'dados->>turno.ilike.%intermedi%'
-        ]
-        if (safeIntegralRefs) {
-          simOrClauses.push(`turma.in.(${safeIntegralRefs})`)
-        }
-        query = query.or(simOrClauses.join(','))
-      } else {
-        if (status !== 'inativo' && status !== 'todos_com_inativos') {
-          query = query.or('status.neq.inativo,status.is.null')
-        }
-        query = query
-          .or('dados->isIntegralIntermediario.eq.false,dados->isIntegralIntermediario.is.null')
-          .or('dados->>modalidade.is.null,dados->>modalidade.eq.,dados->>modalidade.not.ilike.%integral%')
-        if (safeIntegralRefs) {
-          query = query.or(`turma.is.null,turma.not.in.(${safeIntegralRefs})`)
-        }
-      }
-    }
-    if (dataCadastroInicio) {
-      query = query.gte('created_at', dataCadastroInicio + 'T00:00:00.000Z')
-    }
-    if (dataCadastroFim) {
-      query = query.lte('created_at', dataCadastroFim + 'T23:59:59.999Z')
-    }
-    if (inadimplente === 'true') {
-      query = query.eq('inadimplente', true)
-    } else if (inadimplente === 'false') {
-      query = query.eq('inadimplente', false)
-    }
-    if (riscoEvasao && riscoEvasao !== 'todos') {
-      query = query.eq('risco_evasao', riscoEvasao)
-    }
+    let safeShiftRefs = ''
     if (effectiveTurno && effectiveTurno !== 'todos') {
       const allTurmas = await ensureCachedTurmas()
       const shiftLower = effectiveTurno.toLowerCase()
@@ -411,38 +300,170 @@ export async function GET(request: Request) {
       const shiftRefs = Array.from(new Set(
         matchingShiftTurmas.flatMap((t: any) => [t.id, t.codigo, t.nome]).filter(Boolean).map((r: any) => String(r).trim())
       ))
-      const safeShiftRefs = shiftRefs
+      safeShiftRefs = shiftRefs
         .map(r => /[ ,()\/]/.test(r) ? `"${r.replace(/"/g, '\\"')}"` : r)
         .join(',')
-      const turnoOrClauses = [
-        `turno.ilike.%${effectiveTurno}%`,
-        `dados->>turno.ilike.%${effectiveTurno}%`
-      ]
-      if (safeShiftRefs) {
-        turnoOrClauses.push(`turma.in.(${safeShiftRefs})`)
+    }
+
+    const applyBaseFilters = (baseQuery: any) => {
+      let q = baseQuery
+
+      if (allowedAlunoIdList) {
+        q = q.in('id', allowedAlunoIdList)
       }
-      query = query.or(turnoOrClauses.join(','))
-    }
-    if (autorizadoSairSozinho === 'true') {
-      query = query.filter('dados->autorizadoSairSozinho', 'eq', 'true')
-    } else if (autorizadoSairSozinho === 'false') {
-      // Filtrar quando for explicitamente falso, nulo ou ausente
-      query = query.or('dados->autorizadoSairSozinho.eq.false,dados->autorizadoSairSozinho.is.null')
-    }
 
-    if (foto === 'com_foto') {
-      query = query
-        .or('foto.not.is.null,dados->>foto.not.is.null,dados->>avatarUrl.not.is.null,dados->>fotoUrl.not.is.null')
-    } else if (foto === 'sem_foto') {
-      query = query
-        .or('foto.is.null,foto.eq.null,foto.eq.undefined,foto.ilike.%svg%')
-    }
+      if (search) {
+        // Busca por nome, ID, matricula, e-mail, CPF ou RGA (sanitizada contra injeção em filtro PostgREST)
+        const safeSearch = search.replace(/[,()"'\\]/g, ' ').replace(/\s+/g, ' ').trim()
+        const cleanDigits = search.replace(/\D/g, '')
+        if (safeSearch) {
+          if (cleanDigits.length >= 3) {
+            q = q.or(`nome.ilike.%${safeSearch}%,id.ilike.%${safeSearch}%,matricula.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,dados->>cpf.ilike.%${cleanDigits}%,dados->>rga.ilike.%${safeSearch}%,dados->>idCenso.ilike.%${safeSearch}%,dados->>id_censo.ilike.%${safeSearch}%`)
+          } else {
+            q = q.or(`nome.ilike.%${safeSearch}%,id.ilike.%${safeSearch}%,matricula.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,dados->>rga.ilike.%${safeSearch}%,dados->>idCenso.ilike.%${safeSearch}%,dados->>id_censo.ilike.%${safeSearch}%`)
+          }
+        }
+      }
 
+      if (status === 'ativo') {
+        // Se selecionou Apenas Ativos, pega matriculados/nulos
+        q = q.or('status.neq.inativo,status.is.null')
+      } else if (status === 'inativo') {
+        // Se selecionou Apenas Inativos
+        q = q.eq('status', 'inativo')
+      } else if (status === 'todos') {
+        // Regra de Negócio: 'todos' representa "Todos (Ativos)" — sempre oculta inativos mesmo durante busca.
+        // Para buscar incluindo inativos, utiliza-se 'todos_com_inativos' ou 'inativo'.
+        q = q.or('status.neq.inativo,status.is.null')
+      } else if (status === 'com_observacoes') {
+        q = q.or('status.neq.inativo,status.is.null')
+        q = q.or('obs.neq."",dados->observacoes.neq.[]')
+      } else if (status === 'sem_observacoes') {
+        q = q.or('status.neq.inativo,status.is.null')
+        q = q.or('obs.is.null,obs.eq.""').or('dados->observacoes.is.null,dados->observacoes.eq.[]')
+      } else if (status === 'matriculado_vazio') {
+        q = q.or('status.eq.MATRICULADO,status.eq.matriculado,status.is.null')
+      } else if (status === 'pode_sair_sim') {
+        q = q.or('status.neq.inativo,status.is.null')
+        q = q.filter('dados->autorizadoSairSozinho', 'eq', 'true')
+      } else if (status === 'pode_sair_nao') {
+        q = q.or('status.neq.inativo,status.is.null')
+        q = q.or('dados->autorizadoSairSozinho.eq.false,dados->autorizadoSairSozinho.is.null')
+      } else if (status === 'integral_sim') {
+        q = q.or('status.neq.inativo,status.is.null')
+        integralIntermediario = 'sim'
+      } else if (status === 'integral_nao') {
+        q = q.or('status.neq.inativo,status.is.null')
+        integralIntermediario = 'nao'
+      } else if (status === 'com_responsaveis') {
+        q = q.or('status.neq.inativo,status.is.null')
+        if (alunosComResponsaveisIds.length > 0) {
+          q = q.or(`id.in.(${alunosComResponsaveisIds.join(',')}),responsavel.neq."",responsavel_financeiro.neq."",responsavel_pedagogico.neq.""`)
+        } else {
+          q = q.or('responsavel.neq."",responsavel_financeiro.neq."",responsavel_pedagogico.neq.""')
+        }
+      } else if (status === 'sem_responsaveis') {
+        q = q.or('status.neq.inativo,status.is.null')
+        if (alunosComResponsaveisIds.length > 0) {
+          q = q.not('id', 'in', `(${alunosComResponsaveisIds.join(',')})`)
+               .or('responsavel.is.null,responsavel.eq.""')
+               .or('responsavel_financeiro.is.null,responsavel_financeiro.eq.""')
+               .or('responsavel_pedagogico.is.null,responsavel_pedagogico.eq.""')
+        } else {
+          q = q.or('responsavel.is.null,responsavel.eq.""')
+               .or('responsavel_financeiro.is.null,responsavel_financeiro.eq.""')
+               .or('responsavel_pedagogico.is.null,responsavel_pedagogico.eq.""')
+        }
+      } else if (status === 'com_turma') {
+        q = q.or('status.neq.inativo,status.is.null')
+        q = q.not('turma', 'is', null).neq('turma', '')
+      } else if (status === 'sem_turma') {
+        q = q.or('status.neq.inativo,status.is.null')
+        q = q.or('turma.is.null,turma.eq.')
+      }
 
-    if (observacoesParam === 'com_observacoes') {
-      query = query.or('obs.neq."",dados->observacoes.neq.[]')
-    } else if (observacoesParam === 'sem_observacoes') {
-      query = query.or('obs.is.null,obs.eq.""').or('dados->observacoes.is.null,dados->observacoes.eq.[]')
+      if (turmaOrClauses.length > 0) {
+        q = q.or(turmaOrClauses.join(','))
+      }
+
+      // Aplicação de Filtros Avançados
+      if (integralIntermediario === 'sim' || integralIntermediario === 'true' || integralIntermediario === 'nao' || integralIntermediario === 'false') {
+        if (integralIntermediario === 'sim' || integralIntermediario === 'true') {
+          if (status !== 'inativo') {
+            q = q.or('status.neq.inativo,status.is.null')
+          }
+          const simOrClauses = [
+            'dados->isIntegralIntermediario.eq.true',
+            'dados->>isIntegralIntermediario.eq.true',
+            'dados->>modalidade.ilike.%integral%',
+            'dados->>modalidade.ilike.%intermedi%',
+            'turno.ilike.%integral%',
+            'turno.ilike.%intermedi%',
+            'dados->>turno.ilike.%integral%',
+            'dados->>turno.ilike.%intermedi%'
+          ]
+          if (safeIntegralRefs) {
+            simOrClauses.push(`turma.in.(${safeIntegralRefs})`)
+          }
+          q = q.or(simOrClauses.join(','))
+        } else {
+          if (status !== 'inativo' && status !== 'todos_com_inativos') {
+            q = q.or('status.neq.inativo,status.is.null')
+          }
+          q = q
+            .or('dados->isIntegralIntermediario.eq.false,dados->isIntegralIntermediario.is.null')
+            .or('dados->>modalidade.is.null,dados->>modalidade.eq.,dados->>modalidade.not.ilike.%integral%')
+          if (safeIntegralRefs) {
+            q = q.or(`turma.is.null,turma.not.in.(${safeIntegralRefs})`)
+          }
+        }
+      }
+      if (dataCadastroInicio) {
+        q = q.gte('created_at', dataCadastroInicio + 'T00:00:00.000Z')
+      }
+      if (dataCadastroFim) {
+        q = q.lte('created_at', dataCadastroFim + 'T23:59:59.999Z')
+      }
+      if (inadimplente === 'true') {
+        q = q.eq('inadimplente', true)
+      } else if (inadimplente === 'false') {
+        q = q.eq('inadimplente', false)
+      }
+      if (riscoEvasao && riscoEvasao !== 'todos') {
+        q = q.eq('risco_evasao', riscoEvasao)
+      }
+      if (effectiveTurno && effectiveTurno !== 'todos') {
+        const turnoOrClauses = [
+          `turno.ilike.%${effectiveTurno}%`,
+          `dados->>turno.ilike.%${effectiveTurno}%`
+        ]
+        if (safeShiftRefs) {
+          turnoOrClauses.push(`turma.in.(${safeShiftRefs})`)
+        }
+        q = q.or(turnoOrClauses.join(','))
+      }
+      if (autorizadoSairSozinho === 'true') {
+        q = q.filter('dados->autorizadoSairSozinho', 'eq', 'true')
+      } else if (autorizadoSairSozinho === 'false') {
+        // Filtrar quando for explicitamente falso, nulo ou ausente
+        q = q.or('dados->autorizadoSairSozinho.eq.false,dados->autorizadoSairSozinho.is.null')
+      }
+
+      if (foto === 'com_foto') {
+        q = q
+          .or('foto.not.is.null,dados->>foto.not.is.null,dados->>avatarUrl.not.is.null,dados->>fotoUrl.not.is.null')
+      } else if (foto === 'sem_foto') {
+        q = q
+          .or('foto.is.null,foto.eq.null,foto.eq.undefined,foto.ilike.%svg%')
+      }
+
+      if (observacoesParam === 'com_observacoes') {
+        q = q.or('obs.neq."",dados->observacoes.neq.[]')
+      } else if (observacoesParam === 'sem_observacoes') {
+        q = q.or('obs.is.null,obs.eq.""').or('dados->observacoes.is.null,dados->observacoes.eq.[]')
+      }
+
+      return q
     }
 
     // Determine ordering column
@@ -465,21 +486,267 @@ export async function GET(request: Request) {
       dbSortField = 'created_at'
     }
 
-    let queryExec;
-    if (dbSortField === 'dados->autorizadoSairSozinho') {
-      const isAsc = sortOrder === 'asc';
-      // Para booleans com null, queremos agrupar null e false juntos
-      queryExec = query.order(dbSortField, { ascending: isAsc, nullsFirst: isAsc });
-    } else {
-      queryExec = query.order(dbSortField, { ascending: sortOrder === 'asc' });
-    }
-    if (!all) {
-      queryExec = queryExec.range(from, from + limit - 1)
-    } else {
-      queryExec = queryExec.limit(limit)
+    const applyOrdering = (q: any) => {
+      if (dbSortField === 'dados->autorizadoSairSozinho') {
+        const isAsc = sortOrder === 'asc'
+        // Para booleans com null, queremos agrupar null e false juntos
+        return q.order(dbSortField, { ascending: isAsc, nullsFirst: isAsc })
+      }
+      return q.order(dbSortField, { ascending: sortOrder === 'asc' })
     }
 
-    const { data: students, error: studentsError, count } = await queryExec
+    let students: any[] | null = null
+    let studentsError: any = null
+    let count: number | null = null
+    let emailFilteredTotal: number | null = null
+
+    if (hasEmailFilter) {
+      const prePassSelect = [
+        'id',
+        'matricula',
+        'email',
+        'turma',
+        'turno',
+        ...(foto !== 'todos' ? ['foto', 'foto_url', 'dados_foto:dados->>foto', 'dados_avatar_url:dados->>avatarUrl', 'dados_foto_url:dados->>fotoUrl'] : []),
+        'dados_codigo:dados->>codigo',
+        'dados_id:dados->>id',
+        'dados_matricula:dados->>matricula',
+        'dados_email:dados->>email',
+        'dados_email_aluno:dados->>emailAluno',
+        'dados_email_aluno_snake:dados->>email_aluno',
+        'dados_email_resp:dados->>emailResponsavel',
+        'dados_email_resp_snake:dados->>email_responsavel',
+        'dados_email_resp_fin:dados->>emailResponsavelFinanceiro',
+        'dados_email_resp_fin_snake:dados->>email_responsavel_financeiro',
+        'dados_email_resp_ped:dados->>emailResponsavelPedagogico',
+        'dados_email_resp_ped_snake:dados->>email_responsavel_pedagogico',
+        'dados_responsaveis:dados->responsaveis',
+        'dados_outros_responsaveis:dados->outrosResponsaveis',
+        'dados_responsaveis_outros:dados->responsaveisOutros',
+        'dados_turma:dados->>turma',
+        'dados_historico_turmas:dados->historicoTurmas',
+        'dados_ano_letivo:dados->>anoLetivo',
+        'dados_ano_letivo_snake:dados->>ano_letivo',
+        'dados_integral:dados->isIntegralIntermediario',
+        'dados_modalidade:dados->>modalidade',
+        'dados_turno:dados->turno',
+      ].join(', ')
+
+      const candidateRows: any[] = []
+      const prePassBatchSize = 1000
+      for (let offset = 0; ; offset += prePassBatchSize) {
+        const batchQuery = applyOrdering(
+          applyBaseFilters(
+            supabase.from('alunos').select(prePassSelect as any)
+          )
+        ).range(offset, offset + prePassBatchSize - 1)
+
+        const { data: batchData, error: batchErr } = await batchQuery
+        if (batchErr) {
+          studentsError = batchErr
+          break
+        }
+        if (batchData && batchData.length > 0) {
+          candidateRows.push(...batchData)
+        }
+        if (!batchData || batchData.length < prePassBatchSize) {
+          break
+        }
+      }
+
+      if (!studentsError) {
+        const linksByRef = new Map<string, string[]>()
+        const respById = new Map<string, any>()
+
+        if (emailResponsavel !== 'todos' && candidateRows.length > 0) {
+          const candidateRefs = Array.from(
+            new Set(candidateRows.flatMap((r) => getStudentRefKeys(r)))
+          )
+          const chunkSize = 150
+          const refChunks: string[][] = []
+          for (let i = 0; i < candidateRefs.length; i += chunkSize) {
+            refChunks.push(candidateRefs.slice(i, i + chunkSize))
+          }
+
+          const linkResponses = await Promise.all(
+            refChunks.map((chunk) =>
+              supabase
+                .from('aluno_responsavel')
+                .select('aluno_id, responsavel_id')
+                .in('aluno_id', chunk)
+                .limit(10000)
+            )
+          )
+          const allLinks = linkResponses.flatMap((r) => r.data || [])
+          allLinks.forEach((l: any) => {
+            const aRef = String(l.aluno_id || '').trim()
+            const rId = String(l.responsavel_id || '').trim()
+            if (!aRef || !rId) return
+            const existing = linksByRef.get(aRef)
+            if (existing) {
+              if (!existing.includes(rId)) existing.push(rId)
+            } else {
+              linksByRef.set(aRef, [rId])
+            }
+          })
+
+          const respIds = Array.from(
+            new Set(allLinks.map((l: any) => String(l.responsavel_id || '').trim()).filter(Boolean))
+          )
+          if (respIds.length > 0) {
+            const respChunks: string[][] = []
+            for (let i = 0; i < respIds.length; i += chunkSize) {
+              respChunks.push(respIds.slice(i, i + chunkSize))
+            }
+            const respResponses = await Promise.all(
+              respChunks.map((chunk) =>
+                supabase
+                  .from('responsaveis')
+                  .select('id, nome, email, dados_email:dados->>email')
+                  .in('id', chunk)
+                  .limit(10000)
+              )
+            )
+            respResponses
+              .flatMap((r) => r.data || [])
+              .forEach((resp: any) => {
+                if (resp?.id !== undefined && resp?.id !== null) {
+                  respById.set(String(resp.id).trim(), resp)
+                }
+              })
+          }
+        }
+
+        const allTurmasForFilter =
+          (turma || integralIntermediario === 'sim' || integralIntermediario === 'true' || integralIntermediario === 'nao' || integralIntermediario === 'false')
+            ? await ensureCachedTurmas()
+            : []
+        const effectiveAnoForPreFilter = targetTurma?.ano ? String(targetTurma.ano) : (anoParam || undefined)
+
+        const filteredCandidateRows = candidateRows.filter((row) => {
+          let linkedResps: any[] = []
+          if (emailResponsavel !== 'todos') {
+            const seenRespIds = new Set<string>()
+            for (const ref of getStudentRefKeys(row)) {
+              const respIdsForRef = linksByRef.get(ref) || []
+              for (const rId of respIdsForRef) {
+                if (seenRespIds.has(rId)) continue
+                seenRespIds.add(rId)
+                const respObj = respById.get(rId)
+                if (respObj) linkedResps.push(respObj)
+              }
+            }
+          }
+
+          if (!matchesEmailFilters(row, linkedResps, emailAluno, emailResponsavel)) {
+            return false
+          }
+
+          if (foto === 'com_foto') {
+            const rawFoto = row.foto || row.foto_url || row.dados_foto || row.dados_avatar_url || row.dados_foto_url || null
+            if (!isValidStudentPhoto(rawFoto)) return false
+          } else if (foto === 'sem_foto') {
+            const rawFoto = row.foto || row.foto_url || row.dados_foto || row.dados_avatar_url || row.dados_foto_url || null
+            if (isValidStudentPhoto(rawFoto)) return false
+          }
+
+          if (turma || integralIntermediario === 'sim' || integralIntermediario === 'true' || integralIntermediario === 'nao' || integralIntermediario === 'false' || (anoParam && !turma)) {
+            const normalizedStudent = {
+              ...row,
+              turma: row.turma || row.dados_turma,
+              turno: row.turno || row.dados_turno,
+              historicoTurmas: Array.isArray(row.dados_historico_turmas) ? row.dados_historico_turmas : [],
+              anoLetivo: row.dados_ano_letivo || row.dados_ano_letivo_snake,
+              isIntegralIntermediario: row.dados_integral,
+              modalidade: row.dados_modalidade,
+              dados: {
+                turma: row.dados_turma,
+                historicoTurmas: Array.isArray(row.dados_historico_turmas) ? row.dados_historico_turmas : [],
+                anoLetivo: row.dados_ano_letivo,
+                ano_letivo: row.dados_ano_letivo_snake,
+                isIntegralIntermediario: row.dados_integral,
+                modalidade: row.dados_modalidade,
+                turno: row.dados_turno,
+              }
+            }
+
+            if (turma && !isAlunoCursandoTurma(normalizedStudent, targetTurma || turma, effectiveAnoForPreFilter, allTurmasForFilter)) {
+              return false
+            }
+            if ((integralIntermediario === 'sim' || integralIntermediario === 'true') && !isAlunoIntegralIntermediario(normalizedStudent, allTurmasForFilter, [], effectiveAnoForPreFilter)) {
+              return false
+            }
+            if ((integralIntermediario === 'nao' || integralIntermediario === 'false') && isAlunoIntegralIntermediario(normalizedStudent, allTurmasForFilter, [], effectiveAnoForPreFilter)) {
+              return false
+            }
+            if (anoParam && !turma) {
+              const hist = normalizedStudent.historicoTurmas
+              if (Array.isArray(hist) && hist.length > 0) {
+                if (!hist.some((h: any) => String(h.anoLetivo || h.ano || '').trim() === String(anoParam).trim())) return false
+              } else {
+                const sAno = String(normalizedStudent.anoLetivo || '').trim()
+                if (sAno !== String(anoParam).trim()) return false
+              }
+            }
+          }
+
+          return true
+        })
+
+        emailFilteredTotal = filteredCandidateRows.length
+        count = emailFilteredTotal
+
+        const pageRows = all
+          ? filteredCandidateRows.slice(0, limit)
+          : filteredCandidateRows.slice(from, from + limit)
+        const pageIds = pageRows.map((r: any) => r.id)
+
+        if (pageIds.length === 0) {
+          return NextResponse.json({ data: [], total: emailFilteredTotal, page, limit })
+        }
+
+        const chunkSize = 150
+        const idChunks: any[][] = []
+        for (let i = 0; i < pageIds.length; i += chunkSize) {
+          idChunks.push(pageIds.slice(i, i + chunkSize))
+        }
+        const detailResponses = await Promise.all(
+          idChunks.map((chunk) =>
+            supabase
+              .from('alunos')
+              .select(queryFields as any)
+              .in('id', chunk)
+          )
+        )
+        const firstDetailError = detailResponses.find((r) => r.error)?.error
+        if (firstDetailError) {
+          studentsError = firstDetailError
+        } else {
+          const orderMap = new Map(pageIds.map((id: any, idx: number) => [String(id), idx]))
+          students = detailResponses
+            .flatMap((r) => r.data || [])
+            .sort((a: any, b: any) => (orderMap.get(String(a.id)) ?? 0) - (orderMap.get(String(b.id)) ?? 0))
+        }
+      }
+    } else {
+      let queryExec = applyOrdering(
+        applyBaseFilters(
+          supabase
+            .from('alunos')
+            .select(queryFields as any, { count: 'exact' })
+        )
+      )
+      if (!all) {
+        queryExec = queryExec.range(from, from + limit - 1)
+      } else {
+        queryExec = queryExec.limit(limit)
+      }
+
+      const res = await queryExec
+      students = res.data
+      studentsError = res.error
+      count = res.count
+    }
 
     if (studentsError) {
       // PGRST103: Requested range not satisfiable (ocorre quando pede uma página maior que o total de resultados)
@@ -836,7 +1103,9 @@ export async function GET(request: Request) {
 
       return NextResponse.json({
         data: finalLightweight,
-        total: (turma || (anoParam && !turma)) ? finalLightweight.length : (count || 0),
+        total: emailFilteredTotal !== null
+          ? emailFilteredTotal
+          : ((turma || (anoParam && !turma)) ? finalLightweight.length : (count || 0)),
         page,
         limit
       }, {
@@ -1147,7 +1416,9 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       data: finalFormattedData,
-      total: (turma || (anoParam && !turma)) ? finalFormattedData.length : (count || 0),
+      total: emailFilteredTotal !== null
+        ? emailFilteredTotal
+        : ((turma || (anoParam && !turma)) ? finalFormattedData.length : (count || 0)),
       page,
       limit
     })

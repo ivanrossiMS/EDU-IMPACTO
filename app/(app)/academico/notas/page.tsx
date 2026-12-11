@@ -8,7 +8,8 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import { 
   Search, Filter, Plus, X, Upload, FileText, CheckCircle, 
   AlertTriangle, Printer, Download, ArrowLeft, ChevronRight,
-  BookOpen, Calendar, Trash2, Edit, Save, Loader2, Eye
+  BookOpen, Calendar, Trash2, Edit, Save, Loader2, Eye,
+  MessageCircle, Layers
 } from 'lucide-react'
 import { useApiQuery } from '@/hooks/useApi'
 import { useQueryClient } from '@tanstack/react-query'
@@ -16,6 +17,7 @@ import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
 import { AlunoBoletimModal } from '@/app/agenda-digital/components/AlunoBoletimModal'
+import { NotasComunicacaoWhatsAppTab } from '@/components/notas/NotasComunicacaoWhatsAppTab'
 
 // Cores para os segmentos
 const SEG_COLORS: Record<string,string> = { EI:'#10b981', EF1:'#3b82f6', EF2:'#8b5cf6', EM:'#f59e0b', EJA:'#ec4899' }
@@ -79,6 +81,10 @@ export default function NotasPage() {
   const [boletimParaVisualizar, setBoletimParaVisualizar] = useState<any>(null)
   // Estado para visualizar o boletim completo com a interface da Agenda Digital do Responsável
   const [alunoVisaoResponsavel, setAlunoVisaoResponsavel] = useState<any>(null)
+  const [boletimModalInitialBimestre, setBoletimModalInitialBimestre] = useState<'media_anual' | number>('media_anual')
+  // Abas principais (Home e Turma)
+  const [activeMainTab, setActiveMainTab] = useState<'turmas' | 'whatsapp'>('turmas')
+  const [activeTurmaTab, setActiveTurmaTab] = useState<'boletins' | 'whatsapp'>('boletins')
   // Estado para exclusão de boletim
   const [boletimParaExcluir, setBoletimParaExcluir] = useState<string | null>(null)
   const [showSuccessExclusao, setShowSuccessExclusao] = useState(false)
@@ -652,14 +658,40 @@ export default function NotasPage() {
           </div>
         )}
 
+      <AlunoBoletimModal
+        student={alunoVisaoResponsavel}
+        onClose={() => setAlunoVisaoResponsavel(null)}
+        turmas={turmas}
+        initialAno={String(anoLetivoSel || turmaObj?.ano || new Date().getFullYear())}
+        initialBimestre={boletimModalInitialBimestre}
+        initialBoletins={turmaSel ? boletins : []}
+      />
     </>
   );
 
-  // ── VISTA 1: HOME (Listagem de Turmas) ──────────────────────────────
+  const handleTabKeyDown = <T extends string>(
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    tabs: T[],
+    current: T,
+    onSelect: (t: T) => void
+  ) => {
+    const idx = tabs.indexOf(current)
+    if (idx === -1) return
+    let nextIdx = idx
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length
+    else if (e.key === 'Home') nextIdx = 0
+    else if (e.key === 'End') nextIdx = tabs.length - 1
+    else return
+    e.preventDefault()
+    onSelect(tabs[nextIdx])
+  }
+
+  // ── VISTA 1: HOME (Listagem de Turmas + Comunicação WhatsApp) ─────────
   if (!turmaSel) {
     return (
       <div style={{ animation: 'fadeIn 0.3s ease' }}>
-        <div className="notas-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+        <div className="notas-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <button style={{ border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer' }} onClick={() => setAnoLetivoSel(null)}>
               <ArrowLeft size={20} />
@@ -669,7 +701,11 @@ export default function NotasPage() {
                 Notas e Boletins
                 {fetchingAlunosCore && <UpdatingIndicator />}
               </h1>
-              <p style={{ fontSize: 14, color: '#64748b', margin: '2px 0 0 0' }}>Selecione uma turma para gerenciar os boletins de {anoLetivoSel}.</p>
+              <p style={{ fontSize: 14, color: '#64748b', margin: '2px 0 0 0' }}>
+                {activeMainTab === 'turmas'
+                  ? `Selecione uma turma para gerenciar os boletins de ${anoLetivoSel}.`
+                  : `Envie comunicados de notas baixas, recuperação e exame por WhatsApp (${anoLetivoSel}).`}
+              </p>
             </div>
           </div>
           <button 
@@ -682,101 +718,206 @@ export default function NotasPage() {
           </button>
         </div>
 
-        {/* Barra de Filtros */}
-        <div className="notas-filter-bar" style={{ display:'flex', gap:12, marginBottom:24, flexWrap:'wrap', alignItems:'center', padding:'16px', background:'#fff', borderRadius:12, border:'1px solid #e2e8f0' }}>
-          <div className="notas-filter-search" style={{ position:'relative', flex:1, minWidth:250 }}>
-            <Search size={16} style={{ position:'absolute', left:14, top:'50%', transform:'translateY(-50%)', color:'#94a3b8' }} />
-            <input 
-              className="form-input" 
-              style={{ paddingLeft:40, height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }} 
-              placeholder="Buscar turma por nome..." 
-              value={filtroBusca} 
-              onChange={e => setFiltroBusca(e.target.value)} 
+        {/* Barra de Abas Principais */}
+        <div
+          role="tablist"
+          aria-label="Seções de Notas e Boletins"
+          style={{
+            display: 'flex',
+            gap: 6,
+            overflowX: 'auto',
+            borderBottom: '1px solid #e2e8f0',
+            marginBottom: 22,
+            paddingBottom: 0,
+          }}
+        >
+          <button
+            type="button"
+            id="tab-notas-turmas"
+            role="tab"
+            aria-selected={activeMainTab === 'turmas'}
+            tabIndex={activeMainTab === 'turmas' ? 0 : -1}
+            onClick={() => setActiveMainTab('turmas')}
+            onKeyDown={(e) => handleTabKeyDown(e, ['turmas', 'whatsapp'], activeMainTab, setActiveMainTab)}
+            style={{
+              flex: '0 0 auto',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '12px 18px',
+              background: 'transparent',
+              border: 'none',
+              borderBottom: `3px solid ${activeMainTab === 'turmas' ? '#2563eb' : 'transparent'}`,
+              color: activeMainTab === 'turmas' ? '#1d4ed8' : '#64748b',
+              fontSize: 14,
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              transition: 'color 0.15s ease, border-color 0.15s ease',
+            }}
+          >
+            <Layers size={16} />
+            <span>Turmas e Boletins</span>
+          </button>
+
+          <button
+            type="button"
+            id="tab-notas-whatsapp"
+            role="tab"
+            aria-selected={activeMainTab === 'whatsapp'}
+            tabIndex={activeMainTab === 'whatsapp' ? 0 : -1}
+            onClick={() => setActiveMainTab('whatsapp')}
+            onKeyDown={(e) => handleTabKeyDown(e, ['turmas', 'whatsapp'], activeMainTab, setActiveMainTab)}
+            style={{
+              flex: '0 0 auto',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '12px 18px',
+              background: 'transparent',
+              border: 'none',
+              borderBottom: `3px solid ${activeMainTab === 'whatsapp' ? '#16a34a' : 'transparent'}`,
+              color: activeMainTab === 'whatsapp' ? '#15803d' : '#64748b',
+              fontSize: 14,
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              transition: 'color 0.15s ease, border-color 0.15s ease',
+            }}
+          >
+            <MessageCircle size={16} />
+            <span>Comunicação WhatsApp</span>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                padding: '2px 8px',
+                borderRadius: 999,
+                background: activeMainTab === 'whatsapp' ? '#dcfce7' : '#f1f5f9',
+                color: activeMainTab === 'whatsapp' ? '#15803d' : '#64748b',
+              }}
+            >
+              Notas / Rec. / Exame
+            </span>
+          </button>
+        </div>
+
+        {activeMainTab === 'turmas' ? (
+          <div role="tabpanel" aria-labelledby="tab-notas-turmas">
+            {/* Barra de Filtros */}
+            <div className="notas-filter-bar" style={{ display:'flex', gap:12, marginBottom:24, flexWrap:'wrap', alignItems:'center', padding:'16px', background:'#fff', borderRadius:12, border:'1px solid #e2e8f0' }}>
+              <div className="notas-filter-search" style={{ position:'relative', flex:1, minWidth:250 }}>
+                <Search size={16} style={{ position:'absolute', left:14, top:'50%', transform:'translateY(-50%)', color:'#94a3b8' }} />
+                <input 
+                  className="form-input" 
+                  style={{ paddingLeft:40, height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }} 
+                  placeholder="Buscar turma por nome..." 
+                  value={filtroBusca} 
+                  onChange={e => setFiltroBusca(e.target.value)} 
+                />
+              </div>
+              <div className="notas-filter-controls" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                <Calendar size={16} style={{ color: '#64748b' }} />
+                <select 
+                  className="form-input" 
+                  style={{ width: 120, height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }} 
+                  value={anoLetivoSel || ''} 
+                  onChange={e => setAnoLetivoSel(Number(e.target.value))}
+                >
+                  {anosDisponiveis.map(ano => (
+                    <option key={ano} value={ano}>{ano}</option>
+                  ))}
+                </select>
+
+                <Filter size={16} style={{ color: '#64748b', marginLeft: 8 }} />
+                <select className="form-input" style={{ width: 180, height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }} value={filtroSeg} onChange={e => setFiltroSeg(e.target.value)}>
+                  <option value="todos">Todos os Segmentos</option>
+                  {cfgNiveisEnsino.map((n: any) => (
+                    <option key={n.id} value={n.nome}>{n.nome}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Listagem de Turmas em Tabela */}
+            <div className="notas-table-container" style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <thead>
+                  <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                    <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Turma</th>
+                    <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Série</th>
+                    <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Segmento</th>
+                    <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Turno</th>
+                    <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Alunos</th>
+                    <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loadingAlunosCore ? (
+                    <TableSkeleton rows={5} cols={6} />
+                  ) : (
+                    turmasFiltradas.map(turma => {
+                    const color = SEG_COLORS[turma.serie] ?? '#3b82f6'
+                    const alunosTurma = (alunos || []).filter((a: any) => {
+                      return String(a.turma) === String(turma.id) || String(a.turma_id) === String(turma.id)
+                    })
+                    
+                    return (
+                      <tr key={turma.id} style={{ borderBottom: '1px solid #e2e8f0', transition: 'background 0.2s' }}
+                          onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
+                          onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                        <td style={{ padding: '16px 24px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
+                            <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>{turma.nome}</div>
+                          </div>
+                        </td>
+                        <td style={{ padding: '16px 24px', fontSize: '14px', color: '#64748b' }}>{turma.serie || '—'}</td>
+                        <td style={{ padding: '16px 24px', fontSize: '14px', color: '#64748b' }}>{(turma as any).dados?.segmento || '—'}</td>
+                        <td style={{ padding: '16px 24px', fontSize: '14px', color: '#64748b' }}>{turma.turno || '—'}</td>
+                        <td style={{ padding: '16px 24px', fontSize: '14px', color: '#0f172a', fontWeight: 600 }}>{alunosTurma.length} Alunos</td>
+                        <td style={{ padding: '16px 24px', textAlign: 'right' }}>
+                          <button 
+                            onClick={() => {
+                              setActiveTurmaTab('boletins')
+                              setTurmaSel(turma.nome)
+                            }}
+                            style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 16px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', transition: 'background 0.2s' }}
+                            onMouseEnter={e => e.currentTarget.style.background = '#1d4ed8'}
+                            onMouseLeave={e => e.currentTarget.style.background = '#2563eb'}
+                          >
+                            Gerenciar
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+                </tbody>
+              </table>
+              
+              {turmasFiltradas.length === 0 && !loadingAlunosCore && (
+                <div style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                  Nenhuma turma encontrada.
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div role="tabpanel" aria-labelledby="tab-notas-whatsapp">
+            <NotasComunicacaoWhatsAppTab
+              anoLetivo={anoLetivoSel || new Date().getFullYear()}
+              turmas={turmas}
+              alunos={alunos}
+              cfgNiveisEnsino={cfgNiveisEnsino}
+              usuarioAtual={usuarioAtual}
+              onOpenBoletimModal={(aluno, initialBimestre) => {
+                setBoletimModalInitialBimestre(initialBimestre)
+                setAlunoVisaoResponsavel(aluno)
+              }}
             />
           </div>
-          <div className="notas-filter-controls" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <Calendar size={16} style={{ color: '#64748b' }} />
-            <select 
-              className="form-input" 
-              style={{ width: 120, height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }} 
-              value={anoLetivoSel || ''} 
-              onChange={e => setAnoLetivoSel(Number(e.target.value))}
-            >
-              {anosDisponiveis.map(ano => (
-                <option key={ano} value={ano}>{ano}</option>
-              ))}
-            </select>
-
-            <Filter size={16} style={{ color: '#64748b', marginLeft: 8 }} />
-            <select className="form-input" style={{ width: 180, height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }} value={filtroSeg} onChange={e => setFiltroSeg(e.target.value)}>
-              <option value="todos">Todos os Segmentos</option>
-              {cfgNiveisEnsino.map((n: any) => (
-                <option key={n.id} value={n.nome}>{n.nome}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Listagem de Turmas em Tabela */}
-        <div className="notas-table-container" style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-            <thead>
-              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Turma</th>
-                <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Série</th>
-                <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Segmento</th>
-                <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Turno</th>
-                <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569' }}>Alunos</th>
-                <th style={{ padding: '16px 24px', fontSize: '13px', fontWeight: 700, color: '#475569', textAlign: 'right' }}>Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loadingAlunosCore ? (
-                <TableSkeleton rows={5} cols={6} />
-              ) : (
-                turmasFiltradas.map(turma => {
-                const color = SEG_COLORS[turma.serie] ?? '#3b82f6'
-                const alunosTurma = (alunos || []).filter((a: any) => {
-                  return String(a.turma) === String(turma.id) || String(a.turma_id) === String(turma.id)
-                })
-                
-                return (
-                  <tr key={turma.id} style={{ borderBottom: '1px solid #e2e8f0', transition: 'background 0.2s' }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                    <td style={{ padding: '16px 24px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
-                        <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>{turma.nome}</div>
-                      </div>
-                    </td>
-                    <td style={{ padding: '16px 24px', fontSize: '14px', color: '#64748b' }}>{turma.serie || '—'}</td>
-                    <td style={{ padding: '16px 24px', fontSize: '14px', color: '#64748b' }}>{(turma as any).dados?.segmento || '—'}</td>
-                    <td style={{ padding: '16px 24px', fontSize: '14px', color: '#64748b' }}>{turma.turno || '—'}</td>
-                    <td style={{ padding: '16px 24px', fontSize: '14px', color: '#0f172a', fontWeight: 600 }}>{alunosTurma.length} Alunos</td>
-                    <td style={{ padding: '16px 24px', textAlign: 'right' }}>
-                      <button 
-                        onClick={() => setTurmaSel(turma.nome)}
-                        style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 16px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', transition: 'background 0.2s' }}
-                        onMouseEnter={e => e.currentTarget.style.background = '#1d4ed8'}
-                        onMouseLeave={e => e.currentTarget.style.background = '#2563eb'}
-                      >
-                        Gerenciar
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })
-            )}
-            </tbody>
-          </table>
-          
-          {turmasFiltradas.length === 0 && !loadingAlunosCore && (
-            <div style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
-              Nenhuma turma encontrada.
-            </div>
-          )}
-        </div>
+        )}
         {renderModals()}
       </div>
     )
@@ -1170,7 +1311,7 @@ export default function NotasPage() {
   return (
     <div style={{ animation: 'fadeIn 0.3s ease' }}>
       {/* Header Turma */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <button style={{ border: 'none', background: 'transparent', color: '#64748b', cursor: 'pointer' }} onClick={() => setTurmaSel(null)}>
             <ArrowLeft size={20} />
@@ -1180,7 +1321,11 @@ export default function NotasPage() {
               <h1 style={{ fontSize: 28, fontWeight: 900, color: '#0f172a', margin: 0, fontFamily: 'Outfit,sans-serif' }}>Turma {turmaObj?.nome}</h1>
               <span style={{ padding: '4px 10px', borderRadius: 20, background: 'rgba(37, 99, 235, 0.1)', color: '#2563eb', fontSize: 12, fontWeight: 800 }}>{anoLetivoSel}</span>
             </div>
-            <p style={{ fontSize: 14, color: '#64748b', margin: '2px 0 0 0' }}>Gerencie boletins importados ou lance notas diretamente no diário.</p>
+            <p style={{ fontSize: 14, color: '#64748b', margin: '2px 0 0 0' }}>
+              {activeTurmaTab === 'boletins'
+                ? 'Gerencie boletins importados ou lance notas diretamente no diário.'
+                : `Envie comunicados de notas baixas, recuperação e exame por WhatsApp para a turma ${turmaObj?.nome}.`}
+            </p>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1207,6 +1352,77 @@ export default function NotasPage() {
         </div>
       </div>
 
+      {/* Abas da Turma */}
+      <div
+        role="tablist"
+        aria-label="Seções da Turma"
+        style={{
+          display: 'flex',
+          gap: 6,
+          overflowX: 'auto',
+          borderBottom: '1px solid #e2e8f0',
+          marginBottom: 22,
+        }}
+      >
+        <button
+          type="button"
+          id="tab-turma-boletins"
+          role="tab"
+          aria-selected={activeTurmaTab === 'boletins'}
+          tabIndex={activeTurmaTab === 'boletins' ? 0 : -1}
+          onClick={() => setActiveTurmaTab('boletins')}
+          onKeyDown={(e) => handleTabKeyDown(e, ['boletins', 'whatsapp'], activeTurmaTab, setActiveTurmaTab)}
+          style={{
+            flex: '0 0 auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '12px 18px',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: `3px solid ${activeTurmaTab === 'boletins' ? '#2563eb' : 'transparent'}`,
+            color: activeTurmaTab === 'boletins' ? '#1d4ed8' : '#64748b',
+            fontSize: 14,
+            fontWeight: 700,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <BookOpen size={16} />
+          <span>Boletins e Diário</span>
+        </button>
+
+        <button
+          type="button"
+          id="tab-turma-whatsapp"
+          role="tab"
+          aria-selected={activeTurmaTab === 'whatsapp'}
+          tabIndex={activeTurmaTab === 'whatsapp' ? 0 : -1}
+          onClick={() => setActiveTurmaTab('whatsapp')}
+          onKeyDown={(e) => handleTabKeyDown(e, ['boletins', 'whatsapp'], activeTurmaTab, setActiveTurmaTab)}
+          style={{
+            flex: '0 0 auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '12px 18px',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: `3px solid ${activeTurmaTab === 'whatsapp' ? '#16a34a' : 'transparent'}`,
+            color: activeTurmaTab === 'whatsapp' ? '#15803d' : '#64748b',
+            fontSize: 14,
+            fontWeight: 700,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <MessageCircle size={16} />
+          <span>Comunicação WhatsApp</span>
+        </button>
+      </div>
+
+      {activeTurmaTab === 'boletins' ? (
+        <div role="tabpanel" aria-labelledby="tab-turma-boletins">
       {/* Painel Rápido de Lançamento de Notas (Diário) */}
       <DiarioNotasSection
         turmaObj={turmaObj}
@@ -1245,12 +1461,13 @@ export default function NotasPage() {
 
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setBoletimModalInitialBimestre('media_anual')
                     setAlunoVisaoResponsavel({
                       ...aluno,
                       turmaDisplay: turmaObj?.nome || aluno.turma_nome || aluno.turma || '',
                     })
-                  }
+                  }}
                   style={{
                     width: '100%',
                     display: 'inline-flex',
@@ -1323,15 +1540,26 @@ export default function NotasPage() {
           })
         )}
       </div>
+        </div>
+      ) : (
+        <div role="tabpanel" aria-labelledby="tab-turma-whatsapp">
+          <NotasComunicacaoWhatsAppTab
+            anoLetivo={anoLetivoSel || new Date().getFullYear()}
+            turmas={turmas}
+            alunos={alunosDaTurma}
+            cfgNiveisEnsino={cfgNiveisEnsino}
+            usuarioAtual={usuarioAtual}
+            turmaFixa={turmaObj}
+            boletinsTurmaFixa={boletins}
+            isLoadingBoletinsTurmaFixa={isLoadingBoletins}
+            onOpenBoletimModal={(aluno, initialBimestre) => {
+              setBoletimModalInitialBimestre(initialBimestre)
+              setAlunoVisaoResponsavel(aluno)
+            }}
+          />
+        </div>
+      )}
       {renderModals()}
-      <AlunoBoletimModal
-        student={alunoVisaoResponsavel}
-        onClose={() => setAlunoVisaoResponsavel(null)}
-        turmas={turmas}
-        initialAno={String(anoLetivoSel || turmaObj?.ano || new Date().getFullYear())}
-        initialBimestre="media_anual"
-        initialBoletins={boletins}
-      />
     </div>
   )
 }

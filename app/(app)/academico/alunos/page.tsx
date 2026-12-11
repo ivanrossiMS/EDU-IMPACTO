@@ -169,9 +169,25 @@ export default function AlunosPage() {
     turno: 'todos',
     autorizadoSairSozinho: 'todos',
     foto: 'todos',
+    emailAluno: 'todos',
+    emailResponsavel: 'todos',
     observacoes: 'todos',
     integralIntermediario: 'todos'
   })
+
+  const activeFiltrosAvancadosCount = [
+    filtrosAvancados.dataCadastroInicio,
+    filtrosAvancados.dataCadastroFim,
+    filtrosAvancados.inadimplente !== 'todos',
+    filtrosAvancados.riscoEvasao !== 'todos',
+    filtrosAvancados.turno !== 'todos',
+    filtrosAvancados.autorizadoSairSozinho !== 'todos',
+    filtrosAvancados.foto !== 'todos',
+    filtrosAvancados.emailAluno !== 'todos',
+    filtrosAvancados.emailResponsavel !== 'todos',
+    filtrosAvancados.observacoes !== 'todos',
+    filtrosAvancados.integralIntermediario !== 'todos'
+  ].filter(Boolean).length
   
   // Sorting State
   const [sortField, setSortField] = useState('nome')
@@ -300,6 +316,8 @@ export default function AlunosPage() {
       if (filtrosAvancados.turno !== 'todos') activeFilters.turno = filtrosAvancados.turno
       if (filtrosAvancados.autorizadoSairSozinho !== 'todos') activeFilters.autorizadoSairSozinho = filtrosAvancados.autorizadoSairSozinho
       if (filtrosAvancados.foto !== 'todos') activeFilters.foto = filtrosAvancados.foto
+      if (filtrosAvancados.emailAluno !== 'todos') activeFilters.emailAluno = filtrosAvancados.emailAluno
+      if (filtrosAvancados.emailResponsavel !== 'todos') activeFilters.emailResponsavel = filtrosAvancados.emailResponsavel
       if (filtrosAvancados.observacoes !== 'todos') activeFilters.observacoes = filtrosAvancados.observacoes
       if (filtrosAvancados.integralIntermediario && filtrosAvancados.integralIntermediario !== 'todos') activeFilters.integralIntermediario = filtrosAvancados.integralIntermediario
 
@@ -1038,6 +1056,8 @@ export default function AlunosPage() {
       ...(filtrosAvancados.turno !== 'todos' ? { turno: filtrosAvancados.turno } : {}),
       ...(filtrosAvancados.autorizadoSairSozinho !== 'todos' ? { autorizadoSairSozinho: filtrosAvancados.autorizadoSairSozinho } : {}),
       ...(filtrosAvancados.foto !== 'todos' ? { foto: filtrosAvancados.foto } : {}),
+      ...(filtrosAvancados.emailAluno !== 'todos' ? { emailAluno: filtrosAvancados.emailAluno } : {}),
+      ...(filtrosAvancados.emailResponsavel !== 'todos' ? { emailResponsavel: filtrosAvancados.emailResponsavel } : {}),
       ...(filtrosAvancados.observacoes !== 'todos' ? { observacoes: filtrosAvancados.observacoes } : {}),
       ...(filtrosAvancados.integralIntermediario && filtrosAvancados.integralIntermediario !== 'todos' ? { integralIntermediario: filtrosAvancados.integralIntermediario } : {})
     }
@@ -3202,11 +3222,30 @@ export default function AlunosPage() {
             
             {/* Action Buttons */}
             <button 
+              type="button"
               onClick={() => setIsFiltrosAvancadosModalOpen(true)} 
               className="neo-btn neo-btn-secondary" 
               style={{ padding: '0 12px', height: 38, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', flexShrink: 0 }}
             >
               <Filter size={14} /> Filtros Avançados
+              {activeFiltrosAvancadosCount > 0 && (
+                <span style={{
+                  minWidth: 18,
+                  height: 18,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: '#4f46e5',
+                  color: '#fff',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  lineHeight: 1
+                }}>
+                  {activeFiltrosAvancadosCount}
+                </span>
+              )}
             </button>
             
             <button 
@@ -6750,6 +6789,66 @@ export default function AlunosPage() {
                 </div>
               </div>
 
+              {/* E-mail do Aluno (Ocupa 1 coluna) */}
+              <div className="filterCard-fa">
+                <h4 className="text-[13px] font-bold text-slate-800 uppercase tracking-wide flex items-center gap-2 mb-4">
+                  <Mail size={16} className="text-sky-500" /> E-mail do Aluno
+                </h4>
+                <div className="optionGroup-fa" role="group" aria-label="Filtro de e-mail do aluno">
+                  {[
+                    { val: 'todos', label: 'Todos' },
+                    { val: 'com_email', label: 'Com E-mail' },
+                    { val: 'sem_email', label: 'Sem E-mail' },
+                  ].map(item => {
+                    const isActive = filtrosAvancados.emailAluno === item.val;
+                    return (
+                      <button
+                        type="button"
+                        key={item.val}
+                        aria-pressed={isActive}
+                        onClick={() => {
+                          setFiltrosAvancados(prev => ({ ...prev, emailAluno: item.val }))
+                          setPaginaAtual(1)
+                        }}
+                        className={`optionButton-fa ${isActive ? 'active' : ''}`}
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* E-mail dos Responsáveis (Ocupa 1 coluna) */}
+              <div className="filterCard-fa">
+                <h4 className="text-[13px] font-bold text-slate-800 uppercase tracking-wide flex items-center gap-2 mb-4">
+                  <Users size={16} className="text-violet-500" /> E-mail dos Responsáveis
+                </h4>
+                <div className="optionGroup-fa" role="group" aria-label="Filtro de e-mail dos responsáveis">
+                  {[
+                    { val: 'todos', label: 'Todos' },
+                    { val: 'com_email', label: 'Com E-mail' },
+                    { val: 'sem_email', label: 'Sem E-mail' },
+                  ].map(item => {
+                    const isActive = filtrosAvancados.emailResponsavel === item.val;
+                    return (
+                      <button
+                        type="button"
+                        key={item.val}
+                        aria-pressed={isActive}
+                        onClick={() => {
+                          setFiltrosAvancados(prev => ({ ...prev, emailResponsavel: item.val }))
+                          setPaginaAtual(1)
+                        }}
+                        className={`optionButton-fa ${isActive ? 'active' : ''}`}
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
               {/* Observações Lançadas (Ocupa largura total) */}
               <div className="filterCard-fa filterCardFull-fa">
                 <h4 className="text-[13px] font-bold text-slate-800 uppercase tracking-wide flex items-center gap-2 mb-4">
@@ -6811,7 +6910,7 @@ export default function AlunosPage() {
               <button 
                 onClick={() => {
                   setFiltrosAvancados({
-                    dataCadastroInicio: '', dataCadastroFim: '', inadimplente: 'todos', riscoEvasao: 'todos', turno: 'todos', autorizadoSairSozinho: 'todos', foto: 'todos', observacoes: 'todos', integralIntermediario: 'todos'
+                    dataCadastroInicio: '', dataCadastroFim: '', inadimplente: 'todos', riscoEvasao: 'todos', turno: 'todos', autorizadoSairSozinho: 'todos', foto: 'todos', emailAluno: 'todos', emailResponsavel: 'todos', observacoes: 'todos', integralIntermediario: 'todos'
                   })
                   if (statusFiltro === 'integral_sim' || statusFiltro === 'integral_nao') {
                     setStatusFiltro('ativo')

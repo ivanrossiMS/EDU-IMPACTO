@@ -14,6 +14,13 @@ import {
   getAlunoTurmaCursando,
   compareTurmasBySerie,
 } from '@/lib/studentTurmaUtils'
+import {
+  type ComunicadoCurtida,
+  normalizeCurtidasList,
+  mergeCurtidasLists,
+  buildCandidateViewerIds,
+  isCurtidaFromViewer,
+} from '@/lib/comunicadosCurtidasUtils'
 
 export type DeliveryState = 'read' | 'received' | 'sent' | 'no_channel'
 
@@ -36,6 +43,8 @@ export interface AuditoriaResponsavel {
   leuEm?: string | null
   ciente: boolean
   cienteEm?: string | null
+  curtiu: boolean
+  curtiuEm?: string | null
 }
 
 export interface AuditoriaAluno {
@@ -55,6 +64,9 @@ export interface AuditoriaAluno {
   alunoProprioLeuEm?: string | null
   ciente: boolean
   cienteEm?: string | null
+  curtiu: boolean
+  curtiuEm?: string | null
+  alunoProprioCurtiu?: boolean
   stuComunicadoId?: string | null
   hasIndividualReport?: boolean
   responsaveis: AuditoriaResponsavel[]
@@ -87,6 +99,8 @@ export interface AuditoriaColaborador {
   canalRecebimento?: 'push' | 'app' | 'push_e_app' | null
   leu: boolean
   leuEm?: string | null
+  curtiu: boolean
+  curtiuEm?: string | null
 }
 
 export interface AuditoriaGrupo {
@@ -98,6 +112,18 @@ export interface AuditoriaGrupo {
   receberamCount: number
   colaboradores: AuditoriaColaborador[]
   alunosCount: number
+}
+
+export interface AuditoriaCurtida {
+  id: string
+  nome: string
+  tipo: 'responsavel' | 'aluno' | 'colaborador' | 'admin'
+  subtitulo: string
+  avatarUrl?: string | null
+  telefone?: string | null
+  alunosContexto?: Array<{ id: string; nome: string; turmaNome: string; parentesco?: string }>
+  cargo?: string | null
+  curtiuEm: string
 }
 
 export interface ComunicadoAuditoriaResponse {
@@ -134,6 +160,9 @@ export interface ComunicadoAuditoriaResponse {
     totalColaboradores: number
     colaboradoresLeram: number
     colaboradoresReceberam: number
+    totalCurtidas: number
+    alunosCurtiram: number
+    colaboradoresCurtiram: number
     pushResumo: {
       totalDisparos: number
       enviados: number
@@ -145,6 +174,7 @@ export interface ComunicadoAuditoriaResponse {
   turmas: AuditoriaTurma[]
   grupos: AuditoriaGrupo[]
   colaboradores: AuditoriaColaborador[]
+  curtidas: AuditoriaCurtida[]
 }
 
 function normalizeText(str?: string | null): string {
@@ -827,8 +857,8 @@ export async function buildComunicadoAuditoria(
     pushLogItemIds.add(targetStuComId)
   })
 
-  // Buscar vínculos, leituras, ciências, entregas no feed e push logs em PARALELO
-  const [vinculos, readRows, cienciaRows, deliveryRows, pushLogRows] = await Promise.all([
+  // Buscar vínculos, leituras, ciências, entregas no feed, push logs e curtidas dos filhos STU em PARALELO
+  const [vinculos, readRows, cienciaRows, deliveryRows, pushLogRows, stuCurtidaRows] = await Promise.all([
     allStuRefs.size > 0
       ? fetchInChunks<any>(
           'aluno_responsavel',
@@ -858,7 +888,27 @@ export async function buildComunicadoAuditoria(
       'item_id',
       Array.from(pushLogItemIds)
     ),
+    stuComIds.length > 0
+      ? fetchInChunks<any>(
+          'comunicados',
+          'id, curtidas:dados->curtidas',
+          'id',
+          stuComIds
+        )
+      : Promise.resolve([] as any[]),
   ])
+
+  const allCurtidas: ComunicadoCurtida[] = mergeCurtidasLists(
+    dados.curtidas,
+    ...stuCurtidaRows.map((r: any) => r?.curtidas)
+  ).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+
+  const findCurtidaForTokens = (tokens: string[]): ComunicadoCurtida | null => {
+    if (allCurtidas.length === 0 || tokens.length === 0) return null
+    const idSet = buildCandidateViewerIds(tokens)
+    if (idSet.size === 0) return null
+    return allCurtidas.find(entry => isCurtidaFromViewer(entry, idSet)) || null
+  }
 
   // Buscar registros de responsáveis vinculados
   const rawRespIds = Array.from(
@@ -1238,6 +1288,8 @@ export async function buildComunicadoAuditoria(
           ? 'received'
           : (!temContaAtiva || pushSkipped ? 'no_channel' : 'sent')
 
+      const respCurtida = findCurtidaForTokens(tokens)
+
       totalResponsaveis++
       if (leu) responsaveisLeram++
       if (recebeu) responsaveisReceberam++
@@ -1261,6 +1313,8 @@ export async function buildComunicadoAuditoria(
         leuEm,
         ciente: Boolean(cienteEm),
         cienteEm,
+        curtiu: Boolean(respCurtida),
+        curtiuEm: respCurtida?.created_at || null,
       })
     })
 
@@ -1268,6 +1322,19 @@ export async function buildComunicadoAuditoria(
     const anyRespRead = responsaveis.some(r => r.leu)
     const anyRespReceived = responsaveis.some(r => r.recebeu)
     const anyRespCiente = responsaveis.some(r => r.ciente)
+    const anyRespCurtiu = responsaveis.some(r => r.curtiu)
+    const alunoCurtida = findCurtidaForTokens([
+      plainId,
+      noZId,
+      String(aluno.id),
+      `aluno_${plainId}`,
+      `aluno_${aluno.id}`,
+    ])
+    const stuCurtiu = Boolean(anyRespCurtiu || alunoCurtida)
+    let stuCurtiuEm: string | null = alunoCurtida?.created_at || null
+    responsaveis.forEach(r => {
+      if (r.curtiuEm) stuCurtiuEm = pickLatestIso(stuCurtiuEm, r.curtiuEm)
+    })
 
     const leu = Boolean(anyRespRead || alunoProprioLeuEm)
     const recebeu = Boolean(leu || anyRespReceived || alunoFeedDeliveredEm || (pushSent && responsaveis.some(r => r.temContaAtiva)))
@@ -1334,6 +1401,9 @@ export async function buildComunicadoAuditoria(
       alunoProprioLeuEm,
       ciente: anyRespCiente,
       cienteEm: stuCienteEm,
+      curtiu: stuCurtiu,
+      curtiuEm: stuCurtiuEm,
+      alunoProprioCurtiu: Boolean(alunoCurtida),
       stuComunicadoId: stuComId,
       hasIndividualReport: Boolean(isReport),
       responsaveis,
@@ -1512,6 +1582,8 @@ export async function buildComunicadoAuditoria(
           ? 'no_channel'
           : 'sent'
 
+    const colabCurtida = findCurtidaForTokens(tokens)
+
     return {
       id: cId,
       nome: rawColab.nome || matchedSys?.nome || 'Colaborador',
@@ -1525,6 +1597,8 @@ export async function buildComunicadoAuditoria(
       canalRecebimento,
       leu,
       leuEm,
+      curtiu: Boolean(colabCurtida),
+      curtiuEm: colabCurtida?.created_at || null,
     }
   }
 
@@ -1593,6 +1667,166 @@ export async function buildComunicadoAuditoria(
   const allAlunosAuditoria = turmas.flatMap(t => t.alunos)
   const lembretesHist = Array.isArray(dados.lembretes_historico) ? dados.lembretes_historico : []
 
+  // Construir lista enriquecida de quem curtiu (para visualização direta do remetente)
+  const colabAuditoriaList: AuditoriaColaborador[] = [
+    ...colaboradores,
+    ...grupos.flatMap(g => g.colaboradores),
+  ]
+  const curtidasAuditoria: AuditoriaCurtida[] = allCurtidas.map(cur => {
+    const matchedAlunosCtx: Array<{ id: string; nome: string; turmaNome: string; parentesco?: string }> = []
+    let matchedRespData: AuditoriaResponsavel | null = null
+    let matchedAlunoData: AuditoriaAluno | null = null
+
+    for (const alu of allAlunosAuditoria) {
+      if (alu.curtiu) {
+        for (const r of alu.responsaveis) {
+          const respRow = respById.get(r.id.toLowerCase()) || respById.get(stripLeadingZeros(r.id).toLowerCase())
+          const rEmail = r.email ? r.email.toLowerCase() : ''
+          const rAuth = respRow?.auth_id ? String(respRow.auth_id).toLowerCase() : ''
+          const matchedSys =
+            (rAuth && sysByAuthId.get(rAuth)) ||
+            (rEmail && sysByEmail.get(rEmail)) ||
+            sysByRespId.get(r.id.toLowerCase()) ||
+            null
+          const rTokens = [r.id, stripLeadingZeros(r.id), rEmail, rAuth, matchedSys?.id ? String(matchedSys.id) : '']
+          if (r.curtiu && isCurtidaFromViewer(cur, buildCandidateViewerIds(rTokens))) {
+            if (!matchedRespData) matchedRespData = r
+            if (!matchedAlunosCtx.some(x => x.id === alu.id)) {
+              matchedAlunosCtx.push({
+                id: alu.id,
+                nome: alu.nome,
+                turmaNome: alu.turmaNome,
+                parentesco: r.parentesco,
+              })
+            }
+          }
+        }
+        if (
+          alu.alunoProprioCurtiu &&
+          isCurtidaFromViewer(cur, buildCandidateViewerIds([alu.id, alu.plainId, `aluno_${alu.plainId}`]))
+        ) {
+          if (!matchedAlunoData) matchedAlunoData = alu
+          if (!matchedAlunosCtx.some(x => x.id === alu.id)) {
+            matchedAlunosCtx.push({
+              id: alu.id,
+              nome: alu.nome,
+              turmaNome: alu.turmaNome,
+              parentesco: 'Aluno',
+            })
+          }
+        }
+      }
+    }
+
+    if (matchedRespData) {
+      const subtitulo =
+        matchedAlunosCtx.length === 1
+          ? `${matchedAlunosCtx[0].parentesco || 'Responsável'} de ${matchedAlunosCtx[0].nome} • ${matchedAlunosCtx[0].turmaNome}`
+          : matchedAlunosCtx.length > 1
+            ? `Resp. por ${matchedAlunosCtx.map(a => `${a.nome} (${a.turmaNome})`).join(', ')}`
+            : matchedRespData.parentesco || 'Responsável (Família)'
+      return {
+        id: cur.user_id,
+        nome: matchedRespData.nome || cur.user_name,
+        tipo: 'responsavel',
+        subtitulo,
+        avatarUrl: matchedRespData.avatarUrl || null,
+        telefone: matchedRespData.telefone || null,
+        alunosContexto: matchedAlunosCtx,
+        curtiuEm: cur.created_at,
+      }
+    }
+
+    if (matchedAlunoData) {
+      return {
+        id: cur.user_id,
+        nome: matchedAlunoData.nome || cur.user_name,
+        tipo: 'aluno',
+        subtitulo: `Aluno(a) • ${matchedAlunoData.turmaNome}`,
+        avatarUrl: matchedAlunoData.avatarUrl || null,
+        alunosContexto: matchedAlunosCtx,
+        curtiuEm: cur.created_at,
+      }
+    }
+
+    const matchedColab = colabAuditoriaList.find(col => {
+      const foundRaw = funcByAnyKey.get(cleanStaffKey(col.id))
+      const colTokens = [
+        col.id,
+        cleanStaffKey(col.id),
+        col.email || '',
+        foundRaw?.auth_id ? String(foundRaw.auth_id) : '',
+        foundRaw?.dados?.auth_id ? String(foundRaw.dados.auth_id) : '',
+        foundRaw?.dados?.colaborador_id ? String(foundRaw.dados.colaborador_id) : '',
+      ]
+      return col.curtiu && isCurtidaFromViewer(cur, buildCandidateViewerIds(colTokens))
+    })
+    if (matchedColab) {
+      return {
+        id: cur.user_id,
+        nome: matchedColab.nome || cur.user_name,
+        tipo: cur.user_type === 'admin' ? 'admin' : 'colaborador',
+        subtitulo: matchedColab.cargo || 'Colaborador(a)',
+        avatarUrl: matchedColab.avatarUrl || null,
+        cargo: matchedColab.cargo,
+        curtiuEm: cur.created_at,
+      }
+    }
+
+    // Fallback: lookup em funcByAnyKey / sysById / sysByAuthId / respById caso não esteja nos destinatários listados
+    const cleanCur = cleanStaffKey(cur.user_id)
+    const fallbackStaff =
+      funcByAnyKey.get(cur.user_id.toLowerCase()) ||
+      funcByAnyKey.get(cleanCur) ||
+      sysById.get(cur.user_id.toLowerCase()) ||
+      sysByAuthId.get(cur.user_id.toLowerCase()) ||
+      null
+    if (fallbackStaff) {
+      const fNome = fallbackStaff.nome || cur.user_name
+      const fCargo = fallbackStaff.cargo || fallbackStaff.perfil || 'Equipe Escolar'
+      const fAvatar =
+        fallbackStaff.dados?.foto ||
+        fallbackStaff.dados?.fotoUrl ||
+        fallbackStaff.dados?.avatarUrl ||
+        null
+      return {
+        id: cur.user_id,
+        nome: fNome,
+        tipo: cur.user_type === 'admin' ? 'admin' : 'colaborador',
+        subtitulo: fCargo,
+        avatarUrl: fAvatar,
+        cargo: fCargo,
+        curtiuEm: cur.created_at,
+      }
+    }
+
+    const fallbackResp =
+      respById.get(cur.user_id.toLowerCase()) ||
+      respById.get(stripLeadingZeros(cur.user_id).toLowerCase()) ||
+      null
+    const fallbackAluno = cur.aluno_id ? activeAlunosByCleanId.get(cleanStudentKey(cur.aluno_id)) : null
+    const fallbackTipo = cur.user_type || 'responsavel'
+    const fallbackSubtitulo = fallbackAluno
+      ? `Responsável por ${fallbackAluno.nome}`
+      : fallbackTipo === 'aluno'
+        ? 'Aluno(a)'
+        : fallbackTipo === 'admin'
+          ? 'Administrador(a)'
+          : fallbackTipo === 'colaborador'
+            ? 'Colaborador(a)'
+            : 'Responsável (Família)'
+
+    return {
+      id: cur.user_id,
+      nome: fallbackResp?.nome || cur.user_name || 'Usuário',
+      tipo: fallbackTipo,
+      subtitulo: fallbackSubtitulo,
+      avatarUrl: fallbackResp?.dados?.foto || fallbackResp?.dados?.fotoUrl || null,
+      telefone: fallbackResp ? formatPhone(fallbackResp.celular || fallbackResp.telefone) : null,
+      curtiuEm: cur.created_at,
+    }
+  })
+
   return {
     data: {
       comunicado: {
@@ -1628,11 +1862,15 @@ export async function buildComunicadoAuditoria(
         totalColaboradores: colaboradores.length,
         colaboradoresLeram: colaboradores.filter(c => c.leu).length,
         colaboradoresReceberam: colaboradores.filter(c => c.recebeu).length,
+        totalCurtidas: curtidasAuditoria.length,
+        alunosCurtiram: allAlunosAuditoria.filter(a => a.curtiu).length,
+        colaboradoresCurtiram: colaboradores.filter(c => c.curtiu).length,
         pushResumo: pushStatsCount,
       },
       turmas,
       grupos,
       colaboradores,
+      curtidas: curtidasAuditoria,
     },
   }
 }

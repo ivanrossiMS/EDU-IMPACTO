@@ -23,6 +23,7 @@ import { ComunicadoViewModal, type ComunicadoReminderMode } from '@/components/a
 import { ImagePinchZoomModal } from '@/components/agenda/ImagePinchZoomModal'
 import { seedComunicadosRespostasCache, prefetchComunicadoMessages, getGlobalCachedMessages } from '@/lib/comunicadosRespostasCache'
 import { DestinatariosModal } from '../../components/agenda/DestinatariosModal'
+import { ComunicadoDestinatariosModal } from '@/components/agenda/ComunicadoDestinatariosModal'
 import NovoComunicadoModal from '../../components/agenda/NovoComunicadoModal'
 import { AgendaLuxuryLoader } from '@/components/agenda/AgendaLuxuryLoader'
 import { ReportsSelectionModal } from '@/components/agenda/ReportsSelectionModal'
@@ -956,6 +957,9 @@ function ColaboradorComunicadosContent() {
 
   const [comunicadoToDelete, setComunicadoToDelete] = useState<string | null>(null)
   const [selectedComunicado, setSelectedComunicado] = useState<any>(null)
+  const [viewingDestCom, setViewingDestCom] = useState<any>(null)
+  const [viewingDestInitialFilter, setViewingDestInitialFilter] = useState<'todos' | 'liked'>('todos')
+  const [openReminderOnView, setOpenReminderOnView] = useState(false)
   const [locallyReadIds, setLocallyReadIds] = useState<Set<string>>(() => new Set())
   const [searchTerm, setSearchTerm] = useState('')
 
@@ -2567,6 +2571,14 @@ function ColaboradorComunicadosContent() {
                            effectiveUser?.id,
                            (effectiveUser as any)?.colaborador_id,
                          ]}
+                         onClick={
+                           (isCardAuthor || isUserAdmin || isMasterAdmin)
+                             ? () => {
+                                 setViewingDestInitialFilter('liked');
+                                 setViewingDestCom(c);
+                               }
+                             : undefined
+                         }
                        />
 
                     </div>
@@ -2748,7 +2760,11 @@ function ColaboradorComunicadosContent() {
             <ComunicadoViewModal
               comunicado={selectedComunicado}
               allComunicados={comunicados}
-              onClose={() => setSelectedComunicado(null)}
+              onClose={() => {
+                setSelectedComunicado(null);
+                setOpenReminderOnView(false);
+              }}
+              initialOpenReminder={openReminderOnView}
               onCiencia={handleCiencia}
               currentUserSlug={userSlug}
               currentUserName={effectiveUser?.nome || 'Colaborador'}
@@ -2795,6 +2811,34 @@ function ColaboradorComunicadosContent() {
           );
         })()}
       </AnimatePresence>
+
+      <ComunicadoDestinatariosModal
+        isOpen={!!viewingDestCom}
+        comunicado={viewingDestCom}
+        initialFilter={viewingDestInitialFilter}
+        onClose={() => setViewingDestCom(null)}
+        alunos={alunos}
+        canEditReportOverride={Boolean(
+          viewingDestCom && (!isMirroring && (isMasterAdmin || checkIsComunicadoAuthor(viewingDestCom)))
+        )}
+        onOpenStudentReport={(payload) => {
+          setOpenedReportEditMode(payload.editMode);
+          setOpenedReportPayloadStr(payload.string);
+        }}
+        onOpenReminderModal={
+          viewingDestCom &&
+          viewingDestCom.status !== 'rascunho' &&
+          viewingDestCom.status !== 'agendado' &&
+          (isMasterAdmin || isUserAdmin || checkIsComunicadoAuthor(viewingDestCom))
+            ? () => {
+                const target = viewingDestCom;
+                setViewingDestCom(null);
+                setOpenReminderOnView(true);
+                setSelectedComunicado(target);
+              }
+            : undefined
+        }
+      />
 
       <ReportFillerModal
         isOpen={!!openedReportTaskStr}

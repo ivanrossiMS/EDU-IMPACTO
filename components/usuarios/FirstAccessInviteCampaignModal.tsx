@@ -818,6 +818,7 @@ export function FirstAccessInviteCampaignModal({
         }}
       >
         <motion.div
+          className="fa-invite-modal"
           initial={{ opacity: 0, scale: 0.96, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 16 }}
@@ -825,7 +826,8 @@ export function FirstAccessInviteCampaignModal({
           onClick={e => e.stopPropagation()}
           style={{
             width: '100%',
-            maxWidth: 1080,
+            maxWidth: 1180,
+            minWidth: 0,
             maxHeight: '92vh',
             background: '#ffffff',
             borderRadius: 24,
@@ -838,6 +840,91 @@ export function FirstAccessInviteCampaignModal({
             color: '#0f172a',
           }}
         >
+          <style>{`
+            .fa-invite-modal .fa-modal-body {
+              container-type: inline-size;
+            }
+            .fa-invite-modal .fa-invite-table-wrap {
+              max-block-size: 420px;
+              overflow-y: auto;
+              overflow-x: hidden;
+              scrollbar-gutter: stable;
+              overscroll-behavior: contain;
+              container-type: inline-size;
+            }
+            .fa-invite-modal .fa-invite-table {
+              width: 100% !important;
+              min-width: 0 !important;
+              table-layout: fixed;
+              border-collapse: collapse;
+            }
+            .fa-invite-modal .fa-invite-table th,
+            .fa-invite-modal .fa-invite-table td {
+              white-space: normal !important;
+              padding: 10px 10px !important;
+              vertical-align: middle;
+              overflow-wrap: break-word;
+            }
+            .fa-invite-modal .fa-invite-table th:first-child,
+            .fa-invite-modal .fa-invite-table td:first-child {
+              padding: 10px 6px 10px 12px !important;
+            }
+            .fa-invite-modal .fa-invite-table th:last-child,
+            .fa-invite-modal .fa-invite-table td:last-child {
+              padding: 10px 12px 10px 6px !important;
+            }
+            .fa-invite-modal .fa-preview-grid {
+              display: grid;
+              grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+              gap: 20px;
+              align-items: start;
+            }
+            @container (inline-size < 780px) {
+              .fa-invite-modal .fa-preview-grid {
+                grid-template-columns: minmax(0, 1fr);
+              }
+            }
+            @container (inline-size < 680px) {
+              .fa-invite-modal .fa-invite-table,
+              .fa-invite-modal .fa-invite-table tbody,
+              .fa-invite-modal .fa-invite-table tr,
+              .fa-invite-modal .fa-invite-table td {
+                display: block;
+                width: 100% !important;
+              }
+              .fa-invite-modal .fa-invite-table colgroup,
+              .fa-invite-modal .fa-invite-table thead {
+                display: none;
+              }
+              .fa-invite-modal .fa-invite-table tbody tr {
+                padding: 12px 14px;
+                border-bottom: 1px solid #e2e8f0;
+              }
+              .fa-invite-modal .fa-invite-table tbody tr.fa-empty-row td {
+                text-align: center !important;
+                padding: 28px 12px !important;
+              }
+              .fa-invite-modal .fa-invite-table tbody td {
+                padding: 4px 0 !important;
+                border: none !important;
+                text-align: left !important;
+              }
+              .fa-invite-modal .fa-invite-table tbody td:first-child,
+              .fa-invite-modal .fa-invite-table tbody td:last-child {
+                padding: 4px 0 !important;
+              }
+              .fa-invite-modal .fa-invite-table tbody td[data-label]::before {
+                content: attr(data-label);
+                display: block;
+                font-size: 10px;
+                font-weight: 800;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+                color: #64748b;
+                margin-bottom: 2px;
+              }
+            }
+          `}</style>
           {/* ── TOP GRADIENT HEADER (COMPACTO & LEVE) ── */}
           <div
             style={{
@@ -852,7 +939,7 @@ export function FirstAccessInviteCampaignModal({
               overflow: 'clip',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, position: 'relative', zIndex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, position: 'relative', zIndex: 1, minWidth: 0 }}>
               <div
                 style={{
                   width: 42,
@@ -956,6 +1043,8 @@ export function FirstAccessInviteCampaignModal({
                 padding: 4,
                 borderRadius: 12,
                 background: '#e2e8f0',
+                flexWrap: 'wrap',
+                maxWidth: '100%',
               }}
             >
               {[
@@ -1029,7 +1118,7 @@ export function FirstAccessInviteCampaignModal({
               })}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginInlineStart: 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginInlineStart: 'auto', flexWrap: 'wrap' }}>
               {missingEmailUsers.length > 0 && (
                 <button
                   type="button"
@@ -1089,10 +1178,12 @@ export function FirstAccessInviteCampaignModal({
 
           {/* ── BODY CONTENT ── */}
           <div
+            className="fa-modal-body"
             style={{
               flex: 1,
               overflowY: 'auto',
-              padding: '16px 24px 20px',
+              overflowX: 'hidden',
+              padding: '16px 20px 20px',
               overscrollBehavior: 'contain',
               background: '#ffffff',
             }}
@@ -1145,6 +1236,8 @@ export function FirstAccessInviteCampaignModal({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 12,
                     marginBottom: 16,
                     padding: '14px 18px',
                     borderRadius: 14,
@@ -1179,26 +1272,33 @@ export function FirstAccessInviteCampaignModal({
                 </div>
 
                 <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Cadastros pendentes sem e-mail válido"
+                  className="fa-invite-table-wrap"
                   style={{
-                    maxHeight: 420,
-                    overflowY: 'auto',
                     border: '1px solid #e2e8f0',
                     borderRadius: 14,
                   }}
                 >
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <table className="fa-invite-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <colgroup>
+                      <col style={{ width: '38%' }} />
+                      <col style={{ width: '18%' }} />
+                      <col style={{ width: '44%' }} />
+                    </colgroup>
                     <thead>
                       <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left' }}>
-                        <th style={{ padding: '12px 16px', fontWeight: 800, color: '#475569' }}>Nome</th>
-                        <th style={{ padding: '12px 16px', fontWeight: 800, color: '#475569' }}>Categoria</th>
-                        <th style={{ padding: '12px 16px', fontWeight: 800, color: '#475569' }}>Vínculo / Detalhe</th>
+                        <th style={{ fontWeight: 800, color: '#475569' }}>Nome</th>
+                        <th style={{ fontWeight: 800, color: '#475569' }}>Categoria</th>
+                        <th style={{ fontWeight: 800, color: '#475569' }}>Vínculo / Detalhe</th>
                       </tr>
                     </thead>
                     <tbody>
                       {missingEmailUsers.map(u => (
                         <tr key={u.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                          <td style={{ padding: '10px 16px', fontWeight: 700, color: '#0f172a' }}>{u.nome}</td>
-                          <td style={{ padding: '10px 16px' }}>
+                          <td data-label="Nome" style={{ fontWeight: 700, color: '#0f172a' }}>{u.nome}</td>
+                          <td data-label="Categoria">
                             <span
                               style={{
                                 padding: '2px 8px',
@@ -1212,7 +1312,7 @@ export function FirstAccessInviteCampaignModal({
                               {u.categoria === 'responsavel' ? 'Responsável' : 'Aluno'}
                             </span>
                           </td>
-                          <td style={{ padding: '10px 16px', color: '#64748b' }}>{u.detalhe}</td>
+                          <td data-label="Vínculo / Detalhe" style={{ color: '#64748b' }}>{u.detalhe}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1441,6 +1541,7 @@ export function FirstAccessInviteCampaignModal({
                       onChange={e => handleCategoryChange(e.target.value as CampaignCategoryFilter)}
                       style={{
                         width: 'auto',
+                        maxWidth: '100%',
                         flex: '0 1 auto',
                         height: 36,
                         padding: '6px 10px',
@@ -1464,6 +1565,7 @@ export function FirstAccessInviteCampaignModal({
                       onChange={e => setTurmaFilter(e.target.value)}
                       style={{
                         width: 'auto',
+                        maxWidth: '100%',
                         flex: '0 1 auto',
                         height: 36,
                         padding: '6px 10px',
@@ -1548,7 +1650,7 @@ export function FirstAccessInviteCampaignModal({
                       </button>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginInlineStart: 'auto' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginInlineStart: 'auto', flexWrap: 'wrap' }}>
                       {liveCounts.faltaEnviar > 0 && (
                         <button
                           type="button"
@@ -1608,8 +1710,21 @@ export function FirstAccessInviteCampaignModal({
                     overflow: 'hidden',
                   }}
                 >
-                  <div style={{ maxHeight: 420, overflowY: 'auto', scrollbarGutter: 'stable', overscrollBehavior: 'contain' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Destinatários elegíveis para convite de primeiro acesso"
+                    className="fa-invite-table-wrap"
+                  >
+                    <table className="fa-invite-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <colgroup>
+                        <col style={{ width: 38 }} />
+                        <col />
+                        <col />
+                        <col />
+                        <col />
+                        <col style={{ width: 118 }} />
+                      </colgroup>
                       <thead>
                         <tr
                           style={{
@@ -1621,7 +1736,7 @@ export function FirstAccessInviteCampaignModal({
                             zIndex: 1,
                           }}
                         >
-                          <th style={{ padding: '12px 14px', width: 40 }}>
+                          <th>
                             <input
                               type="checkbox"
                               checked={
@@ -1632,26 +1747,26 @@ export function FirstAccessInviteCampaignModal({
                               style={{ cursor: 'pointer', width: 15, height: 15 }}
                             />
                           </th>
-                          <th style={{ padding: '12px 14px', fontWeight: 800, color: '#475569' }}>
+                          <th style={{ fontWeight: 800, color: '#475569' }}>
                             Destinatário (Sem 1º Acesso)
                           </th>
-                          <th style={{ padding: '12px 14px', fontWeight: 800, color: '#475569' }}>
+                          <th style={{ fontWeight: 800, color: '#475569' }}>
                             E-mail de Login
                           </th>
-                          <th style={{ padding: '12px 14px', fontWeight: 800, color: '#475569' }}>
+                          <th style={{ fontWeight: 800, color: '#475569' }}>
                             Aluno(s) / Turma
                           </th>
-                          <th style={{ padding: '12px 14px', fontWeight: 800, color: '#475569' }}>
+                          <th style={{ fontWeight: 800, color: '#475569' }}>
                             Status do Convite
                           </th>
-                          <th style={{ padding: '12px 14px', fontWeight: 800, color: '#475569', textAlign: 'right' }}>
+                          <th style={{ fontWeight: 800, color: '#475569', textAlign: 'right' }}>
                             Ação Rápida
                           </th>
                         </tr>
                       </thead>
                       <tbody>
                         {filteredRecipients.length === 0 ? (
-                          <tr>
+                          <tr className="fa-empty-row">
                             <td colSpan={6} style={{ padding: 42, textAlign: 'center', color: '#64748b' }}>
                               Nenhum usuário pendente de 1º acesso encontrado para este filtro.
                             </td>
@@ -1670,7 +1785,7 @@ export function FirstAccessInviteCampaignModal({
                                   cursor: 'pointer',
                                 }}
                               >
-                                <td style={{ padding: '10px 14px' }} onClick={e => e.stopPropagation()}>
+                                <td onClick={e => e.stopPropagation()}>
                                   <input
                                     type="checkbox"
                                     checked={isChecked}
@@ -1678,44 +1793,62 @@ export function FirstAccessInviteCampaignModal({
                                     style={{ cursor: 'pointer', width: 15, height: 15 }}
                                   />
                                 </td>
-                                <td style={{ padding: '10px 14px' }}>
-                                  <div style={{ fontWeight: 800, color: '#0f172a' }}>{r.nome}</div>
-                                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                <td data-label="Destinatário (Sem 1º Acesso)">
+                                  <div style={{ fontWeight: 800, color: '#0f172a', fontSize: 12.5, lineHeight: 1.35 }}>{r.nome}</div>
+                                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2, lineHeight: 1.3 }}>
                                     {r.cargoLabel} • <span style={{ color: '#d97706', fontWeight: 700 }}>Nunca acessou</span>
                                   </div>
                                 </td>
-                                <td style={{ padding: '10px 14px' }}>
+                                <td data-label="E-mail de Login">
                                   <code
                                     style={{
-                                      fontSize: 12,
+                                      display: 'inline-block',
+                                      maxWidth: '100%',
+                                      fontSize: 11.5,
+                                      lineHeight: 1.35,
                                       background: '#f1f5f9',
                                       padding: '3px 7px',
                                       borderRadius: 6,
                                       color: '#1e3a8a',
                                       fontWeight: 700,
+                                      overflowWrap: 'anywhere',
+                                      wordBreak: 'break-word',
                                     }}
                                   >
                                     {r.email}
                                   </code>
                                 </td>
-                                <td style={{ padding: '10px 14px' }}>
+                                <td data-label="Aluno(s) / Turma">
                                   {r.alunosVinculados.length === 0 ? (
                                     <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>
                                   ) : (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                       {r.alunosVinculados.map((a, idx) => (
-                                        <div key={idx} style={{ fontSize: 12, fontWeight: 600, color: '#334155' }}>
-                                          {a.nome}
+                                        <div
+                                          key={idx}
+                                          style={{
+                                            display: 'flex',
+                                            flexWrap: 'wrap',
+                                            alignItems: 'center',
+                                            gap: '3px 6px',
+                                            fontSize: 12,
+                                            fontWeight: 600,
+                                            color: '#334155',
+                                            lineHeight: 1.35,
+                                          }}
+                                        >
+                                          <span>{a.nome}</span>
                                           {a.turma && (
                                             <span
                                               style={{
-                                                marginLeft: 6,
                                                 padding: '1px 6px',
                                                 borderRadius: 6,
                                                 background: '#dbeafe',
                                                 color: '#1d4ed8',
                                                 fontSize: 10.5,
                                                 fontWeight: 700,
+                                                whiteSpace: 'nowrap',
+                                                flexShrink: 0,
                                               }}
                                             >
                                               {a.turma}
@@ -1726,27 +1859,30 @@ export function FirstAccessInviteCampaignModal({
                                     </div>
                                   )}
                                 </td>
-                                <td style={{ padding: '10px 14px' }}>
+                                <td data-label="Status do Convite">
                                   {r.ultimoConviteEnviadoEm ? (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                                       <span
                                         style={{
                                           display: 'inline-flex',
                                           alignItems: 'center',
-                                          gap: 5,
-                                          padding: '3px 9px',
-                                          borderRadius: 999,
+                                          gap: 4,
+                                          flexWrap: 'wrap',
+                                          maxWidth: '100%',
+                                          padding: '3px 8px',
+                                          borderRadius: 10,
                                           background: '#dcfce7',
                                           color: '#15803d',
                                           fontSize: 11,
                                           fontWeight: 800,
+                                          lineHeight: 1.3,
                                           width: 'fit-content',
                                         }}
                                       >
-                                        <CheckCircle2 size={11} />
-                                        📨 Enviado em {formatDateTimePtBr(r.ultimoConviteEnviadoEm)}
+                                        <CheckCircle2 size={11} style={{ flexShrink: 0 }} />
+                                        <span>📨 Enviado em {formatDateTimePtBr(r.ultimoConviteEnviadoEm)}</span>
                                       </span>
-                                      <span style={{ fontSize: 10.5, color: '#047857', fontWeight: 700, paddingLeft: 4 }}>
+                                      <span style={{ fontSize: 10.5, color: '#047857', fontWeight: 700, paddingLeft: 2, lineHeight: 1.3 }}>
                                         {r.totalConvitesEnviados && r.totalConvitesEnviados > 1
                                           ? `${r.totalConvitesEnviados}x enviado • Ainda sem 1º acesso`
                                           : '1x enviado • Aguardando pai acessar'}
@@ -1758,6 +1894,7 @@ export function FirstAccessInviteCampaignModal({
                                         display: 'inline-flex',
                                         alignItems: 'center',
                                         gap: 5,
+                                        maxWidth: '100%',
                                         padding: '4px 9px',
                                         borderRadius: 999,
                                         background: '#fffbeb',
@@ -1765,15 +1902,17 @@ export function FirstAccessInviteCampaignModal({
                                         color: '#b45309',
                                         fontSize: 11,
                                         fontWeight: 700,
+                                        lineHeight: 1.3,
                                       }}
                                     >
-                                      <Clock size={11} />
-                                      Ainda não enviado
+                                      <Clock size={11} style={{ flexShrink: 0 }} />
+                                      <span>Ainda não enviado</span>
                                     </span>
                                   )}
                                 </td>
                                 <td
-                                  style={{ padding: '10px 14px', textAlign: 'right' }}
+                                  data-label="Ação Rápida"
+                                  style={{ textAlign: 'right' }}
                                   onClick={e => e.stopPropagation()}
                                 >
                                   <button
@@ -1784,13 +1923,14 @@ export function FirstAccessInviteCampaignModal({
                                       display: 'inline-flex',
                                       alignItems: 'center',
                                       gap: 5,
-                                      padding: '6px 12px',
+                                      padding: '6px 10px',
                                       borderRadius: 8,
                                       border: '1px solid #bfdbfe',
                                       background: '#eff6ff',
                                       color: '#1d4ed8',
                                       fontSize: 11.5,
                                       fontWeight: 800,
+                                      whiteSpace: 'nowrap',
                                       cursor: isSendingThis ? 'wait' : 'pointer',
                                     }}
                                   >
@@ -1818,14 +1958,7 @@ export function FirstAccessInviteCampaignModal({
               /* ════════════════════════════════════════════════════════════════
                  ABA 2: PREVIEW ULTRA-MODERNO & LINKS DAS LOJAS (iOS / ANDROID)
                  ════════════════════════════════════════════════════════════════ */
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '360px 1fr',
-                  gap: 20,
-                  alignItems: 'start',
-                }}
-              >
+              <div className="fa-preview-grid">
                 {/* Coluna Esquerda: Configurações das Lojas + Disparo de Teste */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <div
@@ -2000,6 +2133,7 @@ export function FirstAccessInviteCampaignModal({
                 {/* Coluna Direita: Visualizador Ao Vivo do E-mail */}
                 <div
                   style={{
+                    minWidth: 0,
                     border: '1px solid #e2e8f0',
                     borderRadius: 16,
                     overflow: 'hidden',
@@ -2014,6 +2148,8 @@ export function FirstAccessInviteCampaignModal({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: 8,
                     }}
                   >
                     <div style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>
@@ -2074,6 +2210,7 @@ export function FirstAccessInviteCampaignModal({
                       srcDoc={previewHtml}
                       style={{
                         width: previewDevice === 'mobile' ? 390 : '100%',
+                        maxWidth: '100%',
                         height: 490,
                         border: 'none',
                         borderRadius: 16,
@@ -2346,7 +2483,7 @@ export function FirstAccessInviteCampaignModal({
                   </div>
 
                   {/* Contadores do Lote */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
                     <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: 12, border: '1px solid #e2e8f0' }}>
                       <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Total na Fila</div>
                       <div style={{ fontSize: 20, fontWeight: 900, color: '#0f172a' }}>
@@ -2388,20 +2525,37 @@ export function FirstAccessInviteCampaignModal({
                   >
                     📋 Relatório de Transmissão em Tempo Real ({dispatchLogs.length})
                   </div>
-                  <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Relatório de transmissão em tempo real"
+                    className="fa-invite-table-wrap"
+                    style={{ maxHeight: 280 }}
+                  >
                     {dispatchLogs.length === 0 ? (
                       <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
                         Clique em &ldquo;Iniciar Envio Agora&rdquo; para acompanhar cada e-mail disparado em tempo real.
                       </div>
                     ) : (
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                      <table className="fa-invite-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                        <colgroup>
+                          <col style={{ width: '14%' }} />
+                          <col style={{ width: '26%' }} />
+                          <col style={{ width: '34%' }} />
+                          <col style={{ width: '26%' }} />
+                        </colgroup>
                         <tbody>
                           {dispatchLogs.map((log, index) => (
                             <tr key={`${log.email}-${index}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                              <td style={{ padding: '8px 14px', color: '#64748b', width: 85 }}>{log.timestamp}</td>
-                              <td style={{ padding: '8px 14px', fontWeight: 700, color: '#0f172a' }}>{log.nome}</td>
-                              <td style={{ padding: '8px 14px', fontFamily: 'monospace', color: '#1e3a8a' }}>{log.email}</td>
-                              <td style={{ padding: '8px 14px', textAlign: 'right' }}>
+                              <td data-label="Horário" style={{ color: '#64748b' }}>{log.timestamp}</td>
+                              <td data-label="Nome" style={{ fontWeight: 700, color: '#0f172a' }}>{log.nome}</td>
+                              <td
+                                data-label="E-mail"
+                                style={{ fontFamily: 'monospace', color: '#1e3a8a', overflowWrap: 'anywhere', wordBreak: 'break-word' }}
+                              >
+                                {log.email}
+                              </td>
+                              <td data-label="Status" style={{ textAlign: 'right' }}>
                                 {log.status === 'sent' || log.status === 'simulated' ? (
                                   <span style={{ color: '#059669', fontWeight: 800 }}>✓ Entregue</span>
                                 ) : log.status === 'rate_limited' ? (

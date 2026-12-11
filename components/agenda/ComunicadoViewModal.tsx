@@ -633,6 +633,7 @@ export function ComunicadoViewModal({
   const [pendingAnexos, setPendingAnexos] = useState<string[]>([])
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null)
   const [showDestinatariosModal, setShowDestinatariosModal] = useState(false)
+  const [destinatariosInitialFilter, setDestinatariosInitialFilter] = useState<'todos' | 'liked'>('todos')
   const [activeReactionMsgId, setActiveReactionMsgId] = useState<string | null>(null)
   const [showReminderModal, setShowReminderModal] = useState(Boolean(initialOpenReminder))
   const [reminderMode, setReminderMode] = useState<ComunicadoReminderMode>('all')
@@ -4648,22 +4649,56 @@ export function ComunicadoViewModal({
               {(destinatariosStr || onEdit || onDelete) && (
                 <div className="cvm-actions-icons">
                   {destinatariosStr && (
-                    <motion.button 
-                      className="cvm-icon-btn"
-                      whileHover={{ scale: 1.05, y: -1, background: '#f8fafc' }}
-                      whileTap={{ scale: 0.94 }}
-                      onClick={(e: any) => { e.stopPropagation(); setShowDestinatariosModal(true); }} 
-                      title="Ver Destinatários e Leituras"
-                      aria-label="Ver Destinatários e Leituras"
-                      style={{ 
-                        border: '1px solid #e2e8f0', 
-                        background: '#ffffff', 
-                        color: '#475569', 
-                        boxShadow: '0 4px 12px -4px rgba(0,0,0,0.05)'
-                      }}
-                    >
-                      <Users size={17} />
-                    </motion.button>
+                    <>
+                      <motion.button
+                        className="cvm-icon-btn"
+                        whileHover={{ scale: 1.05, y: -1, background: '#ffe4e6' }}
+                        whileTap={{ scale: 0.94 }}
+                        onClick={(e: any) => {
+                          e.stopPropagation();
+                          setDestinatariosInitialFilter('liked');
+                          setShowDestinatariosModal(true);
+                        }}
+                        title={`Ver quem curtiu (${curtidasCount}) em Destinatários & Leituras`}
+                        aria-label={`Ver quem curtiu (${curtidasCount})`}
+                        style={{
+                          width: curtidasCount > 0 ? 'auto' : undefined,
+                          padding: curtidasCount > 0 ? '0 11px' : 0,
+                          gap: 4,
+                          border: curtidasCount > 0 ? '1px solid rgba(244, 63, 94, 0.35)' : '1px solid #e2e8f0',
+                          background: curtidasCount > 0 ? '#fff1f2' : '#ffffff',
+                          color: curtidasCount > 0 ? '#be123c' : '#64748b',
+                          boxShadow: '0 4px 12px -4px rgba(244, 63, 94, 0.14)'
+                        }}
+                      >
+                        <Heart size={16} fill={curtidasCount > 0 ? '#f43f5e' : 'none'} color={curtidasCount > 0 ? '#e11d48' : '#64748b'} />
+                        {curtidasCount > 0 && (
+                          <span style={{ fontSize: 12, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                            {curtidasCount}
+                          </span>
+                        )}
+                      </motion.button>
+                      <motion.button 
+                        className="cvm-icon-btn"
+                        whileHover={{ scale: 1.05, y: -1, background: '#f8fafc' }}
+                        whileTap={{ scale: 0.94 }}
+                        onClick={(e: any) => {
+                          e.stopPropagation();
+                          setDestinatariosInitialFilter('todos');
+                          setShowDestinatariosModal(true);
+                        }} 
+                        title="Ver Destinatários e Leituras"
+                        aria-label="Ver Destinatários e Leituras"
+                        style={{ 
+                          border: '1px solid #e2e8f0', 
+                          background: '#ffffff', 
+                          color: '#475569', 
+                          boxShadow: '0 4px 12px -4px rgba(0,0,0,0.05)'
+                        }}
+                      >
+                        <Users size={17} />
+                      </motion.button>
+                    </>
                   )}
                   {onEdit && (
                     <motion.button 
@@ -4712,6 +4747,7 @@ export function ComunicadoViewModal({
       <ComunicadoDestinatariosModal
         isOpen={showDestinatariosModal}
         comunicado={comunicado}
+        initialFilter={destinatariosInitialFilter}
         onClose={() => setShowDestinatariosModal(false)}
         alunos={alunos}
         canEditReportOverride={Boolean(onEditReportPayload)}

@@ -7,7 +7,7 @@ import {
   X, Users, Search, Check, CheckCheck, AlertTriangle, Clock,
   ChevronDown, ChevronRight, RefreshCw, BellRing, Download,
   GraduationCap, Briefcase, ShieldCheck, FileBarChart, Edit2,
-  Smartphone, Eye, Loader2, Layers, Phone
+  Smartphone, Eye, Loader2, Layers, Phone, Heart
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
 import type {
@@ -18,6 +18,7 @@ import type {
   AuditoriaResponsavel,
   AuditoriaColaborador,
   AuditoriaGrupo,
+  AuditoriaCurtida,
 } from '@/lib/server/comunicadoAuditoriaService'
 
 interface ComunicadoDestinatariosModalProps {
@@ -25,6 +26,7 @@ interface ComunicadoDestinatariosModalProps {
   comunicado: any | null
   onClose: () => void
   alunos?: any[]
+  initialFilter?: StatusFilter
   onOpenStudentReport?: (payload: {
     string: string
     studentId: string
@@ -36,7 +38,7 @@ interface ComunicadoDestinatariosModalProps {
   canEditReportOverride?: boolean
 }
 
-type StatusFilter = 'todos' | 'read' | 'received' | 'unread' | 'no_channel'
+export type StatusFilter = 'todos' | 'liked' | 'read' | 'received' | 'unread' | 'no_channel'
 type SectionTab = 'todos' | 'turmas' | 'grupos' | 'colaboradores'
 
 function normalizeSearch(text?: string | null): string {
@@ -164,6 +166,7 @@ export function ComunicadoDestinatariosModal({
   comunicado,
   onClose,
   alunos = [],
+  initialFilter = 'todos',
   onOpenStudentReport,
   onOpenReminderModal,
   canEditReportOverride,
@@ -175,7 +178,7 @@ export function ComunicadoDestinatariosModal({
   const [data, setData] = useState<ComunicadoAuditoriaResponse | null>(null)
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialFilter)
   const [sectionTab, setSectionTab] = useState<SectionTab>('todos')
   const [expandedTurmas, setExpandedTurmas] = useState<Record<string, boolean>>({})
   const [expandedGrupos, setExpandedGrupos] = useState<Record<string, boolean>>({})
@@ -233,15 +236,16 @@ export function ComunicadoDestinatariosModal({
     if (!isOpen || !comunicado?.id) {
       setData(null)
       setSearchQuery('')
-      setStatusFilter('todos')
+      setStatusFilter(initialFilter)
       setSectionTab('todos')
       setExpandedTurmas({})
       setExpandedGrupos({})
       setError(null)
       return
     }
+    setStatusFilter(initialFilter)
     fetchAuditoria(false)
-  }, [isOpen, comunicado?.id, fetchAuditoria])
+  }, [isOpen, comunicado?.id, initialFilter, fetchAuditoria])
 
   // Mapa rápido de fotos do prop alunos caso não venha do cache leve
   const fallbackAlunoPhotoMap = useMemo(() => {
@@ -278,8 +282,9 @@ export function ComunicadoDestinatariosModal({
   }, [comunicado])
 
   const matchesStatusFilter = useCallback(
-    (status: DeliveryState): boolean => {
+    (status: DeliveryState, liked?: boolean): boolean => {
       if (statusFilter === 'todos') return true
+      if (statusFilter === 'liked') return Boolean(liked)
       if (statusFilter === 'read') return status === 'read'
       if (statusFilter === 'received') return status === 'received'
       if (statusFilter === 'unread') return status !== 'read'
@@ -298,7 +303,9 @@ export function ComunicadoDestinatariosModal({
       .map(t => {
         const turmaMatches = searchNorm ? normalizeSearch(t.nome).includes(searchNorm) : false
         const filteredAlunos = t.alunos.filter(a => {
-          const stuStatusOk = matchesStatusFilter(a.status) || a.responsaveis.some(r => matchesStatusFilter(r.status))
+          const stuStatusOk =
+            matchesStatusFilter(a.status, a.curtiu) ||
+            a.responsaveis.some(r => matchesStatusFilter(r.status, r.curtiu))
           if (!stuStatusOk) return false
           if (!searchNorm || turmaMatches) return true
           if (normalizeSearch(a.nome).includes(searchNorm)) return true
@@ -317,7 +324,7 @@ export function ComunicadoDestinatariosModal({
       .map(g => {
         const grpMatches = searchNorm ? normalizeSearch(g.nome).includes(searchNorm) : false
         const filteredColabs = g.colaboradores.filter(c => {
-          if (!matchesStatusFilter(c.status)) return false
+          if (!matchesStatusFilter(c.status, c.curtiu)) return false
           if (!searchNorm || grpMatches) return true
           return (
             normalizeSearch(c.nome).includes(searchNorm) ||
@@ -334,7 +341,7 @@ export function ComunicadoDestinatariosModal({
   const filteredColaboradores = useMemo(() => {
     const list = data?.colaboradores || []
     return list.filter(c => {
-      if (!matchesStatusFilter(c.status)) return false
+      if (!matchesStatusFilter(c.status, c.curtiu)) return false
       if (!searchNorm) return true
       return (
         normalizeSearch(c.nome).includes(searchNorm) ||
@@ -343,6 +350,23 @@ export function ComunicadoDestinatariosModal({
       )
     })
   }, [data?.colaboradores, searchNorm, matchesStatusFilter])
+
+  const filteredCurtidas = useMemo(() => {
+    const list = data?.curtidas || []
+    return list.filter(cur => {
+      if (sectionTab === 'turmas' && cur.tipo !== 'responsavel' && cur.tipo !== 'aluno') return false
+      if (sectionTab === 'colaboradores' && cur.tipo !== 'colaborador' && cur.tipo !== 'admin') return false
+      if (!searchNorm) return true
+      if (normalizeSearch(cur.nome).includes(searchNorm)) return true
+      if (normalizeSearch(cur.subtitulo).includes(searchNorm)) return true
+      if (cur.cargo && normalizeSearch(cur.cargo).includes(searchNorm)) return true
+      return Boolean(
+        cur.alunosContexto?.some(
+          a => normalizeSearch(a.nome).includes(searchNorm) || normalizeSearch(a.turmaNome).includes(searchNorm)
+        )
+      )
+    })
+  }, [data?.curtidas, sectionTab, searchNorm])
 
   const toggleTurma = (turmaId: string) => {
     setExpandedTurmas(prev => ({ ...prev, [turmaId]: !prev[turmaId] }))
@@ -366,6 +390,8 @@ export function ComunicadoDestinatariosModal({
       'Canal Entrega',
       'Leu em',
       'Ciente em',
+      'Curtiu',
+      'Curtiu em',
     ]
     const rows: string[] = [headers.map(escapeCsv).join(';')]
 
@@ -385,6 +411,8 @@ export function ComunicadoDestinatariosModal({
               '-',
               formatDateTimeShort(a.leuEm),
               formatDateTimeShort(a.cienteEm),
+              a.curtiu ? 'Sim' : 'Não',
+              formatDateTimeShort(a.curtiuEm),
             ]
               .map(escapeCsv)
               .join(';')
@@ -404,6 +432,8 @@ export function ComunicadoDestinatariosModal({
                 r.canalRecebimento || '-',
                 formatDateTimeShort(r.leuEm),
                 formatDateTimeShort(r.cienteEm),
+                r.curtiu ? 'Sim' : 'Não',
+                formatDateTimeShort(r.curtiuEm),
               ]
                 .map(escapeCsv)
                 .join(';')
@@ -427,6 +457,8 @@ export function ComunicadoDestinatariosModal({
           c.canalRecebimento || '-',
           formatDateTimeShort(c.leuEm),
           '-',
+          c.curtiu ? 'Sim' : 'Não',
+          formatDateTimeShort(c.curtiuEm),
         ]
           .map(escapeCsv)
           .join(';')
@@ -511,6 +543,22 @@ export function ComunicadoDestinatariosModal({
             border: '1px solid rgba(255, 255, 255, 0.6)',
           }}
         >
+          <style>{`
+            .cdm-filter-scroll {
+              scrollbar-width: none;
+              -ms-overflow-style: none;
+              -webkit-overflow-scrolling: touch;
+              scroll-snap-type: x proximity;
+            }
+            .cdm-filter-scroll::-webkit-scrollbar {
+              display: none;
+            }
+            .cdm-kpi-btn:focus-visible,
+            .cdm-filter-pill:focus-visible {
+              outline: 2px solid #4F46E5;
+              outline-offset: 2px;
+            }
+          `}</style>
           {/* Header */}
           <div
             style={{
@@ -710,18 +758,19 @@ export function ComunicadoDestinatariosModal({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-                    gap: 10,
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(122px, 1fr))',
+                    gap: 8,
                   }}
                 >
                   {resumo.totalAlunos > 0 ? (
                     <>
                       <button
                         type="button"
+                        className="cdm-kpi-btn"
                         onClick={() => setStatusFilter('todos')}
                         style={{
                           textAlign: 'left',
-                          padding: '12px 14px',
+                          padding: '11px 12px',
                           borderRadius: 14,
                           background: '#FFFFFF',
                           border: statusFilter === 'todos' ? '2px solid #6366F1' : '1px solid #E2E8F0',
@@ -731,7 +780,7 @@ export function ComunicadoDestinatariosModal({
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
                           Alunos Alvo
                         </div>
-                        <div style={{ fontSize: 22, fontWeight: 900, color: '#0F172A', marginTop: 2 }}>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#0F172A', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                           {resumo.totalAlunos}
                         </div>
                         <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>
@@ -741,10 +790,11 @@ export function ComunicadoDestinatariosModal({
 
                       <button
                         type="button"
+                        className="cdm-kpi-btn"
                         onClick={() => setStatusFilter(prev => (prev === 'read' ? 'todos' : 'read'))}
                         style={{
                           textAlign: 'left',
-                          padding: '12px 14px',
+                          padding: '11px 12px',
                           borderRadius: 14,
                           background: statusFilter === 'read' ? '#ECFDF5' : '#FFFFFF',
                           border: statusFilter === 'read' ? '2px solid #10B981' : '1px solid #E2E8F0',
@@ -754,9 +804,9 @@ export function ComunicadoDestinatariosModal({
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: '#059669', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 4 }}>
                           <CheckCheck size={12} /> Leram
                         </div>
-                        <div style={{ fontSize: 22, fontWeight: 900, color: '#047857', marginTop: 2 }}>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#047857', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                           {resumo.alunosLeram}{' '}
-                          <span style={{ fontSize: 13, fontWeight: 800, color: '#10B981' }}>({readPctAlunos}%)</span>
+                          <span style={{ fontSize: 12.5, fontWeight: 800, color: '#10B981' }}>({readPctAlunos}%)</span>
                         </div>
                         <div style={{ height: 4, borderRadius: 99, background: '#D1FAE5', marginTop: 5, overflow: 'hidden' }}>
                           <div style={{ width: `${readPctAlunos}%`, height: '100%', background: '#10B981', borderRadius: 99 }} />
@@ -765,10 +815,11 @@ export function ComunicadoDestinatariosModal({
 
                       <button
                         type="button"
+                        className="cdm-kpi-btn"
                         onClick={() => setStatusFilter(prev => (prev === 'received' ? 'todos' : 'received'))}
                         style={{
                           textAlign: 'left',
-                          padding: '12px 14px',
+                          padding: '11px 12px',
                           borderRadius: 14,
                           background: statusFilter === 'received' ? '#EFF6FF' : '#FFFFFF',
                           border: statusFilter === 'received' ? '2px solid #3B82F6' : '1px solid #E2E8F0',
@@ -778,7 +829,7 @@ export function ComunicadoDestinatariosModal({
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: '#2563EB', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 4 }}>
                           <Smartphone size={12} /> Receberam
                         </div>
-                        <div style={{ fontSize: 22, fontWeight: 900, color: '#1D4ED8', marginTop: 2 }}>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#1D4ED8', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                           {resumo.alunosReceberam}
                         </div>
                         <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>
@@ -790,10 +841,11 @@ export function ComunicadoDestinatariosModal({
 
                       <button
                         type="button"
+                        className="cdm-kpi-btn"
                         onClick={() => setStatusFilter(prev => (prev === 'unread' ? 'todos' : 'unread'))}
                         style={{
                           textAlign: 'left',
-                          padding: '12px 14px',
+                          padding: '11px 12px',
                           borderRadius: 14,
                           background: statusFilter === 'unread' ? '#FEF2F2' : '#FFFFFF',
                           border: statusFilter === 'unread' ? '2px solid #EF4444' : '1px solid #E2E8F0',
@@ -803,7 +855,7 @@ export function ComunicadoDestinatariosModal({
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: '#DC2626', textTransform: 'uppercase' }}>
                           Não Leram
                         </div>
-                        <div style={{ fontSize: 22, fontWeight: 900, color: '#B91C1C', marginTop: 2 }}>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#B91C1C', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                           {resumo.alunosPendentes}
                         </div>
                         <div style={{ fontSize: 11, color: resumo.alunosSemAcesso > 0 ? '#B45309' : '#64748B', fontWeight: 600 }}>
@@ -813,10 +865,40 @@ export function ComunicadoDestinatariosModal({
                         </div>
                       </button>
 
+                      <button
+                        type="button"
+                        className="cdm-kpi-btn"
+                        onClick={() => setStatusFilter(prev => (prev === 'liked' ? 'todos' : 'liked'))}
+                        style={{
+                          textAlign: 'left',
+                          padding: '11px 12px',
+                          borderRadius: 14,
+                          background: statusFilter === 'liked'
+                            ? 'linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%)'
+                            : '#FFFFFF',
+                          border: statusFilter === 'liked' ? '2px solid #F43F5E' : '1px solid #E2E8F0',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: '#E11D48', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <Heart size={12} fill={resumo.totalCurtidas > 0 ? '#F43F5E' : 'none'} color="#E11D48" /> Curtiram
+                        </div>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#BE123C', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                          {resumo.totalCurtidas}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#9F1239', fontWeight: 600, opacity: resumo.totalCurtidas > 0 ? 0.85 : 0.65 }}>
+                          {resumo.totalCurtidas === 0
+                            ? 'Nenhuma curtida'
+                            : resumo.totalCurtidas === 1
+                              ? '1 pessoa curtiu'
+                              : `${resumo.totalCurtidas} pessoas`}
+                        </div>
+                      </button>
+
                       {comInfo?.exigeCiencia && (
                         <div
                           style={{
-                            padding: '12px 14px',
+                            padding: '11px 12px',
                             borderRadius: 14,
                             background: '#FFFFFF',
                             border: '1px solid #E2E8F0',
@@ -825,7 +907,7 @@ export function ComunicadoDestinatariosModal({
                           <div style={{ fontSize: 10.5, fontWeight: 800, color: '#7C3AED', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 4 }}>
                             <ShieldCheck size={12} /> Cientes
                           </div>
-                          <div style={{ fontSize: 22, fontWeight: 900, color: '#6D28D9', marginTop: 2 }}>
+                          <div style={{ fontSize: 21, fontWeight: 900, color: '#6D28D9', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                             {resumo.alunosCientes}
                             <span style={{ fontSize: 12.5, fontWeight: 700, color: '#94A3B8' }}>/{resumo.totalAlunos}</span>
                           </div>
@@ -835,31 +917,89 @@ export function ComunicadoDestinatariosModal({
                     </>
                   ) : (
                     <>
-                      <div style={{ padding: '12px 14px', borderRadius: 14, background: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+                      <button
+                        type="button"
+                        className="cdm-kpi-btn"
+                        onClick={() => setStatusFilter('todos')}
+                        style={{
+                          textAlign: 'left',
+                          padding: '11px 12px',
+                          borderRadius: 14,
+                          background: '#FFFFFF',
+                          border: statusFilter === 'todos' ? '2px solid #6366F1' : '1px solid #E2E8F0',
+                          cursor: 'pointer',
+                        }}
+                      >
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
                           Colaboradores
                         </div>
-                        <div style={{ fontSize: 22, fontWeight: 900, color: '#0F172A', marginTop: 2 }}>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#0F172A', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                           {resumo.totalColaboradores}
                         </div>
-                      </div>
-                      <div style={{ padding: '12px 14px', borderRadius: 14, background: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+                      </button>
+                      <button
+                        type="button"
+                        className="cdm-kpi-btn"
+                        onClick={() => setStatusFilter(prev => (prev === 'read' ? 'todos' : 'read'))}
+                        style={{
+                          textAlign: 'left',
+                          padding: '11px 12px',
+                          borderRadius: 14,
+                          background: statusFilter === 'read' ? '#ECFDF5' : '#FFFFFF',
+                          border: statusFilter === 'read' ? '2px solid #10B981' : '1px solid #E2E8F0',
+                          cursor: 'pointer',
+                        }}
+                      >
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: '#059669', textTransform: 'uppercase' }}>
                           Leram
                         </div>
-                        <div style={{ fontSize: 22, fontWeight: 900, color: '#047857', marginTop: 2 }}>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#047857', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                           {resumo.colaboradoresLeram}{' '}
-                          <span style={{ fontSize: 13, color: '#10B981' }}>({readPctColabs}%)</span>
+                          <span style={{ fontSize: 12.5, color: '#10B981' }}>({readPctColabs}%)</span>
                         </div>
-                      </div>
-                      <div style={{ padding: '12px 14px', borderRadius: 14, background: '#FFFFFF', border: '1px solid #E2E8F0' }}>
+                      </button>
+                      <button
+                        type="button"
+                        className="cdm-kpi-btn"
+                        onClick={() => setStatusFilter(prev => (prev === 'received' ? 'todos' : 'received'))}
+                        style={{
+                          textAlign: 'left',
+                          padding: '11px 12px',
+                          borderRadius: 14,
+                          background: statusFilter === 'received' ? '#EFF6FF' : '#FFFFFF',
+                          border: statusFilter === 'received' ? '2px solid #3B82F6' : '1px solid #E2E8F0',
+                          cursor: 'pointer',
+                        }}
+                      >
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: '#2563EB', textTransform: 'uppercase' }}>
                           Receberam
                         </div>
-                        <div style={{ fontSize: 22, fontWeight: 900, color: '#1D4ED8', marginTop: 2 }}>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#1D4ED8', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                           {resumo.colaboradoresReceberam}
                         </div>
-                      </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="cdm-kpi-btn"
+                        onClick={() => setStatusFilter(prev => (prev === 'liked' ? 'todos' : 'liked'))}
+                        style={{
+                          textAlign: 'left',
+                          padding: '11px 12px',
+                          borderRadius: 14,
+                          background: statusFilter === 'liked'
+                            ? 'linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%)'
+                            : '#FFFFFF',
+                          border: statusFilter === 'liked' ? '2px solid #F43F5E' : '1px solid #E2E8F0',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: '#E11D48', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <Heart size={12} fill={resumo.totalCurtidas > 0 ? '#F43F5E' : 'none'} color="#E11D48" /> Curtiram
+                        </div>
+                        <div style={{ fontSize: 21, fontWeight: 900, color: '#BE123C', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                          {resumo.totalCurtidas}
+                        </div>
+                      </button>
                     </>
                   )}
                 </div>
@@ -923,49 +1063,92 @@ export function ComunicadoDestinatariosModal({
                     )}
                   </div>
 
-                  {/* Filters Row — sempre em uma única linha */}
+                  {/* Filters Row — scroll horizontal nativo otimizado para mobile */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div
+                      className="cdm-filter-scroll"
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 4,
+                        gap: 6,
                         flexWrap: 'nowrap',
+                        overflowX: 'auto',
                         width: '100%',
+                        paddingBottom: 2,
                       }}
                     >
                       {(
                         [
                           { id: 'todos', label: 'Todos' },
+                          { id: 'liked', label: 'Curtiram', count: resumo.totalCurtidas },
                           { id: 'read', label: 'Leram' },
                           { id: 'received', label: 'Só receberam' },
                           { id: 'unread', label: 'Não leram' },
                           { id: 'no_channel', label: 'Sem App' },
-                        ] as { id: StatusFilter; label: string }[]
+                        ] as { id: StatusFilter; label: string; count?: number }[]
                       ).map(opt => {
                         const active = statusFilter === opt.id
+                        const isLikeFilter = opt.id === 'liked'
                         return (
                           <button
                             key={opt.id}
                             type="button"
+                            className="cdm-filter-pill"
                             onClick={() => setStatusFilter(opt.id)}
                             style={{
-                              flex: '1 1 auto',
-                              minWidth: 0,
-                              padding: '5px clamp(5px, 1.5vw, 10px)',
+                              flex: '0 0 auto',
+                              scrollSnapAlign: 'start',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 4,
+                              padding: '5px 11px',
+                              minHeight: 30,
                               borderRadius: 99,
-                              fontSize: 'clamp(10px, 2.5vw, 11.5px)',
+                              fontSize: 11.5,
                               fontWeight: 700,
                               whiteSpace: 'nowrap',
-                              textAlign: 'center',
-                              border: active ? '1px solid #4F46E5' : '1px solid #E2E8F0',
-                              background: active ? '#EEF2FF' : '#FFFFFF',
-                              color: active ? '#4338CA' : '#64748B',
+                              border: active
+                                ? isLikeFilter
+                                  ? '1px solid #F43F5E'
+                                  : '1px solid #4F46E5'
+                                : '1px solid #E2E8F0',
+                              background: active
+                                ? isLikeFilter
+                                  ? '#FFF1F2'
+                                  : '#EEF2FF'
+                                : '#FFFFFF',
+                              color: active
+                                ? isLikeFilter
+                                  ? '#BE123C'
+                                  : '#4338CA'
+                                : '#64748B',
                               cursor: 'pointer',
                             }}
                           >
-                            {opt.label}
+                            {isLikeFilter && (
+                              <Heart
+                                size={11}
+                                fill={active || (opt.count || 0) > 0 ? '#F43F5E' : 'none'}
+                                color={active || (opt.count || 0) > 0 ? '#E11D48' : '#64748B'}
+                              />
+                            )}
+                            <span>{opt.label}</span>
+                            {typeof opt.count === 'number' && (
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 800,
+                                  fontVariantNumeric: 'tabular-nums',
+                                  padding: '0 5px',
+                                  borderRadius: 99,
+                                  background: active ? 'rgba(244, 63, 94, 0.14)' : '#F1F5F9',
+                                  color: active ? '#BE123C' : '#475569',
+                                }}
+                              >
+                                {opt.count}
+                              </span>
+                            )}
                           </button>
                         )
                       })}
@@ -1014,6 +1197,190 @@ export function ComunicadoDestinatariosModal({
                   </div>
                 </div>
 
+                {/* DEDICATED LIKES VIEW (quando filtro "Curtiram" está ativo) */}
+                {statusFilter === 'liked' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px', gap: 8 }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 800, color: '#BE123C', textTransform: 'uppercase', letterSpacing: 0.6, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Heart size={12} fill="#F43F5E" color="#E11D48" /> Quem curtiu ({filteredCurtidas.length})
+                      </span>
+                      <span style={{ fontSize: 11, color: '#94A3B8', fontWeight: 600 }}>
+                        Mais recentes primeiro
+                      </span>
+                    </div>
+
+                    {filteredCurtidas.length > 0 ? (
+                      <div
+                        style={{
+                          background: '#FFFFFF',
+                          borderRadius: 16,
+                          border: '1px solid #FECDD3',
+                          padding: 10,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          boxShadow: '0 6px 18px -8px rgba(244, 63, 94, 0.16)',
+                        }}
+                      >
+                        {filteredCurtidas.map((cur: AuditoriaCurtida, idx: number) => {
+                          const tone = getAvatarTone(cur.nome)
+                          const roleLabel =
+                            cur.tipo === 'aluno'
+                              ? 'Aluno'
+                              : cur.tipo === 'admin'
+                                ? 'Admin'
+                                : cur.tipo === 'colaborador'
+                                  ? 'Equipe'
+                                  : 'Responsável'
+                          const roleColors =
+                            cur.tipo === 'colaborador' || cur.tipo === 'admin'
+                              ? { bg: '#EEF2FF', color: '#4338CA', border: '#C7D2FE' }
+                              : cur.tipo === 'aluno'
+                                ? { bg: '#ECFEFF', color: '#0E7490', border: '#A5F3FC' }
+                                : { bg: '#FFF1F2', color: '#BE123C', border: '#FECDD3' }
+                          return (
+                            <div
+                              key={`${cur.id}-${idx}`}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                padding: '9px 11px',
+                                borderRadius: 12,
+                                background: '#FFFDFD',
+                                border: '1px solid #F1F5F9',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 200px' }}>
+                                <div style={{ position: 'relative', flexShrink: 0 }}>
+                                  <div
+                                    style={{
+                                      width: 38,
+                                      height: 38,
+                                      borderRadius: '50%',
+                                      background: tone.bg,
+                                      color: tone.text,
+                                      border: `1.5px solid ${tone.border}`,
+                                      fontSize: 12.5,
+                                      fontWeight: 800,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      overflow: 'hidden',
+                                    }}
+                                  >
+                                    {cur.avatarUrl ? (
+                                      <img
+                                        src={cur.avatarUrl}
+                                        alt={cur.nome}
+                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                      />
+                                    ) : (
+                                      getInitials(cur.nome)
+                                    )}
+                                  </div>
+                                  <span
+                                    aria-hidden="true"
+                                    style={{
+                                      position: 'absolute',
+                                      right: -2,
+                                      bottom: -2,
+                                      width: 16,
+                                      height: 16,
+                                      borderRadius: '50%',
+                                      background: '#FFF1F2',
+                                      border: '1.5px solid #FFFFFF',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      boxShadow: '0 1px 3px rgba(244, 63, 94, 0.25)',
+                                    }}
+                                  >
+                                    <Heart size={9} fill="#F43F5E" color="#E11D48" />
+                                  </span>
+                                </div>
+
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: 13.5, fontWeight: 700, color: '#0F172A', lineHeight: 1.25 }}>
+                                      {cur.nome}
+                                    </span>
+                                    <span
+                                      style={{
+                                        padding: '1px 6px',
+                                        borderRadius: 99,
+                                        fontSize: 9.5,
+                                        fontWeight: 800,
+                                        background: roleColors.bg,
+                                        color: roleColors.color,
+                                        border: `1px solid ${roleColors.border}`,
+                                      }}
+                                    >
+                                      {roleLabel}
+                                    </span>
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 2, lineHeight: 1.3 }}>
+                                    {cur.subtitulo}
+                                  </div>
+                                  {cur.telefone && (
+                                    <div style={{ fontSize: 10.5, color: '#94A3B8', marginTop: 2, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                      <Phone size={9.5} /> {cur.telefone}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: '4px 9px',
+                                  borderRadius: 99,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  background: '#FFF1F2',
+                                  color: '#BE123C',
+                                  border: '1px solid #FECDD3',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Heart size={10.5} fill="#F43F5E" color="#E11D48" />
+                                {formatDateTimeShort(cur.curtiuEm) || 'Curtiu'}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          padding: '36px 20px',
+                          textAlign: 'center',
+                          background: '#FFFFFF',
+                          borderRadius: 16,
+                          border: '1px dashed #FECDD3',
+                        }}
+                      >
+                        <Heart size={28} color="#FDA4AF" style={{ margin: '0 auto 8px' }} />
+                        <div style={{ fontSize: 14, fontWeight: 700, color: '#334155' }}>
+                          {resumo.totalCurtidas === 0
+                            ? 'Nenhuma curtida registrada ainda'
+                            : 'Nenhuma curtida encontrada para este filtro'}
+                        </div>
+                        <div style={{ fontSize: 12, color: '#64748B', marginTop: 4 }}>
+                          {resumo.totalCurtidas === 0
+                            ? 'Quando responsáveis, alunos ou colaboradores curtirem este envio, eles aparecerão aqui.'
+                            : 'Tente limpar a busca ou selecionar "Tudo".'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                <>
                 {/* SECTION: TURMAS (Clicável -> Alunos -> Responsáveis) */}
                 {(sectionTab === 'todos' || sectionTab === 'turmas') && filteredTurmas.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1313,6 +1680,26 @@ export function ComunicadoDestinatariosModal({
                                               </>
                                             )}
 
+                                            {aluno.curtiu && (
+                                              <span
+                                                title={aluno.curtiuEm ? `Curtiu em ${formatDateTimeShort(aluno.curtiuEm)}` : 'Curtiu'}
+                                                style={{
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: 3,
+                                                  padding: '2px 7px',
+                                                  borderRadius: 99,
+                                                  fontSize: 10.5,
+                                                  fontWeight: 700,
+                                                  background: '#FFF1F2',
+                                                  color: '#BE123C',
+                                                  border: '1px solid #FECDD3',
+                                                }}
+                                              >
+                                                <Heart size={10} fill="#F43F5E" color="#E11D48" /> Curtiu
+                                              </span>
+                                            )}
+
                                             <span
                                               title={stuBadge.title}
                                               style={{
@@ -1429,6 +1816,25 @@ export function ComunicadoDestinatariosModal({
                                                   </div>
 
                                                   <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                                    {resp.curtiu && (
+                                                      <span
+                                                        title={resp.curtiuEm ? `Curtiu em ${formatDateTimeShort(resp.curtiuEm)}` : 'Curtiu'}
+                                                        style={{
+                                                          display: 'inline-flex',
+                                                          alignItems: 'center',
+                                                          gap: 3,
+                                                          padding: '2px 7px',
+                                                          borderRadius: 99,
+                                                          fontSize: 10.5,
+                                                          fontWeight: 700,
+                                                          background: '#FFF1F2',
+                                                          color: '#BE123C',
+                                                          border: '1px solid #FECDD3',
+                                                        }}
+                                                      >
+                                                        <Heart size={10} fill="#F43F5E" color="#E11D48" /> Curtiu
+                                                      </span>
+                                                    )}
                                                     {resp.ciente && (
                                                       <span
                                                         title={resp.cienteEm ? `Ciente em ${formatDateTimeShort(resp.cienteEm)}` : 'Ciência confirmada'}
@@ -1603,6 +2009,8 @@ export function ComunicadoDestinatariosModal({
                     </div>
                   </div>
                 )}
+                </>
+                )}
               </>
             ) : null}
           </div>
@@ -1634,6 +2042,9 @@ export function ComunicadoDestinatariosModal({
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                 <AlertTriangle size={12} color="#D97706" /> Sem App
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: '#BE123C' }}>
+                <Heart size={11} fill="#F43F5E" color="#E11D48" /> Curtiu
               </span>
             </div>
 
@@ -1767,24 +2178,45 @@ function ColaboradorRow({ col }: { col: AuditoriaColaborador }) {
         </div>
       </div>
 
-      <span
-        title={badge.title}
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 4,
-          padding: '3px 9px',
-          borderRadius: 99,
-          fontSize: 11,
-          fontWeight: 700,
-          background: badge.bg,
-          color: badge.color,
-          border: `1px solid ${badge.border}`,
-        }}
-      >
-        <StatusIcon type={badge.iconType} size={11.5} />
-        {badge.label}
-      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+        {col.curtiu && (
+          <span
+            title={col.curtiuEm ? `Curtiu em ${formatDateTimeShort(col.curtiuEm)}` : 'Curtiu'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 3,
+              padding: '2px 7px',
+              borderRadius: 99,
+              fontSize: 10.5,
+              fontWeight: 700,
+              background: '#FFF1F2',
+              color: '#BE123C',
+              border: '1px solid #FECDD3',
+            }}
+          >
+            <Heart size={10} fill="#F43F5E" color="#E11D48" /> Curtiu
+          </span>
+        )}
+        <span
+          title={badge.title}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: '3px 9px',
+            borderRadius: 99,
+            fontSize: 11,
+            fontWeight: 700,
+            background: badge.bg,
+            color: badge.color,
+            border: `1px solid ${badge.border}`,
+          }}
+        >
+          <StatusIcon type={badge.iconType} size={11.5} />
+          {badge.label}
+        </span>
+      </div>
     </div>
   )
 }

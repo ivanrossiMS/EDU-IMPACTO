@@ -296,6 +296,7 @@ export default function ADAdminComunicados() {
   const [viewingReportPayload, setViewingReportPayload] = useState<any>(null)
   const [activePreviewStudent, setActivePreviewStudent] = useState<any>(null)
   const [viewingDestCom, setViewingDestCom] = useState<ADComunicado | null>(null)
+  const [viewingDestInitialFilter, setViewingDestInitialFilter] = useState<'todos' | 'liked'>('todos')
   const listScrollContainerRef = useRef<HTMLDivElement>(null)
   
   const [authorFilter, setAuthorFilter] = useState<string>('todos');
@@ -2341,7 +2342,7 @@ export default function ADAdminComunicados() {
                     ) : (
                       <button 
                         type="button"
-                        onClick={e => { e.stopPropagation(); setViewingDestCom(c); }}
+                        onClick={e => { e.stopPropagation(); setViewingDestInitialFilter('todos'); setViewingDestCom(c); }}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -2402,8 +2403,14 @@ export default function ADAdminComunicados() {
                       const curtidasCount = getComunicadoCurtidasCount(c);
                       if (curtidasCount <= 0) return null;
                       return (
-                        <div
-                          title={`${curtidasCount} ${curtidasCount === 1 ? 'curtida' : 'curtidas'}`}
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setViewingDestInitialFilter('liked');
+                            setViewingDestCom(c);
+                          }}
+                          title={`Ver quem curtiu (${curtidasCount}) em Destinatários & Leituras`}
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -2415,12 +2422,13 @@ export default function ADAdminComunicados() {
                             borderRadius: 99,
                             fontSize: 11.5,
                             fontWeight: 700,
-                            fontVariantNumeric: 'tabular-nums'
+                            fontVariantNumeric: 'tabular-nums',
+                            cursor: 'pointer'
                           }}
                         >
                           <Heart size={11.5} fill="#f43f5e" color="#e11d48" />
                           <span>{curtidasCount}</span>
-                        </div>
+                        </button>
                       );
                     })()}
                     <div style={{ fontSize: 11.5, fontWeight: 600, color: '#94a3b8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -3013,6 +3021,7 @@ export default function ADAdminComunicados() {
       <ComunicadoDestinatariosModal
         isOpen={!!viewingDestCom}
         comunicado={viewingDestCom}
+        initialFilter={viewingDestInitialFilter}
         onClose={() => setViewingDestCom(null)}
         alunos={alunos}
         canEditReportOverride={true}
