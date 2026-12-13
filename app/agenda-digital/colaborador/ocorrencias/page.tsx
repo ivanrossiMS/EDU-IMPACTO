@@ -31,6 +31,8 @@ export default function ColaboradorOcorrenciasPage() {
     turmaOptions,
     selectedTurmaId,
     setSelectedTurmaId,
+    selectedTurmaIds,
+    setSelectedTurmaIds,
     selectedTurmaName,
     selectedAno,
     setSelectedAno,
@@ -161,16 +163,9 @@ export default function ColaboradorOcorrenciasPage() {
 
     return allAlunos.filter(aluno => {
       if (aluno.status === 'inativo' || aluno.status === 'cancelado' || aluno.status === 'transferido') return false
-
-      if (selectedTurmaId !== 'all') {
-        const targetTurma = turmas.find(t => String(t.id) === String(selectedTurmaId))
-        if (!targetTurma) return false
-        return isAlunoCursandoTurma(aluno, targetTurma, targetTurma.ano || selectedAno, turmas)
-      }
-
       return activeTurmas.some(t => isAlunoCursandoTurma(aluno, t, t.ano || selectedAno, turmas))
     })
-  }, [allAlunos, selectedTurmaId, activeTurmas, selectedAno, turmas])
+  }, [allAlunos, activeTurmas, selectedAno, turmas])
 
   // Map each student to their occurrences
   const studentsWithOcorrencias = useMemo(() => {
@@ -415,6 +410,8 @@ export default function ColaboradorOcorrenciasPage() {
             turmaOptions={turmaOptions}
             selectedTurmaId={selectedTurmaId}
             setSelectedTurmaId={setSelectedTurmaId}
+            selectedTurmaIds={selectedTurmaIds}
+            setSelectedTurmaIds={setSelectedTurmaIds}
             selectedTurmaName={selectedTurmaName}
             anosLetivos={anosLetivos}
             selectedAno={selectedAno}

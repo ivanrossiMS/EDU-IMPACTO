@@ -322,6 +322,8 @@ export default function ADCalendarioPage() {
     turmaOptions,
     selectedTurmaId,
     setSelectedTurmaId,
+    selectedTurmaIds,
+    setSelectedTurmaIds,
     selectedTurmaName,
     selectedAno,
     setSelectedAno,
@@ -1067,6 +1069,8 @@ export default function ADCalendarioPage() {
                 turmaOptions={turmaOptions} 
                 selectedTurmaId={selectedTurmaId} 
                 setSelectedTurmaId={setSelectedTurmaId} 
+                selectedTurmaIds={selectedTurmaIds}
+                setSelectedTurmaIds={setSelectedTurmaIds}
                 selectedTurmaName={selectedTurmaName}
                 anosLetivos={anosLetivos}
                 selectedAno={selectedAno}

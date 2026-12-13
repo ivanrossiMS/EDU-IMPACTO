@@ -5,7 +5,7 @@ import { motion } from 'framer-motion'
 import { 
   GraduationCap, ChevronRight, TrendingUp, TrendingDown,
   Search, Users, AlertTriangle, CheckCircle2, Calendar,
-  Sparkles, X, BookOpen
+  Sparkles, X, BookOpen, Calculator
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useApiQuery } from '@/hooks/useApi'
@@ -14,8 +14,10 @@ import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import {
   calcularDiagnosticoPedagogico,
   isBoletimMediaAnual,
+  resolveDisciplinaMediaAnualImportada,
   resolveMediaBimestreAgenda,
   type DiagnosticoPedagogico,
+  type DisciplinaAnualLancada,
 } from '@/lib/notasEngine'
 import { useCollaboratorTurmas } from '../hooks/useCollaboratorTurmas'
 import { TurmaDropdown } from '../components/TurmaDropdown'
@@ -32,10 +34,13 @@ export default function ColaboradorNotasPage() {
     isMasterAdmin,
     isEquipeEscolar,
     turmas,
+    turmasDoAno,
     activeTurmas,
     turmaOptions,
     selectedTurmaId,
     setSelectedTurmaId,
+    selectedTurmaIds,
+    setSelectedTurmaIds,
     selectedTurmaName,
     selectedAno,
     setSelectedAno,
@@ -80,11 +85,20 @@ export default function ColaboradorNotasPage() {
   }, [rawAlunos])
 
   // 2. Fetch Boletins
-  // When specific turma is selected, query by turma_id. Otherwise query all.
-  const boletinsQueryKey = useMemo(() => ['boletins-colaborador', selectedTurmaId, selectedAno], [selectedTurmaId, selectedAno])
+  // When specific turma(s)/segment(s) are selected, query by turma_id / turma_ids. Otherwise query all.
+  const boletinsQueryKey = useMemo(
+    () => ['boletins-colaborador', selectedTurmaIds.join(','), selectedAno],
+    [selectedTurmaIds, selectedAno]
+  )
   const boletinsEndpoint = useMemo(() => {
-    if (selectedTurmaId !== 'all') {
-      return `/api/boletins?turma_id=${selectedTurmaId}&limit=5000`
+    if (selectedTurmaIds.length > 0) {
+      if (activeTurmas.length === 1) {
+        return `/api/boletins?turma_id=${activeTurmas[0].id}&limit=5000`
+      }
+      if (activeTurmas.length > 1 && (!isEquipeEscolar || activeTurmas.length < turmasDoAno.length)) {
+        const ids = activeTurmas.map(t => t.id).join(',')
+        return `/api/boletins?turma_ids=${ids}&limit=5000`
+      }
     }
     if (isEquipeEscolar) {
       return '/api/boletins?limit=5000'
@@ -94,7 +108,7 @@ export default function ColaboradorNotasPage() {
       return `/api/boletins?turma_ids=${ids}&limit=5000`
     }
     return '/api/boletins?limit=5000'
-  }, [selectedTurmaId, activeTurmas, isEquipeEscolar])
+  }, [selectedTurmaIds, activeTurmas, turmasDoAno.length, isEquipeEscolar])
 
   const { data: rawBoletins, isLoading: isLoadingBoletins } = useApiQuery<any>(
     boletinsQueryKey,
@@ -123,8 +137,9 @@ export default function ColaboradorNotasPage() {
       const tObj = turmas.find(t => String(t.id) === String(tId) || String(t.codigo) === String(tId) || String(t.nome) === String(tId))
       const nomeTurma = b.turmaNome || tObj?.nome || b.turma || 'Sem Turma'
       const rawBim = b.bimestre || parsedDados.bimestre || ''
-      const bimNum = getBimestreNumber(rawBim)
-      const formattedBim = formatBimestreLabel(rawBim)
+      const isAnual = isBoletimMediaAnual({ ...b, parsedDados })
+      const bimNum = isAnual ? 0 : getBimestreNumber(rawBim)
+      const formattedBim = isAnual ? 'Média Anual' : formatBimestreLabel(rawBim)
 
       return {
         ...b,
@@ -133,16 +148,17 @@ export default function ColaboradorNotasPage() {
         nomeTurma,
         alunoIdStr: String(b.aluno_id || b.alunoId || ''),
         bimNum,
-        formattedBim
+        formattedBim,
+        isAnual
       }
     })
   }, [rawBoletins, turmas])
 
-  // Available Bimestres options
+  // Available Bimestres + Média Anual options
   const availableBimestres = useMemo(() => {
     const setNums = new Set<number>()
     allBoletins.forEach(b => {
-      if (b.bimNum > 0) setNums.add(b.bimNum)
+      if (b.bimNum > 0 && !b.isAnual) setNums.add(b.bimNum)
     })
     const maxBim = Math.max(2, ...Array.from(setNums))
     const list: { id: string; label: string; shortLabel: string }[] = [
@@ -155,28 +171,25 @@ export default function ColaboradorNotasPage() {
         shortLabel: `${i}ºBim`
       })
     }
+    list.push({
+      id: 'media_anual',
+      label: 'Média Anual',
+      shortLabel: 'Média Anual'
+    })
     return list
   }, [allBoletins])
 
-  // Filter students linked to collaborator's active/selected turmas
+  // Filter students linked to collaborator's active/selected turmas (suporta múltiplas turmas/segmentos)
   const filteredTurmaStudents = useMemo(() => {
     if (!allAlunos.length || !activeTurmas.length) return []
 
     return allAlunos.filter(aluno => {
       if (aluno.status === 'inativo' || aluno.status === 'cancelado' || aluno.status === 'transferido') return false
-
-      if (selectedTurmaId !== 'all') {
-        const targetTurma = turmas.find(t => String(t.id) === String(selectedTurmaId))
-        if (!targetTurma) return false
-        return isAlunoCursandoTurma(aluno, targetTurma, targetTurma.ano || selectedAno, turmas)
-      }
-
-      // 'all' active turmas
       return activeTurmas.some(t => isAlunoCursandoTurma(aluno, t, t.ano || selectedAno, turmas))
     })
-  }, [allAlunos, selectedTurmaId, activeTurmas, selectedAno, turmas])
+  }, [allAlunos, activeTurmas, selectedAno, turmas])
 
-  // Map each student to their latest or selected bimester boletim summary
+  // Map each student to their latest, selected bimester, or Média Anual boletim summary
   const studentsWithGrades = useMemo(() => {
     return filteredTurmaStudents.map(aluno => {
       const alunoIdStr = String(aluno.id)
@@ -189,11 +202,13 @@ export default function ColaboradorNotasPage() {
         String(b.aluno_id) === alunoIdStr
       )
 
-      // Filter by current selected year if specified (exclui Média Anual da seleção bimestral)
-      const yearBoletins = ((selectedAno && selectedAno !== 'todos')
+      // Filter by current selected year if specified
+      const yearFilteredBoletins = (selectedAno && selectedAno !== 'todos')
         ? studentBoletins.filter(b => b.anoStr === String(selectedAno))
         : studentBoletins
-      ).filter(b => !isBoletimMediaAnual(b))
+
+      const yearBoletins = yearFilteredBoletins.filter(b => !isBoletimMediaAnual(b))
+      const yearAnualBoletins = yearFilteredBoletins.filter(b => isBoletimMediaAnual(b))
 
       // Sort all yearBoletins by:
       // 1) bimNum descending (4 > 3 > 2 > 1)
@@ -205,6 +220,11 @@ export default function ColaboradorNotasPage() {
         return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
       })
 
+      const sortedAnualDesc = [...yearAnualBoletins].sort((a, b) =>
+        new Date(b.updated_at || b.created_at || 0).getTime() -
+        new Date(a.updated_at || a.created_at || 0).getTime()
+      )
+
       // The student's latest launched boletim is ALWAYS the highest bimester launched
       const latestBoletim = sortedByBimestreDesc[0] || null
 
@@ -212,6 +232,8 @@ export default function ColaboradorNotasPage() {
       let activeBoletim: any = null
       if (selectedBimestre === 'ultimo') {
         activeBoletim = latestBoletim
+      } else if (selectedBimestre === 'media_anual') {
+        activeBoletim = sortedAnualDesc[0] || null
       } else {
         const targetBimNum = parseInt(selectedBimestre, 10)
         activeBoletim = sortedByBimestreDesc.find(b => b.bimNum === targetBimNum) || null
@@ -224,17 +246,35 @@ export default function ColaboradorNotasPage() {
       let diagnostico: DiagnosticoPedagogico | null = null
 
       if (activeBoletim && activeBoletim.parsedDados?.disciplinas) {
-        disciplinasList = activeBoletim.parsedDados.disciplinas.map((d: any) => {
-          const { num } = resolveMediaBimestreAgenda(d)
-          return { ...d, mediaFNum: num }
-        })
+        if (selectedBimestre === 'media_anual') {
+          const resolvedAnuais: DisciplinaAnualLancada[] = activeBoletim.parsedDados.disciplinas
+            .filter((d: any) => d?.nome)
+            .map((d: any) => resolveDisciplinaMediaAnualImportada(d))
+          const evaluated = resolvedAnuais.filter(
+            (d) => !d.isPending && !d.isDispensado && d.mediaFNum !== null
+          )
+          disciplinasList = evaluated
 
-        if (disciplinasList.length > 0) {
-          totalDisciplinas = disciplinasList.length
-          const sum = disciplinasList.reduce((acc: number, curr: any) => acc + curr.mediaFNum, 0)
-          mediaGeral = parseFloat((sum / disciplinasList.length).toFixed(1))
-          disciplinasAbaixo = disciplinasList.filter((d: any) => d.mediaFNum < 7.0)
-          diagnostico = calcularDiagnosticoPedagogico(mediaGeral, disciplinasAbaixo.length, totalDisciplinas)
+          if (evaluated.length > 0) {
+            totalDisciplinas = evaluated.length
+            const sum = evaluated.reduce((acc, curr) => acc + (curr.mediaFNum ?? 0), 0)
+            mediaGeral = parseFloat((sum / evaluated.length).toFixed(1))
+            disciplinasAbaixo = evaluated.filter((d) => (d.mediaFNum ?? 0) < 7.0)
+            diagnostico = calcularDiagnosticoPedagogico(mediaGeral, disciplinasAbaixo.length, totalDisciplinas)
+          }
+        } else {
+          disciplinasList = activeBoletim.parsedDados.disciplinas.map((d: any) => {
+            const { num } = resolveMediaBimestreAgenda(d)
+            return { ...d, mediaFNum: num }
+          })
+
+          if (disciplinasList.length > 0) {
+            totalDisciplinas = disciplinasList.length
+            const sum = disciplinasList.reduce((acc: number, curr: any) => acc + curr.mediaFNum, 0)
+            mediaGeral = parseFloat((sum / disciplinasList.length).toFixed(1))
+            disciplinasAbaixo = disciplinasList.filter((d: any) => d.mediaFNum < 7.0)
+            diagnostico = calcularDiagnosticoPedagogico(mediaGeral, disciplinasAbaixo.length, totalDisciplinas)
+          }
         }
       }
 
@@ -246,12 +286,13 @@ export default function ColaboradorNotasPage() {
       return {
         ...aluno,
         turmaDisplay,
-        hasBoletim: !!activeBoletim,
+        hasBoletim: Boolean(activeBoletim && mediaGeral !== null),
         activeBoletim,
         latestBoletim,
         allBoletins: studentBoletins,
         mediaGeral,
         totalDisciplinas,
+        countAcima: totalDisciplinas - disciplinasAbaixo.length,
         countAbaixo: disciplinasAbaixo.length,
         disciplinasAbaixo,
         diagnostico,
@@ -282,9 +323,15 @@ export default function ColaboradorNotasPage() {
         return st.hasBoletim && st.countAbaixo > 0
       }
       if (filterPerformance === 'acima') {
+        if (selectedBimestre === 'media_anual') {
+          return st.hasBoletim && st.countAbaixo === 0
+        }
         return st.hasBoletim && st.mediaGeral !== null && st.mediaGeral >= 7.0
       }
       if (filterPerformance === 'abaixo') {
+        if (selectedBimestre === 'media_anual') {
+          return st.hasBoletim && st.countAbaixo > 0
+        }
         return st.hasBoletim && st.mediaGeral !== null && st.mediaGeral < 7.0
       }
       if (filterPerformance === 'sem_boletim') {
@@ -301,7 +348,7 @@ export default function ColaboradorNotasPage() {
       }
       return (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' })
     })
-  }, [studentsWithGrades, searchTerm, filterPerformance])
+  }, [studentsWithGrades, searchTerm, filterPerformance, selectedBimestre])
 
   // Overall Class Statistics
   const stats = useMemo(() => {
@@ -316,6 +363,15 @@ export default function ColaboradorNotasPage() {
       globalAvg = parseFloat((sum / withBoletim.length).toFixed(1))
     }
 
+    const anualAboveDiscCount = withBoletim.reduce((acc, curr) => acc + curr.countAcima, 0)
+    const anualBelowDiscCount = withBoletim.reduce((acc, curr) => acc + curr.countAbaixo, 0)
+    const anualTotalDiscCount = anualAboveDiscCount + anualBelowDiscCount
+    const anualAboveDiscPercent = anualTotalDiscCount > 0
+      ? Math.round((anualAboveDiscCount / anualTotalDiscCount) * 100)
+      : 0
+    const anualAllPassedCount = withBoletim.filter(s => s.countAbaixo === 0).length
+    const anualWithBelowCount = withBoletim.filter(s => s.countAbaixo > 0).length
+
     return {
       total,
       withBoletimCount: withBoletim.length,
@@ -323,7 +379,15 @@ export default function ColaboradorNotasPage() {
       abovePercent: total > 0 ? Math.round((above.length / total) * 100) : 0,
       belowCount: below.length,
       belowPercent: total > 0 ? Math.round((below.length / total) * 100) : 0,
-      globalAvg
+      globalAvg,
+      anualAboveDiscCount,
+      anualBelowDiscCount,
+      anualTotalDiscCount,
+      anualAboveDiscPercent,
+      anualAllPassedCount,
+      anualAllPassedPercent: total > 0 ? Math.round((anualAllPassedCount / total) * 100) : 0,
+      anualWithBelowCount,
+      anualWithBelowPercent: total > 0 ? Math.round((anualWithBelowCount / total) * 100) : 0,
     }
   }, [studentsWithGrades])
 
@@ -351,7 +415,7 @@ export default function ColaboradorNotasPage() {
             </h1>
           </div>
           <p className="notas-header-subtitle" style={{ margin: 0, fontSize: 14, color: '#64748b', fontWeight: 500 }}>
-            {selectedTurmaName} • Ano Letivo {selectedAno} • {selectedBimestre === 'ultimo' ? 'Último Bimestre' : `${selectedBimestre}ºBim`}
+            {selectedTurmaName} • Ano Letivo {selectedAno} • {selectedBimestre === 'ultimo' ? 'Último Bimestre' : selectedBimestre === 'media_anual' ? 'Média Anual' : `${selectedBimestre}ºBim`}
           </p>
         </div>
 
@@ -361,6 +425,8 @@ export default function ColaboradorNotasPage() {
             turmaOptions={turmaOptions}
             selectedTurmaId={selectedTurmaId}
             setSelectedTurmaId={setSelectedTurmaId}
+            selectedTurmaIds={selectedTurmaIds}
+            setSelectedTurmaIds={setSelectedTurmaIds}
             selectedTurmaName={selectedTurmaName}
             anosLetivos={anosLetivos}
             selectedAno={selectedAno}
@@ -421,19 +487,19 @@ export default function ColaboradorNotasPage() {
           </div>
         </motion.div>
 
-        {/* Média da Turma */}
+        {/* Média da Turma / Disciplinas na Média (Anual) */}
         <motion.div 
           className="notas-kpi-card"
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, delay: 0.05 }}
           style={{
-            background: stats.globalAvg >= 7.0 
+            background: (selectedBimestre === 'media_anual' ? stats.anualAboveDiscPercent >= 70 : stats.globalAvg >= 7.0)
               ? 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)' 
               : 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)',
             borderRadius: 20,
             padding: '18px 20px',
-            border: stats.globalAvg >= 7.0 ? '1px solid #bbf7d0' : '1px solid #fed7aa',
+            border: (selectedBimestre === 'media_anual' ? stats.anualAboveDiscPercent >= 70 : stats.globalAvg >= 7.0) ? '1px solid #bbf7d0' : '1px solid #fed7aa',
             boxShadow: '0 4px 20px rgba(0,0,0,0.03)',
             display: 'flex',
             alignItems: 'center',
@@ -451,7 +517,7 @@ export default function ColaboradorNotasPage() {
             boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
             flexShrink: 0
           }}>
-            {stats.globalAvg >= 7.0 ? (
+            {(selectedBimestre === 'media_anual' ? stats.anualAboveDiscPercent >= 70 : stats.globalAvg >= 7.0) ? (
               <TrendingUp size={24} color="#16a34a" />
             ) : (
               <TrendingDown size={24} color="#ea580c" />
@@ -461,24 +527,45 @@ export default function ColaboradorNotasPage() {
             <div className="notas-kpi-label" style={{ 
               fontSize: 12, 
               fontWeight: 800, 
-              color: stats.globalAvg >= 7.0 ? '#15803d' : '#c2410c', 
+              color: (selectedBimestre === 'media_anual' ? stats.anualAboveDiscPercent >= 70 : stats.globalAvg >= 7.0) ? '#15803d' : '#c2410c', 
               textTransform: 'uppercase', 
               letterSpacing: 0.5 
             }}>
-              Média da Turma
+              {selectedBimestre === 'media_anual' ? 'Disciplinas na Média' : 'Média da Turma'}
             </div>
-            <div className="notas-kpi-value" style={{ 
-              fontSize: 28, 
-              fontWeight: 900, 
-              color: stats.globalAvg >= 7.0 ? '#166534' : '#9a3412', 
-              lineHeight: 1.1 
-            }}>
-              {isLoadingBoletins ? '...' : (stats.withBoletimCount > 0 ? stats.globalAvg.toFixed(1) : '-')}
-              <span style={{ fontSize: 14, fontWeight: 600, opacity: 0.7, marginLeft: 4 }}>/ 10</span>
-            </div>
-            <div className="notas-kpi-sub" style={{ fontSize: 12, color: stats.globalAvg >= 7.0 ? '#166534' : '#9a3412', marginTop: 2, fontWeight: 600 }}>
-              {stats.globalAvg >= 7.0 ? 'Satisfatório' : 'Abaixo da meta'}
-            </div>
+            {selectedBimestre === 'media_anual' ? (
+              <>
+                <div className="notas-kpi-value" style={{ 
+                  fontSize: 28, 
+                  fontWeight: 900, 
+                  color: stats.anualAboveDiscPercent >= 70 ? '#166534' : '#9a3412', 
+                  lineHeight: 1.1 
+                }}>
+                  {isLoadingBoletins ? '...' : stats.anualAboveDiscCount}
+                  <span style={{ fontSize: 14, fontWeight: 700, opacity: 0.8, marginLeft: 5 }}>
+                    ({stats.anualAboveDiscPercent}%)
+                  </span>
+                </div>
+                <div className="notas-kpi-sub" style={{ fontSize: 12, color: stats.anualAboveDiscPercent >= 70 ? '#166534' : '#9a3412', marginTop: 2, fontWeight: 600 }}>
+                  {stats.anualTotalDiscCount > 0 ? `de ${stats.anualTotalDiscCount} avaliadas` : 'Sem avaliações'}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="notas-kpi-value" style={{ 
+                  fontSize: 28, 
+                  fontWeight: 900, 
+                  color: stats.globalAvg >= 7.0 ? '#166534' : '#9a3412', 
+                  lineHeight: 1.1 
+                }}>
+                  {isLoadingBoletins ? '...' : (stats.withBoletimCount > 0 ? stats.globalAvg.toFixed(1) : '-')}
+                  <span style={{ fontSize: 14, fontWeight: 600, opacity: 0.7, marginLeft: 4 }}>/ 10</span>
+                </div>
+                <div className="notas-kpi-sub" style={{ fontSize: 12, color: stats.globalAvg >= 7.0 ? '#166534' : '#9a3412', marginTop: 2, fontWeight: 600 }}>
+                  {stats.globalAvg >= 7.0 ? 'Satisfatório' : 'Abaixo da meta'}
+                </div>
+              </>
+            )}
           </div>
         </motion.div>
 
@@ -514,16 +601,16 @@ export default function ColaboradorNotasPage() {
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="notas-kpi-label" style={{ fontSize: 12, fontWeight: 700, color: '#059669', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-              Média ≥ 7.0
+              {selectedBimestre === 'media_anual' ? 'Todas na Média' : 'Média ≥ 7.0'}
             </div>
             <div className="notas-kpi-value" style={{ fontSize: 28, fontWeight: 900, color: '#0f172a', lineHeight: 1.1 }}>
-              {stats.aboveCount}
+              {selectedBimestre === 'media_anual' ? stats.anualAllPassedCount : stats.aboveCount}
               <span style={{ fontSize: 14, color: '#059669', fontWeight: 700, marginLeft: 6 }}>
-                ({stats.abovePercent}%)
+                ({selectedBimestre === 'media_anual' ? stats.anualAllPassedPercent : stats.abovePercent}%)
               </span>
             </div>
             <div className="notas-kpi-sub" style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-              Alunos adequados
+              {selectedBimestre === 'media_anual' ? 'Sem disciplinas abaixo' : 'Alunos adequados'}
             </div>
           </div>
         </motion.div>
@@ -560,16 +647,16 @@ export default function ColaboradorNotasPage() {
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="notas-kpi-label" style={{ fontSize: 12, fontWeight: 700, color: '#dc2626', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-              Média &lt; 7.0
+              {selectedBimestre === 'media_anual' ? 'Abaixo da Média' : 'Média < 7.0'}
             </div>
             <div className="notas-kpi-value" style={{ fontSize: 28, fontWeight: 900, color: '#0f172a', lineHeight: 1.1 }}>
-              {stats.belowCount}
+              {selectedBimestre === 'media_anual' ? stats.anualWithBelowCount : stats.belowCount}
               <span style={{ fontSize: 14, color: '#dc2626', fontWeight: 700, marginLeft: 6 }}>
-                ({stats.belowPercent}%)
+                ({selectedBimestre === 'media_anual' ? stats.anualWithBelowPercent : stats.belowPercent}%)
               </span>
             </div>
             <div className="notas-kpi-sub" style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-              Requer atenção
+              {selectedBimestre === 'media_anual' ? '1+ disciplina < 7,0' : 'Requer atenção'}
             </div>
           </div>
         </motion.div>
@@ -615,7 +702,7 @@ export default function ColaboradorNotasPage() {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.01em' }}>
-                  Filtrar por Bimestre
+                  Filtrar por Período
                 </span>
                 {selectedBimestre !== 'ultimo' && (
                   <span style={{
@@ -633,13 +720,15 @@ export default function ColaboradorNotasPage() {
               <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 500 }}>
                 {selectedBimestre === 'ultimo' 
                   ? 'Exibindo as notas do último bimestre lançado de cada aluno' 
-                  : `Exibindo notas do ${selectedBimestre}ºBim`}
+                  : selectedBimestre === 'media_anual'
+                    ? 'Exibindo as médias anuais lançadas de cada aluno'
+                    : `Exibindo notas do ${selectedBimestre}ºBim`}
               </span>
             </div>
           </div>
 
           {/* Bimestres Segmented Buttons */}
-          <div style={{
+          <div className="notas-bimestres-row" style={{
             display: 'flex',
             alignItems: 'center',
             gap: 6,
@@ -649,6 +738,7 @@ export default function ColaboradorNotasPage() {
             border: '1px solid #e2e8f0',
             overflowX: 'auto',
             maxWidth: '100%',
+            scrollbarWidth: 'none',
             WebkitOverflowScrolling: 'touch'
           }}>
             {availableBimestres.map(b => {
@@ -678,6 +768,7 @@ export default function ColaboradorNotasPage() {
                   }}
                 >
                   {b.id === 'ultimo' && <Sparkles size={13} color={isSelected ? '#ffffff' : '#2563eb'} />}
+                  {b.id === 'media_anual' && <Calculator size={13} color={isSelected ? '#ffffff' : '#2563eb'} />}
                   <span>{b.label}</span>
                 </button>
               )
@@ -735,15 +826,25 @@ export default function ColaboradorNotasPage() {
 
           {/* Filter Pills */}
           <div className="notas-pills-row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {[
-              { id: 'todos', label: 'Todos' },
-              { id: 'com_boletim', label: 'Com Boletim' },
-              { id: 'recuperacao', label: 'Abaixo da Média (< 7.0)' },
-              { id: 'acima', label: 'Média ≥ 7.0' },
-              { id: 'abaixo', label: 'Média < 7.0' },
-              { id: 'sem_boletim', label: 'Sem Lançamento' },
-            ].map(f => {
-              const isSelected = filterPerformance === f.id
+            {(selectedBimestre === 'media_anual'
+              ? [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'com_boletim', label: 'Com Boletim' },
+                  { id: 'acima', label: 'Todas na Média' },
+                  { id: 'abaixo', label: 'Com Abaixo (< 7.0)' },
+                  { id: 'sem_boletim', label: 'Sem Lançamento' },
+                ]
+              : [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'com_boletim', label: 'Com Boletim' },
+                  { id: 'recuperacao', label: 'Abaixo da Média (< 7.0)' },
+                  { id: 'acima', label: 'Média ≥ 7.0' },
+                  { id: 'abaixo', label: 'Média < 7.0' },
+                  { id: 'sem_boletim', label: 'Sem Lançamento' },
+                ]
+            ).map(f => {
+              const isSelected = filterPerformance === f.id ||
+                (selectedBimestre === 'media_anual' && f.id === 'abaixo' && filterPerformance === 'recuperacao')
               return (
                 <button
                   key={f.id}
@@ -889,76 +990,321 @@ export default function ColaboradorNotasPage() {
                 </div>
 
                 {/* Bottom Grade Section */}
-                <div className="notas-student-grade-box" style={{
-                  background: '#f8fafc',
-                  borderRadius: 16,
-                  padding: '12px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  border: '1px solid #f1f5f9'
-                }}>
-                  {st.hasBoletim && st.mediaGeral !== null ? (
-                    <div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                        {st.activeBoletim?.formattedBim || st.activeBoletim?.parsedDados?.bimestre || 'Média'}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
-                        <span style={{ 
-                          fontSize: 22, 
-                          fontWeight: 900, 
-                          color: st.diagnostico?.valueColor || (st.isAcima ? '#15803d' : '#dc2626'),
-                          lineHeight: 1
-                        }}>
-                          {st.mediaGeral.toFixed(1)}
+                {selectedBimestre === 'media_anual' && st.hasBoletim && st.totalDisciplinas > 0 ? (
+                  <div
+                    className="notas-student-grade-box notas-student-anual-box"
+                    style={{
+                      background: '#f8fafc',
+                      borderRadius: 16,
+                      padding: '12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      border: '1px solid #eef2f7',
+                    }}
+                  >
+                    {/* Header da Média Anual */}
+                    <div
+                      className="notas-anual-header"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <span
+                          className="notas-anual-eyebrow"
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            color: '#475569',
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.04em',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Média Anual
                         </span>
-                        <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>
-                          / 10
-                        </span>
-                        <span style={{
-                          fontSize: 11,
-                          fontWeight: 800,
-                          padding: '2px 8px',
-                          borderRadius: 6,
-                          background: st.diagnostico?.badgeBg || (st.isAcima ? '#dcfce7' : '#fee2e2'),
-                          color: st.diagnostico?.badgeColor || (st.isAcima ? '#166534' : '#991b1b'),
-                          border: `1px solid ${st.diagnostico?.badgeBorder || 'transparent'}`,
-                          marginLeft: 4,
-                          whiteSpace: 'nowrap'
-                        }}>
-                          {st.diagnostico?.badgeText || (st.isAcima ? 'Adequado' : 'Atenção')}
+                        <span
+                          className="notas-anual-total"
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: '#94a3b8',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          • {st.totalDisciplinas} {st.totalDisciplinas === 1 ? 'disciplina' : 'disciplinas'}
                         </span>
                       </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                        {selectedBimestre === 'ultimo' ? 'Status Boletim' : `${selectedBimestre}º Bimestre`}
-                      </div>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: '#64748b', marginTop: 2 }}>
-                        Aguardando notas
-                      </div>
-                    </div>
-                  )}
 
-                  {/* Button Action */}
-                  <div className="notas-grade-btn" style={{
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedStudentForModal(st)
+                        }}
+                        className="notas-grade-btn"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          fontSize: 12,
+                          fontWeight: 800,
+                          color: '#2563eb',
+                          background: '#ffffff',
+                          padding: '6px 10px',
+                          borderRadius: 10,
+                          border: '1px solid #dbeafe',
+                          boxShadow: '0 2px 6px rgba(37,99,235,0.06)',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <span>Ver Notas</span>
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+
+                    {/* Quantidade de Disciplinas: Na Média vs Abaixo */}
+                    <div
+                      className="notas-anual-metrics-grid"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        className="notas-anual-metric"
+                        style={{
+                          background: 'linear-gradient(135deg, #ffffff 0%, #ecfdf5 100%)',
+                          border: '1px solid #a7f3d0',
+                          borderRadius: 12,
+                          padding: '8px 10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          minWidth: 0,
+                        }}
+                      >
+                        <div
+                          className="notas-anual-metric-icon"
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 9,
+                            background: '#d1fae5',
+                            color: '#059669',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <CheckCircle2 size={15} />
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
+                            className="notas-anual-metric-value"
+                            style={{
+                              fontSize: 18,
+                              fontWeight: 900,
+                              fontVariantNumeric: 'tabular-nums',
+                              color: '#047857',
+                              lineHeight: 1.05,
+                            }}
+                          >
+                            {st.countAcima}
+                          </div>
+                          <div
+                            className="notas-anual-metric-label"
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: '#065f46',
+                              lineHeight: 1.2,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            Na média
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        className="notas-anual-metric"
+                        style={{
+                          background: st.countAbaixo > 0
+                            ? 'linear-gradient(135deg, #ffffff 0%, #fef2f2 100%)'
+                            : '#ffffff',
+                          border: st.countAbaixo > 0 ? '1px solid #fecaca' : '1px solid #e2e8f0',
+                          borderRadius: 12,
+                          padding: '8px 10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          minWidth: 0,
+                        }}
+                      >
+                        <div
+                          className="notas-anual-metric-icon"
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 9,
+                            background: st.countAbaixo > 0 ? '#fee2e2' : '#f1f5f9',
+                            color: st.countAbaixo > 0 ? '#dc2626' : '#94a3b8',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <AlertTriangle size={15} />
+                        </div>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
+                            className="notas-anual-metric-value"
+                            style={{
+                              fontSize: 18,
+                              fontWeight: 900,
+                              fontVariantNumeric: 'tabular-nums',
+                              color: st.countAbaixo > 0 ? '#dc2626' : '#64748b',
+                              lineHeight: 1.05,
+                            }}
+                          >
+                            {st.countAbaixo}
+                          </div>
+                          <div
+                            className="notas-anual-metric-label"
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: st.countAbaixo > 0 ? '#991b1b' : '#64748b',
+                              lineHeight: 1.2,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            Abaixo (&lt; 7,0)
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Barra proporcional Na Média vs Abaixo */}
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        width: '100%',
+                        height: 4,
+                        borderRadius: 999,
+                        background: st.countAbaixo > 0 ? '#fecaca' : '#d1fae5',
+                        overflow: 'hidden',
+                        display: 'flex',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.round((st.countAcima / st.totalDisciplinas) * 100)}%`,
+                          height: '100%',
+                          background: 'linear-gradient(90deg, #10b981 0%, #059669 100%)',
+                          borderRadius: 999,
+                          transition: 'width 0.35s ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="notas-student-grade-box" style={{
+                    background: '#f8fafc',
+                    borderRadius: 16,
+                    padding: '12px 14px',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 4,
-                    fontSize: 12,
-                    fontWeight: 800,
-                    color: '#2563eb',
-                    background: '#ffffff',
-                    padding: '8px 12px',
-                    borderRadius: 12,
-                    border: '1px solid #e2e8f0',
-                    boxShadow: '0 2px 6px rgba(0,0,0,0.02)'
+                    justifyContent: 'space-between',
+                    border: '1px solid #f1f5f9'
                   }}>
-                    <span>Ver Notas</span>
-                    <ChevronRight size={14} />
+                    {st.hasBoletim && st.mediaGeral !== null ? (
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                          {st.activeBoletim?.formattedBim || st.activeBoletim?.parsedDados?.bimestre || 'Média'}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
+                          <span style={{ 
+                            fontSize: 22, 
+                            fontWeight: 900, 
+                            color: st.diagnostico?.valueColor || (st.isAcima ? '#15803d' : '#dc2626'),
+                            lineHeight: 1
+                          }}>
+                            {st.mediaGeral.toFixed(1)}
+                          </span>
+                          <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>
+                            / 10
+                          </span>
+                          <span style={{
+                            fontSize: 11,
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            borderRadius: 6,
+                            background: st.diagnostico?.badgeBg || (st.isAcima ? '#dcfce7' : '#fee2e2'),
+                            color: st.diagnostico?.badgeColor || (st.isAcima ? '#166534' : '#991b1b'),
+                            border: `1px solid ${st.diagnostico?.badgeBorder || 'transparent'}`,
+                            marginLeft: 4,
+                            whiteSpace: 'nowrap'
+                          }}>
+                            {st.diagnostico?.badgeText || (st.isAcima ? 'Adequado' : 'Atenção')}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                          {selectedBimestre === 'ultimo' ? 'Status Boletim' : selectedBimestre === 'media_anual' ? 'Média Anual' : `${selectedBimestre}º Bimestre`}
+                        </div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#64748b', marginTop: 2 }}>
+                          Aguardando notas
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Button Action */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setSelectedStudentForModal(st)
+                      }}
+                      className="notas-grade-btn"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 12,
+                        fontWeight: 800,
+                        color: '#2563eb',
+                        background: '#ffffff',
+                        padding: '8px 12px',
+                        borderRadius: 12,
+                        border: '1px solid #e2e8f0',
+                        boxShadow: '0 2px 6px rgba(0,0,0,0.02)',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <span>Ver Notas</span>
+                      <ChevronRight size={14} />
+                    </button>
                   </div>
-                </div>
+                )}
               </motion.div>
             )
           })}
@@ -971,12 +1317,43 @@ export default function ColaboradorNotasPage() {
         onClose={() => setSelectedStudentForModal(null)}
         turmas={turmas}
         initialAno={selectedAno}
-        initialBimestre={selectedBimestre === 'ultimo' ? 'ultimo' : parseInt(selectedBimestre, 10)}
+        initialBimestre={
+          selectedBimestre === 'ultimo'
+            ? 'ultimo'
+            : selectedBimestre === 'media_anual'
+              ? 'media_anual'
+              : parseInt(selectedBimestre, 10)
+        }
         initialBoletins={allBoletins}
       />
 
       {/* Responsive Page Styles */}
       <style dangerouslySetInnerHTML={{__html:`
+        .notas-bimestres-row::-webkit-scrollbar {
+          display: none;
+        }
+        .notas-student-card {
+          container-type: inline-size;
+          container-name: student-card;
+        }
+        @container student-card (max-width: 310px) {
+          .notas-anual-metric {
+            padding: 7px 8px !important;
+            gap: 6px !important;
+            border-radius: 10px !important;
+          }
+          .notas-anual-metric-icon {
+            width: 24px !important;
+            height: 24px !important;
+            border-radius: 7px !important;
+          }
+          .notas-anual-metric-value {
+            font-size: 16px !important;
+          }
+          .notas-anual-metric-label {
+            font-size: 10px !important;
+          }
+        }
         @media (max-width: 768px) {
           .hide-on-mobile { display: none !important; }
 
@@ -1101,6 +1478,35 @@ export default function ColaboradorNotasPage() {
           .notas-student-grade-box {
             padding: 8px 10px !important;
             border-radius: 12px !important;
+          }
+          .notas-student-anual-box {
+            padding: 9px 10px !important;
+            gap: 8px !important;
+          }
+          .notas-anual-eyebrow {
+            font-size: 9.5px !important;
+          }
+          .notas-anual-total {
+            font-size: 10px !important;
+          }
+          .notas-anual-metrics-grid {
+            gap: 6px !important;
+          }
+          .notas-anual-metric {
+            padding: 7px 8px !important;
+            gap: 6px !important;
+            border-radius: 10px !important;
+          }
+          .notas-anual-metric-icon {
+            width: 24px !important;
+            height: 24px !important;
+            border-radius: 7px !important;
+          }
+          .notas-anual-metric-value {
+            font-size: 16px !important;
+          }
+          .notas-anual-metric-label {
+            font-size: 10px !important;
           }
           .notas-grade-btn {
             padding: 6px 10px !important;

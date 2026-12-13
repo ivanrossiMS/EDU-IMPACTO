@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useApp } from '@/lib/context'
 import { usePedagogicoData } from '@/lib/dataContext'
@@ -423,7 +423,21 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
 
   const effectiveAno = selectedAno || anoVigente || new Date().getFullYear().toString()
 
-  const [selectedTurmaId, setSelectedTurmaId] = useState<string>('all')
+  const [selectedTurmaIds, setSelectedTurmaIds] = useState<string[]>([])
+
+  const setSelectedTurmaId = useCallback((id: string) => {
+    if (!id || id === 'all') {
+      setSelectedTurmaIds([])
+    } else {
+      setSelectedTurmaIds([id])
+    }
+  }, [])
+
+  const selectedTurmaId = useMemo(() => {
+    if (selectedTurmaIds.length === 0) return 'all'
+    if (selectedTurmaIds.length === 1) return selectedTurmaIds[0]
+    return 'multiple'
+  }, [selectedTurmaIds])
 
   const turmasDoAno = useMemo(() => {
     if (effectiveAno === 'todos') return baseTurmas
@@ -445,51 +459,38 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
   }, [includeGroups, effectiveAno, vinculatedGroups])
 
   const activeTurmas = useMemo(() => {
-    if (selectedTurmaId === 'all') return turmasDoAno
-    if (selectedTurmaId.startsWith('grupo_')) return []
-    return turmasDoAno.filter(t => String(t.id) === String(selectedTurmaId) || String(t.codigo) === String(selectedTurmaId))
-  }, [turmasDoAno, selectedTurmaId])
+    if (selectedTurmaIds.length === 0) return turmasDoAno
+    const nonGrupoIds = selectedTurmaIds.filter(id => !id.startsWith('grupo_'))
+    if (nonGrupoIds.length === 0) return []
+    const idSet = new Set(nonGrupoIds.map(String))
+    return turmasDoAno.filter(t => idSet.has(String(t.id)) || (t.codigo && idSet.has(String(t.codigo))))
+  }, [turmasDoAno, selectedTurmaIds])
 
   const activeGrupos = useMemo(() => {
     if (!includeGroups) return []
-    if (selectedTurmaId === 'all') return groupsDoAno
-    if (selectedTurmaId.startsWith('grupo_')) {
-      const gId = selectedTurmaId.replace(/^grupo_/, '')
-      return groupsDoAno.filter((g: any) => String(g.id) === gId || String(g.nome) === gId)
-    }
-    return []
-  }, [includeGroups, selectedTurmaId, groupsDoAno])
+    if (selectedTurmaIds.length === 0) return groupsDoAno
+    const grupoIds = selectedTurmaIds
+      .filter(id => id.startsWith('grupo_'))
+      .map(id => id.replace(/^grupo_/, ''))
+    if (grupoIds.length === 0) return []
+    const idSet = new Set(grupoIds.map(String))
+    return groupsDoAno.filter((g: any) => idSet.has(String(g.id)) || idSet.has(String(g.nome)))
+  }, [includeGroups, selectedTurmaIds, groupsDoAno])
 
-  // Se a turma selecionada não pertencer mais às turmas/grupos do ano, reseta para 'all'
+  // Se alguma turma/grupo selecionado não pertencer mais às turmas/grupos do ano, remove-a da seleção
   useEffect(() => {
-    if (selectedTurmaId !== 'all') {
-      if (selectedTurmaId.startsWith('grupo_')) {
-        const gId = selectedTurmaId.replace(/^grupo_/, '')
-        const existsG = groupsDoAno.some((g: any) => String(g.id) === gId || String(g.nome) === gId)
-        if (!existsG) setSelectedTurmaId('all')
-      } else {
-        const existsT = turmasDoAno.some(t => String(t.id) === String(selectedTurmaId) || String(t.codigo) === String(selectedTurmaId))
-        if (!existsT) setSelectedTurmaId('all')
+    if (selectedTurmaIds.length === 0 || turmasLoading) return
+    const validIds = selectedTurmaIds.filter(id => {
+      if (id.startsWith('grupo_')) {
+        const gId = id.replace(/^grupo_/, '')
+        return groupsDoAno.some((g: any) => String(g.id) === gId || String(g.nome) === gId)
       }
+      return turmasDoAno.some(t => String(t.id) === String(id) || String(t.codigo) === String(id))
+    })
+    if (validIds.length !== selectedTurmaIds.length) {
+      setSelectedTurmaIds(validIds)
     }
-  }, [turmasDoAno, groupsDoAno, selectedTurmaId])
-
-  const selectedTurmaName = useMemo(() => {
-    if (baseTurmas.length === 0 && (!includeGroups || vinculatedGroups.length === 0)) return 'Nenhuma opção vinculada'
-    if (selectedTurmaId === 'all') {
-      if (includeGroups) {
-        return isEquipeEscolar ? 'Todos (Equipe e Turmas)' : 'Todas as turmas e grupos'
-      }
-      return isEquipeEscolar ? 'Todas as Turmas' : 'Todas as turmas vinculadas'
-    }
-    if (selectedTurmaId.startsWith('grupo_')) {
-      const gId = selectedTurmaId.replace(/^grupo_/, '')
-      const foundG = (chatGroups || []).find((g: any) => String(g.id) === gId || String(g.nome) === gId)
-      return foundG ? (foundG.nome || 'Grupo Selecionado') : 'Grupo Selecionado'
-    }
-    const found = turmasDoAno.find(t => String(t.id) === String(selectedTurmaId) || String(t.codigo) === String(selectedTurmaId))
-    return found ? found.nome : 'Selecione uma turma'
-  }, [selectedTurmaId, turmasDoAno, baseTurmas.length, isEquipeEscolar, includeGroups, vinculatedGroups.length, chatGroups])
+  }, [turmasDoAno, groupsDoAno, selectedTurmaIds, turmasLoading])
 
   const turmaOptions: TurmaOption[] = useMemo(() => {
     const opts: TurmaOption[] = []
@@ -538,6 +539,70 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
     return opts
   }, [turmasDoAno, includeGroups, groupsDoAno, isEquipeEscolar])
 
+  const selectedTurmaName = useMemo(() => {
+    if (baseTurmas.length === 0 && (!includeGroups || vinculatedGroups.length === 0)) return 'Nenhuma opção vinculada'
+    if (selectedTurmaIds.length === 0) {
+      if (includeGroups) {
+        return isEquipeEscolar ? 'Todos (Equipe e Turmas)' : 'Todas as turmas e grupos'
+      }
+      return isEquipeEscolar ? 'Todas as Turmas' : 'Todas as turmas vinculadas'
+    }
+    if (selectedTurmaIds.length === 1) {
+      const onlyId = selectedTurmaIds[0]
+      if (onlyId.startsWith('grupo_')) {
+        const gId = onlyId.replace(/^grupo_/, '')
+        const foundG = (chatGroups || []).find((g: any) => String(g.id) === gId || String(g.nome) === gId)
+        return foundG ? (foundG.nome || 'Grupo Selecionado') : 'Grupo Selecionado'
+      }
+      const found = turmasDoAno.find(t => String(t.id) === String(onlyId) || String(t.codigo) === String(onlyId))
+      return found ? found.nome : 'Selecione uma turma'
+    }
+
+    const selectedSet = new Set(selectedTurmaIds)
+    const byCat = new Map<string, TurmaOption[]>()
+    turmaOptions.forEach(opt => {
+      const cat = opt.categoria || 'Outros'
+      const arr = byCat.get(cat) || []
+      arr.push(opt)
+      byCat.set(cat, arr)
+    })
+
+    const fullCats: { name: string; count: number }[] = []
+    const coveredIds = new Set<string>()
+    byCat.forEach((items, name) => {
+      if (items.length > 0 && items.every(i => selectedSet.has(i.id))) {
+        fullCats.push({ name, count: items.length })
+        items.forEach(i => coveredIds.add(i.id))
+      }
+    })
+
+    const extraCount = selectedTurmaIds.filter(id => !coveredIds.has(id)).length
+
+    if (fullCats.length > 0 && extraCount === 0) {
+      if (fullCats.length === 1) {
+        return `${fullCats[0].name} (${fullCats[0].count} ${fullCats[0].count === 1 ? 'turma' : 'turmas'})`
+      }
+      if (fullCats.length === 2) {
+        return `${fullCats[0].name}, ${fullCats[1].name}`
+      }
+      return `${fullCats.length} segmentos (${selectedTurmaIds.length} selecionadas)`
+    }
+
+    if (fullCats.length > 0 && extraCount > 0) {
+      const prefix = fullCats.length === 1 ? fullCats[0].name : `${fullCats.length} segmentos`
+      return `${prefix} + ${extraCount} ${extraCount === 1 ? 'turma' : 'turmas'}`
+    }
+
+    if (selectedTurmaIds.length === 2) {
+      const names = selectedTurmaIds
+        .map(id => turmaOptions.find(o => o.id === id)?.nome)
+        .filter(Boolean)
+      if (names.length === 2) return names.join(', ')
+    }
+
+    return `${selectedTurmaIds.length} selecionadas`
+  }, [selectedTurmaIds, turmaOptions, turmasDoAno, baseTurmas.length, isEquipeEscolar, includeGroups, vinculatedGroups.length, chatGroups])
+
   return {
     effectiveUser,
     isMirrorMode,
@@ -553,6 +618,8 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
     turmaOptions,
     selectedTurmaId,
     setSelectedTurmaId,
+    selectedTurmaIds,
+    setSelectedTurmaIds,
     selectedTurmaName,
     selectedAno: effectiveAno,
     setSelectedAno,

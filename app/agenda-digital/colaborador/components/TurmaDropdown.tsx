@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useMemo } from 'react'
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
   Check, ChevronDown, Calendar, Search, X, 
   Sparkles, Users, GraduationCap, Building2, 
-  SlidersHorizontal, CheckCircle2
+  SlidersHorizontal, CheckCircle2, Minus, Layers
 } from 'lucide-react'
 import { compareTurmasBySerie } from '@/lib/studentTurmaUtils'
 
@@ -20,6 +20,8 @@ interface TurmaDropdownProps {
   turmaOptions: TurmaOption[]
   selectedTurmaId: string
   setSelectedTurmaId: (id: string) => void
+  selectedTurmaIds?: string[]
+  setSelectedTurmaIds?: (ids: string[]) => void
   selectedTurmaName: string
   anosLetivos?: string[]
   selectedAno?: string
@@ -35,6 +37,8 @@ export function TurmaDropdown({
   turmaOptions, 
   selectedTurmaId, 
   setSelectedTurmaId, 
+  selectedTurmaIds,
+  setSelectedTurmaIds,
   selectedTurmaName,
   anosLetivos = [], 
   selectedAno = 'todos', 
@@ -47,8 +51,18 @@ export function TurmaDropdown({
 }: TurmaDropdownProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
+  const [alignRight, setAlignRight] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+
+  const isMultiSelect = Array.isArray(selectedTurmaIds) && typeof setSelectedTurmaIds === 'function'
+  const activeIds = useMemo(
+    () => (isMultiSelect ? selectedTurmaIds! : (selectedTurmaId && selectedTurmaId !== 'all' ? [selectedTurmaId] : [])),
+    [isMultiSelect, selectedTurmaIds, selectedTurmaId]
+  )
+  const activeSet = useMemo(() => new Set(activeIds), [activeIds])
+  const isFiltered = isMultiSelect ? activeIds.length > 0 : selectedTurmaId !== 'all'
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -61,6 +75,20 @@ export function TurmaDropdown({
     return () => document.removeEventListener("mousedown", handleClickOutside)
   }, [])
 
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setIsOpen(false)
+        setSearchTerm('')
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen])
+
   // Foco automático no input de busca ao abrir
   useEffect(() => {
     if (isOpen) {
@@ -70,7 +98,44 @@ export function TurmaDropdown({
     }
   }, [isOpen])
 
-  const isFiltered = selectedTurmaId !== 'all'
+  const handleToggleOpen = useCallback(() => {
+    setIsOpen(prev => {
+      const next = !prev
+      if (next && typeof window !== 'undefined' && dropdownRef.current) {
+        const rect = dropdownRef.current.getBoundingClientRect()
+        const panelWidth = Math.min(390, window.innerWidth - 24)
+        const overflowsRight = rect.left + panelWidth > window.innerWidth - 12
+        const fitsLeftFromRightEdge = rect.right >= panelWidth + 12
+        setAlignRight(overflowsRight && fitsLeftFromRightEdge)
+      }
+      return next
+    })
+  }, [])
+
+  const getCategoryOrderWeight = (catName: string): number => {
+    const lower = catName.toLowerCase().trim()
+    if (lower === 'ei' || lower.includes('infantil') || lower.includes('bercario') || lower.includes('berçário') || lower.includes('maternal')) return 1
+    if (lower === 'ef2' || lower.includes('fundamental ii') || lower.includes('fundamental 2') || lower.includes('fund 2') || lower.includes('fund. ii')) return 3
+    if (lower === 'ef1' || lower.includes('fundamental i') || lower.includes('fundamental 1') || lower.includes('fund 1') || lower.includes('fund. i')) return 2
+    if (lower === 'em' || lower.includes('medio') || lower.includes('médio')) return 4
+    if (lower.includes('turma')) return 5
+    if (lower.includes('grupo')) return 6
+    if (lower.includes('equipe')) return 7
+    return 8
+  }
+
+  // Todas as categorias disponíveis (sem filtro de busca) para os chips de seleção rápida de segmentos
+  const allCategoryEntries = useMemo(() => {
+    const map: Record<string, TurmaOption[]> = {}
+    turmaOptions.forEach(t => {
+      const cat = t.categoria || 'Outros'
+      if (!map[cat]) map[cat] = []
+      map[cat].push(t)
+    })
+    return Object.entries(map).sort(
+      ([catA], [catB]) => getCategoryOrderWeight(catA) - getCategoryOrderWeight(catB)
+    )
+  }, [turmaOptions])
 
   // Filtragem pela busca
   const filteredOptions = useMemo(() => {
@@ -98,17 +163,42 @@ export function TurmaDropdown({
     return map
   }, [filteredOptions])
 
-  const getCategoryOrderWeight = (catName: string): number => {
-    const lower = catName.toLowerCase()
-    if (lower.includes('infantil') || lower.includes('bercario') || lower.includes('maternal')) return 1
-    if (lower.includes('fundamental i') || lower.includes('fundamental 1') || lower.includes('fund 1')) return 2
-    if (lower.includes('fundamental ii') || lower.includes('fundamental 2') || lower.includes('fund 2')) return 3
-    if (lower.includes('medio') || lower.includes('médio')) return 4
-    if (lower.includes('turma')) return 5
-    if (lower.includes('grupo')) return 6
-    if (lower.includes('equipe')) return 7
-    return 8
-  }
+  const clearSelection = useCallback(() => {
+    if (isMultiSelect) {
+      setSelectedTurmaIds!([])
+    } else {
+      setSelectedTurmaId('all')
+    }
+  }, [isMultiSelect, setSelectedTurmaIds, setSelectedTurmaId])
+
+  const toggleCategoryItems = useCallback((items: TurmaOption[]) => {
+    if (!isMultiSelect || items.length === 0) return
+    const itemIds = items.map(i => i.id)
+    const allSelected = itemIds.every(id => activeSet.has(id))
+    if (allSelected) {
+      const removeSet = new Set(itemIds)
+      setSelectedTurmaIds!(activeIds.filter(id => !removeSet.has(id)))
+    } else {
+      const next = [...activeIds]
+      itemIds.forEach(id => {
+        if (!activeSet.has(id)) next.push(id)
+      })
+      setSelectedTurmaIds!(next)
+    }
+  }, [isMultiSelect, activeIds, activeSet, setSelectedTurmaIds])
+
+  const toggleSingleItem = useCallback((id: string) => {
+    if (!isMultiSelect) {
+      setSelectedTurmaId(id)
+      setIsOpen(false)
+      return
+    }
+    if (activeSet.has(id)) {
+      setSelectedTurmaIds!(activeIds.filter(existing => existing !== id))
+    } else {
+      setSelectedTurmaIds!([...activeIds, id])
+    }
+  }, [isMultiSelect, activeIds, activeSet, setSelectedTurmaId, setSelectedTurmaIds])
 
   // Determinar ícone da categoria
   const getCategoryMeta = (catName: string) => {
@@ -144,8 +234,10 @@ export function TurmaDropdown({
     <div ref={dropdownRef} style={{ position: 'relative', display: 'inline-block', width: '100%' }}>
       {/* ─── BOTÃO PRINCIPAL ULTRA MODERNO ─── */}
       <button 
+        ref={triggerRef}
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
+        onClick={handleToggleOpen}
         className={className}
         style={{
           width: '100%',
@@ -242,7 +334,14 @@ export function TurmaDropdown({
               tabIndex={0}
               onClick={(e) => {
                 e.stopPropagation();
-                setSelectedTurmaId('all');
+                clearSelection();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  clearSelection();
+                }
               }}
               title="Limpar filtro (Ver todos)"
               style={{
@@ -291,10 +390,10 @@ export function TurmaDropdown({
             style={{
               position: 'absolute',
               top: 'calc(100% + 8px)',
-              left: 0,
-              width: '100%',
-              minWidth: '320px',
-              maxWidth: '380px',
+              left: alignRight ? 'auto' : 0,
+              right: alignRight ? 0 : 'auto',
+              width: 'max(100%, 340px)',
+              maxWidth: 'min(390px, calc(100vw - 24px))',
               background: '#ffffff',
               borderRadius: '20px',
               border: '1px solid rgba(226, 232, 240, 0.9)',
@@ -349,7 +448,7 @@ export function TurmaDropdown({
                 }}>
                   <button
                     type="button"
-                    onClick={() => { setSelectedAno('todos'); setSelectedTurmaId('all'); }}
+                    onClick={() => { setSelectedAno('todos'); clearSelection(); }}
                     style={{
                       padding: '5px 11px',
                       borderRadius: '10px',
@@ -374,7 +473,7 @@ export function TurmaDropdown({
                       <button
                         key={ano}
                         type="button"
-                        onClick={() => { setSelectedAno(ano); setSelectedTurmaId('all'); }}
+                        onClick={() => { setSelectedAno(ano); clearSelection(); }}
                         style={{
                           padding: '5px 11px',
                           borderRadius: '10px',
@@ -450,6 +549,103 @@ export function TurmaDropdown({
               </div>
             </div>
 
+            {/* ─── SELEÇÃO RÁPIDA DE SEGMENTOS (MULTI-SELECT) ─── */}
+            {isMultiSelect && !searchTerm && allCategoryEntries.length >= 2 && (
+              <div style={{
+                padding: '10px 12px',
+                background: '#f8fafc',
+                borderBottom: '1px solid #f1f5f9',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 7
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <Layers size={12} color="#6366f1" />
+                    <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#475569', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+                      Selecionar Segmentos
+                    </span>
+                  </div>
+                  {activeIds.length > 0 && (
+                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#4f46e5' }}>
+                      {activeIds.length} {activeIds.length === 1 ? 'selecionada' : 'selecionadas'}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {allCategoryEntries.map(([catName, catItems]) => {
+                    const meta = getCategoryMeta(catName)
+                    const selectedInCat = catItems.filter(i => activeSet.has(i.id)).length
+                    const allSelectedInCat = catItems.length > 0 && selectedInCat === catItems.length
+                    const someSelectedInCat = selectedInCat > 0 && selectedInCat < catItems.length
+
+                    return (
+                      <button
+                        key={`seg-chip-${catName}`}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={allSelectedInCat ? true : someSelectedInCat ? 'mixed' : false}
+                        onClick={() => toggleCategoryItems(catItems)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '5px 9px',
+                          borderRadius: '10px',
+                          fontSize: '11.5px',
+                          fontWeight: allSelectedInCat || someSelectedInCat ? 700 : 600,
+                          cursor: 'pointer',
+                          border: allSelectedInCat
+                            ? `1px solid ${meta.color}`
+                            : someSelectedInCat
+                              ? `1px solid ${meta.color}`
+                              : '1px solid #e2e8f0',
+                          background: allSelectedInCat
+                            ? meta.color
+                            : someSelectedInCat
+                              ? meta.bg
+                              : '#ffffff',
+                          color: allSelectedInCat
+                            ? '#ffffff'
+                            : someSelectedInCat
+                              ? meta.color
+                              : '#475569',
+                          boxShadow: allSelectedInCat ? '0 2px 8px rgba(15, 23, 42, 0.14)' : 'none',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        <span style={{
+                          width: 14,
+                          height: 14,
+                          borderRadius: 4,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: allSelectedInCat
+                            ? 'rgba(255,255,255,0.22)'
+                            : someSelectedInCat
+                              ? meta.color
+                              : '#f1f5f9',
+                          color: allSelectedInCat || someSelectedInCat ? '#ffffff' : '#94a3b8',
+                          flexShrink: 0
+                        }}>
+                          {allSelectedInCat ? <Check size={10} strokeWidth={3} /> : someSelectedInCat ? <Minus size={10} strokeWidth={3} /> : null}
+                        </span>
+                        <span>{catName}</span>
+                        <span style={{
+                          fontSize: '10px',
+                          opacity: allSelectedInCat ? 0.9 : 0.75,
+                          fontWeight: 700
+                        }}>
+                          {someSelectedInCat ? `${selectedInCat}/${catItems.length}` : catItems.length}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* ─── LISTA COM SCROLL ─── */}
             <div style={{ 
               maxHeight: '340px', 
@@ -463,33 +659,33 @@ export function TurmaDropdown({
               {!searchTerm && (
                 <button
                   type="button"
-                  onClick={() => { setSelectedTurmaId('all'); setIsOpen(false); }}
+                  onClick={() => { clearSelection(); setIsOpen(false); }}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     width: '100%',
                     padding: '10px 12px',
-                    border: selectedTurmaId === 'all' ? '1px solid #c7d2fe' : '1px solid transparent',
-                    background: selectedTurmaId === 'all' ? '#eef2ff' : 'transparent',
-                    color: selectedTurmaId === 'all' ? '#4f46e5' : '#1e293b',
+                    border: !isFiltered ? '1px solid #c7d2fe' : '1px solid transparent',
+                    background: !isFiltered ? '#eef2ff' : 'transparent',
+                    color: !isFiltered ? '#4f46e5' : '#1e293b',
                     borderRadius: '12px',
                     cursor: 'pointer',
                     textAlign: 'left',
                     fontSize: '13.5px',
-                    fontWeight: selectedTurmaId === 'all' ? 800 : 600,
+                    fontWeight: !isFiltered ? 800 : 600,
                     transition: 'all 0.15s ease'
                   }}
-                  onMouseEnter={e => { if (selectedTurmaId !== 'all') e.currentTarget.style.background = '#f8fafc' }}
-                  onMouseLeave={e => { if (selectedTurmaId !== 'all') e.currentTarget.style.background = 'transparent' }}
+                  onMouseEnter={e => { if (isFiltered) e.currentTarget.style.background = '#f8fafc' }}
+                  onMouseLeave={e => { if (isFiltered) e.currentTarget.style.background = 'transparent' }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <div style={{
                       width: 28,
                       height: 28,
                       borderRadius: '8px',
-                      background: selectedTurmaId === 'all' ? 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)' : '#f1f5f9',
-                      color: selectedTurmaId === 'all' ? '#ffffff' : '#6366f1',
+                      background: !isFiltered ? 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)' : '#f1f5f9',
+                      color: !isFiltered ? '#ffffff' : '#6366f1',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center'
@@ -498,7 +694,7 @@ export function TurmaDropdown({
                     </div>
                     <span>{allLabel}</span>
                   </div>
-                  {selectedTurmaId === 'all' && <CheckCircle2 size={16} color="#4f46e5" />}
+                  {!isFiltered && <CheckCircle2 size={16} color="#4f46e5" />}
                 </button>
               )}
 
@@ -509,50 +705,132 @@ export function TurmaDropdown({
                   .map(([catName, items]) => {
                   const meta = getCategoryMeta(catName)
                   const CatIcon = meta.icon
+                  const selectedInCat = items.filter(t => activeSet.has(t.id)).length
+                  const allSelectedInCat = items.length > 0 && selectedInCat === items.length
+                  const someSelectedInCat = selectedInCat > 0 && selectedInCat < items.length
 
                   return (
                     <div key={catName} style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
-                      {/* Header da Categoria */}
-                      <div style={{
-                        padding: '8px 10px 4px 10px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        borderTop: '1px solid #f1f5f9'
-                      }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <CatIcon size={13} color={meta.color} />
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: 800,
-                            textTransform: 'uppercase',
-                            letterSpacing: '0.04em',
-                            color: meta.color
+                      {/* Header da Categoria (Clicável no modo multi-select para selecionar todo o segmento) */}
+                      {isMultiSelect ? (
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={allSelectedInCat ? true : someSelectedInCat ? 'mixed' : false}
+                          onClick={() => toggleCategoryItems(items)}
+                          title={allSelectedInCat ? `Desmarcar todas de ${catName}` : `Selecionar todas de ${catName}`}
+                          style={{
+                            width: '100%',
+                            padding: '8px 10px 6px 10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            border: 'none',
+                            borderTop: '1px solid #f1f5f9',
+                            background: allSelectedInCat ? meta.bg : 'transparent',
+                            borderRadius: '10px',
+                            cursor: 'pointer',
+                            transition: 'background 0.15s ease',
+                            textAlign: 'left'
+                          }}
+                          onMouseEnter={e => { if (!allSelectedInCat) e.currentTarget.style.background = '#f8fafc' }}
+                          onMouseLeave={e => { if (!allSelectedInCat) e.currentTarget.style.background = 'transparent' }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                            <span style={{
+                              width: 16,
+                              height: 16,
+                              borderRadius: 5,
+                              border: allSelectedInCat || someSelectedInCat ? `1.5px solid ${meta.color}` : '1.5px solid #cbd5e1',
+                              background: allSelectedInCat ? meta.color : someSelectedInCat ? meta.bg : '#ffffff',
+                              color: allSelectedInCat ? '#ffffff' : meta.color,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                              transition: 'all 0.15s ease'
+                            }}>
+                              {allSelectedInCat ? <Check size={11} strokeWidth={3} /> : someSelectedInCat ? <Minus size={11} strokeWidth={3} /> : null}
+                            </span>
+                            <CatIcon size={13} color={meta.color} />
+                            <span style={{
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.04em',
+                              color: meta.color,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap'
+                            }}>
+                              {catName}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                            <span style={{
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              color: allSelectedInCat ? meta.color : '#94a3b8'
+                            }}>
+                              {allSelectedInCat ? 'Selecionado' : 'Selecionar tudo'}
+                            </span>
+                            <span style={{ 
+                              fontSize: '10.5px', 
+                              background: meta.bg, 
+                              color: meta.color, 
+                              border: `1px solid ${meta.border}`,
+                              padding: '1px 6px', 
+                              borderRadius: '8px', 
+                              fontWeight: 700 
+                            }}>
+                              {someSelectedInCat ? `${selectedInCat}/${items.length}` : items.length}
+                            </span>
+                          </div>
+                        </button>
+                      ) : (
+                        <div style={{
+                          padding: '8px 10px 4px 10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          borderTop: '1px solid #f1f5f9'
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <CatIcon size={13} color={meta.color} />
+                            <span style={{
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.04em',
+                              color: meta.color
+                            }}>
+                              {catName}
+                            </span>
+                          </div>
+                          <span style={{ 
+                            fontSize: '10.5px', 
+                            background: meta.bg, 
+                            color: meta.color, 
+                            border: `1px solid ${meta.border}`,
+                            padding: '1px 6px', 
+                            borderRadius: '8px', 
+                            fontWeight: 700 
                           }}>
-                            {catName}
+                            {items.length}
                           </span>
                         </div>
-                        <span style={{ 
-                          fontSize: '10.5px', 
-                          background: meta.bg, 
-                          color: meta.color, 
-                          border: `1px solid ${meta.border}`,
-                          padding: '1px 6px', 
-                          borderRadius: '8px', 
-                          fontWeight: 700 
-                        }}>
-                          {items.length}
-                        </span>
-                      </div>
+                      )}
 
                       {/* Itens da Categoria */}
                       {items.map(t => {
-                        const isSelected = selectedTurmaId === t.id
+                        const isSelected = activeSet.has(t.id)
                         return (
                           <button
                             key={t.id}
                             type="button"
-                            onClick={() => { setSelectedTurmaId(t.id); setIsOpen(false); }}
+                            role={isMultiSelect ? 'checkbox' : undefined}
+                            aria-checked={isMultiSelect ? isSelected : undefined}
+                            onClick={() => toggleSingleItem(t.id)}
                             style={{
                               display: 'flex',
                               alignItems: 'center',
@@ -572,7 +850,24 @@ export function TurmaDropdown({
                             onMouseEnter={e => { if (!isSelected) e.currentTarget.style.background = '#f8fafc' }}
                             onMouseLeave={e => { if (!isSelected) e.currentTarget.style.background = 'transparent' }}
                           >
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                              {isMultiSelect && (
+                                <span style={{
+                                  width: 15,
+                                  height: 15,
+                                  borderRadius: 5,
+                                  border: isSelected ? '1.5px solid #4f46e5' : '1.5px solid #cbd5e1',
+                                  background: isSelected ? '#4f46e5' : '#ffffff',
+                                  color: '#ffffff',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                  transition: 'all 0.15s ease'
+                                }}>
+                                  {isSelected && <Check size={10} strokeWidth={3} />}
+                                </span>
+                              )}
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {t.nome}
                               </span>
@@ -590,7 +885,7 @@ export function TurmaDropdown({
                                 </span>
                               )}
                             </span>
-                            {isSelected && <Check size={14} color="#4f46e5" strokeWidth={2.5} />}
+                            {!isMultiSelect && isSelected && <Check size={14} color="#4f46e5" strokeWidth={2.5} />}
                           </button>
                         )
                       })}
@@ -603,6 +898,62 @@ export function TurmaDropdown({
                 </div>
               )}
             </div>
+
+            {/* ─── RODAPÉ DE AÇÃO (MULTI-SELECT) ─── */}
+            {isMultiSelect && (
+              <div style={{
+                padding: '10px 12px',
+                borderTop: '1px solid #f1f5f9',
+                background: '#f8fafc',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8
+              }}>
+                <span style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>
+                  {activeIds.length === 0
+                    ? 'Exibindo todas as opções'
+                    : `${activeIds.length} ${activeIds.length === 1 ? 'selecionada' : 'selecionadas'}`}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {activeIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => clearSelection()}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: '9px',
+                        border: '1px solid #e2e8f0',
+                        background: '#ffffff',
+                        color: '#475569',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Limpar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsOpen(false)}
+                    style={{
+                      padding: '5px 12px',
+                      borderRadius: '9px',
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+                      color: '#ffffff',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      boxShadow: '0 2px 6px rgba(79, 70, 229, 0.25)'
+                    }}
+                  >
+                    Aplicar
+                  </button>
+                </div>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

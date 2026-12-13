@@ -27,10 +27,13 @@ export default function ColaboradorFrequenciaPage() {
     isMasterAdmin,
     isEquipeEscolar,
     turmas,
+    turmasDoAno,
     activeTurmas,
     turmaOptions,
     selectedTurmaId,
     setSelectedTurmaId,
+    selectedTurmaIds,
+    setSelectedTurmaIds,
     selectedTurmaName,
     selectedAno,
     setSelectedAno,
@@ -162,14 +165,16 @@ export default function ColaboradorFrequenciaPage() {
       data_fim: gridEndStr,
       limit: 10000
     }
-    if (selectedTurmaId && selectedTurmaId !== 'all') {
-      params.turma_id = selectedTurmaId
+    if (selectedTurmaIds.length === 1) {
+      params.turma_id = selectedTurmaIds[0]
+    } else if (selectedTurmaIds.length > 1 && activeTurmas.length > 0 && activeTurmas.length < turmasDoAno.length) {
+      params.turma_ids = activeTurmas.map(t => t.id).join(',')
     }
     return params
-  }, [gridStartStr, gridEndStr, selectedTurmaId])
+  }, [gridStartStr, gridEndStr, selectedTurmaIds, activeTurmas, turmasDoAno.length])
 
   const { data: rawFrequencias = [], isLoading: isLoadingFreqs, isFetching: isFetchingFreqs } = useApiQuery<any[]>(
-    ['frequencias-colaborador', monthKey, gridStartStr, gridEndStr, selectedTurmaId, selectedAno],
+    ['frequencias-colaborador', monthKey, gridStartStr, gridEndStr, selectedTurmaIds.join(','), selectedAno],
     '/api/academico/frequencias',
     freqQueryParams
   )
@@ -576,7 +581,7 @@ export default function ColaboradorFrequenciaPage() {
               {isEquipeEscolar 
                 ? (selectedTurmaId === 'all' 
                     ? `${activeTurmas.length} ${activeTurmas.length === 1 ? 'turma' : 'turmas'} (Equipe Escolar)` 
-                    : '1 turma filtrada')
+                    : `${activeTurmas.length} ${activeTurmas.length === 1 ? 'turma filtrada' : 'turmas filtradas'}`)
                 : `${activeTurmas.length} ${activeTurmas.length === 1 ? 'turma vinculada' : 'turmas vinculadas'}`
               }
             </span>
@@ -595,6 +600,8 @@ export default function ColaboradorFrequenciaPage() {
             turmaOptions={turmaOptions}
             selectedTurmaId={selectedTurmaId}
             setSelectedTurmaId={setSelectedTurmaId}
+            selectedTurmaIds={selectedTurmaIds}
+            setSelectedTurmaIds={setSelectedTurmaIds}
             selectedTurmaName={selectedTurmaName}
             anosLetivos={anosLetivos}
             selectedAno={selectedAno}
