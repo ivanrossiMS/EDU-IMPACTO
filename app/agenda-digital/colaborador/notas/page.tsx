@@ -12,8 +12,9 @@ import { useApiQuery } from '@/hooks/useApi'
 import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
 import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import {
-  parseNotaValor,
   calcularDiagnosticoPedagogico,
+  isBoletimMediaAnual,
+  resolveMediaBimestreAgenda,
   type DiagnosticoPedagogico,
 } from '@/lib/notasEngine'
 import { useCollaboratorTurmas } from '../hooks/useCollaboratorTurmas'
@@ -188,10 +189,11 @@ export default function ColaboradorNotasPage() {
         String(b.aluno_id) === alunoIdStr
       )
 
-      // Filter by current selected year if specified
-      const yearBoletins = (selectedAno && selectedAno !== 'todos')
+      // Filter by current selected year if specified (exclui Média Anual da seleção bimestral)
+      const yearBoletins = ((selectedAno && selectedAno !== 'todos')
         ? studentBoletins.filter(b => b.anoStr === String(selectedAno))
         : studentBoletins
+      ).filter(b => !isBoletimMediaAnual(b))
 
       // Sort all yearBoletins by:
       // 1) bimNum descending (4 > 3 > 2 > 1)
@@ -223,8 +225,7 @@ export default function ColaboradorNotasPage() {
 
       if (activeBoletim && activeBoletim.parsedDados?.disciplinas) {
         disciplinasList = activeBoletim.parsedDados.disciplinas.map((d: any) => {
-          const val = String(d.mediaF && d.mediaF !== '---' ? d.mediaF : (d.mediaG || '')).trim()
-          const num = parseNotaValor(val)
+          const { num } = resolveMediaBimestreAgenda(d)
           return { ...d, mediaFNum: num }
         })
 

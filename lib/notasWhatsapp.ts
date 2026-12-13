@@ -1,10 +1,9 @@
 import {
-  arredondarMediaImpacto,
-  calcularMediaAnualDisciplina,
+  isBoletimMediaAnual,
   isNotaPendente,
   parseNotaValor,
+  resolveDisciplinaMediaAnualImportada,
   resolveMediaExibicao,
-  type BimestreNotaInfo,
   type ResultadoCalculoMediaAnual,
 } from './notasEngine'
 import { getWhatsAppShareUrl } from './whatsapp'
@@ -474,8 +473,9 @@ export function avaliarAlunosParaComunicacao(
     ? turmas.find((t) => String(t.id) === String(turmaFiltroId) || String(t.nome) === String(turmaFiltroId))
     : null
 
-  // Indexa e deduplica boletins do ano por aluno_id normalizado + bimNum
+  // Indexa e deduplica boletins do ano por aluno_id normalizado + bimNum, além do envio de Média Anual
   const boletinsPorAluno = new Map<string, Map<number, any>>()
+  const boletinsAnuaisPorAluno = new Map<string, any>()
 
   for (const b of boletins || []) {
     if (!b) continue
@@ -495,11 +495,25 @@ export function avaliarAlunosParaComunicacao(
     if (boletimAno && boletimAno !== anoStr) continue
     if (!boletimAno && !turmaDoBoletim) continue
 
-    const bimNum = normalizeBimestreNumero(b.bimestre || dados.bimestre)
-    if (bimNum < 1 || bimNum > 4) continue
-
     const alunoRef = normalizeStudentRefId(b.aluno_id || b.alunoId)
     if (!alunoRef) continue
+
+    if (isBoletimMediaAnual({ ...b, parsedDados: dados })) {
+      const prev = boletinsAnuaisPorAluno.get(alunoRef)
+      if (!prev) {
+        boletinsAnuaisPorAluno.set(alunoRef, { ...b, parsedDados: dados })
+      } else {
+        const prevTime = new Date(prev.updated_at || prev.created_at || 0).getTime()
+        const curTime = new Date(b.updated_at || b.created_at || 0).getTime()
+        if (curTime >= prevTime) {
+          boletinsAnuaisPorAluno.set(alunoRef, { ...b, parsedDados: dados })
+        }
+      }
+      continue
+    }
+
+    const bimNum = normalizeBimestreNumero(b.bimestre || dados.bimestre)
+    if (bimNum < 1 || bimNum > 4) continue
 
     let bimsMap = boletinsPorAluno.get(alunoRef)
     if (!bimsMap) {
@@ -539,11 +553,22 @@ export function avaliarAlunosParaComunicacao(
     const bimsMap =
       boletinsPorAluno.get(idNorm) ||
       (matNorm ? boletinsPorAluno.get(matNorm) : undefined)
+    const boletimAnual =
+      boletinsAnuaisPorAluno.get(idNorm) ||
+      (matNorm ? boletinsAnuaisPorAluno.get(matNorm) : undefined)
 
-    if (!bimsMap || bimsMap.size === 0) continue
+    if (isAnual) {
+      if (!boletimAnual) continue
+    } else if (!bimsMap || bimsMap.size === 0) {
+      continue
+    }
+
+    const refBoletins = isAnual
+      ? [boletimAnual]
+      : Array.from(bimsMap!.values())
 
     // Resolve turma do aluno no ano letivo
-    const firstBoletim = Array.from(bimsMap.values())[0]
+    const firstBoletim = refBoletins[0]
     const alunoTurmaRef = String(aluno.turma || aluno.turma_id || firstBoletim?.turma_id || '').trim()
     const turmaObj =
       turmasMap.get(alunoTurmaRef) ||
@@ -558,13 +583,13 @@ export function avaliarAlunosParaComunicacao(
         String(aluno.turma || '') === targetTid ||
         String(aluno.turma_id || '') === targetTid ||
         String(aluno.turma_nome || '').toLowerCase() === String(turmaFiltroObj.nome || '').toLowerCase()
-      const matchesBoletimTurma = Array.from(bimsMap.values()).some(
+      const matchesBoletimTurma = refBoletins.some(
         (b) => String(b.turma_id || '') === targetTid
       )
       if (!matchesAlunoTurma && !matchesBoletimTurma) continue
     } else if (turmasDoAno.length > 0 && !turmaObj) {
       // Se o aluno tem boletim só de outro ano/turma não listada no ano selecionado
-      const anyBoletimInYear = Array.from(bimsMap.values()).some((b) =>
+      const anyBoletimInYear = refBoletins.some((b) =>
         turmasMap.has(String(b.turma_id || ''))
       )
       if (!anyBoletimInYear) continue
@@ -577,80 +602,49 @@ export function avaliarAlunosParaComunicacao(
       turmaObj?.nome || firstBoletim?.turmaNome || aluno.turma_nome || 'Sem Turma'
     const turmaId = String(turmaObj?.id || firstBoletim?.turma_id || aluno.turma || '')
 
-    const bimestresLancados = Array.from(bimsMap.keys()).sort((a, b) => a - b)
+    const bimestresLancados = bimsMap ? Array.from(bimsMap.keys()).sort((a, b) => a - b) : []
 
     let disciplinasAlerta: DisciplinaEmAlerta[] = []
     let totalDisciplinasAvaliadas = 0
     let mediaGlobal = 0
 
     if (isAnual) {
-      const discMap = new Map<string, { nome: string; bimesters: BimestreNotaInfo[] }>()
-      const sortedBimsRecords = Array.from(bimsMap.values()).sort((a, b) => a.bimNum - b.bimNum)
-
-      for (const b of sortedBimsRecords) {
-        const discList = b.parsedDados?.disciplinas || []
-        for (const d of discList) {
-          if (!d?.nome) continue
-          const normKey = String(d.nome).trim().toUpperCase()
-          if (!discMap.has(normKey)) {
-            discMap.set(normKey, { nome: String(d.nome).trim(), bimesters: [] })
-          }
-          const entry = discMap.get(normKey)!
-          const rawVal = preferirMediaGeralBimestre
-            ? resolveMediaExibicao(d.mediaG, d.mediaF)
-            : resolveMediaExibicao(d.mediaF, d.mediaG)
-          const isLancado = rawVal !== 'Pendente'
-          const num = isLancado ? parseNotaValor(rawVal) : 0
-
-          entry.bimesters.push({
-            bimNum: b.bimNum,
-            bimNome: `${b.bimNum}º Bimestre`,
-            valorStr: isLancado ? rawVal : '—',
-            valorNum: num,
-            lancado: isLancado,
-            avm: d.avm,
-            avb: d.avb,
-            simulado: d.simulado,
-            bonus: d.pntBonu || d.bonus,
-            rec: d.rec,
-          })
-        }
-      }
-
+      const discList = boletimAnual.parsedDados?.disciplinas || []
       const mediasValidas: number[] = []
-      discMap.forEach((entry) => {
-        const sorted = [...entry.bimesters].sort((a, b) => a.bimNum - b.bimNum)
-        const lancados = sorted.filter((x) => x.lancado)
-        if (lancados.length === 0) return
 
-        const calculo = calcularMediaAnualDisciplina(sorted)
-        mediasValidas.push(calculo.mediaFNum)
+      for (const rawDisc of discList) {
+        if (!rawDisc?.nome) continue
+        const d = resolveDisciplinaMediaAnualImportada(rawDisc)
+        if (d.isPending || d.isDispensado || d.mediaFNum === null) continue
+
+        mediasValidas.push(d.mediaFNum)
         totalDisciplinasAvaliadas++
 
         if (
-          calculo.mediaFNum >= notaMinimaFaixa - eps &&
-          calculo.mediaFNum < notaMaximaCorte - eps
+          d.mediaFNum >= notaMinimaFaixa - eps &&
+          d.mediaFNum < notaMaximaCorte - eps
         ) {
+          const bimsResumo = [
+            { bimNum: 1, valorStr: d.bim1, lancado: !isNotaPendente(d.bim1) },
+            { bimNum: 2, valorStr: d.bim2, lancado: !isNotaPendente(d.bim2) },
+            { bimNum: 3, valorStr: d.bim3, lancado: !isNotaPendente(d.bim3) },
+            { bimNum: 4, valorStr: d.bim4, lancado: !isNotaPendente(d.bim4) },
+          ]
           disciplinasAlerta.push({
-            nome: entry.nome,
-            notaNum: calculo.mediaFNum,
-            notaFormatada: calculo.mediaAnualFormatada,
-            bimestersResumo: sorted.map((x) => ({
-              bimNum: x.bimNum,
-              valorStr: x.valorStr,
-              lancado: x.lancado,
-            })),
-            calculoAnual: calculo,
+            nome: d.nome,
+            notaNum: d.mediaFNum,
+            notaFormatada: d.mediaFinalDisplay,
+            bimestersResumo: bimsResumo,
           })
         }
-      })
+      }
 
       if (mediasValidas.length > 0) {
         const avg = mediasValidas.reduce((acc, v) => acc + v, 0) / mediasValidas.length
-        mediaGlobal = arredondarMediaImpacto(avg)
+        mediaGlobal = parseFloat(avg.toFixed(1))
       }
     } else {
-      const b = bimsMap.get(targetBimNum)
+      const b = bimsMap!.get(targetBimNum)
       if (!b) continue
       const discList = b.parsedDados?.disciplinas || []
       const mediasValidas: number[] = []

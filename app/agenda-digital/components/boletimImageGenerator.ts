@@ -13,7 +13,9 @@ import {
   formatNotaExibicao,
   resolveMediaExibicao,
   resolveBonusExibicao,
+  parseNotaValor,
   type DiagnosticoPedagogico,
+  type DisciplinaAnualLancada,
 } from '@/lib/notasEngine'
 
 export interface BoletimImageDisciplinaBimestre {
@@ -29,22 +31,7 @@ export interface BoletimImageDisciplinaBimestre {
   mediaFNum: number
 }
 
-export interface BoletimImageDisciplinaAnual {
-  nome: string
-  bimesters: Array<{
-    bimNum: number
-    bimNome: string
-    valorStr: string
-    valorNum: number
-    lancado: boolean
-    rec?: any
-  }>
-  lancadosCount: number
-  totalBims: number
-  mediaFNum: number
-  mediaAnualFormatada: string
-  isPassed: boolean
-}
+export type BoletimImageDisciplinaAnual = DisciplinaAnualLancada
 
 export interface GenerateBoletimImageParams {
   aluno: {
@@ -61,8 +48,10 @@ export interface GenerateBoletimImageParams {
   isMediaAnual: boolean
   periodoTitulo: string
   totalBimestresLancados?: number
-  mediaGlobal: number
+  mediaGlobal?: number
   diagnostico?: DiagnosticoPedagogico | null
+  acimaCount?: number
+  abaixoCount?: number
   disciplinasBimestre?: BoletimImageDisciplinaBimestre[]
   disciplinasAnuais?: BoletimImageDisciplinaAnual[]
 }
@@ -260,21 +249,38 @@ function buildBimestreTokens(d: BoletimImageDisciplinaBimestre): EvalToken[] {
 }
 
 function buildAnualTokens(d: BoletimImageDisciplinaAnual): EvalToken[] {
+  const fields: Array<{ label: string; val: string; isRec?: boolean }> = [
+    { label: '1ºB:', val: d.bim1 },
+    { label: '2ºB:', val: d.bim2 },
+    { label: 'MS1:', val: d.ms1 },
+    { label: 'RS1:', val: d.rs1, isRec: true },
+    { label: 'MF1:', val: d.mf1 },
+    { label: '3ºB:', val: d.bim3 },
+    { label: '4ºB:', val: d.bim4 },
+    { label: 'MS2:', val: d.ms2 },
+    { label: 'RF2:', val: d.rf2, isRec: true },
+    { label: 'MF2:', val: d.mf2 },
+  ]
   const tokens: EvalToken[] = []
-  for (const b of d.bimesters) {
-    tokens.push({
-      label: `${b.bimNum}º Bim:`,
-      value: b.valorStr,
-      valueColor: b.lancado ? (b.valorNum >= 7.0 ? '#1e293b' : '#dc2626') : '#94a3b8',
-    })
-    const hasRec = !isNotaPendente(b.rec)
-    if (hasRec) {
+  for (const f of fields) {
+    if (isNotaPendente(f.val)) continue
+    const clean = String(f.val).trim()
+    const lower = clean.toLowerCase()
+    const isDisp = lower === 'disp.' || lower === 'disp'
+    const num = isDisp ? null : parseNotaValor(clean)
+    if (f.isRec) {
       tokens.push({
-        label: 'Recuperação:',
-        value: String(b.rec).trim(),
+        label: f.label,
+        value: clean,
         valueColor: '#b45309',
         badgeBg: '#fef3c7',
         badgeColor: '#b45309',
+      })
+    } else {
+      tokens.push({
+        label: f.label,
+        value: clean,
+        valueColor: isDisp ? '#64748b' : num !== null && num < 7.0 ? '#dc2626' : '#1e293b',
       })
     }
   }
@@ -317,8 +323,8 @@ export async function generateBoletimImage(
   const cardW = cols === 1 ? CONTENT_W : (CONTENT_W - colGap) / 2
   const numRows = Math.max(1, Math.ceil(itemsCount / cols))
 
-  // Altura de cada card de disciplina (maior no modo anual para acomodar até 4 bimestres + rec)
-  const discCardH = isAnual ? 94 : 84
+  // Altura de cada card de disciplina (maior no modo anual para acomodar os campos do envio anual)
+  const discCardH = isAnual ? 112 : 84
   const discGridH = numRows * discCardH + Math.max(0, numRows - 1) * rowGap
 
   // Cálculo dinâmico da altura total do documento
@@ -544,103 +550,129 @@ export async function generateBoletimImage(
 
   curY += studentCardH + 16
 
-  // 4. Card Resumo Global (Média Global + Diagnóstico Pedagógico)
-  const diag = params.diagnostico
-  const isApprovedGlobal = params.mediaGlobal >= 7.0
+  // 4. Card Resumo por Disciplina (Acima vs Abaixo da Média — sem Média Global)
+  const abaixoCount =
+    params.abaixoCount ??
+    (isAnual
+      ? (params.disciplinasAnuais || []).filter((d) => !d.isPending && !d.isDispensado && !d.isPassed).length
+      : (params.disciplinasBimestre || []).filter((d) => d.mediaFNum < 7.0).length)
+  const acimaCount =
+    params.acimaCount ??
+    (isAnual
+      ? (params.disciplinasAnuais || []).filter((d) => !d.isPending && !d.isDispensado && d.isPassed).length
+      : (params.disciplinasBimestre || []).filter((d) => d.mediaFNum >= 7.0).length)
+  const avaliadasCount = acimaCount + abaixoCount
+  const hasAbaixo = abaixoCount > 0
+  const pctAcima = avaliadasCount > 0 ? Math.round((acimaCount / avaliadasCount) * 100) : 0
+
   const globalBgGrad = ctx.createLinearGradient(PAD_X, curY, PAD_X + CONTENT_W, curY + globalCardH)
-  if (diag?.tipo === 'adequado') {
+  if (!hasAbaixo) {
     globalBgGrad.addColorStop(0, '#ffffff')
     globalBgGrad.addColorStop(1, '#ecfdf5')
-  } else if (diag?.tipo === 'atencao') {
-    globalBgGrad.addColorStop(0, '#ffffff')
-    globalBgGrad.addColorStop(1, '#fffbeb')
-  } else if (diag?.tipo === 'insuficiente' || diag?.tipo === 'critico') {
+  } else if (abaixoCount >= 3) {
     globalBgGrad.addColorStop(0, '#ffffff')
     globalBgGrad.addColorStop(1, '#fef2f2')
   } else {
     globalBgGrad.addColorStop(0, '#ffffff')
-    globalBgGrad.addColorStop(1, '#eff6ff')
+    globalBgGrad.addColorStop(1, '#fffbeb')
   }
 
-  const globalBorderColor = diag?.cardBorder || (isApprovedGlobal ? '#a7f3d0' : '#fecaca')
+  const globalBorderColor = !hasAbaixo ? '#a7f3d0' : abaixoCount >= 3 ? '#fed7aa' : '#fde68a'
   fillAndStrokeRoundRect(ctx, PAD_X, curY, CONTENT_W, globalCardH, 18, globalBgGrad, globalBorderColor, 1.5)
 
-  // Título Média Global
   const gLeftX = PAD_X + 18
+  const gRightX = W - PAD_X - 18
+
+  // Cabeçalho do Resumo
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.fillStyle = '#0f172a'
+  ctx.font = `800 12.5px ${fontMain}`
+  ctx.fillText(
+    isAnual ? 'RESUMO ANUAL POR DISCIPLINA' : 'RESUMO DO PERÍODO POR DISCIPLINA',
+    gLeftX,
+    curY + 12
+  )
+
+  const pillStatusText = hasAbaixo
+    ? `${abaixoCount} ${abaixoCount === 1 ? 'disciplina abaixo' : 'disciplinas abaixo'}`
+    : avaliadasCount > 0
+      ? '100% na média'
+      : 'Aguardando notas'
+  ctx.font = `800 10.5px ${fontMain}`
+  const pillStatusW = ctx.measureText(pillStatusText).width + 20
   fillAndStrokeRoundRect(
     ctx,
-    gLeftX,
-    curY + 14,
-    22,
-    22,
-    7,
-    diag?.iconBg || '#dbeafe'
+    gRightX - pillStatusW,
+    curY + 10,
+    pillStatusW,
+    20,
+    10,
+    '#ffffff',
+    hasAbaixo ? '#fcd34d' : '#6ee7b7',
+    1
   )
-  ctx.fillStyle = diag?.iconColor || '#2563eb'
-  ctx.font = `900 11px ${fontMain}`
+  ctx.fillStyle = hasAbaixo ? '#b45309' : '#047857'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText('★', gLeftX + 11, curY + 25)
+  ctx.fillText(pillStatusText, gRightX - pillStatusW / 2, curY + 20)
 
+  // 2 Caixas KPI lado a lado: Acima da Média vs Abaixo da Média
+  const kpiGap = 12
+  const kpiW = (CONTENT_W - 36 - kpiGap) / 2
+  const kpiY = curY + 36
+  const kpiH = 44
+
+  // KPI 1: Acima da Média
+  fillAndStrokeRoundRect(ctx, gLeftX, kpiY, kpiW, kpiH, 12, '#ecfdf5', '#a7f3d0', 1.2)
   ctx.textAlign = 'left'
-  ctx.fillStyle = '#64748b'
-  ctx.font = `800 10.5px ${fontMain}`
-  ctx.fillText(isAnual ? 'MÉDIA GLOBAL ANUAL' : 'MÉDIA GLOBAL DO PERÍODO', gLeftX + 29, curY + 25)
+  ctx.textBaseline = 'top'
+  ctx.fillStyle = '#047857'
+  ctx.font = `800 10px ${fontMain}`
+  ctx.fillText('ACIMA DA MÉDIA', gLeftX + 12, kpiY + 9)
+  ctx.fillStyle = '#059669'
+  ctx.font = `600 9.5px ${fontMain}`
+  ctx.fillText(`Nota ≥ 7,0 (${pctAcima}%)`, gLeftX + 12, kpiY + 24)
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = '#047857'
+  ctx.font = `900 26px ${fontMain}`
+  ctx.fillText(String(acimaCount), gLeftX + kpiW - 12, kpiY + kpiH / 2 + 1)
 
-  // Valor da Média Global
-  const mediaValStr = (params.mediaGlobal || 0).toFixed(1)
-  ctx.fillStyle = diag?.valueColor || (isApprovedGlobal ? '#065f46' : '#991b1b')
-  ctx.font = `900 40px ${fontMain}`
-  ctx.textBaseline = 'alphabetic'
-  ctx.fillText(mediaValStr, gLeftX, curY + 75)
-
-  const mediaValW = ctx.measureText(mediaValStr).width
-  ctx.fillStyle = '#64748b'
-  ctx.font = `700 13px ${fontMain}`
-  ctx.fillText('/ 10.0', gLeftX + mediaValW + 8, curY + 72)
-
-  // Card de Diagnóstico à direita dentro do Card Global
-  const badgeText = diag?.badgeText || (isApprovedGlobal ? 'Excelente Rendimento' : 'Atenção Pedagógica')
-  const abaixoCount = isAnual
-    ? (params.disciplinasAnuais || []).filter((d) => !d.isPassed).length
-    : (params.disciplinasBimestre || []).filter((d) => d.mediaFNum < 7.0).length
-  const subBadgeText = abaixoCount === 0 ? '100% na média' : `${abaixoCount} disc. < 7.0`
-
-  ctx.font = `800 12px ${fontMain}`
-  const diagBoxW = Math.max(168, ctx.measureText(badgeText).width + 34)
-  const diagBoxH = 52
-  const diagBoxX = W - PAD_X - 18 - diagBoxW
-  const diagBoxY = curY + 18
-
+  // KPI 2: Abaixo da Média
+  const kpi2X = gLeftX + kpiW + kpiGap
   fillAndStrokeRoundRect(
     ctx,
-    diagBoxX,
-    diagBoxY,
-    diagBoxW,
-    diagBoxH,
-    13,
-    '#ffffff',
-    diag?.badgeBorder || '#e2e8f0',
+    kpi2X,
+    kpiY,
+    kpiW,
+    kpiH,
+    12,
+    hasAbaixo ? '#fef2f2' : '#ffffff',
+    hasAbaixo ? '#fecaca' : '#e2e8f0',
     1.2
   )
-
-  ctx.fillStyle = diag?.badgeColor || (isApprovedGlobal ? '#059669' : '#dc2626')
-  ctx.font = `800 12px ${fontMain}`
-  ctx.textAlign = 'center'
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
-  ctx.fillText(badgeText, diagBoxX + diagBoxW / 2, diagBoxY + 11)
+  ctx.fillStyle = hasAbaixo ? '#dc2626' : '#64748b'
+  ctx.font = `800 10px ${fontMain}`
+  ctx.fillText('ABAIXO DA MÉDIA', kpi2X + 12, kpiY + 9)
+  ctx.fillStyle = hasAbaixo ? '#ef4444' : '#94a3b8'
+  ctx.font = `600 9.5px ${fontMain}`
+  ctx.fillText('Nota < 7,0', kpi2X + 12, kpiY + 24)
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = hasAbaixo ? '#dc2626' : '#94a3b8'
+  ctx.font = `900 26px ${fontMain}`
+  ctx.fillText(String(abaixoCount), kpi2X + kpiW - 12, kpiY + kpiH / 2 + 1)
 
-  ctx.fillStyle = '#64748b'
-  ctx.font = `600 10px ${fontMain}`
-  ctx.fillText(subBadgeText, diagBoxX + diagBoxW / 2, diagBoxY + 30)
-
-  // Linha divisória inferior do Card Global
-  const metaDividerY = curY + globalCardH - 32
+  // Linha divisória inferior do Card Resumo
+  const metaDividerY = curY + globalCardH - 30
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.06)'
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.moveTo(PAD_X + 18, metaDividerY)
-  ctx.lineTo(W - PAD_X - 18, metaDividerY)
+  ctx.moveTo(gLeftX, metaDividerY)
+  ctx.lineTo(gRightX, metaDividerY)
   ctx.stroke()
 
   ctx.textAlign = 'left'
@@ -648,17 +680,17 @@ export async function generateBoletimImage(
   ctx.fillStyle = '#64748b'
   ctx.font = `600 11px ${fontMain}`
   const metaLeft = isAnual
-    ? `Média acumulada dos ${params.totalBimestresLancados || 0} ${(params.totalBimestresLancados || 0) === 1 ? 'bimestre lançado' : 'bimestres lançados'}`
+    ? `Boletim Oficial de Média Anual (${avaliadasCount} avaliadas)`
     : `Referente ao ${params.periodoTitulo} de ${params.anoLetivo}`
-  ctx.fillText(metaLeft, PAD_X + 18, metaDividerY + 16)
+  ctx.fillText(metaLeft, gLeftX, metaDividerY + 15)
 
   ctx.textAlign = 'right'
   ctx.fillStyle = '#475569'
   ctx.font = `700 11px ${fontMain}`
   ctx.fillText(
     truncateText(ctx, `Turma: ${params.turmaNome}${params.turno ? ` - ${params.turno.toUpperCase()}` : ''}`, 280),
-    W - PAD_X - 18,
-    metaDividerY + 16
+    gRightX,
+    metaDividerY + 15
   )
 
   curY += globalCardH + 16
@@ -684,7 +716,7 @@ export async function generateBoletimImage(
   ctx.font = `700 11px ${fontMain}`
   ctx.fillText(
     isAnual
-      ? `Base: ${params.totalBimestresLancados || 0} ${(params.totalBimestresLancados || 0) === 1 ? 'bimestre' : 'bimestres'}`
+      ? `Média Anual (${itemsCount} ${itemsCount === 1 ? 'disciplina' : 'disciplinas'})`
       : 'Média mínima: 7.0',
     W - PAD_X - 18,
     dHeaderY + 14
@@ -711,17 +743,17 @@ export async function generateBoletimImage(
     if (isAnual) {
       const item = params.disciplinasAnuais![i]
       nome = item.nome
-      isPassed = item.isPassed
-      gradeDisplay = item.mediaAnualFormatada
-      mediaNum = item.mediaFNum
+      isPassed = item.isDispensado ? true : item.isPassed
+      gradeDisplay = item.mediaFinalDisplay
+      mediaNum = item.mediaFNum ?? 0
       tokens = buildAnualTokens(item)
-      subGradeLabel = `Média (${item.lancadosCount}b)`
+      subGradeLabel = 'Média Final'
     } else {
       const item = params.disciplinasBimestre![i]
       nome = item.nome
       mediaNum = item.mediaFNum
       isPassed = mediaNum >= 7.0
-      gradeDisplay = resolveMediaExibicao(item.mediaF, item.mediaG)
+      gradeDisplay = resolveMediaExibicao(item.mediaG, item.mediaF)
       tokens = buildBimestreTokens(item)
       subGradeLabel = 'Média'
     }
@@ -777,7 +809,7 @@ export async function generateBoletimImage(
       const tokenTotalW = lblW + valW + (tk.badgeBg ? 8 : 0)
 
       if (tx + tokenTotalW > maxTokenX && tx > cx + 12) {
-        if (lineCount >= 2) break
+        if (lineCount >= (isAnual ? 3 : 2)) break
         lineCount++
         tx = cx + 12
         ty += 15
@@ -869,7 +901,7 @@ export async function generateBoletimImage(
 
   const fileName = `Boletim_${rawStudent}_${rawPeriodo}_${params.anoLetivo}.png`
   const title = `Boletim Escolar - ${params.aluno?.nome || 'Aluno'} (${params.periodoTitulo} ${params.anoLetivo})`
-  const shareText = `📊 Boletim Escolar (${params.periodoTitulo} - ${params.anoLetivo}) de ${params.aluno?.nome || 'Aluno'} • Média Global: ${(params.mediaGlobal || 0).toFixed(1)}`
+  const shareText = `📊 Boletim Escolar (${params.periodoTitulo} - ${params.anoLetivo}) de ${params.aluno?.nome || 'Aluno'} • ${acimaCount} acima da média${abaixoCount > 0 ? ` • ${abaixoCount} abaixo da média` : ''}`
 
   // Pré-carrega em background no servidor/Storage para que no Android (WebView e Chrome)
   // o download e compartilhamento funcionem instantaneamente ao toque do usuário

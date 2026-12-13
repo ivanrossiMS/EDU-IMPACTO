@@ -18,6 +18,7 @@ import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
 import { AlunoBoletimModal } from '@/app/agenda-digital/components/AlunoBoletimModal'
 import { NotasComunicacaoWhatsAppTab } from '@/components/notas/NotasComunicacaoWhatsAppTab'
+import { isBoletimMediaAnual } from '@/lib/notasEngine'
 
 // Cores para os segmentos
 const SEG_COLORS: Record<string,string> = { EI:'#10b981', EF1:'#3b82f6', EF2:'#8b5cf6', EM:'#f59e0b', EJA:'#ec4899' }
@@ -89,6 +90,7 @@ export default function NotasPage() {
   const [boletimParaExcluir, setBoletimParaExcluir] = useState<string | null>(null)
   const [showSuccessExclusao, setShowSuccessExclusao] = useState(false)
   const [currentStep, setCurrentStep] = useState<'upload' | 'validation' | 'preview'>('upload')
+  const [importMode, setImportMode] = useState<'bimestre' | 'media_anual'>('bimestre')
   
   // Dados simulados da importação
   const [importData, setImportData] = useState<any[]>([])
@@ -136,6 +138,7 @@ export default function NotasPage() {
 
   const normalizeBimLabel = (raw: any): string => {
     const str = String(raw || '').trim()
+    if (/m[eé]dia\s*anual/i.test(str)) return 'Média Anual'
     const m = str.match(/([1-4])/)
     return m ? `${m[1]}º Bimestre` : str
   }
@@ -144,11 +147,11 @@ export default function NotasPage() {
     const targetId = String(alunoId).replace(/^0+/, '')
     const list = (boletins || []).filter((b: any) => String(b.aluno_id).replace(/^0+/, '') === targetId)
 
-    // Deduplica por bimestre mantendo sempre o registro mais recente (updated_at || created_at)
+    // Deduplica por bimestre (ou Média Anual) mantendo sempre o registro mais recente (updated_at || created_at)
     const byBim = new Map<string, any>()
     for (const b of list) {
       const d = typeof b.dados === 'string' ? JSON.parse(b.dados) : (b.dados || {})
-      const bim = normalizeBimLabel(b.bimestre || d?.bimestre)
+      const bim = isBoletimMediaAnual(b) ? 'Média Anual' : normalizeBimLabel(b.bimestre || d?.bimestre)
       const prev = byBim.get(bim)
       if (!prev) {
         byBim.set(bim, b)
@@ -162,6 +165,9 @@ export default function NotasPage() {
     }
 
     return Array.from(byBim.values()).sort((a: any, b: any) => {
+      const aAnual = isBoletimMediaAnual(a)
+      const bAnual = isBoletimMediaAnual(b)
+      if (aAnual !== bAnual) return aAnual ? 1 : -1
       const da = typeof a.dados === 'string' ? JSON.parse(a.dados) : (a.dados || {})
       const db = typeof b.dados === 'string' ? JSON.parse(b.dados) : (b.dados || {})
       const ba = normalizeBimLabel(a.bimestre || da?.bimestre)
@@ -202,7 +208,8 @@ export default function NotasPage() {
     )
   }
 
-  const handleOpenImportModal = () => {
+  const handleOpenImportModal = (mode: 'bimestre' | 'media_anual' = 'bimestre') => {
+    setImportMode(mode)
     setModalOpen(true)
     setCurrentStep('upload')
     setImportData([])
@@ -215,13 +222,19 @@ export default function NotasPage() {
       {/* ── MODAL DE IMPORTAÇÃO (ULTRA PREMIUM) ────────────────── */}
         {modalOpen && (
           <div style={{ position:'fixed', inset:0, background:'rgba(15, 23, 42, 0.75)', backdropFilter: 'blur(4px)', zIndex:2000, display:'flex', alignItems:'center', justifyContent:'center', padding:20 }}>
-            <div style={{ background: '#fff', width:'95%', maxWidth:currentStep === 'preview' ? 1150 : 600, borderRadius: '24px', boxShadow:'0 25px 50px -12px rgba(0,0,0,0.25)', overflow: 'hidden', transition: 'all 0.3s ease' }}>
+            <div style={{ background: '#fff', width:'95%', maxWidth:currentStep === 'preview' ? (importMode === 'media_anual' ? 1280 : 1150) : 600, borderRadius: '24px', boxShadow:'0 25px 50px -12px rgba(0,0,0,0.25)', overflow: 'hidden', transition: 'all 0.3s ease' }}>
               
               {/* Header */}
-              <div style={{ background: 'linear-gradient(135deg, #1e3a8a, #2563eb)', padding: '20px 32px', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ background: importMode === 'media_anual' ? 'linear-gradient(135deg, #0f766e, #0d9488)' : 'linear-gradient(135deg, #1e3a8a, #2563eb)', padding: '20px 32px', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <h2 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: 20, color: '#fff', margin: 0 }}>Importar Notas</h2>
-                  <p style={{ fontSize: '12px', color: 'rgba(255, 255, 255, 0.8)', margin: '2px 0 0 0' }}>Processamento inteligente de boletins.</p>
+                  <h2 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: 20, color: '#fff', margin: 0 }}>
+                    {importMode === 'media_anual' ? 'Importar Média Anual' : 'Importar Notas'}
+                  </h2>
+                  <p style={{ fontSize: '12px', color: 'rgba(255, 255, 255, 0.8)', margin: '2px 0 0 0' }}>
+                    {importMode === 'media_anual'
+                      ? 'Extração direta dos campos da Média Anual (sem cálculos automáticos).'
+                      : 'Processamento inteligente de boletins.'}
+                  </p>
                 </div>
                 <button style={{ border: 'none', background: 'rgba(255,255,255,0.1)', color: '#fff', cursor: 'pointer', width: '32px', height: '32px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setModalOpen(false)}>
                   <X size={16} />
@@ -234,8 +247,14 @@ export default function NotasPage() {
                 {/* Passo 1: Upload */}
                 {currentStep === 'upload' && (
                   <div style={{ textAlign: 'left' }}>
-                    <h3 style={{ fontSize: 16, fontWeight: 700, color: '#0f172a', marginBottom: 4 }}>Importar Notas</h3>
-                    <p style={{ fontSize: 13, color: '#64748b', marginBottom: 16 }}>Selecione um ou mais arquivos PDF de boletins para processar automaticamente.</p>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, color: '#0f172a', marginBottom: 4 }}>
+                      {importMode === 'media_anual' ? 'Importar Média Anual (PDF)' : 'Importar Notas'}
+                    </h3>
+                    <p style={{ fontSize: 13, color: '#64748b', marginBottom: 16 }}>
+                      {importMode === 'media_anual'
+                        ? 'Selecione o PDF oficial de Média Anual para preencher 1º/2º/3º/4º Bim, MS1, RS1, MF1, MS2, RF2, MF2 e Média Final.'
+                        : 'Selecione um ou mais arquivos PDF de boletins para processar automaticamente.'}
+                    </p>
                     
                     <div style={{ position: 'relative', width: '100%', height: '200px', padding: '12px', border: '2px dashed #cbd5e1', borderRadius: '12px', background: '#f8fafc', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, cursor: 'pointer', transition: 'all 0.2s' }}
                          onMouseEnter={e => e.currentTarget.style.borderColor = '#2563eb'}
@@ -410,7 +429,11 @@ export default function NotasPage() {
                                     </div>
                                   </div>
                                   <div style={{ fontSize: 12, color: '#64748b' }}>
-                                    Disciplinas: {data.disciplinas.map((d:any) => `${d.nome} (Média: ${d.mediaF || d.mediaG})`).join(', ')}
+                                    Disciplinas: {data.disciplinas.map((d:any) => (
+                                      importMode === 'media_anual'
+                                        ? `${d.nome} (Média Final: ${d.mediaFinal || '---'})`
+                                        : `${d.nome} (Média: ${(d.mediaG && d.mediaG !== '---') ? d.mediaG : d.mediaF})`
+                                    )).join(', ')}
                                   </div>
                                 </div>
                               </div>
@@ -469,6 +492,9 @@ export default function NotasPage() {
                           </div>
                           
                           <div style={{ padding: '20px', overflowX: 'auto' }}>
+                            {importMode === 'media_anual' ? (
+                              <BoletimAnualTable disciplinas={data.disciplinas || []} variant="preview" />
+                            ) : (
                             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '780px' }}>
                               <thead>
                                 <tr style={{ background: '#1e3a8a', color: '#fff', fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
@@ -514,6 +540,7 @@ export default function NotasPage() {
                                 })}
                               </tbody>
                             </table>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -537,10 +564,10 @@ export default function NotasPage() {
         {/* Modal de Visualização Ultra Moderno */}
         {boletimParaVisualizar && (
           <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, animation: 'fadeIn 0.2s ease' }}>
-            <div style={{ background: '#fff', borderRadius: '24px', width: '980px', maxWidth: '95vw', maxHeight: '88vh', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.1)' }}>
+            <div style={{ background: '#fff', borderRadius: '24px', width: isBoletimMediaAnual(boletimParaVisualizar.conteudo) ? '1160px' : '980px', maxWidth: '95vw', maxHeight: '88vh', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.1)' }}>
               
               {/* Cabeçalho com Gradiente */}
-              <div style={{ background: 'linear-gradient(135deg, #1e40af 0%, #3b82f6 100%)', padding: '24px 32px', color: '#fff', position: 'relative' }}>
+              <div style={{ background: isBoletimMediaAnual(boletimParaVisualizar.conteudo) ? 'linear-gradient(135deg, #0f766e 0%, #0d9488 100%)' : 'linear-gradient(135deg, #1e40af 0%, #3b82f6 100%)', padding: '24px 32px', color: '#fff', position: 'relative' }}>
                 <button 
                   onClick={() => setBoletimParaVisualizar(null)} 
                   style={{ position: 'absolute', top: 20, right: 20, border: 'none', background: 'rgba(255,255,255,0.1)', color: '#fff', width: 32, height: 32, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
@@ -561,6 +588,9 @@ export default function NotasPage() {
               
               {/* Corpo do Modal */}
               <div style={{ padding: '24px', overflowY: 'auto', maxHeight: 'calc(85vh - 140px)', overflowX: 'auto' }}>
+                {isBoletimMediaAnual(boletimParaVisualizar.conteudo) ? (
+                  <BoletimAnualTable disciplinas={boletimParaVisualizar.conteudo?.disciplinas || []} variant="modal" />
+                ) : (
                 <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '0 8px', fontSize: '13px', minWidth: '760px' }}>
                   <thead>
                     <tr style={{ color: '#64748b', fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
@@ -589,6 +619,7 @@ export default function NotasPage() {
                     ))}
                   </tbody>
                 </table>
+                )}
               </div>
             </div>
           </div>
@@ -708,14 +739,24 @@ export default function NotasPage() {
               </p>
             </div>
           </div>
-          <button 
-            className="notas-btn-importar"
-            onClick={handleOpenImportModal}
-            style={{ height: '46px', padding: '0 24px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 6px -1px rgba(37, 99, 235, 0.2)' }}
-          >
-            <Upload size={16} />
-            Importar em Lote
-          </button>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button 
+              className="notas-btn-importar"
+              onClick={() => handleOpenImportModal('media_anual')}
+              style={{ height: '46px', padding: '0 20px', background: '#0d9488', color: '#fff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 6px -1px rgba(13, 148, 136, 0.2)' }}
+            >
+              <Upload size={16} />
+              Importar Média Anual
+            </button>
+            <button 
+              className="notas-btn-importar"
+              onClick={() => handleOpenImportModal('bimestre')}
+              style={{ height: '46px', padding: '0 24px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '12px', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 6px -1px rgba(37, 99, 235, 0.2)' }}
+            >
+              <Upload size={16} />
+              Importar em Lote
+            </button>
+          </div>
         </div>
 
         {/* Barra de Abas Principais */}
@@ -991,6 +1032,9 @@ export default function NotasPage() {
   async function postExtractPdf(batchFile: File): Promise<any[]> {
     const formData = new FormData()
     formData.append('file', batchFile)
+    if (importMode === 'media_anual') {
+      formData.append('mode', 'anual')
+    }
 
     const response = await fetch('/api/boletins/extrair-pdf', {
       method: 'POST',
@@ -1196,7 +1240,8 @@ export default function NotasPage() {
 
         return {
           ...data,
-          bimestre: normalizeBimLabel(data.bimestre),
+          ...(importMode === 'media_anual' ? { tipo: 'media_anual' as const } : {}),
+          bimestre: importMode === 'media_anual' ? 'Média Anual' : normalizeBimLabel(data.bimestre),
           ano: data.ano || anoLetivoSel || turmaObj?.ano || new Date().getFullYear(),
           id: alunoEncontrado?.id || data.codigo,
           codigo: alunoEncontrado ? (alunoEncontrado.matricula || alunoEncontrado.id) : data.codigo,
@@ -1204,6 +1249,14 @@ export default function NotasPage() {
           turma_id: alunoEncontrado?.turma || alunoEncontrado?.turma_id || turmaObj?.id
         }
       })
+
+      if (mappedData.length === 0) {
+        throw new Error(
+          importMode === 'media_anual'
+            ? 'Nenhum boletim de Média Anual foi identificado no PDF enviado.'
+            : 'Nenhum boletim foi identificado no PDF enviado.'
+        )
+      }
       
       setImportData(mappedData)
       setSelectedIndices(new Set(mappedData.map((_: any, idx: number) => idx)))
@@ -1341,7 +1394,17 @@ export default function NotasPage() {
           </button>
           
           <button 
-            onClick={handleOpenImportModal}
+            onClick={() => handleOpenImportModal('media_anual')}
+            style={{ padding: '0 20px', height: '44px', background: '#0d9488', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, transition: 'all 0.2s', boxShadow: '0 4px 6px -1px rgba(13, 148, 136, 0.2)' }}
+            onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
+            onMouseLeave={e => e.currentTarget.style.transform = ''}
+          >
+            <Upload size={18} />
+            Importar Média Anual
+          </button>
+
+          <button 
+            onClick={() => handleOpenImportModal('bimestre')}
             style={{ padding: '0 24px', height: '44px', background: '#2563eb', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, transition: 'all 0.2s', boxShadow: '0 4px 6px -1px rgba(37, 99, 235, 0.2)' }}
             onMouseEnter={e => e.currentTarget.style.transform = 'translateY(-2px)'}
             onMouseLeave={e => e.currentTarget.style.transform = ''}
@@ -1509,10 +1572,11 @@ export default function NotasPage() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {boletins.map((b: any) => {
                         const dados = typeof b.dados === 'string' ? JSON.parse(b.dados) : b.dados
+                        const isAnualItem = isBoletimMediaAnual(b)
                         return (
-                          <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                          <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: isAnualItem ? '#f0fdfa' : '#f8fafc', borderRadius: '8px', border: `1px solid ${isAnualItem ? '#99f6e4' : '#e2e8f0'}` }}>
                             <div>
-                              <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>{dados.bimestre || b.bimestre}</div>
+                              <div style={{ fontSize: 13, fontWeight: 700, color: isAnualItem ? '#0f766e' : '#0f172a' }}>{isAnualItem ? 'Média Anual' : (dados.bimestre || b.bimestre)}</div>
                               <div style={{ fontSize: 11, color: '#64748b' }}>{new Date(b.updated_at || b.created_at).toLocaleDateString('pt-BR')}</div>
                             </div>
                             <div style={{ display: 'flex', gap: 12 }}>
@@ -1797,5 +1861,88 @@ function DiarioNotasSection({
         </div>
       )}
     </div>
+  )
+}
+
+function BoletimAnualTable({
+  disciplinas,
+  variant,
+}: {
+  disciplinas: any[]
+  variant: 'preview' | 'modal'
+}) {
+  const headerBg = variant === 'preview' ? '#0f766e' : '#0d9488'
+  const cols: Array<{ key: string; label: string; highlight?: 'sem' | 'rec' | 'final' }> = [
+    { key: 'bim1', label: '1º Bim' },
+    { key: 'bim2', label: '2º Bim' },
+    { key: 'ms1', label: 'MS1', highlight: 'sem' },
+    { key: 'rs1', label: 'RS1', highlight: 'rec' },
+    { key: 'mf1', label: 'MF1', highlight: 'sem' },
+    { key: 'bim3', label: '3º Bim' },
+    { key: 'bim4', label: '4º Bim' },
+    { key: 'ms2', label: 'MS2', highlight: 'sem' },
+    { key: 'rf2', label: 'RF2', highlight: 'rec' },
+    { key: 'mf2', label: 'MF2', highlight: 'sem' },
+    { key: 'mediaFinal', label: 'Média Final', highlight: 'final' },
+  ]
+
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', minWidth: '940px' }}>
+      <thead>
+        <tr style={{ background: headerBg, color: '#fff', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.35px' }}>
+          <th style={{ padding: '11px 12px', textAlign: 'left', borderRadius: '8px 0 0 0' }}>Componente Curricular</th>
+          {cols.map((c, idx) => (
+            <th
+              key={c.key}
+              style={{
+                padding: '11px 6px',
+                textAlign: 'center',
+                borderRadius: idx === cols.length - 1 ? '0 8px 0 0' : undefined,
+              }}
+            >
+              {c.label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {disciplinas.map((d: any, di: number) => {
+          const isLast = di === disciplinas.length - 1
+          return (
+            <tr
+              key={di}
+              style={{
+                background: di % 2 === 0 ? '#ffffff' : '#f8fafc',
+                borderBottom: isLast ? 'none' : '1px solid #e2e8f0',
+              }}
+            >
+              <td style={{ padding: '10px 12px', fontWeight: 700, color: '#0f172a', fontSize: '12.5px' }}>{d.nome}</td>
+              {cols.map((c) => {
+                const rawVal = c.key === 'rf2' ? (d.rf2 ?? d.rs2 ?? '---') : (d[c.key] ?? '---')
+                const val = String(rawVal || '---')
+                const isDash = val === '---' || val === '-'
+                let color = '#475569'
+                let fontWeight: number = 500
+                if (c.highlight === 'final') {
+                  color = isDash ? '#94a3b8' : '#0f766e'
+                  fontWeight = 800
+                } else if (c.highlight === 'rec') {
+                  color = isDash ? '#94a3b8' : '#d97706'
+                  fontWeight = isDash ? 400 : 700
+                } else if (c.highlight === 'sem') {
+                  color = isDash ? '#94a3b8' : '#1e40af'
+                  fontWeight = isDash ? 400 : 700
+                }
+                return (
+                  <td key={c.key} style={{ padding: '10px 6px', textAlign: 'center', color, fontWeight }}>
+                    {val}
+                  </td>
+                )
+              })}
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
   )
 }

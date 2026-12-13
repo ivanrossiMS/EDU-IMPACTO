@@ -2,13 +2,13 @@
 
 import React from 'react'
 import { motion } from 'framer-motion'
-import { Sparkles, RotateCcw } from 'lucide-react'
+import { Sparkles, RotateCcw, CheckCircle2, AlertTriangle, Award, BookCheck } from 'lucide-react'
 import {
   getNotaEvalMetrics,
   isNotaPendente,
   resolveBonusExibicao,
   resolveMediaExibicao,
-  resolveRecuperacaoAnualLabels,
+  type DisciplinaAnualLancada,
   type NotaEvalTone,
 } from '@/lib/notasEngine'
 
@@ -25,24 +25,7 @@ export interface DisciplinaBimestreItem {
   mediaFNum: number
 }
 
-export interface DisciplinaAnualBimesterItem {
-  bimNum: number
-  bimNome?: string
-  valorStr: string
-  valorNum: number
-  lancado: boolean
-  rec?: any
-}
-
-export interface DisciplinaAnualItem {
-  nome: string
-  bimesters: DisciplinaAnualBimesterItem[]
-  lancadosCount: number
-  totalBims?: number
-  mediaFNum: number
-  mediaAnualFormatada: string
-  isPassed: boolean
-}
+export type DisciplinaAnualItem = DisciplinaAnualLancada
 
 const TONE_PALETTE: Record<
   NotaEvalTone,
@@ -170,6 +153,30 @@ export function DisciplinaNotaCardStyles() {
             grid-template-columns: repeat(4, minmax(0, 1fr));
           }
 
+          .disciplina-pilares-grid[data-cols="5"] {
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 5px;
+          }
+
+          .disciplina-pilares-grid[data-cols="5"] .disciplina-pilar {
+            padding: 7px 6px !important;
+          }
+
+          .disciplina-pilares-grid[data-cols="5"] .disciplina-pilar-label {
+            font-size: 9px !important;
+          }
+
+          .disciplina-pilares-grid[data-cols="5"] .disciplina-pilar-dot {
+            width: 5px !important;
+            height: 5px !important;
+          }
+
+          @container disc-card (max-width: 340px) {
+            .disciplina-pilares-grid[data-cols="5"] {
+              grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+          }
+
           .disciplina-extras-row {
             display: grid;
             gap: 8px;
@@ -211,7 +218,75 @@ export function DisciplinaNotaCardStyles() {
             }
           }
 
-          @media (prefers-reduced-motion: reduce) {
+            .notas-resumo-card {
+              container-type: inline-size;
+              container-name: resumo-card;
+            }
+
+            @container resumo-card (max-width: 430px) {
+              .notas-resumo-card {
+                padding: 14px 14px !important;
+                border-radius: 18px !important;
+                gap: 11px !important;
+              }
+
+              .notas-resumo-header {
+                gap: 8px !important;
+              }
+
+              .notas-resumo-title {
+                font-size: 13px !important;
+              }
+
+              .notas-resumo-sub {
+                font-size: 11px !important;
+              }
+
+              .notas-resumo-status-pill {
+                padding: 4px 9px !important;
+                font-size: 10.5px !important;
+              }
+
+              .notas-resumo-kpis {
+                gap: 8px !important;
+              }
+
+              .notas-resumo-kpi {
+                padding: 10px 11px !important;
+                border-radius: 14px !important;
+                gap: 6px !important;
+              }
+
+              .notas-resumo-kpi-title {
+                font-size: 10px !important;
+              }
+
+              .notas-resumo-kpi-val {
+                font-size: 28px !important;
+              }
+
+              .notas-resumo-kpi-tag {
+                font-size: 10px !important;
+                padding: 2px 6px !important;
+              }
+            }
+
+            @container resumo-card (max-width: 340px) {
+              .notas-resumo-kpi-title {
+                font-size: 9.2px !important;
+              }
+
+              .notas-resumo-kpi-tag {
+                font-size: 9.2px !important;
+                padding: 2px 5px !important;
+              }
+
+              .notas-resumo-kpi-val {
+                font-size: 24px !important;
+              }
+            }
+
+            @media (prefers-reduced-motion: reduce) {
             .disciplina-card {
               transition: none !important;
             }
@@ -290,6 +365,10 @@ export function DisciplinaNotaCardStyles() {
               grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
             }
 
+            .disciplina-pilares-grid[data-cols="5"] {
+              grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+            }
+
             .disciplina-pilar {
               padding: 3px 5px !important;
               border-radius: 5px !important;
@@ -320,10 +399,404 @@ export function DisciplinaNotaCardStyles() {
               border-radius: 5px !important;
               font-size: 8px !important;
             }
+
+            .notas-resumo-card {
+              padding: 10px 14px !important;
+              border-radius: 12px !important;
+              background: #ffffff !important;
+              border: 1px solid #cbd5e1 !important;
+              box-shadow: none !important;
+              gap: 8px !important;
+            }
+
+            .notas-resumo-kpis {
+              gap: 8px !important;
+            }
+
+            .notas-resumo-kpi {
+              padding: 6px 10px !important;
+              border-radius: 8px !important;
+            }
+
+            .notas-resumo-kpi-val {
+              font-size: 20px !important;
+            }
           }
         `,
       }}
     />
+  )
+}
+
+export interface ResumoDesempenhoCardProps {
+  isAnual: boolean
+  acimaCount: number
+  abaixoCount: number
+  totalCount: number
+  periodoLabel: string
+  turmaNome?: string
+  className?: string
+}
+
+/**
+ * Card moderno de resumo por disciplina para os pais/responsáveis,
+ * destacando exclusivamente as quantidades de disciplinas acima e abaixo da média (≥ 7,0).
+ */
+export function ResumoDesempenhoCard({
+  isAnual,
+  acimaCount,
+  abaixoCount,
+  totalCount,
+  periodoLabel,
+  turmaNome,
+  className = 'notas-modal-resumo',
+}: ResumoDesempenhoCardProps) {
+  const avaliadasCount = acimaCount + abaixoCount
+  const hasAbaixo = abaixoCount > 0
+  const pctAcima = avaliadasCount > 0 ? Math.round((acimaCount / avaliadasCount) * 100) : 0
+
+  const pctAbaixo = avaliadasCount > 0 ? Math.max(0, 100 - pctAcima) : 0
+
+  const headerAccent = hasAbaixo
+    ? abaixoCount >= 3
+      ? {
+          surface: 'linear-gradient(135deg, #ffffff 0%, #fff7ed 55%, #fef2f2 100%)',
+          border: '#fed7aa',
+          iconBg: '#ffedd5',
+          iconColor: '#ea580c',
+          pillBorder: '#fdba74',
+          pillColor: '#c2410c',
+          pillText: `${abaixoCount} em atenção`,
+        }
+      : {
+          surface: 'linear-gradient(135deg, #ffffff 0%, #fffbeb 100%)',
+          border: '#fde68a',
+          iconBg: '#fef3c7',
+          iconColor: '#d97706',
+          pillBorder: '#fcd34d',
+          pillColor: '#b45309',
+          pillText: `${abaixoCount} abaixo`,
+        }
+    : {
+        surface: 'linear-gradient(135deg, #ffffff 0%, #ecfdf5 65%, #eff6ff 100%)',
+        border: '#a7f3d0',
+        iconBg: '#d1fae5',
+        iconColor: '#059669',
+        pillBorder: '#6ee7b7',
+        pillColor: '#047857',
+        pillText: avaliadasCount > 0 ? '100% na média' : 'Aguardando',
+      }
+
+  return (
+    <div
+      className={`notas-resumo-card ${className}`}
+      style={{
+        padding: '16px 18px',
+        background: headerAccent.surface,
+        color: '#0f172a',
+        borderRadius: 20,
+        border: `1px solid ${headerAccent.border}`,
+        position: 'relative',
+        overflow: 'hidden',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        flexShrink: 0,
+        boxShadow: '0 6px 24px rgba(15, 23, 42, 0.04)',
+      }}
+    >
+      {/* Topo: Título + Badge de situação na mesma linha */}
+      <div
+        className="notas-resumo-header"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          position: 'relative',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+          <div
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 10,
+              background: headerAccent.iconBg,
+              color: headerAccent.iconColor,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            {hasAbaixo ? <BookCheck size={16} /> : <Award size={16} />}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div
+              className="notas-resumo-title"
+              style={{
+                fontWeight: 800,
+                fontSize: 13.5,
+                color: '#0f172a',
+                letterSpacing: '-0.01em',
+                lineHeight: 1.2,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {isAnual ? 'Resumo Anual' : 'Resumo do Período'}
+            </div>
+            <div
+              className="notas-resumo-sub"
+              style={{
+                fontSize: 11.5,
+                color: '#64748b',
+                fontWeight: 500,
+                marginTop: 2,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {avaliadasCount > 0
+                ? `${avaliadasCount} avaliadas • Mín. 7,0`
+                : `${totalCount} ${totalCount === 1 ? 'disciplina' : 'disciplinas'} • Mín. 7,0`}
+            </div>
+          </div>
+        </div>
+
+        <span
+          className="notas-resumo-status-pill"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '5px 11px',
+            borderRadius: 999,
+            background: '#ffffff',
+            border: `1px solid ${headerAccent.pillBorder}`,
+            color: headerAccent.pillColor,
+            fontSize: 11,
+            fontWeight: 800,
+            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
+          }}
+        >
+          {hasAbaixo ? <AlertTriangle size={12.5} /> : <CheckCircle2 size={12.5} />}
+          {headerAccent.pillText}
+        </span>
+      </div>
+
+      {/* Destaques: Acima da Média vs Abaixo da Média (layout simétrico 2 linhas por card) */}
+      <div
+        className="notas-resumo-kpis"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          gap: 10,
+          position: 'relative',
+        }}
+      >
+        {/* Bloco Acima da Média */}
+        <div
+          className="notas-resumo-kpi"
+          style={{
+            background: 'linear-gradient(135deg, #ffffff 0%, #ecfdf5 100%)',
+            border: '1.5px solid #a7f3d0',
+            borderRadius: 15,
+            padding: '11px 14px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            boxShadow: '0 2px 10px rgba(16, 185, 129, 0.06)',
+            minWidth: 0,
+          }}
+        >
+          <div
+            className="notas-resumo-kpi-title"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 10.5,
+              fontWeight: 800,
+              textTransform: 'uppercase',
+              letterSpacing: '0.03em',
+              color: '#047857',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <CheckCircle2 size={13} style={{ flexShrink: 0 }} />
+            <span>Acima da Média</span>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'space-between',
+              gap: 6,
+            }}
+          >
+            <span
+              className="notas-resumo-kpi-val"
+              style={{
+                fontSize: 32,
+                fontWeight: 900,
+                fontFamily: 'Outfit, sans-serif',
+                fontVariantNumeric: 'tabular-nums',
+                lineHeight: 1,
+                color: '#047857',
+              }}
+            >
+              {acimaCount}
+            </span>
+
+            <span
+              className="notas-resumo-kpi-tag"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: '#047857',
+                background: '#d1fae5',
+                padding: '2px 7px',
+                borderRadius: 999,
+                whiteSpace: 'nowrap',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              ≥ 7,0 • {pctAcima}%
+            </span>
+          </div>
+        </div>
+
+        {/* Bloco Abaixo da Média */}
+        <div
+          className="notas-resumo-kpi"
+          style={{
+            background: hasAbaixo
+              ? 'linear-gradient(135deg, #ffffff 0%, #fef2f2 100%)'
+              : '#ffffff',
+            border: `1.5px solid ${hasAbaixo ? '#fecaca' : '#e2e8f0'}`,
+            borderRadius: 15,
+            padding: '11px 14px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            boxShadow: hasAbaixo ? '0 2px 10px rgba(239, 68, 68, 0.06)' : 'none',
+            minWidth: 0,
+          }}
+        >
+          <div
+            className="notas-resumo-kpi-title"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 10.5,
+              fontWeight: 800,
+              textTransform: 'uppercase',
+              letterSpacing: '0.03em',
+              color: hasAbaixo ? '#dc2626' : '#64748b',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+            <span>Abaixo da Média</span>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'space-between',
+              gap: 6,
+            }}
+          >
+            <span
+              className="notas-resumo-kpi-val"
+              style={{
+                fontSize: 32,
+                fontWeight: 900,
+                fontFamily: 'Outfit, sans-serif',
+                fontVariantNumeric: 'tabular-nums',
+                lineHeight: 1,
+                color: hasAbaixo ? '#dc2626' : '#94a3b8',
+              }}
+            >
+              {abaixoCount}
+            </span>
+
+            <span
+              className="notas-resumo-kpi-tag"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: hasAbaixo ? '#dc2626' : '#64748b',
+                background: hasAbaixo ? '#fee2e2' : '#f1f5f9',
+                padding: '2px 7px',
+                borderRadius: 999,
+                whiteSpace: 'nowrap',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              &lt; 7,0{avaliadasCount > 0 ? ` • ${pctAbaixo}%` : ''}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Barra proporcional Acima vs Abaixo */}
+      {avaliadasCount > 0 && (
+        <div
+          aria-hidden="true"
+          style={{
+            width: '100%',
+            height: 6,
+            borderRadius: 999,
+            background: hasAbaixo ? '#fee2e2' : '#d1fae5',
+            overflow: 'hidden',
+            display: 'flex',
+          }}
+        >
+          <div
+            style={{
+              width: `${pctAcima}%`,
+              height: '100%',
+              background: 'linear-gradient(90deg, #10b981 0%, #059669 100%)',
+              borderRadius: 999,
+              transition: 'width 0.5s ease',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Rodapé de metadados */}
+      <div
+        className="notas-modal-resumo-periodo"
+        style={{
+          fontSize: 11.5,
+          color: '#64748b',
+          fontWeight: 500,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 6,
+          paddingTop: 8,
+          borderTop: '1px solid rgba(15, 23, 42, 0.06)',
+          position: 'relative',
+        }}
+      >
+        <span>{periodoLabel}</span>
+        {turmaNome && (
+          <span style={{ fontWeight: 600, color: '#475569' }}>Turma: {turmaNome}</span>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -486,7 +959,7 @@ export function DisciplinaBimestreCard({
   index: number
   printClass?: 'print-disciplina-item' | 'notas-modal-disciplina-item'
 }) {
-  const mediaExibicao = resolveMediaExibicao(d.mediaF, d.mediaG)
+  const mediaExibicao = resolveMediaExibicao(d.mediaG, d.mediaF)
   const isMediaPendente = mediaExibicao === 'Pendente'
   const isPassed = d.mediaFNum >= 7.0
   const theme = getCardStateTheme(isMediaPendente, isPassed)
@@ -822,13 +1295,72 @@ export function DisciplinaAnualCard({
   index: number
   printClass?: 'print-disciplina-item' | 'notas-modal-disciplina-item'
 }) {
-  const isMediaPendente = d.lancadosCount === 0 || isNotaPendente(d.mediaAnualFormatada)
-  const theme = getCardStateTheme(isMediaPendente, d.isPassed)
-  const mainPct = isMediaPendente ? 0 : Math.max(0, Math.min(d.mediaFNum * 10, 100))
+  const isMediaPendente = d.isPending || isNotaPendente(d.mediaFinalDisplay)
+  const isDispensado = d.isDispensado
+  const theme = isDispensado
+    ? {
+        ...getCardStateTheme(true, false),
+        pillLabel: 'Dispensado',
+      }
+    : getCardStateTheme(isMediaPendente, d.isPassed)
+  const mainPct =
+    isMediaPendente || isDispensado || d.mediaFNum === null
+      ? 0
+      : Math.max(0, Math.min(d.mediaFNum * 10, 100))
   const delayBase = Math.min(index * 0.025, 0.35)
 
-  const bimsWithRec = d.bimesters.filter((b) => !isNotaPendente(b.rec))
-  const pilarDots = ['#0ea5e9', '#6366f1', '#8b5cf6', '#06b6d4']
+  const sem1Items = [
+    { key: 'bim1', label: '1º Bim', val: d.bim1, dot: '#0ea5e9', isRec: false },
+    { key: 'bim2', label: '2º Bim', val: d.bim2, dot: '#6366f1', isRec: false },
+    { key: 'ms1', label: 'MS1', val: d.ms1, dot: '#2563eb', isRec: false },
+    { key: 'rs1', label: 'RS1', val: d.rs1, dot: '#d97706', isRec: true },
+    { key: 'mf1', label: 'MF1', val: d.mf1, dot: '#0d9488', isRec: false },
+  ].filter((item) => !isNotaPendente(item.val))
+
+  const sem2Items = [
+    { key: 'bim3', label: '3º Bim', val: d.bim3, dot: '#0ea5e9', isRec: false },
+    { key: 'bim4', label: '4º Bim', val: d.bim4, dot: '#6366f1', isRec: false },
+    { key: 'ms2', label: 'MS2', val: d.ms2, dot: '#2563eb', isRec: false },
+    { key: 'rf2', label: 'RF2', val: d.rf2, dot: '#d97706', isRec: true },
+    { key: 'mf2', label: 'MF2', val: d.mf2, dot: '#0d9488', isRec: false },
+  ].filter((item) => !isNotaPendente(item.val))
+
+  const renderSemesterBlock = (
+    title: string,
+    items: typeof sem1Items,
+    offsetDelay: number
+  ) => {
+    if (items.length === 0) return null
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div
+          style={{
+            fontSize: 9.5,
+            fontWeight: 800,
+            letterSpacing: '0.05em',
+            textTransform: 'uppercase',
+            color: '#64748b',
+          }}
+        >
+          {title}
+        </div>
+        <div
+          className="disciplina-pilares-grid"
+          data-cols={String(Math.min(5, Math.max(1, items.length)))}
+        >
+          {items.map((item, idx) => (
+            <EvaluationPillar
+              key={item.key}
+              label={item.label}
+              dotColor={item.dot}
+              val={item.val}
+              delay={delayBase + offsetDelay + idx * 0.03}
+            />
+          ))}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <motion.article
@@ -926,9 +1458,6 @@ export function DisciplinaAnualCard({
                 />
                 {theme.pillLabel}
               </span>
-              <span style={{ fontSize: 10, fontWeight: 600, color: '#94a3b8' }}>
-                {d.lancadosCount} {d.lancadosCount === 1 ? 'bimestre' : 'bimestres'}
-              </span>
             </div>
           </div>
 
@@ -958,7 +1487,7 @@ export function DisciplinaAnualCard({
                 marginBottom: 1,
               }}
             >
-              Média Anual
+              Média Final
             </span>
             <span
               className="disciplina-card-media-val notas-disciplina-grade-val"
@@ -971,137 +1500,21 @@ export function DisciplinaAnualCard({
                 lineHeight: 1.05,
               }}
             >
-              {isMediaPendente ? 'Pendente' : d.mediaAnualFormatada}
+              {isMediaPendente ? 'Pendente' : d.mediaFinalDisplay}
             </span>
           </div>
         </div>
 
         <MainProgressBar
           pct={mainPct}
-          isPending={isMediaPendente}
-          isZeroScore={!isMediaPendente && d.mediaFNum === 0}
+          isPending={isMediaPendente || isDispensado}
+          isZeroScore={!isMediaPendente && !isDispensado && d.mediaFNum === 0}
           fill={theme.mainBarFill}
           delay={delayBase + 0.08}
         />
 
-        {/* Responsive Pillars per Bimestre */}
-        <div
-          className="disciplina-pilares-grid"
-          data-cols={d.bimesters.length >= 4 ? '4' : String(Math.max(1, d.bimesters.length))}
-        >
-          {d.bimesters.map((b, bIdx) => (
-            <EvaluationPillar
-              key={b.bimNum}
-              label={`${b.bimNum}º Bim`}
-              dotColor={pilarDots[bIdx % pilarDots.length]}
-              val={b.lancado ? b.valorStr : null}
-              delay={delayBase + 0.1 + bIdx * 0.04}
-            />
-          ))}
-        </div>
-
-        {/* Separated Semestral Recuperação Chips when present */}
-        {bimsWithRec.length > 0 && (
-          <div
-            className="disciplina-extras-row disciplina-extras-row--anual"
-            data-cols={bimsWithRec.length > 1 ? '2' : '1'}
-            style={{ marginTop: 'auto' }}
-          >
-            {bimsWithRec.map((b) => {
-              const recMetrics = getNotaEvalMetrics(b.rec)
-              const isDualRec = bimsWithRec.length > 1
-              const { chipLabel, tooltip } = resolveRecuperacaoAnualLabels(
-                b.bimNum,
-                recMetrics.display,
-                b.bimNome
-              )
-
-              return (
-                <div
-                  key={`rec-${b.bimNum}`}
-                  title={tooltip}
-                  className="disciplina-extra-chip"
-                  style={{
-                    background: '#fffbeb',
-                    border: '1px solid #fde68a',
-                    borderRadius: 10,
-                    padding: isDualRec ? '6px 8px' : '6px 9px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                    minInlineSize: 0,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: isDualRec ? 4 : 6,
-                    }}
-                  >
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: isDualRec ? 3 : 4,
-                        fontSize: isDualRec ? 9.5 : 10,
-                        fontWeight: 700,
-                        color: '#b45309',
-                        whiteSpace: 'nowrap',
-                        minInlineSize: 0,
-                      }}
-                    >
-                      <RotateCcw size={isDualRec ? 9.5 : 10} style={{ flexShrink: 0 }} />
-                      {chipLabel}
-                    </span>
-                    <strong
-                      style={{
-                        fontSize: isDualRec ? 10.5 : 11,
-                        fontWeight: 800,
-                        color: recMetrics.score !== null && recMetrics.score >= 7.0 ? '#047857' : '#d97706',
-                        fontVariantNumeric: 'tabular-nums',
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {recMetrics.display}
-                    </strong>
-                  </div>
-
-                  {!recMetrics.isFalta && (
-                    <div
-                      className="disciplina-rec-bar"
-                      aria-hidden="true"
-                      style={{
-                        width: '100%',
-                        height: 3,
-                        borderRadius: 999,
-                        background: '#fef3c7',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${recMetrics.pct}%` }}
-                        transition={{ duration: 0.65, ease: 'easeOut', delay: delayBase + 0.22 }}
-                        style={{
-                          height: '100%',
-                          borderRadius: 999,
-                          background:
-                            recMetrics.score !== null && recMetrics.score >= 7.0
-                              ? '#10b981'
-                              : '#f59e0b',
-                          minWidth: recMetrics.pct === 0 ? 4 : undefined,
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+        {renderSemesterBlock('1º Semestre', sem1Items, 0.1)}
+        {renderSemesterBlock('2º Semestre', sem2Items, 0.16)}
       </div>
     </motion.article>
   )

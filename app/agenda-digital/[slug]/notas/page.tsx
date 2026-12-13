@@ -6,8 +6,8 @@ import { useState, useMemo, useEffect, useRef } from 'react'
 import { useApp } from '@/lib/context'
 import { useParams, useSearchParams } from 'next/navigation'
 import { 
-  GraduationCap, Download, ChevronRight, ChevronDown, TrendingUp, TrendingDown, 
-  AlertCircle, FileText, BarChart2, Sparkles, AlertTriangle, CheckCircle2, AlertOctagon,
+  GraduationCap, Download, ChevronRight, ChevronDown,
+  AlertCircle, FileText, BarChart2, Sparkles,
   Calculator, Loader2
 } from 'lucide-react'
 import { EmptyStateCard } from '../../components/EmptyStateCard'
@@ -18,15 +18,17 @@ import { useApiQuery } from '@/hooks/useApi'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
 import {
-  parseNotaValor,
-  calcularDiagnosticoPedagogico,
-  arredondarMediaImpacto,
-  calcularMediaAnualDisciplina,
+  isBoletimMediaAnual,
+  isNotaDispensada,
+  resolveDisciplinaMediaAnualImportada,
+  resolveMediaBimestreAgenda,
+  type DisciplinaAnualLancada,
 } from '@/lib/notasEngine'
 import {
   DisciplinaBimestreCard,
   DisciplinaAnualCard,
   DisciplinaNotaCardStyles,
+  ResumoDesempenhoCard,
 } from '../../components/DisciplinaNotaCard'
 
 export default function ADNotasPage({ params }: { params: any }) {
@@ -193,15 +195,30 @@ export default function ADNotasPage({ params }: { params: any }) {
       if (target.nomeTurma && target.nomeTurma !== selectedTurma) {
         setSelectedTurma(target.nomeTurma);
       }
-      setSelectedBimestreId(target.id);
+      setSelectedBimestreId(isBoletimMediaAnual(target) ? 'media_anual' : target.id);
     }
   }, [queryItemId, todosBoletins, selectedYear, selectedTurma]);
 
-  // Extract periods (bimestres) available for selected Turma
+  const boletimMediaAnual = useMemo(() => {
+    if (!boletins.length || !selectedTurma) return null;
+    const candidatos = boletins.filter(
+      (b: any) => b.nomeTurma === selectedTurma && isBoletimMediaAnual(b)
+    );
+    if (candidatos.length === 0) return null;
+    return [...candidatos].sort(
+      (a: any, b: any) =>
+        new Date(b.updated_at || b.created_at || 0).getTime() -
+        new Date(a.updated_at || a.created_at || 0).getTime()
+    )[0];
+  }, [boletins, selectedTurma]);
+
+  // Extract periods (bimestres) available for selected Turma (exclui o registro de Média Anual)
   const bimestresDisponiveis = useMemo(() => {
     if (!boletins.length || !selectedTurma) return []
     
-    const boletinsTurma = boletins.filter((b: any) => b.nomeTurma === selectedTurma);
+    const boletinsTurma = boletins.filter(
+      (b: any) => b.nomeTurma === selectedTurma && !isBoletimMediaAnual(b)
+    );
     const sorted = [...boletinsTurma].sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     
     const res = [];
@@ -218,8 +235,12 @@ export default function ADNotasPage({ params }: { params: any }) {
 
   // Auto-select "Média Anual" por padrão ao carregar (ou o bimestre específico via ?id=...)
   useEffect(() => {
-    if (bimestresDisponiveis.length > 0) {
+    if (bimestresDisponiveis.length > 0 || boletimMediaAnual) {
       if (queryItemId) {
+        if (boletimMediaAnual && String(boletimMediaAnual.id) === String(queryItemId)) {
+          if (selectedBimestreId !== 'media_anual') setSelectedBimestreId('media_anual')
+          return
+        }
         const target = bimestresDisponiveis.find((b: any) => String(b.id) === String(queryItemId))
         if (target) {
           if (selectedBimestreId !== target.id) setSelectedBimestreId(target.id)
@@ -231,7 +252,7 @@ export default function ADNotasPage({ params }: { params: any }) {
         setSelectedBimestreId('media_anual')
       }
     }
-  }, [bimestresDisponiveis, selectedBimestreId, queryItemId])
+  }, [bimestresDisponiveis, boletimMediaAnual, selectedBimestreId, queryItemId])
 
   const isMediaAnual = selectedBimestreId === 'media_anual'
 
@@ -243,104 +264,25 @@ export default function ADNotasPage({ params }: { params: any }) {
     return seen.size
   }, [bimestresDisponiveis])
 
-  // Cálculo da Média Anual de todas as disciplinas com base nos bimestres lançados
-  const disciplinasAnuais = useMemo(() => {
-    if (!isMediaAnual || !boletins.length || bimestresDisponiveis.length === 0) return []
+  // Média Anual exibe exclusivamente os dados importados/lançados no envio de Média Anual (sem somar bimestres)
+  const disciplinasAnuais = useMemo<DisciplinaAnualLancada[]>(() => {
+    if (!isMediaAnual || !boletimMediaAnual?.parsedDados?.disciplinas) return []
+    return boletimMediaAnual.parsedDados.disciplinas
+      .filter((d: any) => d?.nome)
+      .map((d: any) => resolveDisciplinaMediaAnualImportada(d))
+  }, [isMediaAnual, boletimMediaAnual])
 
-    const discMap = new Map<string, {
-      nome: string
-      bimesters: {
-        bimNum: number
-        bimNome: string
-        valorStr: string
-        valorNum: number
-        lancado: boolean
-        avm?: any
-        avb?: any
-        simulado?: any
-        bonus?: any
-        rec?: any
-      }[]
-    }>()
-
-    const seenBims = new Set<number>()
-    const uniqueBims = bimestresDisponiveis.filter((b: any) => {
-      if (seenBims.has(b.bimNum)) return false
-      seenBims.add(b.bimNum)
-      return true
-    })
-
-    for (const b of uniqueBims) {
-      const discList = b.dados?.disciplinas || []
-      for (const d of discList) {
-        if (!d.nome) continue
-        const normKey = d.nome.trim().toUpperCase()
-        if (!discMap.has(normKey)) {
-          discMap.set(normKey, {
-            nome: d.nome.trim(),
-            bimesters: []
-          })
-        }
-
-        const entry = discMap.get(normKey)!
-        // Prioriza a média final do bimestre (mediaF) com fallback para mediaG
-        const rawVal = d.mediaF && d.mediaF !== '---' ? d.mediaF : (d.mediaG || '')
-        const strVal = String(rawVal).trim()
-        const isLancado = strVal !== '' && strVal !== '---' && strVal !== '-'
-        const num = parseNotaValor(strVal)
-
-        entry.bimesters.push({
-          bimNum: b.bimNum,
-          bimNome: b.nome,
-          valorStr: isLancado ? strVal : '—',
-          valorNum: num,
-          lancado: isLancado,
-          avm: d.avm,
-          avb: d.avb,
-          simulado: d.simulado,
-          bonus: d.pntBonu || d.bonus,
-          rec: d.rec
-        })
-      }
-    }
-
-    const list: any[] = []
-    discMap.forEach((entry) => {
-      const sortedBims = [...entry.bimesters].sort((a, b) => a.bimNum - b.bimNum)
-      const lancados = sortedBims.filter(b => b.lancado)
-
-      const calculo = calcularMediaAnualDisciplina(sortedBims)
-
-      list.push({
-        nome: entry.nome,
-        bimesters: sortedBims,
-        lancadosCount: lancados.length,
-        totalBims: uniqueBims.length,
-        mediaFNum: calculo.mediaFNum,
-        mediaAnualFormatada: calculo.mediaAnualFormatada,
-        isPassed: calculo.mediaFNum >= 7.0,
-        calculoDetalhes: calculo
-      })
-    })
-
-    return list.sort((a, b) => a.nome.localeCompare(b.nome))
-  }, [isMediaAnual, boletins, bimestresDisponiveis])
+  const disciplinasAnuaisAcima = useMemo(() => {
+    return disciplinasAnuais.filter(
+      (d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.mediaFNum >= 7.0
+    )
+  }, [disciplinasAnuais])
 
   const disciplinasAnuaisAbaixo = useMemo(() => {
-    return disciplinasAnuais.filter(d => d.mediaFNum < 7.0)
+    return disciplinasAnuais.filter(
+      (d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.mediaFNum < 7.0
+    )
   }, [disciplinasAnuais])
-
-  const mediaGlobalAnual = useMemo(() => {
-    if (!disciplinasAnuais.length) return 0
-    const sum = disciplinasAnuais.reduce((acc, curr) => acc + curr.mediaFNum, 0)
-    const avg = sum / disciplinasAnuais.length
-    return isNaN(avg) ? 0 : arredondarMediaImpacto(avg)
-  }, [disciplinasAnuais])
-
-  const diagnosticoAnual = useMemo(() => {
-    if (!disciplinasAnuais.length) return null
-    return calcularDiagnosticoPedagogico(mediaGlobalAnual, disciplinasAnuaisAbaixo.length, disciplinasAnuais.length)
-  }, [disciplinasAnuais, mediaGlobalAnual, disciplinasAnuaisAbaixo])
 
   useEffect(() => {
     if (!aluno?.id || boletins.length === 0) return;
@@ -387,31 +329,23 @@ export default function ADNotasPage({ params }: { params: any }) {
   const disciplinas = useMemo(() => {
     if (!boletimAtual || !boletimAtual.dados || !boletimAtual.dados.disciplinas) return []
     return boletimAtual.dados.disciplinas.map((d: any) => {
-      const val = String(d.mediaF && d.mediaF !== '---' ? d.mediaF : (d.mediaG || '')).trim()
-      const num = parseNotaValor(val)
+      const { display, num } = resolveMediaBimestreAgenda(d)
+      const isEvaluated = display !== 'Pendente' && !isNotaDispensada(display)
       return {
         ...d,
-        mediaFNum: num
+        mediaFNum: num,
+        isEvaluated,
       }
     })
   }, [boletimAtual])
 
+  const disciplinasAcima = useMemo(() => {
+    return disciplinas.filter((d: any) => d.isEvaluated && d.mediaFNum >= 7.0)
+  }, [disciplinas])
+
   const disciplinasAbaixo = useMemo(() => {
-    return disciplinas.filter((d: any) => d.mediaFNum < 7.0)
+    return disciplinas.filter((d: any) => d.isEvaluated && d.mediaFNum < 7.0)
   }, [disciplinas])
-
-  const mediaGlobal = useMemo(() => {
-     if (!disciplinas.length) return 0
-     const sum = disciplinas.reduce((acc: number, curr: any) => acc + curr.mediaFNum, 0)
-     return parseFloat((sum / disciplinas.length).toFixed(1))
-  }, [disciplinas])
-
-  const diagnostico = useMemo(() => {
-    if (!disciplinas.length) return null
-    return calcularDiagnosticoPedagogico(mediaGlobal, disciplinasAbaixo.length, disciplinas.length)
-  }, [mediaGlobal, disciplinasAbaixo, disciplinas])
-
-  const isAcima = mediaGlobal >= 7.0
 
   const [boletimImageModalOpen, setBoletimImageModalOpen] = useState(false)
   const [boletimImageData, setBoletimImageData] = useState<GeneratedBoletimImage | null>(null)
@@ -458,8 +392,8 @@ export default function ADNotasPage({ params }: { params: any }) {
         isMediaAnual,
         periodoTitulo: isMediaAnual ? 'Média Anual' : (boletimAtual?.originalTitle || 'Boletim'),
         totalBimestresLancados,
-        mediaGlobal: isMediaAnual ? mediaGlobalAnual : mediaGlobal,
-        diagnostico: isMediaAnual ? diagnosticoAnual : diagnostico,
+        acimaCount: isMediaAnual ? disciplinasAnuaisAcima.length : disciplinasAcima.length,
+        abaixoCount: isMediaAnual ? disciplinasAnuaisAbaixo.length : disciplinasAbaixo.length,
         disciplinasBimestre: disciplinas,
         disciplinasAnuais,
       })
@@ -751,7 +685,7 @@ export default function ADNotasPage({ params }: { params: any }) {
         </div>
 
         {/* Bimestres Segmented Control */}
-        {bimestresDisponiveis.length > 0 && (
+        {(bimestresDisponiveis.length > 0 || !!boletimMediaAnual) && (
           <div
             className="ad-bimestres-tablist"
             role="tablist"
@@ -785,7 +719,7 @@ export default function ADNotasPage({ params }: { params: any }) {
               tabIndex={isMediaAnual ? 0 : -1}
               className={`ad-bimestre-tab ad-bimestre-tab--anual${isMediaAnual ? ' is-selected' : ''}`}
               onClick={() => setSelectedBimestreId('media_anual')}
-              title="Calcular e visualizar a média anual das disciplinas com base nos bimestres lançados"
+              title="Visualizar os dados lançados no boletim de Média Anual"
             >
               <Calculator size={13.5} strokeWidth={2.4} className="ad-bimestre-anual-icon" aria-hidden="true" />
               <span>Média Anual</span>
@@ -831,116 +765,23 @@ export default function ADNotasPage({ params }: { params: any }) {
                 <Calculator size={28} color="#2563eb" />
               </div>
               <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: '#0f172a' }}>
-                Nenhum bimestre lançado para cálculo
+                Nenhum boletim de Média Anual lançado
               </h3>
               <p style={{ fontSize: 14, color: '#64748b', margin: 0, maxWidth: 360 }}>
-                Ainda não há notas bimestrais lançadas para computar a média anual.
+                Os dados da Média Anual aparecerão aqui apenas após o envio do boletim anual pela escola.
               </p>
             </div>
           ) : (
             <div className="print-main-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: 24, marginBottom: 32 }}>
-              {/* Card Resumo Global Anual */}
-              <div
+              <ResumoDesempenhoCard
+                isAnual
+                acimaCount={disciplinasAnuaisAcima.length}
+                abaixoCount={disciplinasAnuaisAbaixo.length}
+                totalCount={disciplinasAnuais.length}
+                periodoLabel="Boletim Oficial de Média Anual"
+                turmaNome={selectedTurma}
                 className="print-global-card"
-                style={{
-                  padding: '16px 20px',
-                  background: diagnosticoAnual?.cardBg || 'linear-gradient(135deg, #ffffff 0%, #eff6ff 100%)',
-                  color: '#0f172a',
-                  borderRadius: 20,
-                  border: `1px solid ${diagnosticoAnual?.cardBorder || '#e0e7ff'}`,
-                  position: 'relative',
-                  overflow: 'hidden',
-                  boxShadow: '0 4px 16px rgba(0,0,0,0.03)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                  animation: 'adFadeIn 0.2s ease'
-                }}
-              >
-
-                {/* Top Row: Média Global à esquerda + Card de Rendimento à direita (sempre lado a lado) */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, position: 'relative' }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
-                      <div style={{ width: 26, height: 26, borderRadius: 8, background: diagnosticoAnual?.iconBg || '#dbeafe', color: diagnosticoAnual?.iconColor || '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <Calculator size={14} />
-                      </div>
-                      <div style={{ fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8, fontSize: 11, color: '#64748b' }}>
-                        Média Global Anual
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                      <div className="print-media-value" style={{ fontSize: 44, fontWeight: 900, fontFamily: 'Outfit, sans-serif', lineHeight: 1, color: diagnosticoAnual?.valueColor || '#1e3a8a', letterSpacing: '-1px' }}>
-                        {mediaGlobalAnual.toFixed(1)}
-                      </div>
-                      <div style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>
-                        / 10.0
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card de Rendimento (ao lado da Média Global) */}
-                  <div style={{
-                    padding: '8px 14px',
-                    background: '#ffffff',
-                    borderRadius: 14,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 3,
-                    border: `1px solid ${diagnosticoAnual?.badgeBorder || 'rgba(0,0,0,0.06)'}`,
-                    boxShadow: '0 2px 10px rgba(0,0,0,0.04)',
-                    flexShrink: 0,
-                    textAlign: 'center'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                      {diagnosticoAnual?.tipo === 'adequado' ? (
-                        <TrendingUp size={16} color={diagnosticoAnual.badgeColor} />
-                      ) : diagnosticoAnual?.tipo === 'insuficiente' ? (
-                        <TrendingDown size={16} color={diagnosticoAnual.badgeColor} />
-                      ) : diagnosticoAnual?.tipo === 'critico' ? (
-                        <AlertOctagon size={16} color={diagnosticoAnual.badgeColor} />
-                      ) : (
-                        <AlertTriangle size={16} color={diagnosticoAnual?.badgeColor || '#d97706'} />
-                      )}
-                      <span style={{ fontSize: 12, fontWeight: 800, color: diagnosticoAnual?.badgeColor || '#059669', whiteSpace: 'nowrap' }}>
-                        {diagnosticoAnual?.badgeText}
-                      </span>
-                    </div>
-                    <span style={{ fontSize: 10, fontWeight: 600, color: '#64748b', whiteSpace: 'nowrap' }}>
-                      {disciplinasAnuaisAbaixo.length === 0
-                        ? '100% na média'
-                        : `${disciplinasAnuaisAbaixo.length} disc. < 7.0`}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Linha Inferior: Metadados do período e turma */}
-                <div style={{
-                  fontSize: 11.5,
-                  color: '#64748b',
-                  fontWeight: 500,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 4,
-                  paddingTop: 8,
-                  borderTop: '1px solid rgba(0,0,0,0.05)',
-                  position: 'relative'
-                }}>
-                  <span>
-                    Média acumulada dos {totalBimestresLancados} {totalBimestresLancados === 1 ? 'bimestre lançado' : 'bimestres lançados'}
-                  </span>
-                  {selectedTurma && (
-                    <span style={{ fontWeight: 600, color: '#475569' }}>
-                      Turma: {selectedTurma}
-                    </span>
-                  )}
-                </div>
-              </div>
+              />
 
 
               {/* Tabela de Disciplinas Anuais */}
@@ -955,7 +796,7 @@ export default function ADNotasPage({ params }: { params: any }) {
                     </h3>
                   </div>
                   <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>
-                    Base: {totalBimestresLancados} {totalBimestresLancados === 1 ? 'bimestre lançado' : 'bimestres lançados'}
+                    Envio oficial de Média Anual
                   </span>
                 </div>
 
@@ -975,108 +816,15 @@ export default function ADNotasPage({ params }: { params: any }) {
         ) : (
           boletimAtual && (
             <div className="print-main-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: 24, marginBottom: 32 }}>
-              {/* Card Resumo Global com Diagnóstico Pedagógico */}
-              <div
+              <ResumoDesempenhoCard
+                isAnual={false}
+                acimaCount={disciplinasAcima.length}
+                abaixoCount={disciplinasAbaixo.length}
+                totalCount={disciplinas.length}
+                periodoLabel={`Referente ao ${boletimAtual.originalTitle}${boletimAtual.dados.ano ? ` de ${boletimAtual.dados.ano}` : ''}`}
+                turmaNome={boletimAtual.nomeTurma}
                 className="print-global-card"
-                style={{ 
-                  padding: '16px 20px', 
-                  background: diagnostico?.cardBg || 'linear-gradient(135deg, #ffffff 0%, #eff6ff 100%)', 
-                  color: '#0f172a', 
-                  borderRadius: 20, 
-                  border: `1px solid ${diagnostico?.cardBorder || '#e0e7ff'}`, 
-                  position: 'relative', 
-                  overflow: 'hidden', 
-                  boxShadow: '0 4px 16px rgba(0,0,0,0.03)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                  animation: 'adFadeIn 0.2s ease'
-                }}
-              >
-                
-                {/* Top Row: Média Global à esquerda + Card de Rendimento à direita (sempre lado a lado) */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, position: 'relative' }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
-                      <div style={{ width: 26, height: 26, borderRadius: 8, background: diagnostico?.iconBg || '#dbeafe', color: diagnostico?.iconColor || '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <GraduationCap size={14} />
-                      </div>
-                      <div style={{ fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.8, fontSize: 11, color: '#64748b' }}>
-                        Média Global
-                      </div>
-                    </div>
-                    
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                      <div className="print-media-value" style={{ fontSize: 44, fontWeight: 900, fontFamily: 'Outfit, sans-serif', lineHeight: 1, color: diagnostico?.valueColor || '#1e3a8a', letterSpacing: '-1px' }}>
-                        {mediaGlobal.toFixed(1)}
-                      </div>
-                      <div style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>
-                        / 10.0
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card de Rendimento (ao lado da Média Global) */}
-                  <div style={{
-                    padding: '8px 14px',
-                    background: '#ffffff',
-                    borderRadius: 14,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 3,
-                    border: `1px solid ${diagnostico?.badgeBorder || 'rgba(0,0,0,0.06)'}`,
-                    boxShadow: '0 2px 10px rgba(0,0,0,0.04)',
-                    flexShrink: 0,
-                    textAlign: 'center'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                      {diagnostico?.tipo === 'adequado' ? (
-                        <TrendingUp size={16} color={diagnostico.badgeColor} />
-                      ) : diagnostico?.tipo === 'insuficiente' ? (
-                        <TrendingDown size={16} color={diagnostico.badgeColor} />
-                      ) : diagnostico?.tipo === 'critico' ? (
-                        <AlertOctagon size={16} color={diagnostico.badgeColor} />
-                      ) : (
-                        <AlertTriangle size={16} color={diagnostico?.badgeColor || '#d97706'} />
-                      )}
-                      <span style={{ fontSize: 12, fontWeight: 800, color: diagnostico?.badgeColor || '#059669', whiteSpace: 'nowrap' }}>
-                        {diagnostico?.badgeText}
-                      </span>
-                    </div>
-                    <span style={{ fontSize: 10, fontWeight: 600, color: '#64748b', whiteSpace: 'nowrap' }}>
-                      {disciplinasAbaixo.length === 0
-                        ? '100% na média'
-                        : `${disciplinasAbaixo.length} disc. < 7.0`}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Linha Inferior: Metadados */}
-                <div style={{
-                  fontSize: 11.5,
-                  color: '#64748b',
-                  fontWeight: 500,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 4,
-                  paddingTop: 8,
-                  borderTop: '1px solid rgba(0,0,0,0.05)',
-                  position: 'relative'
-                }}>
-                  <span>
-                    Referente ao {boletimAtual.originalTitle} {boletimAtual.dados.ano ? `de ${boletimAtual.dados.ano}` : ''}
-                  </span>
-                  {boletimAtual.nomeTurma && (
-                    <span style={{ fontWeight: 600, color: '#475569' }}>
-                      Turma: {boletimAtual.nomeTurma}
-                    </span>
-                  )}
-                </div>
-              </div>
+              />
 
           {/* Tabela de Disciplinas Modernizada */}
           <div className="print-disciplinas-wrapper" style={{ background: '#fff', borderRadius: 24, padding: '24px', border: '1px solid #e2e8f0', boxShadow: '0 4px 20px rgba(0,0,0,0.03)' }}>

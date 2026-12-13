@@ -2014,9 +2014,8 @@ export function NotasComunicacaoWhatsAppTab({
                         </div>
                         {item.isAnual && (
                           <div style={{ fontSize: 11, color: '#64748b', marginTop: 5 }}>
-                            Base: {item.bimestresLancados.map((b) => `${b}ºB`).join(', ')} (
-                            {item.disciplinasAlerta.length} de {item.totalDisciplinasAvaliadas}{' '}
-                            disciplinas)
+                            Base: Envio de Média Anual ({item.disciplinasAlerta.length} de{' '}
+                            {item.totalDisciplinasAvaliadas} disciplinas)
                           </div>
                         )}
                       </td>

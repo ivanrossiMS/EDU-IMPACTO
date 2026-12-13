@@ -119,6 +119,7 @@ export async function GET(request: Request) {
 
 function normalizeBimestre(raw: any): string {
   const str = String(raw || '').trim()
+  if (/m[eé]dia\s*anual/i.test(str)) return 'Média Anual'
   const match = str.match(/([1-4])/)
   if (match) return `${match[1]}º Bimestre`
   return str

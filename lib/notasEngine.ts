@@ -1320,12 +1320,128 @@ export function formatNotaExibicao(val: any): string {
 }
 
 /**
- * Resolve a média exibida da disciplina priorizando mediaF, com fallback para mediaG ou "Pendente".
+ * Resolve a média exibida da disciplina priorizando o valor principal, com fallback para o secundário ou "Pendente".
  */
-export function resolveMediaExibicao(mediaF: any, mediaG: any): string {
-  if (!isNotaPendente(mediaF)) return String(mediaF).trim()
-  if (!isNotaPendente(mediaG)) return String(mediaG).trim()
+export function resolveMediaExibicao(primary: any, fallback: any): string {
+  if (!isNotaPendente(primary)) return String(primary).trim()
+  if (!isNotaPendente(fallback)) return String(fallback).trim()
   return 'Pendente'
+}
+
+/**
+ * Resolve a média bimestral exibida na Agenda Digital priorizando MédGeral (`mediaG`)
+ * diretamente como importada (sem recalcular), com fallback para MedFinal (`mediaF`).
+ */
+export function resolveMediaBimestreAgenda(d: { mediaG?: any; mediaF?: any }): {
+  display: string
+  num: number
+} {
+  const display = resolveMediaExibicao(d?.mediaG, d?.mediaF)
+  const num = display === 'Pendente' ? 0 : parseNotaValor(display)
+  return { display, num }
+}
+
+/**
+ * Indica se um registro de boletim corresponde ao envio oficial de Média Anual.
+ */
+export function isBoletimMediaAnual(boletim: any): boolean {
+  if (!boletim) return false
+  let dados = boletim.parsedDados ?? boletim.dados
+  if (typeof dados === 'string') {
+    try {
+      dados = JSON.parse(dados)
+    } catch {
+      dados = {}
+    }
+  }
+  const tipo = String(dados?.tipo || boletim.tipo || '').trim().toLowerCase()
+  if (tipo === 'media_anual') return true
+  const rawBim = String(boletim.bimestre || dados?.bimestre || boletim.originalTitle || '').trim()
+  return /m[eé]dia\s*anual/i.test(rawBim)
+}
+
+/**
+ * Indica se um valor é "Disp." / dispensado.
+ */
+export function isNotaDispensada(val: any): boolean {
+  if (val === null || val === undefined) return false
+  const lower = String(val).trim().toLowerCase()
+  return lower === 'disp.' || lower === 'disp' || lower === 'dispensado'
+}
+
+export interface DisciplinaAnualLancada {
+  nome: string
+  bim1: string
+  bim2: string
+  ms1: string
+  rs1: string
+  mf1: string
+  bim3: string
+  bim4: string
+  ms2: string
+  rf2: string
+  mf2: string
+  mediaFinal: string
+  mediaFinalDisplay: string
+  isPending: boolean
+  isDispensado: boolean
+  mediaFNum: number | null
+  isPassed: boolean
+}
+
+function cleanImportedCampoAnual(val: any): string {
+  if (val === null || val === undefined) return '---'
+  const str = String(val).replace(/\*+$/, '').trim()
+  return !str || str === '-' ? '---' : str
+}
+
+/**
+ * Normaliza uma disciplina do envio de Média Anual preservando exatamente
+ * os valores importados sem realizar cálculos ou somas automáticas.
+ */
+export function resolveDisciplinaMediaAnualImportada(d: any): DisciplinaAnualLancada {
+  const bim1 = cleanImportedCampoAnual(d?.bim1)
+  const bim2 = cleanImportedCampoAnual(d?.bim2)
+  const ms1 = cleanImportedCampoAnual(d?.ms1)
+  const rs1 = cleanImportedCampoAnual(d?.rs1)
+  const mf1 = cleanImportedCampoAnual(d?.mf1 ?? d?.msf1)
+  const bim3 = cleanImportedCampoAnual(d?.bim3)
+  const bim4 = cleanImportedCampoAnual(d?.bim4)
+  const ms2 = cleanImportedCampoAnual(d?.ms2)
+  const rf2 = cleanImportedCampoAnual(d?.rf2 ?? d?.rs2)
+  const mf2 = cleanImportedCampoAnual(d?.mf2 ?? d?.msf2)
+  const rawFinal = !isNotaPendente(d?.mediaFinal)
+    ? d.mediaFinal
+    : !isNotaPendente(d?.mediaAnual)
+      ? d.mediaAnual
+      : !isNotaPendente(d?.mediaG)
+        ? d.mediaG
+        : d?.mediaF
+  const mediaFinal = cleanImportedCampoAnual(rawFinal)
+  const isPending = isNotaPendente(mediaFinal)
+  const isDispensado = !isPending && isNotaDispensada(mediaFinal)
+  const mediaFNum = isPending || isDispensado ? null : parseNotaValor(mediaFinal)
+  const isPassed = mediaFNum !== null ? mediaFNum >= 7.0 : false
+
+  return {
+    nome: String(d?.nome || '').trim(),
+    bim1,
+    bim2,
+    ms1,
+    rs1,
+    mf1,
+    bim3,
+    bim4,
+    ms2,
+    rf2,
+    mf2,
+    mediaFinal,
+    mediaFinalDisplay: isPending ? 'Pendente' : mediaFinal,
+    isPending,
+    isDispensado,
+    mediaFNum,
+    isPassed,
+  }
 }
 
 /**
@@ -1365,6 +1481,17 @@ export function getNotaEvalMetrics(val: any): NotaEvalMetrics {
 
   const display = String(val).trim()
   const lower = display.toLowerCase()
+
+  if (lower === 'disp.' || lower === 'disp' || lower === 'dispensado') {
+    return {
+      isPending: false,
+      isFalta: false,
+      display,
+      score: null,
+      pct: 0,
+      tone: 'pending',
+    }
+  }
 
   if (lower === 'falta') {
     return {

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { GoogleGenAI, Type, Schema } from '@google/genai'
 import { requireStaff } from '@/lib/server/authGuard'
-import { extractBoletinsFromPdfBuffer } from '@/lib/server/boletimPdfExtractor'
+import { extractBoletinsFromPdfBuffer, extractMediaAnualFromPdfBuffer } from '@/lib/server/boletimPdfExtractor'
 
 export const maxDuration = 60
 export const dynamic = 'force-dynamic'
@@ -13,6 +13,7 @@ export async function POST(req: Request) {
   try {
     const formData = await req.formData()
     const file = formData.get('file') as File
+    const mode = formData.get('mode') === 'anual' ? 'anual' : 'bimestre'
 
     if (!file) {
       return NextResponse.json({ error: 'Nenhum arquivo enviado.' }, { status: 400 })
@@ -25,9 +26,16 @@ export async function POST(req: Request) {
     const buffer = Buffer.from(arrayBuffer)
 
     // 1. Extração vetorial determinística ultrarrápida (~20ms, sem custo de IA e sem risco de timeout 504)
-    const localAlunos = await extractBoletinsFromPdfBuffer(buffer)
-    if (localAlunos.length > 0) {
-      return NextResponse.json({ success: true, data: localAlunos, source: 'local' })
+    if (mode === 'anual') {
+      const localAnuais = await extractMediaAnualFromPdfBuffer(buffer)
+      if (localAnuais.length > 0) {
+        return NextResponse.json({ success: true, data: localAnuais, source: 'local', mode: 'anual' })
+      }
+    } else {
+      const localAlunos = await extractBoletinsFromPdfBuffer(buffer)
+      if (localAlunos.length > 0) {
+        return NextResponse.json({ success: true, data: localAlunos, source: 'local', mode: 'bimestre' })
+      }
     }
 
     // 2. Fallback para Gemini AI apenas se o PDF for escaneado (imagem sem texto vetorial estruturado)
@@ -40,7 +48,56 @@ export async function POST(req: Request) {
 
     const ai = new GoogleGenAI({ apiKey })
 
-    const prompt = `Você é um assistente especializado em extração de dados de Boletins Escolares.
+    const prompt = mode === 'anual'
+      ? `Você é um assistente especializado em extração de dados de Boletins Escolares de Média Anual.
+Vou te enviar um arquivo PDF contendo boletins anuais de uma turma com VÁRIOS ALUNOS.
+Analise a tabela e extraia TODOS os alunos e TODAS as disciplinas sem fazer nenhum cálculo.
+
+Retorne EXATAMENTE este JSON:
+{
+  "alunos": [
+    {
+      "codigo": "5314",
+      "nomeArquivo": "João Pedro Bittencourt Fernandes",
+      "tipo": "media_anual",
+      "bimestre": "Média Anual",
+      "ano": 2026,
+      "disciplinas": [
+        {
+          "nome": "MATEMÁTICA",
+          "bim1": "6,00",
+          "bim2": "7,00",
+          "ms1": "6,50",
+          "rs1": "5,25",
+          "mf1": "6,50",
+          "bim3": "8,00",
+          "bim4": "7,50",
+          "ms2": "7,50",
+          "rf2": "---",
+          "mf2": "7,50",
+          "mediaFinal": "7,00"
+        }
+      ]
+    }
+  ]
+}
+
+Regras:
+1. Remova asteriscos finais (ex: "6,00*" -> "6,00", "---*" -> "---"). Preserve "Disp.", "Dez", "---".
+2. Extraia exatamente o que está impresso nas colunas:
+   - "bim1": 1º Bimestre (Nota) — NÃO pegar Falta
+   - "bim2": 2º Bimestre (Nota) — NÃO pegar Falta
+   - "ms1": coluna MS1
+   - "rs1": coluna RS1
+   - "mf1": coluna MSF1 ou MF1
+   - "bim3": 3º Bimestre (Nota) — NÃO pegar Falta
+   - "bim4": 4º Bimestre (Nota) — NÃO pegar Falta
+   - "ms2": coluna MS2
+   - "rf2": coluna RS2 ou RF2
+   - "mf2": coluna MSF2 ou MF2
+   - "mediaFinal": coluna "Média Final" (última coluna à direita)
+3. Não faça nenhum cálculo. Retorne apenas JSON minificado, sem markdown.`
+      : `Você é um assistente especializado em extração de dados de Boletins Escolares.
 Vou te enviar um arquivo PDF que contém os boletins de uma turma com VÁRIOS ALUNOS.
 Analise a estrutura do PDF, leia as tabelas de notas e extraia TODOS os alunos encontrados com TODAS as colunas de notas.
 Você DEVE agrupar todos os alunos em um único array JSON.
@@ -90,7 +147,50 @@ Mantenha o formato original exatamente como impresso no PDF (números como "9,50
 9. CRÍTICO: Copie o "codigo" e o "nomeArquivo" EXATAMENTE como estão escritos na página, letra por letra. É estritamente proibido auto-corrigir erros ortográficos ou tentar adivinhar o nome correto.
 10. Retorne apenas o JSON. Sem formatação markdown, sem texto antes ou depois.`
 
-    const responseSchema: Schema = {
+    const responseSchema: Schema = mode === 'anual'
+      ? {
+          type: Type.OBJECT,
+          description: 'Objeto contendo a lista de alunos com boletins de Média Anual',
+          properties: {
+            alunos: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  codigo: { type: Type.STRING },
+                  nomeArquivo: { type: Type.STRING },
+                  tipo: { type: Type.STRING },
+                  bimestre: { type: Type.STRING },
+                  ano: { type: Type.NUMBER },
+                  disciplinas: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        nome: { type: Type.STRING },
+                        bim1: { type: Type.STRING },
+                        bim2: { type: Type.STRING },
+                        ms1: { type: Type.STRING },
+                        rs1: { type: Type.STRING },
+                        mf1: { type: Type.STRING },
+                        bim3: { type: Type.STRING },
+                        bim4: { type: Type.STRING },
+                        ms2: { type: Type.STRING },
+                        rf2: { type: Type.STRING },
+                        mf2: { type: Type.STRING },
+                        mediaFinal: { type: Type.STRING },
+                      },
+                      required: ['nome', 'bim1', 'bim2', 'ms1', 'rs1', 'mf1', 'bim3', 'bim4', 'ms2', 'rf2', 'mf2', 'mediaFinal'],
+                    },
+                  },
+                },
+                required: ['codigo', 'nomeArquivo', 'bimestre', 'ano', 'disciplinas'],
+              },
+            },
+          },
+          required: ['alunos'],
+        }
+      : {
       type: Type.OBJECT,
       description: 'Objeto contendo a lista de alunos extraídos',
       properties: {
