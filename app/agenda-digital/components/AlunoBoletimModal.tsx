@@ -23,6 +23,10 @@ import {
 import { BoletimImageModal } from './BoletimImageModal'
 import { generateBoletimImage, type GeneratedBoletimImage } from './boletimImageGenerator'
 import {
+  FormulaMediaAnualButton,
+  FormulaMediaAnualModal,
+} from './FormulaMediaAnualModal'
+import {
   DisciplinaAnualCard,
   DisciplinaBimestreCard,
   DisciplinaNotaCardStyles,
@@ -113,6 +117,7 @@ export function AlunoBoletimModal({
   const [boletimImageModalOpen, setBoletimImageModalOpen] = useState(false)
   const [boletimImageData, setBoletimImageData] = useState<GeneratedBoletimImage | null>(null)
   const [isGeneratingBoletimImage, setIsGeneratingBoletimImage] = useState(false)
+  const [formulaModalOpen, setFormulaModalOpen] = useState(false)
 
   useEffect(() => {
     setMounted(true)
@@ -133,9 +138,9 @@ export function AlunoBoletimModal({
     }
   }, [student])
 
-  // Close with Escape when image modal is not open
+  // Close with Escape when child modals are not open
   useEffect(() => {
-    if (!student || boletimImageModalOpen) return
+    if (!student || boletimImageModalOpen || formulaModalOpen) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose()
@@ -143,7 +148,7 @@ export function AlunoBoletimModal({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [student, boletimImageModalOpen, onClose])
+  }, [student, boletimImageModalOpen, formulaModalOpen, onClose])
 
   const { data: rawModalStudentBoletins } = useApiQuery<any>(
     ['boletins-student-modal', String(student?.id || '')],
@@ -205,6 +210,7 @@ export function AlunoBoletimModal({
       setModalAno('')
       setModalBimestreId(null)
       setBoletimImageModalOpen(false)
+      setFormulaModalOpen(false)
       return
     }
     setModalAno('')
@@ -964,9 +970,7 @@ export function AlunoBoletimModal({
                                 Rendimento por Disciplina ({modalDisciplinasAnuais.length})
                               </h3>
                             </div>
-                            <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>
-                              Envio oficial de Média Anual
-                            </span>
+                            <FormulaMediaAnualButton onClick={() => setFormulaModalOpen(true)} />
                           </div>
 
                           <div
@@ -1054,34 +1058,42 @@ export function AlunoBoletimModal({
                           style={{
                             display: 'flex',
                             alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
                             gap: 10,
                             marginBottom: 16,
                           }}
                         >
-                          <div
-                            style={{
-                              width: 28,
-                              height: 28,
-                              borderRadius: 8,
-                              background: '#eff6ff',
-                              color: '#2563eb',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            <BarChart2 size={16} />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div
+                              style={{
+                                width: 28,
+                                height: 28,
+                                borderRadius: 8,
+                                background: '#eff6ff',
+                                color: '#2563eb',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <BarChart2 size={16} />
+                            </div>
+                            <h3
+                              style={{
+                                fontSize: 16,
+                                fontWeight: 800,
+                                margin: 0,
+                                color: '#0f172a',
+                              }}
+                            >
+                              Rendimento por Disciplina ({modalDisciplinas.length})
+                            </h3>
                           </div>
-                          <h3
-                            style={{
-                              fontSize: 16,
-                              fontWeight: 800,
-                              margin: 0,
-                              color: '#0f172a',
-                            }}
-                          >
-                            Rendimento por Disciplina ({modalDisciplinas.length})
-                          </h3>
+                          <FormulaMediaAnualButton
+                            onClick={() => setFormulaModalOpen(true)}
+                            title="Ver como é calculada a média do bimestre"
+                          />
                         </div>
 
                         <div
@@ -1497,6 +1509,12 @@ export function AlunoBoletimModal({
         onClose={() => setBoletimImageModalOpen(false)}
         imageData={boletimImageData}
         isGenerating={isGeneratingBoletimImage}
+      />
+
+      <FormulaMediaAnualModal
+        open={formulaModalOpen}
+        onClose={() => setFormulaModalOpen(false)}
+        mode={modalBimestreId === 'media_anual' ? 'anual' : 'bimestral'}
       />
     </>
   )

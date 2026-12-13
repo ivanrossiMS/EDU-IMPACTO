@@ -17,6 +17,10 @@ import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
 import { AlunoBoletimModal } from '@/app/agenda-digital/components/AlunoBoletimModal'
+import {
+  FormulaMediaAnualButton,
+  FormulaMediaAnualModal,
+} from '@/app/agenda-digital/components/FormulaMediaAnualModal'
 import { NotasComunicacaoWhatsAppTab } from '@/components/notas/NotasComunicacaoWhatsAppTab'
 import { isBoletimMediaAnual } from '@/lib/notasEngine'
 
@@ -89,6 +93,7 @@ export default function NotasPage() {
   // Estado para exclusão de boletim
   const [boletimParaExcluir, setBoletimParaExcluir] = useState<string | null>(null)
   const [showSuccessExclusao, setShowSuccessExclusao] = useState(false)
+  const [formulaModalOpen, setFormulaModalOpen] = useState(false)
   const [currentStep, setCurrentStep] = useState<'upload' | 'validation' | 'preview'>('upload')
   const [importMode, setImportMode] = useState<'bimestre' | 'media_anual'>('bimestre')
   
@@ -697,6 +702,13 @@ export default function NotasPage() {
         initialBimestre={boletimModalInitialBimestre}
         initialBoletins={turmaSel ? boletins : []}
       />
+
+      <FormulaMediaAnualModal
+        open={formulaModalOpen}
+        onClose={() => setFormulaModalOpen(false)}
+        mode="bimestral"
+        allowSwitch
+      />
     </>
   );
 
@@ -740,6 +752,13 @@ export default function NotasPage() {
             </div>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <FormulaMediaAnualButton
+              variant="toolbar"
+              label="Fórmulas"
+              height={46}
+              onClick={() => setFormulaModalOpen(true)}
+              title="Ver fórmulas de cálculo e regras de arredondamento"
+            />
             <button 
               className="notas-btn-importar"
               onClick={() => handleOpenImportModal('media_anual')}
@@ -1382,6 +1401,13 @@ export default function NotasPage() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <FormulaMediaAnualButton
+            variant="toolbar"
+            label="Fórmulas"
+            height={44}
+            onClick={() => setFormulaModalOpen(true)}
+            title="Ver fórmulas de cálculo e regras de arredondamento"
+          />
           <button 
             onClick={handleDeleteAllClassBoletins}
             disabled={uploading}

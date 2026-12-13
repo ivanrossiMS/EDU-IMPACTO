@@ -13,6 +13,10 @@ import {
 import { EmptyStateCard } from '../../components/EmptyStateCard'
 import { BoletimImageModal } from '../../components/BoletimImageModal'
 import { generateBoletimImage, type GeneratedBoletimImage } from '../../components/boletimImageGenerator'
+import {
+  FormulaMediaAnualButton,
+  FormulaMediaAnualModal,
+} from '../../components/FormulaMediaAnualModal'
 import { toast } from 'sonner'
 import { useApiQuery } from '@/hooks/useApi'
 import { useQueryClient } from '@tanstack/react-query'
@@ -350,6 +354,7 @@ export default function ADNotasPage({ params }: { params: any }) {
   const [boletimImageModalOpen, setBoletimImageModalOpen] = useState(false)
   const [boletimImageData, setBoletimImageData] = useState<GeneratedBoletimImage | null>(null)
   const [isGeneratingBoletimImage, setIsGeneratingBoletimImage] = useState(false)
+  const [formulaModalOpen, setFormulaModalOpen] = useState(false)
 
   const handleExportBoletim = async () => {
     const isMobile =
@@ -795,9 +800,7 @@ export default function ADNotasPage({ params }: { params: any }) {
                       Rendimento por Disciplina ({disciplinasAnuais.length})
                     </h3>
                   </div>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>
-                    Envio oficial de Média Anual
-                  </span>
+                  <FormulaMediaAnualButton onClick={() => setFormulaModalOpen(true)} />
                 </div>
 
                 <div className="print-disciplinas-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 310px), 1fr))', gap: 16 }}>
@@ -837,6 +840,10 @@ export default function ADNotasPage({ params }: { params: any }) {
                   Rendimento por Disciplina ({disciplinas.length})
                 </h3>
               </div>
+              <FormulaMediaAnualButton
+                onClick={() => setFormulaModalOpen(true)}
+                title="Ver como é calculada a média do bimestre"
+              />
             </div>
             
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1067,6 +1074,12 @@ export default function ADNotasPage({ params }: { params: any }) {
         onClose={() => setBoletimImageModalOpen(false)}
         imageData={boletimImageData}
         isGenerating={isGeneratingBoletimImage}
+      />
+
+      <FormulaMediaAnualModal
+        open={formulaModalOpen}
+        onClose={() => setFormulaModalOpen(false)}
+        mode={isMediaAnual ? 'anual' : 'bimestral'}
       />
     </div>
   )
