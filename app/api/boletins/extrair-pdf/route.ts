@@ -87,6 +87,9 @@ Retorne EXATAMENTE este JSON:
           "ms2": "7,50",
           "rf2": "---",
           "mf2": "7,50",
+          "mediaAnual": "7,00",
+          "exameFinal": "---",
+          "faltaAnual": "4",
           "mediaFinal": "7,00"
         }
       ]
@@ -107,6 +110,9 @@ Regras:
    - "ms2": coluna MS2
    - "rf2": coluna RS2 ou RF2
    - "mf2": coluna MSF2 ou MF2
+   - "mediaAnual": coluna "Média Anual" (se existir)
+   - "exameFinal": coluna "Exame Final" ou "Ex.Final" (se existir)
+   - "faltaAnual": coluna "Falta Anual" (se existir)
    - "mediaFinal": coluna "Média Final" (última coluna à direita)
 3. "resultado": Se houver no rodapé do boletim do aluno a linha "Resultado:" (ex: "Resultado: Aprovado(a) P.P.", "Resultado: Aprovado(a)", "Resultado: Reprovado(a)", "Resultado: Exame Final"), extraia exatamente o texto após "Resultado:" no campo "resultado". Se não existir, retorne "".
 4. Não faça nenhum cálculo. Retorne apenas JSON minificado, sem markdown.`
@@ -194,6 +200,9 @@ Mantenha o formato original exatamente como impresso no PDF (números como "9,50
                         ms2: { type: Type.STRING },
                         rf2: { type: Type.STRING },
                         mf2: { type: Type.STRING },
+                        mediaAnual: { type: Type.STRING },
+                        exameFinal: { type: Type.STRING },
+                        faltaAnual: { type: Type.STRING },
                         mediaFinal: { type: Type.STRING },
                       },
                       required: ['nome', 'bim1', 'bim2', 'ms1', 'rs1', 'mf1', 'bim3', 'bim4', 'ms2', 'rf2', 'mf2', 'mediaFinal'],

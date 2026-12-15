@@ -33,6 +33,8 @@ export interface DisciplinaMediaAnualExtraida {
   rf2: string
   mf2: string
   mediaAnual?: string
+  exameFinal?: string
+  faltaAnual?: string
   mediaFinal: string
 }
 
@@ -60,6 +62,7 @@ interface RawTextItem {
   x: number
   y: number
   w: number
+  widthX?: number
   str: string
 }
 
@@ -73,42 +76,70 @@ interface ColumnDef {
   key: keyof Omit<DisciplinaExtraida, 'nome'> | 'ignore'
   x: number
   endX: number
+  centerX: number
   str: string
 }
+
+const STANDALONE_CELL_TOKEN_RE = /^(?:\d{1,2}(?:[,.]\d{1,2})?\*?|(?:Dez|Hum|Meio|Disp\.?|Falta|---+\*?))$/i
+const STANDALONE_HEADER_TOKEN_RE = /^(?:MS1|RS1|MSF1|MF1|MS2|RS2|RF2|MSF2|MF2|Nota|Falta)$/i
 
 /**
  * Agrupa fragmentos de texto na mesma linha horizontal (mesmo Y) que pertencem
  * à mesma palavra/frase ou célula, preservando a separação entre colunas da tabela.
  */
-function mergeRowTokens(items: RawTextItem[], maxGap = 0.45): MergedToken[] {
-  const clusters: { x: number; lastX: number; lastW: number; endX: number; str: string }[] = []
+function mergeRowTokens(
+  items: RawTextItem[],
+  maxGap = 0.45,
+  options?: { protectCellTokens?: boolean; protectHeaderTokens?: boolean }
+): MergedToken[] {
+  const clusters: { x: number; lastX: number; lastW: number; lastWidthX?: number; endX: number; str: string }[] = []
 
   for (const it of items) {
+    const itWidthX = it.widthX !== undefined ? it.widthX : (it.w || 0) / 21.6
     if (clusters.length === 0) {
       clusters.push({
         x: it.x,
         lastX: it.x,
         lastW: it.w || 0,
-        endX: it.x + (it.w || 0) / 21.6,
+        lastWidthX: it.widthX,
+        endX: it.x + itWidthX,
         str: it.str
       })
     } else {
       const prev = clusters[clusters.length - 1]
-      const prevEndX = prev.lastX + (prev.lastW ? prev.lastW / 21.6 : 0.25)
+      const prevWidthX = prev.lastWidthX !== undefined
+        ? prev.lastWidthX
+        : (prev.lastW ? prev.lastW / 21.6 : 0.25)
+      const prevEndX = prev.lastX + prevWidthX
       const gap = it.x - prevEndX
 
-      if (gap < maxGap) {
+      const prevTrim = prev.str.trim()
+      const nextTrim = it.str.trim()
+      const blockMergeForCells =
+        Boolean(options?.protectCellTokens) &&
+        gap >= 0.04 &&
+        STANDALONE_CELL_TOKEN_RE.test(prevTrim) &&
+        STANDALONE_CELL_TOKEN_RE.test(nextTrim)
+      const blockMergeForHeaders =
+        Boolean(options?.protectHeaderTokens) &&
+        gap >= 0.04 &&
+        STANDALONE_HEADER_TOKEN_RE.test(prevTrim) &&
+        STANDALONE_HEADER_TOKEN_RE.test(nextTrim)
+
+      if (gap < maxGap && !blockMergeForCells && !blockMergeForHeaders) {
         const needSpace = gap > 0.12 && !prev.str.endsWith(' ') && !it.str.startsWith(' ')
         prev.str += (needSpace ? ' ' : '') + it.str
         prev.lastX = it.x
         prev.lastW = it.w || 0
-        prev.endX = it.x + (it.w || 0) / 21.6
+        prev.lastWidthX = it.widthX
+        prev.endX = Math.max(prev.endX, it.x + itWidthX)
       } else {
         clusters.push({
           x: it.x,
           lastX: it.x,
           lastW: it.w || 0,
-          endX: it.x + (it.w || 0) / 21.6,
+          lastWidthX: it.widthX,
+          endX: it.x + itWidthX,
           str: it.str
         })
       }
@@ -135,15 +166,16 @@ function extractResultadoFromText(fullText: string): string | null {
   return val
 }
 
-function mapHeaderKey(str: string): keyof Omit<DisciplinaExtraida, 'nome'> | null {
+function mapHeaderKey(str: string): keyof Omit<DisciplinaExtraida, 'nome'> | 'ignore' | null {
   const s = str.toLowerCase().replace(/\s+/g, '')
-  if (/^(av\.?mens|avm)$/.test(s)) return 'avm'
-  if (/^(av\.?bim|avb)$/.test(s)) return 'avb'
+  if (/^(av\.?mens(?:al)?|avm)$/.test(s)) return 'avm'
+  if (/^(av\.?bim(?:estral)?|avb)$/.test(s)) return 'avb'
   if (/^simulado$/.test(s)) return 'simulado'
   if (/^(pnt\.?b[oô]nu.*|b[oô]nus)$/.test(s)) return 'pntBonu'
-  if (/^(med\.?final|mediaf)$/.test(s)) return 'mediaF'
-  if (/^(rec|recbim|recupera.*)$/.test(s)) return 'rec'
-  if (/^(m[eé]d\.?geral|mediag)$/.test(s)) return 'mediaG'
+  if (/^(m[eé]d\.?final|mediaf|m[eé]diafinal)$/.test(s)) return 'mediaF'
+  if (/^(rec|rec\.?bim|recupera.*)$/.test(s)) return 'rec'
+  if (/^(m[eé]d\.?geral|mediag|m[eé]diageral)$/.test(s)) return 'mediaG'
+  if (/^faltas?$/.test(s)) return 'ignore'
   return null
 }
 
@@ -171,7 +203,7 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
         .replace(/^ ([A-Za-zÀ-ÿ]) $/, '$1')
         .replace(/[\uFB00-\uFB06]/g, m => m.normalize('NFKC'))
 
-      return { x: t.x, y: t.y, w: t.w, str: rawStr }
+      return { x: t.x, y: t.y, w: t.w, widthX: t.widthX, str: rawStr }
     })
 
     const rows: { y: number; items: RawTextItem[] }[] = []
@@ -187,7 +219,7 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
 
     for (const r of rows) {
       r.items.sort((a, b) => a.x - b.x)
-      const tokens = mergeRowTokens(r.items, 0.45)
+      const tokens = mergeRowTokens(r.items, 0.45, { protectCellTokens: true })
       if (tokens.length === 0) continue
 
       const fullText = tokens.map(t => t.str).join(' ')
@@ -210,7 +242,7 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
 
       // Cabeçalho de Aluno (Layout 1: "Código: 5158 - Aluno(a): Nome")
       const codMatch = fullText.match(/C[oó]digo:\s*(\d+)/i)
-      const alunoMatch = fullText.match(/Aluno(?:\(a\))?:\s*([^\n\r]+?)(?:\s+Ano Letivo:|\s+Bimestre:|$)/i)
+      const alunoMatch = fullText.match(/Aluno(?:\(a\))?:\s*([^\n\r]+?)(?:\s+Ano(?:\s+Letivo)?:|\s+Bimestre:|\s+Turno:|\s+Curso:|\s+Turma:|$)/i)
       if (codMatch && alunoMatch) {
         currentStudent = {
           codigo: codMatch[1].trim(),
@@ -227,7 +259,7 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
       }
 
       // Cabeçalho de Aluno (Layout 2 variante: "Aluno: 5164 - Isaque Gomes Peralta")
-      const alunoCodMatch = fullText.match(/Aluno(?:\(a\))?:\s*(\d+)\s*-\s*([^\n\r]+?)(?:\s+Ano Letivo:|\s+Bimestre:|$)/i)
+      const alunoCodMatch = fullText.match(/Aluno(?:\(a\))?:\s*(\d+)\s*-\s*([^\n\r]+?)(?:\s+Ano(?:\s+Letivo)?:|\s+Bimestre:|\s+Turno:|\s+Curso:|\s+Turma:|$)/i)
       if (alunoCodMatch) {
         currentStudent = {
           codigo: alunoCodMatch[1].trim(),
@@ -248,11 +280,11 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
       for (const t of tokens) {
         const key = mapHeaderKey(t.str)
         if (key) {
-          mappedCols.push({ key, x: t.x, endX: t.endX, str: t.str })
+          mappedCols.push({ key, x: t.x, endX: t.endX, centerX: tokenCenter(t), str: t.str })
         }
       }
 
-      if (mappedCols.length >= 3) {
+      if (mappedCols.filter(c => c.key !== 'ignore').length >= 3) {
         currentColumns = mappedCols
         isAnnualLayout = false
         continue
@@ -266,8 +298,9 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
         for (const bc of bimCols) {
           const bNum = bc.str.match(/(\d+)/)?.[1]
           const isTarget = bNum === targetBimNum
-          currentColumns.push({ key: isTarget ? 'mediaF' : 'ignore', x: bc.x, endX: bc.endX, str: bc.str })
-          currentColumns.push({ key: 'ignore', x: bc.x + 1.8, endX: bc.x + 2.5, str: 'Falta' })
+          const cx = tokenCenter(bc)
+          currentColumns.push({ key: isTarget ? 'mediaF' : 'ignore', x: bc.x, endX: bc.endX, centerX: cx, str: bc.str })
+          currentColumns.push({ key: 'ignore', x: bc.x + 1.8, endX: bc.x + 2.5, centerX: cx + 1.8, str: 'Falta' })
         }
         isAnnualLayout = true
         continue
@@ -296,8 +329,10 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
       // Processar linha de disciplina
       if (currentStudent && currentColumns && currentColumns.length > 0) {
         const firstColX = currentColumns[0].x
-        const nameTokens = tokens.filter(t => t.x < firstColX - 1.5)
-        const gradeTokens = tokens.filter(t => t.x >= firstColX - 1.5)
+        const nameRawItems = r.items.filter(it => it.x < firstColX - 1.5)
+        const gradeRawItems = r.items.filter(it => it.x >= firstColX - 1.5)
+        const nameTokens = mergeRowTokens(nameRawItems, 0.45)
+        const gradeTokens = mergeRowTokens(gradeRawItems, 0.25, { protectCellTokens: true })
 
         const nome = nameTokens.map(t => t.str).join(' ').trim()
         if (!nome || nome === '---' || nome.length < 2) continue
@@ -328,10 +363,11 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
 
         let matchedCount = 0
         for (const gt of gradeTokens) {
+          const gtCx = tokenCenter(gt)
           let bestCol: ColumnDef | null = null
           let bestDist = Infinity
           for (const col of currentColumns) {
-            const dist = Math.abs(gt.x - col.x)
+            const dist = Math.abs(gtCx - col.centerX)
             if (dist < bestDist) {
               bestDist = dist
               bestCol = col
@@ -378,7 +414,7 @@ function decodePdfRawItems(page: any): RawTextItem[] {
     rawStr = rawStr
       .replace(/^ ([A-Za-zÀ-ÿ]) $/, '$1')
       .replace(/[\uFB00-\uFB06]/g, (m) => m.normalize('NFKC'))
-    return { x: t.x, y: t.y, w: t.w || 0, str: rawStr }
+    return { x: t.x, y: t.y, w: t.w || 0, widthX: t.widthX, str: rawStr }
   })
 }
 
@@ -410,8 +446,15 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
   let currentStudent: AlunoMediaAnualExtraido | null = null
   let annualColumns: AnnualColumnDef[] | null = null
   let waitingSubheader = false
+  let headerAnchorY = -999
+  let headerRightTokens: MergedToken[] = []
   let lastDiscY = -999
   let recentHeaderRows: Array<{ y: number; tokens: MergedToken[] }> = []
+
+  const isHorizontalOverlap = (a: { x: number; endX: number; centerX: number }, b: { x: number; endX: number; centerX: number }) => {
+    const overlap = Math.min(a.endX, b.endX) - Math.max(a.x, b.x)
+    return overlap > -0.15 || Math.abs(a.centerX - b.centerX) < 0.75
+  }
 
   const registerRightSideColumns = (cols: AnnualColumnDef[], headerTokens: MergedToken[]) => {
     const mf2Col = cols.find((c) => c.key === 'mf2')
@@ -423,13 +466,15 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 
     if (rightTokens.length === 0) return
 
-    // Agrupa tokens verticalmente empilhados na mesma coluna (ex: "Média" acima de "Anual"/"Final")
+    // Agrupa apenas tokens verticalmente empilhados na mesma coluna (ex: "Média" acima de "Anual"/"Final")
     const clusters: Array<{ x: number; endX: number; centerX: number; words: string[] }> = []
     for (const rt of rightTokens) {
       const cx = tokenCenter(rt)
-      const existing = clusters.find((c) => Math.abs(c.centerX - cx) < 1.35)
+      const existing = clusters.find((c) => isHorizontalOverlap(c, { x: rt.x, endX: rt.endX, centerX: cx }))
       if (existing) {
-        existing.words.push(rt.str)
+        if (!existing.words.includes(rt.str)) {
+          existing.words.push(rt.str)
+        }
         existing.x = Math.min(existing.x, rt.x)
         existing.endX = Math.max(existing.endX, rt.endX)
         existing.centerX = (existing.x + existing.endX) / 2
@@ -444,9 +489,9 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
     for (const cl of clusters) {
       const joined = cl.words.join(' ').toLowerCase().replace(/\s+/g, '')
       if (/ex\.?final|exame/.test(joined)) {
-        resolvedRight.push({ key: 'ignore', cluster: cl, label: cl.words.join(' ') })
+        resolvedRight.push({ key: 'exameFinal', cluster: cl, label: 'Exame Final' })
       } else if (/falta/.test(joined)) {
-        resolvedRight.push({ key: 'ignore', cluster: cl, label: cl.words.join(' ') })
+        resolvedRight.push({ key: 'faltaAnual', cluster: cl, label: 'Falta Anual' })
       } else if (/m[eé]diafinal/.test(joined)) {
         resolvedRight.push({ key: 'mediaFinal', cluster: cl, label: 'Média Final' })
       } else if (/m[eé]diaanual/.test(joined)) {
@@ -475,11 +520,14 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
     }
 
     for (const r of resolvedRight) {
-      const already = cols.find((c) => Math.abs(c.centerX - r.cluster.centerX) < 1.35)
+      const already = cols.find((c) => isHorizontalOverlap(c, r.cluster))
       if (already) {
         if (already.key === 'ignore' && r.key !== 'ignore') {
           already.key = r.key
           already.str = r.label
+          already.x = Math.min(already.x, r.cluster.x)
+          already.endX = Math.max(already.endX, r.cluster.endX)
+          already.centerX = (already.x + already.endX) / 2
         }
       } else {
         cols.push({
@@ -500,8 +548,8 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 
     for (const r of rows) {
       r.items.sort((a, b) => a.x - b.x)
-      // Gap reduzido para não mesclar colunas estreitas (MS1/RS1/MSF1, Nota/Falta)
-      const tokens = mergeRowTokens(r.items, 0.24)
+      // Gap reduzido e proteção de tokens para não mesclar colunas estreitas (MS1/RS1/MSF1, Nota/Falta)
+      const tokens = mergeRowTokens(r.items, 0.24, { protectHeaderTokens: true, protectCellTokens: true })
       if (tokens.length === 0) continue
 
       const fullText = tokens.map((t) => t.str).join(' ')
@@ -517,7 +565,7 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
       // Cabeçalho de Aluno (Layout 1: "Código: 5314 Aluno(a): Nome")
       const codMatch = fullText.match(/C[oó]digo:\s*(\d+)/i)
       const alunoMatch = fullText.match(
-        /Aluno(?:\(a\))?:\s*([^\n\r]+?)(?:\s+Ano(?:\s+Letivo)?:|\s+Bimestre:|$)/i
+        /Aluno(?:\(a\))?:\s*([^\n\r]+?)(?:\s+Ano(?:\s+Letivo)?:|\s+Bimestre:|\s+Turno:|\s+Curso:|\s+Turma:|$)/i
       )
       if (codMatch && alunoMatch) {
         currentStudent = {
@@ -531,6 +579,8 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
         alunos.push(currentStudent)
         annualColumns = null
         waitingSubheader = false
+        headerAnchorY = -999
+        headerRightTokens = []
         lastDiscY = -999
         recentHeaderRows = []
         continue
@@ -538,7 +588,7 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 
       // Cabeçalho de Aluno (Layout variante: "Aluno: 5164 - Nome")
       const alunoCodMatch = fullText.match(
-        /Aluno(?:\(a\))?:\s*(\d+)\s*-\s*([^\n\r]+?)(?:\s+Ano(?:\s+Letivo)?:|\s+Bimestre:|$)/i
+        /Aluno(?:\(a\))?:\s*(\d+)\s*-\s*([^\n\r]+?)(?:\s+Ano(?:\s+Letivo)?:|\s+Bimestre:|\s+Turno:|\s+Curso:|\s+Turma:|$)/i
       )
       if (alunoCodMatch) {
         currentStudent = {
@@ -552,6 +602,8 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
         alunos.push(currentStudent)
         annualColumns = null
         waitingSubheader = false
+        headerAnchorY = -999
+        headerRightTokens = []
         lastDiscY = -999
         recentHeaderRows = []
         continue
@@ -576,9 +628,11 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 
         // Combina tokens das linhas imediatamente acima (ex: "Média", "Exame", "Falta", "Média") com a linha atual
         const nearPrevTokens = recentHeaderRows
-          .filter((hr) => r.y - hr.y <= 1.6)
+          .filter((hr) => r.y - hr.y <= 2.4)
           .flatMap((hr) => hr.tokens)
-        registerRightSideColumns(cols, [...nearPrevTokens, ...tokens])
+        headerAnchorY = r.y
+        headerRightTokens = [...nearPrevTokens, ...tokens]
+        registerRightSideColumns(cols, headerRightTokens)
 
         // Fallback se os rótulos 1º..4º Bimestre estiverem na própria linha sem sublinha Nota/Falta
         const bimHeaderTokens = tokens.filter((t) => /^[1-4][ºo°]?\s*Bimestre$/i.test(t.str))
@@ -598,22 +652,21 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
         continue
       }
 
+      const isHeaderWordRow = tokens.every((t) =>
+        /^(nota|falta|anual|final|bimestre|semestre|m[eé]dia(\s+(anual|final))?|exame(\s+final)?|ex\.?\s*final|falta\s+anual|componentes(\s+curriculares)?|curriculares|[1-4][ºo°]?(\s*(bimestre|semestre))?)$/i.test(
+          t.str.trim()
+        )
+      )
+
       // Captura linhas intermediárias ou sublinha "Nota Falta | Nota Falta | Nota Falta | Nota Falta"
-      if (waitingSubheader && annualColumns) {
+      // e linhas empilhadas próximas ao cabeçalho (ex: "Anual / Final / Anual / Final")
+      if (annualColumns && (waitingSubheader || (isHeaderWordRow && r.y - headerAnchorY <= 2.6))) {
         const notaTokens = tokens.filter((t) => /^nota$/i.test(t.str))
         const faltaTokens = tokens.filter((t) => /^falta$/i.test(t.str))
 
-        // Se a linha contém palavras de cabeçalho quebrado (Anual, Final, Bimestre, etc.), atualiza colunas da direita
-        const isHeaderWordRow = tokens.every((t) =>
-          /^(nota|falta|anual|final|bimestre|m[eé]dia|exame|ex\.?final|componentes|curriculares|[1-4][ºo°]?)$/i.test(
-            t.str.trim()
-          )
-        )
         if (isHeaderWordRow || notaTokens.length >= 2) {
-          const nearPrevTokens = recentHeaderRows
-            .filter((hr) => r.y - hr.y <= 2.2)
-            .flatMap((hr) => hr.tokens)
-          registerRightSideColumns(annualColumns, [...nearPrevTokens, ...tokens])
+          headerRightTokens = [...headerRightTokens, ...tokens]
+          registerRightSideColumns(annualColumns, headerRightTokens)
           recentHeaderRows.push({ y: r.y, tokens })
         }
 
@@ -691,6 +744,8 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
         if (/SAE\+C|COL[ÉE]GIO IMPACTO|Boletim De Avalia|BOLETIM DE AVALIA/i.test(fullText)) {
           annualColumns = null
           waitingSubheader = false
+          headerAnchorY = -999
+          headerRightTokens = []
         }
         continue
       }
@@ -704,7 +759,7 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
         const nameRawItems = r.items.filter((it) => it.x < firstColX - 1.2)
         const gradeRawItems = r.items.filter((it) => it.x >= firstColX - 1.2)
         const nameTokens = mergeRowTokens(nameRawItems, 0.45)
-        const gradeTokens = mergeRowTokens(gradeRawItems, 0.2)
+        const gradeTokens = mergeRowTokens(gradeRawItems, 0.18, { protectCellTokens: true })
 
         const nome = nameTokens.map((t) => t.str).join(' ').trim()
         if (!nome || nome === '---' || nome.length < 2) continue
@@ -735,6 +790,8 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
           rf2: '---',
           mf2: '---',
           mediaAnual: '---',
+          exameFinal: '---',
+          faltaAnual: '---',
           mediaFinal: '---',
         }
 
@@ -788,64 +845,115 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 }
 
 /**
- * Extrai boletins diretamente da estrutura vetorial (coordenadas X/Y) do PDF usando pdf2json.
- * Executa em ~20-80ms sem depender de chamadas externas de IA.
+ * Converte um PDF (inclusive lotes salvos por pdf-lib) para a estrutura de páginas/coordenadas
+ * usando pdfjs-dist (compatível com PDF 1.5+ e XRef streams).
  */
-export async function extractBoletinsFromPdfBuffer(buffer: Buffer): Promise<AlunoBoletimExtraido[]> {
+async function extractPdfDataWithPdfJs(buffer: Buffer): Promise<any | null> {
+  try {
+    const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(buffer),
+      verbosity: 0,
+      useWorkerFetch: false,
+      isEvalSupported: false,
+      useSystemFonts: true,
+    })
+    const pdfDoc = await loadingTask.promise
+    try {
+      const pages: any[] = []
+      for (let p = 1; p <= pdfDoc.numPages; p++) {
+        const page = await pdfDoc.getPage(p)
+        const vp = page.getViewport({ scale: 1 })
+        const tc = await page.getTextContent()
+        const texts: any[] = []
+
+        for (const item of tc.items || []) {
+          if (!item || typeof item.str !== 'string' || !item.str.trim()) continue
+          const tx = pdfjs.Util.transform(vp.transform, item.transform)
+          const x = tx[4] / 16
+          const y = tx[5] / 16
+          const widthX = Math.max(0, (item.width || 0) / 16)
+          texts.push({
+            x,
+            y,
+            w: item.width || 0,
+            widthX,
+            R: [{ T: item.str }],
+          })
+        }
+
+        pages.push({ Texts: texts })
+      }
+      return { Pages: pages }
+    } finally {
+      await pdfDoc.destroy?.()
+    }
+  } catch (err) {
+    console.warn('[boletimPdfExtractor] Falha ao ler PDF via pdfjs-dist:', err)
+    return null
+  }
+}
+
+async function extractPdfDataWithPdf2Json(buffer: Buffer): Promise<any | null> {
   return new Promise((resolve) => {
     try {
       const pdfParser = new PDFParser()
 
       pdfParser.on('pdfParser_dataError', (err: any) => {
         console.warn('[boletimPdfExtractor] Erro no pdf2json:', err?.parserError || err)
-        resolve([])
+        resolve(null)
       })
 
       pdfParser.on('pdfParser_dataReady', (pdfData: any) => {
-        try {
-          const alunos = parseBoletimPdfData(pdfData)
-          resolve(alunos)
-        } catch (parseErr) {
-          console.warn('[boletimPdfExtractor] Erro ao interpretar coordenadas do PDF:', parseErr)
-          resolve([])
-        }
+        resolve(pdfData || null)
       })
 
       pdfParser.parseBuffer(buffer)
     } catch (err) {
       console.warn('[boletimPdfExtractor] Falha ao iniciar pdf2json:', err)
-      resolve([])
+      resolve(null)
     }
   })
+}
+
+async function parseBufferWithFallback<T>(
+  buffer: Buffer,
+  parser: (pdfData: any) => T[],
+  label: string
+): Promise<T[]> {
+  const pdfJsData = await extractPdfDataWithPdfJs(buffer)
+  if (pdfJsData) {
+    try {
+      const parsed = parser(pdfJsData)
+      if (parsed.length > 0) return parsed
+    } catch (err) {
+      console.warn(`[${label}] Erro ao interpretar coordenadas via pdfjs-dist:`, err)
+    }
+  }
+
+  const pdf2JsonData = await extractPdfDataWithPdf2Json(buffer)
+  if (pdf2JsonData) {
+    try {
+      return parser(pdf2JsonData)
+    } catch (err) {
+      console.warn(`[${label}] Erro ao interpretar coordenadas via pdf2json:`, err)
+    }
+  }
+
+  return []
+}
+
+/**
+ * Extrai boletins diretamente da estrutura vetorial (coordenadas X/Y) do PDF.
+ * Executa em ~20-80ms sem depender de chamadas externas de IA.
+ */
+export async function extractBoletinsFromPdfBuffer(buffer: Buffer): Promise<AlunoBoletimExtraido[]> {
+  return parseBufferWithFallback(buffer, parseBoletimPdfData, 'boletimPdfExtractor')
 }
 
 /**
  * Extrai boletins de Média Anual diretamente da estrutura vetorial (coordenadas X/Y) do PDF.
  */
 export async function extractMediaAnualFromPdfBuffer(buffer: Buffer): Promise<AlunoMediaAnualExtraido[]> {
-  return new Promise((resolve) => {
-    try {
-      const pdfParser = new PDFParser()
-
-      pdfParser.on('pdfParser_dataError', (err: any) => {
-        console.warn('[boletimPdfExtractor:anual] Erro no pdf2json:', err?.parserError || err)
-        resolve([])
-      })
-
-      pdfParser.on('pdfParser_dataReady', (pdfData: any) => {
-        try {
-          const alunos = parseMediaAnualPdfData(pdfData)
-          resolve(alunos)
-        } catch (parseErr) {
-          console.warn('[boletimPdfExtractor:anual] Erro ao interpretar coordenadas do PDF anual:', parseErr)
-          resolve([])
-        }
-      })
-
-      pdfParser.parseBuffer(buffer)
-    } catch (err) {
-      console.warn('[boletimPdfExtractor:anual] Falha ao iniciar pdf2json:', err)
-      resolve([])
-    }
-  })
+  return parseBufferWithFallback(buffer, parseMediaAnualPdfData, 'boletimPdfExtractor:anual')
 }

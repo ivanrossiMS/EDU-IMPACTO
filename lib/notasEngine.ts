@@ -1381,6 +1381,9 @@ export interface DisciplinaAnualLancada {
   ms2: string
   rf2: string
   mf2: string
+  mediaAnual: string
+  exameFinal: string
+  faltaAnual: string
   mediaFinal: string
   mediaFinalDisplay: string
   isPending: boolean
@@ -1410,6 +1413,9 @@ export function resolveDisciplinaMediaAnualImportada(d: any): DisciplinaAnualLan
   const ms2 = cleanImportedCampoAnual(d?.ms2)
   const rf2 = cleanImportedCampoAnual(d?.rf2 ?? d?.rs2)
   const mf2 = cleanImportedCampoAnual(d?.mf2 ?? d?.msf2)
+  const mediaAnual = cleanImportedCampoAnual(d?.mediaAnual)
+  const exameFinal = cleanImportedCampoAnual(d?.exameFinal)
+  const faltaAnual = cleanImportedCampoAnual(d?.faltaAnual)
   const rawFinal = !isNotaPendente(d?.mediaFinal)
     ? d.mediaFinal
     : !isNotaPendente(d?.mediaAnual)
@@ -1435,6 +1441,9 @@ export function resolveDisciplinaMediaAnualImportada(d: any): DisciplinaAnualLan
     ms2,
     rf2,
     mf2,
+    mediaAnual,
+    exameFinal,
+    faltaAnual,
     mediaFinal,
     mediaFinalDisplay: isPending ? 'Pendente' : mediaFinal,
     isPending,

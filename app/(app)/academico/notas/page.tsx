@@ -1261,11 +1261,46 @@ export default function NotasPage() {
         const file = filesArray[f]
         setStatusText(`Carregando documento ${f + 1} de ${filesArray.length}...`)
         
-        // 1. Carregar o PDF na memória do navegador usando pdf-lib
+        // 1. Carregar o PDF na memória do navegador usando pdf-lib apenas para contar páginas
+        //    (e dividir apenas arquivos grandes > 15 páginas, preservando o PDF original intacto sempre que possível)
         const arrayBuffer = await file.arrayBuffer()
         const originalPdf = await PDFDocument.load(arrayBuffer)
         const totalPages = originalPdf.getPageCount()
-        
+
+        if (totalPages <= 15 && file.size <= 10 * 1024 * 1024) {
+          const progressPorArquivo = 90 / filesArray.length
+          const progressoAcumuladoAnterior = f * progressPorArquivo
+          setStatusText(`Arquivo ${f + 1}/${filesArray.length}: Extraindo ${totalPages} ${totalPages === 1 ? 'página' : 'páginas'}...`)
+          setProgress(Math.min(94, Math.floor(2 + progressoAcumuladoAnterior + progressPorArquivo)))
+
+          try {
+            const data = await extractWithRetry(file, `Arquivo ${f + 1}/${filesArray.length}`, 2)
+            if (Array.isArray(data) && data.length > 0) {
+              allAlunosDetectados = [...allAlunosDetectados, ...data]
+            }
+          } catch (directErr: any) {
+            const errMsg = String(directErr?.message || '')
+            if (totalPages > 1 && !errMsg.includes('402') && !errMsg.includes('créditos')) {
+              for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+                const singleLabel = `Arquivo ${f + 1}/${filesArray.length}: Processando página ${pIdx + 1} de ${totalPages}`
+                setStatusText(`${singleLabel}...`)
+                const singlePdf = await PDFDocument.create()
+                const [copiedPage] = await singlePdf.copyPages(originalPdf, [pIdx])
+                singlePdf.addPage(copiedPage)
+                const singleBytes = await singlePdf.save()
+                const singleFile = new File([new Blob([singleBytes as any], { type: 'application/pdf' })], `page_${pIdx + 1}.pdf`, { type: 'application/pdf' })
+                const singleData = await extractWithRetry(singleFile, singleLabel, 1)
+                if (Array.isArray(singleData) && singleData.length > 0) {
+                  allAlunosDetectados = [...allAlunosDetectados, ...singleData]
+                }
+              }
+            } else {
+              throw directErr
+            }
+          }
+          continue
+        }
+
         // BATCH_SIZE = 10 processa lotes de 10 páginas em ~50ms via extração vetorial local
         const BATCH_SIZE = 10
         const totalBatches = Math.ceil(totalPages / BATCH_SIZE)
@@ -1335,7 +1370,9 @@ export default function NotasPage() {
       const studentMap = new Map<string, any>()
 
       for (const al of allAlunosDetectados) {
-        const key = (al.codigo ? String(al.codigo).trim() : '') || (al.nomeArquivo ? String(al.nomeArquivo).toLowerCase().trim() : '')
+        const rawCode = al.codigo ? String(al.codigo).trim() : ''
+        const normCode = rawCode.replace(/^0+/, '') || rawCode
+        const key = normCode || (al.nomeArquivo ? String(al.nomeArquivo).toLowerCase().trim() : '')
         if (!key) {
           consolidatedAlunos.push(al)
           continue
@@ -2190,7 +2227,11 @@ function BoletimAnualTable({
   variant: 'preview' | 'modal'
 }) {
   const headerBg = variant === 'preview' ? '#0f766e' : '#0d9488'
-  const cols: Array<{ key: string; label: string; highlight?: 'sem' | 'rec' | 'final' }> = [
+  const hasMediaAnualCol = disciplinas.some((d: any) => d?.mediaAnual !== undefined && String(d.mediaAnual).trim() !== '' && String(d.mediaAnual).trim() !== '---')
+  const hasExameFinalCol = disciplinas.some((d: any) => d?.exameFinal !== undefined)
+  const hasFaltaAnualCol = disciplinas.some((d: any) => d?.faltaAnual !== undefined)
+
+  const cols: Array<{ key: string; label: string; highlight?: 'sem' | 'rec' | 'final' | 'count' }> = [
     { key: 'bim1', label: '1º Bim' },
     { key: 'bim2', label: '2º Bim' },
     { key: 'ms1', label: 'MS1', highlight: 'sem' },
@@ -2201,6 +2242,9 @@ function BoletimAnualTable({
     { key: 'ms2', label: 'MS2', highlight: 'sem' },
     { key: 'rf2', label: 'RF2', highlight: 'rec' },
     { key: 'mf2', label: 'MF2', highlight: 'sem' },
+    ...(hasMediaAnualCol ? [{ key: 'mediaAnual', label: 'M. Anual', highlight: 'sem' as const }] : []),
+    ...(hasExameFinalCol ? [{ key: 'exameFinal', label: 'Ex. Final', highlight: 'rec' as const }] : []),
+    ...(hasFaltaAnualCol ? [{ key: 'faltaAnual', label: 'Faltas', highlight: 'count' as const }] : []),
     { key: 'mediaFinal', label: 'Média Final', highlight: 'final' },
   ]
 
@@ -2268,14 +2312,17 @@ function BoletimAnualTable({
                   const val = String(rawVal || '---').replace(/\*+$/, '').trim() || '---'
                   const isDash = isNotaPendente(val)
                   const isDisp = isNotaDispensada(val)
-                  const numVal = !isDash && !isDisp ? parseNotaValor(val) : null
+                  const numVal = !isDash && !isDisp && c.highlight !== 'count' ? parseNotaValor(val) : null
                   const isBelow = numVal !== null && numVal < 7.0
 
                   let color = '#475569'
                   let fontWeight: number = 500
                   let cellBg: string | undefined
 
-                  if (c.highlight === 'final') {
+                  if (c.highlight === 'count') {
+                    color = isDash ? '#94a3b8' : '#475569'
+                    fontWeight = 600
+                  } else if (c.highlight === 'final') {
                     if (isDash || isDisp) {
                       color = '#64748b'
                       fontWeight = 600

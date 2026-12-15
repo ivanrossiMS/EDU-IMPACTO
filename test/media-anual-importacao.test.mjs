@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseMediaAnualPdfData } from '../lib/server/boletimPdfExtractor.ts'
+import { jsPDF } from 'jspdf'
+import { PDFDocument } from 'pdf-lib'
+import {
+  extractBoletinsFromPdfBuffer,
+  extractMediaAnualFromPdfBuffer,
+  parseMediaAnualPdfData,
+} from '../lib/server/boletimPdfExtractor.ts'
 import {
   extractResultadoFromBoletim,
   isBoletimMediaAnual,
@@ -451,5 +457,177 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
 
     assert.equal(extractResultadoFromBoletim({ resultado: '---' }), null)
     assert.equal(resolveResultadoBoletim({ dados: {} }), null)
+  })
+
+  await t.test('7. extractMediaAnualFromPdfBuffer lê PDF real gerado e dividido por pdf-lib sem perder colunas nem Resultado', async () => {
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
+    doc.setFontSize(10)
+    doc.text('BOLETIM DE AVALIAÇÃO ESCOLAR', 320, 32)
+    doc.setFontSize(8)
+    doc.text('Curso: 899 - 1°/EM/26 - 1ª SÉRIE - ENSINO MÉDIO - Média Final - Ano: 2026 - Turno: Matutino', 80, 48)
+    doc.text('N° de Chamada: 0 - Código: 5420 Aluno(a): Felipe Buainain Balbuena Filho', 24, 62)
+
+    // Cabeçalho empilhado em 3 níveis (como o relatório oficial SAE+C)
+    doc.text('1° SEMESTRE', 280, 80)
+    doc.text('2° SEMESTRE', 515, 80)
+    doc.text('Componentes Curriculares', 24, 98)
+
+    doc.text('1° Bimestre', 195, 92)
+    doc.text('2° Bimestre', 255, 92)
+    doc.text('MS1', 315, 98)
+    doc.text('RS1', 345, 98)
+    doc.text('MSF1', 375, 98)
+
+    doc.text('3° Bimestre', 420, 92)
+    doc.text('4° Bimestre', 480, 92)
+    doc.text('MS2', 540, 98)
+    doc.text('RS2', 570, 98)
+    doc.text('MSF2', 600, 98)
+
+    doc.text('Média', 645, 90)
+    doc.text('Anual', 645, 102)
+    doc.text('Exame', 688, 90)
+    doc.text('Final', 688, 102)
+    doc.text('Falta', 730, 90)
+    doc.text('Anual', 730, 102)
+    doc.text('Média', 775, 90)
+    doc.text('Final', 775, 102)
+
+    doc.text('Nota', 192, 106)
+    doc.text('Falta', 222, 106)
+    doc.text('Nota', 252, 106)
+    doc.text('Falta', 282, 106)
+    doc.text('Nota', 417, 106)
+    doc.text('Falta', 447, 106)
+    doc.text('Nota', 477, 106)
+    doc.text('Falta', 507, 106)
+
+    // Disciplina 1: MATEMÁTICA (com recuperação RS2 = Dez e asteriscos)
+    doc.text('MATEMÁTICA', 24, 126)
+    doc.text('4,50*', 192, 126)
+    doc.text('0', 224, 126)
+    doc.text('5,00*', 252, 126)
+    doc.text('0', 284, 126)
+    doc.text('4,50*', 315, 126)
+    doc.text('---', 345, 126)
+    doc.text('4,50', 375, 126)
+    doc.text('4,50*', 417, 126)
+    doc.text('0', 449, 126)
+    doc.text('9,00', 477, 126)
+    doc.text('0', 509, 126)
+    doc.text('6,50*', 540, 126)
+    doc.text('Dez', 570, 126)
+    doc.text('8,50', 600, 126)
+    doc.text('6,50*', 645, 126)
+    doc.text('---*', 688, 126)
+    doc.text('0', 732, 126)
+    doc.text('6,50*', 775, 126)
+
+    // Disciplina 2: FÍSICA (com exame/notas baixas)
+    doc.text('FÍSICA', 24, 142)
+    doc.text('3,00*', 192, 142)
+    doc.text('0', 224, 142)
+    doc.text('3,00*', 252, 142)
+    doc.text('0', 284, 142)
+    doc.text('3,00*', 315, 142)
+    doc.text('---', 345, 142)
+    doc.text('3,00', 375, 142)
+    doc.text('5,00*', 417, 142)
+    doc.text('0', 449, 142)
+    doc.text('7,50', 477, 142)
+    doc.text('0', 509, 142)
+    doc.text('6,00*', 540, 142)
+    doc.text('6,50', 570, 142)
+    doc.text('6,50', 600, 142)
+    doc.text('4,50*', 645, 142)
+    doc.text('---*', 688, 142)
+    doc.text('2', 732, 142)
+    doc.text('4,50*', 775, 142)
+
+    doc.text('Resultado: Aprovado(a) P.P.', 24, 168)
+
+    const origBuffer = Buffer.from(doc.output('arraybuffer'))
+
+    // Simula exatamente o re-salvamento / fatiamento com pdf-lib feito pelo navegador
+    const loaded = await PDFDocument.load(origBuffer)
+    const splitDoc = await PDFDocument.create()
+    const [copiedPage] = await splitDoc.copyPages(loaded, [0])
+    splitDoc.addPage(copiedPage)
+    const pdfLibBuffer = Buffer.from(await splitDoc.save())
+
+    for (const buf of [origBuffer, pdfLibBuffer]) {
+      const alunos = await extractMediaAnualFromPdfBuffer(buf)
+      assert.equal(alunos.length, 1)
+      assert.equal(alunos[0].codigo, '5420')
+      assert.equal(alunos[0].nomeArquivo, 'Felipe Buainain Balbuena Filho')
+      assert.equal(alunos[0].resultado, 'Aprovado(a) P.P.')
+      assert.equal(alunos[0].disciplinas.length, 2)
+
+      const mat = alunos[0].disciplinas[0]
+      assert.equal(mat.nome, 'MATEMÁTICA')
+      assert.equal(mat.bim1, '4,50')
+      assert.equal(mat.bim2, '5,00')
+      assert.equal(mat.ms1, '4,50')
+      assert.equal(mat.rs1, '---')
+      assert.equal(mat.mf1, '4,50')
+      assert.equal(mat.bim3, '4,50')
+      assert.equal(mat.bim4, '9,00')
+      assert.equal(mat.ms2, '6,50')
+      assert.equal(mat.rf2, 'Dez')
+      assert.equal(mat.mf2, '8,50')
+      assert.equal(mat.mediaAnual, '6,50')
+      assert.equal(mat.exameFinal, '---')
+      assert.equal(mat.faltaAnual, '0')
+      assert.equal(mat.mediaFinal, '6,50')
+
+      const fis = alunos[0].disciplinas[1]
+      assert.equal(fis.nome, 'FÍSICA')
+      assert.equal(fis.faltaAnual, '2')
+      assert.equal(fis.mediaFinal, '4,50')
+    }
+  })
+
+  await t.test('8. extractBoletinsFromPdfBuffer lê PDF bimestral fatiado por pdf-lib sem perder colunas', async () => {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' })
+    doc.setFontSize(9)
+    doc.text('Boletim De Avaliação - Bimestre: 4 - Ano: 2026', 24, 32)
+    doc.text('Código: 4087 - Aluno(a): Arthur Lorenzo de Matos Nunes', 24, 48)
+    doc.text('Componentes Curriculares', 24, 72)
+    doc.text('Av.Mens', 210, 72)
+    doc.text('Av.Bim', 260, 72)
+    doc.text('Simulado', 310, 72)
+    doc.text('Pnt.Bônu', 365, 72)
+    doc.text('MedFinal', 420, 72)
+    doc.text('Rec', 475, 72)
+    doc.text('MédGeral', 515, 72)
+
+    doc.text('MATEMÁTICA', 24, 92)
+    doc.text('8,00', 212, 92)
+    doc.text('9,00', 262, 92)
+    doc.text('7,50', 312, 92)
+    doc.text('1,00', 367, 92)
+    doc.text('9,00', 422, 92)
+    doc.text('---', 477, 92)
+    doc.text('9,00', 517, 92)
+    doc.text('Resultado: Recuperação', 24, 120)
+
+    const loaded = await PDFDocument.load(Buffer.from(doc.output('arraybuffer')))
+    const splitDoc = await PDFDocument.create()
+    const [pg] = await splitDoc.copyPages(loaded, [0])
+    splitDoc.addPage(pg)
+    const pdfLibBuffer = Buffer.from(await splitDoc.save())
+
+    const alunos = await extractBoletinsFromPdfBuffer(pdfLibBuffer)
+    assert.equal(alunos.length, 1)
+    assert.equal(alunos[0].codigo, '4087')
+    assert.equal(alunos[0].bimestre, '4º Bimestre')
+    assert.equal(alunos[0].resultado, 'Recuperação')
+    assert.equal(alunos[0].disciplinas.length, 1)
+    assert.equal(alunos[0].disciplinas[0].avm, '8,00')
+    assert.equal(alunos[0].disciplinas[0].avb, '9,00')
+    assert.equal(alunos[0].disciplinas[0].simulado, '7,50')
+    assert.equal(alunos[0].disciplinas[0].pntBonu, '1,00')
+    assert.equal(alunos[0].disciplinas[0].mediaF, '9,00')
+    assert.equal(alunos[0].disciplinas[0].mediaG, '9,00')
   })
 })

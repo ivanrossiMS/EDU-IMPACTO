@@ -1,11 +1,11 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { 
   GraduationCap, ChevronRight, TrendingUp, TrendingDown,
   Search, Users, AlertTriangle, CheckCircle2, Calendar,
-  Sparkles, X, BookOpen, Calculator
+  X, BookOpen, Calculator
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useApiQuery } from '@/hooks/useApi'
@@ -55,7 +55,8 @@ export default function ColaboradorNotasPage() {
   const [searchTerm, setSearchTerm] = useState('')
   const [filterPerformance, setFilterPerformance] = useState<'todos' | 'com_boletim' | 'recuperacao' | 'acima' | 'abaixo' | 'sem_boletim'>('todos')
   const [filterResultado, setFilterResultado] = useState<string>('todos')
-  const [selectedBimestre, setSelectedBimestre] = useState<string>('ultimo')
+  const [selectedBimestre, setSelectedBimestre] = useState<string>('media_anual')
+  const hasUserSelectedBimestreRef = useRef(false)
   const [selectedStudentForModal, setSelectedStudentForModal] = useState<any | null>(null)
 
   // Realtime updates on boletins table
@@ -165,9 +166,7 @@ export default function ColaboradorNotasPage() {
       if (b.bimNum > 0 && !b.isAnual) setNums.add(b.bimNum)
     })
     const maxBim = Math.max(2, ...Array.from(setNums))
-    const list: { id: string; label: string; shortLabel: string }[] = [
-      { id: 'ultimo', label: 'Último', shortLabel: 'Último' }
-    ]
+    const list: { id: string; label: string; shortLabel: string }[] = []
     for (let i = 1; i <= Math.max(4, maxBim); i++) {
       list.push({
         id: String(i),
@@ -182,6 +181,22 @@ export default function ColaboradorNotasPage() {
     })
     return list
   }, [allBoletins])
+
+  // Auto-seleciona Média Anual se houver lançamentos anuais no ano; caso contrário, o último bimestre lançado
+  useEffect(() => {
+    if (hasUserSelectedBimestreRef.current || !allBoletins.length) return
+    const yearScoped = (selectedAno && selectedAno !== 'todos')
+      ? allBoletins.filter(b => b.anoStr === String(selectedAno))
+      : allBoletins
+    if (yearScoped.some(b => b.isAnual)) {
+      setSelectedBimestre('media_anual')
+      return
+    }
+    const maxLaunched = yearScoped.reduce((max, b) => (!b.isAnual && b.bimNum > max ? b.bimNum : max), 0)
+    if (maxLaunched > 0) {
+      setSelectedBimestre(String(maxLaunched))
+    }
+  }, [allBoletins, selectedAno])
 
   // Filter students linked to collaborator's active/selected turmas (suporta múltiplas turmas/segmentos)
   const filteredTurmaStudents = useMemo(() => {
@@ -234,9 +249,7 @@ export default function ColaboradorNotasPage() {
 
       // Determine active boletim to show based on selectedBimestre
       let activeBoletim: any = null
-      if (selectedBimestre === 'ultimo') {
-        activeBoletim = latestBoletim
-      } else if (selectedBimestre === 'media_anual') {
+      if (selectedBimestre === 'media_anual') {
         activeBoletim = sortedAnualDesc[0] || null
       } else {
         const targetBimNum = parseInt(selectedBimestre, 10)
@@ -437,7 +450,7 @@ export default function ColaboradorNotasPage() {
             </h1>
           </div>
           <p className="notas-header-subtitle" style={{ margin: 0, fontSize: 14, color: '#64748b', fontWeight: 500 }}>
-            {selectedTurmaName} • Ano Letivo {selectedAno} • {selectedBimestre === 'ultimo' ? 'Último Bimestre' : selectedBimestre === 'media_anual' ? 'Média Anual' : `${selectedBimestre}ºBim`}
+            {selectedTurmaName} • Ano Letivo {selectedAno} • {selectedBimestre === 'media_anual' ? 'Média Anual' : `${selectedBimestre}ºBim`}
           </p>
         </div>
 
@@ -707,25 +720,11 @@ export default function ColaboradorNotasPage() {
                 <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.01em' }}>
                   Filtrar por Período
                 </span>
-                {selectedBimestre !== 'ultimo' && (
-                  <span style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    color: '#2563eb',
-                    background: '#eff6ff',
-                    padding: '1px 8px',
-                    borderRadius: 6
-                  }}>
-                    Filtro ativo
-                  </span>
-                )}
               </div>
               <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 500 }}>
-                {selectedBimestre === 'ultimo' 
-                  ? 'Exibindo o desempenho por disciplinas do último bimestre lançado de cada aluno' 
-                  : selectedBimestre === 'media_anual'
-                    ? 'Exibindo o desempenho anual por disciplinas de cada aluno'
-                    : `Exibindo o desempenho por disciplinas do ${selectedBimestre}ºBim`}
+                {selectedBimestre === 'media_anual'
+                  ? 'Exibindo o desempenho anual por disciplinas de cada aluno'
+                  : `Exibindo o desempenho por disciplinas do ${selectedBimestre}ºBim`}
               </span>
             </div>
           </div>
@@ -750,7 +749,10 @@ export default function ColaboradorNotasPage() {
                 <button
                   key={b.id}
                   type="button"
-                  onClick={() => setSelectedBimestre(b.id)}
+                  onClick={() => {
+                    hasUserSelectedBimestreRef.current = true
+                    setSelectedBimestre(b.id)
+                  }}
                   style={{
                     padding: '7px 14px',
                     borderRadius: 10,
@@ -770,7 +772,6 @@ export default function ColaboradorNotasPage() {
                     gap: 6
                   }}
                 >
-                  {b.id === 'ultimo' && <Sparkles size={13} color={isSelected ? '#ffffff' : '#2563eb'} />}
                   {b.id === 'media_anual' && <Calculator size={13} color={isSelected ? '#ffffff' : '#2563eb'} />}
                   <span>{b.label}</span>
                 </button>
@@ -1294,7 +1295,7 @@ export default function ColaboradorNotasPage() {
                   }}>
                     <div>
                       <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                        {selectedBimestre === 'ultimo' ? 'Status Boletim' : selectedBimestre === 'media_anual' ? 'Resumo Anual' : `${selectedBimestre}º Bimestre`}
+                        {selectedBimestre === 'media_anual' ? 'Resumo Anual' : `${selectedBimestre}º Bimestre`}
                       </div>
                       <div style={{ fontSize: 13, fontWeight: 600, color: '#64748b', marginTop: 2 }}>
                         Aguardando notas
@@ -1342,11 +1343,9 @@ export default function ColaboradorNotasPage() {
         turmas={turmas}
         initialAno={selectedAno}
         initialBimestre={
-          selectedBimestre === 'ultimo'
-            ? 'ultimo'
-            : selectedBimestre === 'media_anual'
-              ? 'media_anual'
-              : parseInt(selectedBimestre, 10)
+          selectedBimestre === 'media_anual'
+            ? 'media_anual'
+            : parseInt(selectedBimestre, 10)
         }
         initialBoletins={allBoletins}
       />
