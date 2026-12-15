@@ -81,6 +81,10 @@ export async function POST(request: Request) {
       const anoMatch = bloco.match(/Ano:\s*(\d{4})/i)
       const ano = anoMatch ? parseInt(anoMatch[1]) : 2026
 
+      // Extrair Resultado (se existir no arquivo)
+      const resultadoMatch = bloco.match(/(?:^|\n|\s)Resultado(?:\s+Final)?:\s*([^\n\r]+)/i)
+      const resultado = resultadoMatch ? resultadoMatch[1].replace(/\s+/g, ' ').trim() : undefined
+
       if (!codigo) continue
 
       const disciplinas: any[] = []
@@ -128,7 +132,8 @@ export async function POST(request: Request) {
         nomeArquivo,
         disciplinas,
         bimestre,
-        ano
+        ano,
+        ...(resultado ? { resultado } : {}),
       })
     }
 

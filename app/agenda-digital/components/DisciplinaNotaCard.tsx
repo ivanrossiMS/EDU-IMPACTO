@@ -8,9 +8,11 @@ import {
   isNotaPendente,
   resolveBonusExibicao,
   resolveMediaExibicao,
+  resolveResultadoBoletim,
   type DisciplinaAnualLancada,
   type NotaEvalTone,
 } from '@/lib/notasEngine'
+import { ResultadoBoletimBanner } from '@/components/notas/ResultadoBoletimBanner'
 
 export interface DisciplinaBimestreItem {
   nome: string
@@ -265,6 +267,27 @@ export function DisciplinaNotaCardStyles() {
                 font-size: 28px !important;
               }
 
+              .resultado-oficial-banner {
+                padding: 8px 10px !important;
+                border-radius: 12px !important;
+                gap: 6px !important;
+              }
+
+              .resultado-oficial-icon {
+                width: 26px !important;
+                height: 26px !important;
+                border-radius: 8px !important;
+              }
+
+              .resultado-oficial-value {
+                font-size: 13px !important;
+              }
+
+              .resultado-oficial-hint {
+                font-size: 9.5px !important;
+                padding: 2px 7px !important;
+              }
+
               .notas-resumo-kpi-tag {
                 font-size: 10px !important;
                 padding: 2px 6px !important;
@@ -421,6 +444,32 @@ export function DisciplinaNotaCardStyles() {
             .notas-resumo-kpi-val {
               font-size: 20px !important;
             }
+
+            .resultado-oficial-banner {
+              padding: 5px 9px !important;
+              border-radius: 8px !important;
+              box-shadow: none !important;
+              margin-bottom: 2px !important;
+            }
+
+            .resultado-oficial-icon {
+              width: 22px !important;
+              height: 22px !important;
+              border-radius: 6px !important;
+            }
+
+            .resultado-oficial-eyebrow {
+              font-size: 8px !important;
+            }
+
+            .resultado-oficial-value {
+              font-size: 12px !important;
+            }
+
+            .resultado-oficial-hint {
+              font-size: 8.5px !important;
+              padding: 1px 6px !important;
+            }
           }
         `,
       }}
@@ -435,12 +484,13 @@ export interface ResumoDesempenhoCardProps {
   totalCount: number
   periodoLabel: string
   turmaNome?: string
+  resultado?: string | null
   className?: string
 }
 
 /**
  * Card moderno de resumo por disciplina para os pais/responsáveis,
- * destacando exclusivamente as quantidades de disciplinas acima e abaixo da média (≥ 7,0).
+ * destacando o Resultado Oficial (quando importado) e as quantidades acima/abaixo da média (≥ 7,0).
  */
 export function ResumoDesempenhoCard({
   isAnual,
@@ -449,8 +499,10 @@ export function ResumoDesempenhoCard({
   totalCount,
   periodoLabel,
   turmaNome,
+  resultado,
   className = 'notas-modal-resumo',
 }: ResumoDesempenhoCardProps) {
+  const resultadoInfo = resolveResultadoBoletim(resultado)
   const avaliadasCount = acimaCount + abaixoCount
   const hasAbaixo = abaixoCount > 0
   const pctAcima = avaliadasCount > 0 ? Math.round((acimaCount / avaliadasCount) * 100) : 0
@@ -589,6 +641,10 @@ export function ResumoDesempenhoCard({
           {headerAccent.pillText}
         </span>
       </div>
+
+      {resultadoInfo && (
+        <ResultadoBoletimBanner resultado={resultadoInfo.raw} dense />
+      )}
 
       {/* Destaques: Acima da Média vs Abaixo da Média (layout simétrico 2 linhas por card) */}
       <div

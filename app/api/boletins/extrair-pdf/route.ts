@@ -33,6 +33,17 @@ export async function POST(req: Request) {
       }
     } else {
       const localAlunos = await extractBoletinsFromPdfBuffer(buffer)
+      const hasBimestralCols = localAlunos.some((a) =>
+        a.disciplinas.some((d) => d.avm !== '---' || d.avb !== '---')
+      )
+      if (!hasBimestralCols) {
+        // Se o PDF enviado na tela geral "Importar Notas" for de Média Anual/Final (com MS1/MS2 e Resultado),
+        // prioriza o extrator anual para preservar todas as colunas semestrais, Média Final e Resultado.
+        const localAnuais = await extractMediaAnualFromPdfBuffer(buffer)
+        if (localAnuais.length > 0) {
+          return NextResponse.json({ success: true, data: localAnuais, source: 'local', mode: 'anual' })
+        }
+      }
       if (localAlunos.length > 0) {
         return NextResponse.json({ success: true, data: localAlunos, source: 'local', mode: 'bimestre' })
       }
@@ -62,6 +73,7 @@ Retorne EXATAMENTE este JSON:
       "tipo": "media_anual",
       "bimestre": "Média Anual",
       "ano": 2026,
+      "resultado": "Aprovado(a) P.P.",
       "disciplinas": [
         {
           "nome": "MATEMÁTICA",
@@ -96,7 +108,8 @@ Regras:
    - "rf2": coluna RS2 ou RF2
    - "mf2": coluna MSF2 ou MF2
    - "mediaFinal": coluna "Média Final" (última coluna à direita)
-3. Não faça nenhum cálculo. Retorne apenas JSON minificado, sem markdown.`
+3. "resultado": Se houver no rodapé do boletim do aluno a linha "Resultado:" (ex: "Resultado: Aprovado(a) P.P.", "Resultado: Aprovado(a)", "Resultado: Reprovado(a)", "Resultado: Exame Final"), extraia exatamente o texto após "Resultado:" no campo "resultado". Se não existir, retorne "".
+4. Não faça nenhum cálculo. Retorne apenas JSON minificado, sem markdown.`
       : `Você é um assistente especializado em extração de dados de Boletins Escolares.
 Vou te enviar um arquivo PDF que contém os boletins de uma turma com VÁRIOS ALUNOS.
 Analise a estrutura do PDF, leia as tabelas de notas e extraia TODOS os alunos encontrados com TODAS as colunas de notas.
@@ -110,6 +123,7 @@ Retorne EXATAMENTE este formato JSON (um único objeto com a propriedade "alunos
       "nomeArquivo": "Alana Reche Leviski",
       "bimestre": "2º Bimestre",
       "ano": 2026,
+      "resultado": "",
       "disciplinas": [
         {
           "nome": "MATEMÁTICA",
@@ -131,7 +145,8 @@ Regras de Extração:
 2. "nomeArquivo": Extraia o nome completo do aluno exatamente como está no cabeçalho do aluno (Ex: "Aluno: Alana Reche Leviski" -> "Alana Reche Leviski").
 3. "bimestre": Extraia o Bimestre indicado no cabeçalho (Ex: se estiver "Bimestre: 2", formate como "2º Bimestre"; se estiver "Bimestre: 1", formate como "1º Bimestre", etc).
 4. "ano": Extraia o ano letivo do cabeçalho como número (Ex: "Ano: 2026" -> 2026).
-5. "disciplinas": Para cada matéria/componente curricular da tabela de notas do aluno, extraia TODAS as 7 colunas de notas correspondentes:
+5. "resultado": Se houver no arquivo o campo "Resultado:" (ex: "Resultado: Aprovado(a) P.P."), extraia exatamente o texto após "Resultado:" em "resultado". Caso não exista, retorne "".
+6. "disciplinas": Para cada matéria/componente curricular da tabela de notas do aluno, extraia TODAS as 7 colunas de notas correspondentes:
    - "nome": Nome do Componente Curricular (Ex: "MATEMÁTICA", "LÍNGUA PORTUGUESA", "UNIDADE CURRICULAR MATEMÁTICA", etc.)
    - "avm": Avaliação Mensal (coluna "Av.Mens"). Ex: "9,50", "Dez", "---".
    - "avb": Avaliação Bimestral (coluna "Av.Bim"). Ex: "8,75", "Dez", "---".
@@ -162,6 +177,7 @@ Mantenha o formato original exatamente como impresso no PDF (números como "9,50
                   tipo: { type: Type.STRING },
                   bimestre: { type: Type.STRING },
                   ano: { type: Type.NUMBER },
+                  resultado: { type: Type.STRING, description: 'Texto do campo Resultado, se presente no boletim (ex: Aprovado(a) P.P.)' },
                   disciplinas: {
                     type: Type.ARRAY,
                     items: {
@@ -204,6 +220,7 @@ Mantenha o formato original exatamente como impresso no PDF (números como "9,50
               nomeArquivo: { type: Type.STRING, description: 'Nome completo do aluno' },
               bimestre: { type: Type.STRING, description: 'Ex: 1º Bimestre ou 2º Bimestre' },
               ano: { type: Type.NUMBER, description: 'Ex: 2026' },
+              resultado: { type: Type.STRING, description: 'Texto do campo Resultado, se presente no boletim' },
               disciplinas: {
                 type: Type.ARRAY,
                 items: {

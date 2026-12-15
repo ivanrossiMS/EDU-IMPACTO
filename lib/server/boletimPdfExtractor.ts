@@ -16,6 +16,7 @@ export interface AlunoBoletimExtraido {
   nomeArquivo: string
   bimestre: string
   ano: number
+  resultado?: string
   disciplinas: DisciplinaExtraida[]
 }
 
@@ -41,6 +42,7 @@ export interface AlunoMediaAnualExtraido {
   tipo: 'media_anual'
   bimestre: 'Média Anual'
   ano: number
+  resultado?: string
   disciplinas: DisciplinaMediaAnualExtraida[]
 }
 
@@ -120,6 +122,17 @@ function mergeRowTokens(items: RawTextItem[], maxGap = 0.45): MergedToken[] {
       str: c.str.replace(/\s+/g, ' ').trim()
     }))
     .filter(c => c.str.length > 0)
+}
+
+function extractResultadoFromText(fullText: string): string | null {
+  const match = fullText.match(/(?:^|\s)Resultado(?:\s+Final)?\s*:\s*(.+)$/i)
+  if (!match) return null
+  const val = match[1]
+    .replace(/\s+P[aá]gina\s+\d+(?:\s*(?:de|\/)\s*\d+)?$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!val || /^[-—.*]+$/.test(val)) return null
+  return val
 }
 
 function mapHeaderKey(str: string): keyof Omit<DisciplinaExtraida, 'nome'> | null {
@@ -261,6 +274,14 @@ function parseBoletimPdfData(pdfData: any): AlunoBoletimExtraido[] {
       }
 
       // Ignorar linhas de rodapé, cabeçalho institucional ou subtítulos de tabela
+      const resultadoDetectado = extractResultadoFromText(fullText)
+      if (resultadoDetectado) {
+        if (currentStudent) {
+          currentStudent.resultado = resultadoDetectado
+        }
+        continue
+      }
+
       if (
         /SAE\+C|COL[ÉE]GIO IMPACTO|Boletim De Avalia|BOLETIM DE AVALIA|Componentes Curriculares|Lcto\.\s*Notas|Cria[çc][ãa]o:|Autoriza[çc][ãa]o de funcionamento|Ato de denomina|^Curso:|^Turma:|Nota\s+Falta|M[ée]dia\s+Exame|Anual\s+Final|^Componentes$|^Curriculares$|^Ex\.Final$/i.test(fullText) ||
         fullText.startsWith('"') ||
@@ -642,6 +663,15 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
         if (isHeaderWordRow) {
           continue
         }
+      }
+
+      // Captura linha "Resultado: Aprovado(a) P.P." (ou similar) antes da tabela de disciplinas
+      const resultadoDetectado = extractResultadoFromText(fullText)
+      if (resultadoDetectado) {
+        if (currentStudent) {
+          currentStudent.resultado = resultadoDetectado
+        }
+        continue
       }
 
       // Guarda linhas recentes antes do cabeçalho para capturar "Média" acima de "Anual"/"Final"

@@ -2,8 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseMediaAnualPdfData } from '../lib/server/boletimPdfExtractor.ts'
 import {
+  extractResultadoFromBoletim,
   isBoletimMediaAnual,
   resolveDisciplinaMediaAnualImportada,
+  resolveResultadoBoletim,
 } from '../lib/notasEngine.ts'
 import { avaliarAlunosParaComunicacao } from '../lib/notasWhatsapp.ts'
 
@@ -347,5 +349,107 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
     assert.equal(comEnvio[0].disciplinasAlerta[0].nome, 'FÍSICA')
     assert.equal(comEnvio[0].disciplinasAlerta[0].notaFormatada, '6,00')
     assert.equal(comEnvio[0].disciplinasAlerta[0].notaNum, 6.0)
+  })
+
+  await t.test('5. Extrai "Resultado: Aprovado(a) P.P." do PDF de Média Anual sem misturar com disciplinas', () => {
+    const pdfComResultado = {
+      Pages: [
+        {
+          Texts: [
+            pdfText(10, 2, 'BOLETIM DE AVALIAÇÃO ESCOLAR'),
+            pdfText(5, 3, 'Curso: 899 - 1°/EM/26 - 1ª SÉRIE - ENSINO MÉDIO - Média Final - Ano: 2026 - Turno: Matutino'),
+            pdfText(2, 4, 'N° de Chamada: 0 - Código: 5420 Aluno(a): Felipe Buainain Balbuena Filho'),
+            pdfText(1, 6, 'Componentes Curriculares'),
+            pdfText(14, 6, '1° Bimestre'),
+            pdfText(18, 6, '2° Bimestre'),
+            pdfText(21.5, 6, 'MS1'),
+            pdfText(23.5, 6, 'RS1'),
+            pdfText(25.5, 6, 'MSF1'),
+            pdfText(28, 6, '3° Bimestre'),
+            pdfText(32, 6, '4° Bimestre'),
+            pdfText(35.5, 6, 'MS2'),
+            pdfText(37.5, 6, 'RS2'),
+            pdfText(39.5, 6, 'MSF2'),
+            pdfText(42, 6, 'Média Anual'),
+            pdfText(46, 6, 'Exame Final'),
+            pdfText(49.5, 6, 'Falta Anual'),
+            pdfText(52, 6, 'Média Final'),
+            pdfText(13.5, 6.8, 'Nota'),
+            pdfText(15.5, 6.8, 'Falta'),
+            pdfText(17.5, 6.8, 'Nota'),
+            pdfText(19.5, 6.8, 'Falta'),
+            pdfText(27.5, 6.8, 'Nota'),
+            pdfText(29.5, 6.8, 'Falta'),
+            pdfText(31.5, 6.8, 'Nota'),
+            pdfText(33.5, 6.8, 'Falta'),
+            // Linha 1: MATEMÁTICA
+            pdfText(1, 8, 'MATEMÁTICA', 80),
+            pdfText(13.5, 8, '4,50*'),
+            pdfText(15.5, 8, '0'),
+            pdfText(17.5, 8, '5,00*'),
+            pdfText(19.5, 8, '0'),
+            pdfText(21.5, 8, '4,50*'),
+            pdfText(23.5, 8, '---'),
+            pdfText(25.5, 8, '4,50'),
+            pdfText(27.5, 8, '4,50*'),
+            pdfText(29.5, 8, '0'),
+            pdfText(31.5, 8, '9,00'),
+            pdfText(33.5, 8, '0'),
+            pdfText(35.5, 8, '6,50*'),
+            pdfText(37.5, 8, 'Dez'),
+            pdfText(39.5, 8, '8,50'),
+            pdfText(42, 8, '6,50*'),
+            pdfText(46, 8, '---*'),
+            pdfText(49.5, 8, '0'),
+            pdfText(52, 8, '6,50*'),
+            // Linha de Resultado no rodapé (tokens separados na mesma linha Y)
+            pdfText(1, 10, 'Resultado:', 40),
+            pdfText(4.5, 10, 'Aprovado(a) P.P.', 70),
+            pdfText(1, 11, '"A educação é a arma mais poderosa que você pode usar para mudar o mundo." — Nelson Mandela', 200),
+          ],
+        },
+      ],
+    }
+
+    const res = parseMediaAnualPdfData(pdfComResultado)
+    assert.equal(res.length, 1)
+    assert.equal(res[0].codigo, '5420')
+    assert.equal(res[0].nomeArquivo, 'Felipe Buainain Balbuena Filho')
+    assert.equal(res[0].resultado, 'Aprovado(a) P.P.')
+    assert.equal(res[0].disciplinas.length, 1)
+    assert.equal(res[0].disciplinas[0].nome, 'MATEMÁTICA')
+    assert.equal(res[0].disciplinas[0].mediaFinal, '6,50')
+  })
+
+  await t.test('6. resolveResultadoBoletim classifica status e extrai de boletins com dados em JSON/string', () => {
+    const pp = resolveResultadoBoletim({
+      dados: JSON.stringify({ tipo: 'media_anual', resultado: 'Aprovado(a) P.P.' }),
+    })
+    assert.ok(pp)
+    assert.equal(pp.label, 'Aprovado(a) P.P.')
+    assert.equal(pp.status, 'aprovado_pp')
+    assert.equal(pp.hint, 'Progressão Parcial')
+
+    const apr = resolveResultadoBoletim('Resultado: Aprovado(a)')
+    assert.ok(apr)
+    assert.equal(apr.label, 'Aprovado(a)')
+    assert.equal(apr.status, 'aprovado')
+
+    const rep = resolveResultadoBoletim({ resultado: 'Reprovado(a)' })
+    assert.ok(rep)
+    assert.equal(rep.status, 'reprovado')
+
+    const ex = resolveResultadoBoletim({ resultado: 'Exame Final' })
+    assert.ok(ex)
+    assert.equal(ex.status, 'exame')
+
+    const rec = resolveResultadoBoletim({ resultado: 'Recuperação' })
+    assert.ok(rec)
+    assert.equal(rec.label, 'Recuperação')
+    assert.equal(rec.status, 'recuperacao')
+    assert.equal(rec.hint, 'Em Recuperação')
+
+    assert.equal(extractResultadoFromBoletim({ resultado: '---' }), null)
+    assert.equal(resolveResultadoBoletim({ dados: {} }), null)
   })
 })

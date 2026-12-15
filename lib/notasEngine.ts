@@ -1554,4 +1554,196 @@ export function resolveRecuperacaoAnualLabels(
   }
 }
 
+export type ResultadoBoletimStatus =
+  | 'aprovado'
+  | 'aprovado_pp'
+  | 'aprovado_conselho'
+  | 'recuperacao'
+  | 'exame'
+  | 'reprovado'
+  | 'em_curso'
+  | 'outro'
+
+export interface ResultadoBoletimInfo {
+  raw: string
+  label: string
+  shortLabel: string
+  hint: string | null
+  status: ResultadoBoletimStatus
+  accentColor: string
+  bgGradient: string
+  pillBg: string
+  pillText: string
+  borderColor: string
+  dotColor: string
+}
+
+/**
+ * Extrai o texto bruto do campo "Resultado" a partir de uma string, objeto `dados` ou registro de boletim.
+ */
+export function extractResultadoFromBoletim(input: any): string | null {
+  if (!input) return null
+
+  if (typeof input === 'string') {
+    const cleaned = input.replace(/^Resultado(?:\s+Final)?\s*:\s*/i, '').replace(/\s+/g, ' ').trim()
+    return cleaned && !/^[-—.*]+$/.test(cleaned) ? cleaned : null
+  }
+
+  let parsed = input.parsedDados ?? input.dados
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      parsed = null
+    }
+  }
+
+  const candidate = input.resultado ?? parsed?.resultado ?? input.conteudo?.resultado
+  if (typeof candidate !== 'string') return null
+  const cleaned = candidate.replace(/^Resultado(?:\s+Final)?\s*:\s*/i, '').replace(/\s+/g, ' ').trim()
+  return cleaned && !/^[-—.*]+$/.test(cleaned) ? cleaned : null
+}
+
+/**
+ * Classifica o "Resultado" oficial importado (ex.: "Aprovado(a)", "Aprovado(a) P.P.",
+ * "Aprovado(a) pelo Conselho", "Exame Final", "Reprovado(a)") com metadados visuais consistentes.
+ */
+export function resolveResultadoBoletim(input: any): ResultadoBoletimInfo | null {
+  const raw = extractResultadoFromBoletim(input)
+  if (!raw) return null
+
+  const norm = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+
+  if (/\b(reprovad|retid|conservad)\w*/.test(norm)) {
+    return {
+      raw,
+      label: raw,
+      shortLabel: raw,
+      hint: 'Retenção no período',
+      status: 'reprovado',
+      accentColor: '#dc2626',
+      bgGradient: 'linear-gradient(135deg, #fff5f5 0%, #fef2f2 100%)',
+      pillBg: '#fee2e2',
+      pillText: '#b91c1c',
+      borderColor: '#fecaca',
+      dotColor: '#ef4444',
+    }
+  }
+
+  const isAprovado = /\b(aprovad|promovid|apto|apta)\w*/.test(norm)
+
+  if (isAprovado && (/\bp\.?\s*p\.?\b/.test(norm) || /progressao\s+parcial|dependencia/.test(norm))) {
+    return {
+      raw,
+      label: raw,
+      shortLabel: raw,
+      hint: 'Progressão Parcial',
+      status: 'aprovado_pp',
+      accentColor: '#0369a1',
+      bgGradient: 'linear-gradient(135deg, #f0f9ff 0%, #f0fdfa 100%)',
+      pillBg: '#e0f2fe',
+      pillText: '#0369a1',
+      borderColor: '#7dd3fc',
+      dotColor: '#0284c7',
+    }
+  }
+
+  if (isAprovado && (/conselho|\bc\.?\s*c\.?\b/.test(norm))) {
+    return {
+      raw,
+      label: raw,
+      shortLabel: raw,
+      hint: 'Conselho de Classe',
+      status: 'aprovado_conselho',
+      accentColor: '#4338ca',
+      bgGradient: 'linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%)',
+      pillBg: '#e0e7ff',
+      pillText: '#3730a3',
+      borderColor: '#c7d2fe',
+      dotColor: '#6366f1',
+    }
+  }
+
+  if (isAprovado) {
+    return {
+      raw,
+      label: raw,
+      shortLabel: raw,
+      hint: 'Aprovação Direta',
+      status: 'aprovado',
+      accentColor: '#047857',
+      bgGradient: 'linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%)',
+      pillBg: '#d1fae5',
+      pillText: '#065f46',
+      borderColor: '#6ee7b7',
+      dotColor: '#10b981',
+    }
+  }
+
+  if (/\brecupera\w*/.test(norm)) {
+    return {
+      raw,
+      label: raw,
+      shortLabel: raw,
+      hint: 'Em Recuperação',
+      status: 'recuperacao',
+      accentColor: '#b45309',
+      bgGradient: 'linear-gradient(135deg, #fffbeb 0%, #fff7ed 100%)',
+      pillBg: '#fef3c7',
+      pillText: '#92400e',
+      borderColor: '#fcd34d',
+      dotColor: '#f59e0b',
+    }
+  }
+
+  if (/\b(exame|conselho)\w*/.test(norm)) {
+    return {
+      raw,
+      label: raw,
+      shortLabel: raw,
+      hint: 'Em Avaliação Final',
+      status: 'exame',
+      accentColor: '#b45309',
+      bgGradient: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+      pillBg: '#fef3c7',
+      pillText: '#92400e',
+      borderColor: '#fcd34d',
+      dotColor: '#f59e0b',
+    }
+  }
+
+  if (/\b(cursando|em curso)\b/.test(norm)) {
+    return {
+      raw,
+      label: raw,
+      shortLabel: raw,
+      hint: 'Em Andamento',
+      status: 'em_curso',
+      accentColor: '#1d4ed8',
+      bgGradient: 'linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)',
+      pillBg: '#dbeafe',
+      pillText: '#1e40af',
+      borderColor: '#bfdbfe',
+      dotColor: '#3b82f6',
+    }
+  }
+
+  return {
+    raw,
+    label: raw,
+    shortLabel: raw,
+    hint: null,
+    status: 'outro',
+    accentColor: '#334155',
+    bgGradient: 'linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)',
+    pillBg: '#e2e8f0',
+    pillText: '#334155',
+    borderColor: '#cbd5e1',
+    dotColor: '#64748b',
+  }
+}
+
 

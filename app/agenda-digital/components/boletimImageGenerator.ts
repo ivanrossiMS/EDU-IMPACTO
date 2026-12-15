@@ -13,6 +13,7 @@ import {
   formatNotaExibicao,
   resolveMediaExibicao,
   resolveBonusExibicao,
+  resolveResultadoBoletim,
   parseNotaValor,
   type DiagnosticoPedagogico,
   type DisciplinaAnualLancada,
@@ -52,6 +53,7 @@ export interface GenerateBoletimImageParams {
   diagnostico?: DiagnosticoPedagogico | null
   acimaCount?: number
   abaixoCount?: number
+  resultado?: string | null
   disciplinasBimestre?: BoletimImageDisciplinaBimestre[]
   disciplinasAnuais?: BoletimImageDisciplinaAnual[]
 }
@@ -327,10 +329,12 @@ export async function generateBoletimImage(
   const discCardH = isAnual ? 112 : 84
   const discGridH = numRows * discCardH + Math.max(0, numRows - 1) * rowGap
 
+  const resultadoInfo = resolveResultadoBoletim(params.resultado)
+
   // Cálculo dinâmico da altura total do documento
   const headerH = 64
   const studentCardH = 98
-  const globalCardH = 118
+  const globalCardH = resultadoInfo ? 166 : 118
   const discSectionHeaderH = 44
   const discContainerPadY = 20 * 2
   const discContainerH = discSectionHeaderH + discGridH + discContainerPadY
@@ -617,10 +621,55 @@ export async function generateBoletimImage(
   ctx.textBaseline = 'middle'
   ctx.fillText(pillStatusText, gRightX - pillStatusW / 2, curY + 20)
 
+  // Faixa de Resultado Oficial (quando presente no arquivo importado)
+  if (resultadoInfo) {
+    const resX = gLeftX
+    const resY = curY + 36
+    const resW = CONTENT_W - 36
+    const resH = 38
+    const resBg =
+      resultadoInfo.status === 'reprovado'
+        ? '#fef2f2'
+        : resultadoInfo.status === 'aprovado_pp'
+          ? '#f0f9ff'
+          : resultadoInfo.status === 'aprovado_conselho'
+            ? '#eef2ff'
+            : resultadoInfo.status === 'recuperacao' || resultadoInfo.status === 'exame'
+              ? '#fffbeb'
+              : resultadoInfo.status === 'aprovado'
+                ? '#ecfdf5'
+                : '#f8fafc'
+
+    fillAndStrokeRoundRect(ctx, resX, resY, resW, resH, 10, resBg, resultadoInfo.borderColor, 1.2)
+    fillAndStrokeRoundRect(ctx, resX, resY, 4, resH, 2, resultadoInfo.dotColor)
+
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillStyle = '#64748b'
+    ctx.font = `800 8.5px ${fontMain}`
+    ctx.fillText('RESULTADO OFICIAL', resX + 12, resY + 6)
+
+    ctx.fillStyle = resultadoInfo.accentColor
+    ctx.font = `900 13.5px ${fontMain}`
+    ctx.fillText(truncateText(ctx, resultadoInfo.label, resW - 150), resX + 12, resY + 18)
+
+    if (resultadoInfo.hint) {
+      ctx.font = `800 9.5px ${fontMain}`
+      const hintW = ctx.measureText(resultadoInfo.hint).width + 16
+      const hintX = resX + resW - hintW - 10
+      const hintY = resY + (resH - 20) / 2
+      fillAndStrokeRoundRect(ctx, hintX, hintY, hintW, 20, 10, '#ffffff', resultadoInfo.borderColor, 1)
+      ctx.fillStyle = resultadoInfo.pillText
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(resultadoInfo.hint, hintX + hintW / 2, hintY + 10)
+    }
+  }
+
   // 2 Caixas KPI lado a lado: Acima da Média vs Abaixo da Média
   const kpiGap = 12
   const kpiW = (CONTENT_W - 36 - kpiGap) / 2
-  const kpiY = curY + 36
+  const kpiY = curY + (resultadoInfo ? 84 : 36)
   const kpiH = 44
 
   // KPI 1: Acima da Média
@@ -901,7 +950,7 @@ export async function generateBoletimImage(
 
   const fileName = `Boletim_${rawStudent}_${rawPeriodo}_${params.anoLetivo}.png`
   const title = `Boletim Escolar - ${params.aluno?.nome || 'Aluno'} (${params.periodoTitulo} ${params.anoLetivo})`
-  const shareText = `📊 Boletim Escolar (${params.periodoTitulo} - ${params.anoLetivo}) de ${params.aluno?.nome || 'Aluno'} • ${acimaCount} acima da média${abaixoCount > 0 ? ` • ${abaixoCount} abaixo da média` : ''}`
+  const shareText = `📊 Boletim Escolar (${params.periodoTitulo} - ${params.anoLetivo}) de ${params.aluno?.nome || 'Aluno'}${resultadoInfo ? ` • Resultado: ${resultadoInfo.label}` : ''} • ${acimaCount} acima da média${abaixoCount > 0 ? ` • ${abaixoCount} abaixo da média` : ''}`
 
   // Pré-carrega em background no servidor/Storage para que no Android (WebView e Chrome)
   // o download e compartilhamento funcionem instantaneamente ao toque do usuário

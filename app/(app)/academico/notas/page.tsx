@@ -22,7 +22,18 @@ import {
   FormulaMediaAnualModal,
 } from '@/app/agenda-digital/components/FormulaMediaAnualModal'
 import { NotasComunicacaoWhatsAppTab } from '@/components/notas/NotasComunicacaoWhatsAppTab'
-import { isBoletimMediaAnual } from '@/lib/notasEngine'
+import {
+  isBoletimMediaAnual,
+  isNotaDispensada,
+  isNotaPendente,
+  parseNotaValor,
+  resolveDisciplinaMediaAnualImportada,
+  resolveResultadoBoletim,
+} from '@/lib/notasEngine'
+import {
+  ResultadoBoletimBanner,
+  ResultadoBoletimPill,
+} from '@/components/notas/ResultadoBoletimBanner'
 
 // Cores para os segmentos
 const SEG_COLORS: Record<string,string> = { EI:'#10b981', EF1:'#3b82f6', EF2:'#8b5cf6', EM:'#f59e0b', EJA:'#ec4899' }
@@ -101,6 +112,30 @@ export default function NotasPage() {
   const [importData, setImportData] = useState<any[]>([])
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set())
   const [studentSearch, setStudentSearch] = useState('')
+  const [turmaAlunoBusca, setTurmaAlunoBusca] = useState('')
+  const [turmaResultadoFiltro, setTurmaResultadoFiltro] = useState<string>('todos')
+
+  // Limpa filtros internos ao trocar de turma
+  useEffect(() => {
+    setTurmaAlunoBusca('')
+    setTurmaResultadoFiltro('todos')
+  }, [turmaSel])
+
+  // Fechar modais administrativos com tecla Escape
+  useEffect(() => {
+    if (!boletimParaVisualizar && !boletimParaExcluir && !showSuccessExclusao && !(modalOpen && !uploading)) {
+      return
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (showSuccessExclusao) setShowSuccessExclusao(false)
+      else if (boletimParaExcluir) setBoletimParaExcluir(null)
+      else if (boletimParaVisualizar) setBoletimParaVisualizar(null)
+      else if (modalOpen && !uploading) setModalOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [boletimParaVisualizar, boletimParaExcluir, showSuccessExclusao, modalOpen, uploading])
   
   const anosDisponiveis = useMemo(() => {
     const anos = cfgCalendarioLetivo.map((c: any) => c.ano).filter(Boolean)
@@ -227,7 +262,7 @@ export default function NotasPage() {
       {/* ── MODAL DE IMPORTAÇÃO (ULTRA PREMIUM) ────────────────── */}
         {modalOpen && (
           <div style={{ position:'fixed', inset:0, background:'rgba(15, 23, 42, 0.75)', backdropFilter: 'blur(4px)', zIndex:2000, display:'flex', alignItems:'center', justifyContent:'center', padding:20 }}>
-            <div style={{ background: '#fff', width:'95%', maxWidth:currentStep === 'preview' ? (importMode === 'media_anual' ? 1280 : 1150) : 600, borderRadius: '24px', boxShadow:'0 25px 50px -12px rgba(0,0,0,0.25)', overflow: 'hidden', transition: 'all 0.3s ease' }}>
+            <div style={{ background: '#fff', width:'95%', maxWidth:currentStep === 'preview' ? ((importMode === 'media_anual' || importData.some((d) => isBoletimMediaAnual(d))) ? 1280 : 1150) : 600, borderRadius: '24px', boxShadow:'0 25px 50px -12px rgba(0,0,0,0.25)', overflow: 'hidden', transition: 'all 0.3s ease' }}>
               
               {/* Header */}
               <div style={{ background: importMode === 'media_anual' ? 'linear-gradient(135deg, #0f766e, #0d9488)' : 'linear-gradient(135deg, #1e3a8a, #2563eb)', padding: '20px 32px', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -308,6 +343,7 @@ export default function NotasPage() {
                     })
                   const allFilteredSelected = filteredImportItems.length > 0 && filteredImportItems.every(({ index }) => selectedIndices.has(index))
                   const selectedCount = selectedIndices.size
+                  const detectedResultadosCount = importData.filter((d) => Boolean(resolveResultadoBoletim(d))).length
 
                   const toggleStudentSelection = (index: number) => {
                     setSelectedIndices(prev => {
@@ -337,9 +373,16 @@ export default function NotasPage() {
                           <CheckCircle size={16} />
                           <span style={{ fontSize: 13, fontWeight: 600 }}>{importData.length} alunos detectados com sucesso!</span>
                         </div>
-                        <span style={{ fontSize: 12, fontWeight: 700, background: '#dcfce7', color: '#166534', padding: '3px 10px', borderRadius: '999px' }}>
-                          {selectedCount} de {importData.length} selecionado{selectedCount === 1 ? '' : 's'}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {detectedResultadosCount > 0 && (
+                            <span style={{ fontSize: 11.5, fontWeight: 700, background: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd', padding: '3px 10px', borderRadius: '999px' }}>
+                              Resultado detectado ({detectedResultadosCount})
+                            </span>
+                          )}
+                          <span style={{ fontSize: 12, fontWeight: 700, background: '#dcfce7', color: '#166534', padding: '3px 10px', borderRadius: '999px' }}>
+                            {selectedCount} de {importData.length} selecionado{selectedCount === 1 ? '' : 's'}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Barra de busca e seleção em massa */}
@@ -419,7 +462,7 @@ export default function NotasPage() {
                                       <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{data.nomeERP}</div>
                                       <div style={{ fontSize: 11, color: '#64748b' }}>ID Detectado: {data.codigo}</div>
                                     </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                                       {!data.turma_id && (
                                         <span style={{ padding: '2px 8px', borderRadius: '4px', background: '#fee2e2', fontSize: 11, fontWeight: 700, color: '#b91c1c' }}>
                                           Sem turma vinculada
@@ -430,12 +473,13 @@ export default function NotasPage() {
                                           Substituirá existente
                                         </span>
                                       )}
-                                      <span style={{ padding: '2px 8px', borderRadius: '4px', background: '#e2e8f0', fontSize: 11, fontWeight: 700, color: '#475569' }}>{data.bimestre}</span>
+                                      <ResultadoBoletimPill resultado={data} compact />
+                                      <span style={{ padding: '2px 8px', borderRadius: '4px', background: isBoletimMediaAnual(data) ? '#ccfbf1' : '#e2e8f0', fontSize: 11, fontWeight: 700, color: isBoletimMediaAnual(data) ? '#0f766e' : '#475569' }}>{data.bimestre}</span>
                                     </div>
                                   </div>
                                   <div style={{ fontSize: 12, color: '#64748b' }}>
                                     Disciplinas: {data.disciplinas.map((d:any) => (
-                                      importMode === 'media_anual'
+                                      (importMode === 'media_anual' || isBoletimMediaAnual(data))
                                         ? `${d.nome} (Média Final: ${d.mediaFinal || '---'})`
                                         : `${d.nome} (Média: ${(d.mediaG && d.mediaG !== '---') ? d.mediaG : d.mediaF})`
                                     )).join(', ')}
@@ -487,17 +531,25 @@ export default function NotasPage() {
                       <span>Exibindo {selectedImportItems.length} de {importData.length} aluno(s) selecionado(s) para atualização.</span>
                     </div>
                     <div style={{ maxHeight: '56vh', overflowY: 'auto', padding: '10px' }}>
-                      {selectedImportItems.map((data, index) => (
+                      {selectedImportItems.map((data, index) => {
+                        const isItemAnual = importMode === 'media_anual' || isBoletimMediaAnual(data)
+                        const resultadoInfo = resolveResultadoBoletim(data)
+                        return (
                         <div key={index} style={{ border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginBottom: 20 }}>
                           {/* Layout do Boletim (Simplificado para o preview) */}
-                          <div style={{ background: 'linear-gradient(110deg, #1d4ed8 0%, #1e3a8a 100%)', padding: '16px 24px', color: '#fff' }}>
-                            <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.8 }}>BOLETIM DE AVALIAÇÃO ESCOLAR</div>
-                            <div style={{ fontSize: 20, fontWeight: 900, fontFamily: 'Outfit,sans-serif' }}>{data.nomeERP}</div>
-                            <div style={{ fontSize: 11, opacity: 0.8 }}>Matrícula: {data.codigo} | Ano Letivo: {data.ano}{data.bimestre ? ` | ${data.bimestre}` : ''}</div>
+                          <div style={{ background: isItemAnual ? 'linear-gradient(110deg, #0f766e 0%, #0d9488 100%)' : 'linear-gradient(110deg, #1d4ed8 0%, #1e3a8a 100%)', padding: '16px 24px', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                            <div>
+                              <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.85 }}>BOLETIM DE AVALIAÇÃO ESCOLAR</div>
+                              <div style={{ fontSize: 20, fontWeight: 900, fontFamily: 'Outfit,sans-serif' }}>{data.nomeERP}</div>
+                              <div style={{ fontSize: 11, opacity: 0.85 }}>Matrícula: {data.codigo} | Ano Letivo: {data.ano}{data.bimestre ? ` | ${data.bimestre}` : ''}</div>
+                            </div>
+                            {resultadoInfo && (
+                              <ResultadoBoletimPill resultado={data} inverted />
+                            )}
                           </div>
                           
                           <div style={{ padding: '20px', overflowX: 'auto' }}>
-                            {importMode === 'media_anual' ? (
+                            {isItemAnual ? (
                               <BoletimAnualTable disciplinas={data.disciplinas || []} variant="preview" />
                             ) : (
                             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', minWidth: '780px' }}>
@@ -546,9 +598,15 @@ export default function NotasPage() {
                               </tbody>
                             </table>
                             )}
+                            {resultadoInfo && (
+                              <div style={{ marginTop: 14 }}>
+                                <ResultadoBoletimBanner resultado={data} dense />
+                              </div>
+                            )}
                           </div>
                         </div>
-                      ))}
+                        )
+                      })}
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 24 }}>
@@ -567,34 +625,112 @@ export default function NotasPage() {
           </div>
         )}
         {/* Modal de Visualização Ultra Moderno */}
-        {boletimParaVisualizar && (
-          <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, animation: 'fadeIn 0.2s ease' }}>
-            <div style={{ background: '#fff', borderRadius: '24px', width: isBoletimMediaAnual(boletimParaVisualizar.conteudo) ? '1160px' : '980px', maxWidth: '95vw', maxHeight: '88vh', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.1)' }}>
+        {boletimParaVisualizar && (() => {
+          const conteudo = boletimParaVisualizar.conteudo || {}
+          const isModalAnual = isBoletimMediaAnual(conteudo)
+          const resultadoInfo = resolveResultadoBoletim(conteudo)
+          const anualStats = isModalAnual
+            ? (() => {
+                const resolved = (conteudo.disciplinas || [])
+                  .filter((d: any) => d?.nome)
+                  .map((d: any) => resolveDisciplinaMediaAnualImportada(d))
+                const avaliadas = resolved.filter((d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null)
+                const acima = avaliadas.filter((d: any) => d.isPassed).length
+                const abaixo = avaliadas.length - acima
+                return { total: resolved.length, avaliadas: avaliadas.length, acima, abaixo }
+              })()
+            : null
+
+          return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Boletim de ${boletimParaVisualizar.aluno?.nome || 'Aluno'}`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setBoletimParaVisualizar(null)
+            }}
+            style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 1000, animation: 'fadeIn 0.2s ease' }}
+          >
+            <div style={{ background: '#fff', borderRadius: '24px', width: isModalAnual ? '1180px' : '980px', maxWidth: '95vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.1)' }}>
               
               {/* Cabeçalho com Gradiente */}
-              <div style={{ background: isBoletimMediaAnual(boletimParaVisualizar.conteudo) ? 'linear-gradient(135deg, #0f766e 0%, #0d9488 100%)' : 'linear-gradient(135deg, #1e40af 0%, #3b82f6 100%)', padding: '24px 32px', color: '#fff', position: 'relative' }}>
+              <div style={{ background: isModalAnual ? 'linear-gradient(135deg, #0f766e 0%, #0d9488 100%)' : 'linear-gradient(135deg, #1e40af 0%, #3b82f6 100%)', padding: '22px 28px', color: '#fff', position: 'relative', flexShrink: 0 }}>
                 <button 
+                  type="button"
+                  aria-label="Fechar boletim"
                   onClick={() => setBoletimParaVisualizar(null)} 
-                  style={{ position: 'absolute', top: 20, right: 20, border: 'none', background: 'rgba(255,255,255,0.1)', color: '#fff', width: 32, height: 32, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
+                  style={{ position: 'absolute', top: 18, right: 18, border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', width: 34, height: 34, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', transition: 'all 0.2s' }}
                 >
                   <X size={18} />
                 </button>
                 
-                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '1.5px', opacity: 0.8, marginBottom: 4 }}>BOLETIM DE AVALIAÇÃO</div>
-                <h2 style={{ margin: 0, fontSize: 24, fontWeight: 800, fontFamily: 'Outfit,sans-serif' }}>{boletimParaVisualizar.aluno?.nome}</h2>
-                
-                <div style={{ display: 'flex', gap: 16, marginTop: 12, fontSize: 12, opacity: 0.9 }}>
-                  <div><strong>Turma:</strong> {turmas.find(t => String(t.id) === String(boletimParaVisualizar.aluno?.turma))?.nome || boletimParaVisualizar.aluno?.turma || '—'}</div>
-                  <div><strong>Turno:</strong> {turmas.find(t => String(t.id) === String(boletimParaVisualizar.aluno?.turma))?.turno || boletimParaVisualizar.aluno?.turno || '—'}</div>
-                  <div><strong>Ano Letivo:</strong> {turmas.find(t => String(t.id) === String(boletimParaVisualizar.aluno?.turma))?.ano || '—'}</div>
-                  <div><strong>Período:</strong> {boletimParaVisualizar.conteudo?.bimestre}</div>
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, paddingRight: 44 }}>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '1.5px', opacity: 0.85, marginBottom: 4 }}>BOLETIM DE AVALIAÇÃO</div>
+                    <h2 style={{ margin: 0, fontSize: 23, fontWeight: 800, fontFamily: 'Outfit,sans-serif' }}>{boletimParaVisualizar.aluno?.nome}</h2>
+                    
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 10, fontSize: 12, opacity: 0.92 }}>
+                      <div><strong>Turma:</strong> {turmas.find(t => String(t.id) === String(boletimParaVisualizar.aluno?.turma))?.nome || boletimParaVisualizar.aluno?.turma || '—'}</div>
+                      <div><strong>Turno:</strong> {turmas.find(t => String(t.id) === String(boletimParaVisualizar.aluno?.turma))?.turno || boletimParaVisualizar.aluno?.turno || '—'}</div>
+                      <div><strong>Ano Letivo:</strong> {conteudo?.ano || turmas.find(t => String(t.id) === String(boletimParaVisualizar.aluno?.turma))?.ano || '—'}</div>
+                      <div><strong>Período:</strong> {isModalAnual ? 'Média Anual' : conteudo?.bimestre}</div>
+                    </div>
+                  </div>
+
+                  {resultadoInfo && (
+                    <div style={{ display: 'flex', alignItems: 'center', paddingTop: 4 }}>
+                      <ResultadoBoletimPill resultado={conteudo} inverted />
+                    </div>
+                  )}
                 </div>
               </div>
               
               {/* Corpo do Modal */}
-              <div style={{ padding: '24px', overflowY: 'auto', maxHeight: 'calc(85vh - 140px)', overflowX: 'auto' }}>
-                {isBoletimMediaAnual(boletimParaVisualizar.conteudo) ? (
-                  <BoletimAnualTable disciplinas={boletimParaVisualizar.conteudo?.disciplinas || []} variant="modal" />
+              <div style={{ padding: '20px 24px 24px', overflowY: 'auto', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {(isModalAnual || resultadoInfo) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {resultadoInfo ? (
+                      <ResultadoBoletimBanner
+                        resultado={conteudo}
+                        rightSlot={
+                          anualStats && anualStats.avaliadas > 0 ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: 11, fontWeight: 800, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '4px 10px', borderRadius: 999 }}>
+                                {anualStats.acima} na média (≥ 7,0)
+                              </span>
+                              {anualStats.abaixo > 0 && (
+                                <span style={{ fontSize: 11, fontWeight: 800, color: '#dc2626', background: '#fef2f2', border: '1px solid #fecaca', padding: '4px 10px', borderRadius: 999 }}>
+                                  {anualStats.abaixo} abaixo (&lt; 7,0)
+                                </span>
+                              )}
+                            </div>
+                          ) : undefined
+                        }
+                      />
+                    ) : anualStats && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '10px 14px', borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
+                          Resumo Anual • {anualStats.total} {anualStats.total === 1 ? 'componente curricular' : 'componentes curriculares'}
+                        </span>
+                        {anualStats.avaliadas > 0 && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 11, fontWeight: 800, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '4px 10px', borderRadius: 999 }}>
+                              {anualStats.acima} na média (≥ 7,0)
+                            </span>
+                            {anualStats.abaixo > 0 && (
+                              <span style={{ fontSize: 11, fontWeight: 800, color: '#dc2626', background: '#fef2f2', border: '1px solid #fecaca', padding: '4px 10px', borderRadius: 999 }}>
+                                {anualStats.abaixo} abaixo (&lt; 7,0)
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isModalAnual ? (
+                  <BoletimAnualTable disciplinas={conteudo?.disciplinas || []} variant="modal" />
                 ) : (
                 <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '0 8px', fontSize: '13px', minWidth: '760px' }}>
                   <thead>
@@ -610,7 +746,7 @@ export default function NotasPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(boletimParaVisualizar.conteudo?.disciplinas || []).map((d: any, di: number) => (
+                    {(conteudo?.disciplinas || []).map((d: any, di: number) => (
                       <tr key={di} style={{ background: '#f8fafc', borderRadius: '12px', transition: 'transform 0.2s, box-shadow 0.2s' }}>
                         <td style={{ padding: '14px 12px', fontWeight: 700, color: '#0f172a', borderTopLeftRadius: '12px', borderBottomLeftRadius: '12px' }}>{d.nome}</td>
                         <td style={{ padding: '14px 8px', textAlign: 'center', color: '#475569', fontWeight: 500 }}>{d.avm ?? '---'}</td>
@@ -628,7 +764,8 @@ export default function NotasPage() {
               </div>
             </div>
           </div>
-        )}
+          )
+        })()}
 
         {/* Modal de Exclusão Moderno */}
         {boletimParaExcluir && (
@@ -1211,6 +1348,7 @@ export default function NotasPage() {
           const newDiscs = (al.disciplinas || []).filter((d: any) => !existingDiscNames.has(String(d.nome || '').toUpperCase().trim()))
           existing.disciplinas = [...(existing.disciplinas || []), ...newDiscs]
           if (!existing.bimestre && al.bimestre) existing.bimestre = al.bimestre
+          if (!existing.resultado && al.resultado) existing.resultado = al.resultado
         } else {
           const studentCopy = { ...al, disciplinas: [...(al.disciplinas || [])] }
           studentMap.set(key, studentCopy)
@@ -1256,11 +1394,19 @@ export default function NotasPage() {
         }
         
         const nomeFallback = data.nomeArquivo || 'Aluno não cadastrado'
+        const isItemAnual =
+          importMode === 'media_anual' ||
+          data.tipo === 'media_anual' ||
+          /m[eé]dia\s*anual/i.test(String(data.bimestre || ''))
+        const cleanResultado = typeof data.resultado === 'string' && data.resultado.trim()
+          ? data.resultado.trim()
+          : undefined
 
         return {
           ...data,
-          ...(importMode === 'media_anual' ? { tipo: 'media_anual' as const } : {}),
-          bimestre: importMode === 'media_anual' ? 'Média Anual' : normalizeBimLabel(data.bimestre),
+          ...(cleanResultado ? { resultado: cleanResultado } : {}),
+          ...(isItemAnual ? { tipo: 'media_anual' as const } : {}),
+          bimestre: isItemAnual ? 'Média Anual' : normalizeBimLabel(data.bimestre),
           ano: data.ano || anoLetivoSel || turmaObj?.ano || new Date().getFullYear(),
           id: alunoEncontrado?.id || data.codigo,
           codigo: alunoEncontrado ? (alunoEncontrado.matricula || alunoEncontrado.id) : data.codigo,
@@ -1524,6 +1670,114 @@ export default function NotasPage() {
         }}
       />
 
+      {/* Busca e Filtro por Resultado Oficial na Turma */}
+      {!loadingAlunos && alunosDaTurma.length > 0 && (() => {
+        const resultadoGroups = new Map<string, { info: NonNullable<ReturnType<typeof resolveResultadoBoletim>>; count: number }>()
+        for (const al of alunosDaTurma) {
+          const bols = getBoletinsAluno(al.id)
+          const anual = bols.find((b: any) => isBoletimMediaAnual(b))
+          const alvo = anual || bols.find((b: any) => Boolean(resolveResultadoBoletim(b)))
+          const info = resolveResultadoBoletim(alvo)
+          if (info) {
+            const key = info.label
+            const prev = resultadoGroups.get(key)
+            if (prev) prev.count += 1
+            else resultadoGroups.set(key, { info, count: 1 })
+          }
+        }
+        const resultadosLista = Array.from(resultadoGroups.values())
+
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18, padding: '14px 16px', background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+              <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 420 }}>
+                <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  value={turmaAlunoBusca}
+                  onChange={(e) => setTurmaAlunoBusca(e.target.value)}
+                  placeholder="Buscar aluno por nome ou matrícula..."
+                  style={{ width: '100%', height: 38, paddingLeft: 36, paddingRight: turmaAlunoBusca ? 32 : 12, borderRadius: 10, border: '1px solid #e2e8f0', background: '#f8fafc', fontSize: 13, color: '#0f172a', outline: 'none' }}
+                />
+                {turmaAlunoBusca && (
+                  <button
+                    type="button"
+                    onClick={() => setTurmaAlunoBusca('')}
+                    aria-label="Limpar busca"
+                    style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: '#94a3b8', cursor: 'pointer', display: 'flex', padding: 2 }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#64748b' }}>
+                {alunosDaTurma.length} {alunosDaTurma.length === 1 ? 'aluno' : 'alunos'} na turma
+              </div>
+            </div>
+
+            {resultadosLista.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingTop: 8, borderTop: '1px solid #f1f5f9' }}>
+                <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#64748b', marginRight: 2 }}>
+                  Resultado Final:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTurmaResultadoFiltro('todos')}
+                  style={{
+                    padding: '4px 11px',
+                    borderRadius: 999,
+                    border: turmaResultadoFiltro === 'todos' ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                    background: turmaResultadoFiltro === 'todos' ? '#2563eb' : '#f8fafc',
+                    color: turmaResultadoFiltro === 'todos' ? '#ffffff' : '#475569',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Todos ({alunosDaTurma.length})
+                </button>
+                {resultadosLista.map(({ info, count }) => {
+                  const active = turmaResultadoFiltro === info.label
+                  return (
+                    <button
+                      key={info.label}
+                      type="button"
+                      onClick={() => setTurmaResultadoFiltro(active ? 'todos' : info.label)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '4px 11px',
+                        borderRadius: 999,
+                        border: `1px solid ${active ? info.dotColor : info.borderColor}`,
+                        background: active ? info.dotColor : info.pillBg,
+                        color: active ? '#ffffff' : info.pillText,
+                        fontSize: 11.5,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: '50%',
+                          background: active ? '#ffffff' : info.dotColor,
+                        }}
+                      />
+                      <span>{info.label} ({count})</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
       {/* Grid de Alunos em Caixas */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 20 }}>
         {loadingAlunos ? (
@@ -1532,9 +1786,36 @@ export default function NotasPage() {
           <div style={{ gridColumn: '1/-1', textAlign: 'center', padding: '40px', color: '#64748b', background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
             Nenhum aluno matriculado nesta turma.
           </div>
-        ) : (
-          alunosDaTurma.map((aluno: any) => {
-            const boletins = getBoletinsAluno(aluno.id)
+        ) : (() => {
+          const buscaNorm = turmaAlunoBusca.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          const alunosFiltrados = alunosDaTurma.filter((aluno: any) => {
+            if (buscaNorm) {
+              const nome = String(aluno.nome || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+              const mat = String(aluno.matricula || '').toLowerCase()
+              if (!nome.includes(buscaNorm) && !mat.includes(buscaNorm)) return false
+            }
+            if (turmaResultadoFiltro !== 'todos') {
+              const bols = getBoletinsAluno(aluno.id)
+              const anual = bols.find((b: any) => isBoletimMediaAnual(b))
+              const alvo = anual || bols.find((b: any) => Boolean(resolveResultadoBoletim(b)))
+              const info = resolveResultadoBoletim(alvo)
+              if (!info || info.label !== turmaResultadoFiltro) return false
+            }
+            return true
+          })
+
+          if (alunosFiltrados.length === 0) {
+            return (
+              <div style={{ gridColumn: '1/-1', textAlign: 'center', padding: '40px', color: '#64748b', background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
+                Nenhum aluno encontrado para os filtros aplicados.
+              </div>
+            )
+          }
+
+          return alunosFiltrados.map((aluno: any) => {
+            const boletinsAluno = getBoletinsAluno(aluno.id)
+            const anualBoletim = boletinsAluno.find((b: any) => isBoletimMediaAnual(b))
+            const resultadoAluno = resolveResultadoBoletim(anualBoletim) || resolveResultadoBoletim(boletinsAluno.find((b: any) => Boolean(resolveResultadoBoletim(b))))
             
             return (
               <div key={aluno.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1544,7 +1825,12 @@ export default function NotasPage() {
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{aluno.nome}</div>
-                    <div style={{ fontSize: 12, color: '#64748b' }}>Matrícula: {aluno.matricula || '—'}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                      <span style={{ fontSize: 12, color: '#64748b' }}>Matrícula: {aluno.matricula || '—'}</span>
+                      {resultadoAluno && (
+                        <ResultadoBoletimPill resultado={resultadoAluno.raw} compact showPrefix={false} />
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1590,22 +1876,28 @@ export default function NotasPage() {
                 <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 8 }}>Boletins Importados</div>
                   
-                  {boletins.length === 0 ? (
+                  {boletinsAluno.length === 0 ? (
                     <div style={{ fontSize: 13, color: '#94a3b8', textAlign: 'center', padding: '12px', background: '#f8fafc', borderRadius: '8px', border: '1px dashed #e2e8f0' }}>
                       Nenhum boletim importado.
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {boletins.map((b: any) => {
+                      {boletinsAluno.map((b: any) => {
                         const dados = typeof b.dados === 'string' ? JSON.parse(b.dados) : b.dados
                         const isAnualItem = isBoletimMediaAnual(b)
+                        const itemResultado = resolveResultadoBoletim(dados)
                         return (
-                          <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: isAnualItem ? '#f0fdfa' : '#f8fafc', borderRadius: '8px', border: `1px solid ${isAnualItem ? '#99f6e4' : '#e2e8f0'}` }}>
-                            <div>
+                          <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 12px', background: isAnualItem ? '#f0fdfa' : '#f8fafc', borderRadius: '8px', border: `1px solid ${isAnualItem ? '#99f6e4' : '#e2e8f0'}` }}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
                               <div style={{ fontSize: 13, fontWeight: 700, color: isAnualItem ? '#0f766e' : '#0f172a' }}>{isAnualItem ? 'Média Anual' : (dados.bimestre || b.bimestre)}</div>
-                              <div style={{ fontSize: 11, color: '#64748b' }}>{new Date(b.updated_at || b.created_at).toLocaleDateString('pt-BR')}</div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                                <span style={{ fontSize: 11, color: '#64748b' }}>{new Date(b.updated_at || b.created_at).toLocaleDateString('pt-BR')}</span>
+                                {itemResultado && (
+                                  <ResultadoBoletimPill resultado={itemResultado.raw} compact showPrefix={false} />
+                                )}
+                              </div>
                             </div>
-                            <div style={{ display: 'flex', gap: 12 }}>
+                            <div style={{ display: 'flex', gap: 12, flexShrink: 0 }}>
                               <button 
                                 onClick={() => setBoletimParaVisualizar({ conteudo: dados, aluno })}
                                 style={{ border: 'none', background: 'transparent', color: '#2563eb', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
@@ -1628,7 +1920,7 @@ export default function NotasPage() {
               </div>
             )
           })
-        )}
+        })()}
       </div>
         </div>
       ) : (
@@ -1913,62 +2205,130 @@ function BoletimAnualTable({
   ]
 
   return (
-    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', minWidth: '940px' }}>
-      <thead>
-        <tr style={{ background: headerBg, color: '#fff', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.35px' }}>
-          <th style={{ padding: '11px 12px', textAlign: 'left', borderRadius: '8px 0 0 0' }}>Componente Curricular</th>
-          {cols.map((c, idx) => (
-            <th
-              key={c.key}
-              style={{
-                padding: '11px 6px',
-                textAlign: 'center',
-                borderRadius: idx === cols.length - 1 ? '0 8px 0 0' : undefined,
-              }}
-            >
-              {c.label}
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label="Tabela de notas da Média Anual"
+      style={{
+        overflowX: 'auto',
+        borderRadius: 12,
+        border: '1px solid #e2e8f0',
+        background: '#ffffff',
+      }}
+    >
+      <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: '12.5px', minWidth: '940px' }}>
+        <thead style={{ position: 'sticky', top: 0, zIndex: 2 }}>
+          <tr style={{ background: headerBg, color: '#fff', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.35px' }}>
+            <th style={{ padding: '11px 12px', textAlign: 'left', position: 'sticky', left: 0, zIndex: 3, background: headerBg }}>
+              Componente Curricular
             </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {disciplinas.map((d: any, di: number) => {
-          const isLast = di === disciplinas.length - 1
-          return (
-            <tr
-              key={di}
-              style={{
-                background: di % 2 === 0 ? '#ffffff' : '#f8fafc',
-                borderBottom: isLast ? 'none' : '1px solid #e2e8f0',
-              }}
-            >
-              <td style={{ padding: '10px 12px', fontWeight: 700, color: '#0f172a', fontSize: '12.5px' }}>{d.nome}</td>
-              {cols.map((c) => {
-                const rawVal = c.key === 'rf2' ? (d.rf2 ?? d.rs2 ?? '---') : (d[c.key] ?? '---')
-                const val = String(rawVal || '---')
-                const isDash = val === '---' || val === '-'
-                let color = '#475569'
-                let fontWeight: number = 500
-                if (c.highlight === 'final') {
-                  color = isDash ? '#94a3b8' : '#0f766e'
-                  fontWeight = 800
-                } else if (c.highlight === 'rec') {
-                  color = isDash ? '#94a3b8' : '#d97706'
-                  fontWeight = isDash ? 400 : 700
-                } else if (c.highlight === 'sem') {
-                  color = isDash ? '#94a3b8' : '#1e40af'
-                  fontWeight = isDash ? 400 : 700
-                }
-                return (
-                  <td key={c.key} style={{ padding: '10px 6px', textAlign: 'center', color, fontWeight }}>
-                    {val}
-                  </td>
-                )
-              })}
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
+            {cols.map((c) => (
+              <th
+                key={c.key}
+                style={{
+                  padding: '11px 6px',
+                  textAlign: 'center',
+                }}
+              >
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {disciplinas.map((d: any, di: number) => {
+            const isLast = di === disciplinas.length - 1
+            const rowBg = di % 2 === 0 ? '#ffffff' : '#f8fafc'
+            return (
+              <tr
+                key={di}
+                style={{
+                  background: rowBg,
+                }}
+              >
+                <th
+                  scope="row"
+                  style={{
+                    padding: '10px 12px',
+                    textAlign: 'left',
+                    fontWeight: 700,
+                    color: '#0f172a',
+                    fontSize: '12.5px',
+                    position: 'sticky',
+                    left: 0,
+                    background: rowBg,
+                    borderBottom: isLast ? 'none' : '1px solid #e2e8f0',
+                    zIndex: 1,
+                  }}
+                >
+                  {d.nome}
+                </th>
+                {cols.map((c) => {
+                  const rawVal = c.key === 'rf2' ? (d.rf2 ?? d.rs2 ?? '---') : (d[c.key] ?? '---')
+                  const val = String(rawVal || '---').replace(/\*+$/, '').trim() || '---'
+                  const isDash = isNotaPendente(val)
+                  const isDisp = isNotaDispensada(val)
+                  const numVal = !isDash && !isDisp ? parseNotaValor(val) : null
+                  const isBelow = numVal !== null && numVal < 7.0
+
+                  let color = '#475569'
+                  let fontWeight: number = 500
+                  let cellBg: string | undefined
+
+                  if (c.highlight === 'final') {
+                    if (isDash || isDisp) {
+                      color = '#64748b'
+                      fontWeight = 600
+                    } else if (isBelow) {
+                      color = '#dc2626'
+                      fontWeight = 800
+                      cellBg = '#fef2f2'
+                    } else {
+                      color = '#047857'
+                      fontWeight = 800
+                      cellBg = '#ecfdf5'
+                    }
+                  } else if (c.highlight === 'rec') {
+                    color = isDash ? '#94a3b8' : '#b45309'
+                    fontWeight = isDash ? 400 : 700
+                  } else if (c.highlight === 'sem') {
+                    if (isDash || isDisp) {
+                      color = '#94a3b8'
+                      fontWeight = 400
+                    } else if (isBelow) {
+                      color = '#dc2626'
+                      fontWeight = 700
+                    } else {
+                      color = '#1e40af'
+                      fontWeight = 700
+                    }
+                  } else if (!isDash && !isDisp && isBelow) {
+                    color = '#dc2626'
+                    fontWeight = 700
+                  }
+
+                  return (
+                    <td
+                      key={c.key}
+                      style={{
+                        padding: '10px 6px',
+                        textAlign: 'center',
+                        color,
+                        fontWeight,
+                        background: cellBg,
+                        fontVariantNumeric: 'tabular-nums',
+                        borderBottom: isLast ? 'none' : '1px solid #e2e8f0',
+                      }}
+                    >
+                      {val}
+                    </td>
+                  )
+                })}
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }

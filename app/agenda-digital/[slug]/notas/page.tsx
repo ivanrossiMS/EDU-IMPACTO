@@ -399,6 +399,7 @@ export default function ADNotasPage({ params }: { params: any }) {
         totalBimestresLancados,
         acimaCount: isMediaAnual ? disciplinasAnuaisAcima.length : disciplinasAcima.length,
         abaixoCount: isMediaAnual ? disciplinasAnuaisAbaixo.length : disciplinasAbaixo.length,
+        resultado: isMediaAnual ? boletimMediaAnual?.parsedDados?.resultado : boletimAtual?.dados?.resultado,
         disciplinasBimestre: disciplinas,
         disciplinasAnuais,
       })
@@ -785,6 +786,7 @@ export default function ADNotasPage({ params }: { params: any }) {
                 totalCount={disciplinasAnuais.length}
                 periodoLabel="Boletim Oficial de Média Anual"
                 turmaNome={selectedTurma}
+                resultado={boletimMediaAnual?.parsedDados?.resultado}
                 className="print-global-card"
               />
 
@@ -826,6 +828,7 @@ export default function ADNotasPage({ params }: { params: any }) {
                 totalCount={disciplinas.length}
                 periodoLabel={`Referente ao ${boletimAtual.originalTitle}${boletimAtual.dados.ano ? ` de ${boletimAtual.dados.ano}` : ''}`}
                 turmaNome={boletimAtual.nomeTurma}
+                resultado={boletimAtual.dados?.resultado}
                 className="print-global-card"
               />
 

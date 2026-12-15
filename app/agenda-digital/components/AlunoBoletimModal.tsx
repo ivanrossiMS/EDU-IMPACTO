@@ -490,6 +490,9 @@ export function AlunoBoletimModal({
         abaixoCount: isMediaAnual
           ? modalDisciplinasAnuaisAbaixo.length
           : modalDisciplinasAbaixo.length,
+        resultado: isMediaAnual
+          ? modalBoletimMediaAnual?.parsedDados?.resultado
+          : currentModalBoletim?.dados?.resultado,
         disciplinasBimestre: modalDisciplinas,
         disciplinasAnuais: modalDisciplinasAnuais,
       })
@@ -931,6 +934,7 @@ export function AlunoBoletimModal({
                             student.turmaDisplay ||
                             modalBimestresDisponiveis[0]?.nomeTurma
                           }
+                          resultado={modalBoletimMediaAnual?.parsedDados?.resultado}
                         />
 
                         {/* Rendimento por Disciplina Grid - Média Anual */}
@@ -1049,6 +1053,7 @@ export function AlunoBoletimModal({
                         totalCount={modalDisciplinas.length}
                         periodoLabel={currentModalBoletim.originalTitle}
                         turmaNome={currentModalBoletim.nomeTurma || student.turmaDisplay}
+                        resultado={currentModalBoletim.dados?.resultado}
                       />
 
                       {/* Rendimento por Disciplina Grid */}
