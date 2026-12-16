@@ -278,13 +278,13 @@ export default function ADNotasPage({ params }: { params: any }) {
 
   const disciplinasAnuaisAcima = useMemo(() => {
     return disciplinasAnuais.filter(
-      (d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.mediaFNum >= 7.0
+      (d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.isPassed
     )
   }, [disciplinasAnuais])
 
   const disciplinasAnuaisAbaixo = useMemo(() => {
     return disciplinasAnuais.filter(
-      (d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.mediaFNum < 7.0
+      (d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && !d.isPassed
     )
   }, [disciplinasAnuais])
 

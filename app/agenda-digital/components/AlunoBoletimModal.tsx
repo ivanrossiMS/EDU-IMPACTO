@@ -404,13 +404,13 @@ export function AlunoBoletimModal({
 
   const modalDisciplinasAnuaisAcima = useMemo(() => {
     return modalDisciplinasAnuais.filter(
-      (d) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.mediaFNum >= 7.0
+      (d) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.isPassed
     )
   }, [modalDisciplinasAnuais])
 
   const modalDisciplinasAnuaisAbaixo = useMemo(() => {
     return modalDisciplinasAnuais.filter(
-      (d) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && d.mediaFNum < 7.0
+      (d) => !d.isPending && !d.isDispensado && d.mediaFNum !== null && !d.isPassed
     )
   }, [modalDisciplinasAnuais])
 

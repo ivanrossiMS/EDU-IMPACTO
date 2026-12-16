@@ -256,12 +256,12 @@ function buildAnualTokens(d: BoletimImageDisciplinaAnual): EvalToken[] {
     { label: '2ºB:', val: d.bim2 },
     { label: 'MS1:', val: d.ms1 },
     { label: 'RS1:', val: d.rs1, isRec: true },
-    { label: 'MF1:', val: d.mf1 },
+    { label: 'MSF1:', val: d.mf1 },
     { label: '3ºB:', val: d.bim3 },
     { label: '4ºB:', val: d.bim4 },
     { label: 'MS2:', val: d.ms2 },
     { label: 'RF2:', val: d.rf2, isRec: true },
-    { label: 'MF2:', val: d.mf2 },
+    { label: 'MSF2:', val: d.mf2 },
   ]
   const tokens: EvalToken[] = []
   for (const f of fields) {

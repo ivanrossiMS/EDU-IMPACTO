@@ -281,6 +281,22 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
     assert.equal(dez.mediaFNum, 10)
     assert.equal(dez.isPassed, true)
     assert.equal(dez.mf2, '17,00')
+
+    const comExameAprovado = resolveDisciplinaMediaAnualImportada({
+      nome: 'FÍSICA',
+      mediaAnual: '4,50',
+      exameFinal: '6,00',
+      mediaFinal: '5,00',
+    })
+    assert.equal(comExameAprovado.isPassed, true)
+
+    const comExameReprovado = resolveDisciplinaMediaAnualImportada({
+      nome: 'QUÍMICA',
+      mediaAnual: '4,00',
+      exameFinal: '5,00',
+      mediaFinal: '4,50',
+    })
+    assert.equal(comExameReprovado.isPassed, false)
   })
 
   await t.test('3. isBoletimMediaAnual distingue Média Anual de boletins bimestrais', () => {

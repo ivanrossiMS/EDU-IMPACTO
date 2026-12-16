@@ -292,7 +292,7 @@ export default function NotasPage() {
                     </h3>
                     <p style={{ fontSize: 13, color: '#64748b', marginBottom: 16 }}>
                       {importMode === 'media_anual'
-                        ? 'Selecione o PDF oficial de Média Anual para preencher 1º/2º/3º/4º Bim, MS1, RS1, MF1, MS2, RF2, MF2 e Média Final.'
+                        ? 'Selecione o PDF oficial de Média Anual para preencher 1º/2º/3º/4º Bim, MS1, RS1, MSF1, MS2, RF2, MSF2 e Média Final.'
                         : 'Selecione um ou mais arquivos PDF de boletins para processar automaticamente.'}
                     </p>
                     
@@ -2236,12 +2236,12 @@ function BoletimAnualTable({
     { key: 'bim2', label: '2º Bim' },
     { key: 'ms1', label: 'MS1', highlight: 'sem' },
     { key: 'rs1', label: 'RS1', highlight: 'rec' },
-    { key: 'mf1', label: 'MF1', highlight: 'sem' },
+    { key: 'mf1', label: 'MSF1', highlight: 'sem' },
     { key: 'bim3', label: '3º Bim' },
     { key: 'bim4', label: '4º Bim' },
     { key: 'ms2', label: 'MS2', highlight: 'sem' },
     { key: 'rf2', label: 'RF2', highlight: 'rec' },
-    { key: 'mf2', label: 'MF2', highlight: 'sem' },
+    { key: 'mf2', label: 'MSF2', highlight: 'sem' },
     ...(hasMediaAnualCol ? [{ key: 'mediaAnual', label: 'M. Anual', highlight: 'sem' as const }] : []),
     ...(hasExameFinalCol ? [{ key: 'exameFinal', label: 'Ex. Final', highlight: 'rec' as const }] : []),
     ...(hasFaltaAnualCol ? [{ key: 'faltaAnual', label: 'Faltas', highlight: 'count' as const }] : []),
@@ -2313,7 +2313,8 @@ function BoletimAnualTable({
                   const isDash = isNotaPendente(val)
                   const isDisp = isNotaDispensada(val)
                   const numVal = !isDash && !isDisp && c.highlight !== 'count' ? parseNotaValor(val) : null
-                  const isBelow = numVal !== null && numVal < 7.0
+                  const rowPassingScore = c.highlight === 'final' && !isNotaPendente(d.exameFinal) ? 5.0 : 7.0
+                  const isBelow = numVal !== null && numVal < rowPassingScore
 
                   let color = '#475569'
                   let fontWeight: number = 500

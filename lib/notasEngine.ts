@@ -1427,7 +1427,8 @@ export function resolveDisciplinaMediaAnualImportada(d: any): DisciplinaAnualLan
   const isPending = isNotaPendente(mediaFinal)
   const isDispensado = !isPending && isNotaDispensada(mediaFinal)
   const mediaFNum = isPending || isDispensado ? null : parseNotaValor(mediaFinal)
-  const isPassed = mediaFNum !== null ? mediaFNum >= 7.0 : false
+  const passingScore = !isNotaPendente(exameFinal) ? 5.0 : 7.0
+  const isPassed = mediaFNum !== null ? mediaFNum >= passingScore : false
 
   return {
     nome: String(d?.nome || '').trim(),

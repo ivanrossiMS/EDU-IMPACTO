@@ -276,7 +276,7 @@ export default function ColaboradorNotasPage() {
             totalDisciplinas = evaluated.length
             const sum = evaluated.reduce((acc, curr) => acc + (curr.mediaFNum ?? 0), 0)
             mediaGeral = parseFloat((sum / evaluated.length).toFixed(1))
-            disciplinasAbaixo = evaluated.filter((d) => (d.mediaFNum ?? 0) < 7.0)
+            disciplinasAbaixo = evaluated.filter((d) => !d.isPassed)
             diagnostico = calcularDiagnosticoPedagogico(mediaGeral, disciplinasAbaixo.length, totalDisciplinas)
           }
         } else {

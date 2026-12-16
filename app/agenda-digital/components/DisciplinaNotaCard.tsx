@@ -1370,7 +1370,7 @@ export function DisciplinaAnualCard({
     { key: 'bim2', label: '2º Bim', val: d.bim2, dot: '#6366f1', isRec: false },
     { key: 'ms1', label: 'MS1', val: d.ms1, dot: '#2563eb', isRec: false },
     { key: 'rs1', label: 'RS1', val: d.rs1, dot: '#d97706', isRec: true },
-    { key: 'mf1', label: 'MF1', val: d.mf1, dot: '#0d9488', isRec: false },
+    { key: 'mf1', label: 'MSF1', val: d.mf1, dot: '#0d9488', isRec: false },
   ].filter((item) => !isNotaPendente(item.val))
 
   const sem2Items = [
@@ -1378,7 +1378,7 @@ export function DisciplinaAnualCard({
     { key: 'bim4', label: '4º Bim', val: d.bim4, dot: '#6366f1', isRec: false },
     { key: 'ms2', label: 'MS2', val: d.ms2, dot: '#2563eb', isRec: false },
     { key: 'rf2', label: 'RF2', val: d.rf2, dot: '#d97706', isRec: true },
-    { key: 'mf2', label: 'MF2', val: d.mf2, dot: '#0d9488', isRec: false },
+    { key: 'mf2', label: 'MSF2', val: d.mf2, dot: '#0d9488', isRec: false },
   ].filter((item) => !isNotaPendente(item.val))
 
   const renderSemesterBlock = (

@@ -642,7 +642,7 @@ export function FormulaMediaAnualModal({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <StepBadge num="1" bg="#dbeafe" color="#1d4ed8" />
                 <h2 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: '#1e3a8a' }}>
-                  1º Semestre (MS1, RS1 e MF1 / MSF1)
+                  1º Semestre (MS1, RS1 e MSF1)
                 </h2>
               </div>
 
@@ -668,7 +668,7 @@ export function FormulaMediaAnualModal({
                     <CheckCircle2 size={14} color="#059669" style={{ flexShrink: 0 }} />
                     <span>MS1 maior ou igual a 7,0</span>
                   </div>
-                  Mantém a própria média sem alterações: <strong>MF1 = MS1</strong>.
+                  Mantém a própria média sem alterações: <strong>MSF1 = MS1</strong>.
                 </div>
 
                 <div
@@ -707,7 +707,7 @@ export function FormulaMediaAnualModal({
               >
                 <div>
                   <strong>Quando melhora:</strong> MS1 = 5,00 e RS1 = 8,00 → <code>(5,00 + 8,00) ÷ 2 = 6,50</code>.
-                  Como 6,50 &gt; 5,00, substitui: <strong>MF1 = 6,50</strong>.
+                  Como 6,50 &gt; 5,00, substitui: <strong>MSF1 = 6,50</strong>.
                 </div>
                 <div>
                   <strong>Quando não melhora:</strong> MS1 = 6,00 e RS1 = 3,00 → <code>(6,00 + 3,00) ÷ 2 = 4,50</code>.
@@ -731,7 +731,7 @@ export function FormulaMediaAnualModal({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <StepBadge num="2" bg="#e0e7ff" color="#4338ca" />
                 <h2 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: '#312e81' }}>
-                  2º Semestre (MS2, RF2 / RS2 e MF2 / MSF2)
+                  2º Semestre (MS2, RF2 / RS2 e MSF2)
                 </h2>
               </div>
 
@@ -757,7 +757,7 @@ export function FormulaMediaAnualModal({
                     <CheckCircle2 size={14} color="#059669" style={{ flexShrink: 0 }} />
                     <span>MS2 maior ou igual a 7,0</span>
                   </div>
-                  Mantém a própria média sem alterações: <strong>MF2 = MS2</strong>.
+                  Mantém a própria média sem alterações: <strong>MSF2 = MS2</strong>.
                 </div>
 
                 <div
@@ -793,11 +793,11 @@ export function FormulaMediaAnualModal({
               >
                 <strong>Exemplo:</strong> 3º Bim = 6,50 e 4º Bim = 6,00 → MS2 = 6,00 (após arredondamento).
                 Com RF2 = 7,00: <code>(6,00 + 7,00) ÷ 2 = 6,50</code>. Como 6,50 &gt; 6,00, substitui:{' '}
-                <strong>MF2 = 6,50</strong>.
+                <strong>MSF2 = 6,50</strong>.
               </div>
             </section>
 
-            {/* Passo 3: Média Final */}
+            {/* Passo 3: Média Anual / Média Final */}
             <section
               style={{
                 background: 'linear-gradient(135deg, #ecfdf5 0%, #f0fdfa 100%)',
@@ -812,21 +812,104 @@ export function FormulaMediaAnualModal({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <StepBadge num="3" bg="#ccfbf1" color="#0f766e" />
                 <h2 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: '#115e59' }}>
-                  Média Final Anual
+                  Média Anual (sem Exame Final)
                 </h2>
               </div>
 
               <FormulaPill>
-                <span>(MF1 + MF2) ÷ 2</span>
+                <span>(MSF1 + MSF2) ÷ 2</span>
                 <ArrowRight size={15} color="#0d9488" />
-                <span style={{ color: '#0f766e' }}>Média Final</span>
+                <span style={{ color: '#0f766e' }}>Média Anual</span>
               </FormulaPill>
 
               <p style={{ margin: 0, fontSize: 12, color: '#334155', lineHeight: 1.45 }}>
-                Soma-se a média final do 1º Semestre (<strong>MF1</strong>) com a média final do 2º
-                Semestre (<strong>MF2</strong>) e divide-se por <strong>2</strong>. Nota igual ou
-                superior a <strong>7,0</strong> indica aprovação direta na disciplina.
+                Soma-se a média final do 1º Semestre (<strong>MSF1</strong>) com a média final do 2º
+                Semestre (<strong>MSF2</strong>) e divide-se por <strong>2</strong>. Nota igual ou
+                superior a <strong>7,0</strong> indica aprovação direta na disciplina, mantendo esse
+                valor como Média Final.
               </p>
+            </section>
+
+            {/* Passo 4: Média Final com Exame */}
+            <section
+              style={{
+                background: 'linear-gradient(135deg, #fffbeb 0%, #fff7ed 100%)',
+                border: '1px solid #fde68a',
+                borderRadius: 16,
+                padding: '14px 15px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <StepBadge num="4" bg="#fef3c7" color="#b45309" />
+                <h2 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: '#92400e' }}>
+                  Média Final com Exame Final
+                </h2>
+              </div>
+
+              <FormulaPill>
+                <span>((Média Anual × 2) + Exame) ÷ 3</span>
+                <ArrowRight size={15} color="#d97706" />
+                <span style={{ color: '#b45309' }}>Média Final ≥ 5,0</span>
+              </FormulaPill>
+
+              <div className="formula-rules-grid">
+                <div
+                  style={{
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    borderRadius: 11,
+                    padding: '9px 11px',
+                    fontSize: 12,
+                    color: '#065f46',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 800, marginBottom: 3 }}>
+                    <CheckCircle2 size={14} color="#059669" style={{ flexShrink: 0 }} />
+                    <span>Critério de Aprovação</span>
+                  </div>
+                  Quando houver <strong>Exame Final</strong> realizado, a Média Final resultante de{' '}
+                  <code>(Média Anual × 2 + Exame) ÷ 3</code> deve ser <strong>maior ou igual a 5,0</strong> para aprovação.
+                </div>
+
+                <div
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #fde68a',
+                    borderRadius: 11,
+                    padding: '9px 11px',
+                    fontSize: 12,
+                    color: '#92400e',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 800, marginBottom: 3 }}>
+                    <Scale size={14} color="#d97706" style={{ flexShrink: 0 }} />
+                    <span>Pesos do Cálculo</span>
+                  </div>
+                  A <strong>Média Anual</strong> (<code>(MSF1 + MSF2) ÷ 2</code>) possui <strong>peso 2</strong> e a nota do{' '}
+                  <strong>Exame Final</strong> possui <strong>peso 1</strong>.
+                </div>
+              </div>
+
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: '#475569',
+                  background: 'rgba(255,255,255,0.8)',
+                  borderRadius: 9,
+                  padding: '8px 10px',
+                  border: '1px dashed #fcd34d',
+                  lineHeight: 1.45,
+                }}
+              >
+                <strong>Exemplo:</strong> Média Anual = 4,50 e Exame = 6,00 →{' '}
+                <code>((4,50 × 2) + 6,00) ÷ 3 = 5,00</code>. Como <strong>5,00 ≥ 5,0</strong>, aluno{' '}
+                <strong>aprovado</strong> na disciplina.
+              </div>
             </section>
 
             {/* Passo 4: Arredondamentos */}
@@ -869,12 +952,12 @@ export function FormulaMediaAnualModal({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: '#334155' }}>
                   <div><strong style={{ color: '#1d4ed8' }}>MS1</strong> — Média Semestral 1</div>
                   <div><strong style={{ color: '#d97706' }}>RS1</strong> — Recuperação Semestral 1</div>
-                  <div><strong style={{ color: '#0f766e' }}>MF1</strong> <span style={{ color: '#64748b' }}>(ou MSF1)</span> — Média Final 1</div>
+                  <div><strong style={{ color: '#0f766e' }}>MSF1</strong> — Média Semestral Final 1</div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: '#334155' }}>
                   <div><strong style={{ color: '#4338ca' }}>MS2</strong> — Média Semestral 2</div>
                   <div><strong style={{ color: '#d97706' }}>RF2</strong> <span style={{ color: '#64748b' }}>(ou RS2)</span> — Recuperação Semestral 2</div>
-                  <div><strong style={{ color: '#0f766e' }}>MF2</strong> <span style={{ color: '#64748b' }}>(ou MSF2)</span> — Média Final 2</div>
+                  <div><strong style={{ color: '#0f766e' }}>MSF2</strong> — Média Semestral Final 2</div>
                 </div>
               </div>
             </section>
