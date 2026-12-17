@@ -2388,7 +2388,7 @@ export default function ConfiguracoesAnoTab({
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                     <div>
-                      <label style={labelStyle}>Valor por Matéria (R$)</label>
+                      <label style={labelStyle}>Valor Mensal por Matéria (R$)</label>
                       <input
                         type="number"
                         step="0.01"

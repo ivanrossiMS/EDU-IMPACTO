@@ -1573,11 +1573,16 @@ export function DisciplinaAnualCard({
         {renderSemesterBlock('2º Semestre', sem2Items, 0.16)}
 
         {(!isNotaPendente(d.exameFinal) ||
-          (!isNotaPendente(d.mediaAnual) && d.mediaAnual !== d.mediaFinal) ||
-          (!isNotaPendente(d.faltaAnual) && d.faltaAnual !== '0')) && (
+          (!isNotaPendente(d.mediaAnual) && d.mediaAnual !== d.mediaFinal)) && (
           <div
             className="disciplina-extras-row disciplina-extras-row--anual"
-            data-cols="2"
+            data-cols={
+              !isNotaPendente(d.exameFinal) &&
+              !isNotaPendente(d.mediaAnual) &&
+              d.mediaAnual !== d.mediaFinal
+                ? '2'
+                : '1'
+            }
             style={{ marginTop: 'auto' }}
           >
             {!isNotaPendente(d.mediaAnual) && d.mediaAnual !== d.mediaFinal && (
@@ -1617,26 +1622,6 @@ export function DisciplinaAnualCard({
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: '#b45309' }}>Exame Final</span>
                 <strong style={{ fontSize: 11.5, fontWeight: 800, color: '#b45309', fontVariantNumeric: 'tabular-nums' }}>
                   {d.exameFinal}
-                </strong>
-              </div>
-            )}
-            {!isNotaPendente(d.faltaAnual) && d.faltaAnual !== '0' && (
-              <div
-                className="disciplina-extra-chip"
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 10,
-                  padding: '6px 9px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 6,
-                }}
-              >
-                <span style={{ fontSize: 10.5, fontWeight: 700, color: '#475569' }}>Faltas Anuais</span>
-                <strong style={{ fontSize: 11.5, fontWeight: 800, color: '#334155', fontVariantNumeric: 'tabular-nums' }}>
-                  {d.faltaAnual}
                 </strong>
               </div>
             )}

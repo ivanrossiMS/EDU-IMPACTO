@@ -2229,9 +2229,8 @@ function BoletimAnualTable({
   const headerBg = variant === 'preview' ? '#0f766e' : '#0d9488'
   const hasMediaAnualCol = disciplinas.some((d: any) => d?.mediaAnual !== undefined && String(d.mediaAnual).trim() !== '' && String(d.mediaAnual).trim() !== '---')
   const hasExameFinalCol = disciplinas.some((d: any) => d?.exameFinal !== undefined)
-  const hasFaltaAnualCol = disciplinas.some((d: any) => d?.faltaAnual !== undefined)
 
-  const cols: Array<{ key: string; label: string; highlight?: 'sem' | 'rec' | 'final' | 'count' }> = [
+  const cols: Array<{ key: string; label: string; highlight?: 'sem' | 'rec' | 'final' }> = [
     { key: 'bim1', label: '1º Bim' },
     { key: 'bim2', label: '2º Bim' },
     { key: 'ms1', label: 'MS1', highlight: 'sem' },
@@ -2244,7 +2243,6 @@ function BoletimAnualTable({
     { key: 'mf2', label: 'MSF2', highlight: 'sem' },
     ...(hasMediaAnualCol ? [{ key: 'mediaAnual', label: 'M. Anual', highlight: 'sem' as const }] : []),
     ...(hasExameFinalCol ? [{ key: 'exameFinal', label: 'Ex. Final', highlight: 'rec' as const }] : []),
-    ...(hasFaltaAnualCol ? [{ key: 'faltaAnual', label: 'Faltas', highlight: 'count' as const }] : []),
     { key: 'mediaFinal', label: 'Média Final', highlight: 'final' },
   ]
 
@@ -2312,7 +2310,7 @@ function BoletimAnualTable({
                   const val = String(rawVal || '---').replace(/\*+$/, '').trim() || '---'
                   const isDash = isNotaPendente(val)
                   const isDisp = isNotaDispensada(val)
-                  const numVal = !isDash && !isDisp && c.highlight !== 'count' ? parseNotaValor(val) : null
+                  const numVal = !isDash && !isDisp ? parseNotaValor(val) : null
                   const rowPassingScore = c.highlight === 'final' && !isNotaPendente(d.exameFinal) ? 5.0 : 7.0
                   const isBelow = numVal !== null && numVal < rowPassingScore
 
@@ -2320,10 +2318,7 @@ function BoletimAnualTable({
                   let fontWeight: number = 500
                   let cellBg: string | undefined
 
-                  if (c.highlight === 'count') {
-                    color = isDash ? '#94a3b8' : '#475569'
-                    fontWeight = 600
-                  } else if (c.highlight === 'final') {
+                  if (c.highlight === 'final') {
                     if (isDash || isDisp) {
                       color = '#64748b'
                       fontWeight = 600

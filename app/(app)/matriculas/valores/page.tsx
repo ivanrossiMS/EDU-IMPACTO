@@ -3139,16 +3139,16 @@ export default function ValoresPage() {
                         <div>
                           <span style={{ fontSize: 12, fontWeight: 800, color: '#1e293b', display: 'block' }}>Progressão Parcial (DP)</span>
                           <span style={{ fontSize: 10, color: '#64748b' }}>
-                            Dependência curricular • {fmt(dpConfig.valorPorMateria)} por matéria (até {dpConfig.maxMaterias})
+                            Dependência curricular • {fmt(dpConfig.valorPorMateria)}/mês por matéria (até {dpConfig.maxMaterias})
                           </span>
                         </div>
                       </div>
                       <div style={{ textAlign: 'right' }}>
                         <span style={{ fontSize: 13, fontWeight: 900, color: incluirDP ? '#d97706' : '#334155', display: 'block' }}>
-                          {fmt(dpConfig.valorPorMateria * numMateriasDP)}
+                          {fmt(dpConfig.valorPorMateria * numMateriasDP)}/mês
                         </span>
                         <span style={{ fontSize: 9, color: incluirDP ? '#d97706' : '#94a3b8', fontWeight: 700 }}>
-                          {incluirDP ? `✓ ${numMateriasDP} ${numMateriasDP > 1 ? 'matérias' : 'matéria'}` : `${fmt(dpConfig.valorPorMateria)}/matéria`}
+                          {incluirDP ? `✓ ${numMateriasDP} ${numMateriasDP > 1 ? 'matérias' : 'matéria'} • mensal` : `${fmt(dpConfig.valorPorMateria)}/mês cada`}
                         </span>
                       </div>
                     </label>
@@ -3170,7 +3170,7 @@ export default function ValoresPage() {
                                 boxShadow: numMateriasDP === n ? '0 1px 3px rgba(217,119,6,0.25)' : 'none'
                               }}
                             >
-                              {n} {n === 1 ? 'matéria' : 'matérias'} ({fmt(n * dpConfig.valorPorMateria)})
+                              {n} {n === 1 ? 'matéria' : 'matérias'} ({fmt(n * dpConfig.valorPorMateria)}/mês)
                             </button>
                           ))}
                         </div>
@@ -4226,10 +4226,10 @@ export default function ValoresPage() {
                       color: '#92400e'
                     }}>
                       <span style={{ fontWeight: 800 }}>
-                        Progressão Parcial ({numMateriasDP} {numMateriasDP > 1 ? 'matérias' : 'matéria'}):
+                        Progressão Parcial ({numMateriasDP} {numMateriasDP > 1 ? 'matérias' : 'matéria'} • mensal):
                       </span>
                       <span style={{ fontWeight: 900, color: '#78350f', fontSize: 13.5 }}>
-                        + {fmt(calculations.valorDP)} ({fmt(dpConfig.valorPorMateria)} cada)
+                        + {fmt(calculations.valorDP)}/mês ({fmt(dpConfig.valorPorMateria)}/mês cada)
                       </span>
                     </div>
                   )}
@@ -4948,17 +4948,17 @@ export default function ValoresPage() {
                 <div style={{ padding: 8, borderRadius: 10, background: 'rgba(255, 255, 255, 0.15)', color: '#fbbf24', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}><BookOpen size={18} /></div>
                 <div>
                   <h3 style={{ fontSize: 14, fontWeight: 800, color: '#ffffff', margin: 0 }}>Progressão Parcial (DP)</h3>
-                  <span style={{ fontSize: 11, color: '#fde68a' }}>Dependência curricular</span>
+                  <span style={{ fontSize: 11, color: '#fde68a' }}>Dependência curricular • Cobrança mensal</span>
                 </div>
               </div>
               <div style={{ padding: 20 }}>
                 <div style={{ padding: '14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <div>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', display: 'block' }}>Taxa por Matéria</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', display: 'block' }}>Taxa Mensal por Matéria</span>
                     <span style={{ fontSize: 10, color: '#64748b' }}>{dpConfig.descricao}</span>
                   </div>
                   <span style={{ fontSize: 16, fontWeight: 900, color: '#d97706', whiteSpace: 'nowrap' }}>
-                    {fmt(dpConfig.valorPorMateria)} <span style={{ fontSize: 11, color: '#92400e', fontWeight: 700 }}>/ matéria</span>
+                    {fmt(dpConfig.valorPorMateria)} <span style={{ fontSize: 11, color: '#92400e', fontWeight: 700 }}>/ mês por matéria</span>
                   </span>
                 </div>
               </div>
