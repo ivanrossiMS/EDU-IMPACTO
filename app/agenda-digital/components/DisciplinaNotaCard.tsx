@@ -485,12 +485,13 @@ export interface ResumoDesempenhoCardProps {
   periodoLabel: string
   turmaNome?: string
   resultado?: string | null
+  hasExameFinal?: boolean
   className?: string
 }
 
 /**
  * Card moderno de resumo por disciplina para os pais/responsáveis,
- * destacando o Resultado Oficial (quando importado) e as quantidades acima/abaixo da média (≥ 7,0).
+ * destacando o Resultado Oficial (quando importado) e as quantidades acima/abaixo da média (≥ 7,0, ou ≥ 5,0 com Exame Final).
  */
 export function ResumoDesempenhoCard({
   isAnual,
@@ -500,6 +501,7 @@ export function ResumoDesempenhoCard({
   periodoLabel,
   turmaNome,
   resultado,
+  hasExameFinal = false,
   className = 'notas-modal-resumo',
 }: ResumoDesempenhoCardProps) {
   const resultadoInfo = resolveResultadoBoletim(resultado)
@@ -613,8 +615,8 @@ export function ResumoDesempenhoCard({
               }}
             >
               {avaliadasCount > 0
-                ? `${avaliadasCount} avaliadas • Mín. 7,0`
-                : `${totalCount} ${totalCount === 1 ? 'disciplina' : 'disciplinas'} • Mín. 7,0`}
+                ? `${avaliadasCount} avaliadas • ${isAnual && hasExameFinal ? 'Mín. 7,0 (5,0 c/ Exame)' : 'Mín. 7,0'}`
+                : `${totalCount} ${totalCount === 1 ? 'disciplina' : 'disciplinas'} • ${isAnual && hasExameFinal ? 'Mín. 7,0 (5,0 c/ Exame)' : 'Mín. 7,0'}`}
             </div>
           </div>
         </div>
@@ -724,7 +726,7 @@ export function ResumoDesempenhoCard({
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              ≥ 7,0 • {pctAcima}%
+              {isAnual && hasExameFinal ? `Na média • ${pctAcima}%` : `≥ 7,0 • ${pctAcima}%`}
             </span>
           </div>
         </div>
@@ -799,7 +801,9 @@ export function ResumoDesempenhoCard({
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              &lt; 7,0{avaliadasCount > 0 ? ` • ${pctAbaixo}%` : ''}
+              {isAnual && hasExameFinal
+                ? `Abaixo${avaliadasCount > 0 ? ` • ${pctAbaixo}%` : ''}`
+                : `< 7,0${avaliadasCount > 0 ? ` • ${pctAbaixo}%` : ''}`}
             </span>
           </div>
         </div>
@@ -961,13 +965,22 @@ interface MainProgressBarProps {
   isZeroScore: boolean
   fill: string
   delay: number
+  passingMark?: number
 }
 
-function MainProgressBar({ pct, isPending, isZeroScore, fill, delay }: MainProgressBarProps) {
+function MainProgressBar({
+  pct,
+  isPending,
+  isZeroScore,
+  fill,
+  delay,
+  passingMark = 70,
+}: MainProgressBarProps) {
+  const markLabel = passingMark === 50 ? '5,0' : '7,0'
   return (
     <div
       className="disciplina-card-prog-main"
-      title={isPending ? 'Aguardando lançamento da média' : 'Escala de 0 a 10 (marcador vertical em 7,0)'}
+      title={isPending ? 'Aguardando lançamento da média' : `Escala de 0 a 10 (marcador vertical em ${markLabel})`}
       style={{
         width: '100%',
         height: 7,
@@ -994,7 +1007,7 @@ function MainProgressBar({ pct, isPending, isZeroScore, fill, delay }: MainProgr
         aria-hidden="true"
         style={{
           position: 'absolute',
-          left: '70%',
+          left: `${passingMark}%`,
           top: 0,
           bottom: 0,
           width: 2,
@@ -1567,6 +1580,7 @@ export function DisciplinaAnualCard({
           isZeroScore={!isMediaPendente && !isDispensado && d.mediaFNum === 0}
           fill={theme.mainBarFill}
           delay={delayBase + 0.08}
+          passingMark={d.hasExameFinal ? 50 : 70}
         />
 
         {renderSemesterBlock('1º Semestre', sem1Items, 0.1)}

@@ -787,6 +787,7 @@ export default function ADNotasPage({ params }: { params: any }) {
                 periodoLabel="Boletim Oficial de Média Anual"
                 turmaNome={selectedTurma}
                 resultado={boletimMediaAnual?.parsedDados?.resultado}
+                hasExameFinal={disciplinasAnuais.some((d) => Boolean(d.hasExameFinal))}
                 className="print-global-card"
               />
 

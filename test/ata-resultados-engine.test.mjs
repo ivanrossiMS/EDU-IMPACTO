@@ -600,6 +600,41 @@ test('Ata de Resultados Engine - Regras de aprovação, ordenação e formataç�
     assert.equal(rows1Ano[2].resultadoFinal, 'Transferido(a)')
     assert.equal(rows1Ano[2].notasPorDisciplina.lp.valorDisplay, '—')
   })
+
+  await t.test('11. Média Anual com Exame Final usa corte 5,0 para isAbaixoCorte', () => {
+    const rowsExame = buildAtaRowsForTurma({
+      disciplinas: [
+        { id: 'mat', nome: 'MATEMÁTICA', ordem: 0 },
+        { id: 'qui', nome: 'QUÍMICA', ordem: 1 },
+      ],
+      globalConfig: DEFAULT_ATA_GLOBAL_CONFIG,
+      alunos: [
+        {
+          id: 'ex1',
+          nome: 'Arthur Exame',
+          status: 'ativo',
+          vinculoTurma: { status: 'cursando', situacaoLabel: 'Cursando' },
+          boletins: [
+            {
+              bimestre: 'Média Anual',
+              dados: {
+                tipo: 'media_anual',
+                resultado: 'Aprovado(a) P.P.',
+                disciplinas: [
+                  { nome: 'MATEMÁTICA', exameFinal: '4,10', mediaFinal: '5,50' },
+                  { nome: 'QUÍMICA', exameFinal: '4,00', mediaFinal: '4,50' },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    })
+
+    assert.equal(rowsExame[0].notasPorDisciplina.mat.isAbaixoCorte, false)
+    assert.equal(rowsExame[0].notasPorDisciplina.qui.isAbaixoCorte, true)
+    assert.equal(rowsExame[0].qtdAbaixoCorte, 1)
+  })
 })
 
 function resolveVinculoTurmaCheck(aluno, turma, anoStr, turmasYearMap, turmasNameMap) {

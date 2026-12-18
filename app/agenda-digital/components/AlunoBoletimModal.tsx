@@ -935,6 +935,7 @@ export function AlunoBoletimModal({
                             modalBimestresDisponiveis[0]?.nomeTurma
                           }
                           resultado={modalBoletimMediaAnual?.parsedDados?.resultado}
+                          hasExameFinal={modalDisciplinasAnuais.some((d) => Boolean(d.hasExameFinal))}
                         />
 
                         {/* Rendimento por Disciplina Grid - Média Anual */}

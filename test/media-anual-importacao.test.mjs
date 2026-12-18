@@ -261,6 +261,7 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
     assert.equal(fisica.mediaFinalDisplay, '6,00')
     assert.equal(fisica.mediaFNum, 6.0)
     assert.equal(fisica.isPassed, false)
+    assert.equal(fisica.hasExameFinal, false)
     assert.equal(fisica.isDispensado, false)
 
     const dez = resolveDisciplinaMediaAnualImportada({
@@ -288,7 +289,17 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
       exameFinal: '6,00',
       mediaFinal: '5,00',
     })
+    assert.equal(comExameAprovado.hasExameFinal, true)
     assert.equal(comExameAprovado.isPassed, true)
+
+    const comExameMatematica = resolveDisciplinaMediaAnualImportada({
+      nome: 'MATEMÁTICA',
+      mediaAnual: '6,20',
+      exameFinal: '4,10',
+      mediaFinal: '5,50',
+    })
+    assert.equal(comExameMatematica.hasExameFinal, true)
+    assert.equal(comExameMatematica.isPassed, true)
 
     const comExameReprovado = resolveDisciplinaMediaAnualImportada({
       nome: 'QUÍMICA',
@@ -296,6 +307,7 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
       exameFinal: '5,00',
       mediaFinal: '4,50',
     })
+    assert.equal(comExameReprovado.hasExameFinal, true)
     assert.equal(comExameReprovado.isPassed, false)
   })
 

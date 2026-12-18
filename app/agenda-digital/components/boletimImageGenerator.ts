@@ -672,6 +672,9 @@ export async function generateBoletimImage(
   const kpiY = curY + (resultadoInfo ? 84 : 36)
   const kpiH = 44
 
+  const hasExameFinalAnual =
+    isAnual && (params.disciplinasAnuais || []).some((d) => Boolean(d.hasExameFinal))
+
   // KPI 1: Acima da Média
   fillAndStrokeRoundRect(ctx, gLeftX, kpiY, kpiW, kpiH, 12, '#ecfdf5', '#a7f3d0', 1.2)
   ctx.textAlign = 'left'
@@ -681,7 +684,7 @@ export async function generateBoletimImage(
   ctx.fillText('ACIMA DA MÉDIA', gLeftX + 12, kpiY + 9)
   ctx.fillStyle = '#059669'
   ctx.font = `600 9.5px ${fontMain}`
-  ctx.fillText(`Nota ≥ 7,0 (${pctAcima}%)`, gLeftX + 12, kpiY + 24)
+  ctx.fillText(hasExameFinalAnual ? `Na média (${pctAcima}%)` : `Nota ≥ 7,0 (${pctAcima}%)`, gLeftX + 12, kpiY + 24)
   ctx.textAlign = 'right'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = '#047857'
@@ -708,7 +711,7 @@ export async function generateBoletimImage(
   ctx.fillText('ABAIXO DA MÉDIA', kpi2X + 12, kpiY + 9)
   ctx.fillStyle = hasAbaixo ? '#ef4444' : '#94a3b8'
   ctx.font = `600 9.5px ${fontMain}`
-  ctx.fillText('Nota < 7,0', kpi2X + 12, kpiY + 24)
+  ctx.fillText(hasExameFinalAnual ? 'Abaixo da média' : 'Nota < 7,0', kpi2X + 12, kpiY + 24)
   ctx.textAlign = 'right'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = hasAbaixo ? '#dc2626' : '#94a3b8'

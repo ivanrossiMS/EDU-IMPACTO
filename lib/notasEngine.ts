@@ -1389,6 +1389,7 @@ export interface DisciplinaAnualLancada {
   isPending: boolean
   isDispensado: boolean
   mediaFNum: number | null
+  hasExameFinal?: boolean
   isPassed: boolean
 }
 
@@ -1427,7 +1428,8 @@ export function resolveDisciplinaMediaAnualImportada(d: any): DisciplinaAnualLan
   const isPending = isNotaPendente(mediaFinal)
   const isDispensado = !isPending && isNotaDispensada(mediaFinal)
   const mediaFNum = isPending || isDispensado ? null : parseNotaValor(mediaFinal)
-  const passingScore = !isNotaPendente(exameFinal) ? 5.0 : 7.0
+  const hasExameFinal = !isNotaPendente(exameFinal) && !isNotaDispensada(exameFinal)
+  const passingScore = hasExameFinal ? 5.0 : 7.0
   const isPassed = mediaFNum !== null ? mediaFNum >= passingScore : false
 
   return {
@@ -1450,6 +1452,7 @@ export function resolveDisciplinaMediaAnualImportada(d: any): DisciplinaAnualLan
     isPending,
     isDispensado,
     mediaFNum,
+    hasExameFinal,
     isPassed,
   }
 }

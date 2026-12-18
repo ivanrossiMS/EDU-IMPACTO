@@ -637,7 +637,8 @@ export default function NotasPage() {
                 const avaliadas = resolved.filter((d: any) => !d.isPending && !d.isDispensado && d.mediaFNum !== null)
                 const acima = avaliadas.filter((d: any) => d.isPassed).length
                 const abaixo = avaliadas.length - acima
-                return { total: resolved.length, avaliadas: avaliadas.length, acima, abaixo }
+                const hasExameFinal = resolved.some((d: any) => Boolean(d.hasExameFinal))
+                return { total: resolved.length, avaliadas: avaliadas.length, acima, abaixo, hasExameFinal }
               })()
             : null
 
@@ -696,11 +697,11 @@ export default function NotasPage() {
                           anualStats && anualStats.avaliadas > 0 ? (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <span style={{ fontSize: 11, fontWeight: 800, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '4px 10px', borderRadius: 999 }}>
-                                {anualStats.acima} na média (≥ 7,0)
+                                {anualStats.acima} na média{anualStats.hasExameFinal ? '' : ' (≥ 7,0)'}
                               </span>
                               {anualStats.abaixo > 0 && (
                                 <span style={{ fontSize: 11, fontWeight: 800, color: '#dc2626', background: '#fef2f2', border: '1px solid #fecaca', padding: '4px 10px', borderRadius: 999 }}>
-                                  {anualStats.abaixo} abaixo (&lt; 7,0)
+                                  {anualStats.abaixo} abaixo{anualStats.hasExameFinal ? '' : ' (< 7,0)'}
                                 </span>
                               )}
                             </div>
@@ -715,11 +716,11 @@ export default function NotasPage() {
                         {anualStats.avaliadas > 0 && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <span style={{ fontSize: 11, fontWeight: 800, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '4px 10px', borderRadius: 999 }}>
-                              {anualStats.acima} na média (≥ 7,0)
+                              {anualStats.acima} na média{anualStats.hasExameFinal ? '' : ' (≥ 7,0)'}
                             </span>
                             {anualStats.abaixo > 0 && (
                               <span style={{ fontSize: 11, fontWeight: 800, color: '#dc2626', background: '#fef2f2', border: '1px solid #fecaca', padding: '4px 10px', borderRadius: 999 }}>
-                                {anualStats.abaixo} abaixo (&lt; 7,0)
+                                {anualStats.abaixo} abaixo{anualStats.hasExameFinal ? '' : ' (< 7,0)'}
                               </span>
                             )}
                           </div>

@@ -260,6 +260,7 @@ export default function ColaboradorNotasPage() {
       let totalDisciplinas = 0
       let disciplinasList: any[] = []
       let disciplinasAbaixo: any[] = []
+      let hasExameFinal = false
       let diagnostico: DiagnosticoPedagogico | null = null
 
       if (activeBoletim && activeBoletim.parsedDados?.disciplinas) {
@@ -271,6 +272,7 @@ export default function ColaboradorNotasPage() {
             (d) => !d.isPending && !d.isDispensado && d.mediaFNum !== null
           )
           disciplinasList = evaluated
+          hasExameFinal = evaluated.some((d) => Boolean(d.hasExameFinal))
 
           if (evaluated.length > 0) {
             totalDisciplinas = evaluated.length
@@ -320,6 +322,7 @@ export default function ColaboradorNotasPage() {
         disciplinasAbaixo,
         diagnostico,
         resultadoInfo,
+        hasExameFinal,
         isAcima: mediaGeral !== null ? mediaGeral >= 7.0 : false
       }
     })
@@ -1254,7 +1257,7 @@ export default function ColaboradorNotasPage() {
                               textOverflow: 'ellipsis',
                             }}
                           >
-                            Abaixo (&lt; 7,0)
+                            {st.hasExameFinal ? 'Abaixo da média' : 'Abaixo (< 7,0)'}
                           </div>
                         </div>
                       </div>

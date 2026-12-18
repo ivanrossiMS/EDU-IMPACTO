@@ -1081,6 +1081,7 @@ export function buildAtaRowsForTurma(params: {
       let autoNum: number | null = null
       let autoDisplay = regra.simboloVazio || '—'
       let isDispensado = false
+      let hasExameFinalAnual = false
       let fonte: NotaDisciplinaAtaResolved['fonte'] = 'vazio'
 
       const hasBoletimAnual = Boolean(
@@ -1102,6 +1103,7 @@ export function buildAtaRowsForTurma(params: {
           } else if (!resolved.isPending && resolved.mediaFNum !== null) {
             autoNum = resolved.mediaFNum
             autoDisplay = formatNotaAta(autoNum, regra)
+            hasExameFinalAnual = Boolean(resolved.hasExameFinal)
             fonte = 'media_anual'
           }
         }
@@ -1174,8 +1176,13 @@ export function buildAtaRowsForTurma(params: {
         }
       }
 
+      const effectiveRegra =
+        !hasManual && hasExameFinalAnual
+          ? { ...regra, notaCorte: 5.0 }
+          : regra
+
       const isAbaixo =
-        valorNum !== null && !disc.naoReprobatoria && isNotaAbaixoCorte(valorNum, regra)
+        valorNum !== null && !disc.naoReprobatoria && isNotaAbaixoCorte(valorNum, effectiveRegra)
 
       if (valorNum !== null) {
         qtdAvaliadas++
