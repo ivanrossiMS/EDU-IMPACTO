@@ -469,7 +469,15 @@ export function AlunoBoletimModal({
         aluno: {
           id: String(student.id),
           nome: student.nome,
-          foto: student.foto || student.avatar_url || student.avatar || undefined,
+          foto:
+            student.foto ||
+            (student as any).foto_url ||
+            student.avatar_url ||
+            student.avatar ||
+            (student as any).dados?.foto ||
+            (student as any).dados?.fotoUrl ||
+            (student as any).dados?.avatarUrl ||
+            undefined,
           matricula:
             student.matricula != null
               ? String(student.matricula)
@@ -583,7 +591,14 @@ export function AlunoBoletimModal({
                       userId={String(student.id)}
                       name={student.nome || 'Aluno'}
                       fotoUrl={
-                        student.foto || student.avatar_url || student.avatar || undefined
+                        student.foto ||
+                        (student as any).foto_url ||
+                        student.avatar_url ||
+                        student.avatar ||
+                        (student as any).dados?.foto ||
+                        (student as any).dados?.fotoUrl ||
+                        (student as any).dados?.avatarUrl ||
+                        undefined
                       }
                       size={44}
                       className="notas-modal-avatar"

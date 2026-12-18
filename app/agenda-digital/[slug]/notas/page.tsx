@@ -387,7 +387,14 @@ export default function ADNotasPage({ params }: { params: any }) {
         aluno: {
           id: aluno?.id,
           nome: aluno?.nome,
-          foto: aluno?.foto,
+          foto:
+            aluno?.foto ||
+            (aluno as any)?.foto_url ||
+            (aluno as any)?.avatar_url ||
+            (aluno as any)?.avatar ||
+            (aluno as any)?.dados?.foto ||
+            (aluno as any)?.dados?.fotoUrl ||
+            (aluno as any)?.dados?.avatarUrl,
           matricula: aluno?.matricula || (aluno as any)?.codigo,
         },
         responsavelNome: respNome,

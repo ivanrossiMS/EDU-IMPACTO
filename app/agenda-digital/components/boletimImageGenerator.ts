@@ -8,6 +8,8 @@
  */
 
 import { getInitials } from '@/lib/utils'
+import { resolveUserPhotoUrl } from '@/components/UserAvatar'
+import { apiFetch } from '@/lib/api/apiClient'
 import {
   isNotaPendente,
   formatNotaExibicao,
@@ -117,45 +119,16 @@ async function uploadBoletimImageForDownload(
   }
 }
 
-/**
- * Carrega uma imagem de forma segura com timeout e proteção contra tainting de CORS.
- */
-async function loadSafeImage(url?: string | null, timeoutMs = 2500): Promise<HTMLImageElement | null> {
-  if (!url || typeof window === 'undefined') return null
-
-  // Tenta converter via fetch/blob primeiro para evitar problemas de CORS no canvas
-  try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
-    const response = await fetch(url, { signal: controller.signal, mode: 'cors', credentials: 'same-origin' })
-    clearTimeout(timer)
-
-    if (response.ok) {
-      const blob = await response.blob()
-      const objectUrl = URL.createObjectURL(blob)
-      const img = await new Promise<HTMLImageElement | null>((resolve) => {
-        const image = new Image()
-        const t = setTimeout(() => resolve(null), timeoutMs)
-        image.onload = () => {
-          clearTimeout(t)
-          resolve(image)
-        }
-        image.onerror = () => {
-          clearTimeout(t)
-          resolve(null)
-        }
-        image.src = objectUrl
-      })
-      URL.revokeObjectURL(objectUrl)
-      if (img) return img
-    }
-  } catch {
-    // Continua para tentativa direta com Image
-  }
-
+function loadImageFromSrc(
+  src: string,
+  timeoutMs: number,
+  useCrossOrigin = false
+): Promise<HTMLImageElement | null> {
   return new Promise<HTMLImageElement | null>((resolve) => {
     const image = new Image()
-    image.crossOrigin = 'anonymous'
+    if (useCrossOrigin) {
+      image.crossOrigin = 'anonymous'
+    }
     const timer = setTimeout(() => resolve(null), timeoutMs)
     image.onload = () => {
       clearTimeout(timer)
@@ -165,8 +138,80 @@ async function loadSafeImage(url?: string | null, timeoutMs = 2500): Promise<HTM
       clearTimeout(timer)
       resolve(null)
     }
-    image.src = url
+    image.src = src
   })
+}
+
+async function loadImageViaFetch(
+  url: string,
+  timeoutMs: number,
+  useApiFetch = false
+): Promise<HTMLImageElement | null> {
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const response = useApiFetch
+      ? await apiFetch(url, { signal: controller.signal, skipRetry: true })
+      : await fetch(url, { signal: controller.signal, mode: 'cors', credentials: 'omit' })
+    clearTimeout(timer)
+
+    if (!response.ok) return null
+    const blob = await response.blob()
+    if (!blob || blob.size === 0) return null
+    const objectUrl = URL.createObjectURL(blob)
+    const img = await loadImageFromSrc(objectUrl, timeoutMs, false)
+    URL.revokeObjectURL(objectUrl)
+    return img
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Carrega uma imagem de forma segura com timeout e proteção contra tainting de CORS.
+ */
+async function loadSafeImage(
+  url?: string | null,
+  timeoutMs = 2500,
+  alunoFallback?: { id?: string | number; nome?: string }
+): Promise<HTMLImageElement | null> {
+  if (typeof window === 'undefined') return null
+
+  const cleanUrl = url && url !== 'undefined' ? url.trim() : ''
+
+  if (cleanUrl) {
+    if (cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:')) {
+      const img = await loadImageFromSrc(cleanUrl, timeoutMs, false)
+      if (img) return img
+    } else {
+      const isSameOriginOrRelative =
+        cleanUrl.startsWith('/') ||
+        cleanUrl.startsWith('./') ||
+        cleanUrl.startsWith('../') ||
+        cleanUrl.startsWith(window.location.origin)
+
+      const fetched = await loadImageViaFetch(cleanUrl, timeoutMs, isSameOriginOrRelative)
+      if (fetched) return fetched
+
+      const direct = await loadImageFromSrc(cleanUrl, timeoutMs, true)
+      if (direct) return direct
+    }
+  }
+
+  // Fallback same-origin via /api/user-photo?raw=1 (resolve foto no servidor e evita bloqueio de CORS no canvas)
+  if (alunoFallback && (alunoFallback.id != null || alunoFallback.nome)) {
+    const qs = new URLSearchParams({ raw: '1' })
+    if (alunoFallback.id != null && String(alunoFallback.id).trim() !== '') {
+      qs.set('id', String(alunoFallback.id).trim())
+    }
+    if (alunoFallback.nome && alunoFallback.nome.trim() !== '') {
+      qs.set('name', alunoFallback.nome.trim())
+    }
+    const proxied = await loadImageViaFetch(`/api/user-photo?${qs.toString()}`, Math.max(timeoutMs, 3500), true)
+    if (proxied) return proxied
+  }
+
+  return null
 }
 
 function drawRoundedRect(
@@ -304,9 +349,19 @@ export async function generateBoletimImage(
     }
   }
 
+  const resolvedAlunoFoto =
+    (params.aluno?.foto && params.aluno.foto !== 'undefined' ? params.aluno.foto : null) ||
+    (await resolveUserPhotoUrl(
+      params.aluno?.id != null ? String(params.aluno.id) : undefined,
+      params.aluno?.nome
+    ))
+
   const [logoImg, avatarImg] = await Promise.all([
     loadSafeImage('/logo-impacto.png', 1800),
-    loadSafeImage(params.aluno?.foto, 2200),
+    loadSafeImage(resolvedAlunoFoto, 3000, {
+      id: params.aluno?.id,
+      nome: params.aluno?.nome,
+    }),
   ])
 
   const W = 720
@@ -329,7 +384,13 @@ export async function generateBoletimImage(
   const discCardH = isAnual ? 112 : 84
   const discGridH = numRows * discCardH + Math.max(0, numRows - 1) * rowGap
 
-  const resultadoInfo = resolveResultadoBoletim(params.resultado)
+  const hasExameFinalAnual =
+    isAnual && (params.disciplinasAnuais || []).some((d) => Boolean(d.hasExameFinal))
+
+  const resultadoInfo = resolveResultadoBoletim(
+    params.resultado,
+    isAnual ? { hasExameFinal: hasExameFinalAnual } : undefined
+  )
 
   // Cálculo dinâmico da altura total do documento
   const headerH = 64
@@ -671,9 +732,6 @@ export async function generateBoletimImage(
   const kpiW = (CONTENT_W - 36 - kpiGap) / 2
   const kpiY = curY + (resultadoInfo ? 84 : 36)
   const kpiH = 44
-
-  const hasExameFinalAnual =
-    isAnual && (params.disciplinasAnuais || []).some((d) => Boolean(d.hasExameFinal))
 
   // KPI 1: Acima da Média
   fillAndStrokeRoundRect(ctx, gLeftX, kpiY, kpiW, kpiH, 12, '#ecfdf5', '#a7f3d0', 1.2)

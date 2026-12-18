@@ -1853,7 +1853,8 @@ export default function NotasPage() {
           return alunosFiltrados.map((aluno: any) => {
             const boletinsAluno = getBoletinsAluno(aluno.id)
             const anualBoletim = boletinsAluno.find((b: any) => isBoletimMediaAnual(b))
-            const resultadoAluno = resolveResultadoBoletim(anualBoletim) || resolveResultadoBoletim(boletinsAluno.find((b: any) => Boolean(resolveResultadoBoletim(b))))
+            const alvoResultadoBoletim = anualBoletim || boletinsAluno.find((b: any) => Boolean(resolveResultadoBoletim(b)))
+            const resultadoAluno = resolveResultadoBoletim(alvoResultadoBoletim)
             
             return (
               <div key={aluno.id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1866,7 +1867,7 @@ export default function NotasPage() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                       <span style={{ fontSize: 12, color: '#64748b' }}>Matrícula: {aluno.matricula || '—'}</span>
                       {resultadoAluno && (
-                        <ResultadoBoletimPill resultado={resultadoAluno.raw} compact showPrefix={false} />
+                        <ResultadoBoletimPill resultado={alvoResultadoBoletim || resultadoAluno.raw} compact showPrefix={false} />
                       )}
                     </div>
                   </div>
@@ -1931,7 +1932,7 @@ export default function NotasPage() {
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                                 <span style={{ fontSize: 11, color: '#64748b' }}>{new Date(b.updated_at || b.created_at).toLocaleDateString('pt-BR')}</span>
                                 {itemResultado && (
-                                  <ResultadoBoletimPill resultado={itemResultado.raw} compact showPrefix={false} />
+                                  <ResultadoBoletimPill resultado={dados} compact showPrefix={false} />
                                 )}
                               </div>
                             </div>

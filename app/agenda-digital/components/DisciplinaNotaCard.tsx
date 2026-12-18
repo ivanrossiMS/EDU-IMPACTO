@@ -271,6 +271,7 @@ export function DisciplinaNotaCardStyles() {
                 padding: 8px 10px !important;
                 border-radius: 12px !important;
                 gap: 6px !important;
+                flex-wrap: nowrap !important;
               }
 
               .resultado-oficial-icon {
@@ -280,7 +281,7 @@ export function DisciplinaNotaCardStyles() {
               }
 
               .resultado-oficial-value {
-                font-size: 13px !important;
+                font-size: 12.5px !important;
               }
 
               .resultado-oficial-hint {
@@ -306,6 +307,15 @@ export function DisciplinaNotaCardStyles() {
 
               .notas-resumo-kpi-val {
                 font-size: 24px !important;
+              }
+
+              .resultado-oficial-value {
+                font-size: 11.5px !important;
+              }
+
+              .resultado-oficial-hint {
+                font-size: 8.8px !important;
+                padding: 2px 6px !important;
               }
             }
 
@@ -504,7 +514,10 @@ export function ResumoDesempenhoCard({
   hasExameFinal = false,
   className = 'notas-modal-resumo',
 }: ResumoDesempenhoCardProps) {
-  const resultadoInfo = resolveResultadoBoletim(resultado)
+  const resultadoInfo = resolveResultadoBoletim(
+    resultado,
+    isAnual ? { hasExameFinal } : undefined
+  )
   const avaliadasCount = acimaCount + abaixoCount
   const hasAbaixo = abaixoCount > 0
   const pctAcima = avaliadasCount > 0 ? Math.round((acimaCount / avaliadasCount) * 100) : 0
@@ -615,8 +628,8 @@ export function ResumoDesempenhoCard({
               }}
             >
               {avaliadasCount > 0
-                ? `${avaliadasCount} avaliadas • ${isAnual && hasExameFinal ? 'Mín. 7,0 (5,0 c/ Exame)' : 'Mín. 7,0'}`
-                : `${totalCount} ${totalCount === 1 ? 'disciplina' : 'disciplinas'} • ${isAnual && hasExameFinal ? 'Mín. 7,0 (5,0 c/ Exame)' : 'Mín. 7,0'}`}
+                ? `${avaliadasCount} avaliadas • ${isAnual && hasExameFinal ? 'Mín. 7,0 / Ex. 5,0' : 'Mín. 7,0'}`
+                : `${totalCount} ${totalCount === 1 ? 'disciplina' : 'disciplinas'} • ${isAnual && hasExameFinal ? 'Mín. 7,0 / Ex. 5,0' : 'Mín. 7,0'}`}
             </div>
           </div>
         </div>
@@ -645,7 +658,11 @@ export function ResumoDesempenhoCard({
       </div>
 
       {resultadoInfo && (
-        <ResultadoBoletimBanner resultado={resultadoInfo.raw} dense />
+        <ResultadoBoletimBanner
+          resultado={resultadoInfo.raw}
+          hasExameFinal={isAnual ? hasExameFinal : undefined}
+          dense
+        />
       )}
 
       {/* Destaques: Acima da Média vs Abaixo da Média (layout simétrico 2 linhas por card) */}

@@ -1130,7 +1130,11 @@ export default function ColaboradorNotasPage() {
                     </div>
 
                     {st.resultadoInfo && (
-                      <ResultadoBoletimBanner resultado={st.resultadoInfo.raw} dense />
+                      <ResultadoBoletimBanner
+                        resultado={st.resultadoInfo.raw}
+                        hasExameFinal={st.hasExameFinal}
+                        dense
+                      />
                     )}
 
                     {/* Quantidade de Disciplinas: Na Média vs Abaixo */}

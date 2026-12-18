@@ -47,6 +47,7 @@ export interface ResultadoBoletimPillProps {
   compact?: boolean
   inverted?: boolean
   showPrefix?: boolean
+  hasExameFinal?: boolean
 }
 
 /**
@@ -57,8 +58,12 @@ export function ResultadoBoletimPill({
   compact = false,
   inverted = false,
   showPrefix = true,
+  hasExameFinal,
 }: ResultadoBoletimPillProps) {
-  const info = resolveResultadoBoletim(resultado)
+  const info = resolveResultadoBoletim(
+    resultado,
+    hasExameFinal !== undefined ? { hasExameFinal } : undefined
+  )
   if (!info) return null
 
   if (inverted) {
@@ -148,6 +153,7 @@ export interface ResultadoBoletimBannerProps {
   eyebrow?: string
   rightSlot?: React.ReactNode
   dense?: boolean
+  hasExameFinal?: boolean
 }
 
 /**
@@ -158,8 +164,12 @@ export function ResultadoBoletimBanner({
   eyebrow = 'Resultado Oficial',
   rightSlot,
   dense = false,
+  hasExameFinal,
 }: ResultadoBoletimBannerProps) {
-  const info: ResultadoBoletimInfo | null = resolveResultadoBoletim(resultado)
+  const info: ResultadoBoletimInfo | null = resolveResultadoBoletim(
+    resultado,
+    hasExameFinal !== undefined ? { hasExameFinal } : undefined
+  )
   if (!info) return null
 
   return (
@@ -172,7 +182,7 @@ export function ResultadoBoletimBanner({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        flexWrap: 'wrap',
+        flexWrap: rightSlot ? 'wrap' : 'nowrap',
         gap: dense ? 8 : 12,
         padding: dense ? '9px 12px' : '11px 14px',
         borderRadius: dense ? 13 : 15,
@@ -199,9 +209,9 @@ export function ResultadoBoletimBanner({
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: dense ? 9 : 11,
+          gap: dense ? 8 : 11,
           minWidth: 0,
-          flex: '1 1 200px',
+          flex: rightSlot ? '1 1 180px' : '1 1 0%',
           paddingLeft: 4,
         }}
       >

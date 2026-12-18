@@ -1618,10 +1618,36 @@ export function extractResultadoFromBoletim(input: any): string | null {
 }
 
 /**
+ * Verifica se um boletim (ou payload de dados) possui ao menos uma disciplina com Exame Final lançado.
+ */
+export function boletimHasExameFinal(input: any): boolean {
+  if (!input || typeof input === 'string') return false
+
+  let parsed = input.parsedDados ?? input.dados
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      parsed = null
+    }
+  }
+
+  const disciplinas = input.disciplinas ?? parsed?.disciplinas ?? input.conteudo?.disciplinas
+  if (!Array.isArray(disciplinas)) return false
+
+  return disciplinas.some(
+    (d: any) => !isNotaPendente(d?.exameFinal) && !isNotaDispensada(d?.exameFinal)
+  )
+}
+
+/**
  * Classifica o "Resultado" oficial importado (ex.: "Aprovado(a)", "Aprovado(a) P.P.",
  * "Aprovado(a) pelo Conselho", "Exame Final", "Reprovado(a)") com metadados visuais consistentes.
  */
-export function resolveResultadoBoletim(input: any): ResultadoBoletimInfo | null {
+export function resolveResultadoBoletim(
+  input: any,
+  options?: { hasExameFinal?: boolean }
+): ResultadoBoletimInfo | null {
   const raw = extractResultadoFromBoletim(input)
   if (!raw) return null
 
@@ -1629,6 +1655,9 @@ export function resolveResultadoBoletim(input: any): ResultadoBoletimInfo | null
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+
+  const hasExameFinal =
+    options?.hasExameFinal ?? (boletimHasExameFinal(input) || /\bexame\b/.test(norm))
 
   if (/\b(reprovad|retid|conservad)\w*/.test(norm)) {
     return {
@@ -1685,7 +1714,7 @@ export function resolveResultadoBoletim(input: any): ResultadoBoletimInfo | null
       raw,
       label: raw,
       shortLabel: raw,
-      hint: 'Aprovação Direta',
+      hint: hasExameFinal ? 'Aprovado com Exame' : 'Aprovação Direta',
       status: 'aprovado',
       accentColor: '#047857',
       bgGradient: 'linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%)',

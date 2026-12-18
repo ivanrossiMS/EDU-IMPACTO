@@ -80,6 +80,42 @@ async function fetchUserPhoto(userId?: string, name?: string): Promise<string | 
   return promise;
 }
 
+export async function resolveUserPhotoUrl(userId?: string, name?: string): Promise<string | null> {
+  const cleanId = userId && userId !== 'undefined' && userId.trim() !== '' ? userId.trim() : undefined;
+  const cleanName = name && name.trim() !== '' ? name.trim() : undefined;
+  const cacheKey = cleanId || (cleanName ? `name:${cleanName}` : '');
+  if (!cacheKey) return null;
+
+  if (photoCache[cacheKey]) {
+    return photoCache[cacheKey]!;
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const keys = [
+        cleanId ? `edu-profile-extra-${cleanId}` : null,
+        cleanName ? `edu-profile-extra-name-${cleanName}` : null,
+      ].filter(Boolean) as string[];
+      for (const k of keys) {
+        const parsed = JSON.parse(localStorage.getItem(k) || 'null');
+        if (parsed?.foto) {
+          photoCache[cacheKey] = parsed.foto;
+          return parsed.foto;
+        }
+      }
+      if (cleanId) {
+        const directPhoto = localStorage.getItem(`edu-user-photo-${cleanId}`);
+        if (directPhoto && directPhoto !== 'undefined') {
+          photoCache[cacheKey] = directPhoto;
+          return directPhoto;
+        }
+      }
+    } catch {}
+  }
+
+  return fetchUserPhoto(cleanId, cleanName);
+}
+
 export function UserAvatar({ 
   userId, 
   name, 

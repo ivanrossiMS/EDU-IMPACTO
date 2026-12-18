@@ -471,6 +471,25 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
     assert.ok(apr)
     assert.equal(apr.label, 'Aprovado(a)')
     assert.equal(apr.status, 'aprovado')
+    assert.equal(apr.hint, 'Aprovação Direta')
+
+    const aprExameAuto = resolveResultadoBoletim({
+      dados: JSON.stringify({
+        tipo: 'media_anual',
+        resultado: 'Aprovado(a)',
+        disciplinas: [
+          { nome: 'MATEMÁTICA', exameFinal: '5,40', mediaFinal: '5,50' },
+          { nome: 'HISTÓRIA', exameFinal: '---', mediaFinal: '8,00' },
+        ],
+      }),
+    })
+    assert.ok(aprExameAuto)
+    assert.equal(aprExameAuto.status, 'aprovado')
+    assert.equal(aprExameAuto.hint, 'Aprovado com Exame')
+
+    const aprExameOpt = resolveResultadoBoletim('Aprovado(a)', { hasExameFinal: true })
+    assert.ok(aprExameOpt)
+    assert.equal(aprExameOpt.hint, 'Aprovado com Exame')
 
     const rep = resolveResultadoBoletim({ resultado: 'Reprovado(a)' })
     assert.ok(rep)

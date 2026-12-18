@@ -14,6 +14,142 @@ function returnPhoto(foto: string | null, status = 200) {
   })
 }
 
+async function resolveFotoValue(id: string | null, name: string | null): Promise<string | null> {
+  const supabaseAdmin = getAdminClient()
+
+  if (id) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+
+    // 1. Se for UUID, busca no Supabase Auth
+    if (isUuid) {
+      const { data, error } = await supabaseAdmin.auth.admin.getUserById(id)
+      if (!error && data?.user) {
+        const authFoto = data.user.user_metadata?.foto || data.user.user_metadata?.fotoUrl || null
+        if (authFoto) return authFoto
+      }
+    }
+
+    // 2. Busca na tabela system_users (por id, auth_id ou email)
+    const sysUserFilter = isUuid
+      ? `id.eq.${id},auth_id.eq.${id},email.eq.${id}`
+      : `id.eq.${id},email.eq.${id}`
+    const { data: sysUser } = await supabaseAdmin
+      .from('system_users')
+      .select('dados')
+      .or(sysUserFilter)
+      .maybeSingle()
+
+    if (sysUser?.dados?.foto) {
+      return sysUser.dados.foto
+    }
+
+    // 3. Se não encontrou, busca na tabela alunos (caso seja ID de aluno)
+    const { data: alunoData } = await supabaseAdmin
+      .from('alunos')
+      .select('foto, foto_url, dados_foto:dados->>foto, dados_avatar:dados->>avatarUrl, dados_foto_url:dados->>fotoUrl')
+      .eq('id', id)
+      .maybeSingle()
+
+    const resolvedAlunoFoto =
+      alunoData?.foto ||
+      (alunoData as any)?.foto_url ||
+      (alunoData as any)?.dados_foto ||
+      (alunoData as any)?.dados_avatar ||
+      (alunoData as any)?.dados_foto_url ||
+      null
+    if (resolvedAlunoFoto) {
+      return resolvedAlunoFoto
+    }
+
+    // 4. Busca na tabela responsaveis
+    const { data: respData } = await supabaseAdmin
+      .from('responsaveis')
+      .select('dados')
+      .eq('id', id)
+      .maybeSingle()
+
+    if (respData?.dados?.foto) {
+      return respData.dados.foto
+    }
+  }
+
+  // 5. Se foi passado name, busca na tabela system_users / alunos por nome
+  if (name && typeof name === 'string' && name.trim()) {
+    const trimmedName = name.trim()
+    const { data: sysByName } = await supabaseAdmin
+      .from('system_users')
+      .select('dados')
+      .ilike('nome', `%${trimmedName}%`)
+      .limit(1)
+      .maybeSingle()
+
+    if (sysByName?.dados?.foto) {
+      return sysByName.dados.foto
+    }
+
+    const { data: alunoByName } = await supabaseAdmin
+      .from('alunos')
+      .select('foto, foto_url, dados_foto:dados->>foto, dados_avatar:dados->>avatarUrl, dados_foto_url:dados->>fotoUrl')
+      .ilike('nome', `%${trimmedName}%`)
+      .limit(1)
+      .maybeSingle()
+
+    const resolvedByName =
+      alunoByName?.foto ||
+      (alunoByName as any)?.foto_url ||
+      (alunoByName as any)?.dados_foto ||
+      (alunoByName as any)?.dados_avatar ||
+      (alunoByName as any)?.dados_foto_url ||
+      null
+    if (resolvedByName) {
+      return resolvedByName
+    }
+  }
+
+  return null
+}
+
+async function returnRawPhoto(foto: string | null): Promise<NextResponse> {
+  if (!foto) {
+    return new NextResponse(null, { status: 404 })
+  }
+
+  if (foto.startsWith('data:image/')) {
+    const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(foto)
+    if (match) {
+      const buf = Buffer.from(match[2], 'base64')
+      return new NextResponse(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': match[1],
+          'Cache-Control': 'private, max-age=180',
+        },
+      })
+    }
+  }
+
+  if (/^https?:\/\//i.test(foto)) {
+    try {
+      const imgRes = await fetch(foto, { signal: AbortSignal.timeout(5000) })
+      const ct = imgRes.headers.get('content-type') || 'image/jpeg'
+      if (imgRes.ok && ct.toLowerCase().startsWith('image/')) {
+        const ab = await imgRes.arrayBuffer()
+        return new NextResponse(ab, {
+          status: 200,
+          headers: {
+            'Content-Type': ct,
+            'Cache-Control': 'private, max-age=180',
+          },
+        })
+      }
+    } catch {
+      // fallback abaixo
+    }
+  }
+
+  return new NextResponse(null, { status: 404 })
+}
+
 export async function GET(request: Request) {
   const { user, errorResponse } = await requireAuth(request)
   if (errorResponse) return errorResponse
@@ -22,96 +158,22 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')
     const name = searchParams.get('name')
-    
+    const raw = searchParams.get('raw') === '1'
+
     if (!id && !name) {
-      return returnPhoto(null, 400)
+      return raw ? new NextResponse(null, { status: 400 }) : returnPhoto(null, 400)
     }
 
-    const supabaseAdmin = getAdminClient();
-    let authFoto = null;
+    const foto = await resolveFotoValue(id, name)
 
-    if (id) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-
-      // 1. Se for UUID, busca no Supabase Auth
-      if (isUuid) {
-        const { data, error } = await supabaseAdmin.auth.admin.getUserById(id);
-        if (!error && data?.user) {
-          authFoto = data.user.user_metadata?.foto || data.user.user_metadata?.fotoUrl || null;
-        }
-      }
-      
-      if (authFoto) return returnPhoto(authFoto);
-
-      // 2. Busca na tabela system_users (por id, auth_id ou email)
-      const isIdUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-      const sysUserFilter = isIdUuid
-        ? `id.eq.${id},auth_id.eq.${id},email.eq.${id}`
-        : `id.eq.${id},email.eq.${id}`;
-      const { data: sysUser } = await supabaseAdmin
-        .from('system_users')
-        .select('dados')
-        .or(sysUserFilter)
-        .maybeSingle();
-
-      if (sysUser?.dados?.foto) {
-        return returnPhoto(sysUser.dados.foto);
-      }
-
-      // 3. Se não encontrou, busca na tabela alunos (caso seja ID de aluno)
-      const { data: alunoData } = await supabaseAdmin
-        .from('alunos')
-        .select('foto, foto_url, dados_foto:dados->>foto, dados_avatar:dados->>avatarUrl, dados_foto_url:dados->>fotoUrl')
-        .eq('id', id)
-        .maybeSingle();
-        
-      const resolvedAlunoFoto = alunoData?.foto || (alunoData as any)?.foto_url || (alunoData as any)?.dados_foto || (alunoData as any)?.dados_avatar || (alunoData as any)?.dados_foto_url || null;
-      if (resolvedAlunoFoto) {
-        return returnPhoto(resolvedAlunoFoto);
-      }
-
-      // 4. Busca na tabela responsaveis
-      const { data: respData } = await supabaseAdmin
-        .from('responsaveis')
-        .select('dados')
-        .eq('id', id)
-        .maybeSingle();
-
-      if (respData?.dados?.foto) {
-        return returnPhoto(respData.dados.foto);
-      }
-    }
-
-    // 5. Se foi passado name, busca na tabela system_users por nome
-    if (name && typeof name === 'string' && name.trim()) {
-      const trimmedName = name.trim();
-      const { data: sysByName } = await supabaseAdmin
-        .from('system_users')
-        .select('dados')
-        .ilike('nome', `%${trimmedName}%`)
-        .limit(1)
-        .maybeSingle();
-
-      if (sysByName?.dados?.foto) {
-        return returnPhoto(sysByName.dados.foto);
-      }
-
-      const { data: alunoByName } = await supabaseAdmin
-        .from('alunos')
-        .select('foto')
-        .ilike('nome', `%${trimmedName}%`)
-        .limit(1)
-        .maybeSingle();
-
-      if (alunoByName?.foto) {
-        return returnPhoto(alunoByName.foto);
-      }
+    if (raw) {
+      return await returnRawPhoto(foto)
     }
 
     // Retorna 200 com foto: null em vez de 404 para evitar loops de requisição no cliente
-    return returnPhoto(null);
+    return returnPhoto(foto)
   } catch (err) {
-    return returnPhoto(null, 500);
+    return returnPhoto(null, 500)
   }
 }
 
