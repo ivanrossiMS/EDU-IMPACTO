@@ -631,7 +631,7 @@ export async function generateBoletimImage(
       resultadoInfo.status === 'reprovado'
         ? '#fef2f2'
         : resultadoInfo.status === 'aprovado_pp'
-          ? '#f0f9ff'
+          ? '#fff7ed'
           : resultadoInfo.status === 'aprovado_conselho'
             ? '#eef2ff'
             : resultadoInfo.status === 'recuperacao' || resultadoInfo.status === 'exame'

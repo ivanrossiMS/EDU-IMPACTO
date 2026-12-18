@@ -1648,16 +1648,16 @@ export function resolveResultadoBoletim(input: any): ResultadoBoletimInfo | null
   if (isAprovado && (/\bp\.?\s*p\.?\b/.test(norm) || /progressao\s+parcial|dependencia/.test(norm))) {
     return {
       raw,
-      label: raw,
+      label: 'Aprovado(a) com Progressão Parcial',
       shortLabel: raw,
       hint: 'Progressão Parcial',
       status: 'aprovado_pp',
-      accentColor: '#0369a1',
-      bgGradient: 'linear-gradient(135deg, #f0f9ff 0%, #f0fdfa 100%)',
-      pillBg: '#e0f2fe',
-      pillText: '#0369a1',
-      borderColor: '#7dd3fc',
-      dotColor: '#0284c7',
+      accentColor: '#c2410c',
+      bgGradient: 'linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%)',
+      pillBg: '#ffedd5',
+      pillText: '#c2410c',
+      borderColor: '#fdba74',
+      dotColor: '#f97316',
     }
   }
 

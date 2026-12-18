@@ -448,9 +448,12 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
       dados: JSON.stringify({ tipo: 'media_anual', resultado: 'Aprovado(a) P.P.' }),
     })
     assert.ok(pp)
-    assert.equal(pp.label, 'Aprovado(a) P.P.')
+    assert.equal(pp.raw, 'Aprovado(a) P.P.')
+    assert.equal(pp.label, 'Aprovado(a) com Progressão Parcial')
     assert.equal(pp.status, 'aprovado_pp')
     assert.equal(pp.hint, 'Progressão Parcial')
+    assert.equal(pp.accentColor, '#c2410c')
+    assert.equal(pp.dotColor, '#f97316')
 
     const apr = resolveResultadoBoletim('Resultado: Aprovado(a)')
     assert.ok(apr)
