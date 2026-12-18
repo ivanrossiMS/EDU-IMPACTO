@@ -74,6 +74,7 @@ export const ALL_NAV_GROUPS: NavGroup[] = [
         children: [
           { label: 'FREQUÊNCIA', href: '/academico/frequencia', icon: <ClipboardList size={11} /> },
           { label: 'NOTAS E BOLETIM', href: '/academico/notas', icon: <Star size={11} /> },
+          { label: 'ATA DE RESULTADOS', href: '/academico/ata-resultados', icon: <FileText size={11} />, badge: 'NOVO', badgeColor: 'green' },
           { label: 'CONTEÚDOS E TAREFAS', href: '/academico/conteudos', icon: <BookMarked size={11} /> },
           { label: 'OCORRÊNCIAS', href: '/academico/ocorrencias', icon: <ShieldAlert size={11} /> },
         ],

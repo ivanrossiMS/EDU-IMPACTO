@@ -36,6 +36,7 @@ const ROUTE_INFO: Record<string, { title: string; subtitle: string }> = {
   'academico/professores': { title: 'Professores', subtitle: 'ACADÊMICO' },
   'academico/diario': { title: 'Diário de Classe', subtitle: 'ACADÊMICO' },
   'academico/notas': { title: 'Notas', subtitle: 'ACADÊMICO' },
+  'academico/ata-resultados': { title: 'Ata de Resultados Finais', subtitle: 'ACADÊMICO' },
   'academico/frequencia': { title: 'Frequência', subtitle: 'ACADÊMICO' },
   'academico/horarios': { title: 'Horários', subtitle: 'ACADÊMICO' },
   'academico/disciplinas': { title: 'Disciplinas', subtitle: 'ACADÊMICO' },

@@ -122,6 +122,9 @@ export function DesktopTopNav() {
       if (href === '/administrativo/validacao' && (userPerms.includes('/administrativo/validacao') || userPerms.includes('administrativo') || userPerms.includes('/configuracoes/logs') || userPerms.includes('financeiro') || userPerms.includes('/secretaria/documentos'))) {
         return true
       }
+      if (href === '/academico/ata-resultados' && (userPerms.includes('/academico/ata-resultados') || userPerms.includes('/academico/notas') || userPerms.includes('/academico/conselho') || userPerms.includes('/secretaria/documentos') || userPerms.includes('academico'))) {
+        return true
+      }
       return userPerms.some(perm => href === perm || href.startsWith(perm + '/'))
     }
     return true
@@ -172,6 +175,7 @@ export function DesktopTopNav() {
           items: [
             { id: 'acad-freq', label: 'Frequência', href: '/academico/frequencia', icon: <ClipboardList size={14} /> },
             { id: 'acad-notas', label: 'Notas e Boletim', href: '/academico/notas', icon: <Star size={14} /> },
+            { id: 'acad-ata', label: 'Ata de Resultados', href: '/academico/ata-resultados', icon: <FileText size={14} />, badge: 'NOVO', badgeColor: 'green' },
             { id: 'acad-cont', label: 'Conteúdos e Tarefas', href: '/academico/conteudos', icon: <BookOpen size={14} /> },
             { id: 'acad-ocorr', label: 'Ocorrências', href: '/academico/ocorrencias', icon: <ShieldAlert size={14} /> }
           ]
