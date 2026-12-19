@@ -19,7 +19,10 @@ import ImportarTurmasModal from '@/components/turmas/ImportarTurmasModal'
 import { compareTurmasBySerie } from '@/lib/studentTurmaUtils'
 
 const getTurnoBadgeStyle = (turno: string) => {
-  const t = (turno || '').toLowerCase()
+  const t = (turno || '').toLowerCase().trim()
+  if (!t || t === '---') {
+    return { background: '#f1f5f9', color: '#64748b' }
+  }
   if (t.includes('integral') || t.includes('intermediario') || t.includes('intermediário')) {
     return { background: '#f3e8ff', color: '#6b21a8' }
   }
@@ -908,7 +911,8 @@ export default function TurmasPage() {
               onChange={e => setSegmento(e.target.value)}
             >
               <option value="">Todos Segmentos</option>
-              {cfgNiveisEnsino?.map((n: any) => (
+              <option value="---">---</option>
+              {cfgNiveisEnsino?.filter((n: any) => n.nome !== '---').map((n: any) => (
                 <option key={n.id} value={n.nome}>{n.nome}</option>
               ))}
             </select>
@@ -1210,7 +1214,8 @@ export default function TurmasPage() {
                   }}
                 >
                   <option value="">Selecione…</option>
-                  {cfgNiveisEnsino?.map((n: any) => (
+                  <option value="---">---</option>
+                  {cfgNiveisEnsino?.filter((n: any) => n.nome !== '---').map((n: any) => (
                     <option key={n.id} value={n.nome}>{n.nome}</option>
                   ))}
                 </select>
@@ -1245,7 +1250,8 @@ export default function TurmasPage() {
                   disabled={!formData.segmento}
                 >
                   <option value="">Selecione…</option>
-                  {seriesDisponiveis.map((s: any) => (
+                  <option value="---">---</option>
+                  {seriesDisponiveis.filter((s: any) => s.nome !== '---').map((s: any) => (
                     <option key={s.id} value={s.nome}>{s.nome}</option>
                   ))}
                 </select>
@@ -1280,6 +1286,7 @@ export default function TurmasPage() {
                     }}
                   >
                     <option value="">Selecione…</option>
+                    <option value="---">---</option>
                     {['Matutino', 'Vespertino', 'Integral/Intermediário'].map((t: string) => (
                       <option key={t} value={t}>{t}</option>
                     ))}

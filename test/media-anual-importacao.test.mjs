@@ -239,8 +239,60 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
     const res = parseMediaAnualPdfData(splitHeaderPdf)
     assert.equal(res.length, 1)
     assert.equal(res[0].disciplinas.length, 1)
+    assert.equal(res[0].disciplinas[0].mediaAnual, '7,00')
     assert.equal(res[0].disciplinas[0].mediaFinal, '7,00')
     assert.equal(res[0].disciplinas[0].mf2, '7,50')
+    assert.equal(res[0].disciplinas[0].faltaAnual, '---')
+  })
+
+  await t.test('1c. Não mescla cabeçalhos adjacentes (Média/Exame/Falta/Média) com gap pequeno e preserva mediaAnual sem importar faltas', () => {
+    const tightHeaderPdf = {
+      Pages: [
+        {
+          Texts: [
+            pdfText(5, 2, 'BOLETIM DE AVALIAÇÃO ESCOLAR'),
+            pdfText(2, 3, 'Código: 9999 Aluno(a): Danilo Mantilha Lunardi'),
+            // Cabeçalho superior bem próximo (gap ~0.12)
+            { x: 40.0, y: 5.5, w: 10, widthX: 1.4, R: [{ T: encodeURIComponent('Média') }] },
+            { x: 41.52, y: 5.5, w: 10, widthX: 1.4, R: [{ T: encodeURIComponent('Exame') }] },
+            { x: 43.04, y: 5.5, w: 10, widthX: 1.1, R: [{ T: encodeURIComponent('Falta') }] },
+            { x: 44.26, y: 5.5, w: 10, widthX: 1.4, R: [{ T: encodeURIComponent('Média') }] },
+            // Linha principal
+            pdfText(20, 6.0, 'MS1'),
+            pdfText(23, 6.0, 'RS1'),
+            pdfText(26, 6.0, 'MSF1'),
+            pdfText(34, 6.0, 'MS2'),
+            pdfText(36.5, 6.0, 'RS2'),
+            pdfText(38.5, 6.0, 'MSF2'),
+            // Sub-linha Anual/Final bem próxima (gap ~0.12)
+            { x: 40.0, y: 6.3, w: 10, widthX: 1.3, R: [{ T: encodeURIComponent('Anual') }] },
+            { x: 41.42, y: 6.3, w: 10, widthX: 1.2, R: [{ T: encodeURIComponent('Final') }] },
+            { x: 42.94, y: 6.3, w: 10, widthX: 1.3, R: [{ T: encodeURIComponent('Anual') }] },
+            { x: 44.36, y: 6.3, w: 10, widthX: 1.2, R: [{ T: encodeURIComponent('Final') }] },
+            // Dados
+            pdfText(1, 8.0, 'MATEMÁTICA', 80),
+            pdfText(20, 8.0, '9,00'),
+            pdfText(23, 8.0, '---'),
+            pdfText(26, 8.0, '9,00'),
+            pdfText(34, 8.0, '8,50'),
+            pdfText(36.5, 8.0, '---'),
+            pdfText(38.5, 8.0, '8,50'),
+            pdfText(40.6, 8.0, '9,00'),
+            pdfText(42.0, 8.0, '---'),
+            pdfText(43.5, 8.0, '4'),
+            pdfText(44.9, 8.0, '9,00'),
+          ],
+        },
+      ],
+    }
+
+    const res = parseMediaAnualPdfData(tightHeaderPdf)
+    assert.equal(res.length, 1)
+    assert.equal(res[0].disciplinas.length, 1)
+    assert.equal(res[0].disciplinas[0].mediaAnual, '9,00')
+    assert.equal(res[0].disciplinas[0].exameFinal, '---')
+    assert.equal(res[0].disciplinas[0].faltaAnual, '---')
+    assert.equal(res[0].disciplinas[0].mediaFinal, '9,00')
   })
 
   await t.test('2. resolveDisciplinaMediaAnualImportada preserva valores sem calcular ou arredondar', () => {
@@ -484,11 +536,16 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
       }),
     })
     assert.ok(aprExameAuto)
-    assert.equal(aprExameAuto.status, 'aprovado')
+    assert.equal(aprExameAuto.raw, 'Aprovado(a)')
+    assert.equal(aprExameAuto.label, 'Aprovado(a) com Exame')
+    assert.equal(aprExameAuto.status, 'aprovado_exame')
     assert.equal(aprExameAuto.hint, 'Aprovado com Exame')
+    assert.equal(aprExameAuto.accentColor, '#0369a1')
 
     const aprExameOpt = resolveResultadoBoletim('Aprovado(a)', { hasExameFinal: true })
     assert.ok(aprExameOpt)
+    assert.equal(aprExameOpt.label, 'Aprovado(a) com Exame')
+    assert.equal(aprExameOpt.status, 'aprovado_exame')
     assert.equal(aprExameOpt.hint, 'Aprovado com Exame')
 
     const rep = resolveResultadoBoletim({ resultado: 'Reprovado(a)' })
@@ -627,12 +684,13 @@ test('Importação de Média Anual - Extração PDF e Exibição Direta (sem som
       assert.equal(mat.mf2, '8,50')
       assert.equal(mat.mediaAnual, '6,50')
       assert.equal(mat.exameFinal, '---')
-      assert.equal(mat.faltaAnual, '0')
+      assert.equal(mat.faltaAnual, '---')
       assert.equal(mat.mediaFinal, '6,50')
 
       const fis = alunos[0].disciplinas[1]
       assert.equal(fis.nome, 'FÍSICA')
-      assert.equal(fis.faltaAnual, '2')
+      assert.equal(fis.mediaAnual, '4,50')
+      assert.equal(fis.faltaAnual, '---')
       assert.equal(fis.mediaFinal, '4,50')
     }
   })

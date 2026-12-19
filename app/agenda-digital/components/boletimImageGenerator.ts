@@ -296,6 +296,11 @@ function buildBimestreTokens(d: BoletimImageDisciplinaBimestre): EvalToken[] {
 }
 
 function buildAnualTokens(d: BoletimImageDisciplinaAnual): EvalToken[] {
+  const mediaAnualVal = !isNotaPendente(d.mediaAnual)
+    ? d.mediaAnual
+    : !d.isPending && !d.isDispensado && isNotaPendente(d.exameFinal)
+      ? d.mediaFinalDisplay
+      : '---'
   const fields: Array<{ label: string; val: string; isRec?: boolean }> = [
     { label: '1ºB:', val: d.bim1 },
     { label: '2ºB:', val: d.bim2 },
@@ -307,6 +312,8 @@ function buildAnualTokens(d: BoletimImageDisciplinaAnual): EvalToken[] {
     { label: 'MS2:', val: d.ms2 },
     { label: 'RF2:', val: d.rf2, isRec: true },
     { label: 'MSF2:', val: d.mf2 },
+    { label: 'M.Anual:', val: mediaAnualVal },
+    { label: 'Ex.Final:', val: d.exameFinal, isRec: true },
   ]
   const tokens: EvalToken[] = []
   for (const f of fields) {
@@ -381,7 +388,7 @@ export async function generateBoletimImage(
   const numRows = Math.max(1, Math.ceil(itemsCount / cols))
 
   // Altura de cada card de disciplina (maior no modo anual para acomodar os campos do envio anual)
-  const discCardH = isAnual ? 112 : 84
+  const discCardH = isAnual ? 124 : 84
   const discGridH = numRows * discCardH + Math.max(0, numRows - 1) * rowGap
 
   const hasExameFinalAnual =
@@ -693,7 +700,9 @@ export async function generateBoletimImage(
         ? '#fef2f2'
         : resultadoInfo.status === 'aprovado_pp'
           ? '#fff7ed'
-          : resultadoInfo.status === 'aprovado_conselho'
+          : resultadoInfo.status === 'aprovado_exame'
+            ? '#f0f9ff'
+            : resultadoInfo.status === 'aprovado_conselho'
             ? '#eef2ff'
             : resultadoInfo.status === 'recuperacao' || resultadoInfo.status === 'exame'
               ? '#fffbeb'
@@ -919,7 +928,7 @@ export async function generateBoletimImage(
       const tokenTotalW = lblW + valW + (tk.badgeBg ? 8 : 0)
 
       if (tx + tokenTotalW > maxTokenX && tx > cx + 12) {
-        if (lineCount >= (isAnual ? 3 : 2)) break
+        if (lineCount >= (isAnual ? 4 : 2)) break
         lineCount++
         tx = cx + 12
         ty += 15

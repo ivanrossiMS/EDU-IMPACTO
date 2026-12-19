@@ -28,6 +28,7 @@ import {
   isNotaPendente,
   parseNotaValor,
   resolveDisciplinaMediaAnualImportada,
+  getResultadoStatusOrder,
   resolveResultadoBoletim,
 } from '@/lib/notasEngine'
 import {
@@ -1440,8 +1441,17 @@ export default function NotasPage() {
           ? data.resultado.trim()
           : undefined
 
+        const disciplinasSemFaltas = Array.isArray(data.disciplinas)
+          ? data.disciplinas.map((disc: any) => {
+              if (!disc || typeof disc !== 'object') return disc
+              const { faltaAnual: _fa, faltas: _f, falta: _f1, ...rest } = disc
+              return rest
+            })
+          : data.disciplinas
+
         return {
           ...data,
+          disciplinas: disciplinasSemFaltas,
           ...(cleanResultado ? { resultado: cleanResultado } : {}),
           ...(isItemAnual ? { tipo: 'media_anual' as const } : {}),
           bimestre: isItemAnual ? 'Média Anual' : normalizeBimLabel(data.bimestre),
@@ -1723,7 +1733,9 @@ export default function NotasPage() {
             else resultadoGroups.set(key, { info, count: 1 })
           }
         }
-        const resultadosLista = Array.from(resultadoGroups.values())
+        const resultadosLista = Array.from(resultadoGroups.values()).sort(
+          (a, b) => getResultadoStatusOrder(a.info.status) - getResultadoStatusOrder(b.info.status)
+        )
 
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18, padding: '14px 16px', background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0' }}>

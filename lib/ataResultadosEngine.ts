@@ -1213,7 +1213,9 @@ export function buildAtaRowsForTurma(params: {
       if (exactMatch) return exactMatch.label
       const info = resolveResultadoBoletim(rawText)
       if (!info) return rawText
-      if (info.status === 'aprovado') return getDefaultStatusLabel('aprovado', rawText)
+      if (info.status === 'aprovado' || info.status === 'aprovado_exame') {
+        return getDefaultStatusLabel('aprovado', rawText)
+      }
       if (info.status === 'aprovado_pp') return getDefaultStatusLabel('pp', rawText)
       if (info.status === 'reprovado') return getDefaultStatusLabel('reprovado', rawText)
       return info.raw

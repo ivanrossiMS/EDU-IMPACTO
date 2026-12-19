@@ -17,6 +17,7 @@ import {
   isNotaDispensada,
   resolveDisciplinaMediaAnualImportada,
   resolveMediaBimestreAgenda,
+  getResultadoStatusOrder,
   resolveResultadoBoletim,
   type DiagnosticoPedagogico,
   type DisciplinaAnualLancada,
@@ -336,7 +337,9 @@ export default function ColaboradorNotasPage() {
       if (prev) prev.count += 1
       else groups.set(st.resultadoInfo.label, { info: st.resultadoInfo, count: 1 })
     }
-    return Array.from(groups.values())
+    return Array.from(groups.values()).sort(
+      (a, b) => getResultadoStatusOrder(a.info.status) - getResultadoStatusOrder(b.info.status)
+    )
   }, [studentsWithGrades])
 
   // Search and Performance Filtering

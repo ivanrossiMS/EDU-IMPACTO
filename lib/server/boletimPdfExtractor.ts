@@ -83,6 +83,35 @@ interface ColumnDef {
 const STANDALONE_CELL_TOKEN_RE = /^(?:\d{1,2}(?:[,.]\d{1,2})?\*?|(?:Dez|Hum|Meio|Disp\.?|Falta|---+\*?))$/i
 const STANDALONE_HEADER_TOKEN_RE = /^(?:MS1|RS1|MSF1|MF1|MS2|RS2|RF2|MSF2|MF2|Nota|Falta)$/i
 
+function isCrossColumnHeaderPair(prevTrim: string, nextTrim: string): boolean {
+  const p = prevTrim.toLowerCase().replace(/\s+/g, '')
+  const n = nextTrim.toLowerCase().replace(/\s+/g, '')
+  if (STANDALONE_HEADER_TOKEN_RE.test(prevTrim) && STANDALONE_HEADER_TOKEN_RE.test(nextTrim)) {
+    return true
+  }
+  const crossPairs = new Set([
+    'anual|final',
+    'final|anual',
+    'média|exame',
+    'media|exame',
+    'méd.|exame',
+    'med.|exame',
+    'exame|falta',
+    'ex.final|falta',
+    'exame|média',
+    'exame|media',
+    'falta|média',
+    'falta|media',
+    'falta|exame',
+    'anual|exame',
+    'anual|ex.final',
+    'final|média',
+    'final|media',
+    'final|falta',
+  ])
+  return crossPairs.has(`${p}|${n}`)
+}
+
 /**
  * Agrupa fragmentos de texto na mesma linha horizontal (mesmo Y) que pertencem
  * à mesma palavra/frase ou célula, preservando a separação entre colunas da tabela.
@@ -123,8 +152,7 @@ function mergeRowTokens(
       const blockMergeForHeaders =
         Boolean(options?.protectHeaderTokens) &&
         gap >= 0.04 &&
-        STANDALONE_HEADER_TOKEN_RE.test(prevTrim) &&
-        STANDALONE_HEADER_TOKEN_RE.test(nextTrim)
+        isCrossColumnHeaderPair(prevTrim, nextTrim)
 
       if (gap < maxGap && !blockMergeForCells && !blockMergeForHeaders) {
         const needSpace = gap > 0.12 && !prev.str.endsWith(' ') && !it.str.startsWith(' ')
@@ -453,7 +481,7 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 
   const isHorizontalOverlap = (a: { x: number; endX: number; centerX: number }, b: { x: number; endX: number; centerX: number }) => {
     const overlap = Math.min(a.endX, b.endX) - Math.max(a.x, b.x)
-    return overlap > -0.15 || Math.abs(a.centerX - b.centerX) < 0.75
+    return overlap > 0.15 || Math.abs(a.centerX - b.centerX) < 0.65
   }
 
   const registerRightSideColumns = (cols: AnnualColumnDef[], headerTokens: MergedToken[]) => {
@@ -485,30 +513,32 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 
     clusters.sort((a, b) => a.centerX - b.centerX)
 
-    const resolvedRight: Array<{ key: AnnualFieldKey | 'ignore'; cluster: typeof clusters[number]; label: string }> = []
+    const resolvedRight: Array<{ key: AnnualFieldKey | 'ignore'; cluster: typeof clusters[number]; label: string; isFaltaCol?: boolean }> = []
     for (const cl of clusters) {
       const joined = cl.words.join(' ').toLowerCase().replace(/\s+/g, '')
-      if (/ex\.?final|exame/.test(joined)) {
+      if (/ex\.?\s*final|exame/.test(joined)) {
         resolvedRight.push({ key: 'exameFinal', cluster: cl, label: 'Exame Final' })
       } else if (/falta/.test(joined)) {
-        resolvedRight.push({ key: 'faltaAnual', cluster: cl, label: 'Falta Anual' })
-      } else if (/m[eé]diafinal/.test(joined)) {
+        // Mantém a coluna na grade como 'ignore' para impedir que o número de faltas seja capturado por colunas vizinhas
+        resolvedRight.push({ key: 'ignore', cluster: cl, label: 'Falta Anual', isFaltaCol: true })
+      } else if (/m[eé]d(?:ia)?\.?\s*final|m\.?\s*final/.test(joined)) {
         resolvedRight.push({ key: 'mediaFinal', cluster: cl, label: 'Média Final' })
-      } else if (/m[eé]diaanual/.test(joined)) {
+      } else if (/m[eé]d(?:ia)?\.?\s*anual|m\.?\s*anual/.test(joined)) {
         resolvedRight.push({ key: 'mediaAnual', cluster: cl, label: 'Média Anual' })
-      } else if (/^m[eé]dia$/.test(joined) || /^final$/.test(joined) || /^anual$/.test(joined)) {
+      } else if (/^m[eé]d(?:ia)?\.?$|^final$|^anual$/i.test(joined)) {
         // Classificado abaixo pela posição relativa
         resolvedRight.push({ key: 'ignore', cluster: cl, label: cl.words.join(' ') })
       }
     }
 
     // Se ainda não encontrou mediaFinal explícito, o cluster mais à direita contendo "Média" ou "Final"
-    // (que não seja Exame/Ex.Final) é a coluna "Média Final"
+    // (que não seja Exame/Ex.Final/Falta) é a coluna "Média Final"
     if (!resolvedRight.some((r) => r.key === 'mediaFinal')) {
       const candidates = resolvedRight.filter((r) => {
+        if (r.isFaltaCol) return false
         const l = r.label.toLowerCase()
-        return (l.includes('média') || l.includes('media') || l.includes('final')) &&
-          !l.includes('exame') && !l.includes('ex.')
+        return (l.includes('média') || l.includes('media') || l.includes('méd') || l.includes('med') || l.includes('final')) &&
+          !l.includes('exame') && !l.includes('ex.') && !l.includes('falta')
       })
       if (candidates.length > 0) {
         const rightmost = candidates[candidates.length - 1]
@@ -516,6 +546,23 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
         if (candidates.length >= 2 && !resolvedRight.some((r) => r.key === 'mediaAnual')) {
           candidates[0].key = 'mediaAnual'
         }
+      }
+    }
+
+    // Fallback adicional: se ainda não identificou mediaAnual, busca cluster 'Anual' (não-Falta) à esquerda de Exame/Média Final
+    if (!resolvedRight.some((r) => r.key === 'mediaAnual')) {
+      const mfCol = resolvedRight.find((r) => r.key === 'mediaFinal')
+      const exCol = resolvedRight.find((r) => r.key === 'exameFinal')
+      const maxX = Math.min(mfCol?.cluster.centerX ?? Infinity, exCol?.cluster.centerX ?? Infinity)
+      const anualCandidate = resolvedRight.find((r) => {
+        if (r.key !== 'ignore' || r.isFaltaCol) return false
+        const l = r.label.toLowerCase()
+        return (l.includes('anual') || l.includes('média') || l.includes('media') || l.includes('méd')) &&
+          r.cluster.centerX < maxX - 0.3
+      })
+      if (anualCandidate) {
+        anualCandidate.key = 'mediaAnual'
+        anualCandidate.label = 'Média Anual'
       }
     }
 
@@ -628,7 +675,7 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
 
         // Combina tokens das linhas imediatamente acima (ex: "Média", "Exame", "Falta", "Média") com a linha atual
         const nearPrevTokens = recentHeaderRows
-          .filter((hr) => r.y - hr.y <= 2.4)
+          .filter((hr) => r.y - hr.y <= 3.2)
           .flatMap((hr) => hr.tokens)
         headerAnchorY = r.y
         headerRightTokens = [...nearPrevTokens, ...tokens]
@@ -653,14 +700,14 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
       }
 
       const isHeaderWordRow = tokens.every((t) =>
-        /^(nota|falta|anual|final|bimestre|semestre|m[eé]dia(\s+(anual|final))?|exame(\s+final)?|ex\.?\s*final|falta\s+anual|componentes(\s+curriculares)?|curriculares|[1-4][ºo°]?(\s*(bimestre|semestre))?)$/i.test(
+        /^(nota|falta|faltas|anual|final|bimestre|semestre|m[eé]d(?:ia)?\.?(\s+(anual|final))?|m\.?\s*(anual|final)|exame(\s+final)?|ex\.?\s*final|falta\s+anual|componentes(\s+curriculares)?|curriculares|[1-4][ºo°]?(\s*(bim|bimestre|semestre)\.?)?)$/i.test(
           t.str.trim()
         )
       )
 
       // Captura linhas intermediárias ou sublinha "Nota Falta | Nota Falta | Nota Falta | Nota Falta"
       // e linhas empilhadas próximas ao cabeçalho (ex: "Anual / Final / Anual / Final")
-      if (annualColumns && (waitingSubheader || (isHeaderWordRow && r.y - headerAnchorY <= 2.6))) {
+      if (annualColumns && (waitingSubheader || (isHeaderWordRow && r.y - headerAnchorY <= 3.2))) {
         const notaTokens = tokens.filter((t) => /^nota$/i.test(t.str))
         const faltaTokens = tokens.filter((t) => /^falta$/i.test(t.str))
 
@@ -807,29 +854,51 @@ export function parseMediaAnualPdfData(pdfData: any): AlunoMediaAnualExtraido[] 
               bestCol = col
             }
           }
-          const maxDist = bestCol?.key === 'mediaFinal' ? 2.6 : 1.9
+          const maxDist =
+            bestCol?.key === 'mediaFinal'
+              ? 2.6
+              : bestCol?.key === 'mediaAnual' || bestCol?.key === 'exameFinal'
+                ? 2.4
+                : 1.9
           if (bestCol && bestDist < maxDist) {
-            if (bestCol.key !== 'ignore') {
+            if (bestCol.key !== 'ignore' && bestCol.key !== 'faltaAnual') {
               disc[bestCol.key] = cleanAnnualCellValue(gt.str)
             }
             matchedCount++
           }
         }
 
-        // Rede de segurança: se a coluna Média Final não foi identificada no cabeçalho,
-        // mas a linha possui colunas à direita de MF2 (Média Anual, Exame, Ex.Final, Falta Anual, Média Final),
-        // o último token à direita corresponde exatamente à coluna Média Final.
+        // Rede de segurança: se Média Final ou Média Anual não foram identificadas no cabeçalho,
+        // utiliza a posição relativa dos tokens à direita de MF2.
         const mf2Col = sortedCols.find((c) => c.key === 'mf2')
-        if (
-          disc.mediaFinal === '---' &&
-          !sortedCols.some((c) => c.key === 'mediaFinal') &&
-          mf2Col &&
-          gradeTokens.length > 0
-        ) {
-          const postMf2Tokens = gradeTokens.filter((gt) => tokenCenter(gt) > mf2Col.centerX + 0.5)
-          if (postMf2Tokens.length >= 4) {
+        if (mf2Col && gradeTokens.length > 0) {
+          const postMf2Tokens = gradeTokens
+            .filter((gt) => tokenCenter(gt) > mf2Col.centerX + 0.5)
+            .sort((a, b) => a.x - b.x)
+
+          if (
+            disc.mediaFinal === '---' &&
+            !sortedCols.some((c) => c.key === 'mediaFinal') &&
+            postMf2Tokens.length >= 4
+          ) {
             const rightmost = postMf2Tokens[postMf2Tokens.length - 1]
             disc.mediaFinal = cleanAnnualCellValue(rightmost.str)
+          }
+
+          if (
+            disc.mediaAnual === '---' &&
+            !sortedCols.some((c) => c.key === 'mediaAnual') &&
+            postMf2Tokens.length >= 3
+          ) {
+            const exCol = sortedCols.find((c) => c.key === 'exameFinal')
+            const mfCol = sortedCols.find((c) => c.key === 'mediaFinal')
+            const firstPost = postMf2Tokens[0]
+            const firstCx = tokenCenter(firstPost)
+            const beforeEx = !exCol || firstCx < exCol.centerX - 0.5
+            const beforeMf = !mfCol || firstCx < mfCol.centerX - 0.5
+            if (beforeEx && beforeMf) {
+              disc.mediaAnual = cleanAnnualCellValue(firstPost.str)
+            }
           }
         }
 

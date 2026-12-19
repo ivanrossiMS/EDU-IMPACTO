@@ -25,6 +25,7 @@ function ResultadoStatusIcon({
 }) {
   switch (status) {
     case 'aprovado':
+    case 'aprovado_exame':
       return <Award size={size} />
     case 'aprovado_pp':
     case 'aprovado_conselho':

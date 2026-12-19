@@ -1569,6 +1569,7 @@ export function resolveRecuperacaoAnualLabels(
 
 export type ResultadoBoletimStatus =
   | 'aprovado'
+  | 'aprovado_exame'
   | 'aprovado_pp'
   | 'aprovado_conselho'
   | 'recuperacao'
@@ -1576,6 +1577,22 @@ export type ResultadoBoletimStatus =
   | 'reprovado'
   | 'em_curso'
   | 'outro'
+
+const RESULTADO_STATUS_ORDER: Record<ResultadoBoletimStatus, number> = {
+  aprovado: 0,
+  aprovado_exame: 1,
+  aprovado_conselho: 2,
+  aprovado_pp: 3,
+  recuperacao: 4,
+  exame: 5,
+  reprovado: 6,
+  em_curso: 7,
+  outro: 8,
+}
+
+export function getResultadoStatusOrder(status: ResultadoBoletimStatus): number {
+  return RESULTADO_STATUS_ORDER[status] ?? 99
+}
 
 export interface ResultadoBoletimInfo {
   raw: string
@@ -1709,12 +1726,28 @@ export function resolveResultadoBoletim(
     }
   }
 
+  if (isAprovado && hasExameFinal) {
+    return {
+      raw,
+      label: 'Aprovado(a) com Exame',
+      shortLabel: raw,
+      hint: 'Aprovado com Exame',
+      status: 'aprovado_exame',
+      accentColor: '#0369a1',
+      bgGradient: 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)',
+      pillBg: '#e0f2fe',
+      pillText: '#0369a1',
+      borderColor: '#7dd3fc',
+      dotColor: '#0284c7',
+    }
+  }
+
   if (isAprovado) {
     return {
       raw,
       label: raw,
       shortLabel: raw,
-      hint: hasExameFinal ? 'Aprovado com Exame' : 'Aprovação Direta',
+      hint: 'Aprovação Direta',
       status: 'aprovado',
       accentColor: '#047857',
       bgGradient: 'linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%)',
