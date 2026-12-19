@@ -687,12 +687,11 @@ export default function ADMomentosPage() {
 
   // Determinar o Ano Vigente oficial da escola
   const anoVigente = React.useMemo(() => {
-    // 1. Procurar no calendário letivo oficial do ERP (isVigente === true ou status === 'Aberto')
-    const vigenteConfig = (cfgCalendarioLetivo || []).find((c: any) => 
-      c.isVigente === true || 
-      c.isVigente === 'true' || 
-      String(c.status || '').toLowerCase() === 'aberto'
-    );
+    // 1. Procurar no calendário letivo oficial do ERP (prioriza isVigente === true, depois status === 'Aberto')
+    const list = cfgCalendarioLetivo || [];
+    const vigenteConfig =
+      list.find((c: any) => c?.isVigente === true || c?.isVigente === 'true') ||
+      list.find((c: any) => String(c?.status || '').toLowerCase() === 'aberto');
     if (vigenteConfig?.ano) return String(vigenteConfig.ano);
 
     // 2. Ano com o maior número de turmas acadêmicas cadastradas

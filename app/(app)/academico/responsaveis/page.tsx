@@ -5,10 +5,11 @@ import {
   Plus, Search, Trash2, Edit2, Phone, Mail, Users, Filter, Download, 
   Tag, CreditCard, X, Save, Loader2, ChevronLeft, ChevronRight,
   MapPin, Briefcase, Check, ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, Copy,
-  UserCheck, UserX, Sparkles
+  UserCheck, UserX, Sparkles, MessageCircle
 } from 'lucide-react'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
+import { ResponsaveisComunidadeWhatsAppTab } from '@/components/responsaveis/ResponsaveisComunidadeWhatsAppTab'
 import { useApiQuery } from '@/hooks/useApi'
 import { useQueryClient } from '@tanstack/react-query'
 import { useDebounce } from 'use-debounce'
@@ -87,6 +88,17 @@ export default function ResponsaveisPage() {
   const [statusFiltro, setStatusFiltro] = useState<'ativo' | 'inativo' | 'todos_com_inativos'>('ativo')
   const [paginaAtual, setPaginaAtual] = useState(1)
   const [itensPorPagina, setItensPorPagina] = useState(10)
+  const [activeMainTab, setActiveMainTab] = useState<'lista' | 'comunidade'>('lista')
+  const [pendingComunidadeCount, setPendingComunidadeCount] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('tab') === 'comunidade') {
+        setActiveMainTab('comunidade')
+      }
+    }
+  }, [])
 
   const [isModalOpen, setIsModalOpen] = useState(false)
 
@@ -297,6 +309,7 @@ export default function ResponsaveisPage() {
       )
       
       queryClient.invalidateQueries({ queryKey: ['responsaveis'] })
+      queryClient.invalidateQueries({ queryKey: ['responsaveis-whatsapp-comunidade'] })
     } catch (e: any) {
       alert(e.message)
     }
@@ -376,6 +389,7 @@ export default function ResponsaveisPage() {
       }))
       
       queryClient.invalidateQueries({ queryKey: ['responsaveis'] })
+      queryClient.invalidateQueries({ queryKey: ['responsaveis-whatsapp-comunidade'] })
       queryClient.invalidateQueries({ queryKey: ['alunos'] })
       setIsModalOpen(false)
       setEditingResponsavel(null)
@@ -456,6 +470,90 @@ export default function ResponsaveisPage() {
         </div>
       </div>
 
+      {/* Tabs Principais */}
+      <div
+        role="tablist"
+        aria-label="Seções de Responsáveis"
+        style={{
+          display: 'flex',
+          gap: 6,
+          overflowX: 'auto',
+          borderBottom: '1px solid #e2e8f0',
+          marginBottom: 20,
+          paddingBottom: 0,
+        }}
+      >
+        <button
+          type="button"
+          id="tab-responsaveis-lista"
+          role="tab"
+          aria-selected={activeMainTab === 'lista'}
+          onClick={() => setActiveMainTab('lista')}
+          style={{
+            flex: '0 0 auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '11px 18px',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: `3px solid ${activeMainTab === 'lista' ? '#2563eb' : 'transparent'}`,
+            color: activeMainTab === 'lista' ? '#1d4ed8' : '#64748b',
+            fontSize: 14,
+            fontWeight: 700,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            transition: 'color 0.15s ease, border-color 0.15s ease',
+          }}
+        >
+          <Users size={16} />
+          <span>Cadastro de Responsáveis</span>
+        </button>
+
+        <button
+          type="button"
+          id="tab-responsaveis-comunidade"
+          role="tab"
+          aria-selected={activeMainTab === 'comunidade'}
+          onClick={() => setActiveMainTab('comunidade')}
+          style={{
+            flex: '0 0 auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '11px 18px',
+            background: 'transparent',
+            border: 'none',
+            borderBottom: `3px solid ${activeMainTab === 'comunidade' ? '#16a34a' : 'transparent'}`,
+            color: activeMainTab === 'comunidade' ? '#15803d' : '#64748b',
+            fontSize: 14,
+            fontWeight: 700,
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            transition: 'color 0.15s ease, border-color 0.15s ease',
+          }}
+        >
+          <MessageCircle size={16} />
+          <span>Comunidade WhatsApp</span>
+          <span
+            style={{
+              fontSize: 10.5,
+              fontWeight: 800,
+              padding: '2px 8px',
+              borderRadius: 999,
+              background: activeMainTab === 'comunidade' ? '#dcfce7' : '#f1f5f9',
+              color: activeMainTab === 'comunidade' ? '#15803d' : '#64748b',
+            }}
+          >
+            {pendingComunidadeCount !== null ? `${pendingComunidadeCount} pendentes` : 'Convites'}
+          </span>
+        </button>
+      </div>
+
+      {activeMainTab === 'comunidade' ? (
+        <ResponsaveisComunidadeWhatsAppTab onPendingCountChange={setPendingComunidadeCount} />
+      ) : (
+        <>
       {/* Toolbar */}
       <div className="responsaveis-toolbar" style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 0, width: '100%' }}>
@@ -798,6 +896,8 @@ export default function ResponsaveisPage() {
             </div>
           )}
         </div>
+      )}
+        </>
       )}
 
       {/* Modal Idêntico ao de Alunos Passo Responsável com Design Compacto de Luxo */}

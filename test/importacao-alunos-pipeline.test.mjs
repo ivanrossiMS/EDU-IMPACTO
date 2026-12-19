@@ -279,4 +279,15 @@ test('SchoolYearUtils: inclui todos os anos do sistema (mesmo não vigentes) e s
   })
   assert.equal(res2.anoVigente, '2027')
   assert.deepEqual(res2.anosDisponiveis, ['2028', '2027', '2026', '2025', '2024', '2023'])
+
+  const res3 = resolveSystemSchoolYears({
+    cfgCalendarioLetivo: [
+      { id: '5004', ano: '2026', status: 'Aberto', isVigente: false },
+      { id: '8734', ano: '2027', status: 'Encerrado', isVigente: true },
+    ],
+    turmas: [{ ano: '2026' }, { ano: '2027' }],
+    fallbackYears: [],
+  })
+  assert.equal(res3.anoVigente, '2027')
+  assert.deepEqual(res3.anosDisponiveis, ['2027', '2026'])
 })

@@ -408,7 +408,13 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
   }, [baseTurmas, includeGroups, vinculatedGroups, cfgCalendarioLetivo])
 
   const anoVigente = useMemo(() => {
-    const vigente = cfgCalendarioLetivo.find((c: any) => c.status === 'Aberto' || c.isVigente)
+    const explicitVigente = cfgCalendarioLetivo.find(
+      (c: any) => c?.isVigente === true || c?.isVigente === 'true'
+    )
+    const openFallback = cfgCalendarioLetivo.find(
+      (c: any) => String(c?.status || '').trim().toLowerCase() === 'aberto'
+    )
+    const vigente = explicitVigente || openFallback
     return vigente ? String(vigente.ano) : (anosLetivos[0] || new Date().getFullYear().toString())
   }, [cfgCalendarioLetivo, anosLetivos])
 

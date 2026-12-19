@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { 
   Users, Search, Plus, Filter, 
   School, Calendar, BookOpen, 
@@ -89,11 +90,17 @@ export default function TurmasPage() {
     return anosLetivosOrdenados[0]?.ano?.toString() || new Date().getFullYear().toString()
   }, [anosLetivosOrdenados])
 
+  const userChangedAnoRef = useRef(false)
+  const syncedAnoRef = useRef(false)
+
   // Sincronizar ano vigente inicial no filtro
   useEffect(() => {
-    const vigente = (cfgCalendarioLetivo || []).find((c: any) => c.isVigente)?.ano?.toString()
-    if (vigente) {
-      setAno(vigente)
+    if (!Array.isArray(cfgCalendarioLetivo) || cfgCalendarioLetivo.length === 0) return
+    if (syncedAnoRef.current || userChangedAnoRef.current) return
+    const { anoVigente } = resolveSystemSchoolYears({ cfgCalendarioLetivo, fallbackYears: [] })
+    if (anoVigente) {
+      setAno(anoVigente)
+      syncedAnoRef.current = true
     }
   }, [cfgCalendarioLetivo])
 
@@ -887,7 +894,10 @@ export default function TurmasPage() {
               className="form-input" 
               style={{ width: '100%', height: '40px', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '13px' }}
               value={ano}
-              onChange={e => setAno(e.target.value)}
+              onChange={e => {
+                userChangedAnoRef.current = true
+                setAno(e.target.value)
+              }}
             >
               {(cfgCalendarioLetivo && cfgCalendarioLetivo.length > 0) ? (
                 [...cfgCalendarioLetivo].sort((a,b) => Number(b.ano) - Number(a.ano)).map((c: any) => (

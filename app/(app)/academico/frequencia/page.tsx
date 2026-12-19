@@ -17,6 +17,7 @@ import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { PresStatus, getTurmaSchedule, calcularFrequenciaDia, getFirstPresentTempoIndex } from '@/lib/frequenciaEngine'
 import { buildSchoolLocalIso } from '@/lib/saidaTimezoneUtils'
 import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { SyncAcessosModal } from '@/components/portaria/SyncAcessosModal'
 
 const EMPTY_ALUNOS_LIST: any[] = []
@@ -1070,17 +1071,31 @@ export default function FrequenciaPage() {
       .sort((a, b) => b.localeCompare(a))
   }, [cfgCalendarioLetivo, turmas, alunos, allFreqs])
 
+  const userChangedFiltroAnoRef = useRef(false)
+  const syncedFiltroAnoRef = useRef(false)
+  const userChangedRelatorioAnoRef = useRef(false)
+  const syncedRelatorioAnoRef = useRef(false)
+
+  const { anoVigente: calendarAnoVigente } = useMemo(
+    () => resolveSystemSchoolYears({ cfgCalendarioLetivo, turmas, fallbackYears: [] }),
+    [cfgCalendarioLetivo, turmas]
+  )
+
   // Sincronizar ano vigente inicial tanto na página quanto no relatório
   useEffect(() => {
-    const vigente = (cfgCalendarioLetivo || []).find((c: any) => c.isVigente)?.ano?.toString()
-    const targetAno = vigente || (anosDisponiveis && anosDisponiveis[0]) || new Date().getFullYear().toString()
-    if (vigente && (!filtroAno || filtroAno === 'todos')) {
-      setFiltroAno(vigente)
+    const hasCal = Array.isArray(cfgCalendarioLetivo) && cfgCalendarioLetivo.length > 0
+    const targetAno = calendarAnoVigente || (anosDisponiveis && anosDisponiveis[0]) || new Date().getFullYear().toString()
+    if (hasCal && !syncedFiltroAnoRef.current && !userChangedFiltroAnoRef.current) {
+      setFiltroAno(targetAno)
+      syncedFiltroAnoRef.current = true
     }
-    if (!relatorioAno && targetAno) {
+    if (hasCal && !syncedRelatorioAnoRef.current && !userChangedRelatorioAnoRef.current) {
+      setRelatorioAno(targetAno)
+      syncedRelatorioAnoRef.current = true
+    } else if (!relatorioAno && targetAno && !userChangedRelatorioAnoRef.current) {
       setRelatorioAno(targetAno)
     }
-  }, [cfgCalendarioLetivo, anosDisponiveis, filtroAno, relatorioAno])
+  }, [cfgCalendarioLetivo, calendarAnoVigente, anosDisponiveis, relatorioAno])
 
   // Estado chamada
   const [dataSel, setDataSel] = useState(todayStr())
@@ -3619,6 +3634,7 @@ export default function FrequenciaPage() {
                   value={relatorioAno}
                   onChange={e => {
                     const a = e.target.value
+                    userChangedRelatorioAnoRef.current = true
                     setRelatorioAno(a)
                     if (a) {
                       if (relatorioMes) {
@@ -5829,7 +5845,7 @@ export default function FrequenciaPage() {
             <button
               onClick={() => {
                 if (!relatorioAno) {
-                  const targetAno = (cfgCalendarioLetivo || []).find((c: any) => c.isVigente)?.ano?.toString() ||
+                  const targetAno = calendarAnoVigente ||
                     (filtroAno && filtroAno !== 'todos' ? filtroAno : '') ||
                     (anosDisponiveis && anosDisponiveis[0]) ||
                     new Date().getFullYear().toString()
@@ -6106,7 +6122,15 @@ export default function FrequenciaPage() {
             </div>
             
             <div className="freq-filter-item" style={{ width: '160px' }}>
-              <select className="form-input" style={{ height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', width: '100%' }} value={filtroAno} onChange={e => setFiltroAno(e.target.value)}>
+              <select
+                className="form-input"
+                style={{ height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', width: '100%' }}
+                value={filtroAno}
+                onChange={e => {
+                  userChangedFiltroAnoRef.current = true
+                  setFiltroAno(e.target.value)
+                }}
+              >
                 <option value="todos">Anos Letivos</option>
                 {anosDisponiveis.map(a => <option key={a} value={a}>{a}</option>)}
               </select>

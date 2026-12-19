@@ -2,6 +2,7 @@
 import { usePedagogicoData, Ocorrencia } from '@/lib/dataContext'
 import { getInitials } from '@/lib/utils'
 import { isAlunoCursandoTurma, getAlunoTurmaCursando } from '@/lib/studentTurmaUtils'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useApiQuery } from '@/hooks/useApi'
 import { useApp } from '@/lib/context'
@@ -1130,33 +1131,36 @@ export default function OcorrenciasPage() {
   const [ordenarTurmasPorOcorrencias, setOrdenarTurmasPorOcorrencias] = useState(true)
 
   // Anos letivos disponíveis coletados de todas as fontes (calendário, turmas e ocorrências)
-  const anosDisponiveis = useMemo(() => {
-    const anos = new Set<string>()
-    ;(cfgCalendarioLetivo || []).forEach((c: any) => {
-      if (c?.ano) anos.add(String(c.ano).trim())
+  const { anoVigente, anosDisponiveis } = useMemo(() => {
+    const extraYears = (ocorrencias || []).map((o: any) => getOcAno(o, turmas)).filter(Boolean)
+    return resolveSystemSchoolYears({
+      cfgCalendarioLetivo,
+      turmas,
+      extraYears,
+      fallbackYears: [],
     })
-    ;(turmas || []).forEach((t: any) => {
-      if (t?.ano) anos.add(String(t.ano).trim())
-    })
-    ;(ocorrencias || []).forEach((o: any) => {
-      const a = getOcAno(o, turmas)
-      if (a) anos.add(a)
-    })
-    return Array.from(anos).sort((a, b) => Number(b) - Number(a))
   }, [cfgCalendarioLetivo, turmas, ocorrencias])
 
-  const initializedAnoRef = useRef(false)
+  const userChangedAnoRef = useRef(false)
+  const syncedCalendarAnoRef = useRef(false)
+  const handleFiltroAnoChange = (nextAno: string) => {
+    userChangedAnoRef.current = true
+    setFiltroAno(nextAno)
+  }
+
   useEffect(() => {
-    if (initializedAnoRef.current) return
-    const vigente = cfgCalendarioLetivo.find((c: any) => c.status === 'Aberto' || c.isVigente)
-    if (vigente?.ano) {
-      setFiltroAno(String(vigente.ano))
-      initializedAnoRef.current = true
-    } else if (anosDisponiveis.length > 0) {
-      setFiltroAno(anosDisponiveis[0])
-      initializedAnoRef.current = true
+    if (userChangedAnoRef.current) return
+    const hasCal = Array.isArray(cfgCalendarioLetivo) && cfgCalendarioLetivo.length > 0
+    if (hasCal && !syncedCalendarAnoRef.current) {
+      setFiltroAno(anoVigente)
+      syncedCalendarAnoRef.current = true
+      return
     }
-  }, [cfgCalendarioLetivo, anosDisponiveis])
+    if (!hasCal && filtroAno === 'todos') {
+      if (anoVigente) setFiltroAno(anoVigente)
+      else if (anosDisponiveis.length > 0) setFiltroAno(anosDisponiveis[0])
+    }
+  }, [cfgCalendarioLetivo, anoVigente, anosDisponiveis, filtroAno])
 
   // Ocorrências e turmas isoladas do ano letivo selecionado
   const ocorrenciasDoAno = useMemo(() => {
@@ -1340,11 +1344,10 @@ export default function OcorrenciasPage() {
     setEditingId(null)
     setMetaCriacao('')
     setMetaConfirmacao('')
-    const vigCal = cfgCalendarioLetivo.find((c: any) => c.status === 'Aberto' || c.isVigente)
     const defaultAno =
       prefill?.ano ||
       (selectedTurmaObj?.ano ? String(selectedTurmaObj.ano) : '') ||
-      (filtroAno !== 'todos' ? filtroAno : (vigCal?.ano ? String(vigCal.ano) : String(new Date().getFullYear())))
+      (filtroAno !== 'todos' ? filtroAno : (anoVigente || String(new Date().getFullYear())))
 
     setForm({
       ...BLANK,
@@ -1429,17 +1432,16 @@ export default function OcorrenciasPage() {
       userInfo = `[Lançado por: ${currentUser?.nome || 'Usuário'} em ${dataHora}]`
     }
 
-    const matchedTurma = turmas.find(
-      (t: any) =>
-        t.nome === (turmaSel ?? form.turma) ||
-        String(t.id) === String(form.turma_id || form.turma)
-    )
+    const targetNomeOuId = turmaSel ?? form.turma
+    const matchedTurma =
+      turmas.find((t: any) => String(t.id) === String(form.turma_id || form.turma)) ||
+      (filtroAno !== 'todos' ? turmas.find((t: any) => t.nome === targetNomeOuId && String(t.ano) === String(filtroAno)) : undefined) ||
+      turmas.find((t: any) => t.nome === targetNomeOuId)
 
-    const vigCal = cfgCalendarioLetivo.find((c: any) => c.status === 'Aberto' || c.isVigente)
     const effectiveAno =
       form.ano ||
       (matchedTurma?.ano ? String(matchedTurma.ano) : '') ||
-      (filtroAno !== 'todos' ? filtroAno : (vigCal?.ano ? String(vigCal.ano) : String(new Date().getFullYear())))
+      (filtroAno !== 'todos' ? filtroAno : (anoVigente || String(new Date().getFullYear())))
 
     const effectiveTurmaId = matchedTurma?.id ? String(matchedTurma.id) : (form.turma_id || '')
     const effectiveTurmaNome = matchedTurma?.nome || form.turma || ''
@@ -4064,7 +4066,7 @@ export default function OcorrenciasPage() {
                         color: '#1e40af',
                       }}
                       value={filtroAno}
-                      onChange={e => setFiltroAno(e.target.value)}
+                      onChange={e => handleFiltroAnoChange(e.target.value)}
                     >
                       <option value="todos">Todos os Anos</option>
                       {anosDisponiveis.map(ano => (
@@ -4591,7 +4593,7 @@ export default function OcorrenciasPage() {
                       }}
                       value={filtroAno}
                       onChange={e => {
-                        setFiltroAno(e.target.value)
+                        handleFiltroAnoChange(e.target.value)
                         setFiltroTurmaDireta('todas')
                       }}
                     >
@@ -4809,7 +4811,7 @@ export default function OcorrenciasPage() {
                                 cursor: 'pointer',
                               }}
                               value={filtroAno}
-                              onChange={e => setFiltroAno(e.target.value)}
+                              onChange={e => handleFiltroAnoChange(e.target.value)}
                             >
                               <option value="todos">Todos os Anos</option>
                               {anosDisponiveis.map(ano => (
@@ -5175,7 +5177,7 @@ export default function OcorrenciasPage() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => setFiltroAno('todos')}
+                              onClick={() => handleFiltroAnoChange('todos')}
                               style={{
                                 border: 'none',
                                 background: '#2563eb',

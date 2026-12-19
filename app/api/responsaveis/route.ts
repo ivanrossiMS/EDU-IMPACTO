@@ -29,6 +29,11 @@ export async function GET(request: Request) {
     const qParam = searchParams.get('q')
     const search = searchParams.get('search') || qParam || ''
     const rfid = searchParams.get('rfid') || ''
+    const dataInicioParam = (searchParams.get('data_inicio') || '').trim()
+    const dataFimParam = (searchParams.get('data_fim') || '').trim()
+    const dataCampoParam = (searchParams.get('data_campo') || 'cadastro').trim().toLowerCase()
+    const orderParam = (searchParams.get('order') || 'nome').trim().toLowerCase()
+    const skipAuthLookup = searchParams.get('skip_auth_lookup') === 'true'
 
     const allowedRespIds = !isStaff ? await getAuthorizedResponsavelIdsForUser(user) : null
 
@@ -248,7 +253,59 @@ export async function GET(request: Request) {
       }
     }
 
-    let queryExec = query.order('nome')
+    // Filtro por intervalo de datas (cadastro do responsável ou último vínculo de aluno)
+    const parseDateBound = (raw: string, isEnd: boolean): string | null => {
+      if (!raw) return null
+      if (raw.includes('T')) {
+        const parsed = new Date(raw)
+        return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+        const suffix = isEnd ? 'T23:59:59.999Z' : 'T00:00:00.000Z'
+        const parsed = new Date(`${raw}${suffix}`)
+        return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+      }
+      const parsed = new Date(raw)
+      return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+    }
+
+    const startBound = parseDateBound(dataInicioParam, false)
+    const endBound = parseDateBound(dataFimParam, true)
+
+    if ((startBound || endBound) && !cpfParam && !rfid) {
+      if (dataCampoParam === 'vinculo') {
+        let vinculoQuery = supabase
+          .from('aluno_responsavel')
+          .select('responsavel_id')
+          .limit(10000)
+        if (startBound) vinculoQuery = vinculoQuery.gte('created_at', startBound)
+        if (endBound) vinculoQuery = vinculoQuery.lte('created_at', endBound)
+        const { data: vinculoRows, error: vinculoErr } = await vinculoQuery
+        if (vinculoErr) return NextResponse.json({ error: vinculoErr.message }, { status: 400 })
+        const matchedRespIds = Array.from(
+          new Set((vinculoRows || []).map((v: any) => String(v.responsavel_id || '').trim()).filter(Boolean))
+        )
+        if (matchedRespIds.length === 0) {
+          return NextResponse.json({ data: [], total: 0, page, limit })
+        }
+        query = query.in('id', matchedRespIds)
+      } else {
+        if (startBound) query = query.gte('created_at', startBound)
+        if (endBound) query = query.lte('created_at', endBound)
+      }
+    }
+
+    const applyOrdering = (q: any) => {
+      if (orderParam === 'recentes') {
+        return q.order('created_at', { ascending: false, nullsFirst: false }).order('nome', { ascending: true })
+      }
+      if (orderParam === 'antigos') {
+        return q.order('created_at', { ascending: true, nullsFirst: false }).order('nome', { ascending: true })
+      }
+      return q.order('nome', { ascending: true })
+    }
+
+    let queryExec = applyOrdering(query)
     let responsaveisData: any[] = []
     let respError: any = null
     let count: number | null = null
@@ -263,8 +320,7 @@ export async function GET(request: Request) {
       let offset = 0
       const limitVal = 1000
       while (hasMore) {
-        const { data: chunk, error } = await query
-          .order('nome')
+        const { data: chunk, error } = await applyOrdering(query)
           .range(offset, offset + limitVal - 1)
         
         if (error) {
@@ -341,7 +397,9 @@ export async function GET(request: Request) {
     }
 
     // Buscar usuários do Supabase Auth (em cache) para preencher ultimoAcesso real mesmo quando inativo
-    const allAuthUsers = await getAllAuthUsersCached().catch(() => [] as any[])
+    const allAuthUsers = skipAuthLookup
+      ? []
+      : await getAllAuthUsersCached().catch(() => [] as any[])
     const authByEmail = new Map<string, any>()
     const authById = new Map<string, any>()
     for (const au of allAuthUsers) {
@@ -362,8 +420,14 @@ export async function GET(request: Request) {
         ? new Date(matchedAuthUser.last_sign_in_at).toLocaleDateString('pt-BR')
         : 'Nunca acessou'
 
-      const allLinkedStudents = links
-        .filter((l: any) => String(l.responsavel_id).trim() === respIdStr)
+      const respLinks = links.filter((l: any) => String(l.responsavel_id).trim() === respIdStr)
+      const ultimoVinculoEm = respLinks.reduce<string | null>((latest, l: any) => {
+        if (!l?.created_at) return latest
+        if (!latest) return l.created_at
+        return new Date(l.created_at).getTime() > new Date(latest).getTime() ? l.created_at : latest
+      }, null)
+
+      const allLinkedStudents = respLinks
         .map((l: any) => {
           const targetRef = String(l.aluno_id).trim().toLowerCase()
           const targetUnpadded = targetRef.replace(/^0+/, '')
@@ -415,6 +479,9 @@ export async function GET(request: Request) {
 
       return {
         ...resp,
+        created_at: resp.created_at || null,
+        updated_at: resp.updated_at || null,
+        ultimoVinculoEm,
         status: isRespInactive ? 'inativo' : 'ativo',
         acessoInativo: isRespInactive,
         ultimoAcesso,
@@ -680,6 +747,56 @@ export async function PUT(request: Request) {
     return NextResponse.json({ ...data, insertedLinks: links })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 400 })
+  }
+}
+
+// ─── PATCH: Atualização rápida de contato/telefone (sem reprocessar Auth) ────
+export async function PATCH(request: Request) {
+  const { errorResponse } = await requireStaff(request)
+  if (errorResponse) return errorResponse
+
+  try {
+    const body = await request.json()
+    const id = String(body?.id || '').trim()
+    if (!id) {
+      return NextResponse.json({ error: 'ID do responsável é obrigatório.' }, { status: 400 })
+    }
+
+    const { data: existing, error: fetchErr } = await supabase
+      .from('responsaveis')
+      .select('id, telefone, celular, dados')
+      .eq('id', id)
+      .maybeSingle()
+
+    if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 400 })
+    if (!existing) return NextResponse.json({ error: 'Responsável não encontrado.' }, { status: 404 })
+
+    const updatePayload: Record<string, any> = {}
+    const nextDados = { ...(existing.dados || {}) }
+
+    if (body.telefone !== undefined) {
+      const tel = String(body.telefone ?? '').trim()
+      updatePayload.telefone = tel
+      nextDados.telefone = tel
+    }
+    if (body.celular !== undefined) {
+      const cel = String(body.celular ?? '').trim()
+      updatePayload.celular = cel
+      nextDados.celular = cel
+    }
+    updatePayload.dados = nextDados
+
+    const { data: updated, error: updateErr } = await supabase
+      .from('responsaveis')
+      .update(updatePayload)
+      .eq('id', id)
+      .select('id, telefone, celular, updated_at')
+      .single()
+
+    if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 400 })
+    return NextResponse.json({ ok: true, data: updated })
+  } catch (e: any) {
+    return NextResponse.json({ error: e?.message || 'Erro ao atualizar telefone.' }, { status: 400 })
   }
 }
 

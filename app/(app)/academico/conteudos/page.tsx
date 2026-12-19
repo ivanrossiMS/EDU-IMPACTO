@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { usePedagogicoData, useGlobalData } from '@/lib/dataContext'
 import { useApiQuery } from '@/hooks/useApi'
 import { useApp } from '@/lib/context'
@@ -90,10 +91,18 @@ export default function ConteudosTarefasPage() {
   const [filtroSeg, setFiltroSeg] = useState('todos')
   const [busca, setBusca] = useState('')
 
+  const userChangedAnoRef = useRef(false)
+  const syncedAnoRef = useRef(false)
+
   // Sincronizar ano vigente inicial
   useEffect(() => {
-    const vigente = (cfgCalendarioLetivo || []).find((c: any) => c.isVigente)?.ano?.toString()
-    if (vigente) setFiltroAno(vigente)
+    if (!Array.isArray(cfgCalendarioLetivo) || cfgCalendarioLetivo.length === 0) return
+    if (syncedAnoRef.current || userChangedAnoRef.current) return
+    const { anoVigente } = resolveSystemSchoolYears({ cfgCalendarioLetivo, fallbackYears: [] })
+    if (anoVigente) {
+      setFiltroAno(anoVigente)
+      syncedAnoRef.current = true
+    }
   }, [cfgCalendarioLetivo])
 
   // Registros são carregados via useApiQuery acima
@@ -436,7 +445,10 @@ export default function ConteudosTarefasPage() {
                   className="form-input" 
                   style={{ height: '40px', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '13px', width: '100%' }}
                   value={filtroAno}
-                  onChange={e => setFiltroAno(e.target.value)}
+                  onChange={e => {
+                    userChangedAnoRef.current = true
+                    setFiltroAno(e.target.value)
+                  }}
                 >
                   <option value="todos">Todos os Anos</option>
                   {(cfgCalendarioLetivo && cfgCalendarioLetivo.length > 0) ? (

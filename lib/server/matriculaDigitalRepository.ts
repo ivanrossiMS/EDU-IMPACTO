@@ -793,7 +793,9 @@ export async function listarContratos(filtros?: {
       .maybeSingle()
 
     if (Array.isArray(calRow?.valor)) {
-      const vig = calRow.valor.find((c: any) => c && (c.isVigente || c.status === 'Aberto'))
+      const vig =
+        calRow.valor.find((c: any) => c && (c.isVigente === true || c.isVigente === 'true')) ||
+        calRow.valor.find((c: any) => c && String(c.status || '').trim().toLowerCase() === 'aberto')
       if (vig?.ano) anoVigente = String(vig.ano).trim()
 
       const ordenados = calRow.valor

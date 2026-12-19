@@ -44,6 +44,8 @@ const SENSITIVE_STAFF_ONLY_CONFIG_KEYS = new Set([
   'first_access_otp_rate_limit',
   'cfgWhatsAppMatriculas',
   'cfgWhatsAppValores',
+  'cfgWhatsAppComunidade',
+  'whatsapp_comunidade_envios_fallback',
   'cfgSmtp',
   'smtp_config',
   'isaac_config',
