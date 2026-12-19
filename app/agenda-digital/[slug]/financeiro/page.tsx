@@ -39,6 +39,8 @@ import {
 import dynamic from 'next/dynamic'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { useSelectedStudent } from '@/lib/selectedStudentContext'
+import { useData } from '@/lib/dataContext'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { apiFetch, parseJsonResponseSafely } from '@/lib/api/apiClient'
 import { triggerHaptic } from '@/lib/utils/haptics'
 import { EmptyStateCard } from '../../components/EmptyStateCard'
@@ -117,7 +119,7 @@ interface IsaacData {
 }
 
 type TabKey = 'emAberto' | 'pagas' | 'todas'
-type AnoFilter = '2024' | '2025' | '2026'
+type AnoFilter = string
 
 // ─── Helpers de Formatação e Estilo ──────────────────────────────────────────
 
@@ -1239,9 +1241,31 @@ function RestrictedFinancialAccessView({
 export default function ADFinanceiroPage() {
   const { adConfig } = useAgendaDigital()
   const { aluno: currentStudent, meusAlunos, userAccessRole, isLoadingProfile } = useSelectedStudent()
+  const { cfgCalendarioLetivo = [], turmas = [] } = useData() as any
   const router = useRouter()
   const params = useParams() as { slug?: string }
   const studentRef = currentStudent?.id ? String(currentStudent.id) : (params?.slug || '')
+
+  const { anoVigente, anosDisponiveis } = useMemo(() => {
+    const extraStudentYears: unknown[] = []
+    if (currentStudent) {
+      extraStudentYears.push((currentStudent as any).anoLetivo, (currentStudent as any).dados?.anoLetivo)
+      const hist = (currentStudent as any).historicoTurmas || (currentStudent as any).dados?.historicoTurmas || []
+      if (Array.isArray(hist)) {
+        for (const h of hist) extraStudentYears.push(h?.anoLetivo, h?.ano)
+      }
+      const histMat = (currentStudent as any).historicoMatriculas || (currentStudent as any).dados?.historicoMatriculas || []
+      if (Array.isArray(histMat)) {
+        for (const m of histMat) extraStudentYears.push(m?.ano, m?.anoLetivo)
+      }
+    }
+    return resolveSystemSchoolYears({
+      cfgCalendarioLetivo,
+      turmas,
+      extraYears: extraStudentYears,
+      fallbackYears: ['2026', '2025', '2024'],
+    })
+  }, [cfgCalendarioLetivo, turmas, currentStudent])
 
   const cacheByYearRef = useRef<Record<string, IsaacData>>({})
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -1252,11 +1276,18 @@ export default function ADFinanceiroPage() {
   const [notFound, setNotFound] = useState(false)
 
   const [activeTab, setActiveTab] = useState<TabKey>('emAberto')
-  const [selectedAno, setSelectedAno] = useState<AnoFilter>('2026')
+  const [selectedAno, setSelectedAno] = useState<AnoFilter>(anoVigente)
+  const hasUserSelectedAnoRef = useRef(false)
   const [selectedStudentFilter, setSelectedStudentFilter] = useState<string>('todos')
   const [irpfModalOpen, setIrpfModalOpen] = useState(false)
   const [isYearDropdownOpen, setIsYearDropdownOpen] = useState(false)
   const yearDropdownRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!hasUserSelectedAnoRef.current && anoVigente && selectedAno !== anoVigente) {
+      setSelectedAno(anoVigente)
+    }
+  }, [anoVigente, selectedAno])
 
   const [pixModal, setPixModal] = useState<{
     isOpen: boolean
@@ -1575,7 +1606,7 @@ export default function ADFinanceiroPage() {
     )
   }
 
-  const ANOS: AnoFilter[] = ['2026', '2025', '2024']
+  const ANOS: AnoFilter[] = anosDisponiveis
 
   return (
     <div
@@ -1787,7 +1818,7 @@ export default function ADFinanceiroPage() {
                   Ano {selectedAno}
                 </span>
 
-                {selectedAno === '2026' && (
+                {selectedAno === anoVigente && (
                   <span
                     style={{
                       fontSize: 9.5,
@@ -1836,17 +1867,20 @@ export default function ADFinanceiroPage() {
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 4,
+                  maxHeight: 280,
+                  overflowY: 'auto',
                   animation: 'adFadeIn 0.12s ease',
                 }}
               >
                 {ANOS.map((ano) => {
                   const isSelected = selectedAno === ano
-                  const isCurrent = ano === '2026'
+                  const isCurrent = ano === anoVigente
 
                   return (
                     <div
                       key={ano}
                       onClick={() => {
+                        hasUserSelectedAnoRef.current = true
                         setSelectedAno(ano)
                         setIsYearDropdownOpen(false)
                       }}
@@ -2508,6 +2542,8 @@ export default function ADFinanceiroPage() {
           onClose={() => setIrpfModalOpen(false)}
           alunos={alunosOptions}
           currentAno={selectedAno}
+          anoVigente={anoVigente}
+          availableYears={ANOS}
           responsavelId={data?.guardianId}
         />
       )}

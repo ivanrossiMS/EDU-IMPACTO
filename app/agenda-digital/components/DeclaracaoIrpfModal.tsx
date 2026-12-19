@@ -46,16 +46,31 @@ interface DeclaracaoIrpfModalProps {
   onClose: () => void
   alunos: StudentOption[]
   currentAno?: string
+  anoVigente?: string
+  availableYears?: string[]
   responsavelId?: string
 }
 
-const ANOS_IRPF = ['2026', '2025', '2024', '2023']
+const DEFAULT_ANOS_IRPF = ['2026', '2025', '2024', '2023']
 
-const YEAR_METADATA: Record<string, { exercicio: string; label: string; tag?: string }> = {
-  '2026': { exercicio: '2027', label: 'Ano Letivo Vigente', tag: 'Atual' },
-  '2025': { exercicio: '2026', label: 'Ano Letivo Anterior' },
-  '2024': { exercicio: '2025', label: 'Histórico Escolar' },
-  '2023': { exercicio: '2024', label: 'Histórico Escolar' },
+function getIrpfYearMeta(
+  ano: string,
+  anoVigente: string
+): { exercicio: string; label: string; tag?: string } {
+  const numAno = Number(ano)
+  const numVig = Number(anoVigente)
+  const exercicio = Number.isFinite(numAno) ? String(numAno + 1) : ''
+
+  if (ano === anoVigente) {
+    return { exercicio, label: 'Ano Letivo Vigente', tag: 'Atual' }
+  }
+  if (Number.isFinite(numAno) && Number.isFinite(numVig) && numAno > numVig) {
+    return { exercicio, label: 'Ano Letivo Futuro / Planejado' }
+  }
+  if (Number.isFinite(numAno) && Number.isFinite(numVig) && numAno === numVig - 1) {
+    return { exercicio, label: 'Ano Letivo Anterior' }
+  }
+  return { exercicio, label: 'Histórico Escolar' }
 }
 
 export function DeclaracaoIrpfModal({
@@ -63,8 +78,21 @@ export function DeclaracaoIrpfModal({
   onClose,
   alunos = [],
   currentAno = '2026',
+  anoVigente = '2026',
+  availableYears,
   responsavelId,
 }: DeclaracaoIrpfModalProps) {
+  const anosIrpf = useMemo(() => {
+    const set = new Set<string>([
+      ...DEFAULT_ANOS_IRPF,
+      ...(availableYears || []),
+      ...(anoVigente ? [anoVigente] : []),
+      ...(currentAno ? [currentAno] : []),
+    ])
+    return Array.from(set)
+      .filter((y) => /^\d{4}$/.test(String(y).trim()))
+      .sort((a, b) => Number(b) - Number(a))
+  }, [availableYears, anoVigente, currentAno])
   const [mounted, setMounted] = useState(false)
   const [responsibleStudents, setResponsibleStudents] = useState<StudentOption[]>([])
   const [loadingResponsibleStudents, setLoadingResponsibleStudents] = useState(false)
@@ -735,11 +763,11 @@ export function DeclaracaoIrpfModal({
                               borderRadius: 8,
                             }}
                           >
-                            Exercício {YEAR_METADATA[selectedAno]?.exercicio || Number(selectedAno) + 1}
+                            Exercício {getIrpfYearMeta(selectedAno, anoVigente).exercicio}
                           </span>
                         </div>
                         <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, marginTop: 2 }}>
-                          {YEAR_METADATA[selectedAno]?.label || 'Declaração para IRPF'}
+                          {getIrpfYearMeta(selectedAno, anoVigente).label}
                         </div>
                       </div>
                     </div>
@@ -793,12 +821,9 @@ export function DeclaracaoIrpfModal({
                           gap: 4,
                         }}
                       >
-                        {ANOS_IRPF.map((ano) => {
+                        {anosIrpf.map((ano) => {
                           const isSelected = selectedAno === ano
-                          const meta = YEAR_METADATA[ano] || {
-                            exercicio: String(Number(ano) + 1),
-                            label: 'Declaração para IRPF',
-                          }
+                          const meta = getIrpfYearMeta(ano, anoVigente)
 
                           return (
                             <div

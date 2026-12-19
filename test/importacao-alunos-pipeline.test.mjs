@@ -13,6 +13,14 @@ import {
   resolveRetiradaConfig,
 } from '../lib/importacao/normalizers.ts'
 import { SYSTEM_FIELDS } from '../lib/importacao/systemFields.ts'
+import {
+  isStudentEligibleForSaudacao,
+  cleanSaudacaoStudentId,
+  formatResponsaveisLabel,
+  applySaudacaoTemplateVars,
+  extractAlunosIdsWithSaudacaoFromRows,
+} from '../lib/importacao/saudacaoUtils.ts'
+import { resolveSystemSchoolYears } from '../lib/schoolYearUtils.ts'
 
 test('SystemFields: não possui campos excluídos nem separação pai/mãe duplicada', () => {
   const values = new Set(SYSTEM_FIELDS.map(f => f.value))
@@ -194,4 +202,66 @@ test('Retirada: Sim autoriza todos os 7 dias; Não proíbe todos os dias', () =>
 
   const existenteSemParam = resolveRetiradaConfig(undefined, false)
   assert.equal(existenteSemParam, null)
+})
+
+test('SaudacaoUtils: formatação de responsáveis, variáveis, elegibilidade e extração sem duplicidade', () => {
+  assert.equal(formatResponsaveisLabel([]), 'Família')
+  assert.equal(formatResponsaveisLabel(['Maria Helena']), 'Maria Helena')
+  assert.equal(formatResponsaveisLabel(['Maria Helena', 'Renato Rocha', 'Maria Helena']), 'Maria Helena e Renato Rocha')
+  assert.equal(formatResponsaveisLabel(['Ana', 'Beto', 'Carla']), 'Ana, Beto e Carla')
+
+  const rendered = applySaudacaoTemplateVars(
+    'Olá, {nome_responsavel}! Boas-vindas a {nome_aluno} na turma {turma} ({ano_letivo}).',
+    {
+      nomeAluno: 'Murillo Eberhardt de Lima',
+      nomeResponsavel: formatResponsaveisLabel(['Laisa Eberhardt', 'Julio Cesar']),
+      turma: 'Novos - 2027',
+      anoLetivo: '2027',
+    }
+  )
+  assert.equal(
+    rendered,
+    'Olá, Laisa Eberhardt e Julio Cesar! Boas-vindas a Murillo Eberhardt de Lima na turma Novos - 2027 (2027).'
+  )
+
+  assert.equal(isStudentEligibleForSaudacao('matriculado'), true)
+  assert.equal(isStudentEligibleForSaudacao('ativo'), true)
+  assert.equal(isStudentEligibleForSaudacao(''), true)
+  assert.equal(isStudentEligibleForSaudacao('inativo'), false)
+  assert.equal(isStudentEligibleForSaudacao('transferido'), false)
+
+  assert.equal(cleanSaudacaoStudentId('a_5462'), '5462')
+  assert.equal(cleanSaudacaoStudentId('_ALU5433'), '5433')
+
+  const greetedSet = extractAlunosIdsWithSaudacaoFromRows([
+    { alunosIds: ['5462', 'a_5458'] },
+    { alunosIds: '["5433"]' },
+    { dados: { alunosIds: ['_ALU5443'] } },
+  ])
+  assert.deepEqual(Array.from(greetedSet).sort(), ['5433', '5443', '5458', '5462'])
+})
+
+test('SchoolYearUtils: inclui todos os anos do sistema (mesmo não vigentes) e seleciona sempre o vigente', () => {
+  const res1 = resolveSystemSchoolYears({
+    cfgCalendarioLetivo: [
+      { id: '5004', ano: '2026', status: 'Aberto', isVigente: true },
+      { id: '8734', ano: '2027', status: 'Encerrado', isVigente: false },
+    ],
+    turmas: [{ ano: '2027' }, { ano: '2026' }],
+    fallbackYears: ['2026', '2025', '2024'],
+  })
+  assert.equal(res1.anoVigente, '2026')
+  assert.deepEqual(res1.anosDisponiveis, ['2027', '2026', '2025', '2024'])
+
+  const res2 = resolveSystemSchoolYears({
+    cfgCalendarioLetivo: [
+      { id: '5004', ano: '2026', status: 'Encerrado', isVigente: false },
+      { id: '8734', ano: '2027', status: 'Aberto', isVigente: true },
+    ],
+    turmas: [{ ano: '2028' }, { ano: 'invalid' }],
+    extraYears: ['2023'],
+    fallbackYears: ['2026', '2025', '2024'],
+  })
+  assert.equal(res2.anoVigente, '2027')
+  assert.deepEqual(res2.anosDisponiveis, ['2028', '2027', '2026', '2025', '2024', '2023'])
 })
