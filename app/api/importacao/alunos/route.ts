@@ -821,11 +821,11 @@ export async function POST(request: Request) {
           }
 
           // Regra de Autorização de Retirada vs Dias Permitidos & Proibição:
-          // - Sim (true): libera todos os 7 dias da semana e proibido = false
+          // - Sim (true): libera de segunda a sexta (Seg–Sex) e proibido = false
           // - Não (false): proibe a retirada (proibido = true) e zera dias_acesso = []
-          // - Se não informado explicitamente: novo responsável inicia liberado (7 dias, proibido = false);
-          //   responsável existente preserva configuração atual.
-          const retiradaCfg = resolveRetiradaConfig(parsedRet, !existingResp)
+          // - Se não informado explicitamente: novo responsável (ou existente liberado sem dias) recebe Seg–Sex;
+          //   responsável existente com dias já configurados preserva configuração atual.
+          const retiradaCfg = resolveRetiradaConfig(parsedRet, !existingResp, existingResp)
           if (retiradaCfg) {
             respObj.proibido = retiradaCfg.proibido
             respObj.dias_acesso = retiradaCfg.dias_acesso

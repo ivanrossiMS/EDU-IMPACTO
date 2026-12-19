@@ -1794,7 +1794,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                                     <button
                                       type="button"
                                       onClick={() => updateRowFieldDirect(r.rowIndex, 'resp_retirar', !isRet)}
-                                      title={isRet ? 'Autorizado a retirar todos os dias (Dom–Sáb)' : 'Retirada proibida em todos os dias'}
+                                      title={isRet ? 'Autorizado a retirar de segunda a sexta (Seg–Sex)' : 'Retirada proibida em todos os dias'}
                                       style={{
                                         padding: '2px 6px',
                                         borderRadius: 6,

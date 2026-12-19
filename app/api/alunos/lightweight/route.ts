@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server'
 import { supabaseServer as supabase } from '@/lib/supabaseServer'
 import { resolveUserRole, getAuthorizedAlunoIdsForUser } from '@/lib/server/authGuard'
-import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
-import { lightweightAlunosCache as inMemoryCache } from '@/lib/server/turmasGruposCache'
+import {
+  buildTurmaPostgrestOrClauses,
+  isAlunoCursandoTurma,
+  isTurmaIntegral,
+  resolveTurmaFromList,
+} from '@/lib/studentTurmaUtils'
+import { getCachedTurmasAndGrupos, lightweightAlunosCache as inMemoryCache } from '@/lib/server/turmasGruposCache'
 
 export const dynamic = 'force-dynamic'
 // Limita o tempo total da rota a 30 segundos (evita o hang de 66min)
@@ -45,17 +50,34 @@ export async function GET(req: Request) {
     let targetTurmaObj: any = null
     let allTurmasList: any[] = []
     if (turma) {
-      const { data: tData } = await supabase
-        .from('turmas')
-        .select('id, nome, codigo, ano, serie, dados')
-        .or(`id.eq.${turma},nome.eq.${turma},codigo.eq.${turma}`)
-        .limit(1)
-        .maybeSingle()
-      if (tData) {
-        targetTurmaObj = tData
-        allTurmasList = [tData]
-      } else {
-        targetTurmaObj = turma
+      const { allTurmas } = await getCachedTurmasAndGrupos()
+      allTurmasList = allTurmas || []
+      targetTurmaObj = resolveTurmaFromList(allTurmasList, turma, anoParam)
+      if (!targetTurmaObj) {
+        const { data: tById } = await supabase
+          .from('turmas')
+          .select('id, nome, codigo, ano, serie, turno, dados')
+          .eq('id', turma)
+          .maybeSingle()
+        if (tById) {
+          targetTurmaObj = tById
+          allTurmasList = [...allTurmasList, tById]
+        } else {
+          let nomeQ = supabase
+            .from('turmas')
+            .select('id, nome, codigo, ano, serie, turno, dados')
+            .eq('nome', turma)
+          if (anoParam && /^\d{4}$/.test(anoParam)) {
+            nomeQ = nomeQ.eq('ano', parseInt(anoParam, 10))
+          }
+          const { data: tByNomeList } = await nomeQ.limit(1)
+          if (tByNomeList?.[0]) {
+            targetTurmaObj = tByNomeList[0]
+            allTurmasList = [...allTurmasList, tByNomeList[0]]
+          } else {
+            targetTurmaObj = turma
+          }
+        }
       }
     }
 
@@ -91,14 +113,7 @@ export async function GET(req: Request) {
         targetTurmaObj?.nome ? String(targetTurmaObj.nome) : null,
       ].filter(Boolean))) as string[]
 
-      const orClauses: string[] = []
-      turmaTokens.forEach(tok => {
-        const safe = /[ ,()\/]/.test(tok) ? `"${tok.replace(/"/g, '\\"')}"` : tok
-        orClauses.push(`turma.eq.${safe}`)
-        orClauses.push(`dados->>turma.eq.${safe}`)
-        orClauses.push(`dados->historicoTurmas.cs.[{"serieTurma":"${tok}"}]`)
-        orClauses.push(`dados->historicoTurmas.cs.[{"turma":"${tok}"}]`)
-      })
+      const orClauses = buildTurmaPostgrestOrClauses(turmaTokens, isTurmaIntegral(targetTurmaObj))
       if (orClauses.length > 0) {
         query = query.or(orClauses.join(','))
       }

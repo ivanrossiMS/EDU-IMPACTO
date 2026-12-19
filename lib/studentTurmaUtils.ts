@@ -335,11 +335,16 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
   }
 
   const norm = (str: any) => String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
+  const targetAnoParam = anoLetivo !== undefined && anoLetivo !== null && String(anoLetivo).trim() !== '' ? String(anoLetivo).trim() : ''
 
-  // Resolve string turmaRef if turmasList provided
+  // Resolve string turmaRef if turmasList provided (prefer id, then nome+ano, then nome/codigo)
   let resolvedTurma = turmaRef
   if (typeof turmaRef === 'string' && Array.isArray(turmasList) && turmasList.length > 0) {
-    const found = turmasList.find(t => String(t.id) === turmaRef || String(t.nome) === turmaRef || String(t.codigo) === turmaRef)
+    const found =
+      turmasList.find(t => String(t.id) === turmaRef) ||
+      (targetAnoParam ? turmasList.find(t => String(t.nome) === turmaRef && String(t.ano || '') === targetAnoParam) : undefined) ||
+      (targetAnoParam ? turmasList.find(t => String(t.codigo) === turmaRef && String(t.ano || '') === targetAnoParam) : undefined) ||
+      turmasList.find(t => String(t.nome) === turmaRef || String(t.codigo) === turmaRef)
     if (found) resolvedTurma = found
   }
 
@@ -355,7 +360,8 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
   const normTNome = norm(tNome)
   const normTId = norm(tId)
   const normTCod = tCod ? norm(tCod) : ''
-  const targetSerieKey = getSerieKey(tSerie) || getSerieKey(tNome)
+  const isSegCodeSerie = ['ei', 'ef1', 'ef2', 'em', 'eja'].includes(norm(tSerie))
+  const targetSerieKey = (!isSegCodeSerie ? getSerieKey(tSerie) : '') || getSerieKey(tNome)
   const targetSegKey = getSegmentoKey(tSegmento)
   const targetAnoStr = tAno !== undefined && tAno !== null && String(tAno).trim() !== '' ? String(tAno).trim() : ''
 
@@ -363,6 +369,31 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
 
   // Buscar os vínculos ativos para o ano letivo correspondente
   const vinculos = getAlunoVinculosAtivos(aluno, targetAnoStr)
+
+  const isVinculoSkipped = (v: any): boolean => {
+    if (!v) return true
+    const vStatus = String(v.status || '').trim()
+    if (vStatus === 'Inativo' || vStatus === 'Transferido' || vStatus === 'Cancelado' || vStatus === 'Evadido') return true
+    if (vStatus !== 'Anterior') return false
+    // Se foi marcado como 'Anterior' apenas porque o aluno foi promovido/rematriculado para um ano letivo posterior,
+    // o vínculo continua válido para o ano letivo consultado (targetAnoStr).
+    if (!targetAnoStr) return true
+    const sitNorm = norm(v.situacao || '')
+    if (['transferid', 'evadid', 'desistent', 'cancelad', 'trancad', 'inativ'].some(k => sitNorm.includes(k))) {
+      return true
+    }
+    const hist = aluno.historicoTurmas || aluno.dados?.historicoTurmas
+    if (!Array.isArray(hist)) return true
+    const targetYearNum = Number(targetAnoStr)
+    const hasLaterAcademicYear = hist.some((h: any) => {
+      if (!h) return false
+      const hAno = String(h.anoLetivo || h.ano || '').trim()
+      if (!hAno || hAno === targetAnoStr) return false
+      const hNum = Number(hAno)
+      return !isNaN(targetYearNum) && !isNaN(hNum) ? hNum > targetYearNum : true
+    })
+    return !hasLaterAcademicYear
+  }
 
   // Se a turma possui ano letivo definido e o aluno não tem vínculos nem ano compatível para esse ano:
   if (targetAnoStr) {
@@ -400,7 +431,7 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
 
   // 3. Check active vinculos in historicoTurmas & turmasAdicionais
   for (const v of vinculos) {
-    if (!v || v.status === 'Inativo' || v.status === 'Anterior' || v.status === 'Transferido') continue
+    if (isVinculoSkipped(v)) continue
 
     const vAno = String(v.anoLetivo || v.ano || '').trim()
     if (targetAnoStr && vAno && vAno !== targetAnoStr) continue
@@ -440,7 +471,7 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
 
   if (isIntegralTurma) {
     for (const v of vinculos) {
-      if (!v || v.status === 'Inativo' || v.status === 'Anterior' || v.status === 'Transferido') continue
+      if (isVinculoSkipped(v)) continue
 
       // a) Ano Letivo: DEVE coincidir rigorosamente com o ano da turma
       const vAno = String(v.anoLetivo || v.ano || studentRootAno || '').trim()
@@ -1510,5 +1541,83 @@ export function canStudentViewMomento(
   }
 
   return false;
+}
+
+/**
+ * Checks whether a turma object represents an Integral/Intermediário class.
+ */
+export function isTurmaIntegral(turma: any): boolean {
+  if (!turma || typeof turma !== 'object') return false
+  const tNome = String(turma.nome || turma.dados?.nome || '').toLowerCase()
+  const tTurno = String(turma.turno || turma.dados?.turno || '').toLowerCase()
+  const tMod = String(turma.modalidade || turma.dados?.modalidade || '').toLowerCase()
+  return Boolean(
+    turma.isIntegralIntermediario ||
+    turma.dados?.isIntegralIntermediario ||
+    tTurno.includes('integral') ||
+    tTurno.includes('intermedi') ||
+    tMod.includes('integral') ||
+    tMod.includes('intermedi') ||
+    ((tNome.includes('integral') || tNome.includes('intermedi')) && !tNome.includes('matutino') && !tNome.includes('vespertino'))
+  )
+}
+
+/**
+ * Resolves a class from a list by id, then by name/code filtered by ano (if provided), then by name/code.
+ */
+export function resolveTurmaFromList(turmasList: any[], turmaRef: string, ano?: string | number | null): any | null {
+  if (!turmaRef || !Array.isArray(turmasList) || turmasList.length === 0) return null
+  const ref = String(turmaRef).trim()
+  const anoStr = ano !== undefined && ano !== null && String(ano).trim() !== '' ? String(ano).trim() : ''
+
+  const byId = turmasList.find(t => t && String(t.id) === ref)
+  if (byId) return byId
+
+  if (anoStr) {
+    const byNameAno = turmasList.find(t => t && String(t.ano || '') === anoStr && String(t.nome || '').trim() === ref)
+    if (byNameAno) return byNameAno
+    const byCodAno = turmasList.find(t => t && String(t.ano || '') === anoStr && String(t.codigo || '').trim() === ref)
+    if (byCodAno) return byCodAno
+  }
+
+  return (
+    turmasList.find(t => t && String(t.nome || '').trim() === ref) ||
+    turmasList.find(t => t && String(t.codigo || '').trim() === ref) ||
+    null
+  )
+}
+
+/**
+ * Builds PostgREST `.or()` filter clauses for matching students enrolled in a target class
+ * (direct turma, historicoTurmas, and optional Integral/Intermediário dual-enrollment candidates).
+ */
+export function buildTurmaPostgrestOrClauses(turmaTokens: string[], includeIntegralCandidates = false): string[] {
+  const orClauses: string[] = []
+  const quoteOrVal = (val: string) =>
+    /[ ,()\/":\[\]{}]/.test(val) ? `"${val.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : val
+
+  for (const tok of turmaTokens) {
+    if (!tok) continue
+    const safe = quoteOrVal(tok)
+    orClauses.push(`turma.eq.${safe}`)
+    orClauses.push(`dados->>turma.eq.${safe}`)
+    for (const key of ['serieTurma', 'turma', 'turmaId', 'turma_id'] as const) {
+      const jsonFilter = JSON.stringify([{ [key]: tok }])
+      orClauses.push(`dados->historicoTurmas.cs.${quoteOrVal(jsonFilter)}`)
+    }
+  }
+
+  if (includeIntegralCandidates) {
+    orClauses.push('dados->isIntegralIntermediario.eq.true')
+    orClauses.push('dados->>isIntegralIntermediario.eq.true')
+    orClauses.push('dados->>modalidade.ilike.%integral%')
+    orClauses.push('dados->>modalidade.ilike.%intermedi%')
+    orClauses.push('turno.ilike.%integral%')
+    orClauses.push('turno.ilike.%intermedi%')
+    orClauses.push('dados->>turno.ilike.%integral%')
+    orClauses.push('dados->>turno.ilike.%intermedi%')
+  }
+
+  return orClauses
 }
 

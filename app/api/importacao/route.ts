@@ -7,6 +7,7 @@ import {
   cleanIdString,
   normalizeParentesco,
   parsePortugueseBoolean,
+  resolveRetiradaConfig,
 } from '@/lib/importacao/normalizers'
 import { dispatchSaudacoesForStudents } from '@/lib/server/saudacaoHelper'
 
@@ -370,7 +371,26 @@ export async function POST(request: Request) {
           inseridos++
         }
 
-        const { cpf: _cpf, ...cleanRespRow } = respRow
+        const parsedRet = parsePortugueseBoolean(
+          m.autorizacao_retirada ?? m.autorizacaoRetirada ?? m.autorizadoRetirar ?? m.retirar
+        )
+        const retiradaCfg = resolveRetiradaConfig(parsedRet, !existeId)
+        const finalRespRow: Record<string, any> = {
+          ...respRow,
+          ...(retiradaCfg
+            ? {
+                proibido: retiradaCfg.proibido,
+                dias_acesso: retiradaCfg.dias_acesso,
+                dados: {
+                  ...respRow.dados,
+                  proibido: retiradaCfg.proibido,
+                  diasAcesso: retiradaCfg.dias_acesso,
+                },
+              }
+            : {}),
+        }
+
+        const { cpf: _cpf, ...cleanRespRow } = finalRespRow
         const { error: respUpsertErr } = await supabase.from('responsaveis').upsert(cleanRespRow)
         if (respUpsertErr) {
           erros++
@@ -398,6 +418,7 @@ export async function POST(request: Request) {
               resp_financeiro: isFin,
               resp_pedagogico: isPed,
               resp_outro: !isFin && !isPed,
+              ...(retiradaCfg ? { autorizacao_retirada: retiradaCfg.autorizacao_retirada } : {}),
             })
             if (linkErr) {
               erros++

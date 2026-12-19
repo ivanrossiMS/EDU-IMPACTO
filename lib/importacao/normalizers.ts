@@ -1,13 +1,15 @@
 export const ALL_WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'] as const
+export const SCHOOL_WEEKDAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'] as const
 
 export function resolveRetiradaConfig(
   parsedRet: boolean | undefined,
-  isNewResp: boolean
+  isNewResp: boolean,
+  existing?: { proibido?: boolean | null; dias_acesso?: unknown; diasAcesso?: unknown } | null
 ): { proibido: boolean; dias_acesso: string[]; autorizacao_retirada: boolean } | null {
   if (parsedRet === true) {
     return {
       proibido: false,
-      dias_acesso: [...ALL_WEEKDAYS],
+      dias_acesso: [...SCHOOL_WEEKDAYS],
       autorizacao_retirada: true,
     }
   }
@@ -21,8 +23,22 @@ export function resolveRetiradaConfig(
   if (isNewResp) {
     return {
       proibido: false,
-      dias_acesso: [...ALL_WEEKDAYS],
+      dias_acesso: [...SCHOOL_WEEKDAYS],
       autorizacao_retirada: true,
+    }
+  }
+  if (existing && !existing.proibido) {
+    const curDays = Array.isArray(existing.dias_acesso)
+      ? existing.dias_acesso
+      : Array.isArray(existing.diasAcesso)
+        ? existing.diasAcesso
+        : []
+    if (curDays.length === 0) {
+      return {
+        proibido: false,
+        dias_acesso: [...SCHOOL_WEEKDAYS],
+        autorizacao_retirada: true,
+      }
     }
   }
   return null

@@ -31,6 +31,7 @@ import {
   getResultadoStatusOrder,
   resolveResultadoBoletim,
 } from '@/lib/notasEngine'
+import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import {
   ResultadoBoletimBanner,
   ResultadoBoletimPill,
@@ -147,7 +148,17 @@ export default function NotasPage() {
     return [...new Set(anos)].sort((a,b) => b - a)
   }, [cfgCalendarioLetivo, turmas])
 
-  const turmaObj = turmaSel ? turmas.find(t => t.nome === turmaSel || t.id === turmaSel) : null
+  const turmaObj = useMemo(() => {
+    if (!turmaSel) return null
+    const doAno = anoLetivoSel ? turmas.filter(t => String(t.ano) === String(anoLetivoSel)) : turmas
+    return (
+      doAno.find(t => String(t.id) === String(turmaSel)) ||
+      doAno.find(t => t.nome === turmaSel) ||
+      turmas.find(t => String(t.id) === String(turmaSel)) ||
+      turmas.find(t => t.nome === turmaSel) ||
+      null
+    )
+  }, [turmaSel, turmas, anoLetivoSel])
   
   const queryClient = useQueryClient()
 
@@ -159,9 +170,10 @@ export default function NotasPage() {
   )
   const boletins = boletinsData?.data || []
 
+  const turmaAnoRef = turmaObj?.ano || anoLetivoSel || ''
   const { data: alunosTurmaData, isLoading: loadingAlunos } = useApiQuery<any>(
-    ['alunos-turma', turmaObj?.id || ''],
-    `/api/alunos?turma=${turmaObj?.id}&limit=100`,
+    ['alunos-turma', turmaObj?.id || '', String(turmaAnoRef)],
+    `/api/alunos?turma=${encodeURIComponent(String(turmaObj?.id || ''))}${turmaAnoRef ? `&ano=${encodeURIComponent(String(turmaAnoRef))}` : ''}&limit=500`,
     {},
     { enabled: !!turmaObj?.id }
   )
@@ -1057,9 +1069,9 @@ export default function NotasPage() {
                   ) : (
                     turmasFiltradas.map(turma => {
                     const color = SEG_COLORS[turma.serie] ?? '#3b82f6'
-                    const alunosTurma = (alunos || []).filter((a: any) => {
-                      return String(a.turma) === String(turma.id) || String(a.turma_id) === String(turma.id)
-                    })
+                    const alunosTurma = (alunos || []).filter((a: any) =>
+                      isAlunoCursandoTurma(a, turma, turma.ano || anoLetivoSel || undefined, turmas)
+                    )
                     
                     return (
                       <tr key={turma.id} style={{ borderBottom: '1px solid #e2e8f0', transition: 'background 0.2s' }}
@@ -1079,7 +1091,7 @@ export default function NotasPage() {
                           <button 
                             onClick={() => {
                               setActiveTurmaTab('boletins')
-                              setTurmaSel(turma.nome)
+                              setTurmaSel(String(turma.id))
                             }}
                             style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 16px', fontSize: '13px', fontWeight: 600, cursor: 'pointer', transition: 'background 0.2s' }}
                             onMouseEnter={e => e.currentTarget.style.background = '#1d4ed8'}
@@ -1449,6 +1461,12 @@ export default function NotasPage() {
             })
           : data.disciplinas
 
+        const pertenceATurmaAtual = Boolean(
+          turmaObj?.id &&
+          alunoEncontrado &&
+          isAlunoCursandoTurma(alunoEncontrado, turmaObj, turmaObj.ano || anoLetivoSel || undefined, turmas)
+        )
+
         return {
           ...data,
           disciplinas: disciplinasSemFaltas,
@@ -1459,7 +1477,7 @@ export default function NotasPage() {
           id: alunoEncontrado?.id || data.codigo,
           codigo: alunoEncontrado ? (alunoEncontrado.matricula || alunoEncontrado.id) : data.codigo,
           nomeERP: alunoEncontrado?.nome || nomeFallback,
-          turma_id: alunoEncontrado?.turma || alunoEncontrado?.turma_id || turmaObj?.id
+          turma_id: pertenceATurmaAtual ? turmaObj!.id : (alunoEncontrado?.turma || alunoEncontrado?.turma_id || turmaObj?.id)
         }
       })
 

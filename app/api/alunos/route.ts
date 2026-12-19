@@ -35,7 +35,13 @@ import {
   clearAuthGuardCache,
 } from '@/lib/server/authGuard'
 import { isValidStudentPhoto } from '@/lib/utils'
-import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
+import {
+  buildTurmaPostgrestOrClauses,
+  isAlunoCursandoTurma,
+  isAlunoIntegralIntermediario,
+  isTurmaIntegral,
+  resolveTurmaFromList,
+} from '@/lib/studentTurmaUtils'
 import { invalidateAlunosCache, invalidateGruposCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { dispatchSaudacoesForStudents } from '@/lib/server/saudacaoHelper'
 import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
@@ -231,15 +237,32 @@ export async function GET(request: Request) {
       alunosComResponsaveisIds = ar ? [...new Set(ar.map((x: any) => x.aluno_id))] : [];
     }
 
+    let cachedAllTurmas: any[] | null = null
+    const ensureCachedTurmas = async () => {
+      if (!cachedAllTurmas) {
+        const { allTurmas } = await getCachedTurmasAndGrupos()
+        cachedAllTurmas = allTurmas || []
+      }
+      return cachedAllTurmas
+    }
+
     let targetTurma: any = null
-    const turmaOrClauses: string[] = []
+    let turmaOrClauses: string[] = []
     if (turma) {
-      const { data: tRes1 } = await supabase.from('turmas').select('*').eq('id', turma).maybeSingle()
-      if (tRes1) {
-        targetTurma = tRes1
-      } else {
-        const { data: tRes2 } = await supabase.from('turmas').select('*').eq('nome', turma).maybeSingle()
-        targetTurma = tRes2
+      const allTurmas = await ensureCachedTurmas()
+      targetTurma = resolveTurmaFromList(allTurmas, turma, anoParam)
+      if (!targetTurma) {
+        const { data: tRes1 } = await supabase.from('turmas').select('*').eq('id', turma).maybeSingle()
+        if (tRes1) {
+          targetTurma = tRes1
+        } else {
+          let nomeQuery = supabase.from('turmas').select('*').eq('nome', turma)
+          if (anoParam && /^\d{4}$/.test(anoParam.trim())) {
+            nomeQuery = nomeQuery.eq('ano', parseInt(anoParam.trim(), 10))
+          }
+          const { data: tResList } = await nomeQuery.limit(1)
+          targetTurma = tResList?.[0] || null
+        }
       }
 
       const turmaTokens = Array.from(new Set([
@@ -249,13 +272,7 @@ export async function GET(request: Request) {
         targetTurma?.nome ? String(targetTurma.nome) : null,
       ].filter(Boolean))) as string[]
 
-      turmaTokens.forEach(tok => {
-        const safe = /[ ,()\/]/.test(tok) ? `"${tok.replace(/"/g, '\\"')}"` : tok
-        turmaOrClauses.push(`turma.eq.${safe}`)
-        turmaOrClauses.push(`dados->>turma.eq.${safe}`)
-        turmaOrClauses.push(`dados->historicoTurmas.cs.[{"serieTurma":"${tok}"}]`)
-        turmaOrClauses.push(`dados->historicoTurmas.cs.[{"turma":"${tok}"}]`)
-      })
+      turmaOrClauses = buildTurmaPostgrestOrClauses(turmaTokens, isTurmaIntegral(targetTurma))
     }
 
     let effectiveTurno = turno
@@ -264,15 +281,6 @@ export async function GET(request: Request) {
         integralIntermediario = 'sim'
       }
       effectiveTurno = ''
-    }
-
-    let cachedAllTurmas: any[] | null = null
-    const ensureCachedTurmas = async () => {
-      if (!cachedAllTurmas) {
-        const { allTurmas } = await getCachedTurmasAndGrupos()
-        cachedAllTurmas = allTurmas || []
-      }
-      return cachedAllTurmas
     }
 
     let safeIntegralRefs = ''
@@ -1080,20 +1088,28 @@ export async function GET(request: Request) {
       }
 
       const effectiveAno = targetTurma?.ano ? String(targetTurma.ano) : (anoParam || undefined)
+      const needsAllTurmasFilter = Boolean(
+        turma ||
+        integralIntermediario === 'sim' ||
+        integralIntermediario === 'true' ||
+        integralIntermediario === 'nao' ||
+        integralIntermediario === 'false'
+      )
+      const turmasForFilter = needsAllTurmasFilter ? await ensureCachedTurmas() : turmasData
 
       if (turma) {
         finalLightweight = finalLightweight.filter((student: any) =>
-          isAlunoCursandoTurma(student, targetTurma || turma, effectiveAno, turmasData)
+          isAlunoCursandoTurma(student, targetTurma || turma, effectiveAno, turmasForFilter)
         );
       }
 
       if (integralIntermediario === 'sim' || integralIntermediario === 'true') {
         finalLightweight = finalLightweight.filter((student: any) =>
-          isAlunoIntegralIntermediario(student, turmasData, [], effectiveAno)
+          isAlunoIntegralIntermediario(student, turmasForFilter, [], effectiveAno)
         );
       } else if (integralIntermediario === 'nao' || integralIntermediario === 'false') {
         finalLightweight = finalLightweight.filter((student: any) =>
-          !isAlunoIntegralIntermediario(student, turmasData, [], effectiveAno)
+          !isAlunoIntegralIntermediario(student, turmasForFilter, [], effectiveAno)
         );
       }
 
@@ -1393,20 +1409,28 @@ export async function GET(request: Request) {
     }
 
     const effectiveAno = targetTurma?.ano ? String(targetTurma.ano) : (anoParam || undefined)
+    const needsAllTurmasFilter = Boolean(
+      turma ||
+      integralIntermediario === 'sim' ||
+      integralIntermediario === 'true' ||
+      integralIntermediario === 'nao' ||
+      integralIntermediario === 'false'
+    )
+    const turmasForFilter = needsAllTurmasFilter ? await ensureCachedTurmas() : turmasData
 
     if (turma) {
       finalFormattedData = finalFormattedData.filter((student: any) =>
-        isAlunoCursandoTurma(student, targetTurma || turma, effectiveAno, turmasData)
+        isAlunoCursandoTurma(student, targetTurma || turma, effectiveAno, turmasForFilter)
       );
     }
 
     if (integralIntermediario === 'sim' || integralIntermediario === 'true') {
       finalFormattedData = finalFormattedData.filter((student: any) =>
-        isAlunoIntegralIntermediario(student, turmasData, [], effectiveAno)
+        isAlunoIntegralIntermediario(student, turmasForFilter, [], effectiveAno)
       );
     } else if (integralIntermediario === 'nao' || integralIntermediario === 'false') {
       finalFormattedData = finalFormattedData.filter((student: any) =>
-        !isAlunoIntegralIntermediario(student, turmasData, [], effectiveAno)
+        !isAlunoIntegralIntermediario(student, turmasForFilter, [], effectiveAno)
       );
     }
 

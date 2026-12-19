@@ -4,6 +4,7 @@ import { autoMapHeaders } from '../lib/importacao/autoMapper.ts'
 import { validateRows, validateSingleRowData, matchKnownTurma } from '../lib/importacao/validator.ts'
 import {
   ALL_WEEKDAYS,
+  SCHOOL_WEEKDAYS,
   cleanIdString,
   normalizeParentesco,
   formatParentescoLabel,
@@ -177,14 +178,15 @@ test('Validator: planilha sem cabeçalho de 5 colunas com responsável genérico
   assert.equal(edited.result.data.resp_pedagogico, true)
 })
 
-test('Retirada: Sim autoriza todos os 7 dias; Não proíbe todos os dias', () => {
+test('Retirada: Sim autoriza Seg–Sex (5 dias); Não proíbe todos os dias', () => {
   const sim = resolveRetiradaConfig(true, false)
   assert.deepEqual(sim, {
     proibido: false,
-    dias_acesso: ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'],
+    dias_acesso: ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'],
     autorizacao_retirada: true,
   })
-  assert.equal(sim.dias_acesso.length, ALL_WEEKDAYS.length)
+  assert.equal(sim.dias_acesso.length, SCHOOL_WEEKDAYS.length)
+  assert.equal(ALL_WEEKDAYS.length, 7)
 
   const nao = resolveRetiradaConfig(false, false)
   assert.deepEqual(nao, {
@@ -196,12 +198,25 @@ test('Retirada: Sim autoriza todos os 7 dias; Não proíbe todos os dias', () =>
   const novoSemParam = resolveRetiradaConfig(undefined, true)
   assert.deepEqual(novoSemParam, {
     proibido: false,
-    dias_acesso: ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab'],
+    dias_acesso: ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'],
     autorizacao_retirada: true,
   })
 
-  const existenteSemParam = resolveRetiradaConfig(undefined, false)
+  const existenteSemParam = resolveRetiradaConfig(undefined, false, {
+    proibido: false,
+    dias_acesso: ['Seg', 'Qua', 'Sex'],
+  })
   assert.equal(existenteSemParam, null)
+
+  const existenteSemDias = resolveRetiradaConfig(undefined, false, {
+    proibido: false,
+    dias_acesso: [],
+  })
+  assert.deepEqual(existenteSemDias, {
+    proibido: false,
+    dias_acesso: ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'],
+    autorizacao_retirada: true,
+  })
 })
 
 test('SaudacaoUtils: formatação de responsáveis, variáveis, elegibilidade e extração sem duplicidade', () => {
