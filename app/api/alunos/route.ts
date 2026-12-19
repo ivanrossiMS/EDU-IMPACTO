@@ -37,6 +37,7 @@ import {
 import { isValidStudentPhoto } from '@/lib/utils'
 import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { invalidateAlunosCache, invalidateGruposCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
+import { dispatchSaudacoesForStudents } from '@/lib/server/saudacaoHelper'
 import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
 import {
   getStudentRefKeys,
@@ -1675,76 +1676,24 @@ export async function POST(request: Request) {
 
     // Dispara Saudação Automática se estiver configurada e ativa
     try {
-      const { data: configData } = await supabase.from('configuracoes').select('valor').eq('chave', 'ad_config').maybeSingle()
-      if (configData && configData.valor?.saudacao?.ativa) {
-        const saudacao = configData.valor.saudacao;
-        const nomeAlunoStr = savedStudent.nome || 'Aluno(a)';
-        const nomeRespStr = responsaveis[0]?.nome || 'Família';
-        const turmaStr = savedStudent.turma || 'sua turma';
-        const anoStr = savedStudent.anoLetivo || new Date().getFullYear().toString();
-
-        const replaceVars = (str: string) =>
-          (str || '')
-            .replace(/{nome_aluno}/g, nomeAlunoStr)
-            .replace(/{nome_responsavel}/g, nomeRespStr)
-            .replace(/{turma}/g, turmaStr)
-            .replace(/{ano_letivo}/g, anoStr);
-
-        const msg = replaceVars(saudacao.mensagem || '');
-        const tituloFinal = replaceVars(saudacao.titulo || 'Mensagem de Boas-vindas');
-        
-        const anexos = saudacao.imagemUrl ? [{ type: 'image', url: saudacao.imagemUrl, nome: 'boas-vindas.jpg' }] : [];
-        const novoId = `COM-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
-        
-        let autorNome = 'Ivan Rossi'
-        let autorCargo = saudacao.autorCargo || 'Diretor Geral'
-        let autorFoto = 'https://github.com/ivanrossi.png'
-        
-        try {
-          const supabaseAdmin = getAdminClient()
-          const { data: masterData } = await supabaseAdmin.from('system_users').select('nome, cargo, dados').eq('email', 'direcao@colegioimpacto.net').maybeSingle()
-          if (masterData) {
-            if (masterData.nome) autorNome = masterData.nome
-            if (!saudacao.autorCargo && masterData.cargo) autorCargo = masterData.cargo
-            if (masterData.dados?.foto) autorFoto = masterData.dados.foto
-          }
-        } catch(e) {
-          console.error('[Saudacao] Erro ao buscar foto do master', e)
+      await dispatchSaudacoesForStudents(
+        [
+          {
+            id: savedStudent.id,
+            nome: savedStudent.nome,
+            turma: savedStudent.turma,
+            anoLetivo: savedStudent.anoLetivo || savedStudent.dados?.anoLetivo,
+            status: savedStudent.status,
+            responsaveisNomes: responsaveis.map((r: any) => String(r?.nome || '').trim()).filter(Boolean),
+          },
+        ],
+        {
+          skipExistingCheck: true,
+          sendPush: true,
+          senderUserId: user?.id,
         }
-
-        const isFixado = saudacao.fixado !== undefined ? Boolean(saudacao.fixado) : true;
-        const exigeCiencia = Boolean(saudacao.exigeCiencia);
-        const permiteResposta = saudacao.permiteResposta !== undefined ? Boolean(saudacao.permiteResposta) : true;
-        const prioridade = saudacao.prioridade || 'normal';
-
-        await supabase.from('comunicados').insert({
-          id: novoId,
-          titulo: tituloFinal,
-          texto: msg,
-          autor: autorNome,
-          data: new Date().toISOString(),
-          destino: 'selecionados',
-          fixado: isFixado,
-          dados: {
-            autorFoto: autorFoto,
-            autorCargo: autorCargo,
-            tipo: saudacao.imagemUrl ? 'arquivo' : 'texto',
-            status: 'enviado',
-            prioridade: prioridade,
-            permiteResposta: permiteResposta,
-            exigeCiencia: exigeCiencia,
-            alunosIds: [savedStudent.id],
-            turmas: [],
-            leituras: {},
-            ciencias: {},
-            anexos: anexos,
-            conteudo: msg,
-            dataEnvio: new Date().toISOString(),
-            isSaudacao: true
-          }
-        })
-      }
-    } catch(err: any) {
+      )
+    } catch (err: any) {
       console.error('[Saudacao Error]', err.message)
     }
 

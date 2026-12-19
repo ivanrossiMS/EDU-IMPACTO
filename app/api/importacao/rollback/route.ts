@@ -48,6 +48,7 @@ export async function POST(request: Request) {
       respIdsCriados: string[]
       vinculoIdsCriados: string[]
       alunosInativados: string[]
+      saudacaoIdsCriados?: string[]
       previousSnapshots?: Record<string, any>
       previousRespSnapshots?: Record<string, any>
       previousLinkSnapshots?: Record<string, any>
@@ -64,6 +65,11 @@ export async function POST(request: Request) {
     // 2. Remover vínculos de responsáveis criados neste lote
     if (batch.vinculoIdsCriados && batch.vinculoIdsCriados.length > 0) {
       await chunkedDeleteIn('aluno_responsavel', 'id', batch.vinculoIdsCriados)
+    }
+
+    // 2.1 Remover comunicados de saudação gerados neste lote
+    if (batch.saudacaoIdsCriados && batch.saudacaoIdsCriados.length > 0) {
+      await chunkedDeleteIn('comunicados', 'id', batch.saudacaoIdsCriados)
     }
 
     // 3. Remover alunos inseridos como novos neste lote (e quaisquer vínculos restantes deles)

@@ -8,6 +8,7 @@ import {
   normalizeParentesco,
   parsePortugueseBoolean,
 } from '@/lib/importacao/normalizers'
+import { dispatchSaudacoesForStudents } from '@/lib/server/saudacaoHelper'
 
 export const dynamic = 'force-dynamic'
 
@@ -237,7 +238,7 @@ const MODELS: Record<string, string[]> = {
 }
 
 export async function GET(request: Request) {
-  const { errorResponse } = await requireStaff(request)
+  const { user, errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   const { searchParams } = new URL(request.url)
@@ -250,7 +251,7 @@ export async function GET(request: Request) {
 // ─── POST /api/importacao ────────────────────────────────────────────────────
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireStaff(request)
+  const { user, errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   try {
@@ -288,6 +289,20 @@ export async function POST(request: Request) {
 
         const { error } = await supabase.from('alunos').upsert(builtRows)
         if (error) throw new Error(error.message)
+
+        try {
+          await dispatchSaudacoesForStudents(
+            builtRows.map(r => ({
+              id: r.id,
+              nome: r.nome,
+              turma: r.turma,
+              status: r.status,
+            })),
+            { sendPush: true, senderUserId: user?.id }
+          )
+        } catch (saudErr: any) {
+          console.error('[POST /api/importacao Alunos Saudacao Warning]', saudErr?.message || saudErr)
+        }
       }
     }
 
@@ -318,6 +333,7 @@ export async function POST(request: Request) {
 
     // ── RESPONSÁVEIS ────────────────────────────────────────────────────────
     else if (modulo === 'responsaveis') {
+      const linkedAlunoIds = new Set<string>()
       for (const [i, m] of rows.entries()) {
         if (!m.nome?.trim()) { erros++; erroDetails.push({ linha: i + 2, msg: 'Nome obrigatório' }); continue }
         const respRow = buildResponsavel(m)
@@ -386,8 +402,34 @@ export async function POST(request: Request) {
             if (linkErr) {
               erros++
               erroDetails.push({ linha: i + 2, msg: `Erro ao vincular aluno ${codAlunoClean}: ${linkErr.message}` })
+            } else {
+              linkedAlunoIds.add(String(aluno.id).trim())
             }
           }
+        }
+      }
+
+      if (linkedAlunoIds.size > 0) {
+        try {
+          const { data: alunosToGreet } = await supabase
+            .from('alunos')
+            .select('id, nome, turma, status, dados')
+            .in('id', Array.from(linkedAlunoIds))
+
+          if (alunosToGreet && alunosToGreet.length > 0) {
+            await dispatchSaudacoesForStudents(
+              alunosToGreet.map((a: any) => ({
+                id: a.id,
+                nome: a.nome,
+                turma: a.turma,
+                anoLetivo: a.dados?.anoLetivo || a.dados?.ano_letivo,
+                status: a.status,
+              })),
+              { sendPush: true, senderUserId: user?.id }
+            )
+          }
+        } catch (saudErr: any) {
+          console.error('[POST /api/importacao Responsaveis Saudacao Warning]', saudErr?.message || saudErr)
         }
       }
     }

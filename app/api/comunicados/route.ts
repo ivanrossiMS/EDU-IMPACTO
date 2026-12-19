@@ -358,7 +358,8 @@ export async function GET(request: Request) {
     : supabase.from('comunicados').select('*');
 
   if (accessStartDate) {
-    const adjustedStartDate = new Date(accessStartDate.getTime() - 60000); // 1 min buffer para clock skew
+    const cappedMs = Math.min(accessStartDate.getTime(), Date.now());
+    const adjustedStartDate = new Date(cappedMs - 60000); // 1 min buffer para clock skew
     query = query.gte('data', adjustedStartDate.toISOString());
   }
   

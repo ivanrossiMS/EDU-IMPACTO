@@ -19,6 +19,10 @@ import {
   parseStudentStatus,
   resolveRetiradaConfig,
 } from '@/lib/importacao/normalizers'
+import {
+  dispatchSaudacoesForStudents,
+  type SaudacaoStudentTarget,
+} from '@/lib/server/saudacaoHelper'
 
 export const dynamic = 'force-dynamic'
 
@@ -148,7 +152,7 @@ function resolveTurmaFromCatalog(
 
 export async function POST(request: Request) {
   try {
-    const { errorResponse } = await requireStaff(request)
+    const { user, errorResponse } = await requireStaff(request)
     if (errorResponse) return errorResponse
 
     const body = await request.json()
@@ -170,6 +174,7 @@ export async function POST(request: Request) {
         respIdsCriados: [],
         vinculoIdsCriados: [],
         alunosInativados: [],
+        saudacaoIdsCriados: [],
         substituirClearedAlunoIds: [],
         previousSnapshots: {},
         previousRespSnapshots: {},
@@ -194,6 +199,7 @@ export async function POST(request: Request) {
         respIdsCriados: string[]
         vinculoIdsCriados: string[]
         alunosInativados: string[]
+        saudacaoIdsCriados?: string[]
         substituirClearedAlunoIds?: string[]
         previousSnapshots: Record<string, any>
         previousRespSnapshots?: Record<string, any>
@@ -214,7 +220,10 @@ export async function POST(request: Request) {
     if (!Array.isArray(batchTracker.respIdsCriados)) batchTracker.respIdsCriados = []
     if (!Array.isArray(batchTracker.vinculoIdsCriados)) batchTracker.vinculoIdsCriados = []
     if (!Array.isArray(batchTracker.alunosInativados)) batchTracker.alunosInativados = []
+    if (!Array.isArray(batchTracker.saudacaoIdsCriados)) batchTracker.saudacaoIdsCriados = []
     if (!Array.isArray(batchTracker.substituirClearedAlunoIds)) batchTracker.substituirClearedAlunoIds = []
+
+    const chunkSaudacaoTargets = new Map<string, SaudacaoStudentTarget>()
 
     let inseridos = 0
     let atualizados = 0
@@ -1021,6 +1030,25 @@ export async function POST(request: Request) {
             await supabase.from('alunos').update(summaryUpdate).eq('id', finalAlunoId)
           }
         }
+
+        // Registrar aluno processado para disparo de saudação automática (sem duplicar)
+        const resolvedTurmaLabel =
+          (resolvedTurmaId && turmaCatalog.byId.get(resolvedTurmaId)?.nome) ||
+          cleanText(alunoData.turma) ||
+          (existingAluno?.turma ? turmaCatalog.byId.get(String(existingAluno.turma).trim())?.nome || String(existingAluno.turma) : '') ||
+          ''
+        const prevTarget = chunkSaudacaoTargets.get(finalAlunoId)
+        const currentRespNames = processedResps.map(r => r.nome).filter(Boolean)
+        chunkSaudacaoTargets.set(finalAlunoId, {
+          id: finalAlunoId,
+          nome: alunoPayload.nome || existingAluno?.nome || prevTarget?.nome || '',
+          turma: resolvedTurmaLabel || prevTarget?.turma || '',
+          anoLetivo: resolvedAnoLetivo || existingAluno?.dados?.anoLetivo || prevTarget?.anoLetivo || '',
+          status: alunoPayload.status || existingAluno?.status || prevTarget?.status || 'matriculado',
+          responsaveisNomes: Array.from(
+            new Set([...(prevTarget?.responsaveisNomes || []), ...currentRespNames])
+          ),
+        })
       } catch (e: any) {
         erros++
         erroDetails.push({
@@ -1032,6 +1060,37 @@ export async function POST(request: Request) {
           msg: e.message || 'Erro desconhecido',
           rawRow,
         })
+      }
+    }
+
+    // 6.9 DISPARAR SAUDAÇÃO AUTOMÁTICA PARA ALUNOS IMPORTADOS (sem duplicar e com nome de turma legível)
+    let saudacoesEnviadas = 0
+    if (chunkSaudacaoTargets.size > 0) {
+      try {
+        const turmaNameById = new Map<string, string>()
+        for (const t of turmaCatalog.list) {
+          if (!t.nome) continue
+          if (t.id) turmaNameById.set(t.id, t.nome)
+          if (t.codigo) turmaNameById.set(t.codigo, t.nome)
+          turmaNameById.set(t.nome, t.nome)
+        }
+        const saudacaoResult = await dispatchSaudacoesForStudents(
+          Array.from(chunkSaudacaoTargets.values()),
+          {
+            turmaNameById,
+            sendPush: true,
+            senderUserId: user?.id,
+          }
+        )
+        saudacoesEnviadas = saudacaoResult.sentCount
+        if (saudacaoResult.comunicadoIds.length > 0) {
+          batchTracker.saudacaoIdsCriados = [
+            ...(batchTracker.saudacaoIdsCriados || []),
+            ...saudacaoResult.comunicadoIds,
+          ]
+        }
+      } catch (saudErr: any) {
+        console.error('[Import Saudacao Warning]', saudErr?.message || saudErr)
       }
     }
 
@@ -1143,6 +1202,7 @@ export async function POST(request: Request) {
       atualizados,
       erros,
       erroDetails,
+      saudacoesEnviadas,
       processedIds: processedAlunoIds,
       batchTracker,
     })

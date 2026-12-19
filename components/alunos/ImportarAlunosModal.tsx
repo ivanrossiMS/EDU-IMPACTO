@@ -100,6 +100,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
     inseridos: number
     atualizados: number
     erros: number
+    saudacoesEnviadas: number
     total: number
     erroDetails: Array<{ linha: number; alunoNome?: string; msg: string; rawRow?: any }>
   } | null>(null)
@@ -414,6 +415,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
     let totalInseridos = 0
     let totalAtualizados = 0
     let totalErros = 0
+    let totalSaudacoes = 0
     let allErroDetails: any[] = []
     let accumulatedIds: string[] = []
     let currentTracker: any = {
@@ -422,6 +424,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
       respIdsCriados: [],
       vinculoIdsCriados: [],
       alunosInativados: [],
+      saudacaoIdsCriados: [],
       substituirClearedAlunoIds: [],
       previousSnapshots: {},
       previousRespSnapshots: {},
@@ -475,6 +478,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
           totalInseridos += result.inseridos || 0
           totalAtualizados += result.atualizados || 0
           totalErros += result.erros || 0
+          totalSaudacoes += result.saudacoesEnviadas || 0
           if (result.erroDetails && result.erroDetails.length > 0) {
             allErroDetails = [...allErroDetails, ...result.erroDetails]
           }
@@ -492,6 +496,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
         inseridos: totalInseridos,
         atualizados: totalAtualizados,
         erros: totalErros,
+        saudacoesEnviadas: totalSaudacoes,
         erroDetails: allErroDetails
       })
 
@@ -504,6 +509,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
         inseridos: totalInseridos,
         atualizados: totalAtualizados,
         erros: totalErros + 1,
+        saudacoesEnviadas: totalSaudacoes,
         erroDetails: allErroDetails
       })
     } finally {
@@ -1911,6 +1917,26 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                       <div style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))' }}>REJEITADOS / ERROS</div>
                     </div>
                   </div>
+
+                  {importSummary.saudacoesEnviadas > 0 && (
+                    <div style={{
+                      maxWidth: 600,
+                      margin: '-12px auto 24px',
+                      padding: '10px 16px',
+                      borderRadius: 12,
+                      background: 'rgba(16, 185, 129, 0.08)',
+                      border: '1px solid rgba(16, 185, 129, 0.28)',
+                      color: '#059669',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}>
+                      <Sparkles size={15} />
+                      {importSummary.saudacoesEnviadas} {importSummary.saudacoesEnviadas === 1 ? 'mensagem de saudação enviada' : 'mensagens de saudação enviadas'} para alunos e responsáveis
+                    </div>
+                  )}
 
                   {/* Detalhes dos Erros diretamente na tela */}
                   {importSummary.erroDetails.length > 0 && (

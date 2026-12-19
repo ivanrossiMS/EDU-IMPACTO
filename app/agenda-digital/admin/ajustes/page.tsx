@@ -140,6 +140,13 @@ export default function ADAdminAjustes() {
   const [bannerPreviewMode, setBannerPreviewMode] = useState<'desktop' | 'mobile'>('desktop')
   const [showExternalBannerUrl, setShowExternalBannerUrl] = useState(false)
   const [showExternalSaudacaoUrl, setShowExternalSaudacaoUrl] = useState(false)
+  const [pendingSaudacaoInfo, setPendingSaudacaoInfo] = useState<{
+    pendingCount: number
+    totalActive: number
+    saudacaoAtiva: boolean
+  } | null>(null)
+  const [loadingPendingSaudacao, setLoadingPendingSaudacao] = useState(false)
+  const [sendingPendingSaudacao, setSendingPendingSaudacao] = useState(false)
 
   useEffect(() => {
     setLocalConfig(adConfig)
@@ -156,6 +163,57 @@ export default function ADAdminAjustes() {
       setActiveTab(tabParam)
     }
   }, [])
+
+  const fetchPendingSaudacoes = async () => {
+    setLoadingPendingSaudacao(true)
+    try {
+      const res = await fetch('/api/agenda/saudacao/pendentes')
+      if (res.ok) {
+        const json = await res.json()
+        setPendingSaudacaoInfo({
+          pendingCount: json.pendingCount || 0,
+          totalActive: json.totalActive || 0,
+          saudacaoAtiva: Boolean(json.saudacaoAtiva),
+        })
+      }
+    } catch (err) {
+      console.error('Erro ao consultar saudações pendentes:', err)
+    } finally {
+      setLoadingPendingSaudacao(false)
+    }
+  }
+
+  useEffect(() => {
+    if (activeTab === 'saudacao') {
+      fetchPendingSaudacoes()
+    }
+  }, [activeTab])
+
+  const handleDispatchPendingSaudacoes = async () => {
+    if (!pendingSaudacaoInfo || pendingSaudacaoInfo.pendingCount === 0) return
+    setSendingPendingSaudacao(true)
+    try {
+      const res = await fetch('/api/agenda/saudacao/pendentes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        toast.error(json.error || 'Erro ao enviar boas-vindas pendentes.')
+      } else {
+        toast.success(
+          `${json.sentCount || 0} mensagens de boas-vindas enviadas para alunos e responsáveis!`
+        )
+        queryClient.invalidateQueries({ queryKey: ['agenda', 'comunicados'] })
+        await fetchPendingSaudacoes()
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao disparar saudações pendentes.')
+    } finally {
+      setSendingPendingSaudacao(false)
+    }
+  }
 
   const equipesEscolaresCount = useMemo(
     () => extractEquipesEscolares(chatGroups, equipesRaw).length,
@@ -2888,6 +2946,100 @@ export default function ADAdminAjustes() {
                 </div>
 
                 {saudacao.ativa && (
+                  <>
+                  <div
+                    style={{
+                      padding: '14px 18px',
+                      borderRadius: 14,
+                      border:
+                        pendingSaudacaoInfo && pendingSaudacaoInfo.pendingCount > 0
+                          ? '1.5px solid #fcd34d'
+                          : '1px solid #e2e8f0',
+                      background:
+                        pendingSaudacaoInfo && pendingSaudacaoInfo.pendingCount > 0
+                          ? '#fffbeb'
+                          : '#f8fafc',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <Users
+                        size={18}
+                        color={
+                          pendingSaudacaoInfo && pendingSaudacaoInfo.pendingCount > 0
+                            ? '#d97706'
+                            : '#10b981'
+                        }
+                      />
+                      <div>
+                        <div style={{ fontSize: 13.5, fontWeight: 800, color: '#0f172a' }}>
+                          {loadingPendingSaudacao
+                            ? 'Verificando alunos sem mensagem de boas-vindas...'
+                            : pendingSaudacaoInfo && pendingSaudacaoInfo.pendingCount > 0
+                              ? `${pendingSaudacaoInfo.pendingCount} alunos ativos (importados ou anteriores) ainda não receberam a saudação`
+                              : 'Todos os alunos ativos já receberam a mensagem de boas-vindas'}
+                        </div>
+                        <div style={{ fontSize: 12, color: '#64748b' }}>
+                          Novas importações disparam automaticamente; use o botão ao lado para enviar aos pendentes anteriores (sem duplicar quem já recebeu).
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={fetchPendingSaudacoes}
+                        disabled={loadingPendingSaudacao || sendingPendingSaudacao}
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 10,
+                          border: '1px solid #cbd5e1',
+                          background: '#ffffff',
+                          color: '#334155',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <RefreshCw size={13} /> Atualizar
+                      </button>
+                      {pendingSaudacaoInfo && pendingSaudacaoInfo.pendingCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleDispatchPendingSaudacoes}
+                          disabled={sendingPendingSaudacao || !pendingSaudacaoInfo.saudacaoAtiva}
+                          title={
+                            !pendingSaudacaoInfo.saudacaoAtiva
+                              ? 'Salve as alterações acima para ativar a saudação antes de disparar'
+                              : undefined
+                          }
+                          style={{
+                            padding: '8px 14px',
+                            borderRadius: 10,
+                            border: 'none',
+                            background: '#059669',
+                            color: '#ffffff',
+                            fontSize: 12.5,
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            opacity: sendingPendingSaudacao ? 0.7 : 1,
+                          }}
+                        >
+                          {sendingPendingSaudacao
+                            ? 'Enviando...'
+                            : `Enviar para ${pendingSaudacaoInfo.pendingCount} Pendentes`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="ad-two-col-grid">
                     {/* COLUNA ESQUERDA: EDITOR E ANEXO */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
@@ -3543,6 +3695,7 @@ export default function ADAdminAjustes() {
                       </div>
                     </div>
                   </div>
+                  </>
                 )}
               </div>
             </div>

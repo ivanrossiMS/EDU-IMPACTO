@@ -975,7 +975,24 @@ export async function getStudentTargetsForComunicados(dados: TargetParams | null
       if (rawIdsArray.length > 0) {
         try {
           const respEmails = new Set<string>()
-          const respRows = await fetchInChunks<any>(supabase, 'responsaveis', 'id, auth_id, email, dados, telefone, celular', 'id', rawIdsArray)
+          const [respRows, alunoRows] = await Promise.all([
+            fetchInChunks<any>(supabase, 'responsaveis', 'id, auth_id, email, dados, telefone, celular', 'id', rawIdsArray),
+            fetchInChunks<any>(supabase, 'alunos', 'id, email, dados', 'id', allAlunoIds),
+          ])
+          if (alunoRows && alunoRows.length > 0) {
+            alunoRows.forEach((al: any) => {
+              const aIdStr = String(al.id)
+              const set = mapResponsaveis.get(aIdStr)
+              if (!set) return
+              const aAuthId = al.dados?.auth_id ? String(al.dados.auth_id) : (al.dados?.user_id ? String(al.dados.user_id) : '')
+              const aEmail = (al.email || al.dados?.email || '').toLowerCase().trim()
+              if (aAuthId) set.add(aAuthId)
+              if (aEmail) {
+                set.add(aEmail)
+                respEmails.add(aEmail)
+              }
+            })
+          }
           if (respRows && respRows.length > 0) {
             respRows.forEach((r: any) => {
               const rIdStr = String(r.id)
