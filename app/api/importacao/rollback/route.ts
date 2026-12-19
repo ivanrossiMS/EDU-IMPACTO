@@ -1,15 +1,28 @@
 import { NextResponse } from 'next/server'
-import { requireStaff } from '@/lib/server/authGuard'
-import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
+import { requireStaff, clearAuthGuardCache } from '@/lib/server/authGuard'
+import { supabaseServer as supabase } from '@/lib/supabaseServer'
+import {
+  invalidateAlunosCache,
+  invalidateTurmasCache,
+  invalidateGruposCache,
+} from '@/lib/server/turmasGruposCache'
 
 export const dynamic = 'force-dynamic'
+
+const IN_CHUNK = 150
+
+async function chunkedDeleteIn(table: string, column: string, ids: string[]) {
+  const cleanIds = ids.map(String).filter(Boolean)
+  for (let i = 0; i < cleanIds.length; i += IN_CHUNK) {
+    await supabase.from(table).delete().in(column, cleanIds.slice(i, i + IN_CHUNK))
+  }
+}
 
 export async function POST(request: Request) {
   const { errorResponse } = await requireStaff(request)
   if (errorResponse) return errorResponse
 
   try {
-    const supabase = await createProtectedClient()
     const { batchId } = await request.json()
 
     if (!batchId) {
@@ -36,6 +49,8 @@ export async function POST(request: Request) {
       vinculoIdsCriados: string[]
       alunosInativados: string[]
       previousSnapshots?: Record<string, any>
+      previousRespSnapshots?: Record<string, any>
+      previousLinkSnapshots?: Record<string, any>
     }
 
     if (batch.status === 'revertido') {
@@ -48,57 +63,85 @@ export async function POST(request: Request) {
 
     // 2. Remover vínculos de responsáveis criados neste lote
     if (batch.vinculoIdsCriados && batch.vinculoIdsCriados.length > 0) {
-      await supabase
-        .from('aluno_responsavel')
-        .delete()
-        .in('id', batch.vinculoIdsCriados)
+      await chunkedDeleteIn('aluno_responsavel', 'id', batch.vinculoIdsCriados)
     }
 
-    // 3. Remover alunos que foram inseridos como novos neste lote
+    // 3. Remover alunos inseridos como novos neste lote (e quaisquer vínculos restantes deles)
     if (batch.alunoIdsCriados && batch.alunoIdsCriados.length > 0) {
-      const { error: delAlunosError } = await supabase
-        .from('alunos')
-        .delete()
-        .in('id', batch.alunoIdsCriados)
-
-      if (!delAlunosError) {
-        revertedAlunos += batch.alunoIdsCriados.length
+      const createdIds = batch.alunoIdsCriados.map(String).filter(Boolean)
+      await chunkedDeleteIn('aluno_responsavel', 'aluno_id', createdIds)
+      for (let i = 0; i < createdIds.length; i += IN_CHUNK) {
+        const slice = createdIds.slice(i, i + IN_CHUNK)
+        const { error: delAlunosError } = await supabase.from('alunos').delete().in('id', slice)
+        if (!delAlunosError) {
+          revertedAlunos += slice.length
+        }
       }
     }
 
     // 4. Reativar alunos que haviam sido inativados pelo checkbox "inativar ausentes"
     if (batch.alunosInativados && batch.alunosInativados.length > 0) {
-      const { error: reactivateError } = await supabase
-        .from('alunos')
-        .update({ status: 'matriculado' })
-        .in('id', batch.alunosInativados)
+      const inactIds = batch.alunosInativados.map(String).filter(Boolean)
+      for (let i = 0; i < inactIds.length; i += IN_CHUNK) {
+        const slice = inactIds.slice(i, i + IN_CHUNK)
+        const { error: reactivateError } = await supabase
+          .from('alunos')
+          .update({ status: 'matriculado', updated_at: new Date().toISOString() })
+          .in('id', slice)
 
-      if (!reactivateError) {
-        revertedInativados += batch.alunosInativados.length
+        if (!reactivateError) {
+          revertedInativados += slice.length
+        }
       }
     }
 
-    // 5. Restaurar dados anteriores dos alunos atualizados (se houver snapshot)
+    // 5. Restaurar dados anteriores completos dos alunos atualizados
     if (batch.previousSnapshots) {
       for (const [alunoId, snapshot] of Object.entries(batch.previousSnapshots)) {
+        if (!snapshot || typeof snapshot !== 'object') continue
         await supabase
           .from('alunos')
-          .update(snapshot)
-          .eq('id', alunoId)
+          .update({ ...snapshot, updated_at: new Date().toISOString() })
+          .eq('id', String(alunoId))
+      }
+    }
+
+    // 5.1 Restaurar dados anteriores dos responsáveis atualizados (ex: proibido, dias_acesso)
+    if (batch.previousRespSnapshots) {
+      for (const [respId, respSnap] of Object.entries(batch.previousRespSnapshots)) {
+        if (!respSnap || typeof respSnap !== 'object') continue
+        await supabase
+          .from('responsaveis')
+          .update({ ...respSnap, updated_at: new Date().toISOString() })
+          .eq('id', String(respId))
+      }
+    }
+
+    // 5.2 Restaurar vínculos anteriores atualizados em aluno_responsavel
+    if (batch.previousLinkSnapshots) {
+      for (const linkSnap of Object.values(batch.previousLinkSnapshots)) {
+        if (!linkSnap || typeof linkSnap !== 'object' || !linkSnap.aluno_id || !linkSnap.responsavel_id) continue
+        const { aluno_id, responsavel_id, ...fieldsToRestore } = linkSnap
+        await supabase
+          .from('aluno_responsavel')
+          .update({ ...fieldsToRestore, updated_at: new Date().toISOString() })
+          .eq('aluno_id', String(aluno_id))
+          .eq('responsavel_id', String(responsavel_id))
       }
     }
 
     // 6. Remover responsáveis criados que não tenham outros vínculos restantes
     if (batch.respIdsCriados && batch.respIdsCriados.length > 0) {
-      for (const respId of batch.respIdsCriados) {
+      for (const rawRespId of batch.respIdsCriados) {
+        const respId = String(rawRespId)
         const { count } = await supabase
           .from('aluno_responsavel')
           .select('id', { count: 'exact', head: true })
           .eq('responsavel_id', respId)
 
         if (count === 0) {
-          await supabase.from('responsaveis').delete().eq('id', respId)
-          revertedResps++
+          const { error: delRespErr } = await supabase.from('responsaveis').delete().eq('id', respId)
+          if (!delRespErr) revertedResps++
         }
       }
     }
@@ -127,14 +170,19 @@ export async function POST(request: Request) {
         .eq('chave', 'import_batches_list')
     }
 
+    invalidateAlunosCache()
+    invalidateTurmasCache()
+    invalidateGruposCache()
+    clearAuthGuardCache()
+
     return NextResponse.json({
       success: true,
       message: `Lote ${batchId} revertido com sucesso!`,
       details: {
         alunosRemovidos: revertedAlunos,
         alunosReativados: revertedInativados,
-        responsaveisRemovidos: revertedResps
-      }
+        responsaveisRemovidos: revertedResps,
+      },
     })
   } catch (e: any) {
     console.error('[POST /api/importacao/rollback]', e)
@@ -147,7 +195,6 @@ export async function GET(request: Request) {
   if (errorResponse) return errorResponse
 
   try {
-    const supabase = await createProtectedClient()
     const { data } = await supabase
       .from('configuracoes')
       .select('valor')

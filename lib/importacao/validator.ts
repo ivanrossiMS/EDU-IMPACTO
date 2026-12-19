@@ -1,95 +1,218 @@
 import { RowValidationResult, ValidationIssue } from './types'
+import {
+  cleanDigits,
+  cleanIdString,
+  cleanText,
+  normalizeCompare,
+  normalizeCompareTight,
+  normalizeParentesco,
+  parseBrazilianDate,
+  parsePortugueseBoolean,
+} from './normalizers'
+
 export type { RowValidationResult, ValidationIssue } from './types'
+export { parseBrazilianDate, cleanDigits, formatCpf, formatPhone } from './normalizers'
 
-
-export function excelSerialToDate(serial: number): string | null {
-  try {
-    // Excel base date: Dec 30 1899 due to 1900 leap year bug
-    const utc_days = Math.floor(serial - 25569)
-    const date = new Date(utc_days * 86400 * 1000)
-    if (isNaN(date.getTime())) return null
-    const y = date.getUTCFullYear()
-    const m = String(date.getUTCMonth() + 1).padStart(2, '0')
-    const d = String(date.getUTCDate()).padStart(2, '0')
-    if (y < 1920 || y > 2030) return null
-    return `${y}-${m}-${d}`
-  } catch {
-    return null
-  }
+export interface KnownTurmaRef {
+  id: string
+  nome: string
+  codigo?: string
+  serie?: string
+  turno?: string
+  ano?: number | string
 }
 
-export function parseBrazilianDate(val: any): { iso: string | null; formatted: string; valid: boolean } {
-  if (val === undefined || val === null || String(val).trim() === '') {
-    return { iso: null, formatted: '', valid: true } // Vazio é tolerado se não for obrigatório
+export function matchKnownTurma(
+  turmaInput: unknown,
+  knownTurmas: KnownTurmaRef[]
+): KnownTurmaRef | undefined {
+  const raw = cleanText(turmaInput)
+  if (!raw || knownTurmas.length === 0) return undefined
+
+  const norm = normalizeCompare(raw)
+  const tight = normalizeCompareTight(raw)
+
+  const byIdOrCode = knownTurmas.find(
+    t => String(t.id).trim() === raw || (t.codigo && String(t.codigo).trim() === raw)
+  )
+  if (byIdOrCode) return byIdOrCode
+
+  const byExactNorm = knownTurmas.find(t => normalizeCompare(t.nome) === norm)
+  if (byExactNorm) return byExactNorm
+
+  if (tight) {
+    const byTight = knownTurmas.find(t => normalizeCompareTight(t.nome) === tight)
+    if (byTight) return byTight
   }
 
-  // 1. Se for número serial do Excel
-  if (typeof val === 'number' && val > 30000 && val < 60000) {
-    const iso = excelSerialToDate(val)
-    if (iso) {
-      const parts = iso.split('-')
-      return { iso, formatted: `${parts[2]}/${parts[1]}/${parts[0]}`, valid: true }
+  if (tight.length >= 4) {
+    const partialMatches = knownTurmas.filter(t => {
+      const tTight = normalizeCompareTight(t.nome)
+      return tTight.length >= 4 && (tTight.includes(tight) || tight.includes(tTight))
+    })
+    if (partialMatches.length === 1) return partialMatches[0]
+  }
+
+  return undefined
+}
+
+export function validateSingleRowData(
+  rowIndex: number,
+  extractedData: Record<string, any>,
+  originalRow: any[],
+  knownTurmas: KnownTurmaRef[] = []
+): { result: RowValidationResult; unmatchedTurma: string | null } {
+  const issues: ValidationIssue[] = []
+  const normalizedData: Record<string, any> = { ...extractedData }
+  let unmatchedTurma: string | null = null
+
+  // Compatibilidade: normalizar chaves legadas resp1_* -> resp_*
+  for (const suffix of ['codigo', 'nome', 'parentesco', 'telefone', 'email', 'rfid', 'financeiro', 'pedagogico', 'retirar']) {
+    if (normalizedData[`resp_${suffix}`] === undefined && normalizedData[`resp1_${suffix}`] !== undefined) {
+      normalizedData[`resp_${suffix}`] = normalizedData[`resp1_${suffix}`]
     }
   }
 
-  const str = String(val).trim()
+  // Normalizar IDs e nomes
+  if (normalizedData.aluno_codigo !== undefined) {
+    normalizedData.aluno_codigo = cleanIdString(normalizedData.aluno_codigo)
+  }
+  if (normalizedData.resp_codigo !== undefined) {
+    normalizedData.resp_codigo = cleanIdString(normalizedData.resp_codigo)
+  }
+  if (normalizedData.aluno_nome !== undefined) {
+    normalizedData.aluno_nome = cleanText(normalizedData.aluno_nome)
+  }
+  if (normalizedData.resp_nome !== undefined) {
+    normalizedData.resp_nome = cleanText(normalizedData.resp_nome)
+  }
 
-  // 2. Se já estiver no formato ISO YYYY-MM-DD
-  const isoMatch = str.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/)
-  if (isoMatch) {
-    const [_, y, m, d] = isoMatch
-    const year = parseInt(y)
-    const month = parseInt(m)
-    const day = parseInt(d)
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1920 && year <= 2030) {
-      return { iso: `${y}-${m}-${d}`, formatted: `${d}/${m}/${y}`, valid: true }
+  // Normalizar parentesco se informado (sem forçar padrão antes da escolha no Data Studio)
+  if (normalizedData.resp_parentesco !== undefined) {
+    const rawPar = cleanText(normalizedData.resp_parentesco)
+    normalizedData.resp_parentesco = rawPar ? normalizeParentesco(rawPar) : ''
+  }
+
+  // Normalizar booleanos de perfil do responsável caso venham da planilha
+  if (normalizedData.resp_financeiro !== undefined && typeof normalizedData.resp_financeiro !== 'boolean') {
+    const b = parsePortugueseBoolean(normalizedData.resp_financeiro)
+    if (b !== undefined) normalizedData.resp_financeiro = b
+  }
+  if (normalizedData.resp_pedagogico !== undefined && typeof normalizedData.resp_pedagogico !== 'boolean') {
+    const b = parsePortugueseBoolean(normalizedData.resp_pedagogico)
+    if (b !== undefined) normalizedData.resp_pedagogico = b
+  }
+  if (normalizedData.resp_retirar !== undefined && typeof normalizedData.resp_retirar !== 'boolean') {
+    const b = parsePortugueseBoolean(normalizedData.resp_retirar)
+    if (b !== undefined) normalizedData.resp_retirar = b
+  }
+
+  // 1. Nome do Aluno (OBRIGATÓRIO)
+  const nomeAluno = cleanText(normalizedData.aluno_nome)
+  if (!nomeAluno) {
+    issues.push({
+      type: 'error',
+      field: 'aluno_nome',
+      message: 'Nome do aluno é obrigatório'
+    })
+  } else if (nomeAluno.length < 2) {
+    issues.push({
+      type: 'error',
+      field: 'aluno_nome',
+      message: 'Nome do aluno é muito curto (mínimo 2 caracteres)'
+    })
+  }
+
+  // 2. Data de Nascimento do Aluno
+  if (normalizedData.aluno_data_nascimento !== undefined && cleanText(normalizedData.aluno_data_nascimento) !== '') {
+    const parsedDate = parseBrazilianDate(normalizedData.aluno_data_nascimento)
+    if (!parsedDate.valid) {
+      issues.push({
+        type: 'warning',
+        field: 'aluno_data_nascimento',
+        message: `Data de nascimento inválida ("${normalizedData.aluno_data_nascimento}"). Use DD/MM/AAAA.`
+      })
+    } else if (parsedDate.iso) {
+      normalizedData.aluno_data_nascimento = parsedDate.iso
     }
   }
 
-  // 3. Se estiver no formato brasileiro DD/MM/YYYY ou DD-MM-YYYY
-  const brMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/)
-  if (brMatch) {
-    const [_, dRaw, mRaw, y] = brMatch
-    const d = dRaw.padStart(2, '0')
-    const m = mRaw.padStart(2, '0')
-    const year = parseInt(y)
-    const month = parseInt(m)
-    const day = parseInt(d)
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 1920 && year <= 2030) {
-      return { iso: `${y}-${m}-${d}`, formatted: `${d}/${m}/${y}`, valid: true }
+  // 3. Telefones
+  const checkPhone = (field: string, label: string) => {
+    if (!normalizedData[field]) return
+    const digits = cleanDigits(normalizedData[field])
+    if (digits.length > 0 && digits.length < 10) {
+      issues.push({
+        type: 'warning',
+        field,
+        message: `Telefone ${label} parece incompleto (faltando DDD?)`
+      })
+    }
+  }
+  checkPhone('aluno_telefone', 'do aluno')
+  checkPhone('resp_telefone', 'do responsável')
+
+  // 4. E-mails
+  const checkEmail = (field: string, label: string) => {
+    if (!normalizedData[field]) return
+    const email = cleanText(normalizedData[field])
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      issues.push({
+        type: 'warning',
+        field,
+        message: `E-mail ${label} parece inválido ("${email}")`
+      })
+    }
+  }
+  checkEmail('aluno_email', 'do aluno')
+  checkEmail('resp_email', 'do responsável')
+
+  // 5. Conciliação de Turma
+  if (normalizedData.aluno_turma && knownTurmas.length > 0) {
+    const turmaStr = cleanText(normalizedData.aluno_turma)
+    const found = matchKnownTurma(turmaStr, knownTurmas)
+    if (!found) {
+      unmatchedTurma = turmaStr
+      issues.push({
+        type: 'warning',
+        field: 'aluno_turma',
+        message: `Turma "${turmaStr}" não encontrada no sistema (poderá ser conciliada ou criada)`
+      })
+    } else {
+      normalizedData.aluno_turma_matched_id = found.id
     }
   }
 
-  return { iso: null, formatted: str, valid: false }
-}
-
-export function cleanDigits(val: any): string {
-  if (!val) return ''
-  return String(val).replace(/\D/g, '')
-}
-
-export function formatCpf(val: any): string {
-  const digits = cleanDigits(val)
-  if (digits.length !== 11) return String(val ?? '')
-  return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`
-}
-
-export function formatPhone(val: any): string {
-  const digits = cleanDigits(val)
-  if (digits.length === 11) {
-    return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`
+  // 6. Aviso se Responsável tem ID mas está sem nome
+  if (normalizedData.resp_codigo && !normalizedData.resp_nome) {
+    issues.push({
+      type: 'warning',
+      field: 'resp_nome',
+      message: `Responsável possui ID "${normalizedData.resp_codigo}" sem nome (será vinculado se o ID já existir no sistema)`
+    })
   }
-  if (digits.length === 10) {
-    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6, 10)}`
+
+  const hasErrors = issues.some(i => i.type === 'error')
+  const hasWarnings = issues.some(i => i.type === 'warning')
+
+  return {
+    result: {
+      rowIndex,
+      status: hasErrors ? 'error' : hasWarnings ? 'warning' : 'ready',
+      issues,
+      data: normalizedData,
+      originalRow,
+    },
+    unmatchedTurma,
   }
-  return String(val ?? '')
 }
 
 export function validateRows(
   rows: any[][],
   headers: string[],
   mapping: Record<string, string>,
-  knownTurmas: Array<{ id: string; nome: string }> = []
+  knownTurmas: KnownTurmaRef[] = [],
+  hasHeaders = true
 ): {
   results: RowValidationResult[]
   totalReady: number
@@ -99,147 +222,51 @@ export function validateRows(
 } {
   const results: RowValidationResult[] = []
   const unmatchedTurmasSet = new Set<string>()
-
-  // Normalização de turmas do sistema para comparação
-  const normalizedKnownTurmas = knownTurmas.map(t => ({
-    id: t.id,
-    original: t.nome,
-    norm: t.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
-  }))
+  const seenStudentIds = new Map<string, number>()
 
   rows.forEach((row, rIdx) => {
-    // Verificar se linha é totalmente vazia
-    const isEmpty = row.every(c => c === undefined || c === null || String(c).trim() === '')
+    const safeRow = Array.isArray(row) ? row : []
+    const isEmpty = safeRow.every(c => c === undefined || c === null || cleanText(c) === '')
     if (isEmpty) return
 
-    const issues: ValidationIssue[] = []
     const extractedData: Record<string, any> = {}
-
-    // Extrair dados baseados no mapeamento
     headers.forEach((header, cIdx) => {
       const targetField = mapping[header]
       if (!targetField) return
-      const cellVal = row[cIdx]
-      if (cellVal !== undefined && cellVal !== null && String(cellVal).trim() !== '') {
+      const cellVal = safeRow[cIdx]
+      if (cellVal !== undefined && cellVal !== null && cleanText(cellVal) !== '') {
         extractedData[targetField] = cellVal
       }
     })
 
-    // 1. Validação de Nome do Aluno (OBRIGATÓRIO)
-    const nomeAluno = String(extractedData.aluno_nome || '').trim()
-    if (!nomeAluno) {
-      issues.push({
-        type: 'error',
-        field: 'aluno_nome',
-        message: 'Nome do aluno é obrigatório'
-      })
-    } else if (nomeAluno.length < 2) {
-      issues.push({
-        type: 'error',
-        field: 'aluno_nome',
-        message: 'Nome do aluno é muito curto (mínimo 2 caracteres)'
-      })
+    const rowNumber = rIdx + (hasHeaders ? 2 : 1)
+    const { result, unmatchedTurma } = validateSingleRowData(
+      rowNumber,
+      extractedData,
+      safeRow,
+      knownTurmas
+    )
+
+    if (unmatchedTurma) {
+      unmatchedTurmasSet.add(unmatchedTurma)
     }
 
-    // 2. Validação de Data de Nascimento do Aluno
-    if (extractedData.aluno_data_nascimento) {
-      const parsedDate = parseBrazilianDate(extractedData.aluno_data_nascimento)
-      if (!parsedDate.valid) {
-        issues.push({
+    const sCod = result.data.aluno_codigo
+    if (sCod) {
+      const prevLine = seenStudentIds.get(sCod)
+      if (prevLine !== undefined) {
+        result.issues.push({
           type: 'warning',
-          field: 'aluno_data_nascimento',
-          message: `Data de nascimento inválida ("${extractedData.aluno_data_nascimento}"). Use DD/MM/AAAA.`
+          field: 'aluno_codigo',
+          message: `Matrícula/ID "${sCod}" repetida (também na linha ${prevLine} — útil para vincular mais de um responsável)`
         })
-      } else if (parsedDate.iso) {
-        extractedData.aluno_data_nascimento = parsedDate.iso
+        if (result.status === 'ready') result.status = 'warning'
+      } else {
+        seenStudentIds.set(sCod, rowNumber)
       }
     }
 
-    // 3. Validação de CPF do Aluno
-    if (extractedData.aluno_cpf) {
-      const digits = cleanDigits(extractedData.aluno_cpf)
-      if (digits.length > 0 && digits.length !== 11) {
-        issues.push({
-          type: 'warning',
-          field: 'aluno_cpf',
-          message: `CPF do aluno com tamanho incomum (${digits.length} dígitos em vez de 11)`
-        })
-      }
-    }
-
-    // 4. Validação de CPF dos Responsáveis
-    if (extractedData.resp1_cpf) {
-      const digits = cleanDigits(extractedData.resp1_cpf)
-      if (digits.length > 0 && digits.length !== 11) {
-        issues.push({
-          type: 'warning',
-          field: 'resp1_cpf',
-          message: `CPF do Resp. 1 com tamanho incomum (${digits.length} dígitos)`
-        })
-      }
-    }
-    if (extractedData.resp2_cpf) {
-      const digits = cleanDigits(extractedData.resp2_cpf)
-      if (digits.length > 0 && digits.length !== 11) {
-        issues.push({
-          type: 'warning',
-          field: 'resp2_cpf',
-          message: `CPF do Resp. 2 com tamanho incomum (${digits.length} dígitos)`
-        })
-      }
-    }
-
-    // 5. Validação de Telefones
-    if (extractedData.aluno_telefone) {
-      const digits = cleanDigits(extractedData.aluno_telefone)
-      if (digits.length > 0 && digits.length < 10) {
-        issues.push({
-          type: 'warning',
-          field: 'aluno_telefone',
-          message: 'Telefone do aluno parece incompleto (faltando DDD?)'
-        })
-      }
-    }
-    if (extractedData.resp1_telefone) {
-      const digits = cleanDigits(extractedData.resp1_telefone)
-      if (digits.length > 0 && digits.length < 10) {
-        issues.push({
-          type: 'warning',
-          field: 'resp1_telefone',
-          message: 'Telefone do Resp. 1 parece incompleto (faltando DDD?)'
-        })
-      }
-    }
-
-    // 6. Validação e Conciliação de Turma
-    if (extractedData.aluno_turma && normalizedKnownTurmas.length > 0) {
-      const turmaStr = String(extractedData.aluno_turma).trim()
-      const normTurmaStr = turmaStr.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
-      
-      const found = normalizedKnownTurmas.find(t => 
-        t.norm === normTurmaStr || t.norm.includes(normTurmaStr) || normTurmaStr.includes(t.norm)
-      )
-
-      if (!found) {
-        unmatchedTurmasSet.add(turmaStr)
-        issues.push({
-          type: 'warning',
-          field: 'aluno_turma',
-          message: `Turma "${turmaStr}" não encontrada no sistema (poderá ser conciliada ou criada)`
-        })
-      }
-    }
-
-    const hasErrors = issues.some(i => i.type === 'error')
-    const hasWarnings = issues.some(i => i.type === 'warning')
-
-    results.push({
-      rowIndex: rIdx + 2, // 1-based + 1 for header
-      status: hasErrors ? 'error' : hasWarnings ? 'warning' : 'ready',
-      issues,
-      data: extractedData,
-      originalRow: row
-    })
+    results.push(result)
   })
 
   const totalReady = results.filter(r => r.status === 'ready').length

@@ -12,8 +12,30 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { SYSTEM_FIELDS } from '@/lib/importacao/systemFields'
 import { autoMapHeaders } from '@/lib/importacao/autoMapper'
 import { downloadAllInOneTemplate } from '@/lib/importacao/templateGenerator'
-import { validateRows, parseBrazilianDate } from '@/lib/importacao/validator'
+import { validateRows, validateSingleRowData, KnownTurmaRef } from '@/lib/importacao/validator'
+import { formatParentescoLabel, normalizeParentesco, parsePortugueseBoolean } from '@/lib/importacao/normalizers'
 import { RowValidationResult, ValidationIssue } from '@/lib/importacao/types'
+
+const PARENTESCO_OPTIONS = [
+  { value: 'pai', label: 'Pai' },
+  { value: 'mae', label: 'Mãe' },
+  { value: 'responsavel_legal', label: 'Responsável Legal' },
+  { value: 'padrasto', label: 'Padrasto' },
+  { value: 'madrasta', label: 'Madrasta' },
+  { value: 'avo', label: 'Avô / Avó' },
+  { value: 'tio', label: 'Tio / Tia' },
+  { value: 'irmao', label: 'Irmão / Irmã' },
+  { value: 'outro', label: 'Outro' },
+]
+
+function looksLikeHeaderlessDataRow(row: any[]): boolean {
+  if (!Array.isArray(row) || row.length === 0) return false
+  const cells = row.map(c => String(c ?? '').trim()).filter(Boolean)
+  if (cells.length === 0) return false
+  const { mappedCount } = autoMapHeaders(cells)
+  if (mappedCount > 0) return false
+  return cells.some(c => /^\d{2,}$/.test(c) || /^(sim|nao|não)$/i.test(c) || /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(c))
+}
 
 interface ImportarAlunosModalProps {
   isOpen: boolean
@@ -39,6 +61,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
   const [rawData, setRawData] = useState<any[][]>([])
   const [headers, setHeaders] = useState<string[]>([])
   const [hasHeaders, setHasHeaders] = useState(true)
+  const [autoDetectedNoHeaders, setAutoDetectedNoHeaders] = useState(false)
 
   // Mapeamento
   const [mapping, setMapping] = useState<Record<string, string>>({})
@@ -53,7 +76,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
   const [editValue, setEditValue] = useState('')
 
   // Turmas do Sistema e Conciliação
-  const [knownTurmas, setKnownTurmas] = useState<Array<{ id: string; nome: string; serie?: string }>>([])
+  const [knownTurmas, setKnownTurmas] = useState<KnownTurmaRef[]>([])
   const [unmatchedTurmas, setUnmatchedTurmas] = useState<string[]>([])
   const [turmaOverrides, setTurmaOverrides] = useState<Record<string, string>>({}) // planilhaTurma -> sistemaTurmaId
   const [creatingTurmaName, setCreatingTurmaName] = useState<string | null>(null)
@@ -62,6 +85,12 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
   const [tipoTurmaConfig, setTipoTurmaConfig] = useState<'acrescentar' | 'substituir'>('acrescentar')
   const [tipoResponsavelConfig, setTipoResponsavelConfig] = useState<'acrescentar' | 'substituir'>('acrescentar')
   const [inativarAusentes, setInativarAusentes] = useState(false)
+
+  // Definição em lote do Responsável no Data Studio (Genérico -> Parentesco / Financeiro / Pedagógico)
+  const [bulkParentesco, setBulkParentesco] = useState<string>('')
+  const [bulkFinanceiro, setBulkFinanceiro] = useState<'sheet' | 'sim' | 'nao'>('sheet')
+  const [bulkPedagogico, setBulkPedagogico] = useState<'sheet' | 'sim' | 'nao'>('sheet')
+  const [bulkRetirar, setBulkRetirar] = useState<'sheet' | 'sim' | 'nao'>('sheet')
 
   // Execução e Progresso
   const [loading, setLoading] = useState(false)
@@ -91,7 +120,14 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
       .then(res => res.json())
       .then(json => {
         if (json.data && Array.isArray(json.data)) {
-          setKnownTurmas(json.data.map((t: any) => ({ id: t.id, nome: t.nome, serie: t.serie })))
+          setKnownTurmas(json.data.map((t: any) => ({
+            id: String(t.id),
+            nome: t.nome,
+            codigo: t.codigo ? String(t.codigo) : undefined,
+            serie: t.serie,
+            turno: t.turno,
+            ano: t.ano
+          })))
         }
       })
       .catch(err => console.error('Erro ao buscar turmas:', err))
@@ -113,40 +149,63 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
     }
   }
 
-  // 2. Manipular Upload de Arquivo Excel
+  // 2. Manipular Upload de Arquivo Excel / CSV
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const uploadedFile = e.target.files?.[0]
     if (!uploadedFile) return
     setFile(uploadedFile)
+    setValidationResults([])
+    setUnmatchedTurmas([])
+    setTurmaOverrides({})
+    setImportSummary(null)
+    setStatusFilter('all')
+    setEditingCell(null)
+    setBulkParentesco('')
+    setBulkFinanceiro('sheet')
+    setBulkPedagogico('sheet')
+    setBulkRetirar('sheet')
 
     const reader = new FileReader()
     reader.onload = async (evt) => {
       try {
         const XLSX = await import('xlsx')
-        const bstr = evt.target?.result
-        const wb = XLSX.read(bstr, { type: 'binary' })
+        const buf = evt.target?.result
+        const wb = XLSX.read(buf, { type: 'array' })
         const ws = wb.Sheets[wb.SheetNames[0]]
-        const data = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][]
+        const data = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }) as any[][]
 
         if (!data || data.length === 0) {
           alert('A planilha selecionada está vazia!')
           return
         }
 
+        const detectedNoHeaders = looksLikeHeaderlessDataRow(data[0])
+        const effectiveHasHeaders = !detectedNoHeaders
+        setHasHeaders(effectiveHasHeaders)
+        setAutoDetectedNoHeaders(detectedNoHeaders)
         setRawData(data)
-        processHeadersAndAutoMap(data, hasHeaders)
+        processHeadersAndAutoMap(data, effectiveHasHeaders)
       } catch (err: any) {
         alert('Erro ao processar planilha: ' + err.message)
       }
     }
-    reader.readAsBinaryString(uploadedFile)
+    reader.readAsArrayBuffer(uploadedFile)
   }
 
   const processHeadersAndAutoMap = (data: any[][], useHeaders: boolean) => {
     if (!data || data.length === 0) return
-    const detHeaders = useHeaders
-      ? (data[0] as any[]).map(h => String(h ?? '').trim())
-      : Array.from({ length: Math.max(...data.map(r => r.length)) }, (_, i) => `Coluna ${i + 1}`)
+    const maxCols = Math.max(...data.map(r => (Array.isArray(r) ? r.length : 0)), 0)
+    const rawHeaders = useHeaders
+      ? Array.from({ length: maxCols }, (_, i) => String(data[0]?.[i] ?? '').trim() || `Coluna ${i + 1}`)
+      : Array.from({ length: maxCols }, (_, i) => `Coluna ${i + 1}`)
+
+    // Desambiguar cabeçalhos duplicados para evitar colisão no mapa
+    const seenCounts = new Map<string, number>()
+    const detHeaders = rawHeaders.map(h => {
+      const count = (seenCounts.get(h) || 0) + 1
+      seenCounts.set(h, count)
+      return count === 1 ? h : `${h} (${count})`
+    })
 
     setHeaders(detHeaders)
     const { mapping: autoMapped } = autoMapHeaders(detHeaders)
@@ -155,6 +214,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
 
   const toggleHasHeaders = (val: boolean) => {
     setHasHeaders(val)
+    setAutoDetectedNoHeaders(false)
     if (rawData.length > 0) {
       processHeadersAndAutoMap(rawData, val)
     }
@@ -172,7 +232,16 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
 
   const handleLoadProfile = (name: string) => {
     if (savedProfiles[name]) {
-      setMapping(savedProfiles[name])
+      const normalizedProfile: Record<string, string> = {}
+      for (const [col, target] of Object.entries(savedProfiles[name])) {
+        if (!target) continue
+        if (target.startsWith('resp1_')) {
+          normalizedProfile[col] = target.replace('resp1_', 'resp_')
+        } else {
+          normalizedProfile[col] = target
+        }
+      }
+      setMapping(normalizedProfile)
     }
   }
 
@@ -188,56 +257,120 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
     }
 
     const dataRows = hasHeaders ? rawData.slice(1) : rawData
-    const validation = validateRows(dataRows, headers, mapping, knownTurmas)
+    const validation = validateRows(dataRows, headers, mapping, knownTurmas, hasHeaders)
     setValidationResults(validation.results)
     setUnmatchedTurmas(validation.unmatchedTurmas)
+    setBulkParentesco('')
+    setBulkFinanceiro('sheet')
+    setBulkPedagogico('sheet')
+    setBulkRetirar('sheet')
     setActiveStep(2)
+  }
+
+  const updateRowFieldDirect = (rowIndex: number, field: string, value: any) => {
+    setValidationResults(prev => {
+      const updated = [...prev]
+      const targetIdx = updated.findIndex(r => r.rowIndex === rowIndex)
+      if (targetIdx !== -1) {
+        const current = updated[targetIdx]
+        const nextData = { ...current.data, [field]: value }
+        const { result: revalidated } = validateSingleRowData(
+          current.rowIndex,
+          nextData,
+          current.originalRow,
+          knownTurmas
+        )
+        updated[targetIdx] = revalidated
+      }
+      return updated
+    })
+  }
+
+  const getOriginalSheetFieldValue = (originalRow: any[], field: string) => {
+    const mappedHeader = Object.keys(mapping).find(k => mapping[k] === field)
+    if (!mappedHeader) return undefined
+    const colIdx = headers.indexOf(mappedHeader)
+    if (colIdx === -1) return undefined
+    const rawVal = originalRow?.[colIdx]
+    if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') return undefined
+    if (field === 'resp_parentesco') return normalizeParentesco(rawVal, '')
+    const parsedBool = parsePortugueseBoolean(rawVal)
+    return parsedBool !== undefined ? parsedBool : rawVal
+  }
+
+  const applyBulkRespSetting = (field: 'resp_parentesco' | 'resp_financeiro' | 'resp_pedagogico' | 'resp_retirar', value: any) => {
+    setValidationResults(prev =>
+      prev.map(row => {
+        if (!row.data.resp_nome && !row.data.resp_codigo) return row
+        const nextData = { ...row.data }
+        if (value === undefined) {
+          const orig = getOriginalSheetFieldValue(row.originalRow, field)
+          if (orig === undefined) {
+            delete nextData[field]
+          } else {
+            nextData[field] = orig
+          }
+        } else {
+          nextData[field] = value
+        }
+        return { ...row, data: nextData }
+      })
+    )
   }
 
   // Edição Direta na Grade (Inline Editing)
   const handleStartCellEdit = (rowIndex: number, field: string, currentValue: any) => {
     setEditingCell({ rowIndex, field })
-    setEditValue(currentValue ?? '')
+    setEditValue(currentValue !== undefined && currentValue !== null ? String(currentValue) : '')
   }
 
   const handleSaveCellEdit = () => {
     if (!editingCell) return
     const { rowIndex, field } = editingCell
 
-    // Atualizar no validationResults
     setValidationResults(prev => {
       const updated = [...prev]
       const targetIdx = updated.findIndex(r => r.rowIndex === rowIndex)
       if (targetIdx !== -1) {
-        const row = { ...updated[targetIdx] }
-        row.data = { ...row.data, [field]: editValue }
-
-        // Revalidar a linha específica
-        const isNomeEmpty = field === 'aluno_nome' && !String(editValue).trim()
-        const issues = row.issues.filter((i: ValidationIssue) => i.field !== field)
-
-        if (isNomeEmpty) {
-          issues.push({ type: 'error', field: 'aluno_nome', message: 'Nome do aluno é obrigatório' })
-        } else if (field === 'aluno_data_nascimento') {
-          const parsed = parseBrazilianDate(editValue)
-          if (!parsed.valid) {
-            issues.push({ type: 'warning', field: 'aluno_data_nascimento', message: 'Data inválida' })
-          } else if (parsed.iso) {
-            row.data.aluno_data_nascimento = parsed.iso
-          }
-        }
-
-        row.issues = issues
-        const hasErr = issues.some((i: ValidationIssue) => i.type === 'error')
-        const hasWarn = issues.some((i: ValidationIssue) => i.type === 'warning')
-        row.status = hasErr ? 'error' : hasWarn ? 'warning' : 'ready'
-        updated[targetIdx] = row
+        const current = updated[targetIdx]
+        const nextData = { ...current.data, [field]: editValue }
+        const { result: revalidated } = validateSingleRowData(
+          current.rowIndex,
+          nextData,
+          current.originalRow,
+          knownTurmas
+        )
+        updated[targetIdx] = revalidated
       }
       return updated
     })
 
     setEditingCell(null)
     setEditValue('')
+  }
+
+  const applyTurmaReconciliation = (tName: string, turmaId: string) => {
+    setTurmaOverrides(prev => {
+      const next = { ...prev }
+      if (turmaId) next[tName] = turmaId
+      else delete next[tName]
+      return next
+    })
+    setValidationResults(prev =>
+      prev.map(row => {
+        if (String(row.data.aluno_turma || '').trim() !== tName) return row
+        const nextIssues = turmaId
+          ? row.issues.filter(i => i.field !== 'aluno_turma')
+          : row.issues
+        const hasErr = nextIssues.some(i => i.type === 'error')
+        const hasWarn = nextIssues.some(i => i.type === 'warning')
+        return {
+          ...row,
+          issues: nextIssues,
+          status: hasErr ? 'error' : hasWarn ? 'warning' : 'ready'
+        }
+      })
+    )
   }
 
   // Criar Turma Rápida durante a Conciliação
@@ -251,8 +384,8 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
       })
       const json = await res.json()
       if (res.ok && json.data) {
-        setKnownTurmas(prev => [...prev, { id: json.data.id, nome: json.data.nome }])
-        setTurmaOverrides(prev => ({ ...prev, [turmaNome]: json.data.id }))
+        setKnownTurmas(prev => [...prev, { id: String(json.data.id), nome: json.data.nome }])
+        applyTurmaReconciliation(turmaNome, String(json.data.id))
         setUnmatchedTurmas(prev => prev.filter(t => t !== turmaNome))
       } else {
         alert(json.error || 'Erro ao criar turma')
@@ -289,7 +422,10 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
       respIdsCriados: [],
       vinculoIdsCriados: [],
       alunosInativados: [],
-      previousSnapshots: {}
+      substituirClearedAlunoIds: [],
+      previousSnapshots: {},
+      previousRespSnapshots: {},
+      previousLinkSnapshots: {}
     }
 
     try {
@@ -302,22 +438,25 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
           total: rowsToImport.length
         })
 
-        // Preparar chunk de linhas
-        const rawChunkRows = chunk.map(c => {
-          const rowCopy = [...c.originalRow]
-          // Se tiver override de turma
-          if (c.data.aluno_turma && turmaOverrides[c.data.aluno_turma]) {
-            const turmaColIdx = headers.indexOf(Object.keys(mapping).find(k => mapping[k] === 'aluno_turma') || '')
-            if (turmaColIdx !== -1) rowCopy[turmaColIdx] = turmaOverrides[c.data.aluno_turma]
+        // Preparar chunk estruturado preservando edições inline, overrides de turma e número real da linha
+        const structuredChunkRows = chunk.map(c => {
+          const effectiveData = { ...c.data }
+          const rawTurma = String(c.data.aluno_turma || '').trim()
+          if (rawTurma && turmaOverrides[rawTurma]) {
+            effectiveData.aluno_turma_id = turmaOverrides[rawTurma]
           }
-          return rowCopy
+          return {
+            rowIndex: c.rowIndex,
+            data: effectiveData,
+            rawRow: c.originalRow
+          }
         })
 
         const res = await fetch('/api/importacao/alunos', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            rows: rawChunkRows,
+            rows: structuredChunkRows,
             mapping,
             headers: hasHeaders ? headers : null,
             hasHeaders,
@@ -703,8 +842,8 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
 
                   <div style={{ display: 'flex', gap: 14, justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' }}>
                     <label className="btn btn-primary" style={{ padding: '12px 28px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
-                      <Upload size={16} /> Escolher Arquivo (.xlsx, .xls)
-                      <input type="file" accept=".xls,.xlsx" style={{ display: 'none' }} onChange={handleFileUpload} />
+                      <Upload size={16} /> Escolher Arquivo (.xlsx, .xls, .csv)
+                      <input type="file" accept=".xls,.xlsx,.csv" style={{ display: 'none' }} onChange={handleFileUpload} />
                     </label>
 
                     <button
@@ -771,6 +910,11 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                       <Sparkles size={18} color="#2563eb" />
                       <span>
                         <b>Auto-Mapeamento:</b> O sistema detectou <b>{Object.keys(mapping).length}</b> colunas correspondentes automaticamente.
+                        {autoDetectedNoHeaders && (
+                          <span style={{ marginLeft: 8, color: '#2563eb', fontWeight: 700 }}>
+                            (Linha 1 detectada como dados — cabeçalho desmarcado automaticamente)
+                          </span>
+                        )}
                       </span>
                     </div>
 
@@ -859,7 +1003,23 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                               <td style={{ padding: '8px 16px' }}>
                                 <select
                                   value={mapping[h] || ''}
-                                  onChange={(e) => setMapping({ ...mapping, [h]: e.target.value })}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value
+                                    setMapping(prev => {
+                                      const next = { ...prev }
+                                      if (nextVal) {
+                                        for (const key of Object.keys(next)) {
+                                          if (key !== h && next[key] === nextVal) {
+                                            delete next[key]
+                                          }
+                                        }
+                                        next[h] = nextVal
+                                      } else {
+                                        delete next[h]
+                                      }
+                                      return next
+                                    })
+                                  }}
                                   className="form-input"
                                   style={{
                                     fontSize: 12,
@@ -873,18 +1033,8 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                                       <option key={f.value} value={f.value}>{f.label} {f.required ? '(*)' : ''}</option>
                                     ))}
                                   </optgroup>
-                                  <optgroup label="📍 ENDEREÇO DO ALUNO">
-                                    {SYSTEM_FIELDS.filter(f => f.category === 'endereco').map(f => (
-                                      <option key={f.value} value={f.value}>{f.label}</option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="👩 MÃE / RESPONSÁVEL 1">
-                                    {SYSTEM_FIELDS.filter(f => f.category === 'resp1').map(f => (
-                                      <option key={f.value} value={f.value}>{f.label}</option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="👨 PAI / RESPONSÁVEL 2">
-                                    {SYSTEM_FIELDS.filter(f => f.category === 'resp2').map(f => (
+                                  <optgroup label="👨‍👩‍👧 RESPONSÁVEL (GENÉRICO - PAI / MÃE / OUTRO)">
+                                    {SYSTEM_FIELDS.filter(f => f.category === 'resp').map(f => (
                                       <option key={f.value} value={f.value}>{f.label}</option>
                                     ))}
                                   </optgroup>
@@ -1019,7 +1169,7 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                             className="form-input"
                             style={{ fontSize: 12, minWidth: 200 }}
                             value={turmaOverrides[tName] || ''}
-                            onChange={(e) => setTurmaOverrides({ ...turmaOverrides, [tName]: e.target.value })}
+                            onChange={(e) => applyTurmaReconciliation(tName, e.target.value)}
                           >
                             <option value="">Vincular a uma turma existente...</option>
                             {knownTurmas.map(kt => (
@@ -1107,6 +1257,53 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                   justifyContent: 'space-between'
                 }}>
                   <div>
+                    <div style={{ fontSize: 13, fontWeight: 800 }}>Vínculo de Responsáveis</div>
+                    <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>Como tratar vínculos se o aluno já existir?</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => setTipoResponsavelConfig('acrescentar')}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 8,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        border: tipoResponsavelConfig === 'acrescentar' ? '2px solid #2563eb' : '1px solid hsl(var(--border-subtle))',
+                        background: tipoResponsavelConfig === 'acrescentar' ? 'rgba(37, 99, 235, 0.1)' : 'transparent',
+                        color: tipoResponsavelConfig === 'acrescentar' ? '#2563eb' : 'hsl(var(--text-muted))'
+                      }}
+                    >
+                      Acrescentar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTipoResponsavelConfig('substituir')}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 8,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        border: tipoResponsavelConfig === 'substituir' ? '2px solid #ef4444' : '1px solid hsl(var(--border-subtle))',
+                        background: tipoResponsavelConfig === 'substituir' ? 'rgba(239, 68, 68, 0.1)' : 'transparent',
+                        color: tipoResponsavelConfig === 'substituir' ? '#ef4444' : 'hsl(var(--text-muted))'
+                      }}
+                    >
+                      Substituir
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{
+                  background: 'hsl(var(--bg-elevated))',
+                  border: '1px solid hsl(var(--border-subtle))',
+                  borderRadius: 16,
+                  padding: 14,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between'
+                }}>
+                  <div>
                     <div style={{ fontSize: 13, fontWeight: 800, color: inativarAusentes ? '#ef4444' : 'inherit' }}>
                       Inativar Alunos Ausentes
                     </div>
@@ -1142,10 +1339,169 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                 </div>
               </div>
 
+              {/* Definição em Lote do Responsável (Parentesco / Financeiro / Pedagógico / Retirar) */}
+              {validationResults.some(r => r.data.resp_nome || r.data.resp_codigo) && (
+                <div style={{
+                  background: 'rgba(37, 99, 235, 0.04)',
+                  border: '1px solid rgba(37, 99, 235, 0.2)',
+                  borderRadius: 16,
+                  padding: '14px 18px',
+                  marginBottom: 16
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, fontSize: 13, fontWeight: 800, color: '#2563eb' }}>
+                    <Users size={16} />
+                    Definição do Responsável (Aplique em lote ou ajuste linha a linha na grade abaixo)
+                  </div>
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                    gap: 12
+                  }}>
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))', marginBottom: 4 }}>
+                        Parentesco (para todos):
+                      </div>
+                      <select
+                        className="form-input"
+                        style={{ fontSize: 12, padding: '6px 10px' }}
+                        value={bulkParentesco}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setBulkParentesco(val)
+                          applyBulkRespSetting('resp_parentesco', val || undefined)
+                        }}
+                      >
+                        <option value="">Definir por linha / Manter da planilha</option>
+                        {PARENTESCO_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))', marginBottom: 4 }}>
+                        Responsável Financeiro?
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {[
+                          { key: 'sheet', label: 'Planilha', val: undefined },
+                          { key: 'sim', label: 'Sim (Todos)', val: true },
+                          { key: 'nao', label: 'Não (Todos)', val: false },
+                        ].map(opt => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              setBulkFinanceiro(opt.key as any)
+                              applyBulkRespSetting('resp_financeiro', opt.val)
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '6px 8px',
+                              borderRadius: 8,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              border: bulkFinanceiro === opt.key ? '2px solid #2563eb' : '1px solid hsl(var(--border-subtle))',
+                              background: bulkFinanceiro === opt.key ? 'rgba(37, 99, 235, 0.1)' : 'hsl(var(--bg-elevated))',
+                              color: bulkFinanceiro === opt.key ? '#2563eb' : 'hsl(var(--text-muted))'
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))', marginBottom: 4 }}>
+                        Responsável Pedagógico?
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {[
+                          { key: 'sheet', label: 'Planilha', val: undefined },
+                          { key: 'sim', label: 'Sim (Todos)', val: true },
+                          { key: 'nao', label: 'Não (Todos)', val: false },
+                        ].map(opt => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              setBulkPedagogico(opt.key as any)
+                              applyBulkRespSetting('resp_pedagogico', opt.val)
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '6px 8px',
+                              borderRadius: 8,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              border: bulkPedagogico === opt.key ? '2px solid #7c3aed' : '1px solid hsl(var(--border-subtle))',
+                              background: bulkPedagogico === opt.key ? 'rgba(124, 58, 237, 0.1)' : 'hsl(var(--bg-elevated))',
+                              color: bulkPedagogico === opt.key ? '#7c3aed' : 'hsl(var(--text-muted))'
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))', marginBottom: 4 }}>
+                        Autorizado Retirar?
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {[
+                          { key: 'sheet', label: 'Planilha', val: undefined },
+                          { key: 'sim', label: 'Sim (Todos)', val: true },
+                          { key: 'nao', label: 'Não (Todos)', val: false },
+                        ].map(opt => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              setBulkRetirar(opt.key as any)
+                              applyBulkRespSetting('resp_retirar', opt.val)
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '6px 8px',
+                              borderRadius: 8,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              border: bulkRetirar === opt.key ? '2px solid #10b981' : '1px solid hsl(var(--border-subtle))',
+                              background: bulkRetirar === opt.key ? 'rgba(16, 185, 129, 0.1)' : 'hsl(var(--bg-elevated))',
+                              color: bulkRetirar === opt.key ? '#059669' : 'hsl(var(--text-muted))'
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Grade Interativa com Edição Inline e Alertas Visuais */}
+              {(() => {
+                const showNascimentoCol =
+                  validationResults.some(r => Boolean(r.data.aluno_data_nascimento)) ||
+                  Object.values(mapping).includes('aluno_data_nascimento')
+                const showTurmaCol =
+                  validationResults.some(r => Boolean(r.data.aluno_turma)) ||
+                  Object.values(mapping).includes('aluno_turma')
+                const showRespCols =
+                  validationResults.some(r => Boolean(r.data.resp_nome || r.data.resp_codigo)) ||
+                  Object.values(mapping).some(v => v.startsWith('resp_'))
+
+                return (
               <div style={{
-                maxHeight: 380,
-                overflowY: 'auto',
+                maxHeight: 330,
+                overflow: 'auto',
                 border: '1px solid hsl(var(--border-subtle))',
                 borderRadius: 16,
                 background: 'hsl(var(--bg-elevated))'
@@ -1153,41 +1509,110 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                   <thead style={{ position: 'sticky', top: 0, background: 'hsl(var(--bg-elevated))', zIndex: 10 }}>
                     <tr style={{ borderBottom: '1px solid hsl(var(--border-subtle))' }}>
-                      <th style={{ padding: '10px 12px', width: 60, textAlign: 'center', fontWeight: 800 }}>Linha</th>
-                      <th style={{ padding: '10px 12px', width: 100, textAlign: 'center', fontWeight: 800 }}>Status</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 800 }}>Aluno (Duplo-clique p/ editar)</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 800 }}>Nascimento</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 800 }}>Turma</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 800 }}>Mãe / Resp. 1</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 800 }}>Pai / Resp. 2</th>
+                      <th style={{ padding: '10px 8px', width: 48, textAlign: 'center', fontWeight: 800 }}>Linha</th>
+                      <th style={{ padding: '10px 8px', width: 72, textAlign: 'center', fontWeight: 800 }}>Status</th>
+                      <th style={{ padding: '10px 8px', width: 82, textAlign: 'left', fontWeight: 800 }}>ID Aluno</th>
+                      <th style={{ padding: '10px 8px', textAlign: 'left', fontWeight: 800 }}>Aluno (2x clique)</th>
+                      {showNascimentoCol && (
+                        <th style={{ padding: '10px 8px', width: 92, textAlign: 'left', fontWeight: 800 }}>Nascimento</th>
+                      )}
+                      {showTurmaCol && (
+                        <th style={{ padding: '10px 8px', textAlign: 'left', fontWeight: 800 }}>Turma</th>
+                      )}
+                      {showRespCols && (
+                        <>
+                          <th style={{ padding: '10px 8px', width: 82, textAlign: 'left', fontWeight: 800 }}>ID Resp.</th>
+                          <th style={{ padding: '10px 8px', textAlign: 'left', fontWeight: 800 }}>Responsável (2x clique)</th>
+                          <th style={{ padding: '10px 8px', width: 135, textAlign: 'left', fontWeight: 800 }}>Parentesco</th>
+                          <th style={{ padding: '10px 8px', width: 175, textAlign: 'left', fontWeight: 800 }}>Perfil / Retirada</th>
+                        </>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
                     {filteredRows.map((r, rIdx) => {
+                      const isEditingAlunoCod = editingCell?.rowIndex === r.rowIndex && editingCell?.field === 'aluno_codigo'
                       const isEditingNome = editingCell?.rowIndex === r.rowIndex && editingCell?.field === 'aluno_nome'
                       const isEditingNasc = editingCell?.rowIndex === r.rowIndex && editingCell?.field === 'aluno_data_nascimento'
+                      const isEditingRespCod = editingCell?.rowIndex === r.rowIndex && editingCell?.field === 'resp_codigo'
+                      const isEditingRespNome = editingCell?.rowIndex === r.rowIndex && editingCell?.field === 'resp_nome'
+
                       const nomeError = r.issues.find((i: ValidationIssue) => i.field === 'aluno_nome')
                       const nascWarning = r.issues.find((i: ValidationIssue) => i.field === 'aluno_data_nascimento')
+                      const codWarning = r.issues.find((i: ValidationIssue) => i.field === 'aluno_codigo')
+                      const turmaRaw = String(r.data.aluno_turma || '').trim()
+                      const turmaReconciledName = turmaRaw && turmaOverrides[turmaRaw]
+                        ? knownTurmas.find(k => k.id === turmaOverrides[turmaRaw])?.nome
+                        : null
+
+                      const hasResp = Boolean(r.data.resp_nome || r.data.resp_codigo)
+                      const respParentesco = r.data.resp_parentesco ? normalizeParentesco(r.data.resp_parentesco, '') : ''
+                      const parsedFin = parsePortugueseBoolean(r.data.resp_financeiro)
+                      const parsedPed = parsePortugueseBoolean(r.data.resp_pedagogico)
+                      const parsedRet = parsePortugueseBoolean(r.data.resp_retirar)
+                      const isFin = parsedFin === true
+                      const isPed = parsedPed !== undefined ? parsedPed : (respParentesco === 'mae' || respParentesco === 'pai')
+                      const isRet = parsedRet !== false
 
                       return (
                         <tr key={rIdx} style={{
                           borderBottom: '1px solid hsl(var(--border-subtle))',
                           background: r.status === 'error' ? 'rgba(239, 68, 68, 0.04)' : r.status === 'warning' ? 'rgba(245, 158, 11, 0.03)' : 'transparent'
                         }}>
-                          <td style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 700, color: 'hsl(var(--text-muted))' }}>
+                          <td style={{ padding: '10px 8px', textAlign: 'center', fontWeight: 700, color: 'hsl(var(--text-muted))' }}>
                             {r.rowIndex}
                           </td>
-                          <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          <td
+                            style={{ padding: '10px 8px', textAlign: 'center' }}
+                            title={r.issues.map(i => i.message).join('\n')}
+                          >
                             {r.status === 'ready' && <span style={{ color: '#10b981', fontWeight: 800, fontSize: 11 }}>🟢 Pronto</span>}
-                            {r.status === 'warning' && <span style={{ color: '#f59e0b', fontWeight: 800, fontSize: 11 }}>🟡 Aviso</span>}
+                            {r.status === 'warning' && (
+                              <div>
+                                <span style={{ color: '#f59e0b', fontWeight: 800, fontSize: 11 }}>🟡 Aviso</span>
+                                <div style={{ fontSize: 9, color: '#d97706', marginTop: 2 }}>{r.issues.length} alerta(s)</div>
+                              </div>
+                            )}
                             {r.status === 'error' && <span style={{ color: '#ef4444', fontWeight: 800, fontSize: 11 }}>🔴 Erro</span>}
+                          </td>
+
+                          {/* ID / Matrícula do Aluno */}
+                          <td
+                            onDoubleClick={() => handleStartCellEdit(r.rowIndex, 'aluno_codigo', r.data.aluno_codigo)}
+                            style={{ padding: '8px', cursor: 'pointer', fontFamily: 'monospace' }}
+                            title="Duplo-clique para editar Matrícula / ID"
+                          >
+                            {isEditingAlunoCod ? (
+                              <input
+                                autoFocus
+                                value={editValue}
+                                onChange={(e) => setEditValue(e.target.value)}
+                                onBlur={handleSaveCellEdit}
+                                onKeyDown={(e) => e.key === 'Enter' && handleSaveCellEdit()}
+                                style={{ width: '100%', fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #2563eb' }}
+                              />
+                            ) : (
+                              <div>
+                                <span style={{
+                                  fontWeight: 700,
+                                  fontSize: 11,
+                                  padding: '2px 6px',
+                                  borderRadius: 6,
+                                  background: r.data.aluno_codigo ? 'rgba(37, 99, 235, 0.1)' : 'rgba(148, 163, 184, 0.12)',
+                                  color: r.data.aluno_codigo ? '#2563eb' : 'hsl(var(--text-muted))'
+                                }}>
+                                  {r.data.aluno_codigo || 'auto'}
+                                </span>
+                                {codWarning && <div style={{ fontSize: 9, color: '#d97706', marginTop: 2 }}>{codWarning.message}</div>}
+                              </div>
+                            )}
                           </td>
 
                           {/* Nome do Aluno com Edição Direta */}
                           <td
                             onDoubleClick={() => handleStartCellEdit(r.rowIndex, 'aluno_nome', r.data.aluno_nome)}
                             style={{
-                              padding: '8px 12px',
+                              padding: '8px',
                               cursor: 'pointer',
                               border: nomeError ? '1px dashed #ef4444' : 'none'
                             }}
@@ -1212,40 +1637,184 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                           </td>
 
                           {/* Data de Nascimento com Edição Direta */}
-                          <td
-                            onDoubleClick={() => handleStartCellEdit(r.rowIndex, 'aluno_data_nascimento', r.data.aluno_data_nascimento)}
-                            style={{ padding: '8px 12px', cursor: 'pointer' }}
-                          >
-                            {isEditingNasc ? (
-                              <input
-                                autoFocus
-                                value={editValue}
-                                onChange={(e) => setEditValue(e.target.value)}
-                                onBlur={handleSaveCellEdit}
-                                onKeyDown={(e) => e.key === 'Enter' && handleSaveCellEdit()}
-                                style={{ width: '100%', fontSize: 12, padding: '4px 8px', borderRadius: 6, border: '1px solid #2563eb' }}
-                              />
-                            ) : (
-                              <div>
-                                <span>{r.data.aluno_data_nascimento || '-'}</span>
-                                {nascWarning && <div style={{ fontSize: 10, color: '#f59e0b' }}>{nascWarning.message}</div>}
-                              </div>
-                            )}
-                          </td>
+                          {showNascimentoCol && (
+                            <td
+                              onDoubleClick={() => handleStartCellEdit(r.rowIndex, 'aluno_data_nascimento', r.data.aluno_data_nascimento)}
+                              style={{ padding: '8px', cursor: 'pointer' }}
+                            >
+                              {isEditingNasc ? (
+                                <input
+                                  autoFocus
+                                  value={editValue}
+                                  onChange={(e) => setEditValue(e.target.value)}
+                                  onBlur={handleSaveCellEdit}
+                                  onKeyDown={(e) => e.key === 'Enter' && handleSaveCellEdit()}
+                                  style={{ width: '100%', fontSize: 12, padding: '4px 8px', borderRadius: 6, border: '1px solid #2563eb' }}
+                                />
+                              ) : (
+                                <div>
+                                  <span>{r.data.aluno_data_nascimento || '-'}</span>
+                                  {nascWarning && <div style={{ fontSize: 10, color: '#f59e0b' }}>{nascWarning.message}</div>}
+                                </div>
+                              )}
+                            </td>
+                          )}
 
-                          <td style={{ padding: '8px 12px' }}>
-                            {turmaOverrides[r.data.aluno_turma]
-                              ? knownTurmas.find(k => k.id === turmaOverrides[r.data.aluno_turma])?.nome
-                              : r.data.aluno_turma || '-'}
-                          </td>
-                          <td style={{ padding: '8px 12px' }}>{r.data.resp1_nome || '-'}</td>
-                          <td style={{ padding: '8px 12px' }}>{r.data.resp2_nome || '-'}</td>
+                          {showTurmaCol && (
+                            <td style={{ padding: '8px' }}>
+                              {turmaReconciledName ? (
+                                <span style={{ color: '#10b981', fontWeight: 700 }}>{turmaReconciledName}</span>
+                              ) : (
+                                r.data.aluno_turma || '-'
+                              )}
+                            </td>
+                          )}
+
+                          {/* ID do Responsável */}
+                          {showRespCols && (
+                            <>
+                              <td
+                                onDoubleClick={() => hasResp && handleStartCellEdit(r.rowIndex, 'resp_codigo', r.data.resp_codigo)}
+                                style={{ padding: '8px', cursor: hasResp ? 'pointer' : 'default', fontFamily: 'monospace' }}
+                                title={hasResp ? 'Duplo-clique para editar ID do Responsável' : undefined}
+                              >
+                                {isEditingRespCod ? (
+                                  <input
+                                    autoFocus
+                                    value={editValue}
+                                    onChange={(e) => setEditValue(e.target.value)}
+                                    onBlur={handleSaveCellEdit}
+                                    onKeyDown={(e) => e.key === 'Enter' && handleSaveCellEdit()}
+                                    style={{ width: '100%', fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #2563eb' }}
+                                  />
+                                ) : hasResp ? (
+                                  <span style={{
+                                    fontWeight: 700,
+                                    fontSize: 11,
+                                    padding: '2px 6px',
+                                    borderRadius: 6,
+                                    background: r.data.resp_codigo ? 'rgba(16, 185, 129, 0.12)' : 'rgba(148, 163, 184, 0.15)',
+                                    color: r.data.resp_codigo ? '#059669' : 'hsl(var(--text-muted))'
+                                  }}>
+                                    {r.data.resp_codigo || 'auto'}
+                                  </span>
+                                ) : '-'}
+                              </td>
+
+                              {/* Nome do Responsável */}
+                              <td
+                                onDoubleClick={() => hasResp && handleStartCellEdit(r.rowIndex, 'resp_nome', r.data.resp_nome)}
+                                style={{ padding: '8px', cursor: hasResp ? 'pointer' : 'default' }}
+                                title={hasResp ? 'Duplo-clique para editar Nome do Responsável' : undefined}
+                              >
+                                {isEditingRespNome ? (
+                                  <input
+                                    autoFocus
+                                    value={editValue}
+                                    onChange={(e) => setEditValue(e.target.value)}
+                                    onBlur={handleSaveCellEdit}
+                                    onKeyDown={(e) => e.key === 'Enter' && handleSaveCellEdit()}
+                                    style={{ width: '100%', fontSize: 12, padding: '4px 6px', borderRadius: 6, border: '1px solid #2563eb' }}
+                                  />
+                                ) : hasResp ? (
+                                  <div>
+                                    <div style={{ fontWeight: 600 }}>
+                                      {r.data.resp_nome || <span style={{ color: '#f59e0b', fontStyle: 'italic' }}>[Vincular por ID]</span>}
+                                    </div>
+                                    {(r.data.resp_telefone || r.data.resp_email) && (
+                                      <div style={{ fontSize: 10, color: 'hsl(var(--text-muted))' }}>
+                                        {[r.data.resp_telefone, r.data.resp_email].filter(Boolean).join(' • ')}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : '-'}
+                              </td>
+
+                              {/* Parentesco (Select direto por linha) */}
+                              <td style={{ padding: '8px' }}>
+                                {hasResp ? (
+                                  <select
+                                    className="form-input"
+                                    value={respParentesco}
+                                    onChange={(e) => updateRowFieldDirect(r.rowIndex, 'resp_parentesco', e.target.value)}
+                                    style={{ fontSize: 11, padding: '4px 6px', height: 28, fontWeight: 700 }}
+                                  >
+                                    <option value="">Manter / Outro</option>
+                                    {PARENTESCO_OPTIONS.map(opt => (
+                                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                  </select>
+                                ) : '-'}
+                              </td>
+
+                              {/* Perfil: Financeiro / Pedagógico / Retirar (Toggles clicáveis) */}
+                              <td style={{ padding: '8px' }}>
+                                {hasResp ? (
+                                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateRowFieldDirect(r.rowIndex, 'resp_financeiro', !isFin)}
+                                      title="Alternar Responsável Financeiro"
+                                      style={{
+                                        padding: '2px 6px',
+                                        borderRadius: 6,
+                                        fontSize: 10,
+                                        fontWeight: 800,
+                                        cursor: 'pointer',
+                                        border: isFin ? '1px solid #2563eb' : '1px solid hsl(var(--border-subtle))',
+                                        background: isFin ? 'rgba(37, 99, 235, 0.14)' : 'transparent',
+                                        color: isFin ? '#2563eb' : 'hsl(var(--text-muted))'
+                                      }}
+                                    >
+                                      {isFin ? '✓ Fin' : 'Fin'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateRowFieldDirect(r.rowIndex, 'resp_pedagogico', !isPed)}
+                                      title="Alternar Responsável Pedagógico"
+                                      style={{
+                                        padding: '2px 6px',
+                                        borderRadius: 6,
+                                        fontSize: 10,
+                                        fontWeight: 800,
+                                        cursor: 'pointer',
+                                        border: isPed ? '1px solid #7c3aed' : '1px solid hsl(var(--border-subtle))',
+                                        background: isPed ? 'rgba(124, 58, 237, 0.14)' : 'transparent',
+                                        color: isPed ? '#7c3aed' : 'hsl(var(--text-muted))'
+                                      }}
+                                    >
+                                      {isPed ? '✓ Ped' : 'Ped'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateRowFieldDirect(r.rowIndex, 'resp_retirar', !isRet)}
+                                      title={isRet ? 'Autorizado a retirar todos os dias (Dom–Sáb)' : 'Retirada proibida em todos os dias'}
+                                      style={{
+                                        padding: '2px 6px',
+                                        borderRadius: 6,
+                                        fontSize: 10,
+                                        fontWeight: 800,
+                                        cursor: 'pointer',
+                                        border: isRet ? '1px solid #10b981' : '1px solid rgba(239, 68, 68, 0.45)',
+                                        background: isRet ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                                        color: isRet ? '#059669' : '#ef4444'
+                                      }}
+                                    >
+                                      {isRet ? '✓ Retirar' : '✕ Proibido'}
+                                    </button>
+                                  </div>
+                                ) : '-'}
+                              </td>
+                            </>
+                          )}
                         </tr>
                       )
                     })}
                   </tbody>
                 </table>
               </div>
+                )
+              })()}
 
               {/* Botões de Ação do Data Studio */}
               <div style={{ marginTop: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1342,6 +1911,30 @@ export default function ImportarAlunosModal({ isOpen, onClose, onSuccess }: Impo
                       <div style={{ fontSize: 11, fontWeight: 700, color: 'hsl(var(--text-muted))' }}>REJEITADOS / ERROS</div>
                     </div>
                   </div>
+
+                  {/* Detalhes dos Erros diretamente na tela */}
+                  {importSummary.erroDetails.length > 0 && (
+                    <div style={{
+                      maxWidth: 720,
+                      margin: '0 auto 24px',
+                      textAlign: 'left',
+                      background: 'rgba(239, 68, 68, 0.04)',
+                      border: '1px solid rgba(239, 68, 68, 0.25)',
+                      borderRadius: 14,
+                      maxHeight: 200,
+                      overflowY: 'auto',
+                      padding: 12
+                    }}>
+                      <div style={{ fontSize: 12, fontWeight: 800, color: '#ef4444', marginBottom: 8 }}>
+                        Registros não importados ({importSummary.erroDetails.length}):
+                      </div>
+                      {importSummary.erroDetails.map((err, idx) => (
+                        <div key={idx} style={{ fontSize: 11, padding: '4px 0', borderBottom: '1px solid rgba(239, 68, 68, 0.1)' }}>
+                          <b>Linha {err.linha}</b> {err.alunoNome ? `(${err.alunoNome})` : ''}: {err.msg}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Ações Especiais de Segurança e Devolução */}
                   <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>

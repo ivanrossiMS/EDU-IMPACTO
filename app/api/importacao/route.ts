@@ -3,6 +3,11 @@ import { requireStaff, clearAuthGuardCache } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { invalidateAlunosCache, invalidateTurmasCache } from '@/lib/server/turmasGruposCache'
 import { invalidateColaboradoresCache } from '@/lib/server/colaboradoresCache'
+import {
+  cleanIdString,
+  normalizeParentesco,
+  parsePortugueseBoolean,
+} from '@/lib/importacao/normalizers'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,16 +31,17 @@ function normMoney(v: string | number | null | undefined): number {
 // ─── Entity builders ──────────────────────────────────────────────────────────
 
 function buildAluno(m: Record<string, string>) {
+  const codigoClean = cleanIdString(m.codigo || m.matricula || m.id)
   return {
-    id: m.id || crypto.randomUUID(),
+    id: codigoClean || crypto.randomUUID(),
     nome: m.nome || '',
-    matricula: m.matricula || m.codigo || '',
+    matricula: codigoClean || '',
+    codigo: codigoClean || '',
     turma: m.turma || '',
     serie: m.serie || '',
     turno: m.turno || '',
     status: m.situacao || m.status || 'matriculado',
     email: m.email || null,
-    cpf: m.cpf || null,
     data_nascimento: normDate(m.dataNasc || m.data_nascimento || ''),
     telefone: m.telefone || m.celular || null,
     inadimplente: false,
@@ -44,7 +50,8 @@ function buildAluno(m: Record<string, string>) {
     unidade: m.unidade || '',
     foto: null,
     dados: {
-      codigo: m.codigo || m.matricula || '',
+      codigo: codigoClean || '',
+      cpf: m.cpf ? String(m.cpf).replace(/\D/g, '') : '',
       nomeSocial: m.nomeSocial || '',
       rg: m.rg || '',
       nis: m.nis || '',
@@ -314,29 +321,72 @@ export async function POST(request: Request) {
       for (const [i, m] of rows.entries()) {
         if (!m.nome?.trim()) { erros++; erroDetails.push({ linha: i + 2, msg: 'Nome obrigatório' }); continue }
         const respRow = buildResponsavel(m)
+        const respCod = cleanIdString(m.id || m.codigo)
+        if (respCod) {
+          respRow.id = respCod
+          respRow.codigo = respCod
+        }
 
-        // Checar por CPF ou nome
+        // Checar por ID, Código ou CPF
         let existeId: string | null = null
-        if (respRow.cpf) {
-          const { data: ex } = await supabase.from('responsaveis').select('id').eq('dados->>cpf', respRow.cpf).maybeSingle()
-          if (ex) { existeId = ex.id; atualizados++ } else { inseridos++ }
-        } else { inseridos++ }
-        if (existeId) respRow.id = existeId
+        if (respCod) {
+          const { data: exCod } = await supabase
+            .from('responsaveis')
+            .select('id')
+            .or(`id.eq."${respCod}",codigo.eq."${respCod}"`)
+            .limit(1)
+            .maybeSingle()
+          if (exCod) existeId = exCod.id
+        }
+        if (!existeId && respRow.cpf) {
+          const { data: ex } = await supabase
+            .from('responsaveis')
+            .select('id')
+            .eq('dados->>cpf', respRow.cpf)
+            .limit(1)
+            .maybeSingle()
+          if (ex) existeId = ex.id
+        }
+        if (existeId) {
+          respRow.id = existeId
+          atualizados++
+        } else {
+          inseridos++
+        }
 
         const { cpf: _cpf, ...cleanRespRow } = respRow
-        await supabase.from('responsaveis').upsert(cleanRespRow)
+        const { error: respUpsertErr } = await supabase.from('responsaveis').upsert(cleanRespRow)
+        if (respUpsertErr) {
+          erros++
+          erroDetails.push({ linha: i + 2, msg: `Erro ao salvar responsável: ${respUpsertErr.message}` })
+          continue
+        }
 
         // Vincular ao aluno se codigoAluno informado
-        if (m.codigoAluno) {
-          const { data: aluno } = await supabase.from('alunos').select('id').eq('matricula', m.codigoAluno).maybeSingle()
+        const codAlunoClean = cleanIdString(m.codigoAluno)
+        if (codAlunoClean) {
+          const { data: aluno } = await supabase
+            .from('alunos')
+            .select('id')
+            .or(`id.eq."${codAlunoClean}",matricula.eq."${codAlunoClean}",codigo.eq."${codAlunoClean}"`)
+            .limit(1)
+            .maybeSingle()
           if (aluno) {
-            await supabase.from('aluno_responsavel').upsert({
+            const isFin = parsePortugueseBoolean(m.respFinanceiro) ?? false
+            const isPed = parsePortugueseBoolean(m.respPedagogico) ?? !isFin
+            const parentescoNorm = normalizeParentesco(m.parentesco, 'outro')
+            const { error: linkErr } = await supabase.from('aluno_responsavel').upsert({
               aluno_id: aluno.id,
               responsavel_id: respRow.id,
-              parentesco: m.parentesco || 'Outro',
-              resp_financeiro: (m.respFinanceiro || '').toLowerCase() === 'sim',
-              resp_pedagogico: (m.respPedagogico || '').toLowerCase() === 'sim',
+              parentesco: parentescoNorm,
+              resp_financeiro: isFin,
+              resp_pedagogico: isPed,
+              resp_outro: !isFin && !isPed,
             })
+            if (linkErr) {
+              erros++
+              erroDetails.push({ linha: i + 2, msg: `Erro ao vincular aluno ${codAlunoClean}: ${linkErr.message}` })
+            }
           }
         }
       }

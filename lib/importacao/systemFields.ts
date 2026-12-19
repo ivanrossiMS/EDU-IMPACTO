@@ -6,259 +6,228 @@ export const SYSTEM_FIELDS: SystemFieldDef[] = [
     value: 'aluno_codigo',
     label: 'Matrícula / ID Aluno',
     category: 'aluno',
-    aliases: ['matricula', 'ra', 'codigo', 'cod', 'id_aluno', 'rm', 'cd_aluno', 'cod_aluno', 'num_matricula', 'id aluno', 'id', 'matr']
+    aliases: [
+      'matricula', 'id matricula', 'id aluno', 'id do aluno', 'codigo aluno', 'codigo do aluno',
+      'cod aluno', 'cd_aluno', 'cod_aluno', 'id_aluno', 'num_matricula', 'numero matricula',
+      'ra', 'rm', 'codigo do sistema', 'cod sistema', 'codigo', 'cod', 'matr', 'id'
+    ]
   },
   {
     value: 'aluno_nome',
     label: 'Nome Completo do Aluno',
     category: 'aluno',
     required: true,
-    aliases: ['nome completo aluno', 'nome do aluno', 'nome aluno', 'aluno', 'estudante', 'nm_aluno', 'nome completo', 'nome', 'discente']
+    aliases: [
+      'nome completo aluno', 'nome completo do aluno', 'nome do aluno', 'nome aluno',
+      'aluno', 'estudante', 'discente', 'nm_aluno', 'nome completo', 'nome'
+    ]
   },
   {
     value: 'aluno_data_nascimento',
     label: 'Data de Nascimento Aluno',
     category: 'aluno',
-    aliases: ['data nascimento', 'data de nascimento', 'nascimento', 'dt_nasc', 'dtnasc', 'dt_nascimento', 'data_nasc', 'aniversario', 'data nascimento aluno']
+    aliases: [
+      'data nascimento aluno', 'data de nascimento aluno', 'data de nascimento do aluno',
+      'data nascimento', 'data de nascimento', 'nascimento', 'dt_nasc', 'dtnasc',
+      'dt_nascimento', 'data_nasc', 'data nasc', 'aniversario'
+    ]
   },
   {
-    value: 'aluno_sexo',
-    label: 'Sexo / Gênero Aluno',
+    value: 'aluno_rga',
+    label: 'RGA / Registro Acadêmico',
     category: 'aluno',
-    aliases: ['sexo', 'genero', 'sx', 'sexo aluno', 'genero aluno']
+    aliases: ['rga', 'rga aluno', 'registro academico']
   },
   {
-    value: 'aluno_cpf',
-    label: 'CPF Aluno',
+    value: 'aluno_idCenso',
+    label: 'ID Censo / INEP',
     category: 'aluno',
-    aliases: ['cpf aluno', 'cpf do aluno', 'cpf estudante', 'cpf']
+    aliases: ['id censo', 'censo', 'inep', 'id_censo', 'codigo inep']
   },
   {
-    value: 'aluno_rg',
-    label: 'RG Aluno',
+    value: 'aluno_cor_raca',
+    label: 'Cor / Raça Aluno',
     category: 'aluno',
-    aliases: ['rg aluno', 'rg do aluno', 'rg']
+    aliases: ['cor raca', 'raca cor', 'cor/raca', 'raca/cor', 'cor', 'raca']
   },
   {
     value: 'aluno_telefone',
     label: 'Telefone / Celular Aluno',
     category: 'aluno',
-    aliases: ['telefone aluno', 'celular aluno', 'tel aluno', 'cel aluno', 'contato aluno', 'whatsapp aluno', 'fone aluno', 'celular']
+    aliases: [
+      'telefone aluno', 'telefone do aluno', 'celular aluno', 'celular do aluno',
+      'tel aluno', 'cel aluno', 'contato aluno', 'whatsapp aluno', 'fone aluno',
+      'telefone', 'celular'
+    ]
   },
   {
     value: 'aluno_email',
     label: 'E-mail Aluno',
     category: 'aluno',
-    aliases: ['email aluno', 'e-mail aluno', 'mail aluno', 'email', 'e-mail']
+    aliases: [
+      'email aluno', 'e-mail aluno', 'email do aluno', 'e-mail do aluno',
+      'mail aluno', 'email', 'e-mail', 'e mail'
+    ]
   },
   {
     value: 'aluno_turma',
     label: 'Turma (ex: 5º Ano A)',
     category: 'aluno',
-    aliases: ['turma', 'classe', 'turma atual', 'cod_turma', 'sigla_turma', 'turma aluno']
+    aliases: [
+      'nome da turma', 'turma atual', 'turma aluno', 'turma do aluno',
+      'cod_turma', 'sigla_turma', 'turma', 'classe'
+    ]
   },
   {
     value: 'aluno_serie',
     label: 'Série / Ano Escolar',
     category: 'aluno',
-    aliases: ['serie', 'ano escolar', 'ano serie', 'grau', 'etapa ano', 'ano']
+    aliases: ['serie', 'serie/ano', 'ano escolar', 'ano serie', 'grau', 'etapa ano']
   },
   {
     value: 'aluno_segmento',
     label: 'Segmento (ex: Fundamental I)',
     category: 'aluno',
-    aliases: ['segmento', 'nivel', 'etapa', 'ciclo', 'segmento escolar']
+    aliases: ['segmento', 'segmento escolar', 'nivel', 'etapa', 'ciclo']
   },
   {
     value: 'aluno_turno',
     label: 'Turno (Matutino / Vespertino)',
     category: 'aluno',
-    aliases: ['turno', 'periodo', 'horario', 'turno aluno']
+    aliases: ['turno', 'turno aluno', 'periodo', 'horario']
   },
   {
     value: 'aluno_ano_letivo',
     label: 'Ano Letivo',
     category: 'aluno',
-    aliases: ['ano letivo', 'ano_letivo', 'exercicio', 'ano exercicio']
+    aliases: ['ano letivo', 'ano_letivo', 'exercicio', 'ano exercicio', 'ano']
   },
   {
     value: 'aluno_ativo',
-    label: 'Aluno Ativo (Sim/Não)',
+    label: 'Aluno Ativo / Status (Sim/Não)',
     category: 'aluno',
-    aliases: ['aluno ativo', 'ativo', 'status', 'situacao', 'status matricula', 'sit_matr', 'matriculado']
+    aliases: [
+      'aluno ativo sim nao', 'aluno ativo', 'ativo', 'status', 'situacao',
+      'status matricula', 'sit_matr', 'matriculado'
+    ]
   },
   {
     value: 'aluno_autorizadoSairSozinho',
     label: 'Pode Sair Sozinho (Sim/Não)',
     category: 'aluno',
-    aliases: ['pode sair sozinho', 'sair sozinho', 'pode sair', 'saida desacompanhada', 'autorizado sair sozinho', 'saida sozinho']
+    aliases: [
+      'pode sair sozinho sim nao', 'pode sair sozinho', 'autorizado sair sozinho',
+      'sair sozinho', 'pode sair', 'saida desacompanhada', 'saida sozinho'
+    ]
   },
   {
     value: 'aluno_isIntegralIntermediario',
-    label: 'Integral / Intermediário',
+    label: 'Integral / Intermediário (Sim/Não)',
     category: 'aluno',
-    aliases: ['integral/intermediario', 'integral', 'intermediario', 'periodo integral', 'modalidade']
+    aliases: [
+      'integral intermediario sim nao', 'integral intermediario', 'integral/intermediario',
+      'integral', 'intermediario', 'periodo integral', 'modalidade'
+    ]
+  },
+  {
+    value: 'aluno_obs',
+    label: 'Observações do Aluno',
+    category: 'aluno',
+    aliases: ['obs', 'observacoes', 'observacao', 'observacoes do aluno']
   },
 
-  // --- ENDEREÇO ---
+  // --- RESPONSÁVEL (GENÉRICO: PAI / MÃE / OUTRO) ---
   {
-    value: 'aluno_cep',
-    label: 'CEP',
-    category: 'endereco',
-    aliases: ['cep', 'cep endereco', 'cep aluno', 'cd_cep']
+    value: 'resp_codigo',
+    label: 'ID / Código do Responsável',
+    category: 'resp',
+    aliases: [
+      'id responsavel', 'id do responsavel', 'codigo responsavel', 'codigo do responsavel',
+      'cod responsavel', 'id resp', 'codigo resp', 'cod resp', 'resp id', 'responsavel id',
+      'id_resp', 'cod_resp', 'id resp 1', 'id do resp 1', 'codigo resp 1',
+      'id mae', 'id da mae', 'mae id', 'codigo mae', 'cod mae',
+      'id pai', 'id do pai', 'pai id', 'codigo pai', 'cod pai',
+      'fin id', 'ped id', 'id responsavel financeiro', 'id responsavel pedagogico', 'id 2'
+    ]
   },
   {
-    value: 'aluno_endereco',
-    label: 'Logradouro / Endereço',
-    category: 'endereco',
-    aliases: ['logradouro/endereco', 'logradouro', 'endereco', 'rua', 'end', 'endereco aluno']
+    value: 'resp_nome',
+    label: 'Nome do Responsável',
+    category: 'resp',
+    aliases: [
+      'nome responsavel', 'nome do responsavel', 'responsavel', 'nome resp', 'nome do resp', 'resp',
+      'nome mae', 'nome da mae', 'mae', 'filiacao 1', 'filiacao mae', 'nm_mae',
+      'nome pai', 'nome do pai', 'pai', 'filiacao 2', 'filiacao pai', 'nm_pai',
+      'fin nome', 'ped nome', 'responsavel financeiro', 'responsavel pedagogico',
+      'nome responsavel financeiro', 'nome responsavel pedagogico'
+    ]
   },
   {
-    value: 'aluno_numero',
-    label: 'Número Endereço',
-    category: 'endereco',
-    aliases: ['numero endereco', 'numero', 'num', 'nro']
+    value: 'resp_parentesco',
+    label: 'Parentesco (Pai / Mãe / Outro)',
+    category: 'resp',
+    aliases: [
+      'parentesco', 'grau de parentesco', 'grau parentesco',
+      'parentesco responsavel', 'parentesco do responsavel', 'parentesco resp',
+      'parentesco 1', 'parentesco 2', 'parentesco mae', 'parentesco pai',
+      'fin parentesco', 'ped parentesco', 'vinculo'
+    ]
   },
   {
-    value: 'aluno_bairro',
-    label: 'Bairro',
-    category: 'endereco',
-    aliases: ['bairro', 'bair', 'bairro aluno']
+    value: 'resp_telefone',
+    label: 'Telefone / Celular do Responsável',
+    category: 'resp',
+    aliases: [
+      'telefone responsavel', 'telefone do responsavel', 'celular responsavel', 'celular do responsavel',
+      'telefone resp', 'celular resp', 'tel resp', 'whatsapp resp', 'whatsapp responsavel',
+      'telefone mae', 'celular mae', 'telefone pai', 'celular pai',
+      'fin telefone', 'ped telefone'
+    ]
   },
   {
-    value: 'aluno_cidade',
-    label: 'Cidade',
-    category: 'endereco',
-    aliases: ['cidade', 'municipio', 'cidade aluno']
+    value: 'resp_email',
+    label: 'E-mail do Responsável',
+    category: 'resp',
+    aliases: [
+      'email responsavel', 'e-mail responsavel', 'email do responsavel',
+      'email resp', 'e-mail resp', 'email mae', 'email pai',
+      'fin e mail', 'fin email', 'ped e mail', 'ped email'
+    ]
   },
   {
-    value: 'aluno_uf',
-    label: 'Estado (UF)',
-    category: 'endereco',
-    aliases: ['estado (uf)', 'uf', 'estado', 'uf aluno']
-  },
-
-  // --- MÃE / RESPONSÁVEL 1 ---
-  {
-    value: 'resp1_nome',
-    label: 'Nome Mãe / Resp. 1',
-    category: 'resp1',
-    aliases: ['nome mae', 'mae', 'nome da mae', 'filiacao 1', 'nm_mae', 'resp 1', 'responsavel 1', 'nome resp 1', 'nome responsavel 1', 'nome responsavel', 'filiacao mae']
+    value: 'resp_rfid',
+    label: 'RFID / Cartão do Responsável',
+    category: 'resp',
+    aliases: [
+      'rfid responsavel', 'rfid resp', 'rfid', 'cartao responsavel', 'cracha responsavel',
+      'rfid mae', 'rfid pai', 'fin rfid', 'ped rfid'
+    ]
   },
   {
-    value: 'resp1_parentesco',
-    label: 'Parentesco Resp. 1 (ex: Mãe)',
-    category: 'resp1',
-    aliases: ['parentesco mae', 'parentesco 1', 'grau 1', 'parentesco resp 1', 'parentesco']
+    value: 'resp_financeiro',
+    label: 'É Responsável Financeiro? (Sim/Não)',
+    category: 'resp',
+    aliases: [
+      'responsavel financeiro sim nao', 'resp financeiro sim nao', 'e responsavel financeiro',
+      'resp financeiro', 'financeiro', 'financeiro sim nao', 'resp 1 financeiro', 'resp 2 financeiro'
+    ]
   },
   {
-    value: 'resp1_cpf',
-    label: 'CPF Mãe / Resp. 1',
-    category: 'resp1',
-    aliases: ['cpf mae', 'cpf da mae', 'cpf resp 1', 'cpf responsavel 1', 'cpf resp', 'cpf responsavel']
+    value: 'resp_pedagogico',
+    label: 'É Responsável Pedagógico? (Sim/Não)',
+    category: 'resp',
+    aliases: [
+      'responsavel pedagogico sim nao', 'resp pedagogico sim nao', 'e responsavel pedagogico',
+      'resp pedagogico', 'pedagogico', 'pedagogico sim nao', 'resp 1 pedagogico', 'resp 2 pedagogico'
+    ]
   },
   {
-    value: 'resp1_telefone',
-    label: 'Telefone/Celular Mãe / Resp. 1',
-    category: 'resp1',
-    aliases: ['telefone mae', 'celular mae', 'tel mae', 'cel mae', 'fone mae', 'whatsapp mae', 'celular resp 1', 'telefone resp 1', 'tel resp 1', 'telefone resp', 'celular resp']
-  },
-  {
-    value: 'resp1_email',
-    label: 'E-mail Mãe / Resp. 1',
-    category: 'resp1',
-    aliases: ['email mae', 'e-mail mae', 'email resp 1', 'email responsavel 1', 'email resp', 'email responsavel']
-  },
-  {
-    value: 'resp1_profissao',
-    label: 'Profissão Mãe / Resp. 1',
-    category: 'resp1',
-    aliases: ['profissao mae', 'profissao 1', 'profissao resp 1', 'ocupacao mae', 'profissao']
-  },
-  {
-    value: 'resp1_rfid',
-    label: 'RFID / Cartão Resp. 1',
-    category: 'resp1',
-    aliases: ['rfid mae', 'rfid 1', 'cartao mae', 'cracha mae', 'rfid', 'rfid resp 1']
-  },
-  {
-    value: 'resp1_financeiro',
-    label: 'Resp. 1 é Financeiro? (Sim/Não)',
-    category: 'resp1',
-    aliases: ['resp financeiro 1', 'financeiro mae', 'financeiro 1', 'resp financeiro', 'financeiro']
-  },
-  {
-    value: 'resp1_pedagogico',
-    label: 'Resp. 1 é Pedagógico? (Sim/Não)',
-    category: 'resp1',
-    aliases: ['resp pedagogico 1', 'pedagogico mae', 'pedagogico 1', 'resp pedagogico', 'pedagogico']
-  },
-  {
-    value: 'resp1_retirar',
-    label: 'Resp. 1 Autorizado Retirar? (Sim/Não)',
-    category: 'resp1',
-    aliases: ['autorizado retirar mae', 'autorizado retirar 1', 'retirar mae', 'retirada 1', 'autorizado retirar']
-  },
-
-  // --- PAI / RESPONSÁVEL 2 ---
-  {
-    value: 'resp2_nome',
-    label: 'Nome Pai / Resp. 2',
-    category: 'resp2',
-    aliases: ['nome pai', 'pai', 'nome do pai', 'filiacao 2', 'nm_pai', 'resp 2', 'responsavel 2', 'nome resp 2', 'nome responsavel 2', 'filiacao pai']
-  },
-  {
-    value: 'resp2_parentesco',
-    label: 'Parentesco Resp. 2 (ex: Pai)',
-    category: 'resp2',
-    aliases: ['parentesco pai', 'parentesco 2', 'grau 2', 'parentesco resp 2']
-  },
-  {
-    value: 'resp2_cpf',
-    label: 'CPF Pai / Resp. 2',
-    category: 'resp2',
-    aliases: ['cpf pai', 'cpf do pai', 'cpf resp 2', 'cpf responsavel 2']
-  },
-  {
-    value: 'resp2_telefone',
-    label: 'Telefone/Celular Pai / Resp. 2',
-    category: 'resp2',
-    aliases: ['telefone pai', 'celular pai', 'tel pai', 'cel pai', 'fone pai', 'whatsapp pai', 'celular resp 2', 'telefone resp 2', 'tel resp 2']
-  },
-  {
-    value: 'resp2_email',
-    label: 'E-mail Pai / Resp. 2',
-    category: 'resp2',
-    aliases: ['email pai', 'e-mail pai', 'email resp 2', 'email responsavel 2']
-  },
-  {
-    value: 'resp2_profissao',
-    label: 'Profissão Pai / Resp. 2',
-    category: 'resp2',
-    aliases: ['profissao pai', 'profissao 2', 'profissao resp 2']
-  },
-  {
-    value: 'resp2_rfid',
-    label: 'RFID / Cartão Resp. 2',
-    category: 'resp2',
-    aliases: ['rfid pai', 'rfid 2', 'cartao pai', 'cracha pai']
-  },
-  {
-    value: 'resp2_financeiro',
-    label: 'Resp. 2 é Financeiro? (Sim/Não)',
-    category: 'resp2',
-    aliases: ['resp financeiro 2', 'financeiro pai', 'financeiro 2']
-  },
-  {
-    value: 'resp2_pedagogico',
-    label: 'Resp. 2 é Pedagógico? (Sim/Não)',
-    category: 'resp2',
-    aliases: ['resp pedagogico 2', 'pedagogico pai', 'pedagogico 2']
-  },
-  {
-    value: 'resp2_retirar',
-    label: 'Resp. 2 Autorizado Retirar? (Sim/Não)',
-    category: 'resp2',
-    aliases: ['autorizado retirar pai', 'autorizado retirar 2', 'retirar pai', 'retirada 2']
+    value: 'resp_retirar',
+    label: 'Autorizado Retirar? (Sim/Não)',
+    category: 'resp',
+    aliases: [
+      'autorizado retirar sim nao', 'autorizado retirar', 'pode retirar',
+      'autorizacao retirada', 'retirada', 'retirar'
+    ]
   }
 ]

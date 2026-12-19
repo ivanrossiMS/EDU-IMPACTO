@@ -1,7 +1,7 @@
 export interface SystemFieldDef {
   value: string
   label: string
-  category: 'aluno' | 'resp1' | 'resp2' | 'endereco' | 'geral'
+  category: 'aluno' | 'resp' | 'geral'
   required?: boolean
   description?: string
   aliases: string[]
