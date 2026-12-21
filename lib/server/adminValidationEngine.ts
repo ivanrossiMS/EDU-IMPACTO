@@ -2,6 +2,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { listarContratos } from '@/lib/server/matriculaDigitalRepository'
 import {
   calculateAuditTrailHash,
+  getPublicValidationUrl,
   maskCpf,
 } from '@/lib/contracts/cryptoSignature'
 import {
@@ -1299,7 +1300,8 @@ async function loadIrpfAndDocsRecords(): Promise<ValidationRecordItem[]> {
       const seal = sealByDocId.get(String(doc.id))
       const aluno = alunoMap.get(String(doc.aluno_id || ''))
       const protocolo = seal?.protocolo || `DOC-${String(doc.id).slice(0, 8).toUpperCase()}`
-      const hasHash = Boolean(seal?.hashSha256)
+      const hashPrincipal = seal?.hashPdfFinalSha256 || seal?.hashSha256 || null
+      const hasHash = Boolean(hashPrincipal)
 
       items.push({
         id: `doc_escolar:${doc.id}`,
@@ -1313,25 +1315,38 @@ async function loadIrpfAndDocsRecords(): Promise<ValidationRecordItem[]> {
         documentoMascarado: '—',
         valor: null,
         dataEmissao: safeIso(doc.data_emissao),
-        statusOriginal: hasHash ? 'selado' : 'emitido',
+        statusOriginal: seal?.hashPdfFinalSha256 ? 'selado_pkcs7' : hasHash ? 'selado' : 'emitido',
         verdict: 'autentico',
-        verdictLabel: hasHash ? 'Emitido com SHA-256' : 'Emissão Registrada',
-        verdictDetalhes: hasHash
+        verdictLabel: seal?.hashPdfFinalSha256
+          ? 'Selado PKCS#7 + SHA-256'
+          : hasHash
+          ? 'Emitido com SHA-256'
+          : 'Emissão Registrada',
+        verdictDetalhes: seal?.hashPdfFinalSha256
+          ? 'Documento escolar assinado com certificado digital PKCS#7 (/ByteRange) e hash SHA-256.'
+          : hasHash
           ? 'Documento escolar emitido pela Secretaria com protocolo e hash SHA-256.'
           : 'Emissão histórica registrada na Secretaria (anterior à selagem SHA-256).',
-        hashPrincipal: seal?.hashSha256 || null,
-        hashesExtras: seal?.hashSha256
-          ? [{ label: 'Hash SHA-256 do Conteúdo', value: String(seal.hashSha256), status: 'ok' }]
-          : [{ label: 'ID Registro Secretaria', value: String(doc.id), status: 'info' }],
+        hashPrincipal,
+        hashesExtras: [
+          ...(seal?.hashPdfFinalSha256
+            ? [{ label: 'Hash PDF Final (PKCS#7 SHA-256)', value: String(seal.hashPdfFinalSha256), status: 'ok' as const }]
+            : []),
+          ...(seal?.hashSha256
+            ? [{ label: 'Hash SHA-256 do Conteúdo', value: String(seal.hashSha256), status: 'ok' as const }]
+            : [{ label: 'ID Registro Secretaria', value: String(doc.id), status: 'info' as const }]),
+        ],
         integridadeCalculada: {
           verificado: hasHash,
           integro: hasHash ? true : null,
-          detalhe: hasHash
+          detalhe: seal?.hashPdfFinalSha256
+            ? 'PDF protegido por assinatura digital PKCS#7 e hash SHA-256.'
+            : hasHash
             ? 'Conteúdo protegido por hash criptográfico SHA-256.'
             : 'Registro legado sem hash SHA-256 associado.',
         },
-        qrUrl: null,
-        publicPortalUrl: null,
+        qrUrl: seal?.validationUrl || (seal?.protocolo ? getPublicValidationUrl(seal.protocolo) : null),
+        publicPortalUrl: seal?.protocolo ? getPublicValidationUrl(seal.protocolo) : null,
         ipAddress: seal?.ip || null,
         metadados: { ...doc, seal: seal || null, aluno: aluno || null },
       })

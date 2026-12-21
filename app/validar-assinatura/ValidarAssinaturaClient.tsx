@@ -17,6 +17,7 @@ import {
 
 interface DossierData {
   valido: boolean
+  tipoDossier?: 'contrato' | 'documento_escolar'
   status: string
   statusDescricao: string
   protocolo: string
@@ -541,15 +542,15 @@ export function ValidarAssinaturaClient({
                     </div>
                     <div>
                       <h3 className="text-xs sm:text-[13.5px] font-extrabold text-slate-900 m-0 leading-tight">
-                        Signatário / Contratante
+                        {dossier.tipoDossier === 'documento_escolar' ? 'Emissor & Beneficiário' : 'Signatário / Contratante'}
                       </h3>
                       <span className="text-[10.5px] sm:text-[11px] text-emerald-700 font-bold block mt-0.5">
-                        Identificação OTP Multicanal • LGPD Protegido
+                        {dossier.tipoDossier === 'documento_escolar' ? 'Secretaria Escolar Autenticada • LGPD' : 'Identificação OTP Multicanal • LGPD Protegido'}
                       </span>
                     </div>
                   </div>
                   <span className="text-[10px] text-emerald-800 bg-white border border-emerald-200 px-2 py-0.5 rounded-md font-bold font-mono">
-                    AUTENTICAÇÃO VÁLIDA
+                    {dossier.tipoDossier === 'documento_escolar' ? 'EMISSÃO OFICIAL' : 'AUTENTICAÇÃO VÁLIDA'}
                   </span>
                 </div>
 
@@ -558,25 +559,33 @@ export function ValidarAssinaturaClient({
                     {dossier.responsavelNomeMascarado || dossier.responsavelNome}
                   </div>
                   <div className="text-xs sm:text-[13px] text-slate-600 mt-1">
-                    CPF: {dossier.responsavelCpfMascarado} • ({dossier.responsavelParentesco})
+                    {dossier.tipoDossier === 'documento_escolar'
+                      ? `${dossier.responsavelParentesco}`
+                      : `CPF: ${dossier.responsavelCpfMascarado} • (${dossier.responsavelParentesco})`}
                   </div>
-                  <div className="text-[11.5px] sm:text-xs text-slate-500 mt-0.5">
-                    E-mail: {dossier.responsavelEmailMascarado || 'Protegido'} • Tel: {dossier.responsavelTelefoneMascarado || 'Protegido'}
-                  </div>
+                  {dossier.tipoDossier !== 'documento_escolar' && (
+                    <div className="text-[11.5px] sm:text-xs text-slate-500 mt-0.5">
+                      E-mail: {dossier.responsavelEmailMascarado || 'Protegido'} • Tel: {dossier.responsavelTelefoneMascarado || 'Protegido'}
+                    </div>
+                  )}
 
                   {/* Assinatura do Contratante que saiu no documento */}
-                  {renderAssinaturaNoDocumento(
-                    dossier.responsavelNome || dossier.responsavelNomeMascarado,
-                    dossier.responsavelEstiloCaligrafico,
-                    dossier.responsavelAssinaturaBase64,
-                    dossier.dataAssinatura
-                  )}
+                  {dossier.tipoDossier !== 'documento_escolar' &&
+                    renderAssinaturaNoDocumento(
+                      dossier.responsavelNome || dossier.responsavelNomeMascarado,
+                      dossier.responsavelEstiloCaligrafico,
+                      dossier.responsavelAssinaturaBase64,
+                      dossier.dataAssinatura
+                    )}
 
                   <div className="text-xs sm:text-[13px] text-slate-800 mt-2.5 pt-2.5 border-t border-slate-100">
                     Estudante Titular: <strong>{dossier.alunoNome}</strong> ({dossier.alunoSerieTurma || 'Regular'})
                   </div>
                   <div className="text-[11px] sm:text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 p-2 sm:px-3 sm:py-2 rounded-lg mt-2.5 inline-flex items-center gap-1.5 font-semibold">
-                    <CheckCircle2 size={13} className="text-emerald-600 shrink-0" /> Confirmação OTP efetuada em: {formatDate(dossier.dataAssinatura)}
+                    <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />{' '}
+                    {dossier.tipoDossier === 'documento_escolar'
+                      ? `Emitido e selado em: ${formatDate(dossier.dataAssinatura)}`
+                      : `Confirmação OTP efetuada em: ${formatDate(dossier.dataAssinatura)}`}
                   </div>
 
                   {dossier.metadadosTecnicos && (

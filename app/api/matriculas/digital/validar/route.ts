@@ -43,6 +43,12 @@ export async function GET(request: Request) {
     }
 
     if (!contrato) {
+      const { montarDossierDocumentoEscolar } = await import('@/lib/server/documentoEscolarValidation')
+      const docEscolarDossier = await montarDossierDocumentoEscolar(protocolo || hash || '')
+      if (docEscolarDossier) {
+        return NextResponse.json(docEscolarDossier)
+      }
+
       return NextResponse.json(
         {
           valido: false,
@@ -216,6 +222,29 @@ export async function POST(request: Request) {
     const contrato = await buscarContratoPorHash(hashParaVerificar)
 
     if (!contrato) {
+      const { buscarDocumentoEscolarPorCodigoOuHash } = await import('@/lib/server/documentoEscolarValidation')
+      const docEscolar = await buscarDocumentoEscolarPorCodigoOuHash(hashParaVerificar)
+      if (docEscolar) {
+        const d = docEscolar.dados_novos || {}
+        const isMatchFinal = String(d.hashPdfFinalSha256 || '').toUpperCase() === hashParaVerificar.toUpperCase()
+        return NextResponse.json({
+          valido: true,
+          inalterado: isMatchFinal || String(d.hashSha256 || '').toUpperCase() === hashParaVerificar.toUpperCase(),
+          tipoCorrespondencia: isMatchFinal ? 'DOCUMENTO_ESCOLAR_PKCS7' : 'DOCUMENTO_ESCOLAR_CONTEUDO',
+          protocolo: d.protocolo || docEscolar.registro_id,
+          alunoNome: d.aluno_nome || 'Aluno',
+          responsavelNomeMascarado: d.emitido_por || 'Secretaria Escolar',
+          documentoOriginalHash: d.hashSha256 || '',
+          documentoAssinadoHash: d.hashPdfFinalSha256 || d.hashSha256 || '',
+          trilhaAuditoriaHash: d.trilhaAuditoriaHash || '',
+          hashVerificado: hashParaVerificar,
+          status: 'assinado',
+          mensagem: isMatchFinal
+            ? 'AUTENTICIDADE COMPROVADA: Este PDF corresponde exatamente ao documento oficial da Secretaria selado com assinatura criptográfica PKCS#7.'
+            : 'AUTENTICIDADE COMPROVADA: Hash corresponde ao documento oficial emitido pela Secretaria Escolar.',
+        })
+      }
+
       return NextResponse.json({
         valido: false,
         inalterado: false,

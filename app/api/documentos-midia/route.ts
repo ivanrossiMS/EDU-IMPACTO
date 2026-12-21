@@ -5,6 +5,56 @@ import { createClient } from '@supabase/supabase-js'
 
 export const dynamic = 'force-dynamic'
 
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+}
+
+export async function GET(req: NextRequest) {
+  const { errorResponse } = await requireStaff(req)
+  if (errorResponse) return errorResponse
+
+  const rawName = req.nextUrl.searchParams.get('name') || ''
+  const safeName = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '_')
+  if (!safeName || safeName === 'margins_config.json' || safeName === '.emptyFolderPlaceholder') {
+    return NextResponse.json({ error: 'Arquivo inválido' }, { status: 400 })
+  }
+
+  const supabase = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
+
+  try {
+    const { data, error } = await supabase.storage
+      .from('documentos')
+      .download(`timbrados/${safeName}`)
+
+    if (error || !data) {
+      return NextResponse.json({ error: error?.message || 'Timbrado não encontrado' }, { status: 404 })
+    }
+
+    const ext = path.extname(safeName).toLowerCase()
+    const contentType = data.type || MIME_BY_EXT[ext] || 'application/octet-stream'
+    const arrayBuffer = await data.arrayBuffer()
+
+    return new NextResponse(arrayBuffer, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'private, max-age=3600',
+      },
+    })
+  } catch (error: any) {
+    console.error('[API Documentos Midia GET]', error)
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+}
+
 export async function POST(req: NextRequest) {
   const { errorResponse } = await requireStaff(req)
   if (errorResponse) return errorResponse
@@ -83,6 +133,36 @@ export async function POST(req: NextRequest) {
       if (error) throw error
       
       return NextResponse.json({ success: true, fileName })
+    }
+
+    if (action === 'upload_temp_pdf') {
+      const file = formData.get('file') as File
+      if (!file) throw new Error('Nenhum PDF enviado')
+      if (file.size > 15 * 1024 * 1024) {
+        return NextResponse.json({ error: 'Arquivo excede o limite de 15 MB' }, { status: 400 })
+      }
+
+      const rawBase = path.basename(file.name || 'documento.pdf').replace(/[^a-zA-Z0-9._-]/g, '_')
+      const safeBaseName = rawBase.toLowerCase().endsWith('.pdf') ? rawBase : `${rawBase}.pdf`
+      const objectPath = `temp_pdfs/${Date.now()}_${safeBaseName}`
+
+      const buffer = Buffer.from(await file.arrayBuffer())
+      const { error: uploadError } = await supabase.storage.from('documentos').upload(objectPath, buffer, {
+        contentType: 'application/pdf',
+        cacheControl: '300',
+        upsert: false,
+      })
+      if (uploadError) throw uploadError
+
+      const { data: signedData, error: signedError } = await supabase.storage
+        .from('documentos')
+        .createSignedUrl(objectPath, 300, { download: safeBaseName })
+
+      if (signedError || !signedData?.signedUrl) {
+        throw signedError || new Error('Falha ao gerar link temporário do PDF')
+      }
+
+      return NextResponse.json({ success: true, url: signedData.signedUrl, fileName: safeBaseName })
     }
 
     return NextResponse.json({ error: 'Ação inválida' }, { status: 400 })

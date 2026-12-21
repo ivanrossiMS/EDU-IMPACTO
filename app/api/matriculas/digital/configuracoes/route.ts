@@ -155,6 +155,8 @@ export async function GET(request: Request) {
         email: String(s.email || '').trim(),
         telefone: String(s.telefone || '').trim(),
         padrao: Boolean(s.padrao),
+        assinaturaBase64: s.assinaturaBase64 || null,
+        estiloCaligrafico: s.estiloCaligrafico || 'classica',
       }))
 
       if (!signatarios.some((s: any) => s.padrao)) {

@@ -155,6 +155,24 @@ export async function GET(request: Request, { params }: Props) {
       }
 
       if (!contrato) {
+        const lookupKey = clean || protocoloParam || hashParam
+        if (lookupKey) {
+          const { baixarPdfDocumentoEscolar } = await import('@/lib/server/documentoEscolarValidation')
+          const docEscolarPdf = await baixarPdfDocumentoEscolar(lookupKey)
+          if (docEscolarPdf) {
+            const disp = isDownload ? 'attachment' : 'inline'
+            return new NextResponse(new Uint8Array(docEscolarPdf.buffer), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/pdf',
+                'Content-Disposition': buildContentDisposition(disp, docEscolarPdf.fileName),
+                'Content-Length': String(docEscolarPdf.buffer.length),
+                'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+                'X-Content-Type-Options': 'nosniff',
+              },
+            })
+          }
+        }
         return new NextResponse('Documento não localizado ou expirado.', { status: 404 })
       }
     }

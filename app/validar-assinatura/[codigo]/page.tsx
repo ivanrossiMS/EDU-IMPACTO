@@ -44,6 +44,16 @@ export default async function ValidarCodigoPage({ params }: Props) {
 
   if (!contrato) {
     try {
+      const { montarDossierDocumentoEscolar } = await import('@/lib/server/documentoEscolarValidation')
+      const docEscolarDossier = await montarDossierDocumentoEscolar(decoded)
+      if (docEscolarDossier) {
+        initialDossier = docEscolarDossier
+      }
+    } catch (e) {}
+  }
+
+  if (!contrato && !initialDossier) {
+    try {
       const { dbGetEmprestimos } = await import('@/lib/credimpacto/db')
       const allLoans = await dbGetEmprestimos()
       const foundLoan = allLoans.find(
