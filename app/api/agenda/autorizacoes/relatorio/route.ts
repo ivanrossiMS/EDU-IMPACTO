@@ -11,6 +11,7 @@ import {
   canStudentReceiveTurmaContent,
   getAlunoTurmaCursando,
   compareTurmasBySerie,
+  resolveGrupoForTurma,
 } from '@/lib/studentTurmaUtils'
 import { isCobrancaPaidStatus } from '@/lib/cobrancasUtils'
 import { isValidStudentPhoto } from '@/lib/utils'
@@ -707,9 +708,7 @@ export async function GET(request: Request) {
             })
 
             matchedTargetTurmas.forEach((t) => {
-              const syncGrp =
-                turmaSyncGroupByKey.get(t.id.toLowerCase()) ||
-                turmaSyncGroupByKey.get(normalizeText(t.nome))
+              const syncGrp = resolveGrupoForTurma(t, normalizedGrupos)
               if (syncGrp) {
                 const gAIds = parseJsonField<any[]>(syncGrp.alunosIds, [])
                 gAIds.forEach((rawId) => {

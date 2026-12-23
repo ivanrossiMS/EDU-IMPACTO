@@ -8,8 +8,9 @@ import {
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { usePedagogicoData } from '@/lib/dataContext'
+import { useConfigDb } from '@/lib/useConfigDb'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
-import { isAlunoCursandoTurma, compareTurmasBySerie, getTurmaSerieWeight } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, compareTurmasBySerie, getTurmaSerieWeight, resolveTurmaForGrupo, resolveGrupoForTurma } from '@/lib/studentTurmaUtils'
 import { AgendaLuxuryLoader } from '@/components/agenda/AgendaLuxuryLoader'
 
 interface DestinatariosModalProps {
@@ -395,15 +396,29 @@ export function DestinatariosModal({
   const [gruposManuais = [], _setG, { loading: loadingGrupos }] = useSupabaseArray<any>('agenda/grupos', [], { enabled: isOpen })
   const [alunos = [], _setA, { loading: loadingAlunos }] = useSupabaseArray<any>('alunos/lightweight?limit=2000', [], { enabled: isOpen })
   const [colaboradores = [], _setC, { loading: loadingColabs }] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000', [], { enabled: isOpen })
+  const { data: directCfgCalendarioLetivo = [], loading: loadingCfgCalendario } = useConfigDb<any>('cfgCalendarioLetivo', [], {
+    enabled: isOpen && (!data?.cfgCalendarioLetivo || data.cfgCalendarioLetivo.length === 0)
+  })
+
+  const cfgCalendarioLetivo = useMemo(() => {
+    if (data?.cfgCalendarioLetivo && data.cfgCalendarioLetivo.length > 0) {
+      return data.cfgCalendarioLetivo
+    }
+    return directCfgCalendarioLetivo
+  }, [data?.cfgCalendarioLetivo, directCfgCalendarioLetivo])
 
   const anoVigenteCfg = useMemo(() => {
-    const vigente = (data?.cfgCalendarioLetivo || []).find((c: any) =>
-      c?.isVigente === true ||
-      c?.isVigente === 'true' ||
-      String(c?.status || '').toLowerCase() === 'aberto'
+    const list = cfgCalendarioLetivo || []
+    if (list.length === 0) return ''
+    const explicitVigente = list.find(
+      (c: any) => c?.isVigente === true || c?.isVigente === 'true' || c?.isVigente === 1
     )
-    return vigente?.ano ? String(vigente.ano) : ''
-  }, [data?.cfgCalendarioLetivo])
+    if (explicitVigente?.ano) return String(explicitVigente.ano).trim()
+    const openYears = list
+      .filter((c: any) => String(c?.status || '').trim().toLowerCase() === 'aberto' && c?.ano)
+      .sort((a: any, b: any) => Number(b.ano) - Number(a.ano))
+    return openYears[0]?.ano ? String(openYears[0].ano).trim() : ''
+  }, [cfgCalendarioLetivo])
 
   // As turmas da Agenda Digital são estritamente os grupos ativos da Gestão de Turmas (Imagem 2)
   const turmas = useMemo(() => {
@@ -414,7 +429,7 @@ export function DestinatariosModal({
       sourceList = digitalTurmaGroups.map((g: any) => {
         const syncId = g.syncId || (String(g.id).startsWith('sync-') ? g.id : '')
         const rawTurmaId = syncId ? syncId.replace(/^sync-/, '') : g.id
-        const matchedErp = rawTurmas.find((t: any) => String(t.id) === rawTurmaId || String(t.nome).trim().toLowerCase() === String(g.nome).trim().toLowerCase())
+        const matchedErp = resolveTurmaForGrupo(g, rawTurmas)
         
         const rawGroupAno = g.ano !== undefined && g.ano !== null && String(g.ano).trim() !== ''
           ? String(g.ano).trim()
@@ -481,7 +496,7 @@ export function DestinatariosModal({
   const [selectedAno, setSelectedAno] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState('')
 
-  // Anos letivos disponíveis baseados em turmas
+  // Anos letivos disponíveis baseados em turmas e no ano letivo vigente da gestão escolar
   const availableAnos = useMemo(() => {
     const anos = new Set<string>()
     turmas.forEach((t: any) => {
@@ -490,8 +505,11 @@ export function DestinatariosModal({
         anos.add(a)
       }
     })
+    if (anoVigenteCfg) {
+      anos.add(anoVigenteCfg)
+    }
     return Array.from(anos).sort((a, b) => b.localeCompare(a))
-  }, [turmas])
+  }, [turmas, anoVigenteCfg])
 
   const defaultAno = useMemo(() => {
     if (availableAnos.length === 0) return ''
@@ -506,7 +524,7 @@ export function DestinatariosModal({
     return availableAnos[0] || ''
   }, [availableAnos, initialAno, anoVigenteCfg])
 
-  const effectiveAno = selectedAno || defaultAno
+  const effectiveAno = (selectedAno && availableAnos.includes(selectedAno)) ? selectedAno : defaultAno
 
   const filteredTurmas = useMemo(() => {
     if (availableAnos.length === 0) return turmas
@@ -590,13 +608,10 @@ export function DestinatariosModal({
   }, [alunos, colaboradores, gruposManuais])
 
   const getTurmaAlunos = (t: any) => {
-    const tAno = t?.ano !== undefined ? String(t.ano) : (t?.anoLetivo || t?.ano_letivo || selectedAno)
+    const tAno = t?.ano !== undefined ? String(t.ano) : (t?.anoLetivo || t?.ano_letivo || effectiveAno)
     const tIdStr = String(t.id)
 
-    const syncGroup = (gruposManuais || []).find((g: any) => {
-      const gSync = g.syncId || (String(g.id).startsWith('sync-') ? g.id : '')
-      return gSync === `sync-${tIdStr}` || g.id === `sync-${tIdStr}` || (g.nome && g.nome.toLowerCase() === String(t.nome || '').toLowerCase())
-    })
+    const syncGroup = resolveGrupoForTurma(t, gruposManuais)
     
     let extraAlunosIds: string[] = []
     if (syncGroup) {
@@ -610,14 +625,20 @@ export function DestinatariosModal({
     return (alunos || []).filter((a: any) => {
       const aIdStr = String(a.id)
       if (extraAlunosIds.includes(aIdStr)) return true
-      if (isAlunoCursandoTurma(a, t, tAno)) return true
+      if (isAlunoCursandoTurma(a, t, tAno, turmas)) return true
       const directTurma = String(a.turma || '').trim().toLowerCase()
       const directTurmaId = String((a as any).turmaId || '').trim().toLowerCase()
       const tIdLower = tIdStr.toLowerCase()
       const tNomeLower = String(t.nome || '').trim().toLowerCase()
       const tCodLower = String(t.codigo || '').trim().toLowerCase()
-      if (directTurma && (directTurma === tIdLower || directTurma === tNomeLower || (tCodLower && directTurma === tCodLower))) return true
-      if (directTurmaId && (directTurmaId === tIdLower || directTurmaId === tNomeLower || (tCodLower && directTurmaId === tCodLower))) return true
+      if (directTurma && (directTurma === tIdLower || (tCodLower && directTurma === tCodLower))) return true
+      if (directTurmaId && (directTurmaId === tIdLower || (tCodLower && directTurmaId === tCodLower))) return true
+      const sAno = String(a.anoLetivo || a.ano_letivo || a.dados?.anoLetivo || '').trim()
+      const isYearSafe = !tAno || !sAno || String(sAno) === String(tAno)
+      if (isYearSafe && (!a.historicoTurmas || a.historicoTurmas.length === 0)) {
+        if (directTurma && directTurma === tNomeLower) return true
+        if (directTurmaId && directTurmaId === tNomeLower) return true
+      }
       return false
     })
   }
@@ -629,15 +650,11 @@ export function DestinatariosModal({
     }
     const directStudents = (Array.isArray(aIds) ? aIds : []).map((id: any) => alunosById.get(String(id))).filter(Boolean)
 
-    const syncId = g.syncId || (String(g.id).startsWith('sync-') ? g.id : '')
-    const turmaId = syncId ? syncId.replace(/^sync-/, '') : null
-    const turmaERP = turmaId 
-      ? turmas.find((tx: any) => String(tx.id) === turmaId || tx.nome === g.nome) 
-      : turmas.find((tx: any) => tx.nome === g.nome)
+    const turmaERP = resolveTurmaForGrupo(g, turmas, g.ano || effectiveAno)
 
     if (turmaERP) {
-      const tAno = g.ano || turmaERP.ano || selectedAno
-      const extraCursando = (alunos || []).filter((a: any) => isAlunoCursandoTurma(a, turmaERP, tAno))
+      const tAno = g.ano || turmaERP.ano || effectiveAno
+      const extraCursando = (alunos || []).filter((a: any) => isAlunoCursandoTurma(a, turmaERP, tAno, turmas))
       const map = new Map<string, any>()
       directStudents.forEach((a: any) => map.set(String(a.id), a))
       extraCursando.forEach((a: any) => map.set(String(a.id), a))
@@ -652,19 +669,13 @@ export function DestinatariosModal({
   }
 
   // Verificação rigorosa de carregamento: só deve parar quando carregar TUDO
-  const isAnyHookLoading = Boolean(loadingTurmas || loadingGrupos || loadingAlunos || loadingColabs)
+  const isAnyHookLoading = Boolean(loadingTurmas || loadingGrupos || loadingAlunos || loadingColabs || loadingCfgCalendario)
   const isWaitingForAlunos = !loadTimeoutPassed && (loadingAlunos || alunos.length === 0)
   const isWaitingForTurmas = !loadTimeoutPassed && (loadingTurmas || Boolean(data?.turmasLoading) || turmas.length === 0)
   const isWaitingForColabs = !loadTimeoutPassed && (loadingColabs || colaboradores.length === 0)
   const isWaitingForGrupos = !loadTimeoutPassed && (loadingGrupos || gruposManuais.length === 0)
 
   const isLoadingData = !loadTimeoutPassed && (isAnyHookLoading || isWaitingForAlunos || isWaitingForTurmas || isWaitingForColabs || isWaitingForGrupos)
-
-  useEffect(() => {
-    if (isOpen && availableAnos.length > 0 && selectedAno === '' && defaultAno) {
-      setSelectedAno(defaultAno)
-    }
-  }, [isOpen, availableAnos, selectedAno, defaultAno])
 
   useEffect(() => {
     if (!isOpen) {
@@ -702,7 +713,10 @@ export function DestinatariosModal({
       const type = s.type || (s.id && (s.id.startsWith('f_') || s.id === 'func') ? 'funcionario' : s.id && s.id.startsWith('a_') ? 'aluno' : s.id && s.id.startsWith('g_') ? 'grupo' : 'turma')
       
       if (type === 'turma') {
-         const t = turmas.find((x: any) => String(x.id) === String(s.id).replace(/^t_/, '') || String(x.nome) === String(s.name))
+         const cleanTId = String(s.id || '').replace(/^t_/, '').trim()
+         const t =
+           (cleanTId ? turmas.find((x: any) => String(x.id) === cleanTId) : undefined) ||
+           turmas.find((x: any) => String(x.nome) === String(s.name))
          if (t) {
            const tAlunos = getTurmaAlunos(t)
            tAlunos.forEach((a: any) => {
@@ -710,7 +724,10 @@ export function DestinatariosModal({
            })
          }
       } else if (type === 'grupo') {
-         const g = gruposManuais.find((x: any) => String(x.id) === String(s.id).replace('g_', '') || String(x.nome) === String(s.name))
+         const cleanGId = String(s.id || '').replace(/^g_/, '').trim()
+         const g =
+           (cleanGId ? gruposManuais.find((x: any) => String(x.id) === cleanGId) : undefined) ||
+           gruposManuais.find((x: any) => String(x.nome) === String(s.name))
          if (g) {
            let aIds = g.alunosIds || []
            if (typeof aIds === 'string') {
@@ -910,7 +927,7 @@ export function DestinatariosModal({
     }
 
     return { turmasListItems: items, turmasLeafIds: leafIds }
-  }, [filteredTurmas, gruposManuais, allowedGruposIds ? JSON.stringify(allowedGruposIds) : null, effectiveAno, selectedAno, alunosByTurmaRef, alunosById, colaboradoresById, colaboradoresByTurmaId, isLoadingData])
+  }, [filteredTurmas, gruposManuais, allowedGruposIds ? JSON.stringify(allowedGruposIds) : null, effectiveAno, alunosByTurmaRef, alunosById, colaboradoresById, colaboradoresByTurmaId, isLoadingData])
 
   // 2. Grupos Exclusivos da Equipe Escolar
   const { equipeListItems, equipeLeafIds, allSchoolColabs } = useMemo(() => {

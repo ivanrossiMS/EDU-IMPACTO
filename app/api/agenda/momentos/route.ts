@@ -7,7 +7,7 @@ import { getLoggedUserAccessStartDate } from '@/lib/server/visibility'
 import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
 import { getResponsavelIdsForTargets, getStudentTargetsForComunicados, checkResponsavelRelationship } from '@/lib/server/notificationHelper'
 import { deleteStorageFilesByUrls } from '@/lib/upload/storageServer'
-import { getAlunoTodasTurmasEGruposComHistorico, getAlunoVinculosComPeriodo, canStudentViewMomento, isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
+import { getAlunoTodasTurmasEGruposComHistorico, getAlunoVinculosComPeriodo, canStudentViewMomento, isAlunoCursandoTurma, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils'
 import { formatFriendlyStudentName } from '@/lib/studentNameHelper'
 import { getCachedTurmasAndGrupos, getCachedEquipes } from '@/lib/server/turmasGruposCache'
 
@@ -76,7 +76,6 @@ export async function GET(request: Request) {
     }
 
     let accessStartDate = await getLoggedUserAccessStartDate(false, user);
-    let query = supabase.from('momentos').select('*');
 
     // Filtragem segura no Backend
     const studentTurmaNames = new Set<string>();
@@ -85,6 +84,15 @@ export async function GET(request: Request) {
     const studentGroupIds = new Set<string>();
     let scopedAlunoData: any = null;
     let scopedAllTurmas: any[] = [];
+    let alunoOrFilter: string | null = null;
+    let staffOrFilter: string | null = null;
+    let staffFilterContext: {
+      isMasterAdmin: boolean;
+      candidateUserIds: Set<string>;
+      matchedGroupNames: Set<string>;
+      matchedGroupIds: Set<string>;
+      matchedSyncTurmaIds: Set<string>;
+    } | null = null;
 
     if (alunoId) {
       let resolvedTargets: string[] = [];
@@ -125,7 +133,7 @@ export async function GET(request: Request) {
           studentTurmaNames.add(String(alunoTurmaNome).trim());
         }
 
-        // Mapear grupos do aluno (incluindo grupos de turmas ativas e turmas históricas)
+        // Mapear grupos do aluno (incluindo grupos de turmas ativas e turmas históricas, sem colisão de nomes entre anos)
         const cleanId = String(alunoId).replace(/^(a_|_ALU)/, '');
         allGrupos.forEach((g: any) => {
           let aIds = g.dados?.alunosIds || g.alunosIds || [];
@@ -135,19 +143,32 @@ export async function GET(request: Request) {
           const isMember = (Array.isArray(aIds) ? aIds : []).some(
             (id: any) => String(id).replace(/^(a_|_ALU)/, '') === cleanId
           );
-          const gSyncId = g.dados?.syncId || g.syncId;
+          const gSyncRaw = String(g.dados?.syncId || g.syncId || '').trim();
+          const gSyncId = gSyncRaw.replace(/^sync-/, '');
+          const isSyncedGroup = Boolean(gSyncRaw || String(g.id || '').startsWith('sync-'));
           const gNome = g.dados?.nome || g.nome;
-          const gTurmaRef = allTurmas.find((t: any) => (gSyncId && (gSyncId === `sync-${t.id}` || g.id === `sync-${t.id}`)) || t.nome === gNome);
-          const isCursando = gTurmaRef ? isAlunoCursandoTurma(alunoData, gTurmaRef, gTurmaRef.ano, allTurmas) : false;
-          const isHistoricalGroup = vinculos.some(v => 
-            (gSyncId && (gSyncId === `sync-${v.turmaId}` || g.id === `sync-${v.turmaId}`)) ||
-            (v.turmaNome && v.turmaNome === gNome) ||
-            (v.turmaId && v.turmaId === String(gTurmaRef?.id))
-          );
+          const gAno = String(g.dados?.ano ?? g.ano ?? '').trim();
+          const gTurmaRef = resolveTurmaForGrupo(g, allTurmas);
+          const isCursando = gTurmaRef ? isAlunoCursandoTurma(alunoData, gTurmaRef, g.dados?.ano || g.ano || gTurmaRef.ano, allTurmas) : false;
+          const isHistoricalGroup = vinculos.some(v => {
+            if (isSyncedGroup || gTurmaRef) {
+              return (
+                (gSyncRaw && (gSyncRaw === `sync-${v.turmaId}` || g.id === `sync-${v.turmaId}` || gSyncId === String(v.turmaId))) ||
+                (gTurmaRef && String(gTurmaRef.id) === String(v.turmaId))
+              );
+            }
+            const sameYear = !gAno || !v.anoLetivo || gAno === String(v.anoLetivo).trim();
+            return sameYear && Boolean(v.turmaNome && v.turmaNome === gNome);
+          });
 
           if (isMember || isCursando || isHistoricalGroup) {
             if (gNome) studentGroupNames.add(String(gNome).trim());
-            if (g.id != null) studentGroupIds.add(String(g.id).replace(/^[tg]_?/, '').trim());
+            if (g.id != null) {
+              const rawGId = String(g.id).trim();
+              studentGroupIds.add(rawGId);
+              studentGroupIds.add(rawGId.replace(/^(?:t_|g_|sync-)+/i, '').trim());
+            }
+            if (gSyncId) studentGroupIds.add(gSyncId);
           }
         });
       }
@@ -190,7 +211,7 @@ export async function GET(request: Request) {
         conditions.push(`dados->targetGrupos.cs.["${gName}"]`);
       });
 
-      query = query.or(conditions.join(','));
+      alunoOrFilter = conditions.join(',');
     } else if ((scopeParam === 'admin' || scopeParam === 'true') && isAdmin) {
       // Escopo Administrativo Geral (/agenda-digital/admin/momentos):
       // Administradores Master / Direção visualizam todos os momentos da instituição para gestão/auditoria.
@@ -273,6 +294,7 @@ export async function GET(request: Request) {
         getCachedEquipes()
       ]);
       const matchedGroupNames = new Set<string>();
+      const matchedNonSyncGroupNames = new Set<string>();
       const matchedGroupIds = new Set<string>();
       const matchedSyncTurmaIds = new Set<string>();
 
@@ -295,13 +317,15 @@ export async function GET(request: Request) {
 
         if (isMember) {
           const gNome = gDados.nome || g.nome;
-          if (gNome) matchedGroupNames.add(gNome);
-          matchedGroupIds.add(String(g.id));
-
           const syncId = String(gDados.syncId || g.syncId || g.id || '');
-          if (syncId.startsWith('sync-')) {
+          const isSyncedGroup = syncId.startsWith('sync-');
+          if (isSyncedGroup) {
             matchedSyncTurmaIds.add(syncId.replace('sync-', ''));
+          } else if (gNome) {
+            matchedNonSyncGroupNames.add(gNome);
           }
+          if (gNome && !isSyncedGroup) matchedGroupNames.add(gNome);
+          matchedGroupIds.add(String(g.id));
         }
       });
 
@@ -344,12 +368,12 @@ export async function GET(request: Request) {
         conditions.push(`dados->gruposIds.cs.["${cleanId}"]`);
       });
 
-      if (matchedSyncTurmaIds.size > 0 || matchedGroupNames.size > 0) {
+      if (matchedSyncTurmaIds.size > 0 || matchedNonSyncGroupNames.size > 0) {
         if (myTurmas) {
           myTurmas.forEach(t => {
             const tId = String(t.id);
             const tNomeLower = String(t.nome).trim().toLowerCase();
-            if (matchedSyncTurmaIds.has(tId) || Array.from(matchedGroupNames).some(n => n.trim().toLowerCase() === tNomeLower)) {
+            if (matchedSyncTurmaIds.has(tId) || Array.from(matchedNonSyncGroupNames).some(n => n.trim().toLowerCase() === tNomeLower)) {
               conditions.push(`dados->targetClasses.cs.["${t.nome}"]`);
               conditions.push(`dados->targetClassesIds.cs.["${t.id}"]`);
               conditions.push(`dados->targetClassesIds.cs.["t_${t.id}"]`);
@@ -358,37 +382,121 @@ export async function GET(request: Request) {
         }
       }
 
-      query = query.or(conditions.join(','));
+      staffOrFilter = conditions.join(',');
+      staffFilterContext = {
+        isMasterAdmin: isAdmin && !colaboradorId,
+        candidateUserIds,
+        matchedGroupNames: matchedNonSyncGroupNames,
+        matchedGroupIds,
+        matchedSyncTurmaIds,
+      };
     }
 
-    if (!alunoId && accessStartDate) {
-      const adjustedStartDate = new Date(accessStartDate.getTime() - 60000); // 1 min buffer para clock skew
-      query = query.gte('created_at', adjustedStartDate.toISOString());
-    }
+    const buildBaseQuery = () => {
+      let q = supabase.from('momentos').select('*');
+      if (alunoOrFilter) q = q.or(alunoOrFilter);
+      else if (staffOrFilter) q = q.or(staffOrFilter);
+      if (!alunoId && accessStartDate) {
+        const adjustedStartDate = new Date(accessStartDate.getTime() - 60000); // 1 min buffer para clock skew
+        q = q.gte('created_at', adjustedStartDate.toISOString());
+      }
+      if (idParam) {
+        q = q.eq('id', idParam);
+      }
+      return q;
+    };
 
-    if (idParam) {
-      query = query.eq('id', idParam);
-    }
-
-    const { data, error } = await query.order('created_at', { ascending: false }).range(offset, offset + limit - 1)
-    if (error) throw new Error(error.message)
-    
-    // Filtragem defensiva e rigorosa no backend
-    let safeData = data || [];
-    if (alunoId) {
+    // Filtragem defensiva e rigorosa no backend (com busca em lotes para manter paginação exata)
+    let safeData: any[] = [];
+    if (alunoId && !idParam) {
       const cleanAlunoId = String(alunoId).replace(/^(a_|_ALU)/, '');
-      safeData = safeData.filter(row => {
-        return canStudentViewMomento(
-          row,
-          cleanAlunoId,
-          studentTurmaNames,
-          studentTurmaIds,
-          studentGroupNames,
-          studentGroupIds,
-          scopedAlunoData,
-          scopedAllTurmas
+      const batchSize = Math.min(Math.max(limit * 3, 60), 150);
+      const needed = offset + limit;
+      let rawOffset = 0;
+      const maxBatches = 5;
+
+      for (let batchIdx = 0; batchIdx < maxBatches; batchIdx++) {
+        const { data: batchData, error } = await buildBaseQuery()
+          .order('created_at', { ascending: false })
+          .range(rawOffset, rawOffset + batchSize - 1);
+        if (error) throw new Error(error.message);
+
+        const rows = batchData || [];
+        for (const row of rows) {
+          if (
+            canStudentViewMomento(
+              row,
+              cleanAlunoId,
+              studentTurmaNames,
+              studentTurmaIds,
+              studentGroupNames,
+              studentGroupIds,
+              scopedAlunoData,
+              scopedAllTurmas
+            )
+          ) {
+            safeData.push(row);
+          }
+        }
+        if (safeData.length >= needed || rows.length < batchSize) {
+          break;
+        }
+        rawOffset += batchSize;
+      }
+      safeData = safeData.slice(offset, offset + limit);
+    } else {
+      const { data, error } = await buildBaseQuery()
+        .order('created_at', { ascending: false })
+        .range(offset, offset + limit - 1);
+      if (error) throw new Error(error.message);
+
+      safeData = data || [];
+      if (alunoId) {
+        const cleanAlunoId = String(alunoId).replace(/^(a_|_ALU)/, '');
+        safeData = safeData.filter(row =>
+          canStudentViewMomento(
+            row,
+            cleanAlunoId,
+            studentTurmaNames,
+            studentTurmaIds,
+            studentGroupNames,
+            studentGroupIds,
+            scopedAlunoData,
+            scopedAllTurmas
+          )
         );
-      });
+      } else if (staffFilterContext && !staffFilterContext.isMasterAdmin) {
+        const ctx = staffFilterContext;
+        const cleanTok = (x: any) => String(x ?? '').replace(/^(?:t_|g_|sync-)+/i, '').trim().toLowerCase();
+        const candidateLower = new Set(Array.from(ctx.candidateUserIds).map(x => String(x).replace(/^f_?/, '').trim().toLowerCase()));
+        const syncTurmaIdsLower = new Set(Array.from(ctx.matchedSyncTurmaIds).map(cleanTok));
+        const groupIdsLower = new Set(Array.from(ctx.matchedGroupIds).map(cleanTok));
+        const groupNamesLower = new Set(Array.from(ctx.matchedGroupNames).map(x => String(x).trim().toLowerCase()));
+
+        safeData = safeData.filter(row => {
+          const d = row.dados || row;
+          const tClasses = [...(d.targetClasses || []), ...(d.turmas || [])].map((x: any) => String(x).trim().toLowerCase());
+          if (
+            tClasses.some(tc => ['todos', 'toda a escola', 'todas', 'todas as turmas', 'equipe escolar', 'equipe', 'institucional'].includes(tc)) ||
+            d.destino === 'todos'
+          ) {
+            return true;
+          }
+          const authorId = String(d.authorId || '').replace(/^f_?/, '').trim().toLowerCase();
+          if (authorId && candidateLower.has(authorId)) return true;
+
+          const funcs = [...(d.funcionariosIds || []), ...(d.colaboradoresIds || [])].map((x: any) => String(x).replace(/^f_?/, '').trim().toLowerCase());
+          if (funcs.some(fid => candidateLower.has(fid))) return true;
+
+          const tIds = [...(d.targetClassesIds || []), ...(d.turmasIds || []), ...(d.gruposIds || [])].map(cleanTok).filter(Boolean);
+          if (tIds.length > 0) {
+            return tIds.some(id => syncTurmaIdsLower.has(id) || groupIdsLower.has(id));
+          }
+
+          const gNames = [...(d.grupos || []), ...(d.targetGrupos || [])].map((x: any) => String(x).trim().toLowerCase());
+          return [...tClasses, ...gNames].some(n => groupNamesLower.has(n));
+        });
+      }
     }
 
     const itemIds = safeData.map((d: any) => String(d.id));
@@ -706,9 +814,14 @@ function normalizeMomentoParams(rawDados: any) {
   const targetClasses = rawDados?.targetClasses || rawDados?.turmas || inner?.targetClasses || inner?.turmas || []
   const targetClassesIds = rawDados?.targetClassesIds || rawDados?.turmasIds || inner?.targetClassesIds || inner?.turmasIds || []
   const grupos = rawDados?.grupos || inner?.grupos || rawDados?.targetGrupos || inner?.targetGrupos || []
+  const gruposIds = rawDados?.gruposIds || inner?.gruposIds || []
   const funcionariosIds = rawDados?.funcionariosIds || rawDados?.colaboradoresIds || inner?.funcionariosIds || inner?.colaboradoresIds || []
   const alunosIds = rawDados?.alunosIds || rawDados?.targetStudents || inner?.alunosIds || inner?.targetStudents || []
-  const isTodos = Array.isArray(targetClasses) && targetClasses.some((t: any) => typeof t === 'string' && (t.toLowerCase().includes('toda a escola') || t.toLowerCase().includes('todos')))
+  const isTodos = Array.isArray(targetClasses) && targetClasses.some((t: any) => {
+    if (typeof t !== 'string') return false
+    const tl = t.toLowerCase().trim()
+    return ['todos', 'toda a escola', 'todas', 'todas as turmas'].includes(tl)
+  })
 
   return {
     turmas: targetClasses,
@@ -716,6 +829,7 @@ function normalizeMomentoParams(rawDados: any) {
     turmasIds: targetClassesIds,
     targetClassesIds,
     grupos,
+    gruposIds,
     alunosIds,
     funcionariosIds,
     colaboradoresIds: funcionariosIds,

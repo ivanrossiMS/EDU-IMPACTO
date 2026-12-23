@@ -11,6 +11,7 @@ import { format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInte
 import { ptBR } from 'date-fns/locale'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
+import { isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 
 import { useParams, useSearchParams } from 'next/navigation'
 
@@ -245,6 +246,8 @@ export default function ADFrequenciaPage({ params }: { params: any }) {
     const datesProcessed = new Set<string>()
 
     ;(frequenciasDb || []).forEach(f => {
+      if (isRegistroApenasSaida(f)) return
+
       let status: 'P' | 'F' | 'J' | 'A' = 'P'
       
       if (f.justificativa === 'Justificada' || f.justificativa?.toLowerCase().includes('justifica')) {

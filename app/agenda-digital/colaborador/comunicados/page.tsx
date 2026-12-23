@@ -33,6 +33,7 @@ import { useLocalStorage } from '@/lib/useLocalStorage'
 import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
 import { compressImage, compressVideo } from '@/lib/mediaCompressor'
 import { ComunicadoSkeleton } from '../../components/ComunicadoSkeleton'
+import { resolveGrupoForTurma } from '@/lib/studentTurmaUtils'
 import { apiFetch } from '@/lib/api/apiClient'
 import { ComunicadoCurtidasPill } from '@/components/agenda/ComunicadoCurtidasPill'
 
@@ -389,7 +390,8 @@ function ColaboradorComunicadosContent() {
     const accessibleTurmas = turmas.filter((t: any) => {
        const tAno = t.ano !== undefined ? String(t.ano) : (t.anoLetivo || t.ano_letivo || t.dados?.anoLetivo || '');
        if (globalYears.has(tAno)) return true;
-       return userGroups.some((g: any) => String(g.syncId || g.id) === `sync-${t.id}` || String(g.nome).trim().toLowerCase() === String(t.nome).trim().toLowerCase())
+       const matchedG = resolveGrupoForTurma(t, userGroups);
+       return Boolean(matchedG);
     });
     return accessibleTurmas
   }, [turmas, userGroups, effectiveUser])
@@ -445,7 +447,9 @@ function ColaboradorComunicadosContent() {
 
     return turmas.filter((t: any) => {
       const tid = String(t.id);
-      return allowedTurmasIds.includes(tid) || userGroups.some((g: any) => String(g.nome).trim().toLowerCase() === String(t.nome).trim().toLowerCase());
+      if (allowedTurmasIds.includes(tid)) return true;
+      const matchedG = resolveGrupoForTurma(t, userGroups);
+      return Boolean(matchedG);
     });
   }, [turmas, userGroups, effectiveUser, candidateColabIds])
   

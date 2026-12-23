@@ -19,6 +19,7 @@ import { compressImage, compressVideo, formatFileSize, extractVideoThumbnail, th
 import { DestinatariosModal } from '@/components/agenda/DestinatariosModal'
 import { MomentoVideoPlayer } from '@/components/agenda/MomentoVideoPlayer'
 import { resolveMomentoRecipientGroups, formatMomentoTargetLabel, ResolvedMomentoGroup } from '@/components/agenda/MomentoPostCard'
+import { isAlunoCursandoTurma, resolveGrupoForTurma } from '@/lib/studentTurmaUtils'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
@@ -301,6 +302,7 @@ export default function ADMomentosPage() {
   const [equipesList = []] = useSupabaseArray<any>('agenda/equipes')
   const [selectedTurmaId, setSelectedTurmaId] = useState<string>('all')
   const [selectedYear, setSelectedYear] = useState<string>('')
+  const hasUserSelectedYearRef = React.useRef(false)
   const [visibleCount, setVisibleCount] = useState(5)
 
   // 1. Identificação precisa se o usuário atual é Administrador Master
@@ -485,20 +487,32 @@ export default function ADMomentosPage() {
 
   // Grupos e turmas aos quais o colaborador atual pertence ou tem vínculo
   const myStaffGroups = useMemo(() => {
-    const list: { id: string; nome: string; raw?: any; tipo: 'equipe' | 'grupo' | 'turma' }[] = [];
+    const list: { id: string; nome: string; raw?: any; tipo: 'equipe' | 'grupo' | 'turma'; ano?: string }[] = [];
     const seen = new Set<string>();
 
     const addGroup = (id: string, nome: string, tipo: 'equipe' | 'grupo' | 'turma', raw?: any) => {
       const nomeClean = String(nome || '').trim();
       if (!nomeClean) return;
-      const key = nomeClean.toLowerCase();
+      const cleanId = String(id || nomeClean).replace(/^(?:t_|g_|sync-)+/i, '').trim().toLowerCase();
+      // Isolar por tipo + ID (ou nome para equipes sem ID único) para não colidir turmas homônimas de 2026 vs 2027
+      const key = tipo === 'equipe' ? `equipe:${nomeClean.toLowerCase()}` : `academic:${cleanId}`;
+      const rawAno = raw?.ano ?? raw?.anoLetivo ?? raw?.dados?.ano ?? raw?.dados?.anoLetivo ?? '';
+      const anoStr = rawAno && String(rawAno).toLowerCase() !== 'todos' && String(rawAno).toLowerCase() !== 'equipe escolar' ? String(rawAno).trim() : '';
       if (!seen.has(key)) {
         seen.add(key);
-        list.push({ id: String(id || nomeClean), nome: nomeClean, tipo, raw });
+        list.push({ id: String(id || nomeClean), nome: nomeClean, tipo, raw, ano: anoStr });
       }
     };
 
-    // 1. Grupos de agenda_grupos onde o colaborador é membro
+    // 1. Turmas vinculadas aos grupos onde o colaborador atua (prioridade sobre o grupo sincronizado para manter o ID da turma)
+    (turmas || []).forEach((t: any) => {
+      const matchedG = resolveGrupoForTurma(t, chatGroups || []);
+      if (matchedG && isColabInGroup(matchedG)) {
+        addGroup(t.id, t.nome, 'turma', t);
+      }
+    });
+
+    // 2. Grupos de agenda_grupos onde o colaborador é membro
     (chatGroups || []).forEach((g: any) => {
       if (isColabInGroup(g)) {
         const isEq = g.isEquipeEscolar || g.dados?.isEquipeEscolar || g.ano === 'Equipe Escolar' || g.dados?.ano === 'Equipe Escolar';
@@ -506,25 +520,10 @@ export default function ADMomentosPage() {
       }
     });
 
-    // 2. Equipes de agenda_equipes onde o colaborador é membro
+    // 3. Equipes de agenda_equipes onde o colaborador é membro
     (equipesList || []).forEach((e: any) => {
       if (isColabInEquipe(e)) {
         addGroup(e.id, e.nome || e.dados?.nome, 'equipe', e);
-      }
-    });
-
-    // 3. Turmas vinculadas aos grupos onde o colaborador atua
-    (turmas || []).forEach((t: any) => {
-      const isLinked = (chatGroups || []).some((g: any) => {
-        const matches = (
-          String(g.syncId || g.id) === `sync-${t.id}` ||
-          String(g.syncId || g.id) === String(t.id) ||
-          String(g.nome || '').trim().toLowerCase() === String(t.nome || '').trim().toLowerCase()
-        );
-        return matches && isColabInGroup(g);
-      });
-      if (isLinked) {
-        addGroup(t.id, t.nome, 'turma', t);
       }
     });
 
@@ -574,13 +573,7 @@ export default function ADMomentosPage() {
       }
 
       // 4. Grupos sincronizados com a turma onde o colaborador atua
-      const matchedGroup = (chatGroups || []).find((g: any) => {
-        return (
-          String(g.syncId || g.id) === `sync-${tId}` ||
-          String(g.syncId || g.id) === tId ||
-          String(g.nome || '').trim().toLowerCase() === tNome
-        );
-      });
+      const matchedGroup = resolveGrupoForTurma(t, chatGroups || []);
 
       if (matchedGroup) {
         if (isColabInGroup(matchedGroup)) {
@@ -612,7 +605,6 @@ export default function ADMomentosPage() {
       if (isExplicitColabInGroup(g)) {
         if (g.id) linkedIds.add(String(g.id));
         if (g.syncId) linkedIds.add(String(g.syncId).replace(/^sync-/, ''));
-        if (g.nome) linkedIds.add(String(g.nome).trim());
       }
     });
 
@@ -721,12 +713,13 @@ export default function ADMomentosPage() {
     return Array.from(anos).sort().reverse();
   }, [turmas, cfgCalendarioLetivo, anoVigente]);
 
-  // Inicialização inteligente do ano: SEMPRE prioriza o ano vigente com turmas ativas!
+  // Inicialização inteligente do ano: SEMPRE prioriza o ano vigente da gestão escolar até que o usuário altere manualmente
   useEffect(() => {
-    if (!selectedYear) {
-      if (anoVigente && anosLetivos.includes(anoVigente)) {
-        setSelectedYear(anoVigente);
-      } else if (anosLetivos.length > 0) {
+    if (hasUserSelectedYearRef.current) return;
+    if (anoVigente && anosLetivos.includes(anoVigente)) {
+      if (selectedYear !== anoVigente) setSelectedYear(anoVigente);
+    } else if (!selectedYear) {
+      if (anosLetivos.length > 0) {
         setSelectedYear(anosLetivos[0]);
       } else {
         setSelectedYear('todos');
@@ -772,7 +765,7 @@ export default function ADMomentosPage() {
   const colabFilterOptions = React.useMemo(() => {
     return myStaffGroups.map(g => ({
       id: g.tipo === 'turma' ? `turma_${g.id}` : `grupo_${g.id}`,
-      nome: g.nome,
+      nome: g.ano ? `${g.nome} (${g.ano})` : g.nome,
       categoria: g.tipo === 'equipe' ? 'Equipe Escolar' : (g.tipo === 'turma' ? 'Minhas Turmas' : 'Meus Grupos'),
       badge: g.tipo === 'equipe' ? 'Equipe' : undefined
     }));
@@ -1250,23 +1243,26 @@ export default function ADMomentosPage() {
               const atNome = at.nome.toLowerCase().trim();
               const atId = String(at.id).toLowerCase().trim();
               const atCod = String(at.codigo || '').toLowerCase().trim();
-              return (
-                targetClasses.some(tc => {
-                  const tcl = tc.toLowerCase().trim();
-                  return tcl === atNome || tcl.includes(atNome) || atNome.includes(tcl);
-                }) ||
-                targetClassesIds.some(tId => {
-                  const clean = tId.replace(/^[tg]_?/, '').toLowerCase().trim();
-                  return clean === atId || clean === atCod || tId.toLowerCase().trim() === atId;
-                })
-              );
+              const idMatch = targetClassesIds.some(tId => {
+                const clean = tId.replace(/^[tg]_?/, '').toLowerCase().trim();
+                return clean === atId || clean === atCod || tId.toLowerCase().trim() === atId;
+              });
+              if (idMatch) return true;
+              if (targetClassesIds.length > 0) return false;
+              return targetClasses.some(tc => {
+                const tcl = tc.toLowerCase().trim();
+                return tcl === atNome || tcl.includes(atNome) || atNome.includes(tcl);
+              });
             });
             if (isAnoTurma) return true;
 
-            // Momento criado no ano selecionado
-            const momentoYear = m.date ? new Date(m.date).getFullYear().toString() : (m.created_at ? new Date(m.created_at).getFullYear().toString() : '');
-            if (momentoYear && momentoYear === selectedYear) {
-              return true;
+            // Somente momentos legados sem turma/grupo acadêmico usam o ano da data de criação
+            const hasExplicitClassTarget = targetClassesIds.length > 0 || targetClasses.length > 0;
+            if (!hasExplicitClassTarget) {
+              const momentoYear = m.date ? new Date(m.date).getFullYear().toString() : (m.created_at ? new Date(m.created_at).getFullYear().toString() : '');
+              if (momentoYear && momentoYear === selectedYear) {
+                return true;
+              }
             }
 
             return false;
@@ -1321,21 +1317,22 @@ export default function ADMomentosPage() {
             const matchedAlunos = (alunos || []).filter((a: any) => 
               targetAlunos.some((idRaw: string) => String(idRaw).replace(/^_*(ALU)?/, '') === String(a.id).replace(/^_*(ALU)?/, ''))
             );
-            if (matchedAlunos.some((a: any) => String(a.turma) === tId || String(a.turma) === tCod || String(a.turma) === tNome)) {
+            if (matchedAlunos.some((a: any) => isAlunoCursandoTurma(a, targetTurma, targetTurma.ano, turmas))) {
               return true;
             }
           }
 
-          return (
-            targetClasses.some(tc => {
-              const tcl = String(tc).toLowerCase().trim();
-              return tcl === tNome || tcl.includes(tNome) || tNome.includes(tcl);
-            }) ||
-            targetClassesIds.some(tcId => {
-              const clean = String(tcId).replace(/^[tg]_?/, '').toLowerCase().trim();
-              return clean === tId || clean === tCod || String(tcId).toLowerCase().trim() === tId;
-            })
-          );
+          const idMatch = targetClassesIds.some(tcId => {
+            const clean = String(tcId).replace(/^[tg]_?/, '').toLowerCase().trim();
+            return clean === tId || clean === tCod || String(tcId).toLowerCase().trim() === tId;
+          });
+          if (idMatch) return true;
+          if (targetClassesIds.length > 0) return false;
+
+          return targetClasses.some(tc => {
+            const tcl = String(tc).toLowerCase().trim();
+            return tcl === tNome || tcl.includes(tNome) || tNome.includes(tcl);
+          });
         }
 
         return true;
@@ -1364,17 +1361,20 @@ export default function ADMomentosPage() {
           const gId = String(g.id).toLowerCase().trim();
           const cleanGId = gId.replace(/^[tg]_?/, '');
 
-          const nameMatch = targetClasses.some(tc => {
-            const tcl = tc.toLowerCase().trim();
-            return tcl === gNome || tcl.includes(gNome) || gNome.includes(tcl);
-          });
-          if (nameMatch) return true;
-
           const idMatch = targetClassesIds.some(tId => {
             const clean = tId.replace(/^[tg]_?/, '').toLowerCase().trim();
             return clean === cleanGId || clean === gId || tId.toLowerCase().trim() === gId || tId.toLowerCase().trim() === `g_${cleanGId}` || tId.toLowerCase().trim() === `t_${cleanGId}`;
           });
           if (idMatch) return true;
+
+          // Se o momento especificou targetClassesIds explícitos, não vazar por nome para turma homônima de outro ano
+          if (targetClassesIds.length === 0) {
+            const nameMatch = targetClasses.some(tc => {
+              const tcl = tc.toLowerCase().trim();
+              return tcl === gNome || tcl.includes(gNome) || gNome.includes(tcl);
+            });
+            if (nameMatch) return true;
+          }
 
           const extraMatch = extraGrupos.some((eg: any) => {
             if (typeof eg === 'string') {
@@ -1418,18 +1418,20 @@ export default function ADMomentosPage() {
           if (!isColabInGroup(cg)) return false;
           const cgNome = String(cg.nome || cg.dados?.nome || '').toLowerCase().trim();
           const cgId = String(cg.id || '').toLowerCase().trim();
-          const cleanCgId = cgId.replace(/^[tg]_?/, '');
+          const cleanCgId = cgId.replace(/^(?:t_|g_|sync-)+/i, '');
+          const cgSyncClean = String(cg.syncId || cg.dados?.syncId || '').replace(/^sync-/, '').toLowerCase().trim();
 
-          return (
-            targetClasses.some(tc => {
-              const tcl = tc.toLowerCase().trim();
-              return tcl === cgNome || tcl.includes(cgNome) || cgNome.includes(tcl);
-            }) ||
-            targetClassesIds.some(tId => {
-              const clean = tId.replace(/^[tg]_?/, '').toLowerCase().trim();
-              return clean === cleanCgId || clean === cgId || tId.toLowerCase().trim() === cgId;
-            })
-          );
+          const idMatched = targetClassesIds.some(tId => {
+            const clean = tId.replace(/^(?:t_|g_|sync-)+/i, '').toLowerCase().trim();
+            return clean === cleanCgId || clean === cgId || (cgSyncClean && clean === cgSyncClean) || tId.toLowerCase().trim() === cgId;
+          });
+          if (idMatched) return true;
+          if (targetClassesIds.length > 0) return false;
+
+          return targetClasses.some(tc => {
+            const tcl = tc.toLowerCase().trim();
+            return tcl === cgNome || tcl.includes(cgNome) || cgNome.includes(tcl);
+          });
         });
 
         return directGroupMatch;
@@ -1442,7 +1444,7 @@ export default function ADMomentosPage() {
 
       const gNome = selectedGroup.nome.toLowerCase().trim();
       const gId = String(selectedGroup.id).toLowerCase().trim();
-      const cleanGId = gId.replace(/^[tg]_?/, '');
+      const cleanGId = gId.replace(/^(?:t_|g_|sync-)+/i, '');
 
       // Se o momento possui alunos específicos, verificar se pertencem à turma/grupo selecionado
       if (targetAlunos.length > 0) {
@@ -1457,25 +1459,37 @@ export default function ADMomentosPage() {
         }
       }
 
+      const idMatched = targetClassesIds.some(tId => {
+        const clean = String(tId).replace(/^(?:t_|g_|sync-)+/i, '').toLowerCase().trim();
+        return clean === cleanGId || clean === gId || String(tId).toLowerCase().trim() === gId || String(tId).toLowerCase().trim() === `g_${cleanGId}` || String(tId).toLowerCase().trim() === `t_${cleanGId}`;
+      }) || extraGrupos.some((eg: any) => {
+        if (typeof eg === 'string') {
+          const egl = eg.trim().toLowerCase();
+          const cleanEg = egl.replace(/^(?:t_|g_|sync-)+/i, '');
+          return cleanEg === cleanGId || egl === gId;
+        }
+        if (eg && typeof eg === 'object') {
+          const egId = String(eg.id || '').replace(/^(?:t_|g_|sync-)+/i, '').toLowerCase();
+          return egId === cleanGId;
+        }
+        return false;
+      });
+      if (idMatched) return true;
+      if (targetClassesIds.length > 0) return false;
+
       return (
         targetClasses.some(tc => {
-          const tcl = tc.toLowerCase().trim();
+          const tcl = String(tc).toLowerCase().trim();
           return tcl === gNome || tcl.includes(gNome) || gNome.includes(tcl);
-        }) ||
-        targetClassesIds.some(tId => {
-          const clean = tId.replace(/^[tg]_?/, '').toLowerCase().trim();
-          return clean === cleanGId || clean === gId || tId.toLowerCase().trim() === gId || tId.toLowerCase().trim() === `g_${cleanGId}` || tId.toLowerCase().trim() === `t_${cleanGId}`;
         }) ||
         extraGrupos.some((eg: any) => {
           if (typeof eg === 'string') {
             const egl = eg.trim().toLowerCase();
-            const cleanEg = egl.replace(/^[tg]_?/, '');
-            return egl === gNome || egl.includes(gNome) || gNome.includes(egl) || cleanEg === cleanGId || egl === gId;
+            return egl === gNome || egl.includes(gNome) || gNome.includes(egl);
           }
           if (eg && typeof eg === 'object') {
-            const egId = String(eg.id || '').replace(/^[tg]_?/, '').toLowerCase();
             const egNome = String(eg.nome || '').trim().toLowerCase();
-            return egId === cleanGId || egNome === gNome;
+            return egNome === gNome;
           }
           return false;
         })
@@ -1848,7 +1862,7 @@ export default function ADMomentosPage() {
                 selectedTurmaName={selectedFilterName} 
                 anosLetivos={isMasterAdmin ? anosLetivos : []}
                 selectedAno={selectedYear}
-                setSelectedAno={setSelectedYear}
+                setSelectedAno={(ano) => { hasUserSelectedYearRef.current = true; setSelectedYear(ano); }}
                 anoVigente={anoVigente}
                 allLabel={isMasterAdmin ? "Todos (Equipe e Turmas)" : "Todos (Meus Grupos e Turmas)"}
               />

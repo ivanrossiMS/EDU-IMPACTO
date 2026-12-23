@@ -9,12 +9,22 @@ import {
   Phone, CheckSquare, Square
 } from 'lucide-react'
 
+export interface SelecionarGruposTargetDetails {
+  names: string[]
+  turmasIds: string[]
+  gruposIds: string[]
+  anoLetivo: string
+}
+
 export interface SelecionarGruposModalProps {
   isOpen: boolean
   onClose: () => void
   selectedGrupos: string[]
+  selectedTurmasIds?: string[]
+  selectedGruposIds?: string[]
   onToggleGrupo: (nome: string) => void
   onChangeSelected?: (selected: string[]) => void
+  onChangeTargetDetails?: (details: SelecionarGruposTargetDetails) => void
   turmas: any[]
   grupos: any[]
   anosLetivos?: string[]
@@ -35,8 +45,11 @@ export function SelecionarGruposModal({
   isOpen,
   onClose,
   selectedGrupos = [],
+  selectedTurmasIds = [],
+  selectedGruposIds = [],
   onToggleGrupo,
   onChangeSelected,
+  onChangeTargetDetails,
   turmas = [],
   grupos = [],
   anosLetivos = [],
@@ -46,15 +59,19 @@ export function SelecionarGruposModal({
   const [tab, setTab] = useState<'todos' | 'equipe' | 'turmas'>('todos')
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedAno, setSelectedAno] = useState<string>('')
+  const [localTurmasIds, setLocalTurmasIds] = useState<string[]>([])
+  const [localGruposIds, setLocalGruposIds] = useState<string[]>([])
 
   useEffect(() => {
     setMounted(true)
   }, [])
 
-  // Inicializar o ano letivo padrão
+  // Inicializar o ano letivo padrão e IDs selecionados
   useEffect(() => {
     if (isOpen) {
       setSearchTerm('')
+      setLocalTurmasIds(Array.isArray(selectedTurmasIds) ? selectedTurmasIds.map(String).filter(Boolean) : [])
+      setLocalGruposIds(Array.isArray(selectedGruposIds) ? selectedGruposIds.map(String).filter(Boolean) : [])
       if (initialAno) {
         setSelectedAno(initialAno)
       } else if (anosLetivos.length > 0 && !selectedAno) {
@@ -124,7 +141,39 @@ export function SelecionarGruposModal({
 
   const allVisibleSelected = visibleItems.length > 0 && visibleItems.every(name => selectedGrupos.includes(name))
 
+  const emitDetails = (nextNames: string[], nextTurmasIds: string[], nextGruposIds: string[], anoOverride?: string) => {
+    onChangeTargetDetails?.({
+      names: nextNames,
+      turmasIds: Array.from(new Set(nextTurmasIds.filter(Boolean))),
+      gruposIds: Array.from(new Set(nextGruposIds.filter(Boolean))),
+      anoLetivo: anoOverride ?? (selectedAno && selectedAno !== 'todos' ? selectedAno : ''),
+    })
+  }
+
   const handleToggleAllVisible = () => {
+    const visibleTurmaItems = tab === 'equipe' ? [] : turmasFiltradas
+    const visibleEquipeItems = tab === 'turmas' ? [] : equipeFiltrada
+
+    let nextNames: string[]
+    let nextTurmasIds = [...localTurmasIds]
+    let nextGruposIds = [...localGruposIds]
+
+    if (allVisibleSelected) {
+      const visibleNamesSet = new Set(visibleItems)
+      const visibleTurmaIdSet = new Set(visibleTurmaItems.map(t => String(t.id)))
+      const visibleGrupoIdSet = new Set(visibleEquipeItems.map(g => String(g.id)))
+      nextNames = selectedGrupos.filter(name => !visibleNamesSet.has(name))
+      nextTurmasIds = nextTurmasIds.filter(id => !visibleTurmaIdSet.has(id))
+      nextGruposIds = nextGruposIds.filter(id => !visibleGrupoIdSet.has(id))
+    } else {
+      nextNames = Array.from(new Set([...selectedGrupos, ...visibleItems]))
+      nextTurmasIds = Array.from(new Set([...nextTurmasIds, ...visibleTurmaItems.map(t => String(t.id))]))
+      nextGruposIds = Array.from(new Set([...nextGruposIds, ...visibleEquipeItems.map(g => String(g.id))]))
+    }
+
+    setLocalTurmasIds(nextTurmasIds)
+    setLocalGruposIds(nextGruposIds)
+
     if (!onChangeSelected) {
       visibleItems.forEach(name => {
         if (allVisibleSelected) {
@@ -133,29 +182,50 @@ export function SelecionarGruposModal({
           if (!selectedGrupos.includes(name)) onToggleGrupo(name)
         }
       })
-      return
-    }
-
-    if (allVisibleSelected) {
-      // Remove todos os visíveis
-      onChangeSelected(selectedGrupos.filter(name => !visibleItems.includes(name)))
     } else {
-      // Adiciona todos os visíveis sem duplicatas
-      const newSet = new Set([...selectedGrupos, ...visibleItems])
-      onChangeSelected(Array.from(newSet))
+      onChangeSelected(nextNames)
     }
+    emitDetails(nextNames, nextTurmasIds, nextGruposIds)
   }
 
-  const handleToggle = (nome: string) => {
+  const handleToggle = (nome: string, meta?: { kind: 'turma' | 'equipe'; id: string; ano?: string }) => {
+    const exists = selectedGrupos.includes(nome)
+    const nextNames = exists
+      ? selectedGrupos.filter(item => item !== nome)
+      : [...selectedGrupos, nome]
+
+    let nextTurmasIds = [...localTurmasIds]
+    let nextGruposIds = [...localGruposIds]
+
+    if (meta?.kind === 'turma' && meta.id) {
+      nextTurmasIds = exists
+        ? nextTurmasIds.filter(id => id !== String(meta.id))
+        : Array.from(new Set([...nextTurmasIds, String(meta.id)]))
+    } else if (meta?.kind === 'equipe' && meta.id) {
+      nextGruposIds = exists
+        ? nextGruposIds.filter(id => id !== String(meta.id))
+        : Array.from(new Set([...nextGruposIds, String(meta.id)]))
+    } else if (exists) {
+      // Remoção pelo chip (sem meta explícita): remover IDs correspondentes ao nome
+      const matchingTurmaIds = new Set(
+        (turmas || []).filter((t: any) => String(t?.nome || '').trim() === nome).map((t: any) => String(t.id))
+      )
+      const matchingGrupoIds = new Set(
+        (grupos || []).filter((g: any) => String(g?.nome || '').trim() === nome).map((g: any) => String(g.id))
+      )
+      nextTurmasIds = nextTurmasIds.filter(id => !matchingTurmaIds.has(id))
+      nextGruposIds = nextGruposIds.filter(id => !matchingGrupoIds.has(id))
+    }
+
+    setLocalTurmasIds(nextTurmasIds)
+    setLocalGruposIds(nextGruposIds)
+
     if (onChangeSelected) {
-      if (selectedGrupos.includes(nome)) {
-        onChangeSelected(selectedGrupos.filter(item => item !== nome))
-      } else {
-        onChangeSelected([...selectedGrupos, nome])
-      }
+      onChangeSelected(nextNames)
     } else {
       onToggleGrupo(nome)
     }
+    emitDetails(nextNames, nextTurmasIds, nextGruposIds, meta?.ano || undefined)
   }
 
   if (!mounted || !isOpen) return null
@@ -454,7 +524,7 @@ export function SelecionarGruposModal({
                           whileTap={{ scale: 0.98 }}
                           key={`equipe-${g.id}-${g.nome}`}
                           type="button"
-                          onClick={() => handleToggle(g.nome)}
+                          onClick={() => handleToggle(g.nome, { kind: 'equipe', id: String(g.id) })}
                           style={{
                             width: '100%',
                             padding: '10px 14px',
@@ -559,7 +629,7 @@ export function SelecionarGruposModal({
                           whileTap={{ scale: 0.98 }}
                           key={`turma-${t.id}-${t.nome}`}
                           type="button"
-                          onClick={() => handleToggle(t.nome)}
+                          onClick={() => handleToggle(t.nome, { kind: 'turma', id: String(t.id), ano: t.ano })}
                           style={{
                             width: '100%',
                             padding: '10px 14px',

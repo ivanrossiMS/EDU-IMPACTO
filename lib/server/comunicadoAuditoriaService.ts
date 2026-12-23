@@ -13,6 +13,7 @@ import {
   canStudentReceiveTurmaContent,
   getAlunoTurmaCursando,
   compareTurmasBySerie,
+  resolveGrupoForTurma,
 } from '@/lib/studentTurmaUtils'
 import {
   type ComunicadoCurtida,
@@ -738,9 +739,7 @@ export async function buildComunicadoAuditoria(
 
         // Incluir também alunos vinculados manualmente no grupo da turma
         matchedTargetTurmas.forEach(t => {
-          const syncGrp =
-            turmaSyncGroupByTurmaKey.get(t.id.toLowerCase()) ||
-            turmaSyncGroupByTurmaKey.get(normalizeText(t.nome))
+          const syncGrp = resolveGrupoForTurma(t, normalizedGrupos)
           if (syncGrp) {
             const gAIds = parseJsonField<any[]>(syncGrp.alunosIds, [])
             gAIds.forEach(rawId => {

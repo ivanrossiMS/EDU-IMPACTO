@@ -231,3 +231,64 @@ export function getFirstPresentTempoIndex(arrivalMinutes: number, segment: strin
     return 2;
   }
 }
+
+/**
+ * Identifica registros da tabela `frequencias` que foram criados apenas para armazenar
+ * metadados de saída (portaria/chamadas ou catraca de saída), sem chamada ou entrada real.
+ */
+export function isRegistroApenasSaida(f: any): boolean {
+  if (!f) return false;
+  const dados = f.dados && typeof f.dados === 'object' ? f.dados : f;
+  const regPor = String(f.registradoPor || dados.registradoPor || '').toLowerCase();
+  const origem = String(f.origem || dados.origem || '').toLowerCase();
+
+  if (f.apenasSaida === true || dados.apenasSaida === true) {
+    return true;
+  }
+
+  if (
+    origem === 'catraca_saida' ||
+    origem === 'saida_chamadas' ||
+    origem === 'apenas_saida' ||
+    regPor.includes('saída') ||
+    regPor.includes('saida')
+  ) {
+    return true;
+  }
+
+  const rawTempos = f.tempos || dados.tempos;
+  const hasTempos = Boolean(
+    rawTempos &&
+    typeof rawTempos === 'object' &&
+    Object.values(rawTempos).some(v => v === 'P' || v === 'F' || v === 'J')
+  );
+  const hasJustificativa = Boolean(String(f.justificativa || dados.justificativa || '').trim());
+  const hEntrada = dados.horaEntrada || f.horaEntrada;
+  const hSaida =
+    dados.saidaHorario ||
+    f.saidaHorario ||
+    (Array.isArray(dados.saidas) && dados.saidas.length > 0) ||
+    dados.saidaOrigem;
+  const hReg = f.horaRegistro || dados.horaRegistro;
+  const hasExplicitAttendanceOrigin =
+    origem === 'manual' ||
+    origem === 'catraca' ||
+    origem === 'totem' ||
+    regPor.startsWith('manual') ||
+    regPor.includes('totem') ||
+    regPor.includes('catraca') ||
+    regPor.includes('idface');
+
+  if (
+    !hEntrada &&
+    !hasTempos &&
+    !hasJustificativa &&
+    !hasExplicitAttendanceOrigin &&
+    Boolean(hSaida) &&
+    (!hReg || hReg === dados.saidaHorario || hReg === f.saidaHorario)
+  ) {
+    return true;
+  }
+
+  return false;
+}

@@ -351,8 +351,8 @@ export default function ADCalendarioPage() {
   const [ignorarFimDeSemana, setIgnorarFimDeSemana] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
 
-  const [visibilidade, setVisibilidade] = useState<{ tipo: '' | 'todos' | 'turmas' | 'usuario'; turmasSel: string[]; usuario: string; usuarioId: string; usuarioEmail: string; anoTodos: string }>({
-    tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: ''
+  const [visibilidade, setVisibilidade] = useState<{ tipo: '' | 'todos' | 'turmas' | 'usuario'; turmasSel: string[]; turmasIds?: string[]; gruposIds?: string[]; anoTurmas?: string; usuario: string; usuarioId: string; usuarioEmail: string; anoTodos: string }>({
+    tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: ''
   })
 
   const dateRangeInfo = useMemo(() => computeEventDateRange(form.data, form.dataFim), [form.data, form.dataFim])
@@ -501,12 +501,37 @@ export default function ADCalendarioPage() {
       // 5. Alvos ativos a considerar conforme a seleção do usuário
       const targetTurmasToMatch = selectedTurmaId === 'all' ? turmasDoAno : activeTurmas
       const targetGruposToMatch = selectedTurmaId === 'all' ? groupsDoAno : activeGrupos
+      const cleanEvTok = (x: any) => String(x || '').replace(/^(?:t_|g_|sync-)+/i, '').trim().toLowerCase()
+      const evDatos = (e as any).dados || {}
+      const explicitTurmasIds = (Array.isArray((e as any).turmasIds) ? (e as any).turmasIds : (Array.isArray(evDatos.turmasIds) ? evDatos.turmasIds : [])).map(cleanEvTok).filter(Boolean)
+      const explicitGruposIds = (Array.isArray((e as any).gruposIds) ? (e as any).gruposIds : (Array.isArray(evDatos.gruposIds) ? evDatos.gruposIds : [])).map(cleanEvTok).filter(Boolean)
+      const hasExplicitIds = explicitTurmasIds.length > 0 || explicitGruposIds.length > 0
 
-      // Match com as turmas vinculadas
+      if (hasExplicitIds) {
+        const matchTurmaById = targetTurmasToMatch.some(at => {
+          const atId = cleanEvTok(at.id)
+          const atCod = cleanEvTok(at.codigo)
+          return explicitTurmasIds.some((eid: string) => (atId && atId === eid) || (atCod && atCod === eid))
+        })
+        if (matchTurmaById) return true
+
+        const matchGrupoById = targetGruposToMatch.some((ag: any) => {
+          const agId = cleanEvTok(ag.id)
+          const agSync = cleanEvTok(ag.syncId || ag.dados?.syncId)
+          return [...explicitGruposIds, ...explicitTurmasIds].some((eid: string) => (agId && agId === eid) || (agSync && agSync === eid))
+        })
+        return matchGrupoById
+      }
+
+      const evAno = String((e as any).anoLetivo || evDatos.anoLetivo || '').trim()
+
+      // Match com as turmas vinculadas (fallback legado sem IDs explícitos)
       const matchTurma = targets.some((tc: any) => {
         const tclNorm = norm(tc)
         const tclStr = String(tc).trim()
         return targetTurmasToMatch.some(at => {
+          const atAno = String(at.ano || (at as any).anoLetivo || '').trim()
+          if (evAno && atAno && evAno !== atAno) return false
           const atId = String(at.id || '').trim()
           const atCod = String(at.codigo || '').trim()
           const atNomeNorm = norm(at.nome)
@@ -566,6 +591,11 @@ export default function ADCalendarioPage() {
     const turmasList = visibilidade.tipo === 'turmas' ? visibilidade.turmasSel
       : visibilidade.tipo === 'todos' ? [`TODOS:${visibilidade.anoTodos}`]
       : []
+    const resolvedTurmasIds = visibilidade.tipo === 'turmas' ? (visibilidade.turmasIds || []) : []
+    const resolvedGruposIds = visibilidade.tipo === 'turmas' ? (visibilidade.gruposIds || []) : []
+    const resolvedAnoLetivo = visibilidade.tipo === 'todos'
+      ? (visibilidade.anoTodos || '')
+      : (visibilidade.tipo === 'turmas' ? (visibilidade.anoTurmas || '') : '')
     const cleanDescricao = sanitizeEventDescription(form.descricao)
     const previousEventos = eventosAgenda
 
@@ -583,6 +613,9 @@ export default function ADCalendarioPage() {
           dataFim: undefined,
           cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
           turmas: turmasList,
+          turmasIds: resolvedTurmasIds,
+          gruposIds: resolvedGruposIds,
+          anoLetivo: resolvedAnoLetivo || undefined,
           destino: visibilidade.tipo === 'todos' ? 'todos' : 'selecionados',
           ...(visibilidade.tipo === 'usuario'
             ? {
@@ -637,6 +670,9 @@ export default function ADCalendarioPage() {
           dataFim: undefined,
           cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
           turmas: turmasList,
+          turmasIds: resolvedTurmasIds,
+          gruposIds: resolvedGruposIds,
+          anoLetivo: resolvedAnoLetivo || undefined,
           destino: visibilidade.tipo === 'todos' ? 'todos' : 'selecionados',
           id: newId('EV'),
           createdAt: new Date().toISOString(),
@@ -668,7 +704,7 @@ export default function ADCalendarioPage() {
       }
       setForm({ ...BLANK_EVENTO, data: form.data })
       setIgnorarFimDeSemana(false)
-      setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
+      setVisibilidade({ tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
       setEditingId(null)
       setShowModal(false)
     } catch (err) {
@@ -709,10 +745,18 @@ export default function ADCalendarioPage() {
     setIgnorarFimDeSemana(false)
     let t: '' | 'todos' | 'turmas' | 'usuario' = '';
     let turmasSel: string[] = [];
+    let turmasIds: string[] = [];
+    let gruposIds: string[] = [];
+    let anoTurmas = '';
     let usuarioStr = 'Todos';
     let usuarioIdStr = '';
     let usuarioEmailStr = '';
     let anoTodosStr = '';
+
+    const evDados = (ev as any).dados || {}
+    const evTurmasIds = Array.isArray((ev as any).turmasIds) ? (ev as any).turmasIds : (Array.isArray(evDados.turmasIds) ? evDados.turmasIds : [])
+    const evGruposIds = Array.isArray((ev as any).gruposIds) ? (ev as any).gruposIds : (Array.isArray(evDados.gruposIds) ? evDados.gruposIds : [])
+    const evAno = String((ev as any).anoLetivo || evDados.anoLetivo || '').trim()
 
     const exclusiveUser = getEventExclusiveUser(ev)
     if (exclusiveUser) {
@@ -729,10 +773,13 @@ export default function ADCalendarioPage() {
       } else {
         t = 'turmas';
         turmasSel = ev.turmas;
+        turmasIds = evTurmasIds.map(String);
+        gruposIds = evGruposIds.map(String);
+        anoTurmas = evAno;
       }
     }
 
-    setVisibilidade({ tipo: t, turmasSel, usuario: usuarioStr, usuarioId: usuarioIdStr, usuarioEmail: usuarioEmailStr, anoTodos: anoTodosStr })
+    setVisibilidade({ tipo: t, turmasSel, turmasIds, gruposIds, anoTurmas, usuario: usuarioStr, usuarioId: usuarioIdStr, usuarioEmail: usuarioEmailStr, anoTodos: anoTodosStr })
     setEditingId(ev.id)
     setShowModal(true)
   }
@@ -740,7 +787,7 @@ export default function ADCalendarioPage() {
   const openNewEventoForDay = (dateStr: string) => {
     setForm({ ...BLANK_EVENTO, data: dateStr })
     setIgnorarFimDeSemana(false)
-    setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
+    setVisibilidade({ tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
     setEditingId(null)
     setShowModal(true)
   }
@@ -812,12 +859,39 @@ export default function ADCalendarioPage() {
         return true
       }
 
-      // Se for Administrador Master e "Todos" estiver selecionado, exibe todos os alunos das turmas do ano
+      // Se for Administrador Master e "Todos" estiver selecionado, exibe alunos vinculados às turmas do ano selecionado
       if (isMasterAdmin && selectedTurmaId === 'all') {
+        if (!selectedAno || selectedAno === 'todos') return true
+        const pAno = String(p.anoLetivo || '').trim()
+        if (pAno) return pAno === String(selectedAno).trim()
+        const pTurmasIds: string[] = Array.isArray(p.turmasIds) ? p.turmasIds.map(String) : []
+        if (pTurmasIds.length > 0) {
+          return targetTurmas.some(at => pTurmasIds.includes(String(at.id)))
+        }
         return true
       }
 
-      // Alunos: verificar se pertencem às turmas vinculadas do professor
+      // Alunos: verificar se pertencem às turmas vinculadas do professor (priorizando IDs exatos da última turma)
+      const pTurmasIds: string[] = Array.isArray(p.turmasIds) ? p.turmasIds.map(String) : []
+      const pGruposIds: string[] = Array.isArray(p.gruposIds) ? p.gruposIds.map(String) : []
+      const pAno = String(p.anoLetivo || '').trim()
+
+      if (pTurmasIds.length > 0 || pGruposIds.length > 0) {
+        const matchTurmaById = targetTurmas.some(at => {
+          const atId = String(at.id || '').trim()
+          const atCodigo = String(at.codigo || '').trim()
+          return (atId && pTurmasIds.includes(atId)) || (atCodigo && pTurmasIds.includes(atCodigo))
+        })
+        if (matchTurmaById) return true
+
+        const matchGrupoById = targetGrupos.some((g: any) => {
+          const gId = String(g.id || '').trim()
+          const gSync = String(g.syncId || g.dados?.syncId || '').replace(/^sync-/, '').trim()
+          return (gId && (pGruposIds.includes(gId) || pTurmasIds.includes(gId))) || (gSync && pTurmasIds.includes(gSync))
+        })
+        return matchGrupoById
+      }
+
       const pTurmaRaw = String(p.turma || p.dados?.turma || '').trim()
       const pTurmaNomeNorm = norm(p.turma_nome || p.turmaNome || p.dados?.turma_nome || '')
       const pTurmaRawNorm = norm(pTurmaRaw)
@@ -825,27 +899,33 @@ export default function ADCalendarioPage() {
 
       // 1. Match com as turmas vinculadas
       const matchTurma = targetTurmas.some(at => {
+        const atAno = String(at.ano || (at as any).anoLetivo || '').trim()
+        if (pAno && atAno && pAno !== atAno) return false
         const atId = String(at.id || '').trim()
         const atCodigo = String(at.codigo || '').trim()
         const atNomeNorm = norm(at.nome)
 
         return (
           (pTurmaRaw && (pTurmaRaw === atId || pTurmaRaw === atCodigo)) ||
-          (pTurmaRawNorm && (pTurmaRawNorm === atNomeNorm || pTurmaRawNorm.includes(atNomeNorm) || atNomeNorm.includes(pTurmaRawNorm))) ||
-          (pTurmaNomeNorm && (pTurmaNomeNorm === atNomeNorm || pTurmaNomeNorm.includes(atNomeNorm) || atNomeNorm.includes(pTurmaNomeNorm))) ||
+          (pTurmaRawNorm && atNomeNorm && pTurmaRawNorm === atNomeNorm) ||
+          (pTurmaNomeNorm && atNomeNorm && pTurmaNomeNorm === atNomeNorm) ||
           pTurmasArr.some((pt: any) => {
             const ptStr = String(pt).trim()
             const ptNorm = norm(pt)
-            return ptStr === atId || ptStr === atCodigo || (ptNorm && (ptNorm === atNomeNorm || ptNorm.includes(atNomeNorm) || atNomeNorm.includes(ptNorm)))
+            return ptStr === atId || ptStr === atCodigo || (ptNorm && atNomeNorm && ptNorm === atNomeNorm)
           })
         )
       })
 
       if (matchTurma) return true
 
-      // 2. Match com grupos vinculados onde o aluno é membro
+      // 2. Match com grupos manuais vinculados onde o aluno é membro
       const pIdClean = String(p.id || '').replace(/^(a_|_ALU)/, '').trim().toLowerCase()
       const matchGrupo = targetGrupos.some((g: any) => {
+        const isSynced = Boolean(g.syncId || g.dados?.syncId || String(g.id || '').startsWith('sync-'))
+        if (isSynced) return false
+        const gAno = String(g.ano ?? g.dados?.ano ?? '').trim()
+        if (pAno && gAno && pAno !== gAno) return false
         let aIds = g.alunosIds || g.dados?.alunosIds || g.membrosIds || []
         if (typeof aIds === 'string') {
           try { aIds = JSON.parse(aIds) } catch { aIds = [] }
@@ -1083,7 +1163,7 @@ export default function ADCalendarioPage() {
                 onClick={() => {
                   setForm({ ...BLANK_EVENTO, data: todayStr() })
                   setIgnorarFimDeSemana(false)
-                  setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
+                  setVisibilidade({ tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
                   setEditingId(null)
                   setShowModal(true)
                 }}
@@ -2094,15 +2174,24 @@ export default function ADCalendarioPage() {
         isOpen={showSelectionModal.open && showSelectionModal.type === 'turmas'}
         onClose={() => setShowSelectionModal(prev => ({ ...prev, open: false }))}
         selectedGrupos={visibilidade.turmasSel}
+        selectedTurmasIds={visibilidade.turmasIds || []}
+        selectedGruposIds={visibilidade.gruposIds || []}
         onToggleGrupo={(t) => setVisibilidade(prev => ({
           ...prev,
           turmasSel: prev.turmasSel.includes(t) ? prev.turmasSel.filter(item => item !== t) : [...prev.turmasSel, t]
         }))}
         onChangeSelected={(selected) => setVisibilidade(prev => ({ ...prev, turmasSel: selected }))}
+        onChangeTargetDetails={({ names, turmasIds, gruposIds, anoLetivo }) => setVisibilidade(prev => ({
+          ...prev,
+          turmasSel: names,
+          turmasIds,
+          gruposIds,
+          anoTurmas: anoLetivo || prev.anoTurmas || '',
+        }))}
         turmas={isMasterAdmin ? turmas : vinculatedTurmas}
         grupos={isMasterAdmin ? chatGroups : vinculatedGroups}
         anosLetivos={anosLetivos}
-        initialAno={modalAnoLetivo || (selectedAno !== 'todos' ? selectedAno : anoVigente || '2026')}
+        initialAno={visibilidade.anoTurmas || modalAnoLetivo || (selectedAno !== 'todos' ? selectedAno : anoVigente || '2026')}
       />
 
       {/* 👤 Modal de Seleção de Usuário Único */}

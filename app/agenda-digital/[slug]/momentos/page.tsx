@@ -2,7 +2,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams, useParams } from 'next/navigation'
 import { useQueryMomentos } from '@/lib/hooks/useAgendaQueries';
-import { getAlunoTodasTurmasEGrupos, canStudentViewMomento, isAlunoCursandoTurma, getAlunoVinculosComPeriodo } from '@/lib/studentTurmaUtils';
+import { getAlunoTodasTurmasEGrupos, canStudentViewMomento, isAlunoCursandoTurma, getAlunoVinculosComPeriodo, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils';
 
 
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
@@ -287,18 +287,32 @@ export default function ADMomentosPage({ params }: { params: Promise<{ slug: str
         const isMember = (Array.isArray(aIds) ? aIds : []).some(
           (id: any) => String(id).replace(/^(a_|_ALU)/, '') === cleanId
         );
-        const gTurmaRef = turmas.find((t: any) => (g.syncId && (g.syncId === `sync-${t.id}` || g.id === `sync-${t.id}`)) || t.nome === g.nome || t.nome === g.dados?.nome);
-        const isCursando = gTurmaRef ? isAlunoCursandoTurma(aluno, gTurmaRef, gTurmaRef.ano, turmas) : false;
-        const isHistoricalGroup = vinculos.some(v => 
-          (g.syncId && (g.syncId === `sync-${v.turmaId}` || g.id === `sync-${v.turmaId}`)) ||
-          (v.turmaNome && v.turmaNome === g.nome) ||
-          (v.turmaId && v.turmaId === String(gTurmaRef?.id))
-        );
+        const gSyncRaw = String(g.syncId || g.dados?.syncId || '').trim();
+        const gSyncId = gSyncRaw.replace(/^sync-/, '');
+        const isSyncedGroup = Boolean(gSyncRaw || String(g.id || '').startsWith('sync-'));
+        const gNome = g.nome || g.dados?.nome;
+        const gAno = String(g.ano ?? g.dados?.ano ?? '').trim();
+        const gTurmaRef = resolveTurmaForGrupo(g, turmas);
+        const isCursando = gTurmaRef ? isAlunoCursandoTurma(aluno, gTurmaRef, g.ano || g.dados?.ano || gTurmaRef.ano, turmas) : false;
+        const isHistoricalGroup = vinculos.some(v => {
+          if (isSyncedGroup || gTurmaRef) {
+            return (
+              (gSyncRaw && (gSyncRaw === `sync-${v.turmaId}` || g.id === `sync-${v.turmaId}` || gSyncId === String(v.turmaId))) ||
+              (gTurmaRef && String(gTurmaRef.id) === String(v.turmaId))
+            );
+          }
+          const sameYear = !gAno || !v.anoLetivo || gAno === String(v.anoLetivo).trim();
+          return sameYear && Boolean(v.turmaNome && v.turmaNome === gNome);
+        });
 
         if (isMember || isCursando || isHistoricalGroup) {
-          const gNome = g.nome || g.dados?.nome;
           if (gNome) studentGroupNames.add(String(gNome).trim());
-          if (g.id != null) studentGroupIds.add(String(g.id).replace(/^[tg]_?/, '').trim());
+          if (g.id != null) {
+            const rawGId = String(g.id).trim();
+            studentGroupIds.add(rawGId);
+            studentGroupIds.add(rawGId.replace(/^(?:t_|g_|sync-)+/i, '').trim());
+          }
+          if (gSyncId) studentGroupIds.add(gSyncId);
         }
       });
     }

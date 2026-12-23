@@ -66,7 +66,7 @@ export function computeAutoSignaturePositions(
   const seal: SealBlockPosition = {
     enabled: includeSeal,
     xPercent: Number(leftPct.toFixed(1)),
-    yPercent: Number(Math.max(15, 100 - bottomPct - 10.2).toFixed(1)),
+    yPercent: Number(Math.max(15, 100 - bottomPct - 11.2).toFixed(1)),
     widthPercent: Number(Math.min(86, usableWidthPct).toFixed(1)),
   }
 
@@ -225,7 +225,7 @@ export function DocumentSignaturePositioner({
 
   const clampPos = (x: number, y: number, wPct: number) => ({
     x: Number(Math.max(2, Math.min(100 - wPct - 2, x)).toFixed(1)),
-    y: Number(Math.max(2, Math.min(92, y)).toFixed(1)),
+    y: Number(Math.max(2, Math.min(90, y)).toFixed(1)),
   })
 
   const startDrag = (key: string, origX: number, origY: number, e: React.PointerEvent<HTMLDivElement>) => {
@@ -463,6 +463,8 @@ export function DocumentSignaturePositioner({
                   <img
                     src={sig.assinaturaBase64}
                     alt={sig.nome}
+                    draggable={false}
+                    onDragStart={e => e.preventDefault()}
                     style={{
                       height: `${Math.max(16, 40 * scale)}px`,
                       maxWidth: '100%',

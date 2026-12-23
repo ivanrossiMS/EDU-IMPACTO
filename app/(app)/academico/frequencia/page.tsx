@@ -11,10 +11,11 @@ import {
   AlertTriangle, Search, Calendar, BarChart2, Users, Printer, FileText, Check, X, Info,
   Filter, School, TrendingUp, AlertCircle, Shield, Tag, XCircle, MoreHorizontal, Sparkles, RefreshCw, User,
   QrCode, Edit3, Clock, ShieldCheck, Cpu, ScanFace, LogOut, UserCheck, Plus, CheckCircle2, FileSpreadsheet, Loader2,
-  Menu
+  Menu, ClipboardList
 } from 'lucide-react'
+import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
-import { PresStatus, getTurmaSchedule, calcularFrequenciaDia, getFirstPresentTempoIndex } from '@/lib/frequenciaEngine'
+import { PresStatus, getTurmaSchedule, calcularFrequenciaDia, getFirstPresentTempoIndex, isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 import { buildSchoolLocalIso } from '@/lib/saidaTimezoneUtils'
 import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
@@ -99,28 +100,6 @@ function normalizeSearchText(val: any): string {
 function normalizeAlunoIdKey(id: any): string {
   const s = String(id ?? '').trim()
   return s.replace(/^0+/, '') || s
-}
-
-function isRegistroApenasSaida(f: any): boolean {
-  if (!f) return false
-  const regPor = String(f.registradoPor || f.dados?.registradoPor || '').toLowerCase()
-  const origem = String(f.origem || f.dados?.origem || '').toLowerCase()
-  if (origem === 'catraca_saida' || regPor.includes('saída') || regPor.includes('saida')) {
-    return true
-  }
-  const rawTempos = f.tempos || f.dados?.tempos
-  const hasTempos = Boolean(
-    rawTempos &&
-    typeof rawTempos === 'object' &&
-    Object.values(rawTempos).some(v => v === 'P' || v === 'F' || v === 'J')
-  )
-  const hEntrada = f.dados?.horaEntrada
-  const hSaida = f.dados?.saidaHorario || f.saidaHorario
-  const hReg = f.horaRegistro || f.dados?.horaRegistro
-  if (!hEntrada && !hasTempos && Boolean(hSaida) && (!hReg || hReg === hSaida)) {
-    return true
-  }
-  return false
 }
 
 function getOrigemFrequenciaCompleta(
@@ -839,7 +818,7 @@ export default function FrequenciaPage() {
   const { turmas: contextTurmas = [], frequencias: contextFreqs = [], setFrequencias, cfgCalendarioLetivo = [], cfgNiveisEnsino = [] } = useData()
 
   // Buscar turmas diretamente via API com cache regional para máxima robustez e velocidade
-  const { data: apiTurmasResp } = useApiQuery<any>(
+  const { data: apiTurmasResp, isLoading: loadingTurmas } = useApiQuery<any>(
     ['turmas-all-frequencia'],
     '/api/turmas?all=true',
     {},
@@ -928,6 +907,7 @@ export default function FrequenciaPage() {
   }, [])
 
   const [turmaSel, setTurmaSel] = useState<string|null>(null)
+  const [anoLetivoSel, setAnoLetivoSel] = useState<string | null>(null)
   const [showRegrasModal, setShowRegrasModal] = useState(false)
   const [showRelatorioModal, setShowRelatorioModal] = useState(false)
   const [showAcessosModal, setShowAcessosModal] = useState(false)
@@ -1072,23 +1052,72 @@ export default function FrequenciaPage() {
   }, [cfgCalendarioLetivo, turmas, alunos, allFreqs])
 
   const userChangedFiltroAnoRef = useRef(false)
-  const syncedFiltroAnoRef = useRef(false)
   const userChangedRelatorioAnoRef = useRef(false)
   const syncedRelatorioAnoRef = useRef(false)
 
-  const { anoVigente: calendarAnoVigente } = useMemo(
-    () => resolveSystemSchoolYears({ cfgCalendarioLetivo, turmas, fallbackYears: [] }),
-    [cfgCalendarioLetivo, turmas]
-  )
+  const { anoVigente: calendarAnoVigente, anosDisponiveis: anosSistemaDisponiveis } = useMemo(() => {
+    const freqYears = (Array.isArray(allFreqs) ? allFreqs : [])
+      .map((f: any) => String(f?.anoLetivo || f?.dados?.anoLetivo || '').trim() || String(f?.data || '').slice(0, 4))
+      .filter((y: string) => /^\d{4}$/.test(y))
+    return resolveSystemSchoolYears({ cfgCalendarioLetivo, turmas, extraYears: freqYears, fallbackYears: [] })
+  }, [cfgCalendarioLetivo, turmas, allFreqs])
 
-  // Sincronizar ano vigente inicial tanto na página quanto no relatório
+  const doesFreqMatchAno = useCallback((f: any, targetAno: string): boolean => {
+    if (!targetAno || targetAno === 'todos') return true
+    const explicitAno = String(f?.anoLetivo || f?.ano || f?.dados?.anoLetivo || f?.dados?.ano || '').trim()
+    if (/^\d{4}$/.test(explicitAno)) return explicitAno === targetAno
+    const dataYr = String(f?.data || '').slice(0, 4)
+    if (/^\d{4}$/.test(dataYr)) return dataYr === targetAno
+    return true
+  }, [])
+
+  const resumoPorAno = useMemo(() => {
+    const map: Record<string, { turmasCount: number; registrosCount: number }> = {}
+    for (const ano of anosSistemaDisponiveis) {
+      map[ano] = { turmasCount: 0, registrosCount: 0 }
+    }
+    for (const t of turmas) {
+      const tAno = String((t as any)?.ano ?? '').trim()
+      if (!tAno) continue
+      if (!map[tAno]) map[tAno] = { turmasCount: 0, registrosCount: 0 }
+      map[tAno].turmasCount += 1
+    }
+    for (const f of Array.isArray(allFreqs) ? allFreqs : []) {
+      if (isRegistroApenasSaida(f)) continue
+      const fAno =
+        String(f?.anoLetivo || f?.ano || f?.dados?.anoLetivo || f?.dados?.ano || '').trim() ||
+        String(f?.data || '').slice(0, 4)
+      if (!/^\d{4}$/.test(fAno)) continue
+      if (!map[fAno]) map[fAno] = { turmasCount: 0, registrosCount: 0 }
+      map[fAno].registrosCount += 1
+    }
+    return map
+  }, [anosSistemaDisponiveis, turmas, allFreqs])
+
+  const handleSelectAnoLetivo = useCallback((nextAno: string) => {
+    userChangedFiltroAnoRef.current = true
+    setAnoLetivoSel(nextAno)
+    setFiltroAno(nextAno)
+    setTurmaSel(null)
+    if (nextAno !== 'todos' && !userChangedRelatorioAnoRef.current) {
+      setRelatorioAno(nextAno)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const anoParam = (params.get('ano') || '').trim()
+    if (anoParam && (anoParam === 'todos' || /^\d{4}$/.test(anoParam))) {
+      setAnoLetivoSel(anoParam)
+      setFiltroAno(anoParam)
+    }
+  }, [])
+
+  // Sincronizar ano vigente inicial no modal de relatório
   useEffect(() => {
     const hasCal = Array.isArray(cfgCalendarioLetivo) && cfgCalendarioLetivo.length > 0
     const targetAno = calendarAnoVigente || (anosDisponiveis && anosDisponiveis[0]) || new Date().getFullYear().toString()
-    if (hasCal && !syncedFiltroAnoRef.current && !userChangedFiltroAnoRef.current) {
-      setFiltroAno(targetAno)
-      syncedFiltroAnoRef.current = true
-    }
     if (hasCal && !syncedRelatorioAnoRef.current && !userChangedRelatorioAnoRef.current) {
       setRelatorioAno(targetAno)
       syncedRelatorioAnoRef.current = true
@@ -5569,24 +5598,31 @@ export default function FrequenciaPage() {
     )
   }
 
-  // Estatísticas para a visão de Diretor
+  // Estatísticas para a visão de Diretor (escopadas pelo ano letivo selecionado)
   const statsGlobal = useMemo(() => {
-    const totalTurmas = turmas.length
-    const freqs = (combinedFreqs || []).filter(f => !isRegistroApenasSaida(f))
+    const turmasDoAno = filtroAno === 'todos'
+      ? turmas
+      : turmas.filter(t => String(t.ano || '').trim() === filtroAno)
+    const turmasDoAnoIds = new Set(turmasDoAno.map(t => String(t.id)))
+    const totalTurmas = turmasDoAno.length
+    const freqs = (combinedFreqs || []).filter(
+      f => !isRegistroApenasSaida(f) && (filtroAno === 'todos' || doesFreqMatchAno(f, filtroAno))
+    )
+    const dataSelMatchAno = filtroAno === 'todos' || String(dataSel || '').slice(0, 4) === filtroAno
     
-    const turmasComChamadaHoje = turmas.filter(t => {
-      const alunosDaEstaTurma = alunos.filter((a: any) => isAlunoCursandoTurma(a, t, undefined, turmas))
+    const turmasComChamadaHoje = turmasDoAno.filter(t => {
+      const alunosDaEstaTurma = alunos.filter((a: any) => isAlunoCursandoTurma(a, t, t.ano, turmas))
       const alunosIdsDaTurma = new Set(alunosDaEstaTurma.map((a: any) => normalizeAlunoIdKey(a.id)))
 
       const temDirect = freqs.some(f => String(f.turma_id) === String(t.id) && isSameDay(f.data, dataSel))
       const temAlunosFreq = freqs.some(f => alunosIdsDaTurma.has(normalizeAlunoIdKey(f.aluno_id || f.alunoId)) && isSameDay(f.data, dataSel))
-      const temCatraca = (portariaEventsList || []).some((ev: any) =>
+      const temCatraca = dataSelMatchAno && (portariaEventsList || []).some((ev: any) =>
         ev.status === 'sucesso' &&
         String(ev.sentido || ev.tipo || '').toLowerCase() !== 'saida' &&
         (alunosIdsDaTurma.has(normalizeAlunoIdKey(ev.aluno_id)) || alunosIdsDaTurma.has(normalizeAlunoIdKey(ev.user_id_equipamento))) &&
         isSameDay(ev.data_hora || ev.created_at || ev.data, dataSel)
       )
-      const temManual = alunosDaEstaTurma.some((a: any) => !!horariosEntrada[a.id]?.[dataSel])
+      const temManual = dataSelMatchAno && alunosDaEstaTurma.some((a: any) => !!horariosEntrada[a.id]?.[dataSel])
 
       return temDirect || temAlunosFreq || temCatraca || temManual
     }).length
@@ -5595,6 +5631,7 @@ export default function FrequenciaPage() {
     let totalAulas = 0
     
     const grouped = freqs.reduce((acc: any, f) => {
+      if (f.turma_id && !turmasDoAnoIds.has(String(f.turma_id))) return acc
       const key = `${String(f.data).slice(0, 10)}___${f.turma_id}`
       if (!acc[key]) acc[key] = []
       acc[key].push(f)
@@ -5603,7 +5640,7 @@ export default function FrequenciaPage() {
     
     Object.entries(grouped).forEach(([key, regs]: [string, any]) => {
       const turmaIdStr = key.split('___')[1]
-      const tObj = turmas.find(t => String(t.id) === turmaIdStr)
+      const tObj = turmasDoAno.find(t => String(t.id) === turmaIdStr)
       if (!tObj) return
       
       const schedule = getTurmaSchedule(tObj)
@@ -5637,7 +5674,7 @@ export default function FrequenciaPage() {
     const mediaPresenca = totalAulas > 0 ? Math.round((somaPresenca / totalAulas) * 100) : 100
 
     const alunosEmRisco = alunos.filter(a => {
-      const tObj = turmas.find(t => t.nome === a.turma || String(t.id) === String(a.turma))
+      const tObj = turmasDoAno.find(t => isAlunoCursandoTurma(a, t, t.ano, turmas))
       if (!tObj) return false
       const regs = freqs.filter(f => String(f.turma_id) === String(tObj.id) && normalizeAlunoIdKey(f.aluno_id || f.alunoId) === normalizeAlunoIdKey(a.id))
       if (!regs.length) return false
@@ -5668,7 +5705,284 @@ export default function FrequenciaPage() {
     }).length
 
     return { totalTurmas, turmasComChamadaHoje, mediaPresenca, alunosEmRisco }
-  }, [turmas, combinedFreqs, portariaEventsList, horariosEntrada, alunos, dataSel, isSameDay])
+  }, [turmas, filtroAno, doesFreqMatchAno, combinedFreqs, portariaEventsList, horariosEntrada, alunos, dataSel, isSameDay])
+
+  // ── VISTA 0: Seleção do Ano Letivo ─────────────────────────────────────────
+  if (anoLetivoSel === null) {
+    const waitingInitialYears =
+      loadingTurmas &&
+      loadingAllFreqs &&
+      (!Array.isArray(cfgCalendarioLetivo) || cfgCalendarioLetivo.length === 0) &&
+      anosSistemaDisponiveis.length <= 1
+
+    return (
+      <div className="freq-page-wrap" style={{ padding: '24px 28px 48px', background: 'linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)', minHeight: '100vh', fontFamily: 'Inter, sans-serif' }}>
+        <style>{`
+          .freq-ano-card {
+            position: relative;
+            background: #ffffff;
+            border: 1.5px solid #e2e8f0;
+            border-radius: 20px;
+            padding: 26px 34px;
+            cursor: pointer;
+            transition: transform 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            min-width: 210px;
+            box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.06);
+          }
+          .freq-ano-card[data-vigente="true"] {
+            border-color: #2563eb;
+            border-width: 2px;
+          }
+          .freq-ano-card:hover {
+            transform: translateY(-4px);
+            border-color: #2563eb;
+            box-shadow: 0 16px 28px -8px rgba(37, 99, 235, 0.2);
+          }
+          .freq-ano-card:active {
+            transform: translateY(-1px) scale(0.98);
+          }
+          .freq-ano-card:focus-visible,
+          .freq-ano-secondary-btn:focus-visible {
+            outline: 3px solid #2563eb;
+            outline-offset: 3px;
+          }
+          .freq-ano-secondary-btn {
+            transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 150ms ease-out;
+          }
+          .freq-ano-secondary-btn:hover {
+            background: #f8fafc !important;
+            border-color: #94a3b8 !important;
+          }
+          .freq-ano-secondary-btn:active {
+            transform: scale(0.98);
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .freq-ano-card,
+            .freq-ano-secondary-btn {
+              transition: none;
+            }
+            .freq-ano-card:hover,
+            .freq-ano-card:active,
+            .freq-ano-secondary-btn:active {
+              transform: none;
+            }
+          }
+        `}</style>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: '72vh',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              width: 82,
+              height: 82,
+              borderRadius: 24,
+              background: 'linear-gradient(135deg, #0f172a 0%, #1e40af 100%)',
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 22,
+              boxShadow: '0 14px 34px rgba(30, 64, 175, 0.28)',
+            }}
+          >
+            <ClipboardList size={40} />
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 12px',
+              borderRadius: 999,
+              background: 'rgba(37, 99, 235, 0.08)',
+              border: '1px solid rgba(37, 99, 235, 0.16)',
+              marginBottom: 12,
+            }}
+          >
+            <Sparkles size={13} style={{ color: '#2563eb' }} aria-hidden="true" />
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: '#2563eb',
+                textTransform: 'uppercase',
+                letterSpacing: '0.8px',
+              }}
+            >
+              Dashboard de Gestão
+            </span>
+          </div>
+
+          <h1
+            style={{
+              fontSize: 32,
+              fontWeight: 900,
+              margin: '0 0 8px 0',
+              fontFamily: 'Outfit, sans-serif',
+              color: '#0f172a',
+              letterSpacing: '-0.6px',
+            }}
+          >
+            Frequência Escolar
+          </h1>
+          <p
+            style={{
+              color: '#64748b',
+              margin: '0 0 34px 0',
+              fontSize: 15.5,
+              maxWidth: 560,
+              lineHeight: 1.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>Selecione o ano letivo para entrar com as turmas, chamadas e indicadores já filtrados.</span>
+            {(fetchingAllFreqs || fetchingAlunos || loadingTurmas) && (
+              <span style={{ fontSize: 13, color: '#2563eb', fontWeight: 700 }}>• Atualizando...</span>
+            )}
+          </p>
+
+          <div
+            style={{
+              display: 'flex',
+              gap: 18,
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              maxWidth: 900,
+              marginBottom: 28,
+            }}
+          >
+            {waitingInitialYears ? (
+              <CardSkeleton count={3} />
+            ) : (
+              anosSistemaDisponiveis.map(ano => {
+                const stats = resumoPorAno[ano] || { turmasCount: 0, registrosCount: 0 }
+                const isVigente = String(ano) === String(calendarAnoVigente)
+                return (
+                  <button
+                    key={ano}
+                    type="button"
+                    className="freq-ano-card"
+                    data-vigente={isVigente ? 'true' : 'false'}
+                    onClick={() => handleSelectAnoLetivo(ano)}
+                  >
+                    {isVigente && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: -11,
+                          background: '#2563eb',
+                          color: '#ffffff',
+                          fontSize: 10,
+                          fontWeight: 800,
+                          padding: '3px 11px',
+                          borderRadius: 999,
+                          letterSpacing: '0.05em',
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        Vigente
+                      </span>
+                    )}
+                    <div
+                      style={{
+                        fontSize: 38,
+                        fontWeight: 900,
+                        color: '#1e40af',
+                        fontFamily: 'Outfit, sans-serif',
+                        lineHeight: 1.1,
+                      }}
+                    >
+                      {ano}
+                    </div>
+                    <div style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>
+                      {stats.turmasCount} {stats.turmasCount === 1 ? 'turma' : 'turmas'}
+                    </div>
+                    <span
+                      style={{
+                        marginTop: 4,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        padding: '3px 10px',
+                        borderRadius: 999,
+                        background: stats.registrosCount > 0 ? '#eff6ff' : '#f1f5f9',
+                        color: stats.registrosCount > 0 ? '#1d4ed8' : '#64748b',
+                      }}
+                    >
+                      {stats.registrosCount} {stats.registrosCount === 1 ? 'registro' : 'registros'}
+                    </span>
+                  </button>
+                )
+              })
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="freq-ano-secondary-btn"
+              onClick={() => handleSelectAnoLetivo('todos')}
+              style={{
+                padding: '10px 18px',
+                borderRadius: 12,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+              }}
+            >
+              <Calendar size={15} color="#2563eb" aria-hidden="true" />
+              Ver Todos os Anos ({turmas.length} turmas)
+            </button>
+            <button
+              type="button"
+              className="freq-ano-secondary-btn"
+              onClick={() => setShowRegrasModal(true)}
+              style={{
+                padding: '10px 18px',
+                borderRadius: 12,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+              }}
+            >
+              <Info size={15} color="#475569" aria-hidden="true" />
+              Regras de Cálculo
+            </button>
+          </div>
+        </div>
+        {renderRegrasModal(showRegrasModal, () => setShowRegrasModal(false))}
+      </div>
+    )
+  }
 
   // ── HOME (VISÃO DE DIRETOR) ───────────────────────────────────────────────
   if (!turmaSel) {
@@ -5827,18 +6141,66 @@ export default function FrequenciaPage() {
 
         {/* Header Ultra Moderno */}
         <div className="freq-header-container" style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-              <Sparkles size={20} style={{ color: '#2563eb' }} />
-              <span style={{ fontSize: '12px', fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '1px' }}>Dashboard de Gestão</span>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px' }}>
+            <button
+              type="button"
+              onClick={() => setAnoLetivoSel(null)}
+              aria-label="Voltar para seleção de ano letivo"
+              title="Trocar ano letivo"
+              style={{
+                marginTop: '4px',
+                width: '40px',
+                height: '40px',
+                borderRadius: '12px',
+                border: '1px solid #e2e8f0',
+                background: '#ffffff',
+                color: '#475569',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0,
+                boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
+              }}
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                <Sparkles size={20} style={{ color: '#2563eb' }} />
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '1px' }}>Dashboard de Gestão</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <h1 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: 32, color: '#0f172a', margin: 0, letterSpacing: '-0.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  Frequência Escolar
+                  {(fetchingAllFreqs || fetchingAlunos) && (
+                    <span style={{ fontSize: '14px', color: '#3b82f6', fontWeight: 600 }}>• Atualizando...</span>
+                  )}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => setAnoLetivoSel(null)}
+                  title="Clique para trocar o ano letivo"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 12px',
+                    borderRadius: '10px',
+                    background: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    color: '#1d4ed8',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Calendar size={14} />
+                  {filtroAno === 'todos' ? 'Todos os Anos Letivos' : `Ano Letivo ${filtroAno}`}
+                </button>
+              </div>
+              <p style={{ fontSize: 14, color: '#64748b', margin: '4px 0 0 0' }}>Monitore a assiduidade e identifique riscos de evasão em tempo real.</p>
             </div>
-            <h1 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: 32, color: '#0f172a', margin: 0, letterSpacing: '-0.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              Frequência Escolar
-              {(fetchingAllFreqs || fetchingAlunos) && (
-                <span style={{ fontSize: '14px', color: '#3b82f6', fontWeight: 600 }}>• Atualizando...</span>
-              )}
-            </h1>
-            <p style={{ fontSize: 14, color: '#64748b', margin: '4px 0 0 0' }}>Monitore a assiduidade e identifique riscos de evasão em tempo real.</p>
           </div>
           
           <div className="freq-header-actions" style={{ display: 'flex', gap: '12px' }}>
@@ -6127,8 +6489,7 @@ export default function FrequenciaPage() {
                 style={{ height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', width: '100%' }}
                 value={filtroAno}
                 onChange={e => {
-                  userChangedFiltroAnoRef.current = true
-                  setFiltroAno(e.target.value)
+                  handleSelectAnoLetivo(e.target.value)
                 }}
               >
                 <option value="todos">Anos Letivos</option>
@@ -6190,7 +6551,8 @@ export default function FrequenciaPage() {
                   <TableSkeleton rows={5} cols={6} />
                 ) : (
                    turmasFiltradas.map(turma => {
-                    const alunosDaEstaTurma = alunos.filter((a: any) => isAlunoCursandoTurma(a, turma, undefined, turmas))
+                    const turmaAnoStr = String(turma.ano || '').trim()
+                    const alunosDaEstaTurma = alunos.filter((a: any) => isAlunoCursandoTurma(a, turma, turma.ano, turmas))
                     const totalAlunosTurma = alunosDaEstaTurma.length
                     const alunosIdsDaTurma = new Set(alunosDaEstaTurma.map((a: any) => normalizeAlunoIdKey(a.id)))
 
@@ -6203,16 +6565,20 @@ export default function FrequenciaPage() {
                     ) : []
 
                     const freqs = (combinedFreqs || []).filter(f => !isRegistroApenasSaida(f))
-                    const regs = freqs.filter(f => String(f.turma_id) === String(turma.id) || alunosIdsDaTurma.has(normalizeAlunoIdKey(f.aluno_id || f.alunoId)))
+                    const regs = freqs.filter(f =>
+                      (!turmaAnoStr || doesFreqMatchAno(f, turmaAnoStr)) &&
+                      (String(f.turma_id) === String(turma.id) || alunosIdsDaTurma.has(normalizeAlunoIdKey(f.aluno_id || f.alunoId)))
+                    )
 
                     const temHojeDirect = regs.some(f => isSameDay(f.data, dataSel))
-                    const temHojeCatraca = (portariaEventsList || []).some((ev: any) => 
+                    const dataSelMatchesTurmaAno = !turmaAnoStr || String(dataSel || '').slice(0, 4) === turmaAnoStr
+                    const temHojeCatraca = dataSelMatchesTurmaAno && (portariaEventsList || []).some((ev: any) => 
                       ev.status === 'sucesso' && 
                       String(ev.sentido || ev.tipo || '').toLowerCase() !== 'saida' &&
                       (alunosIdsDaTurma.has(normalizeAlunoIdKey(ev.aluno_id)) || alunosIdsDaTurma.has(normalizeAlunoIdKey(ev.user_id_equipamento))) && 
                       isSameDay(ev.data_hora || ev.created_at || ev.data, dataSel)
                     )
-                    const temHojeManual = alunosDaEstaTurma.some((a: any) => !!horariosEntrada[a.id]?.[dataSel])
+                    const temHojeManual = dataSelMatchesTurmaAno && alunosDaEstaTurma.some((a: any) => !!horariosEntrada[a.id]?.[dataSel])
 
                     const temHoje = temHojeDirect || temHojeCatraca || temHojeManual
                     

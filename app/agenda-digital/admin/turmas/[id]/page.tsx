@@ -28,7 +28,7 @@ export default function ADAdminTurmaDetail() {
   const turma = (turmas || []).find(t => t.id === id)
   const alunosDaTurma = (alunos || []).filter(a => {
     if (!turma) return false;
-    return isAlunoCursandoTurma(a, turma, turma.ano);
+    return isAlunoCursandoTurma(a, turma, turma.ano, turmas);
   })
 
   if (!turma) {

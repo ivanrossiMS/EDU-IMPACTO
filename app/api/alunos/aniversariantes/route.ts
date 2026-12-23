@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { resolveUserRole, getAuthorizedAlunoIdsForUser } from '@/lib/server/authGuard'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
+import { resolveAlunoUltimaTurmaContext } from '@/lib/studentTurmaUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,10 +39,10 @@ export async function GET(req: Request) {
         const supabase = await createProtectedClient()
 
         // Buscamos os campos necessários dos alunos e as turmas em paralelo (reutilizando cache de turmas)
-        const [{ data, error }, { allTurmas: turmasData }] = await Promise.all([
+        const [{ data, error }, { allTurmas: turmasData, allGrupos: gruposData }] = await Promise.all([
           supabase
             .from('alunos')
-            .select('id, nome, data_nascimento, turma, foto_url, foto, dados')
+            .select('id, nome, status, data_nascimento, turma, serie, turno, foto_url, foto, dados')
             .ilike('data_nascimento', `%${monthStr}%`)
             .or('status.neq.inativo,status.is.null'),
           getCachedTurmasAndGrupos()
@@ -70,6 +71,10 @@ export async function GET(req: Request) {
     })
 
     const resolveTurmaNome = (aluno: any): string => {
+      const ctx = resolveAlunoUltimaTurmaContext(aluno, turmasData || [], gruposData || [])
+      if (ctx.primaryTurmaName) return ctx.primaryTurmaName
+      if (ctx.displayNames.length > 0) return ctx.displayNames[0]
+
       let dadosObj = aluno.dados
       if (typeof dadosObj === 'string') {
         try {
@@ -136,19 +141,27 @@ export async function GET(req: Request) {
 
         const formatData = (aluno: any) => {
           const dataNasc = aluno.data_nascimento || ''
+          const ctx = resolveAlunoUltimaTurmaContext(aluno, turmasData || [], gruposData || [])
           const turmaNome = resolveTurmaNome(aluno)
           return {
             id: aluno.id,
             nome: aluno.nome,
             dataNascimento: dataNasc,
-            turma: aluno.turma,
+            turma: ctx.primaryTurmaId || aluno.turma,
             turmaNome: turmaNome,
+            turmasIds: ctx.turmaIds,
+            anoLetivo: ctx.anoLetivo,
             foto: aluno.foto_url || aluno.foto,
             hoje: dataNasc.includes(todayStr)
           }
         }
 
-        const formatados = (data || []).map(formatData).sort((a, b) => {
+        const activeData = (data || []).filter((a: any) => {
+          const st = String(a?.status || a?.dados?.status || '').toLowerCase().trim()
+          return !['inativo', 'inativa', 'evadido', 'evadida', 'transferido', 'transferida', 'cancelado', 'cancelada'].includes(st)
+        })
+
+        const formatados = activeData.map(formatData).sort((a, b) => {
           // Ordenar por dia
           const diaA = a.dataNascimento.split('-')[2] || '00'
           const diaB = b.dataNascimento.split('-')[2] || '00'

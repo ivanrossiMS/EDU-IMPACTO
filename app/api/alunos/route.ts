@@ -41,6 +41,7 @@ import {
   isAlunoIntegralIntermediario,
   isTurmaIntegral,
   resolveTurmaFromList,
+  resolveTurmaForGrupo,
 } from '@/lib/studentTurmaUtils'
 import { invalidateAlunosCache, invalidateGruposCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { dispatchSaudacoesForStudents } from '@/lib/server/saudacaoHelper'
@@ -2457,41 +2458,29 @@ export async function PUT(request: Request) {
     // Sincronizar grupos da Agenda Digital para garantir que o aluno esteja APENAS na turma CURSANDO (e ATIVO)
     if (savedStudent && savedStudent.id && savedStudent.turma) {
       try {
-        const { data: groups } = await supabase.from('agenda_grupos').select('*')
+        const [{ data: groups }, { allTurmas }] = await Promise.all([
+          supabase.from('agenda_grupos').select('*'),
+          getCachedTurmasAndGrupos()
+        ])
         if (groups && Array.isArray(groups)) {
           const studentId = String(savedStudent.id)
-          const activeTurma = String(savedStudent.turma || '').trim()
-          const hist = savedStudent.dados?.historicoTurmas || savedStudent.historicoTurmas || []
           const studentIsInactive = isStudentInactiveStatus(savedStudent)
           
           for (const group of groups) {
             const gDados = group.dados || {}
+            if (gDados.isEquipeEscolar) continue
             const gAlunosIds: string[] = Array.isArray(gDados.alunosIds) ? gDados.alunosIds : []
             const gSyncId = String(gDados.syncId || '').replace('sync-', '')
             const gNome = String(gDados.nome || '').trim()
             const gAno = String(gDados.ano || '').trim()
 
             let isCursando = false
-            if (activeTurma && !studentIsInactive) {
-              let cursandoNome = activeTurma
-              if (Array.isArray(hist) && hist.length > 0) {
-                if (gAno) {
-                  const matchingYear = hist.filter((h: any) => String(h.anoLetivo || '').trim() === gAno)
-                  if (matchingYear.length > 0) {
-                    cursandoNome = String(matchingYear[matchingYear.length - 1].serieTurma || '').trim()
-                  }
-                } else {
-                  cursandoNome = String(hist[hist.length - 1].serieTurma || '').trim()
-                }
-              }
-
-              const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '').toLowerCase()
-              const cNorm = norm(cursandoNome)
-              const gNomeNorm = norm(gNome)
-              const gSyncNorm = norm(gSyncId)
-              
-              if (cNorm !== '' && (cNorm === gNomeNorm || cNorm === gSyncNorm)) {
-                isCursando = true
+            if (!studentIsInactive) {
+              const turmaRef = resolveTurmaForGrupo({ id: group.id, ...gDados }, allTurmas || [], gAno)
+              if (turmaRef) {
+                isCursando = isAlunoCursandoTurma(savedStudent, turmaRef, gAno || turmaRef.ano, allTurmas || [])
+              } else if (!gSyncId && !String(group.id).startsWith('sync-') && gNome) {
+                isCursando = isAlunoCursandoTurma(savedStudent, { id: group.id, nome: gNome, ano: gAno }, gAno || undefined, allTurmas || [])
               }
             }
 

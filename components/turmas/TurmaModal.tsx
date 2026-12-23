@@ -1,6 +1,6 @@
 'use client'
 
-import { useSupabaseArray } from '@/lib/useSupabaseCollection';
+import { useSupabaseArray, invalidateCache } from '@/lib/useSupabaseCollection';
 import { useState, useMemo, useEffect } from 'react'
 
 import { useData, Turma, DisciplinaTurma, SlotHorarioTurma, newId } from '@/lib/dataContext'
@@ -256,12 +256,16 @@ export default function TurmaModal({ open, onClose, editingId }: Props) {
       ))
       await fetch(`/api/turmas`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({...payload, id: editingId}) })
         .catch(console.error)
+      invalidateCache('turmas')
+      invalidateCache('agenda/grupos')
       logSystemAction('Acadêmico (Turmas)', 'Edição', `Atualização da turma ${payload.nome}`, { registroId: payload.codigo, nomeRelacionado: payload.nome, detalhesDepois: payload })
     } else {
       const nid = newId('T')
       setTurmas(prev => [...prev, { ...payload, id: nid }])
       await fetch(`/api/turmas`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({...payload, id: nid}) })
         .catch(console.error)
+      invalidateCache('turmas')
+      invalidateCache('agenda/grupos')
       logSystemAction('Acadêmico (Turmas)', 'Cadastro', `Criação da turma ${payload.nome}`, { registroId: payload.codigo, nomeRelacionado: payload.nome, detalhesDepois: payload })
     }
     onClose()

@@ -11,6 +11,7 @@ import { TurmaDropdown } from '@/app/agenda-digital/colaborador/components/Turma
 import { SelecionarGruposModal } from '@/components/agenda/SelecionarGruposModal'
 import { CALENDAR_EVENT_MODAL_STYLES } from '@/components/agenda/calendarModalStyles'
 import { EVENTO_DESCRICAO_MAX_LENGTH, sanitizeEventDescription, canUserViewExclusiveEvent, getEventExclusiveUser } from '@/lib/calendarEventUtils'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
 const DIAS_SEMANA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
@@ -274,15 +275,10 @@ export default function CalendarioPage() {
   const [sysUsers] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000')
   const usuariosAtivos = sysUsers || []
 
-  const anosLetivos = useMemo(() => {
-    const anos = new Set<string>();
-    cfgCalendarioLetivo.forEach((c: any) => c.ano && anos.add(String(c.ano)));
-    turmas.forEach(t => {
-      if (t.ano) anos.add(String(t.ano));
-      if (t.ano_letivo) anos.add(String(t.ano_letivo));
-    });
-    return Array.from(anos).sort().reverse();
-  }, [turmas, cfgCalendarioLetivo])
+  const { anoVigente, anosDisponiveis: anosLetivos } = useMemo(
+    () => resolveSystemSchoolYears({ cfgCalendarioLetivo, turmas, fallbackYears: [] }),
+    [turmas, cfgCalendarioLetivo]
+  )
 
   const [selectedAno, setSelectedAno] = useState<string>('')
 
@@ -310,8 +306,8 @@ export default function CalendarioPage() {
 
   const dateRangeInfo = useMemo(() => computeEventDateRange(form.data, form.dataFim), [form.data, form.dataFim])
 
-  const [visibilidade, setVisibilidade] = useState<{ tipo: '' | 'todos' | 'turmas' | 'usuario'; turmasSel: string[]; usuario: string; usuarioId: string; usuarioEmail: string; anoTodos: string }>({
-    tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: ''
+  const [visibilidade, setVisibilidade] = useState<{ tipo: '' | 'todos' | 'turmas' | 'usuario'; turmasSel: string[]; turmasIds?: string[]; gruposIds?: string[]; anoTurmas?: string; usuario: string; usuarioId: string; usuarioEmail: string; anoTodos: string }>({
+    tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: ''
   })
 
   const isPublicoAlvoValido = useMemo(() => {
@@ -459,6 +455,11 @@ export default function CalendarioPage() {
     const turmasList = visibilidade.tipo === 'turmas' ? visibilidade.turmasSel
       : visibilidade.tipo === 'todos' ? [`TODOS:${visibilidade.anoTodos}`]
       : []
+    const resolvedTurmasIds = visibilidade.tipo === 'turmas' ? (visibilidade.turmasIds || []) : []
+    const resolvedGruposIds = visibilidade.tipo === 'turmas' ? (visibilidade.gruposIds || []) : []
+    const resolvedAnoLetivo = visibilidade.tipo === 'todos'
+      ? (visibilidade.anoTodos || '')
+      : (visibilidade.tipo === 'turmas' ? (visibilidade.anoTurmas || '') : '')
     const cleanDescricao = sanitizeEventDescription(form.descricao)
     const previousEventos = eventosAgenda
 
@@ -476,6 +477,9 @@ export default function CalendarioPage() {
           dataFim: undefined,
           cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
           turmas: turmasList,
+          turmasIds: resolvedTurmasIds,
+          gruposIds: resolvedGruposIds,
+          anoLetivo: resolvedAnoLetivo || undefined,
           destino: visibilidade.tipo === 'todos' ? 'todos' : 'selecionados',
           ...(visibilidade.tipo === 'usuario'
             ? {
@@ -526,6 +530,9 @@ export default function CalendarioPage() {
           dataFim: undefined,
           cor: TIPO_CORES[form.tipo] ?? '#f59e0b',
           turmas: turmasList,
+          turmasIds: resolvedTurmasIds,
+          gruposIds: resolvedGruposIds,
+          anoLetivo: resolvedAnoLetivo || undefined,
           destino: visibilidade.tipo === 'todos' ? 'todos' : 'selecionados',
           id: newId('EV'),
           createdAt: new Date().toISOString(),
@@ -557,7 +564,7 @@ export default function CalendarioPage() {
       }
       setForm({ ...BLANK_EVENTO, data: form.data })
       setIgnorarFimDeSemana(false)
-      setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
+      setVisibilidade({ tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
       setEditingId(null)
       setShowModal(false)
     } catch (err) {
@@ -596,10 +603,18 @@ export default function CalendarioPage() {
     })
     let t: '' | 'todos' | 'turmas' | 'usuario' = '';
     let turmasSel: string[] = [];
+    let turmasIds: string[] = [];
+    let gruposIds: string[] = [];
+    let anoTurmas = '';
     let usuarioStr = 'Todos';
     let usuarioIdStr = '';
     let usuarioEmailStr = '';
     let anoTodosStr = '';
+
+    const evDados = (ev as any).dados || {}
+    const evTurmasIds = Array.isArray((ev as any).turmasIds) ? (ev as any).turmasIds : (Array.isArray(evDados.turmasIds) ? evDados.turmasIds : [])
+    const evGruposIds = Array.isArray((ev as any).gruposIds) ? (ev as any).gruposIds : (Array.isArray(evDados.gruposIds) ? evDados.gruposIds : [])
+    const evAno = String((ev as any).anoLetivo || evDados.anoLetivo || '').trim()
 
     const exclusiveUser = getEventExclusiveUser(ev)
     if (exclusiveUser) {
@@ -617,11 +632,14 @@ export default function CalendarioPage() {
       } else {
         t = 'turmas';
         turmasSel = ev.turmas;
+        turmasIds = evTurmasIds.map(String);
+        gruposIds = evGruposIds.map(String);
+        anoTurmas = evAno;
       }
     }
 
     setIgnorarFimDeSemana(false)
-    setVisibilidade({ tipo: t, turmasSel, usuario: usuarioStr, usuarioId: usuarioIdStr, usuarioEmail: usuarioEmailStr, anoTodos: anoTodosStr })
+    setVisibilidade({ tipo: t, turmasSel, turmasIds, gruposIds, anoTurmas, usuario: usuarioStr, usuarioId: usuarioIdStr, usuarioEmail: usuarioEmailStr, anoTodos: anoTodosStr })
     setEditingId(ev.id)
     setShowModal(true)
   }
@@ -629,7 +647,7 @@ export default function CalendarioPage() {
   const openNewEventoForDay = (dateStr: string) => {
     setForm({ ...BLANK_EVENTO, data: dateStr })
     setIgnorarFimDeSemana(false)
-    setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
+    setVisibilidade({ tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' })
     setEditingId(null)
     setShowModal(true)
   }
@@ -1239,7 +1257,7 @@ function TurmasBadgeList({ turmas, visibilidadeUsuario }: { turmas: string[]; vi
         </div>
         <button 
           className="btn btn-primary" 
-          onClick={() => { setForm(BLANK_EVENTO); setIgnorarFimDeSemana(false); setVisibilidade({ tipo: '', turmasSel: [], usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' }); setEditingId(null); setShowModal(true) }}
+          onClick={() => { setForm(BLANK_EVENTO); setIgnorarFimDeSemana(false); setVisibilidade({ tipo: '', turmasSel: [], turmasIds: [], gruposIds: [], anoTurmas: '', usuario: 'Todos', usuarioId: '', usuarioEmail: '', anoTodos: '' }); setEditingId(null); setShowModal(true) }}
           style={{ background: '#4f46e5', border: 'none', borderRadius: 12, padding: '0 24px', height: 44, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)' }}
         >
           <Plus size={16} /> Novo Evento
@@ -2179,15 +2197,24 @@ function TurmasBadgeList({ turmas, visibilidadeUsuario }: { turmas: string[]; vi
         isOpen={showSelectionModal.open && showSelectionModal.type === 'turmas'}
         onClose={() => setShowSelectionModal(prev => ({ ...prev, open: false }))}
         selectedGrupos={visibilidade.turmasSel}
+        selectedTurmasIds={visibilidade.turmasIds || []}
+        selectedGruposIds={visibilidade.gruposIds || []}
         onToggleGrupo={(t) => setVisibilidade(prev => ({
           ...prev,
           turmasSel: prev.turmasSel.includes(t) ? prev.turmasSel.filter(item => item !== t) : [...prev.turmasSel, t]
         }))}
         onChangeSelected={(selected) => setVisibilidade(prev => ({ ...prev, turmasSel: selected }))}
+        onChangeTargetDetails={({ names, turmasIds, gruposIds, anoLetivo }) => setVisibilidade(prev => ({
+          ...prev,
+          turmasSel: names,
+          turmasIds,
+          gruposIds,
+          anoTurmas: anoLetivo || prev.anoTurmas || '',
+        }))}
         turmas={turmas}
         grupos={gruposManuais}
         anosLetivos={anosLetivos}
-        initialAno={selectedAno || (anosLetivos[0] || '2026')}
+        initialAno={visibilidade.anoTurmas || selectedAno || anoVigente || anosLetivos[0] || '2026'}
       />
 
       {/* 👤 Modal de Seleção de Usuário Único */}

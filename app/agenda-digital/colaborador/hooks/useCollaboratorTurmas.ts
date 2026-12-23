@@ -318,19 +318,22 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
         return true
       }
 
-      // 2. Vínculo via chatGroups da turma (sync-${t.id} ou nome da turma)
+      // 2. Vínculo via chatGroups da turma (sync-${t.id} ou grupo manual do mesmo ano)
+      const tAnoStr = String((t as any).ano ?? (t as any).anoLetivo ?? (t as any).dados?.anoLetivo ?? '').trim()
       const matchGroup = userGroups.some((g: any) => {
         const gSyncId = String(g.syncId || '').replace(/^sync-/, '').trim()
-        const gId = String(g.id || '').replace(/^sync-/, '').trim()
+        const gIdRaw = String(g.id || '').trim()
+        const gId = gIdRaw.replace(/^sync-/, '')
         const gTurmaId = String(g.turmaId || g.turma_id || g.dados?.turmaId || g.dados?.turma_id || '').trim()
         const gNomeNorm = normalizeStr(g.nome || '')
 
-        return (
-          (gSyncId && gSyncId === tId) ||
-          (gId && gId === tId) ||
-          (gTurmaId && gTurmaId === tId) ||
-          (gNomeNorm && tNomeNorm && (gNomeNorm === tNomeNorm || gNomeNorm.includes(tNomeNorm) || tNomeNorm.includes(gNomeNorm)))
-        )
+        if (gSyncId || gIdRaw.startsWith('sync-') || gTurmaId) {
+          return gSyncId === tId || (gIdRaw.startsWith('sync-') && gId === tId) || gTurmaId === tId
+        }
+        if (gId === tId) return true
+        const gAnoStr = String(g.ano ?? g.dados?.ano ?? g.anoLetivo ?? '').trim()
+        if (tAnoStr && gAnoStr && gAnoStr !== tAnoStr) return false
+        return Boolean(gNomeNorm && tNomeNorm && gNomeNorm === tNomeNorm)
       })
       if (matchGroup) return true
 
@@ -419,13 +422,6 @@ export function useCollaboratorTurmas(options?: { includeGroups?: boolean }) {
   }, [cfgCalendarioLetivo, anosLetivos])
 
   const [selectedAno, setSelectedAno] = useState<string>('')
-
-  // Garante que o filtro do ano letivo venha selecionado com o ano vigente
-  useEffect(() => {
-    if (anoVigente && !selectedAno) {
-      setSelectedAno(anoVigente)
-    }
-  }, [anoVigente, selectedAno])
 
   const effectiveAno = selectedAno || anoVigente || new Date().getFullYear().toString()
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createProtectedClient } from '@/lib/server/supabaseServerFactory'
 import { requireAuth } from '@/lib/server/authGuard'
+import { getAlunoTurmaCursando, resolveTurmaFromList } from '@/lib/studentTurmaUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -66,7 +67,7 @@ export async function GET(request: Request) {
           return allData
         }
 
-        const [responsaveis, alunos] = await Promise.all([
+        const [responsaveis, alunos, turmas] = await Promise.all([
           // 1. Fetch responsáveis restritos — apenas os campos necessários
           fetchAll(
             supabase
@@ -81,11 +82,21 @@ export async function GET(request: Request) {
               .from('alunos')
               .select(
                 'id, nome, turma,' +
+                'anoLetivo:dados->>anoLetivo,' +
+                'anoLetivoAlt:dados->>ano_letivo,' +
+                'historicoTurmas:dados->historicoTurmas,' +
                 'autorizados:dados->saude->autorizados,' +
                 'responsaveisJson:dados->responsaveis'
               )
               .or('status.eq.ativo,status.eq.matriculado,status.is.null')
           ),
+
+          // 3. Fetch turmas para resolver o nome amigável da turma do aluno
+          fetchAll(
+            supabase
+              .from('turmas')
+              .select('id, nome, codigo, ano')
+          ).catch(() => []),
         ])
 
         // ── Monta mapa de responsáveis restritos ──────────────────────────────────
@@ -207,10 +218,16 @@ export async function GET(request: Request) {
               return true
             })
 
+            const alunoAno = (aluno as any).anoLetivo || (aluno as any).anoLetivoAlt || undefined
+            const turmaRef = getAlunoTurmaCursando(aluno, alunoAno) || String(aluno.turma || '').trim()
+            const resolvedTurma = turmaRef ? resolveTurmaFromList(turmas, turmaRef, alunoAno) : null
+            const turmaNome = resolvedTurma?.nome || turmaRef || ''
+
             studentsResult.push({
               id: aluno.id,
               nome: aluno.nome,
               turma: aluno.turma,
+              turmaNome,
               foto: aluno.foto,
               restritos: uniqueRestritos,
             })

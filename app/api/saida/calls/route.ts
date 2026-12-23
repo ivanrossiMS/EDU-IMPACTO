@@ -4,6 +4,7 @@ import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolveCollaboratorUsers } from '@/lib/server/collaboratorLookup'
 import { formatHoraSaida, normalizeCampoGrandeIso, normalizeLiveConfirmedAt } from '@/lib/saidaTimezoneUtils'
+import { isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 
 export const dynamic = 'force-dynamic'
 
@@ -1652,22 +1653,41 @@ async function dispatchSaidaConfirmadaPush({
       resolvedSaidaOrigem = 'manual'
     }
 
-    const { data: existingFreq } = await supabaseService.from('frequencias').select('presente, dados').eq('id', freqId).maybeSingle()
+    const { data: existingFreq } = await supabaseService
+      .from('frequencias')
+      .select('presente, justificativa, tempos, dados')
+      .eq('id', freqId)
+      .maybeSingle()
+
+    const hasExistingAttendance = Boolean(existingFreq && !isRegistroApenasSaida(existingFreq))
     const hasValidExistingEntry = Boolean(
+      hasExistingAttendance &&
       existingFreq &&
       existingFreq.presente !== false &&
       (existingFreq.dados?.horaEntrada ||
-       (existingFreq.dados?.tempos && Object.values(existingFreq.dados.tempos).some((v: any) => v === 'P' || v === 'J')))
+       (existingFreq.dados?.tempos && Object.values(existingFreq.dados.tempos).some((v: any) => v === 'P' || v === 'J')) ||
+       (existingFreq.tempos && Object.values(existingFreq.tempos).some((v: any) => v === 'P' || v === 'J')))
     )
+    const preservedDados = existingFreq?.dados || {}
 
     await supabaseService.from('frequencias').upsert({
       id: freqId,
       aluno_id: rawStudentId,
       turma_id: turmaAluno,
       data: today,
-      presente: hasValidExistingEntry ? true : (existingFreq?.presente ?? false),
+      presente: hasExistingAttendance
+        ? (hasValidExistingEntry ? true : (existingFreq?.presente ?? null))
+        : null,
+      justificativa: hasExistingAttendance ? (existingFreq?.justificativa || '') : '',
       dados: {
-        ...(existingFreq?.dados || {}),
+        ...preservedDados,
+        apenasSaida: !hasExistingAttendance,
+        ...(hasExistingAttendance
+          ? {}
+          : {
+              origem: preservedDados.origem === 'catraca_saida' ? 'catraca_saida' : 'saida_chamadas',
+              registradoPor: preservedDados.registradoPor || 'Portaria (Saída)',
+            }),
         saidaCancelada: false,
         saidaHorario: horaSaida,
         saidaResponsavel: guardianName || '',

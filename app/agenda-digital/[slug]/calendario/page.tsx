@@ -10,9 +10,10 @@ import { CalendarMonthToolbar } from '@/app/agenda-digital/components/agenda/Cal
 import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
 import { getEventExclusiveUser, matchesExclusiveUser, normalizeCalendarEvent } from '@/lib/calendarEventUtils'
 import { 
-  getAlunoTodasTurmasEGrupos, 
-  getAlunoNomesTurmasEGrupos, 
-  isTurmaOrGroupMatch 
+  doesBirthdayCandidateMatchUltimaTurma,
+  getAlunoNomesUltimaTurma, 
+  getAlunoTurmasEGruposUltimaVinculacao, 
+  isCalendarEventVisibleToStudent,
 } from '@/lib/studentTurmaUtils'
 
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
@@ -85,16 +86,16 @@ export default function ADCalendarioPage({ params }: { params: any }) {
   const isMirroring = !!(espelharRespId || espelharAluno);
   const showBirthdays = adConfig?.permissoes?.visualizarAniversariantes !== false;
 
-  // Todas as turmas e grupos aos quais o aluno pertence (IDs, códigos e nomes)
+  // Somente a ÚLTIMA turma/grupo ao qual o aluno está vinculado (IDs, códigos e nomes)
   const studentTurmasEGrupos = useMemo(() => {
     if (!aluno) return []
-    return getAlunoTodasTurmasEGrupos(aluno, turmas, chatGroups)
+    return getAlunoTurmasEGruposUltimaVinculacao(aluno, turmas, chatGroups)
   }, [aluno, turmas, chatGroups])
 
-  // Nomes legíveis das turmas/grupos ativos do aluno para exibição
+  // Nomes legíveis exclusivamente da última turma vinculada do aluno para exibição no cabeçalho
   const studentNomesTurmas = useMemo(() => {
     if (!aluno) return ['Sem Turma']
-    const names = getAlunoNomesTurmasEGrupos(aluno, turmas, chatGroups)
+    const names = getAlunoNomesUltimaTurma(aluno, turmas, chatGroups)
     return names.length > 0 ? names : [aluno.turma_nome || aluno.turma || 'Sem Turma']
   }, [aluno, turmas, chatGroups])
 
@@ -119,8 +120,6 @@ export default function ADCalendarioPage({ params }: { params: any }) {
   const [searchQuery, setSearchQuery] = useState('')
 
   const eventosFiltrados = useMemo(() => {
-    const norm = (s: any) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-
     return (eventosAgenda || []).filter(e => {
       // 1. Filter by type selector
       if (filtroTipo !== 'todos' && e.tipo !== filtroTipo) return false
@@ -131,31 +130,8 @@ export default function ADCalendarioPage({ params }: { params: any }) {
         return matchesExclusiveUser(e, currentUser) || matchesExclusiveUser(e, aluno)
       }
 
-      const destinoRaw = String((e as any).dados?.destino || (e as any).destino || '').toLowerCase().trim()
-      if (destinoRaw === 'interno' || destinoRaw === 'funcionarios' || destinoRaw === 'equipe') {
-        return false
-      }
-
-      // 3. Visibilidade check
-      let targets: any = e.turmas || []
-      if (typeof targets === 'string') {
-        try { targets = JSON.parse(targets) } catch(err) { targets = [targets] }
-      }
-      if (!Array.isArray(targets)) targets = []
-      
-      // Toda a instituição
-      if (
-        (targets.length === 0 && destinoRaw !== 'selecionados') ||
-        targets.some((t: any) => {
-          const tl = norm(t)
-          return tl === 'todos' || tl === 'toda a escola' || tl === 'todas'
-        })
-      ) {
-        return true
-      }
-      
-      // Checar se algum alvo do evento corresponde às turmas ou grupos do(a) aluno(a) (com bloqueio estrito de turno)
-      return targets.some((t: any) => isTurmaOrGroupMatch(t, aluno, turmas, chatGroups))
+      // 3. Visibilidade estrita baseada exclusivamente na ÚLTIMA turma vinculada e IDs explícitos do evento
+      return isCalendarEventVisibleToStudent(e, aluno, turmas, chatGroups)
     })
   }, [eventosAgenda, filtroTipo, aluno, turmas, chatGroups, currentUser])
 
@@ -321,22 +297,23 @@ export default function ADCalendarioPage({ params }: { params: any }) {
       }
     }
 
-    if (studentNomesTurmas.length > 0 && studentNomesTurmas[0] !== 'Sem Turma') {
-      return studentNomesTurmas[0]
-    }
-
     return 'Aluno'
   }, [turmaGroupNameMap, aluno, studentNomesTurmas])
 
-  // Limpar cache de aniversariantes apenas se o aluno mudar
+  const studentTurmasKey = useMemo(() => studentTurmasEGrupos.join('|'), [studentTurmasEGrupos])
+
+  // Limpar cache de aniversariantes quando o aluno ou sua última turma vinculada mudar
   useEffect(() => {
     niversCacheRef.current = {}
-  }, [aluno?.id])
+  }, [aluno?.id, studentTurmasKey, turmas?.length])
 
   useEffect(() => {
     if (!showBirthdays) {
       setAniversariantes([])
       setLoadingNivers(false)
+      return
+    }
+    if (isLoadingProfile || !aluno?.id) {
       return
     }
     const mesView = month + 1
@@ -361,7 +338,7 @@ export default function ADCalendarioPage({ params }: { params: any }) {
         const todos = await req.json()
         if (isCancelled) return
         
-        // Filtrar aniversariantes apenas para as turmas/grupos vinculadas à aluna ou colaboradores
+        // Filtrar aniversariantes exclusivamente pela ÚLTIMA turma/grupo vinculado do(a) aluno(a)
         const niversMes = (todos || []).filter((p: any) => {
           const data = p.dataNasc || p.data_nascimento || p.nascimento
           if (!data) return false
@@ -372,23 +349,7 @@ export default function ADCalendarioPage({ params }: { params: any }) {
           if (m !== mesView) return false
           
           if (p.tipo === 'Aluno') {
-            const rawTurma = String(p.turma || '').trim()
-            const turmaNome = String(p.turma_nome || p.turmaNome || '').trim()
-
-            // 1. Checar se corresponde à turma / turno da aluna
-            if (rawTurma && isTurmaOrGroupMatch(rawTurma, aluno, turmas, chatGroups)) return true
-            if (turmaNome && isTurmaOrGroupMatch(turmaNome, aluno, turmas, chatGroups)) return true
-
-            // 2. Se tiver tabela de turmas, checar via objeto turma do colega
-            if (Array.isArray(turmas) && turmas.length > 0) {
-              const pTurmaObj = turmas.find((t: any) => t && (String(t.id) === rawTurma || String(t.codigo) === rawTurma || String(t.nome) === turmaNome))
-              if (pTurmaObj) {
-                if (isTurmaOrGroupMatch(pTurmaObj.id, aluno, turmas, chatGroups)) return true
-                if (pTurmaObj.nome && isTurmaOrGroupMatch(pTurmaObj.nome, aluno, turmas, chatGroups)) return true
-              }
-            }
-
-            return false
+            return doesBirthdayCandidateMatchUltimaTurma(p, aluno, turmas, chatGroups)
           }
           return true // Manter colaboradores/professores visíveis
         }).map((p: any) => {
@@ -428,7 +389,7 @@ export default function ADCalendarioPage({ params }: { params: any }) {
       isCancelled = true
       controller.abort()
     }
-  }, [showBirthdays, month, currentMonthNow, today, studentTurmasEGrupos, turmas, chatGroups, aluno, getAniversarianteTurmaNome])
+  }, [showBirthdays, isLoadingProfile, month, currentMonthNow, today, studentTurmasEGrupos, studentTurmasKey, turmas, chatGroups, aluno, getAniversarianteTurmaNome])
 
   useEffect(() => {
     if (!aluno?.id || eventosFiltrados.length === 0) return;

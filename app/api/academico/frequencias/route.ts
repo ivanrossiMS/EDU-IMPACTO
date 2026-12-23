@@ -11,6 +11,7 @@ import { getResponsavelIdsForTargets, getStudentTargetsForComunicados } from '@/
 import { supabaseServer } from '@/lib/supabaseServer'
 import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
 import { getCachedTurmasAndGrupos, getCachedActiveAlunos } from '@/lib/server/turmasGruposCache'
+import { isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -248,7 +249,7 @@ export async function POST(request: Request) {
       const { data: existingRows } = rowIds.length > 0
         ? await supabaseServer
             .from('frequencias')
-            .select('id, aluno_id, turma_id, data, presente, justificativa, dados')
+            .select('id, aluno_id, turma_id, data, presente, justificativa, tempos, dados')
             .in('id', rowIds)
         : { data: [] as any[] }
       const existingRowMap = new Map<string, any>((existingRows || []).map(r => [String(r.id), r]))
@@ -288,7 +289,7 @@ export async function POST(request: Request) {
         // Se o registro anterior no banco já possuía entrada biométrica na catraca (e não era apenas saída),
         // preservar a origem e o horário da catraca quando o aluno permanece presente e não foi marcado como horário indefinido
         const prevRegPor = String(prevDados.registradoPor || '').toLowerCase()
-        const prevWasSaidaOnly = prevDados.origem === 'catraca_saida' || prevRegPor.includes('saída') || prevRegPor.includes('saida')
+        const prevWasSaidaOnly = Boolean(existingRow && isRegistroApenasSaida(existingRow))
         const prevWasCatracaEntrada =
           !prevWasSaidaOnly &&
           Boolean(prevDados.horaEntrada) &&
@@ -659,6 +660,7 @@ function buildRow(f: any, userName?: string, userId?: string, userAuthId?: strin
     justificativa: justificativa || '',
     dados: {
       ...mergedExtra,
+      apenasSaida: false,
       diarioId,
       anoLetivo: year,
       registradoPor: finalRegistradoPor,

@@ -32,7 +32,8 @@ import { notificationService } from '@/lib/notifications/notificationService'
 import { useData } from '@/lib/dataContext'
 import { useAgendaNotifications } from '../hooks/useAgendaNotifications'
 import { PushPermissionBanner } from '@/components/agenda/PushPermissionBanner'
-import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, isCalendarEventVisibleToStudent, resolveGrupoForTurma, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils'
+import { isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 import { getEventExclusiveUser, matchesExclusiveUser, canUserViewExclusiveEvent } from '@/lib/calendarEventUtils'
 import { Capacitor } from '@capacitor/core'
 import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
@@ -243,6 +244,10 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
       if (belongs) {
         if (g.nome) results.push(String(g.nome).trim().toLowerCase())
         if (g.id) results.push(String(g.id).trim().toLowerCase())
+        const cleanId = String(g.id || '').replace(/^(?:t_|g_|sync-)+/i, '').trim().toLowerCase()
+        if (cleanId) results.push(cleanId)
+        const syncClean = String(g.syncId || g.dados?.syncId || '').replace(/^sync-/, '').trim().toLowerCase()
+        if (syncClean) results.push(syncClean)
       }
     })
     return results
@@ -431,7 +436,7 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
 
     const norm = (str: any) => String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
 
-    const evaluateEventTarget = (dados: any, options?: { strictStaffTargets?: boolean }): EventMatchResult => {
+    const evaluateEventTarget = (dados: any, options?: { strictStaffTargets?: boolean; onlyLatestStudentClass?: boolean }): EventMatchResult => {
       if (!dados) return { isTarget: false, profileTarget: null }
 
       const currentCandidateStaffIds = myCandidateStaffIdsRef.current
@@ -480,12 +485,17 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
         return { isTarget: false, profileTarget: null }
       }
 
-      const alvoTurmas = ensureStringArray(dados.turmas || dados.targetClasses)
-      const alvoTurmasIds = ensureStringArray(dados.turmasIds || dados.targetClassesIds)
-      const alvoAlunos = ensureStringArray(dados.alunosIds || dados.targetStudents || dados.targetAlunos)
-      const alvoGrupos = ensureStringArray(dados.grupos || dados.targetGroups)
-      const alvoFuncs = ensureStringArray(dados.funcionariosIds || dados.colaboradoresIds)
-      const destino = String(dados.destino || '').toLowerCase().trim()
+      const innerDados = dados.dados || {}
+      const alvoTurmas = ensureStringArray(dados.turmas || dados.targetClasses || innerDados.turmas || innerDados.targetClasses)
+      const alvoTurmasIds = ensureStringArray(dados.turmasIds || dados.targetClassesIds || innerDados.turmasIds || innerDados.targetClassesIds)
+      const alvoAlunos = ensureStringArray(dados.alunosIds || dados.targetStudents || dados.targetAlunos || innerDados.alunosIds || innerDados.targetStudents)
+      const alvoGrupos = ensureStringArray(dados.grupos || dados.targetGroups || innerDados.grupos || innerDados.targetGrupos)
+      const alvoGruposIds = ensureStringArray(dados.gruposIds || innerDados.gruposIds)
+      const alvoFuncs = ensureStringArray(dados.funcionariosIds || dados.colaboradoresIds || innerDados.funcionariosIds || innerDados.colaboradoresIds)
+      const destino = String(dados.destino || innerDados.destino || '').toLowerCase().trim()
+      const cleanTokenId = (val: any) => String(val || '').replace(/^(?:t_|g_|sync-)+/i, '').trim().toLowerCase()
+      const explicitTargetIds = Array.from(new Set([...alvoTurmasIds, ...alvoGruposIds].map(cleanTokenId).filter(Boolean)))
+      const hasExplicitTargetIds = explicitTargetIds.length > 0
       const isTodos = destino === 'todos' || alvoTurmas.some(t => {
         const tl = t.toLowerCase().trim()
         return ['todos', 'toda a escola', 'todas', 'all'].includes(tl) || tl.startsWith('todos:')
@@ -505,44 +515,67 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
           matchesStaff = true
         } else if (isTodos) {
           matchesStaff = true
-        } else if (isInternoOrFunc && alvoFuncs.length === 0 && alvoGrupos.length === 0 && alvoTurmas.length === 0) {
+        } else if (isInternoOrFunc && alvoFuncs.length === 0 && alvoGrupos.length === 0 && alvoTurmas.length === 0 && !hasExplicitTargetIds) {
           matchesStaff = true
         } else if (alvoFuncs.some(fid => {
           const clean = String(fid).replace(/^f_?/, '').trim().toLowerCase()
           return currentCandidateStaffIds.includes(clean)
         })) {
           matchesStaff = true
+        } else if (hasExplicitTargetIds) {
+          const staffIdsMatched = explicitTargetIds.some(eid =>
+            currentStaffGroupNamesAndIds.some(mg => cleanTokenId(mg) === eid || mg === eid)
+          )
+          if (staffIdsMatched) {
+            matchesStaff = true
+          } else {
+            const userGroups = currentAgendaCtx?.chatGroups || []
+            const isTeacherTurma = currentTurmasArray.some(t => {
+              const tIdClean = cleanTokenId(t.id)
+              const tCodClean = cleanTokenId(t.codigo)
+              const idMatches = explicitTargetIds.some(eid => eid === tIdClean || (tCodClean && eid === tCodClean))
+              if (!idMatches) return false
+              const matchedGrupo = resolveGrupoForTurma(t, userGroups)
+              const belongs = Boolean(matchedGrupo && (() => {
+                let colabs = matchedGrupo.colaboradoresIds
+                if (typeof colabs === 'string') {
+                  try { colabs = JSON.parse(colabs) } catch { colabs = [] }
+                }
+                if (!Array.isArray(colabs)) colabs = []
+                return colabs.some((cid: any) => currentCandidateStaffIds.includes(String(cid).replace(/^f_?/, '').trim().toLowerCase()))
+              })())
+              return belongs || (isLeadership && !options?.strictStaffTargets)
+            })
+            if (isTeacherTurma) matchesStaff = true
+          }
         } else if (allStaffTerms.some(g => {
           const cleanG = String(g).trim().toLowerCase()
           const cleanGNorm = norm(g)
           return currentStaffGroupNamesAndIds.some(mg => mg === cleanG || (cleanGNorm && norm(mg) === cleanGNorm))
         })) {
           matchesStaff = true
-        } else if (alvoTurmas.length > 0 || alvoTurmasIds.length > 0) {
+        } else if (alvoTurmas.length > 0) {
           const userGroups = currentAgendaCtx?.chatGroups || []
           const isTeacherTurma = currentTurmasArray.some(t => {
             const tNome = String(t.nome || '').toLowerCase().trim()
             const tId = String(t.id).toLowerCase().trim()
             const tCod = String(t.codigo || '').toLowerCase().trim()
             const tNomeNorm = norm(t.nome)
-            const belongs = userGroups.some((g: any) => {
-              let colabs = g.colaboradoresIds
+            const matchedGrupo = resolveGrupoForTurma(t, userGroups)
+            const belongs = Boolean(matchedGrupo && (() => {
+              let colabs = matchedGrupo.colaboradoresIds
               if (typeof colabs === 'string') {
                 try { colabs = JSON.parse(colabs) } catch { colabs = [] }
               }
               if (!Array.isArray(colabs)) colabs = []
-              return colabs.some((cid: any) => currentCandidateStaffIds.includes(String(cid).replace(/^f_?/, '').trim().toLowerCase())) &&
-                (String(g.id) === `sync-${t.id}` || String(g.nome).trim().toLowerCase() === tNome || norm(g.nome) === tNomeNorm)
-            })
+              return colabs.some((cid: any) => currentCandidateStaffIds.includes(String(cid).replace(/^f_?/, '').trim().toLowerCase()))
+            })())
             if (!belongs && !(isLeadership && !options?.strictStaffTargets)) return false
             return alvoTurmas.some(al => {
               const alClean = al.toLowerCase().trim()
               const alNorm = norm(al)
               return alClean === tNome || alClean === tId || alClean === tCod ||
                 (alNorm && tNomeNorm && alNorm === tNomeNorm)
-            }) || alvoTurmasIds.some(al => {
-              const alNorm = norm(al)
-              return alNorm === norm(t.id) || alNorm === norm(t.codigo)
             })
           })
           if (isTeacherTurma) matchesStaff = true
@@ -561,6 +594,14 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
       }
 
       for (const s of studentsToCheck) {
+        if (options?.onlyLatestStudentClass) {
+          if (isCalendarEventVisibleToStudent(dados, s, currentTurmasArray, currentAgendaCtx?.chatGroups || [])) {
+            matchingStudent = s
+            break
+          }
+          continue
+        }
+
         const sId = String(s.id)
         const sTurmaNome = String(s.turmaNome || s.turma || '').trim()
         const sTurmaId = String(s.turma || '').trim()
@@ -576,7 +617,51 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
           break
         }
 
-        // 2b. Match de turma por nome normalizado (ex: "4 ano A - matutino" === "4º Ano A - Matutino") ou código/ID
+        // 2b/2c/2d: Quando houver IDs explícitos (turmasIds/targetClassesIds/gruposIds), exigir match estrito por ID!
+        // Evita que turmas homônimas de outro ano letivo (ex: 2027 vs 2026) disparem notificações cruzadas.
+        if (hasExplicitTargetIds) {
+          const studentIds = new Set<string>()
+          if (sTurmaId) studentIds.add(cleanTokenId(sTurmaId))
+
+          const matchedByTurmaList = Boolean(
+            currentTurmasArray &&
+            currentTurmasArray.length > 0 &&
+            currentTurmasArray.some(t => {
+              const tIdClean = cleanTokenId(t.id)
+              const tCodClean = cleanTokenId(t.codigo)
+              const matchesId = explicitTargetIds.some(eid => eid === tIdClean || (tCodClean && eid === tCodClean))
+              return matchesId && isAlunoCursandoTurma(s, t, t.ano, currentTurmasArray)
+            })
+          )
+
+          const userGroups = currentAgendaCtx?.chatGroups || []
+          const matchedByGroup = userGroups.some((g: any) => {
+            const gIdClean = cleanTokenId(g.id)
+            const gSyncClean = cleanTokenId(g.syncId || g.dados?.syncId)
+            const isTargetGroup = explicitTargetIds.some(eid => eid === gIdClean || (gSyncClean && eid === gSyncClean))
+            if (!isTargetGroup) return false
+
+            let aIds = g.alunosIds || g.dados?.alunosIds || []
+            if (typeof aIds === 'string') {
+              try { aIds = JSON.parse(aIds) } catch { aIds = [] }
+            }
+            const isMember = Array.isArray(aIds) && aIds.some((aid: any) => String(aid).replace(/^(a_|_ALU)/, '').trim() === sId)
+            if (isMember) return true
+
+            const gTurmaRef = resolveTurmaForGrupo(g, currentTurmasArray)
+            return Boolean(gTurmaRef && isAlunoCursandoTurma(s, gTurmaRef, g.ano || g.dados?.ano || gTurmaRef.ano, currentTurmasArray))
+          })
+
+          const matchedDirectId = Array.from(studentIds).some(sid => explicitTargetIds.includes(sid))
+
+          if (matchedByTurmaList || matchedByGroup || matchedDirectId) {
+            matchingStudent = s
+            break
+          }
+          continue
+        }
+
+        // 2b. Fallback legado (somente sem IDs explícitos): Match de turma por nome normalizado
         const matchedTurmaDirect = alvoTurmas.some(t => {
           const tlNorm = norm(t)
           if (!tlNorm) return false
@@ -586,9 +671,6 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
             tlNorm === sTurmaIdNorm ||
             (tlClean.length >= 4 && tlClean === sTurmaNorm)
           )
-        }) || alvoTurmasIds.some(t => {
-          const tlNorm = norm(t)
-          return tlNorm === sTurmaIdNorm || tlNorm === sTurmaNorm
         })
 
         if (matchedTurmaDirect) {
@@ -607,7 +689,7 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
               const atClean = atNorm.replace(/^turma/, '')
               return atNorm === tNomeNorm || atNorm === tIdNorm || atNorm === tCodNorm ||
                 (atClean.length >= 4 && atClean === tNomeNorm)
-            }) || alvoTurmasIds.some(atId => norm(atId) === tIdNorm || norm(atId) === tCodNorm)
+            })
           })
 
           if (matchingTurmaInList && isAlunoCursandoTurma(s, matchingTurmaInList, undefined, currentTurmasArray)) {
@@ -642,7 +724,7 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
         }
       }
 
-      if (isTodos && !matchingStudent && studentsToCheck.length > 0) {
+      if (!options?.onlyLatestStudentClass && isTodos && !matchingStudent && studentsToCheck.length > 0) {
         const todosAnoTerm = alvoTurmas.find(t => t.toLowerCase().trim().startsWith('todos:'))
         const targetAno = todosAnoTerm ? todosAnoTerm.split(':')[1]?.trim() : ''
         if (targetAno) {
@@ -1037,7 +1119,7 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
       const row = eventType === 'DELETE' ? old : newRow
 
       const merged = { ...row, ...(row.dados || {}), turmas: row.turmas }
-      const match = evaluateEventTarget(merged, { strictStaffTargets: true })
+      const match = evaluateEventTarget(merged, { strictStaffTargets: true, onlyLatestStudentClass: true })
       const exclusiveTarget = getEventExclusiveUser(merged)
       const allowExclusiveCreatorSync = Boolean(
         exclusiveTarget && canUserViewExclusiveEvent(merged, currentUserRef.current, { allowCreator: true })
@@ -1409,6 +1491,9 @@ export function AgendaRealtimeProvider({ children, defer = false }: RealtimeProv
       }
 
       if (eventType === 'INSERT' || eventType === 'UPDATE') {
+        if (isRegistroApenasSaida(row)) {
+          return
+        }
         window.dispatchEvent(new CustomEvent('agenda-digital:unread-updated'))
         const targetSlug = matchingStudent?.id || rowAlunoId || currentAlunoId || (currentMeusAlunos[0]?.id)
         const match: EventMatchResult = {

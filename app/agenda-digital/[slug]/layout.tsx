@@ -11,7 +11,7 @@ import { useApp } from '@/lib/context'
 import { useData } from '@/lib/dataContext'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { SelectedStudentProvider } from '@/lib/selectedStudentContext'
-import { getAlunoTurnoDisplay, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
+import { getAlunoNomesUltimaTurma, getAlunoTurnoDisplay, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { getInitials, resolveValidStudentPhoto } from '@/lib/utils'
 import { performLogout } from '@/lib/auth/logout'
 import { isStandaloneStudentSession } from '@/lib/auth/moduleRouting'
@@ -499,13 +499,17 @@ export default function ADInnerLayout({
 
   const cleanTurma = useMemo(() => {
     if (!aluno) return 'S/T'
+    const ultimaNomes = getAlunoNomesUltimaTurma(aluno, turmas, grupos)
+    if (ultimaNomes.length > 0) {
+      return ultimaNomes[0].split('-')[0].trim()
+    }
     if (aluno.turma_nome && aluno.turma_nome !== aluno.turma) {
       return aluno.turma_nome.split('-')[0].trim()
     }
     const turmaObj = (turmas || []).find(t => t && (String(t.id) === String(aluno.turma) || String(t.codigo) === String(aluno.turma) || String(t.nome) === String(aluno.turma)))
     const nomeTurma = turmaObj?.nome || aluno.turma_nome || aluno.turma || 'S/T'
     return nomeTurma.split('-')[0].trim()
-  }, [aluno, turmas])
+  }, [aluno, turmas, grupos])
 
   const cleanTurno = useMemo(
     () => getAlunoTurnoDisplay(aluno, turmas, grupos),

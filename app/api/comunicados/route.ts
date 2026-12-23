@@ -7,7 +7,7 @@ import { requireStaff, resolveUserRole } from '@/lib/server/authGuard'
 import { sendAgendaPushNotification, getComentariosComunicadosConfig } from '@/lib/server/agendaNotifications'
 import { getResponsavelIdsForTargets, getStudentTargetsForComunicados, checkResponsavelRelationship, cleanEntityPrefix } from '@/lib/server/notificationHelper'
 import { deleteStorageFilesByUrls } from '@/lib/upload/storageServer'
-import { isAlunoCursandoTurma, getAlunoTodasTurmasEGruposComHistorico, canStudentReceiveTurmaContent } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, getAlunoTodasTurmasEGruposComHistorico, canStudentReceiveTurmaContent, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils'
 import { formatFriendlyStudentName } from '@/lib/studentNameHelper'
 import { getCachedTurmasAndGrupos, getCachedEquipes, getCachedSystemUsers } from '@/lib/server/turmasGruposCache'
 import { sanitizeAutorizacaoForViewer } from '@/lib/autorizacoes/autorizacaoUtils'
@@ -330,8 +330,8 @@ export async function GET(request: Request) {
         const gAlunosIds = g.alunosIds || g.dados?.alunosIds || [];
         const isMember = gAlunosIds.some((aId: string) => String(aId).replace(/^(a_|_ALU)/, '') === cleanId);
 
-        const gTurmaRef = allTurmas.find((t: any) => (g.syncId && (g.syncId === `sync-${t.id}` || g.id === `sync-${t.id}`)) || t.nome === g.nome || t.nome === g.dados?.nome);
-        const isCursandoGrupo = gTurmaRef ? isAlunoCursandoTurma(alunoData, gTurmaRef, gTurmaRef.ano) : false;
+        const gTurmaRef = resolveTurmaForGrupo(g, allTurmas);
+        const isCursandoGrupo = gTurmaRef ? isAlunoCursandoTurma(alunoData, gTurmaRef, g.dados?.ano || g.ano || gTurmaRef.ano, allTurmas) : false;
 
         if (isMember || isCursandoGrupo) {
           const gNome = g.nome || g.dados?.nome;
@@ -472,6 +472,7 @@ export async function GET(request: Request) {
     // Buscar grupos da agenda e turmas com cache de memória (TTL 60s) para evitar consultas pesadas repetidas
     const { allTurmas, allGrupos } = await getCachedTurmasAndGrupos();
     const matchedGroupNames = new Set<string>();
+    const matchedNonSyncGroupNames = new Set<string>();
     const matchedTurmaSyncIds = new Set<string>();
 
     if (allGrupos && allGrupos.length > 0) {
@@ -493,12 +494,14 @@ export async function GET(request: Request) {
 
         if (isMember) {
           const gNome = gDados.nome || g.nome;
-          if (gNome) matchedGroupNames.add(gNome);
-          
           const syncId = String(gDados.syncId || g.syncId || g.id || '');
-          if (syncId.startsWith('sync-')) {
+          const isSyncedGroup = syncId.startsWith('sync-');
+          if (isSyncedGroup) {
             matchedTurmaSyncIds.add(syncId.replace('sync-', ''));
+          } else if (gNome) {
+            matchedNonSyncGroupNames.add(gNome);
           }
+          if (gNome && !isSyncedGroup) matchedGroupNames.add(gNome);
         }
       });
     }
@@ -509,12 +512,12 @@ export async function GET(request: Request) {
       }
     });
 
-    if (matchedTurmaSyncIds.size > 0 || matchedGroupNames.size > 0) {
+    if (matchedTurmaSyncIds.size > 0 || matchedNonSyncGroupNames.size > 0) {
       if (allTurmas && allTurmas.length > 0) {
         allTurmas.forEach((t: any) => {
           const tId = String(t.id);
           const tNomeLower = String(t.nome || '').trim().toLowerCase();
-          if (matchedTurmaSyncIds.has(tId) || Array.from(matchedGroupNames).some(gn => gn.trim().toLowerCase() === tNomeLower)) {
+          if (matchedTurmaSyncIds.has(tId) || Array.from(matchedNonSyncGroupNames).some(gn => gn.trim().toLowerCase() === tNomeLower)) {
             if (t.nome) {
               colaboradorConditionsSet.add(`dados->turmas.cs.["${t.nome.replace(/"/g, '')}"]`);
             }

@@ -13,6 +13,7 @@ import { OcorrenciaAnexoCard } from '@/components/ocorrencias/OcorrenciaAnexoCar
 import { OcorrenciaAssinaturaComprovante } from '@/components/ocorrencias/OcorrenciaAssinaturaComprovante'
 import { getOcorrenciaAnexo, normalizeOcorrenciaRecord, openOcorrenciaAnexoExternally } from '@/lib/utils/ocorrenciaAnexo'
 import { Skeleton } from '@/components/skeletons/Skeleton'
+import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
 import {
@@ -1093,36 +1094,10 @@ export default function OcorrenciasPage() {
   const alunos = (rawAlunos as any)?.data || rawAlunos || []
 
   const [turmaSel, setTurmaSel] = useState<string | null>(null)
+  const [anoLetivoSel, setAnoLetivoSel] = useState<string | null>(null)
   const [modoHome, setModoHome] = useState<'turma' | 'registros' | 'aluno' | 'configuracoes'>('turma')
   const [buscaAlunoHome, setBuscaAlunoHome] = useState('')
   const [alunoSel, setAlunoSel] = useState<{ id: string; nome: string; turma: string } | null>(null)
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const params = new URLSearchParams(window.location.search)
-    const aba = (params.get('aba') || params.get('tab') || '').toLowerCase()
-    if (aba === 'configuracoes' || aba === 'notificacoes' || aba === 'push') {
-      setModoHome('configuracoes')
-    } else if (aba === 'registros') {
-      setModoHome('registros')
-    } else if (aba === 'aluno') {
-      setModoHome('aluno')
-    }
-    const ocId = params.get('id')
-    if (ocId) {
-      setQuickDrawer({ type: 'ocorrencia', ocorrenciaId: ocId })
-    }
-  }, [])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const handlePushRefresh = () => {
-      refetchOcorrencias()
-    }
-    window.addEventListener('ocorrencias:push-received', handlePushRefresh)
-    return () => window.removeEventListener('ocorrencias:push-received', handlePushRefresh)
-  }, [refetchOcorrencias])
-
   const [filtroAno, setFiltroAno] = useState('todos')
   const [filtroSeg, setFiltroSeg] = useState('todos')
   const [filtroBuscaHome, setFiltroBuscaHome] = useState('')
@@ -1141,26 +1116,123 @@ export default function OcorrenciasPage() {
     })
   }, [cfgCalendarioLetivo, turmas, ocorrencias])
 
-  const userChangedAnoRef = useRef(false)
-  const syncedCalendarAnoRef = useRef(false)
-  const handleFiltroAnoChange = (nextAno: string) => {
-    userChangedAnoRef.current = true
-    setFiltroAno(nextAno)
-  }
+  const resumoPorAno = useMemo(() => {
+    const map: Record<string, { turmasCount: number; ocorrenciasCount: number; pendentesCount: number }> = {}
+    for (const ano of anosDisponiveis) {
+      map[ano] = { turmasCount: 0, ocorrenciasCount: 0, pendentesCount: 0 }
+    }
+    for (const t of turmas) {
+      const tAno = String(t?.ano ?? '').trim()
+      if (!tAno) continue
+      if (!map[tAno]) map[tAno] = { turmasCount: 0, ocorrenciasCount: 0, pendentesCount: 0 }
+      map[tAno].turmasCount += 1
+    }
+    for (const oc of ocorrencias) {
+      const ocAno = getOcAno(oc, turmas)
+      if (!ocAno) continue
+      if (!map[ocAno]) map[ocAno] = { turmasCount: 0, ocorrenciasCount: 0, pendentesCount: 0 }
+      map[ocAno].ocorrenciasCount += 1
+      if (!oc.ciencia_responsavel) {
+        map[ocAno].pendentesCount += 1
+      }
+    }
+    return map
+  }, [anosDisponiveis, turmas, ocorrencias])
+
+  const deepLinkPendingRef = useRef<{ ocId: string | null; aba: string | null; resolved: boolean }>({
+    ocId: null,
+    aba: null,
+    resolved: false,
+  })
 
   useEffect(() => {
-    if (userChangedAnoRef.current) return
-    const hasCal = Array.isArray(cfgCalendarioLetivo) && cfgCalendarioLetivo.length > 0
-    if (hasCal && !syncedCalendarAnoRef.current) {
-      setFiltroAno(anoVigente)
-      syncedCalendarAnoRef.current = true
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const aba = (params.get('aba') || params.get('tab') || '').toLowerCase()
+    const anoParam = (params.get('ano') || '').trim()
+    const ocId = params.get('id')
+
+    if (aba === 'configuracoes' || aba === 'notificacoes' || aba === 'push') {
+      setModoHome('configuracoes')
+    } else if (aba === 'registros') {
+      setModoHome('registros')
+    } else if (aba === 'aluno') {
+      setModoHome('aluno')
+    }
+
+    if (anoParam && (anoParam === 'todos' || /^\d{4}$/.test(anoParam))) {
+      setAnoLetivoSel(anoParam)
+      setFiltroAno(anoParam)
+      deepLinkPendingRef.current.resolved = true
+    } else if (aba) {
+      deepLinkPendingRef.current.aba = aba
+    }
+
+    if (ocId) {
+      deepLinkPendingRef.current.ocId = ocId
+      setQuickDrawer({ type: 'ocorrencia', ocorrenciaId: ocId })
+    }
+  }, [])
+
+  useEffect(() => {
+    const pending = deepLinkPendingRef.current
+    if (pending.resolved) return
+    if (!pending.ocId && !pending.aba) return
+
+    if (pending.ocId) {
+      const targetOc = ocorrencias.find((o: any) => String(o.id) === String(pending.ocId))
+      if (targetOc) {
+        const ocAno = getOcAno(targetOc, turmas) || anoVigente || anosDisponiveis[0] || 'todos'
+        setAnoLetivoSel(ocAno)
+        setFiltroAno(ocAno)
+        pending.resolved = true
+        return
+      }
+      if (!isLoadingOcorrencias && !isLoadingTurmas) {
+        const fallbackAno = anoVigente || anosDisponiveis[0] || 'todos'
+        setAnoLetivoSel(fallbackAno)
+        setFiltroAno(fallbackAno)
+        pending.resolved = true
+      }
       return
     }
-    if (!hasCal && filtroAno === 'todos') {
-      if (anoVigente) setFiltroAno(anoVigente)
-      else if (anosDisponiveis.length > 0) setFiltroAno(anosDisponiveis[0])
+
+    if (pending.aba && (anoVigente || anosDisponiveis.length > 0)) {
+      const targetAno = anoVigente || anosDisponiveis[0] || 'todos'
+      setAnoLetivoSel(targetAno)
+      setFiltroAno(targetAno)
+      pending.resolved = true
     }
-  }, [cfgCalendarioLetivo, anoVigente, anosDisponiveis, filtroAno])
+  }, [ocorrencias, turmas, anoVigente, anosDisponiveis, isLoadingOcorrencias, isLoadingTurmas])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handlePushRefresh = () => {
+      refetchOcorrencias()
+    }
+    window.addEventListener('ocorrencias:push-received', handlePushRefresh)
+    return () => window.removeEventListener('ocorrencias:push-received', handlePushRefresh)
+  }, [refetchOcorrencias])
+
+  const handleSelectAnoLetivo = (nextAno: string) => {
+    setAnoLetivoSel(nextAno)
+    setFiltroAno(nextAno)
+    setTurmaSel(null)
+    setAlunoSel(null)
+    setFiltroTurmaDireta('todas')
+    setFiltroBuscaHome('')
+    setPaginaDireta(1)
+    setCurrentPage(1)
+  }
+
+  const handleFiltroAnoChange = (nextAno: string) => {
+    setAnoLetivoSel(nextAno)
+    setFiltroAno(nextAno)
+    setFiltroTurmaDireta('todas')
+    setFiltroBuscaHome('')
+    setPaginaDireta(1)
+    setCurrentPage(1)
+  }
 
   // Ocorrências e turmas isoladas do ano letivo selecionado
   const ocorrenciasDoAno = useMemo(() => {
@@ -3041,6 +3113,316 @@ export default function OcorrenciasPage() {
     )
   }
 
+  // ── VISTA 0: Seleção do Ano Letivo ─────────────────────────────────────────
+  if (anoLetivoSel === null) {
+    const waitingInitialYears =
+      isLoadingTurmas &&
+      isLoadingOcorrencias &&
+      (!Array.isArray(cfgCalendarioLetivo) || cfgCalendarioLetivo.length === 0) &&
+      anosDisponiveis.length <= 1
+
+    return (
+      <div
+        className="ocorrencias-page-container"
+        style={{
+          padding: '28px 32px 48px',
+          background: 'linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)',
+          minHeight: '100vh',
+          fontFamily: 'Inter, sans-serif',
+        }}
+      >
+        <style>{`
+          .ocorrencias-ano-card {
+            position: relative;
+            background: #ffffff;
+            border: 1.5px solid #e2e8f0;
+            border-radius: 20px;
+            padding: 26px 34px;
+            cursor: pointer;
+            transition: transform 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            min-width: 210px;
+            box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.06);
+          }
+          .ocorrencias-ano-card[data-vigente="true"] {
+            border-color: #2563eb;
+            border-width: 2px;
+          }
+          .ocorrencias-ano-card:hover {
+            transform: translateY(-4px);
+            border-color: #2563eb;
+            box-shadow: 0 16px 28px -8px rgba(37, 99, 235, 0.2);
+          }
+          .ocorrencias-ano-card:active {
+            transform: translateY(-1px) scale(0.98);
+          }
+          .ocorrencias-ano-card:focus-visible,
+          .ocorrencias-ano-secondary-btn:focus-visible {
+            outline: 3px solid #2563eb;
+            outline-offset: 3px;
+          }
+          .ocorrencias-ano-secondary-btn {
+            transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 150ms ease-out;
+          }
+          .ocorrencias-ano-secondary-btn:hover {
+            background: #f8fafc !important;
+            border-color: #94a3b8 !important;
+          }
+          .ocorrencias-ano-secondary-btn:active {
+            transform: scale(0.98);
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .ocorrencias-ano-card,
+            .ocorrencias-ano-secondary-btn {
+              transition: none;
+            }
+            .ocorrencias-ano-card:hover,
+            .ocorrencias-ano-card:active,
+            .ocorrencias-ano-secondary-btn:active {
+              transform: none;
+            }
+          }
+        `}</style>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: '72vh',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              width: 82,
+              height: 82,
+              borderRadius: 24,
+              background: 'linear-gradient(135deg, #0f172a 0%, #1e40af 100%)',
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 22,
+              boxShadow: '0 14px 34px rgba(30, 64, 175, 0.28)',
+            }}
+          >
+            <ShieldAlert size={40} />
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 12px',
+              borderRadius: 999,
+              background: 'rgba(37, 99, 235, 0.08)',
+              border: '1px solid rgba(37, 99, 235, 0.16)',
+              marginBottom: 12,
+            }}
+          >
+            <Sparkles size={13} style={{ color: '#2563eb' }} aria-hidden="true" />
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: '#2563eb',
+                textTransform: 'uppercase',
+                letterSpacing: '0.8px',
+              }}
+            >
+              Gestão Disciplinar
+            </span>
+          </div>
+
+          <h1
+            style={{
+              fontSize: 32,
+              fontWeight: 900,
+              margin: '0 0 8px 0',
+              fontFamily: 'Outfit, sans-serif',
+              color: '#0f172a',
+              letterSpacing: '-0.6px',
+            }}
+          >
+            Ocorrências Escolares
+          </h1>
+          <p
+            style={{
+              color: '#64748b',
+              margin: '0 0 34px 0',
+              fontSize: 15.5,
+              maxWidth: 560,
+              lineHeight: 1.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>Selecione o ano letivo para entrar com as turmas e ocorrências já filtradas.</span>
+            {(isFetchingOcorrencias || isLoadingTurmas) && <UpdatingIndicator />}
+          </p>
+
+          <div
+            style={{
+              display: 'flex',
+              gap: 18,
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              maxWidth: 900,
+              marginBottom: 28,
+            }}
+          >
+            {waitingInitialYears ? (
+              <CardSkeleton count={3} />
+            ) : (
+              anosDisponiveis.map(ano => {
+                const stats = resumoPorAno[ano] || { turmasCount: 0, ocorrenciasCount: 0, pendentesCount: 0 }
+                const isVigente = String(ano) === String(anoVigente)
+                return (
+                  <button
+                    key={ano}
+                    type="button"
+                    className="ocorrencias-ano-card"
+                    data-vigente={isVigente ? 'true' : 'false'}
+                    onClick={() => handleSelectAnoLetivo(ano)}
+                  >
+                    {isVigente && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: -11,
+                          background: '#2563eb',
+                          color: '#ffffff',
+                          fontSize: 10,
+                          fontWeight: 800,
+                          padding: '3px 11px',
+                          borderRadius: 999,
+                          letterSpacing: '0.05em',
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        Vigente
+                      </span>
+                    )}
+                    <div
+                      style={{
+                        fontSize: 38,
+                        fontWeight: 900,
+                        color: '#1e40af',
+                        fontFamily: 'Outfit, sans-serif',
+                        lineHeight: 1.1,
+                      }}
+                    >
+                      {ano}
+                    </div>
+                    <div style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>
+                      {stats.turmasCount} {stats.turmasCount === 1 ? 'turma' : 'turmas'}
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                        justifyContent: 'center',
+                        marginTop: 4,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          padding: '3px 10px',
+                          borderRadius: 999,
+                          background: stats.ocorrenciasCount > 0 ? '#eff6ff' : '#f1f5f9',
+                          color: stats.ocorrenciasCount > 0 ? '#1d4ed8' : '#64748b',
+                        }}
+                      >
+                        {stats.ocorrenciasCount} {stats.ocorrenciasCount === 1 ? 'ocorrência' : 'ocorrências'}
+                      </span>
+                      {stats.pendentesCount > 0 && (
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 800,
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            background: '#fffbeb',
+                            color: '#b45309',
+                            border: '1px solid #fde68a',
+                          }}
+                        >
+                          {stats.pendentesCount} pendente{stats.pendentesCount > 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                )
+              })
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="ocorrencias-ano-secondary-btn"
+              onClick={() => handleSelectAnoLetivo('todos')}
+              style={{
+                padding: '10px 18px',
+                borderRadius: 12,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+              }}
+            >
+              <Calendar size={15} color="#2563eb" aria-hidden="true" />
+              Ver Todos os Anos ({ocorrencias.length})
+            </button>
+            <button
+              type="button"
+              className="ocorrencias-ano-secondary-btn"
+              onClick={() => {
+                setModoHome('configuracoes')
+                handleSelectAnoLetivo(anoVigente || anosDisponiveis[0] || 'todos')
+              }}
+              style={{
+                padding: '10px 18px',
+                borderRadius: 12,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+              }}
+            >
+              <Settings size={15} color="#475569" aria-hidden="true" />
+              Configurações de Notificações
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   // ── HOME: Dashboard Pedagógico & Visões Diretas ───────────────────────────
   if (!turmaSel) {
     return (
@@ -3065,66 +3447,95 @@ export default function OcorrenciasPage() {
             flexWrap: 'wrap',
           }}
         >
-          <div>
-            <div
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+            <button
+              type="button"
+              onClick={() => setAnoLetivoSel(null)}
+              aria-label="Voltar para seleção de ano letivo"
+              title="Trocar ano letivo"
               style={{
-                display: 'inline-flex',
+                marginTop: 4,
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                border: '1px solid #e2e8f0',
+                background: '#ffffff',
+                color: '#475569',
+                display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                padding: '4px 10px',
-                borderRadius: '20px',
-                background: 'rgba(37, 99, 235, 0.08)',
-                border: '1px solid rgba(37, 99, 235, 0.16)',
-                marginBottom: '8px',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0,
+                boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
               }}
             >
-              <Sparkles size={13} style={{ color: '#2563eb' }} />
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: '#2563eb',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.8px',
-                }}
-              >
-                Gestão Disciplinar
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-              <h1
-                style={{
-                  fontFamily: 'Outfit, sans-serif',
-                  fontWeight: 900,
-                  fontSize: 30,
-                  color: '#0f172a',
-                  margin: 0,
-                  letterSpacing: '-0.6px',
-                }}
-              >
-                Ocorrências Escolares
-              </h1>
-              <span
+              <ArrowLeft size={18} />
+            </button>
+            <div>
+              <div
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 12px',
-                  borderRadius: 10,
-                  background: '#eff6ff',
-                  border: '1px solid #bfdbfe',
-                  fontSize: '13px',
-                  fontWeight: 800,
-                  color: '#1d4ed8',
+                  gap: '6px',
+                  padding: '4px 10px',
+                  borderRadius: '20px',
+                  background: 'rgba(37, 99, 235, 0.08)',
+                  border: '1px solid rgba(37, 99, 235, 0.16)',
+                  marginBottom: '8px',
                 }}
               >
-                <Calendar size={14} />
-                {filtroAno === 'todos' ? 'Todos os Anos Letivos' : `Ano Letivo ${filtroAno}`}
-              </span>
+                <Sparkles size={13} style={{ color: '#2563eb' }} />
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    color: '#2563eb',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.8px',
+                  }}
+                >
+                  Gestão Disciplinar
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <h1
+                  style={{
+                    fontFamily: 'Outfit, sans-serif',
+                    fontWeight: 900,
+                    fontSize: 30,
+                    color: '#0f172a',
+                    margin: 0,
+                    letterSpacing: '-0.6px',
+                  }}
+                >
+                  Ocorrências Escolares
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => setAnoLetivoSel(null)}
+                  title="Clique para trocar o ano letivo"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 12px',
+                    borderRadius: 10,
+                    background: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    color: '#1d4ed8',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Calendar size={14} />
+                  {filtroAno === 'todos' ? 'Todos os Anos Letivos' : `Ano Letivo ${filtroAno}`}
+                </button>
+              </div>
+              <p style={{ fontSize: 13.5, color: '#64748b', margin: '4px 0 0 0' }}>
+                Monitore o comportamento, acompanhe ciências e clique em qualquer indicador para inspecionar os registros.
+              </p>
             </div>
-            <p style={{ fontSize: 13.5, color: '#64748b', margin: '4px 0 0 0' }}>
-              Monitore o comportamento, acompanhe ciências e clique em qualquer indicador para inspecionar os registros.
-            </p>
           </div>
 
           <div

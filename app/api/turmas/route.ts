@@ -4,6 +4,7 @@ import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { supabaseServer } from '@/lib/supabaseServer'
 import { isAlunoCursandoTurma, isAlunoIntegralIntermediario } from '@/lib/studentTurmaUtils'
 import { getCachedTurmasAndGrupos, getCachedActiveAlunos, invalidateTurmasCache } from '@/lib/server/turmasGruposCache'
+import { syncTurmasToAgendaGrupos, removeTurmaFromAgendaGrupos } from '@/lib/server/syncTurmasAgendaGrupos'
 
 export const dynamic = 'force-dynamic'
 
@@ -203,6 +204,7 @@ export async function POST(request: Request) {
       if (rowsToUpsert.length > 0) {
         const { error } = await supabaseServer.from('turmas').upsert(rowsToUpsert, { onConflict: 'id' })
         if (error) throw error
+        await syncTurmasToAgendaGrupos(rowsToUpsert)
       }
 
       clearLocalTurmasRouteCache()
@@ -257,6 +259,9 @@ export async function POST(request: Request) {
 
     if (error) throw error
 
+    if (data?.[0]) {
+      await syncTurmasToAgendaGrupos([data[0]])
+    }
     clearLocalTurmasRouteCache()
     return NextResponse.json({ success: true, data: data?.[0] })
   } catch (e: any) {
@@ -308,6 +313,9 @@ export async function PUT(request: Request) {
 
     if (error) throw error
 
+    if (data?.[0]) {
+      await syncTurmasToAgendaGrupos([data[0]])
+    }
     clearLocalTurmasRouteCache()
     return NextResponse.json({ success: true, data: data?.[0] })
   } catch (e: any) {
@@ -340,6 +348,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'Turma não encontrada ou já excluída.' }, { status: 404 })
     }
 
+    await removeTurmaFromAgendaGrupos(id)
     clearLocalTurmasRouteCache()
     return NextResponse.json({ success: true, data })
   } catch (e: any) {

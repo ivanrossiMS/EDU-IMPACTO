@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { usePedagogicoData, useGlobalData } from '@/lib/dataContext'
 import { useApiQuery } from '@/hooks/useApi'
@@ -12,6 +12,7 @@ import {
   Sparkles, CheckCircle, AlertTriangle, Clock, ArrowRight, ChevronDown,
   ArrowLeft, BookOpen, ClipboardList, ListChecks, School, Printer
 } from 'lucide-react'
+import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { ListSkeleton } from '@/components/skeletons/ListSkeleton'
 
@@ -56,9 +57,83 @@ const SEG_NAMES: Record<string,string> = {
   'Medio': 'Ensino Médio'
 }
 
+const getRegistroAno = (r: Partial<Registro> | null | undefined, turmasList: any[] = []): string => {
+  if (!r) return ''
+  const directAno = String(r.ano || (r as any).ano_letivo || '').trim()
+  if (/^\d{4}$/.test(directAno)) return directAno
+
+  const rTurmaId = String(r.turma_id || '').trim()
+  if (rTurmaId && Array.isArray(turmasList)) {
+    const byId = turmasList.find((t: any) => String(t?.id || '').trim() === rTurmaId)
+    if (byId?.ano && /^\d{4}$/.test(String(byId.ano).trim())) {
+      return String(byId.ano).trim()
+    }
+  }
+
+  const d = String(r.data || '').trim()
+  if (d) {
+    const mIso = d.match(/^(\d{4})-\d{2}-\d{2}/)
+    if (mIso) return mIso[1]
+    const mBr = d.match(/^\d{2}\/\d{2}\/(\d{4})/)
+    if (mBr) return mBr[1]
+  }
+
+  const c = String(r.created_at || '').trim()
+  if (c) {
+    const m = c.match(/^(\d{4})/)
+    if (m) return m[1]
+  }
+
+  return ''
+}
+
+const doesConteudoMatchTurma = (r: Registro, turmaObj: any, turmasList: any[] = []): boolean => {
+  if (!r || !turmaObj) return false
+  const tId = String(turmaObj.id || '').trim()
+  const tNome = String(turmaObj.nome || '').trim().toLowerCase()
+  const tCodigo = String(turmaObj.codigo || '').trim().toLowerCase()
+  const tAno = String(turmaObj.ano || '').trim()
+
+  const rTurmaRaw = String(r.turma_id || '').trim()
+  if (!rTurmaRaw) return false
+  const rTurmaLower = rTurmaRaw.toLowerCase()
+  const rAno = getRegistroAno(r, turmasList)
+
+  // Isolamento estrito por ano letivo: lançamentos de outro ano nunca vazam para a turma atual
+  if (tAno && rAno && rAno !== tAno) {
+    return false
+  }
+
+  // 1. Correspondência canônica pelo ID único da turma
+  if (tId && rTurmaRaw === tId) {
+    return true
+  }
+
+  // 2. Se o registro referencia o ID explícito de outra turma, não pertence a esta
+  const matchesAnotherTurmaId =
+    Boolean(rTurmaRaw) &&
+    turmasList.some((other: any) => {
+      const otherId = String(other?.id || '').trim()
+      return otherId && otherId === rTurmaRaw && otherId !== tId
+    })
+  if (matchesAnotherTurmaId) {
+    return false
+  }
+
+  // 3. Compatibilidade com registros legados salvos por nome ou código da turma
+  if (tNome && rTurmaLower === tNome) {
+    return !tAno || !rAno || rAno === tAno
+  }
+  if (tCodigo && rTurmaLower === tCodigo) {
+    return !tAno || !rAno || rAno === tAno
+  }
+
+  return false
+}
+
 export default function ConteudosTarefasPage() {
   const isMobile = useIsMobile()
-  const { turmas: rawTurmas, cfgCalendarioLetivo = [], cfgNiveisEnsino = [] } = usePedagogicoData()
+  const { turmas: rawTurmas, turmasLoading = false, cfgCalendarioLetivo = [], cfgNiveisEnsino = [] } = usePedagogicoData()
   const { logSystemAction } = useGlobalData()
   const turmas = rawTurmas || []
 
@@ -69,7 +144,8 @@ export default function ConteudosTarefasPage() {
 
   const { data: registrosData, isLoading: loading, isFetching } = useApiQuery<Registro[]>(
     ['conteudos'],
-    '/api/conteudos'
+    '/api/conteudos',
+    { limit: 5000 }
   )
   const registros = registrosData || []
   const [modalOpen, setModalOpen] = useState(false)
@@ -85,25 +161,79 @@ export default function ConteudosTarefasPage() {
 
   // Estados de Navegação
   const [turmaSel, setTurmaSel] = useState<string | null>(null)
+  const [anoLetivoSel, setAnoLetivoSel] = useState<string | null>(null)
 
   // Filtros Home
-  const [filtroAno, setFiltroAno] = useState(new Date().getFullYear().toString())
+  const [filtroAno, setFiltroAno] = useState('todos')
   const [filtroSeg, setFiltroSeg] = useState('todos')
   const [busca, setBusca] = useState('')
 
-  const userChangedAnoRef = useRef(false)
-  const syncedAnoRef = useRef(false)
+  const { anoVigente, anosDisponiveis } = useMemo(() => {
+    const extraYears = (registros || [])
+      .map((r: Registro) => getRegistroAno(r, turmas))
+      .filter((y: string) => /^\d{4}$/.test(y))
+    return resolveSystemSchoolYears({
+      cfgCalendarioLetivo,
+      turmas,
+      extraYears,
+      fallbackYears: [],
+    })
+  }, [cfgCalendarioLetivo, turmas, registros])
 
-  // Sincronizar ano vigente inicial
-  useEffect(() => {
-    if (!Array.isArray(cfgCalendarioLetivo) || cfgCalendarioLetivo.length === 0) return
-    if (syncedAnoRef.current || userChangedAnoRef.current) return
-    const { anoVigente } = resolveSystemSchoolYears({ cfgCalendarioLetivo, fallbackYears: [] })
-    if (anoVigente) {
-      setFiltroAno(anoVigente)
-      syncedAnoRef.current = true
+  const resumoPorAno = useMemo(() => {
+    const map: Record<string, { turmasCount: number; registrosCount: number }> = {}
+    for (const ano of anosDisponiveis) {
+      map[ano] = { turmasCount: 0, registrosCount: 0 }
     }
-  }, [cfgCalendarioLetivo])
+    for (const t of turmas) {
+      const tAno = String((t as any)?.ano ?? '').trim()
+      if (!tAno) continue
+      if (!map[tAno]) map[tAno] = { turmasCount: 0, registrosCount: 0 }
+      map[tAno].turmasCount += 1
+    }
+    for (const r of registros) {
+      const rAno = getRegistroAno(r, turmas)
+      if (!rAno) continue
+      if (!map[rAno]) map[rAno] = { turmasCount: 0, registrosCount: 0 }
+      map[rAno].registrosCount += 1
+    }
+    return map
+  }, [anosDisponiveis, turmas, registros])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const anoParam = (params.get('ano') || '').trim()
+    if (anoParam && (anoParam === 'todos' || /^\d{4}$/.test(anoParam))) {
+      setAnoLetivoSel(anoParam)
+      setFiltroAno(anoParam)
+    }
+  }, [])
+
+  const handleSelectAnoLetivo = (nextAno: string) => {
+    setAnoLetivoSel(nextAno)
+    setFiltroAno(nextAno)
+    setTurmaSel(null)
+    setPagina(1)
+  }
+
+  const handleFiltroAnoChange = (nextAno: string) => {
+    setAnoLetivoSel(nextAno)
+    setFiltroAno(nextAno)
+    setPagina(1)
+  }
+
+  const selectedTurmaObj = useMemo(() => {
+    if (!turmaSel) return null
+    return (
+      turmas.find((t: any) => String(t.id) === String(turmaSel)) ||
+      (filtroAno !== 'todos'
+        ? turmas.find((t: any) => t.nome === turmaSel && String(t.ano) === String(filtroAno))
+        : null) ||
+      turmas.find((t: any) => t.nome === turmaSel) ||
+      null
+    )
+  }, [turmaSel, turmas, filtroAno])
 
   // Registros são carregados via useApiQuery acima
 
@@ -113,7 +243,15 @@ export default function ConteudosTarefasPage() {
       return
     }
 
-    const turmaObj = turmas.find(t => t.id === form.turma_id || t.nome === form.turma_id)
+    const targetAnoRef = (form.ano && form.ano !== 'todos' ? form.ano : '') || (filtroAno !== 'todos' ? filtroAno : '')
+    const turmaObj =
+      turmas.find((t: any) => String(t.id) === String(form.turma_id)) ||
+      (targetAnoRef
+        ? turmas.find((t: any) => t.nome === form.turma_id && String(t.ano) === String(targetAnoRef))
+        : null) ||
+      turmas.find((t: any) => t.nome === form.turma_id)
+    const effectiveAno = String(turmaObj?.ano || targetAnoRef || anoVigente || new Date().getFullYear())
+    const effectiveTurmaId = String(turmaObj?.id || form.turma_id)
     
     const now = new Date()
     const dataHora = now.toLocaleDateString('pt-BR') + ' às ' + now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -129,7 +267,8 @@ export default function ConteudosTarefasPage() {
     const payload = {
       ...form,
       id: editingId,
-      ano: turmaObj?.ano || form.ano || filtroAno,
+      turma_id: effectiveTurmaId,
+      ano: effectiveAno,
       disciplina: form.disciplina || 'Geral',
       tipo: form.tipo || 'conteudo',
       aulas: Number(form.aulas) || 1,
@@ -187,14 +326,33 @@ export default function ConteudosTarefasPage() {
     }
   }
 
-  const openNew = (turmaId?: string) => {
+  const openNew = (turmaTarget?: any) => {
     setEditingId(null)
     setMetaCriacao('')
+    const resolvedTurma =
+      (turmaTarget && typeof turmaTarget === 'object' ? turmaTarget : null) ||
+      (typeof turmaTarget === 'string'
+        ? turmas.find((t: any) => String(t.id) === turmaTarget) ||
+          (filtroAno !== 'todos'
+            ? turmas.find((t: any) => t.nome === turmaTarget && String(t.ano) === String(filtroAno))
+            : null) ||
+          turmas.find((t: any) => t.nome === turmaTarget)
+        : null) ||
+      selectedTurmaObj
+
+    const resolvedAno =
+      (resolvedTurma?.ano ? String(resolvedTurma.ano) : '') ||
+      (filtroAno !== 'todos' ? filtroAno : '') ||
+      anoVigente ||
+      new Date().getFullYear().toString()
+
     setForm({ 
       ...BLANK, 
       tipo: 'conteudo', 
-      turma_id: turmaId || turmaSel || '',
-      ano: filtroAno
+      turma_id: resolvedTurma
+        ? String(resolvedTurma.id || resolvedTurma.nome)
+        : (typeof turmaTarget === 'string' ? turmaTarget : (turmaSel || '')),
+      ano: resolvedAno
     })
     setModalOpen(true)
   }
@@ -217,10 +375,15 @@ export default function ConteudosTarefasPage() {
       }
     }
     
+    const rAno = getRegistroAno(r, turmas)
+    const matchedTurma =
+      turmas.find((t: any) => String(t.id) === String(r.turma_id)) ||
+      turmas.find((t: any) => t.nome === r.turma_id && (!rAno || String(t.ano) === rAno))
+
     setMetaCriacao(lancadoLine)
     setForm({
-      turma_id: r.turma_id,
-      ano: r.ano,
+      turma_id: matchedTurma ? String(matchedTurma.id || matchedTurma.nome) : r.turma_id,
+      ano: rAno || (matchedTurma?.ano ? String(matchedTurma.ano) : ''),
       data: r.data,
       disciplina: r.disciplina,
       conteudo: r.conteudo,
@@ -236,8 +399,9 @@ export default function ConteudosTarefasPage() {
     const printWindow = window.open('', '_blank')
     if (!printWindow) return
 
-    const registrosDaTurma = registros.filter(r => r.turma_id === turmaSel)
     const registrosParaImpressao = [...registrosDaTurma].sort((a, b) => b.data.localeCompare(a.data))
+    const turmaTitulo = selectedTurmaObj?.nome || turmaSel || ''
+    const turmaAnoLabel = selectedTurmaObj?.ano ? ` (${selectedTurmaObj.ano})` : ''
 
     // Grouping records by month and year
     const grouped: Record<string, Registro[]> = {}
@@ -345,7 +509,7 @@ export default function ConteudosTarefasPage() {
         <body>
           <div class="header">
             <div>
-              <h1 class="title">Conteúdos Lançados - ${turmaSel}</h1>
+              <h1 class="title">Conteúdos Lançados - ${turmaTitulo}${turmaAnoLabel}</h1>
               <div class="meta">Diário Digital | Emitido em: <strong>${dataAtual}</strong></div>
             </div>
             <div class="logo-placeholder">EDU-IMPACTO</div>
@@ -375,13 +539,27 @@ export default function ConteudosTarefasPage() {
   }
 
   // Filtragem de Turmas para a Home
-  const turmasFiltradas = turmas.filter(t =>
-    (filtroAno === 'todos' || String(t.ano) === filtroAno) &&
-    (filtroSeg === 'todos' || (t as any).dados?.segmento === filtroSeg) &&
-    (!busca || t.nome.toLowerCase().includes(busca.toLowerCase()))
-  )
+  const turmasFiltradas = useMemo(() => {
+    return turmas.filter(t => {
+      const matchesAno = filtroAno === 'todos' || String(t.ano) === filtroAno
+      const segVal = (t as any).dados?.segmento || (t as any).segmento || ''
+      const segNome = SEG_NAMES[segVal] || segVal
+      const matchesSeg = filtroSeg === 'todos' || segVal === filtroSeg || segNome === filtroSeg
+      const matchesBusca = !busca || t.nome.toLowerCase().includes(busca.toLowerCase())
+      return matchesAno && matchesSeg && matchesBusca
+    })
+  }, [turmas, filtroAno, filtroSeg, busca])
 
-  const registrosDaTurma = registros.filter(r => r.turma_id === turmaSel)
+  const registrosDaTurma = useMemo(() => {
+    if (!turmaSel) return []
+    if (selectedTurmaObj) {
+      return registros.filter(r => doesConteudoMatchTurma(r, selectedTurmaObj, turmas))
+    }
+    return registros.filter(r => {
+      const rAno = getRegistroAno(r, turmas)
+      return String(r.turma_id) === String(turmaSel) && (filtroAno === 'todos' || !rAno || rAno === filtroAno)
+    })
+  }, [registros, turmaSel, selectedTurmaObj, turmas, filtroAno])
   
   // Ordenar por data decrescente
   const registrosOrdenados = [...registrosDaTurma].sort((a, b) => b.data.localeCompare(a.data))
@@ -404,6 +582,260 @@ export default function ConteudosTarefasPage() {
     ));
   }
 
+  if (anoLetivoSel === null) {
+    const waitingInitialYears =
+      turmasLoading &&
+      loading &&
+      (!Array.isArray(cfgCalendarioLetivo) || cfgCalendarioLetivo.length === 0) &&
+      anosDisponiveis.length <= 1
+
+    return (
+      <div className="conteudos-page-container" style={{ padding: '28px 32px 48px', background: 'linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)', minHeight: '100vh', fontFamily: 'Inter, sans-serif' }}>
+        <style>{`
+          .conteudos-ano-card {
+            position: relative;
+            background: #ffffff;
+            border: 1.5px solid #e2e8f0;
+            border-radius: 20px;
+            padding: 26px 34px;
+            cursor: pointer;
+            transition: transform 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            min-width: 210px;
+            box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.06);
+          }
+          .conteudos-ano-card[data-vigente="true"] {
+            border-color: #2563eb;
+            border-width: 2px;
+          }
+          .conteudos-ano-card:hover {
+            transform: translateY(-4px);
+            border-color: #2563eb;
+            box-shadow: 0 16px 28px -8px rgba(37, 99, 235, 0.2);
+          }
+          .conteudos-ano-card:active {
+            transform: translateY(-1px) scale(0.98);
+          }
+          .conteudos-ano-card:focus-visible,
+          .conteudos-ano-secondary-btn:focus-visible {
+            outline: 3px solid #2563eb;
+            outline-offset: 3px;
+          }
+          .conteudos-ano-secondary-btn {
+            transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 150ms ease-out;
+          }
+          .conteudos-ano-secondary-btn:hover {
+            background: #f8fafc !important;
+            border-color: #94a3b8 !important;
+          }
+          .conteudos-ano-secondary-btn:active {
+            transform: scale(0.98);
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .conteudos-ano-card,
+            .conteudos-ano-secondary-btn {
+              transition: none;
+            }
+            .conteudos-ano-card:hover,
+            .conteudos-ano-card:active,
+            .conteudos-ano-secondary-btn:active {
+              transform: none;
+            }
+          }
+        `}</style>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: '72vh',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              width: 82,
+              height: 82,
+              borderRadius: 24,
+              background: 'linear-gradient(135deg, #0f172a 0%, #1e40af 100%)',
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 22,
+              boxShadow: '0 14px 34px rgba(30, 64, 175, 0.28)',
+            }}
+          >
+            <BookMarked size={40} />
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 12px',
+              borderRadius: 999,
+              background: 'rgba(37, 99, 235, 0.08)',
+              border: '1px solid rgba(37, 99, 235, 0.16)',
+              marginBottom: 12,
+            }}
+          >
+            <Sparkles size={13} style={{ color: '#2563eb' }} aria-hidden="true" />
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: '#2563eb',
+                textTransform: 'uppercase',
+                letterSpacing: '0.8px',
+              }}
+            >
+              Diário Digital
+            </span>
+          </div>
+
+          <h1
+            style={{
+              fontSize: 32,
+              fontWeight: 900,
+              margin: '0 0 8px 0',
+              fontFamily: 'Outfit, sans-serif',
+              color: '#0f172a',
+              letterSpacing: '-0.6px',
+            }}
+          >
+            Conteúdos e Tarefas
+          </h1>
+          <p
+            style={{
+              color: '#64748b',
+              margin: '0 0 34px 0',
+              fontSize: 15.5,
+              maxWidth: 560,
+              lineHeight: 1.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>Selecione o ano letivo para entrar com as turmas e lançamentos já filtrados.</span>
+            {(isFetching || turmasLoading) && (
+              <span style={{ fontSize: 13, color: '#2563eb', fontWeight: 700 }}>• Atualizando...</span>
+            )}
+          </p>
+
+          <div
+            style={{
+              display: 'flex',
+              gap: 18,
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              maxWidth: 900,
+              marginBottom: 28,
+            }}
+          >
+            {waitingInitialYears ? (
+              <CardSkeleton count={3} />
+            ) : (
+              anosDisponiveis.map(ano => {
+                const stats = resumoPorAno[ano] || { turmasCount: 0, registrosCount: 0 }
+                const isVigente = String(ano) === String(anoVigente)
+                return (
+                  <button
+                    key={ano}
+                    type="button"
+                    className="conteudos-ano-card"
+                    data-vigente={isVigente ? 'true' : 'false'}
+                    onClick={() => handleSelectAnoLetivo(ano)}
+                  >
+                    {isVigente && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: -11,
+                          background: '#2563eb',
+                          color: '#ffffff',
+                          fontSize: 10,
+                          fontWeight: 800,
+                          padding: '3px 11px',
+                          borderRadius: 999,
+                          letterSpacing: '0.05em',
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        Vigente
+                      </span>
+                    )}
+                    <div
+                      style={{
+                        fontSize: 38,
+                        fontWeight: 900,
+                        color: '#1e40af',
+                        fontFamily: 'Outfit, sans-serif',
+                        lineHeight: 1.1,
+                      }}
+                    >
+                      {ano}
+                    </div>
+                    <div style={{ fontSize: 13, color: '#64748b', fontWeight: 600 }}>
+                      {stats.turmasCount} {stats.turmasCount === 1 ? 'turma' : 'turmas'}
+                    </div>
+                    <span
+                      style={{
+                        marginTop: 4,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        padding: '3px 10px',
+                        borderRadius: 999,
+                        background: stats.registrosCount > 0 ? '#eff6ff' : '#f1f5f9',
+                        color: stats.registrosCount > 0 ? '#1d4ed8' : '#64748b',
+                      }}
+                    >
+                      {stats.registrosCount} {stats.registrosCount === 1 ? 'lançamento' : 'lançamentos'}
+                    </span>
+                  </button>
+                )
+              })
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="conteudos-ano-secondary-btn"
+              onClick={() => handleSelectAnoLetivo('todos')}
+              style={{
+                padding: '10px 18px',
+                borderRadius: 12,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+              }}
+            >
+              <Calendar size={15} color="#2563eb" aria-hidden="true" />
+              Ver Todos os Anos ({registros.length} lançamentos)
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="conteudos-page-container" style={{ padding: '32px', background: '#f8fafc', minHeight: '100vh', fontFamily: 'Inter, sans-serif' }}>
 
@@ -413,18 +845,66 @@ export default function ConteudosTarefasPage() {
         <div>
           {/* Header */}
           <div className="conteudos-header" style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                <Sparkles size={20} style={{ color: '#2563eb' }} />
-                <span style={{ fontSize: '12px', fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '1px' }}>Diário Digital</span>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px' }}>
+              <button
+                type="button"
+                onClick={() => setAnoLetivoSel(null)}
+                aria-label="Voltar para seleção de ano letivo"
+                title="Trocar ano letivo"
+                style={{
+                  marginTop: '4px',
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0',
+                  background: '#ffffff',
+                  color: '#475569',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                  boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
+                }}
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                  <Sparkles size={20} style={{ color: '#2563eb' }} />
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#2563eb', textTransform: 'uppercase', letterSpacing: '1px' }}>Diário Digital</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  <h1 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: 32, color: '#0f172a', margin: 0, letterSpacing: '-0.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    Conteúdos e Tarefas
+                    {isFetching && (
+                      <span style={{ fontSize: '14px', color: '#3b82f6', fontWeight: 600 }}>• Atualizando...</span>
+                    )}
+                  </h1>
+                  <button
+                    type="button"
+                    onClick={() => setAnoLetivoSel(null)}
+                    title="Clique para trocar o ano letivo"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '4px 12px',
+                      borderRadius: '10px',
+                      background: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      color: '#1d4ed8',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Calendar size={14} />
+                    {filtroAno === 'todos' ? 'Todos os Anos Letivos' : `Ano Letivo ${filtroAno}`}
+                  </button>
+                </div>
+                <p style={{ fontSize: 14, color: '#64748b', margin: '4px 0 0 0' }}>Gerencie os conteúdos lecionados e as tarefas agendadas por turma.</p>
               </div>
-              <h1 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: 32, color: '#0f172a', margin: 0, letterSpacing: '-0.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                Conteúdos e Tarefas
-                {isFetching && (
-                  <span style={{ fontSize: '14px', color: '#3b82f6', fontWeight: 600 }}>• Atualizando...</span>
-                )}
-              </h1>
-              <p style={{ fontSize: 14, color: '#64748b', margin: '4px 0 0 0' }}>Gerencie os conteúdos lecionados e as tarefas agendadas por turma.</p>
             </div>
           </div>
 
@@ -443,24 +923,14 @@ export default function ConteudosTarefasPage() {
               <div style={{ width: isMobile ? '100%' : '120px' }}>
                 <select 
                   className="form-input" 
-                  style={{ height: '40px', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '13px', width: '100%' }}
+                  style={{ height: '40px', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '13px', width: '100%', fontWeight: 600, color: '#1e40af' }}
                   value={filtroAno}
-                  onChange={e => {
-                    userChangedAnoRef.current = true
-                    setFiltroAno(e.target.value)
-                  }}
+                  onChange={e => handleFiltroAnoChange(e.target.value)}
                 >
                   <option value="todos">Todos os Anos</option>
-                  {(cfgCalendarioLetivo && cfgCalendarioLetivo.length > 0) ? (
-                    [...cfgCalendarioLetivo].sort((a,b) => Number(b.ano) - Number(a.ano)).map((c: any) => (
-                      <option key={c.id} value={c.ano}>{c.ano}</option>
-                    ))
-                  ) : (
-                    <>
-                      <option value="2026">2026</option>
-                      <option value="2025">2025</option>
-                    </>
-                  )}
+                  {anosDisponiveis.map((ano: string) => (
+                    <option key={ano} value={ano}>{ano}</option>
+                  ))}
                 </select>
               </div>
 
@@ -512,13 +982,13 @@ export default function ConteudosTarefasPage() {
                   </tr>
                 ) : (
                   turmasFiltradas.map(turma => {
-                    const conts = registros.filter(r => r.turma_id === turma.nome).length
+                    const conts = registros.filter(r => doesConteudoMatchTurma(r, turma, turmas)).length
                     const color = SEG_COLORS[turma.serie] || '#3b82f6'
                     const segValue = (turma as any).dados?.segmento || (turma as any).segmento
                     const segmentoNome = SEG_NAMES[segValue] || SEG_NAMES[turma.serie] || segValue || turma.serie || 'Não Definido'
 
                     return (
-                      <tr key={turma.id || turma.nome} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <tr key={turma.id || `${turma.nome}-${turma.ano}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
                         <td style={{ padding: '16px' }}>
                           <div style={{ fontWeight: 700, color: '#0f172a' }}>{turma.nome}</div>
                           <div style={{ fontSize: '12px', color: '#64748b' }}>{turma.ano} • {turma.turno}</div>
@@ -539,13 +1009,13 @@ export default function ConteudosTarefasPage() {
                         <td style={{ padding: '16px' }}>
                           <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
                             <button 
-                              onClick={() => openNew(turma.nome)}
+                              onClick={() => openNew(turma)}
                               style={{ height: '32px', padding: '0 12px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
                             >
                               <Plus size={14} /> Lançar
                             </button>
                             <button 
-                              onClick={() => setTurmaSel(turma.nome)}
+                              onClick={() => { setTurmaSel(String(turma.id || turma.nome)); setPagina(1); }}
                               style={{ height: '32px', padding: '0 12px', background: '#fff', color: '#0f172a', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
                             >
                               Gerenciar <ArrowRight size={14} />
@@ -580,7 +1050,16 @@ export default function ConteudosTarefasPage() {
                 <ArrowLeft size={18} />
               </button>
               <div>
-                <h1 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: isMobile ? 20 : 24, color: '#0f172a', margin: 0 }}>{turmaSel}</h1>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <h1 style={{ fontFamily: 'Outfit,sans-serif', fontWeight: 900, fontSize: isMobile ? 20 : 24, color: '#0f172a', margin: 0 }}>
+                    {selectedTurmaObj?.nome || turmaSel}
+                  </h1>
+                  {(selectedTurmaObj?.ano || (filtroAno !== 'todos' && filtroAno)) && (
+                    <span style={{ padding: '3px 10px', borderRadius: 20, background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', fontSize: 11, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Calendar size={11} /> Ano {selectedTurmaObj?.ano || filtroAno}
+                    </span>
+                  )}
+                </div>
                 <p style={{ fontSize: isMobile ? 12 : 13, color: '#64748b', margin: '2px 0 0 0' }}>Visualizando lançamentos da turma.</p>
               </div>
             </div>
@@ -801,7 +1280,16 @@ export default function ConteudosTarefasPage() {
                     disabled={!!form.turma_id}
                   >
                     <option value="">Selecione a Turma</option>
-                    {turmas.map(t => <option key={t.id || t.nome} value={t.nome}>{t.nome}</option>)}
+                    {turmas
+                      .filter((t: any) => {
+                        const anoRef = (form.ano && form.ano !== 'todos' ? form.ano : '') || (filtroAno !== 'todos' ? filtroAno : '')
+                        return !anoRef || String(t.ano) === String(anoRef)
+                      })
+                      .map((t: any) => (
+                        <option key={t.id || `${t.nome}-${t.ano}`} value={String(t.id || t.nome)}>
+                          {t.nome} ({t.ano})
+                        </option>
+                      ))}
                   </select>
                 </div>
 
@@ -937,10 +1425,18 @@ export default function ConteudosTarefasPage() {
             <div style={{ padding: '32px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 
-                <div style={{ display: 'flex', gap: '24px' }}>
+                <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
                   <div>
                     <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Turma</span>
-                    <div style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>{registroSelecionado.turma_id}</div>
+                    <div style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
+                      {turmas.find((t: any) => String(t.id) === String(registroSelecionado.turma_id))?.nome || registroSelecionado.turma_id}
+                    </div>
+                  </div>
+                  <div>
+                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Ano Letivo</span>
+                    <div style={{ fontSize: '16px', fontWeight: 700, color: '#1d4ed8' }}>
+                      {getRegistroAno(registroSelecionado, turmas) || '—'}
+                    </div>
                   </div>
                   <div>
                     <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Data</span>

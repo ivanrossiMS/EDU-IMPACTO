@@ -19,8 +19,15 @@ export async function GET(req: NextRequest) {
   if (errorResponse) return errorResponse
 
   const rawName = req.nextUrl.searchParams.get('name') || ''
-  const safeName = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '_')
-  if (!safeName || safeName === 'margins_config.json' || safeName === '.emptyFolderPlaceholder') {
+  const baseName = path.basename(rawName).trim()
+  if (
+    !baseName ||
+    baseName.includes('..') ||
+    baseName.includes('/') ||
+    baseName.includes('\\') ||
+    baseName === 'margins_config.json' ||
+    baseName === '.emptyFolderPlaceholder'
+  ) {
     return NextResponse.json({ error: 'Arquivo inválido' }, { status: 400 })
   }
 
@@ -32,13 +39,13 @@ export async function GET(req: NextRequest) {
   try {
     const { data, error } = await supabase.storage
       .from('documentos')
-      .download(`timbrados/${safeName}`)
+      .download(`timbrados/${baseName}`)
 
     if (error || !data) {
       return NextResponse.json({ error: error?.message || 'Timbrado não encontrado' }, { status: 404 })
     }
 
-    const ext = path.extname(safeName).toLowerCase()
+    const ext = path.extname(baseName).toLowerCase()
     const contentType = data.type || MIME_BY_EXT[ext] || 'application/octet-stream'
     const arrayBuffer = await data.arrayBuffer()
 

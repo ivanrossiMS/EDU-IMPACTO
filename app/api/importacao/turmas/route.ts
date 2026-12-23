@@ -147,6 +147,8 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: `Erro ao salvar turmas: ${upsertError.message}` }, { status: 500 })
       }
       const { invalidateTurmasCache, invalidateGruposCache } = await import('@/lib/server/turmasGruposCache')
+      const { syncTurmasToAgendaGrupos } = await import('@/lib/server/syncTurmasAgendaGrupos')
+      await syncTurmasToAgendaGrupos(rowsToUpsert)
       invalidateTurmasCache()
       invalidateGruposCache()
     }

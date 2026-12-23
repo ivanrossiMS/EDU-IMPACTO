@@ -60,11 +60,12 @@ export function AnoLetivoModal({ onSelect }: AnoLetivoModalProps) {
   const [selectedAno, setSelectedAno] = useState('')
   const [selectedBimestre, setSelectedBimestre] = useState('todos')
 
-  // Auto-seleciona o ano letivo padrão (prioriza o ano marcado como Aberto se configurado, senão o mais recente)
+  // Auto-seleciona o ano letivo padrão (prioriza o ano vigente da gestão escolar, depois Aberto, senão o mais recente)
   useEffect(() => {
     if (anosDisponiveis.length > 0) {
       if (!selectedAno || !anosDisponiveis.includes(selectedAno)) {
-        const anoAberto = cfgCalendarioLetivo?.find((c: any) => c.status === 'Aberto')?.ano
+        const explicitVigente = cfgCalendarioLetivo?.find((c: any) => c?.isVigente === true || c?.isVigente === 'true')?.ano
+        const anoAberto = explicitVigente || cfgCalendarioLetivo?.find((c: any) => String(c?.status || '').trim().toLowerCase() === 'aberto')?.ano
         if (anoAberto && anosDisponiveis.includes(String(anoAberto))) {
           setSelectedAno(String(anoAberto))
         } else {

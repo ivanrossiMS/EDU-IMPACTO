@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const ano = searchParams.get('ano')
   const tipo = searchParams.get('tipo')
   const limitParam = searchParams.get('limit')
-  const limit = limitParam ? Math.min(Math.max(1, parseInt(limitParam)), 2000) : 500
+  const limit = limitParam ? Math.min(Math.max(1, parseInt(limitParam) || 500), 5000) : 500
 
   let query = supabase.from('diario_conteudos').select('*').order('data', { ascending: false }).limit(limit)
   if (turmaId) query = query.eq('turma_id', turmaId)

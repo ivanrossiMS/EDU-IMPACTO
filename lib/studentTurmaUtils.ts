@@ -79,7 +79,7 @@ export function getAlunoVinculosAtivos(aluno: any, anoLetivo?: string | number):
     segmento: aluno.segmento || aluno.dados?.segmento,
     turno: aluno.turno || aluno.dados?.turno,
     unidade: aluno.unidade || aluno.dados?.unidade,
-    anoLetivo: studentAno || targetAnoStr,
+    anoLetivo: studentAno,
     isIntegralIntermediario: aluno.isIntegralIntermediario || aluno.dados?.isIntegralIntermediario,
     modalidade: aluno.modalidade || aluno.dados?.modalidade
   }]
@@ -155,10 +155,18 @@ export function getAlunoVinculosComPeriodo(aluno: any, anoLetivo?: string | numb
       }
 
       const rawTurma = String(entry.serieTurma || entry.turma || entry.turmaId || entry.turma_id || '').trim()
+      const entryAnoStr = String(entry.anoLetivo || entry.ano || '').trim()
       let turmaNome = rawTurma
+      let foundTurmaObj: any = null
       if (Array.isArray(turmasList) && turmasList.length > 0 && rawTurma) {
-        const found = turmasList.find(t => t && (String(t.id) === rawTurma || String(t.codigo) === rawTurma || t.nome === rawTurma))
-        if (found?.nome) turmaNome = found.nome
+        foundTurmaObj =
+          turmasList.find(t => t && (String(t.id) === rawTurma || (t.codigo && String(t.codigo) === rawTurma))) ||
+          (entryAnoStr
+            ? turmasList.find(t => t && String(t.ano || '').trim() === entryAnoStr && t.nome === rawTurma)
+            : undefined) ||
+          turmasList.find(t => t && t.nome === rawTurma) ||
+          null
+        if (foundTurmaObj?.nome) turmaNome = foundTurmaObj.nome
       }
 
       results.push({
@@ -166,7 +174,7 @@ export function getAlunoVinculosComPeriodo(aluno: any, anoLetivo?: string | numb
         turmaNome,
         serie: entry.serie,
         segmento: entry.segmento,
-        anoLetivo: entry.anoLetivo || aluno.anoLetivo,
+        anoLetivo: entry.anoLetivo || entry.ano || foundTurmaObj?.ano || aluno.anoLetivo,
         dataInicio: tStart ? new Date(tStart).toISOString() : null,
         dataFim: tEnd ? new Date(tEnd).toISOString() : null,
         isCursando,
@@ -185,9 +193,13 @@ export function getAlunoVinculosComPeriodo(aluno: any, anoLetivo?: string | numb
   if (results.length === 0 && aluno.turma) {
     const rawTurma = String(aluno.turma).trim()
     let turmaNome = aluno.turma_nome || rawTurma
+    let foundDirectObj: any = null
     if (Array.isArray(turmasList) && turmasList.length > 0) {
-      const found = turmasList.find(t => t && (String(t.id) === rawTurma || String(t.codigo) === rawTurma || t.nome === rawTurma))
-      if (found?.nome) turmaNome = found.nome
+      foundDirectObj =
+        turmasList.find(t => t && (String(t.id) === rawTurma || (t.codigo && String(t.codigo) === rawTurma))) ||
+        turmasList.find(t => t && t.nome === rawTurma) ||
+        null
+      if (foundDirectObj?.nome) turmaNome = foundDirectObj.nome
     }
     const tStart = parseTs(aluno.dados?.data_matricula) || parseTs(aluno.created_at)
     results.push({
@@ -195,7 +207,7 @@ export function getAlunoVinculosComPeriodo(aluno: any, anoLetivo?: string | numb
       turmaNome,
       serie: aluno.serie || aluno.dados?.serie,
       segmento: aluno.segmento || aluno.dados?.segmento,
-      anoLetivo: anoLetivo || aluno.anoLetivo,
+      anoLetivo: anoLetivo || foundDirectObj?.ano || aluno.anoLetivo || aluno.dados?.anoLetivo,
       dataInicio: tStart ? new Date(tStart).toISOString() : null,
       dataFim: null,
       isCursando: true,
@@ -239,32 +251,121 @@ export function canStudentReceiveTurmaContent(
   let tNome = typeof turmaRef === 'string' ? turmaRef.trim() : String(turmaRef.nome || '').trim()
   let tId = typeof turmaRef === 'string' ? turmaRef.trim() : String(turmaRef.id || '').trim()
   let tCod = typeof turmaRef === 'object' && turmaRef ? String(turmaRef.codigo || '').trim() : ''
+  let foundTurma: any = typeof turmaRef === 'object' && turmaRef ? turmaRef : null
+  let resolvedByUniqueId = Boolean(typeof turmaRef === 'object' && turmaRef && (turmaRef.id != null || turmaRef.codigo))
+  let homonymousMatches: any[] = []
 
   if (typeof turmaRef === 'string' && Array.isArray(turmasList)) {
-    const found = turmasList.find(t => t && (String(t.id) === turmaRef || String(t.codigo) === turmaRef || t.nome === turmaRef))
-    if (found) {
-      tNome = found.nome || tNome
-      tId = String(found.id || tId)
-      tCod = String(found.codigo || tCod)
+    const refTrim = turmaRef.trim()
+    const cleanRef = refTrim.replace(/^(?:t_|g_|sync-)+/i, '').trim()
+    const byId = turmasList.find(
+      t =>
+        t &&
+        (String(t.id) === refTrim ||
+          String(t.id) === cleanRef ||
+          (t.codigo && (String(t.codigo) === refTrim || String(t.codigo) === cleanRef)))
+    )
+    if (byId) {
+      foundTurma = byId
+      resolvedByUniqueId = true
+      tNome = byId.nome || tNome
+      tId = String(byId.id ?? tId)
+      tCod = String(byId.codigo ?? tCod)
+    } else {
+      const refNorm = norm(refTrim)
+      const byNameMatches = refNorm
+        ? turmasList.filter(t => t && norm(t.nome) === refNorm)
+        : []
+      if (byNameMatches.length === 1) {
+        foundTurma = byNameMatches[0]
+        tNome = foundTurma.nome || tNome
+        tId = String(foundTurma.id ?? tId)
+        tCod = String(foundTurma.codigo ?? tCod)
+      } else if (byNameMatches.length > 1) {
+        homonymousMatches = byNameMatches
+        tNome = byNameMatches[0].nome || tNome
+      }
     }
   }
+
+  const foundAno = foundTurma
+    ? String(foundTurma.ano ?? foundTurma.anoLetivo ?? foundTurma.dados?.anoLetivo ?? '').trim()
+    : ''
+  const foundSerieKey = foundTurma ? getSerieKey(foundTurma.serie || foundTurma.dados?.serie || foundTurma.nome) : ''
+  const foundSegKey = foundTurma ? getSegmentoKey(foundTurma.segmento || foundTurma.dados?.segmento) : ''
 
   const normTNome = norm(tNome)
   const normTId = norm(tId)
   const normTCod = tCod ? norm(tCod) : ''
+  const contentYearStr = String(new Date(cTime).getFullYear())
 
   for (const v of vinculos) {
     const vIdNorm = norm(v.turmaId)
     const vNomeNorm = norm(v.turmaNome)
+    const vTurmaObj =
+      v.turmaId && Array.isArray(turmasList)
+        ? turmasList.find(
+            t => t && (String(t.id) === String(v.turmaId) || (t.codigo && String(t.codigo) === String(v.turmaId)))
+          )
+        : null
+    const effectiveVAno = String(vTurmaObj?.ano ?? vTurmaObj?.anoLetivo ?? v.anoLetivo ?? '').trim()
 
-    const matchesThisVinculo = 
-      (normTId && (vIdNorm === normTId || vNomeNorm === normTId)) ||
-      (normTNome && (vIdNorm === normTNome || vNomeNorm === normTNome)) ||
-      (normTCod && (vIdNorm === normTCod || vNomeNorm === normTCod))
+    // Isolamento estrito de ano letivo entre turmas homônimas (ex: 2026 vs 2027)
+    if (foundAno && effectiveVAno && foundAno !== effectiveVAno) {
+      continue
+    }
+
+    // Se o alvo foi resolvido por um ID específico e o vínculo também aponta para um ID distinto
+    // (não sendo apenas um nome legado gravado em turmaId), jamais casar pelo nome da turma.
+    const hasDistinctExplicitIds = Boolean(
+      resolvedByUniqueId &&
+      normTId &&
+      vIdNorm &&
+      vIdNorm !== normTId &&
+      (!normTCod || vIdNorm !== normTCod) &&
+      vIdNorm !== vNomeNorm
+    )
+
+    let matchesThisVinculo = false
+    if (homonymousMatches.length > 1) {
+      // Alvo legado apenas por nome quando há turmas homônimas em vários anos:
+      // exige vínculo em uma das turmas homônimas compatível com o ano do conteúdo.
+      const matchedHomonymous = homonymousMatches.find(t => {
+        const tIdN = norm(t.id)
+        const tCodN = norm(t.codigo)
+        const tAnoS = String(t.ano ?? t.anoLetivo ?? '').trim()
+        const idMatches = (tIdN && vIdNorm === tIdN) || (tCodN && vIdNorm === tCodN)
+        if (idMatches) return !tAnoS || tAnoS === contentYearStr
+        return vNomeNorm === norm(t.nome) && (!effectiveVAno || effectiveVAno === contentYearStr)
+      })
+      matchesThisVinculo = Boolean(matchedHomonymous)
+    } else if (hasDistinctExplicitIds) {
+      matchesThisVinculo = false
+    } else {
+      matchesThisVinculo = Boolean(
+        (normTId && (vIdNorm === normTId || (!resolvedByUniqueId && vNomeNorm === normTId))) ||
+        (!resolvedByUniqueId && normTNome && (vIdNorm === normTNome || vNomeNorm === normTNome)) ||
+        (resolvedByUniqueId && normTNome && vIdNorm === vNomeNorm && vNomeNorm === normTNome && (!foundAno || !effectiveVAno || foundAno === effectiveVAno)) ||
+        (normTCod && (vIdNorm === normTCod || (!resolvedByUniqueId && vNomeNorm === normTCod)))
+      )
+    }
 
     if (!matchesThisVinculo) {
-      if (v.isIntegralIntermediario && (normTNome.includes('integral') || normTNome.includes('intermediario'))) {
-        // Compatível por modalidade integral
+      const sameYearForIntegral =
+        (!foundAno || !effectiveVAno || foundAno === effectiveVAno) &&
+        (homonymousMatches.length <= 1 || !effectiveVAno || effectiveVAno === contentYearStr)
+      const vSerieKey = getSerieKey(v.serie || v.turmaNome || v.turmaId)
+      const vSegKey = getSegmentoKey(v.segmento)
+      const compatibleSerie = !foundSerieKey || !vSerieKey || foundSerieKey === vSerieKey
+      const compatibleSeg = !foundSegKey || !vSegKey || foundSegKey === vSegKey
+      if (
+        sameYearForIntegral &&
+        compatibleSerie &&
+        compatibleSeg &&
+        v.isIntegralIntermediario &&
+        (normTNome.includes('integral') || normTNome.includes('intermediario'))
+      ) {
+        // Compatível por modalidade integral no mesmo ano/série/segmento
       } else {
         continue
       }
@@ -355,7 +456,14 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
   const tSerie = typeof resolvedTurma === 'object' && resolvedTurma && (resolvedTurma.serie || resolvedTurma.dados?.serie) ? String(resolvedTurma.serie || resolvedTurma.dados?.serie).trim() : ''
   const tSegmento = typeof resolvedTurma === 'object' && resolvedTurma && (resolvedTurma.segmento || resolvedTurma.dados?.segmento) ? String(resolvedTurma.segmento || resolvedTurma.dados?.segmento).trim() : ''
   const tUnidade = typeof resolvedTurma === 'object' && resolvedTurma && (resolvedTurma.unidade || resolvedTurma.dados?.unidade) ? String(resolvedTurma.unidade || resolvedTurma.dados?.unidade).trim() : ''
-  const tAno = typeof resolvedTurma === 'object' && resolvedTurma ? (resolvedTurma.ano || resolvedTurma.anoLetivo || '') : (anoLetivo || '')
+  const resolvedTurmaAno = typeof resolvedTurma === 'object' && resolvedTurma
+    ? String(resolvedTurma.ano || resolvedTurma.anoLetivo || resolvedTurma.dados?.anoLetivo || '').trim()
+    : ''
+  // Se o chamador solicitou explicitamente um ano letivo e o objeto da turma pertence a outro ano, rejeitar imediatamente
+  if (targetAnoParam && resolvedTurmaAno && resolvedTurmaAno !== targetAnoParam) {
+    return false
+  }
+  const tAno = resolvedTurmaAno || targetAnoParam
 
   const normTNome = norm(tNome)
   const normTId = norm(tId)
@@ -366,6 +474,13 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
   const targetAnoStr = tAno !== undefined && tAno !== null && String(tAno).trim() !== '' ? String(tAno).trim() : ''
 
   const studentRootAno = String(aluno.anoLetivo || aluno.ano_letivo || aluno.dados?.anoLetivo || aluno.dados?.ano_letivo || '').trim()
+  const directTurmaRaw = String(aluno.turma || '').trim()
+  const directTurmaObj = (directTurmaRaw && Array.isArray(turmasList) && turmasList.length > 0)
+    ? turmasList.find(t => t && (String(t.id) === directTurmaRaw || (t.codigo && String(t.codigo) === directTurmaRaw)))
+    : null
+  const directTurmaAno = directTurmaObj?.ano ? String(directTurmaObj.ano).trim() : ''
+  const effectiveStudentAno = directTurmaAno || studentRootAno
+  const hist = aluno.historicoTurmas || aluno.dados?.historicoTurmas
 
   // Buscar os vínculos ativos para o ano letivo correspondente
   const vinculos = getAlunoVinculosAtivos(aluno, targetAnoStr)
@@ -382,7 +497,6 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
     if (['transferid', 'evadid', 'desistent', 'cancelad', 'trancad', 'inativ'].some(k => sitNorm.includes(k))) {
       return true
     }
-    const hist = aluno.historicoTurmas || aluno.dados?.historicoTurmas
     if (!Array.isArray(hist)) return true
     const targetYearNum = Number(targetAnoStr)
     const hasLaterAcademicYear = hist.some((h: any) => {
@@ -396,15 +510,25 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
   }
 
   // Se a turma possui ano letivo definido e o aluno não tem vínculos nem ano compatível para esse ano:
-  if (targetAnoStr) {
-    if (vinculos.length === 0 && (!studentRootAno || studentRootAno !== targetAnoStr)) {
+  if (targetAnoStr && vinculos.length === 0) {
+    if (directTurmaAno && directTurmaAno !== targetAnoStr) {
+      return false
+    }
+    if (Array.isArray(hist) && hist.length > 0 && hist.some((h: any) => String(h?.anoLetivo || h?.ano || '').trim() !== '')) {
+      return false
+    }
+    if (!effectiveStudentAno || effectiveStudentAno !== targetAnoStr) {
       return false
     }
   }
 
   // 1. Check direct property aluno.turma (somente se ano coincidir)
-  const isDirectYearMatch = !targetAnoStr || !studentRootAno || studentRootAno === targetAnoStr
-  const directTurma = String(aluno.turma || '').trim()
+  const isDirectYearMatch = !targetAnoStr || (
+    directTurmaAno
+      ? directTurmaAno === targetAnoStr
+      : (!Array.isArray(hist) || hist.length === 0 || vinculos.length > 0) && (!studentRootAno || studentRootAno === targetAnoStr)
+  )
+  const directTurma = directTurmaRaw
   if (isDirectYearMatch && directTurma !== '') {
     const directNorm = norm(directTurma)
     if (normTId && directNorm === normTId) return true
@@ -474,8 +598,8 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
       if (isVinculoSkipped(v)) continue
 
       // a) Ano Letivo: DEVE coincidir rigorosamente com o ano da turma
-      const vAno = String(v.anoLetivo || v.ano || studentRootAno || '').trim()
-      if (targetAnoStr && vAno && vAno !== targetAnoStr) {
+      const vAno = String(v.anoLetivo || v.ano || effectiveStudentAno || '').trim()
+      if (targetAnoStr && vAno !== targetAnoStr) {
         continue
       }
 
@@ -585,8 +709,12 @@ export function getAlunoTodasTurmasEGrupos(aluno: any, turmas: any[] = [], grupo
   // 3. Matching groups in agenda/grupos (alunosIds or synced group of cursando turma)
   if (Array.isArray(grupos) && grupos.length > 0) {
     const cleanStudentId = String(aluno.id || '').replace(/^(a_|_ALU)/, '')
+    const anoStr = anoLetivo !== undefined && anoLetivo !== null ? String(anoLetivo).trim() : ''
     for (const g of grupos) {
       if (!g) continue
+      const gAno = String(g.ano ?? g.dados?.ano ?? g.anoLetivo ?? g.dados?.anoLetivo ?? '').trim()
+      if (anoStr && gAno && gAno !== anoStr) continue
+
       let aIds = g.alunosIds || g.dados?.alunosIds || []
       if (typeof aIds === 'string') {
         try { aIds = JSON.parse(aIds) } catch { aIds = [] }
@@ -596,13 +724,9 @@ export function getAlunoTodasTurmasEGrupos(aluno: any, turmas: any[] = [], grupo
       )
       
       const gNome = g.nome || g.dados?.nome
-      const syncId = g.syncId || g.dados?.syncId || (String(g.id).startsWith('sync-') ? g.id : '')
-      const turmaId = syncId ? syncId.replace(/^sync-/, '') : null
-      const gTurmaRef = turmaId
-        ? (turmas || []).find((t: any) => t && (String(t.id) === turmaId || t.nome === gNome))
-        : (turmas || []).find((t: any) => t && t.nome === gNome)
+      const gTurmaRef = resolveTurmaForGrupo(g, turmas, anoLetivo)
 
-      const isCursandoGrupo = gTurmaRef ? isAlunoCursandoTurma(aluno, gTurmaRef, gTurmaRef.ano || anoLetivo, turmas) : false
+      const isCursandoGrupo = gTurmaRef ? isAlunoCursandoTurma(aluno, gTurmaRef, gAno || gTurmaRef.ano || anoLetivo, turmas) : false
 
       if (isMember || isCursandoGrupo) {
         if (g.id != null) result.add(String(g.id).trim())
@@ -700,14 +824,23 @@ export function getAlunoTodasTurmasEGruposComHistorico(
     })
   }
 
-  // 3. Grupos vinculados às turmas históricas
+  // 3. Grupos vinculados às turmas históricas (isolando por syncId/turmaId para evitar colisão de nomes entre anos)
   if (Array.isArray(grupos) && grupos.length > 0) {
     const rawIds = Array.from(result)
     grupos.forEach(g => {
       if (!g) return
-      const gSyncId = String(g.dados?.syncId || g.syncId || '').replace(/^sync-/, '')
+      const gSyncRaw = String(g.dados?.syncId || g.syncId || '').trim()
+      const gSyncId = gSyncRaw.replace(/^sync-/, '')
       const gNome = g.dados?.nome || g.nome
-      if ((gSyncId && rawIds.includes(gSyncId)) || (gNome && rawIds.includes(gNome))) {
+      const isSynced = Boolean(gSyncRaw || String(g.id || '').startsWith('sync-'))
+      const gTurmaRef = Array.isArray(turmas) && turmas.length > 0 ? resolveTurmaForGrupo(g, turmas, anoLetivo) : null
+      const matchesBySyncOrTurmaId = Boolean(
+        (gSyncId && rawIds.includes(gSyncId)) ||
+        (gTurmaRef && gTurmaRef.id != null && rawIds.includes(String(gTurmaRef.id).trim()))
+      )
+      const matchesManualGroupByName = Boolean(!isSynced && !gTurmaRef && gNome && rawIds.includes(gNome))
+
+      if (matchesBySyncOrTurmaId || matchesManualGroupByName) {
         if (g.id != null) result.add(String(g.id).trim())
         if (gNome) result.add(String(gNome).trim())
       }
@@ -942,12 +1075,16 @@ export function isTurmaOrGroupMatch(
   // 6. Matching via agenda_grupos if target is ID or name of a group
   if (Array.isArray(grupos) && grupos.length > 0) {
     const cleanStudentId = String(aluno.id || '').replace(/^(a_|_ALU)/, '')
-    const matchedGroup = grupos.find(g => 
-      g && (
-        String(g.id) === rawTarget || 
+    const anoStr = anoLetivo !== undefined && anoLetivo !== null ? String(anoLetivo).trim() : ''
+    const matchedGroup = grupos.find(g => {
+      if (!g) return false
+      const gAno = String(g.ano ?? g.dados?.ano ?? g.anoLetivo ?? g.dados?.anoLetivo ?? '').trim()
+      if (anoStr && gAno && gAno !== anoStr) return false
+      return (
+        String(g.id) === rawTarget ||
         normalizeTurmaText(g.nome || g.dados?.nome) === targetNorm
       )
-    )
+    })
     if (matchedGroup) {
       let aIds = matchedGroup.alunosIds || matchedGroup.dados?.alunosIds || []
       if (typeof aIds === 'string') {
@@ -958,12 +1095,9 @@ export function isTurmaOrGroupMatch(
       )
       if (isMember) return true
 
-      const syncId = matchedGroup.syncId || matchedGroup.dados?.syncId || (String(matchedGroup.id).startsWith('sync-') ? matchedGroup.id : '')
-      const turmaId = syncId ? syncId.replace(/^sync-/, '') : null
-      const gTurmaRef = turmaId
-        ? turmas.find(t => t && (String(t.id) === turmaId || t.nome === matchedGroup.nome))
-        : turmas.find(t => t && t.nome === matchedGroup.nome)
-      if (gTurmaRef && isAlunoCursandoTurma(aluno, gTurmaRef, gTurmaRef.ano || anoLetivo, turmas)) {
+      const gAno = String(matchedGroup.ano ?? matchedGroup.dados?.ano ?? '').trim()
+      const gTurmaRef = resolveTurmaForGrupo(matchedGroup, turmas, gAno || anoLetivo)
+      if (gTurmaRef && isAlunoCursandoTurma(aluno, gTurmaRef, gAno || gTurmaRef.ano || anoLetivo, turmas)) {
         return true
       }
     }
@@ -1179,6 +1313,8 @@ export function isAlunoIntegralIntermediario(aluno: any, turmas: any[] = [], gru
     if (Array.isArray(grupos) && grupos.length > 0) {
       const cleanStudentId = String(aluno.id || '').replace(/^(a_|_ALU)/, '');
       for (const g of grupos) {
+        const gAno = String(g?.ano ?? g?.dados?.ano ?? g?.anoLetivo ?? g?.dados?.anoLetivo ?? '').trim();
+        if (targetAnoStr && gAno && gAno !== targetAnoStr) continue;
         let aIds = g.alunosIds || g.dados?.alunosIds || [];
         if (typeof aIds === 'string') {
           try { aIds = JSON.parse(aIds); } catch { aIds = []; }
@@ -1234,6 +1370,8 @@ export function isAlunoIntegralIntermediario(aluno: any, turmas: any[] = [], gru
   if (Array.isArray(grupos) && grupos.length > 0) {
     const cleanStudentId = String(aluno.id || '').replace(/^(a_|_ALU)/, '');
     for (const g of grupos) {
+      const gAno = String(g?.ano ?? g?.dados?.ano ?? g?.anoLetivo ?? g?.dados?.anoLetivo ?? '').trim();
+      if (targetAnoStr && gAno && gAno !== targetAnoStr) continue;
       let aIds = g.alunosIds || g.dados?.alunosIds || [];
       if (typeof aIds === 'string') {
         try { aIds = JSON.parse(aIds); } catch { aIds = []; }
@@ -1426,20 +1564,44 @@ export function canStudentViewMomento(
   if (!momento) return false;
   const d = momento.dados || momento;
 
-  const tClassesSet = new Set(Array.isArray(studentTurmaNames) ? studentTurmaNames.map(s => s.toLowerCase().trim()) : Array.from(studentTurmaNames).map(s => s.toLowerCase().trim()));
-  const tIdsSet = new Set(Array.isArray(studentTurmaIds) ? studentTurmaIds.map(s => s.toLowerCase().trim()) : Array.from(studentTurmaIds).map(s => s.toLowerCase().trim()));
-  const gNamesSet = new Set(Array.isArray(studentGroupNames) ? studentGroupNames.map(s => s.toLowerCase().trim()) : Array.from(studentGroupNames).map(s => s.toLowerCase().trim()));
-  const gIdsSet = new Set(Array.isArray(studentGroupIds) ? studentGroupIds.map(s => s.toLowerCase().trim()) : Array.from(studentGroupIds).map(s => s.toLowerCase().trim()));
+  const cleanTokenId = (x: any) =>
+    String(x ?? '')
+      .replace(/^(?:t_|g_|sync-)+/i, '')
+      .trim()
+      .toLowerCase();
+
+  const tClassesSet = new Set(
+    (Array.isArray(studentTurmaNames) ? studentTurmaNames : Array.from(studentTurmaNames))
+      .map(s => String(s).toLowerCase().trim())
+      .filter(Boolean)
+  );
+  const tClassesNormSet = new Set(Array.from(tClassesSet).map(s => normalizeTurmaText(s)).filter(Boolean));
+  const tIdsSet = new Set(
+    (Array.isArray(studentTurmaIds) ? studentTurmaIds : Array.from(studentTurmaIds))
+      .map(cleanTokenId)
+      .filter(Boolean)
+  );
+  const gNamesSet = new Set(
+    (Array.isArray(studentGroupNames) ? studentGroupNames : Array.from(studentGroupNames))
+      .map(s => String(s).toLowerCase().trim())
+      .filter(Boolean)
+  );
+  const gNamesNormSet = new Set(Array.from(gNamesSet).map(s => normalizeTurmaText(s)).filter(Boolean));
+  const gIdsSet = new Set(
+    (Array.isArray(studentGroupIds) ? studentGroupIds : Array.from(studentGroupIds))
+      .map(cleanTokenId)
+      .filter(Boolean)
+  );
 
   const targetClasses: string[] = [
     ...(d.targetClasses || []),
     ...(d.turmas || [])
   ].map((x: any) => String(x).trim().toLowerCase()).filter(Boolean);
 
-  const targetClassesIds: string[] = [
+  const targetClassesIds: string[] = Array.from(new Set([
     ...(d.targetClassesIds || []),
     ...(d.turmasIds || [])
-  ].map((x: any) => String(x).replace(/^[tg]_?/, '').trim().toLowerCase()).filter(Boolean);
+  ].map(cleanTokenId).filter(Boolean)));
 
   const alunosIds: string[] = [
     ...(d.alunosIds || []),
@@ -1453,42 +1615,84 @@ export function canStudentViewMomento(
     ...(d.dados?.targetGrupos || [])
   ].map((x: any) => String(x).trim().toLowerCase()).filter(Boolean);
 
-  const gruposIds: string[] = [
+  const gruposIds: string[] = Array.from(new Set([
     ...(d.gruposIds || []),
     ...(d.dados?.gruposIds || [])
-  ].map((x: any) => String(x).replace(/^[tg]_?/, '').trim().toLowerCase()).filter(Boolean);
+  ].map(cleanTokenId).filter(Boolean)));
 
   const funcionariosIds: string[] = [
     ...(d.funcionariosIds || []),
     ...(d.colaboradoresIds || [])
   ].map((x: any) => String(x).replace(/^f_?/, '').trim().toLowerCase()).filter(Boolean);
 
-  // 1. Momento global para toda a escola
-  const isGlobal = targetClasses.some(tc => 
-    ['todos', 'toda a escola', 'todas', 'todas as turmas', 'institucional'].includes(tc)
-  ) || d.destino === 'todos';
+  // 1. Momento global para toda a escola (ou filtrado por ano letivo: "todos:2027")
+  const todosAnoTarget = targetClasses.find(tc => tc.startsWith('todos:'));
+  const isGlobal = !todosAnoTarget && (
+    targetClasses.some(tc => ['todos', 'toda a escola', 'todas', 'todas as turmas', 'institucional'].includes(tc)) ||
+    d.destino === 'todos'
+  );
   if (isGlobal) return true;
+
+  if (todosAnoTarget) {
+    const targetAno = todosAnoTarget.split(':')[1]?.trim();
+    if (targetAno && aluno) {
+      const vinculos = getAlunoVinculosComPeriodo(aluno, undefined, turmasList);
+      const hasYearVinculo = vinculos.some(v => String(v.anoLetivo || '').trim() === targetAno);
+      const hasCursandoInYear = Array.isArray(turmasList) && turmasList.some(
+        t => t && String(t.ano || t.anoLetivo || '').trim() === targetAno && isAlunoCursandoTurma(aluno, t, targetAno, turmasList)
+      );
+      if (hasYearVinculo || hasCursandoInYear) return true;
+      return false;
+    }
+    return true;
+  }
 
   // 2. O aluno foi marcado explicitamente na lista de alunos?
   if (cleanAlunoId && alunosIds.includes(cleanAlunoId)) {
     return true;
   }
 
+  const hasExplicitIds = targetClassesIds.length > 0 || gruposIds.length > 0;
+  const allExplicitIds = Array.from(new Set([...targetClassesIds, ...gruposIds]));
+  const matchedTurmaIdsById = allExplicitIds.filter(id => tIdsSet.has(id));
+  const matchedGroupIdsById = allExplicitIds.filter(id => gIdsSet.has(id));
+
+  const resolvesToKnownTurma = (idStr: string): boolean => {
+    if (!Array.isArray(turmasList) || turmasList.length === 0) return tIdsSet.has(idStr);
+    return turmasList.some(t => t && (cleanTokenId(t.id) === idStr || (t.codigo && cleanTokenId(t.codigo) === idStr)));
+  };
+
   // 3. Se o momento tiver alunos específicos marcados (alunosIds não vazio)
   // e este aluno NÃO estiver na lista:
-  // Só pode ver se a turma inteira dele foi explicitamente incluída em targetClasses
+  // Só pode ver se a turma inteira dele foi explicitamente incluída em targetClassesIds/targetClasses
   if (alunosIds.length > 0) {
-    const classIncluded = Array.from(tClassesSet).some(stn => targetClasses.includes(stn)) ||
-                          Array.from(tIdsSet).some(sti => targetClassesIds.includes(sti));
-    if (classIncluded) {
+    if (hasExplicitIds) {
+      if (matchedTurmaIdsById.length === 0 && matchedGroupIdsById.length === 0) {
+        return false;
+      }
+      if (aluno) {
+        const mDate = momento.data || momento.created_at || d.date || d.created_at;
+        const turmaIdsToValidate = Array.from(new Set([
+          ...matchedTurmaIdsById,
+          ...matchedGroupIdsById.filter(resolvesToKnownTurma)
+        ]));
+        if (mDate && turmaIdsToValidate.length > 0) {
+          const anyValid = turmaIdsToValidate.some(id => canStudentReceiveTurmaContent(aluno, id, mDate, turmasList));
+          if (!anyValid) return false;
+        }
+      }
+      return true;
+    }
+
+    const matchedNames = Array.from(tClassesSet).filter(stn =>
+      targetClasses.some(tc => tc === stn || normalizeTurmaText(tc) === normalizeTurmaText(stn))
+    );
+    if (matchedNames.length > 0) {
       if (aluno) {
         const mDate = momento.data || momento.created_at || d.date || d.created_at;
         if (mDate) {
-          const matchingTargets = [...targetClasses, ...targetClassesIds];
-          if (matchingTargets.length > 0) {
-            const anyValid = matchingTargets.some(tc => canStudentReceiveTurmaContent(aluno, tc, mDate, turmasList));
-            if (!anyValid) return false;
-          }
+          const anyValid = matchedNames.some(tc => canStudentReceiveTurmaContent(aluno, tc, mDate, turmasList));
+          if (!anyValid) return false;
         }
       }
       return true;
@@ -1501,43 +1705,55 @@ export function canStudentViewMomento(
     return false;
   }
 
-  // 5. Turma do aluno corresponde?
-  const matchesClass = Array.from(tClassesSet).some(stn => 
-    targetClasses.some(tc => tc === stn || tc.includes(stn) || stn.includes(tc))
-  ) || Array.from(tIdsSet).some(sti => 
-    targetClassesIds.some(tId => tId === sti || tId.includes(sti) || sti.includes(tId))
-  );
+  // 5. Momentos exclusivos de equipe escolar / funcionários (sem nenhuma turma nem grupo do aluno)
+  const isStaffOnlyTarget = (targetClasses.length > 0 && targetClasses.every(tc =>
+    ['equipe escolar', 'funcionários', 'colaboradores', 'direção', 'coordenação', 'secretaria', 'financeiro'].some(s => tc.toLowerCase().includes(s))
+  )) || (targetClasses.length === 0 && targetClassesIds.length === 0 && grupos.length === 0 && gruposIds.length === 0 && funcionariosIds.length > 0);
 
-  // 6. Grupo de aluno corresponde?
-  const matchesGroup = Array.from(gNamesSet).some(sgn => 
-    grupos.some(g => g === sgn || g.includes(sgn) || sgn.includes(g)) ||
-    targetClasses.some(tc => tc === sgn || tc.includes(sgn) || sgn.includes(tc))
-  ) || Array.from(gIdsSet).some(sgi => 
-    gruposIds.some(gid => gid === sgi || gid.includes(sgi) || sgi.includes(gid)) ||
-    targetClassesIds.some(tId => tId === sgi || tId.includes(sgi) || sgi.includes(tId))
-  );
+  if (isStaffOnlyTarget) {
+    return false;
+  }
 
-  if (matchesClass || matchesGroup) {
+  // 6. Se o momento especificou targetClassesIds ou gruposIds explícitos, exigir match estrito por ID!
+  // Nunca vazar por nome para turmas homônimas de outro ano letivo (ex: 2026 vs 2027).
+  if (hasExplicitIds) {
+    if (matchedTurmaIdsById.length === 0 && matchedGroupIdsById.length === 0) {
+      return false;
+    }
     if (aluno) {
       const mDate = momento.data || momento.created_at || d.date || d.created_at;
-      if (mDate) {
-        const matchingTargets = [...targetClasses, ...targetClassesIds];
-        if (matchingTargets.length > 0) {
-          const anyValid = matchingTargets.some(tc => canStudentReceiveTurmaContent(aluno, tc, mDate, turmasList));
-          if (!anyValid) return false;
-        }
+      const turmaIdsToValidate = Array.from(new Set([
+        ...matchedTurmaIdsById,
+        ...matchedGroupIdsById.filter(resolvesToKnownTurma)
+      ]));
+      if (mDate && turmaIdsToValidate.length > 0) {
+        const anyValid = turmaIdsToValidate.some(id => canStudentReceiveTurmaContent(aluno, id, mDate, turmasList));
+        if (!anyValid) return false;
       }
     }
     return true;
   }
 
-  // 7. Momentos exclusivos de equipe escolar / funcionários (sem nenhuma turma nem grupo do aluno)
-  const isStaffOnlyTarget = (targetClasses.length > 0 && targetClasses.every(tc => 
-    ['equipe escolar', 'funcionários', 'colaboradores', 'direção', 'coordenação', 'secretaria', 'financeiro'].some(s => tc.toLowerCase().includes(s))
-  )) || (targetClasses.length === 0 && grupos.length === 0 && funcionariosIds.length > 0);
+  // 7. Fallback legado (somente momentos antigos sem targetClassesIds/gruposIds): match exato normalizado por nome
+  const matchedLegacyClassNames = targetClasses.filter(tc => {
+    const tcNorm = normalizeTurmaText(tc);
+    return tClassesSet.has(tc) || (tcNorm && tClassesNormSet.has(tcNorm));
+  });
 
-  if (isStaffOnlyTarget) {
-    return false;
+  const matchedLegacyGroupNames = [...grupos, ...targetClasses].filter(g => {
+    const gNorm = normalizeTurmaText(g);
+    return gNamesSet.has(g) || (gNorm && gNamesNormSet.has(gNorm));
+  });
+
+  if (matchedLegacyClassNames.length > 0 || matchedLegacyGroupNames.length > 0) {
+    if (aluno) {
+      const mDate = momento.data || momento.created_at || d.date || d.created_at;
+      if (mDate && matchedLegacyClassNames.length > 0) {
+        const anyValid = matchedLegacyClassNames.some(tc => canStudentReceiveTurmaContent(aluno, tc, mDate, turmasList));
+        if (!anyValid) return false;
+      }
+    }
+    return true;
   }
 
   return false;
@@ -1560,6 +1776,106 @@ export function isTurmaIntegral(turma: any): boolean {
     tMod.includes('intermedi') ||
     ((tNome.includes('integral') || tNome.includes('intermedi')) && !tNome.includes('matutino') && !tNome.includes('vespertino'))
   )
+}
+
+/**
+ * Resolves the exact ERP class (`turma`) for a digital group (`agenda_grupos`).
+ * Prioritizes `syncId` / `id` and strictly isolates by academic year (`ano`)
+ * so classes with identical names across different years (e.g. 2026 vs 2027) never collide.
+ */
+export function resolveTurmaForGrupo(
+  grupo: any,
+  turmasList: any[] = [],
+  fallbackAno?: string | number | null
+): any | null {
+  if (!grupo || !Array.isArray(turmasList) || turmasList.length === 0) return null
+  const isEquipe = Boolean(
+    grupo.isEquipeEscolar ||
+    grupo.dados?.isEquipeEscolar ||
+    String(grupo.ano ?? grupo.dados?.ano ?? '').trim().toLowerCase() === 'equipe escolar'
+  )
+  if (isEquipe) return null
+
+  const syncRaw = grupo.syncId ?? grupo.dados?.syncId ?? (String(grupo.id || '').startsWith('sync-') ? String(grupo.id) : '')
+  const turmaId = syncRaw ? String(syncRaw).replace(/^sync-/, '').trim() : ''
+  const gTurmaId = String(grupo.turma_id ?? grupo.turmaId ?? grupo.dados?.turma_id ?? grupo.dados?.turmaId ?? '').replace(/^sync-/, '').trim()
+  const explicitId = turmaId || gTurmaId
+
+  const rawGAno = grupo.ano ?? grupo.dados?.ano ?? grupo.anoLetivo ?? grupo.dados?.anoLetivo ?? fallbackAno ?? ''
+  const gAnoStr = String(rawGAno).trim()
+  const validGAno = gAnoStr && gAnoStr.toLowerCase() !== 'todos' && gAnoStr.toLowerCase() !== 'equipe escolar' ? gAnoStr : ''
+
+  if (explicitId) {
+    const byId = turmasList.find(t => t && (String(t.id) === explicitId || (t.codigo && String(t.codigo) === explicitId)))
+    if (!byId) return null
+    const tAno = String(byId.ano ?? byId.anoLetivo ?? byId.dados?.anoLetivo ?? '').trim()
+    if (validGAno && tAno && tAno !== validGAno) return null
+    return byId
+  }
+
+  const gNomeNorm = normalizeTurmaText(grupo.nome ?? grupo.dados?.nome)
+  if (!gNomeNorm) return null
+
+  if (validGAno) {
+    return turmasList.find(t => {
+      if (!t) return false
+      const tAno = String(t.ano ?? t.anoLetivo ?? t.dados?.anoLetivo ?? '').trim()
+      return tAno === validGAno && normalizeTurmaText(t.nome ?? t.dados?.nome) === gNomeNorm
+    }) || null
+  }
+
+  return turmasList.find(t => t && normalizeTurmaText(t.nome ?? t.dados?.nome) === gNomeNorm) || null
+}
+
+/**
+ * Resolves the exact digital group (`agenda_grupos`) corresponding to an ERP class (`turma`).
+ * Prioritizes `syncId` / `id` and never falls back to a synced group from a different class or year.
+ */
+export function resolveGrupoForTurma(turma: any, gruposList: any[] = []): any | null {
+  if (!turma || !Array.isArray(gruposList) || gruposList.length === 0) return null
+
+  const isEquipe = (g: any) => Boolean(
+    g?.isEquipeEscolar ||
+    g?.dados?.isEquipeEscolar ||
+    String(g?.ano ?? g?.dados?.ano ?? '').trim().toLowerCase() === 'equipe escolar'
+  )
+
+  const tId = String(turma.id ?? '').replace(/^sync-/, '').trim()
+  const tCod = String(turma.codigo ?? '').trim()
+  const tAno = String(turma.ano ?? turma.anoLetivo ?? turma.dados?.anoLetivo ?? '').trim()
+  const validTAno = tAno && tAno.toLowerCase() !== 'todos' && tAno.toLowerCase() !== 'equipe escolar' ? tAno : ''
+
+  if (tId) {
+    const bySync = gruposList.find(g => {
+      if (!g || isEquipe(g)) return false
+      const gSync = String(g.syncId ?? g.dados?.syncId ?? '').trim()
+      const gId = String(g.id ?? '').trim()
+      const gTurmaId = String(g.turma_id ?? g.turmaId ?? g.dados?.turma_id ?? g.dados?.turmaId ?? '').trim()
+      return (
+        gSync === `sync-${tId}` ||
+        gSync === tId ||
+        gId === `sync-${tId}` ||
+        gId === tId ||
+        gTurmaId === tId ||
+        gTurmaId === `sync-${tId}` ||
+        (tCod && (gSync === `sync-${tCod}` || gSync === tCod || gId === `sync-${tCod}` || gTurmaId === tCod))
+      )
+    })
+    if (bySync) return bySync
+  }
+
+  const tNomeNorm = normalizeTurmaText(turma.nome ?? turma.dados?.nome)
+  if (!tNomeNorm) return null
+
+  return gruposList.find(g => {
+    if (!g || isEquipe(g)) return false
+    const gSync = String(g.syncId ?? g.dados?.syncId ?? '').trim()
+    const gId = String(g.id ?? '').trim()
+    if (gSync || gId.startsWith('sync-')) return false
+    const gAno = String(g.ano ?? g.dados?.ano ?? g.anoLetivo ?? g.dados?.anoLetivo ?? '').trim()
+    if (validTAno && gAno && gAno !== validTAno) return false
+    return normalizeTurmaText(g.nome ?? g.dados?.nome) === tNomeNorm
+  }) || null
 }
 
 /**
@@ -1619,5 +1935,786 @@ export function buildTurmaPostgrestOrClauses(turmaTokens: string[], includeInteg
   }
 
   return orClauses
+}
+
+export interface AlunoUltimaTurmaContext {
+  primaryVinculo: any | null
+  anoLetivo: string
+  primaryTurma: any | null
+  primaryTurmaId: string
+  primaryTurmaName: string
+  matchedTurmas: any[]
+  matchedGrupos: any[]
+  turmaIds: string[]
+  grupoIds: string[]
+  identifiers: string[]
+  displayNames: string[]
+  turnos: Set<string>
+}
+
+const isReadableClassName = (val: any): boolean => {
+  if (!val) return false
+  const s = String(val).trim()
+  if (!s) return false
+  const lower = s.toLowerCase()
+  if (lower.startsWith('sync-') || lower === 'sync' || lower === 'aluno' || lower === 's/t') return false
+  if (/^\d+$/.test(s)) return false
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}/i.test(s) || /^[0-9a-fA-F-]{10,}$/.test(s)) return false
+  return true
+}
+
+const parseIdsArrayField = (raw: any): any[] => {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+const cleanTargetTokenId = (val: any): string =>
+  String(val ?? '')
+    .replace(/^(?:t_|g_|sync-)+/i, '')
+    .trim()
+    .toLowerCase()
+
+const isInactiveOrExitedStudent = (aluno: any): boolean => {
+  const status = String(aluno?.status || aluno?.dados?.status || '').toLowerCase().trim()
+  return ['inativo', 'inativa', 'evadido', 'evadida', 'transferido', 'transferida', 'cancelado', 'cancelada'].includes(status)
+}
+
+/**
+ * Returns the single latest non-exited class link (`vínculo`) for a student.
+ * Ignores historical `'Anterior'` entries whenever an active entry exists, and picks
+ * the highest academic year (then the latest array entry on ties).
+ */
+export function getAlunoUltimoVinculo(aluno: any): any | null {
+  if (!aluno || isInactiveOrExitedStudent(aluno)) return null
+
+  const hist = aluno.historicoTurmas || aluno.dados?.historicoTurmas
+  const norm = (str: any) =>
+    String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+
+  if (Array.isArray(hist) && hist.length > 0) {
+    const validEntries = hist.filter((h: any) => {
+      if (!h) return false
+      const st = String(h.status || '').trim()
+      if (['Inativo', 'Transferido', 'Cancelado', 'Evadido'].includes(st)) return false
+      const sitNorm = norm(h.situacao || '')
+      if (['transferid', 'evadid', 'desistent', 'cancelad', 'trancad', 'inativ'].some(k => sitNorm.includes(k))) {
+        return false
+      }
+      return true
+    })
+
+    if (validEntries.length === 0) return null
+
+    const activeEntries = validEntries.filter((h: any) => String(h.status || '').trim() !== 'Anterior')
+    const pool = activeEntries.length > 0 ? activeEntries : validEntries
+
+    let bestEntry = pool[pool.length - 1]
+    let bestYear = -Infinity
+    let bestIdx = pool.length - 1
+
+    pool.forEach((entry: any, idx: number) => {
+      const yStr = String(entry.anoLetivo || entry.ano || '').trim()
+      const yNum = /^\d{4}$/.test(yStr) ? Number(yStr) : -Infinity
+      if (yNum > bestYear || (yNum === bestYear && idx >= bestIdx)) {
+        bestYear = yNum
+        bestIdx = idx
+        bestEntry = entry
+      }
+    })
+
+    return bestEntry
+  }
+
+  const rootTurma = String(aluno.turma || aluno.dados?.turma || '').trim()
+  const rootTurmaNome = String(aluno.turma_nome || aluno.turmaNome || aluno.dados?.turma_nome || '').trim()
+  if (!rootTurma && !rootTurmaNome) return null
+
+  return {
+    turma: rootTurma,
+    turmaId: rootTurma,
+    serieTurma: rootTurma || rootTurmaNome,
+    turmaNome: rootTurmaNome,
+    serie: aluno.serie || aluno.dados?.serie,
+    segmento: aluno.segmento || aluno.dados?.segmento,
+    turno: aluno.turno || aluno.turno_nome || aluno.dados?.turno || aluno.dados?.turno_nome,
+    unidade: aluno.unidade || aluno.dados?.unidade,
+    anoLetivo: String(aluno.anoLetivo || aluno.ano_letivo || aluno.dados?.anoLetivo || aluno.dados?.ano_letivo || '').trim(),
+    isIntegralIntermediario: aluno.isIntegralIntermediario ?? aluno.dados?.isIntegralIntermediario,
+    modalidade: aluno.modalidade || aluno.dados?.modalidade,
+    turmasAdicionais: aluno.turmasAdicionais || aluno.dados?.turmasAdicionais,
+  }
+}
+
+/**
+ * Resolves the student's LATEST active class context (primary turma, optional Integral/Intermediário
+ * dual-enrollment for that exact latest year/grade, and active agenda groups for that latest enrollment).
+ * Previous/historical classes (even when marked Anterior across academic years) are strictly excluded.
+ */
+export function resolveAlunoUltimaTurmaContext(
+  aluno: any,
+  turmas: any[] = [],
+  grupos: any[] = []
+): AlunoUltimaTurmaContext {
+  const empty: AlunoUltimaTurmaContext = {
+    primaryVinculo: null,
+    anoLetivo: '',
+    primaryTurma: null,
+    primaryTurmaId: '',
+    primaryTurmaName: '',
+    matchedTurmas: [],
+    matchedGrupos: [],
+    turmaIds: [],
+    grupoIds: [],
+    identifiers: [],
+    displayNames: [],
+    turnos: new Set<string>(),
+  }
+
+  if (!aluno || isInactiveOrExitedStudent(aluno)) return empty
+
+  const hist = aluno.historicoTurmas || aluno.dados?.historicoTurmas
+  const hasHist = Array.isArray(hist) && hist.length > 0
+  const primaryVinculo = getAlunoUltimoVinculo(aluno)
+  if (!primaryVinculo) return empty
+
+  const turmasList = Array.isArray(turmas) ? turmas : []
+  const gruposList = Array.isArray(grupos) ? grupos : []
+  const norm = (str: any) =>
+    String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
+
+  const vRef = String(
+    primaryVinculo.turmaId ||
+    primaryVinculo.turma_id ||
+    primaryVinculo.serieTurma ||
+    primaryVinculo.turma ||
+    (!hasHist ? aluno.turma || '' : '')
+  ).trim()
+  const vAno = String(primaryVinculo.anoLetivo || primaryVinculo.ano || '').trim()
+
+  let primaryTurma = vRef ? resolveTurmaFromList(turmasList, vRef, vAno || undefined) : null
+  if (primaryTurma && vAno) {
+    const ptAno = String(primaryTurma.ano || primaryTurma.anoLetivo || primaryTurma.dados?.anoLetivo || '').trim()
+    const isExactIdOrCode = String(primaryTurma.id) === vRef || (primaryTurma.codigo && String(primaryTurma.codigo) === vRef)
+    if (ptAno && ptAno !== vAno && !isExactIdOrCode) {
+      primaryTurma = null
+    }
+  }
+  if (!primaryTurma && !hasHist && aluno.turma_nome) {
+    primaryTurma = resolveTurmaFromList(turmasList, String(aluno.turma_nome).trim(), vAno || undefined)
+  }
+
+  const resolvedAno = String(
+    primaryTurma?.ano ||
+    primaryTurma?.anoLetivo ||
+    primaryTurma?.dados?.anoLetivo ||
+    vAno ||
+    (!hasHist ? (aluno.anoLetivo || aluno.ano_letivo || aluno.dados?.anoLetivo || aluno.dados?.ano_letivo || '') : '')
+  ).trim()
+
+  const matchedTurmas: any[] = []
+  const matchedTurmaIdsSet = new Set<string>()
+  const addMatchedTurma = (t: any) => {
+    if (!t) return
+    const key = String(t.id ?? t.codigo ?? t.nome ?? '').trim()
+    if (!key || matchedTurmaIdsSet.has(key)) return
+    matchedTurmaIdsSet.add(key)
+    matchedTurmas.push(t)
+  }
+
+  if (primaryTurma) addMatchedTurma(primaryTurma)
+
+  // Turmas adicionais SOMENTE do último vínculo
+  const adicList = Array.isArray(primaryVinculo.turmasAdicionais)
+    ? primaryVinculo.turmasAdicionais
+    : (!hasHist && Array.isArray(aluno.turmasAdicionais || aluno.dados?.turmasAdicionais)
+        ? (aluno.turmasAdicionais || aluno.dados?.turmasAdicionais)
+        : [])
+
+  for (const sub of adicList) {
+    if (!sub) continue
+    if (typeof sub === 'object' && (sub.status === 'Inativo' || sub.status === 'Anterior')) continue
+    const subRef = typeof sub === 'string'
+      ? sub.trim()
+      : String(sub.turmaId || sub.turma_id || sub.serieTurma || sub.turma || sub.nome || '').trim()
+    if (!subRef) continue
+    const subTurma = resolveTurmaFromList(turmasList, subRef, resolvedAno || undefined)
+    if (subTurma) {
+      const stAno = String(subTurma.ano || subTurma.anoLetivo || subTurma.dados?.anoLetivo || '').trim()
+      if (!resolvedAno || !stAno || stAno === resolvedAno || String(subTurma.id) === subRef) {
+        addMatchedTurma(subTurma)
+      }
+    }
+  }
+
+  // Verificar Integral/Intermediário APENAS no último vínculo ativo
+  const hasExplicitIntegralOnVinculo =
+    primaryVinculo.isIntegralIntermediario !== undefined ||
+    Boolean(primaryVinculo.modalidade) ||
+    Boolean(primaryVinculo.turno)
+
+  const isVinculoIntegral = Boolean(
+    primaryVinculo.isIntegralIntermediario === true ||
+    String(primaryVinculo.modalidade || '').toUpperCase().includes('INTEGRAL') ||
+    String(primaryVinculo.modalidade || '').toUpperCase().includes('INTERMEDI') ||
+    String(primaryVinculo.turno || '').toLowerCase().includes('integral') ||
+    String(primaryVinculo.turno || '').toLowerCase().includes('intermediario') ||
+    (primaryTurma && isTurmaIntegral(primaryTurma)) ||
+    (!hasExplicitIntegralOnVinculo && (
+      aluno.isIntegralIntermediario === true ||
+      aluno.dados?.isIntegralIntermediario === true ||
+      String(aluno.modalidade || aluno.dados?.modalidade || '').toUpperCase().includes('INTEGRAL') ||
+      String(aluno.modalidade || aluno.dados?.modalidade || '').toUpperCase().includes('INTERMEDI') ||
+      (!hasHist && (
+        String(aluno.turno || aluno.dados?.turno || '').toLowerCase().includes('integral') ||
+        String(aluno.turno || aluno.dados?.turno || '').toLowerCase().includes('intermediario')
+      ))
+    ))
+  )
+
+  if (isVinculoIntegral && turmasList.length > 0) {
+    const vSegmento = primaryVinculo.segmento || primaryTurma?.segmento || primaryTurma?.dados?.segmento || (!hasHist ? (aluno.segmento || aluno.dados?.segmento) : '') || ''
+    const vSegKey = getSegmentoKey(vSegmento)
+    const isSegCode = ['ei', 'ef1', 'ef2', 'em', 'eja'].includes(norm(primaryTurma?.serie || primaryTurma?.dados?.serie || primaryVinculo.serie))
+    const vSerieKey =
+      getSerieKey(primaryVinculo.serie) ||
+      (!isSegCode ? getSerieKey(primaryTurma?.serie || primaryTurma?.dados?.serie) : '') ||
+      getSerieKey(primaryTurma?.nome) ||
+      getSerieKey(primaryVinculo.turmaNome || primaryVinculo.serieTurma || primaryVinculo.turma) ||
+      (!hasHist ? (getSerieKey(aluno.serie || aluno.dados?.serie) || getSerieKey(aluno.turma_nome)) : '')
+    const vUnidade = String(
+      primaryVinculo.unidade ||
+      primaryTurma?.unidade ||
+      primaryTurma?.dados?.unidade ||
+      (!hasHist ? (aluno.unidade || aluno.dados?.unidade) : '') ||
+      ''
+    ).trim().toLowerCase()
+
+    for (const t of turmasList) {
+      if (!t || !isTurmaIntegral(t)) continue
+      const tAno = String(t.ano || t.anoLetivo || t.dados?.anoLetivo || '').trim()
+      if (resolvedAno && tAno !== resolvedAno) continue
+
+      if (vSegKey) {
+        const tSegKey = getSegmentoKey(t.segmento || t.dados?.segmento)
+        if (tSegKey && tSegKey !== vSegKey) continue
+      }
+
+      const tIsSegSerie = ['ei', 'ef1', 'ef2', 'em', 'eja'].includes(norm(t.serie || t.dados?.serie))
+      const tSerieKey = (!tIsSegSerie ? getSerieKey(t.serie || t.dados?.serie) : '') || getSerieKey(t.nome)
+      if (tSerieKey && (!vSerieKey || tSerieKey !== vSerieKey)) continue
+
+      const tUnidade = String(t.unidade || t.dados?.unidade || '').trim().toLowerCase()
+      if (tUnidade && vUnidade && tUnidade !== vUnidade) continue
+
+      addMatchedTurma(t)
+    }
+  }
+
+  // Filtrar agenda_grupos estritamente para o último vínculo (ignora grupos sincronizados antigos com membros obsoletos)
+  const cleanStudentId = String(aluno.id || '').replace(/^(a_|_ALU)/, '').trim()
+  const matchedGrupos: any[] = []
+  const matchedGrupoIdsSet = new Set<string>()
+  const resolvedTurmaIdsOnly = new Set(matchedTurmas.map(t => String(t.id ?? '').trim()).filter(Boolean))
+
+  for (const g of gruposList) {
+    if (!g) continue
+    const gAno = String(g.ano ?? g.dados?.ano ?? g.anoLetivo ?? g.dados?.anoLetivo ?? '').trim()
+    const isEquipe = Boolean(
+      g.isEquipeEscolar === true ||
+      g.isEquipeEscolar === 'true' ||
+      g.isEquipeEscolar === 1 ||
+      g.dados?.isEquipeEscolar === true ||
+      gAno.toLowerCase() === 'equipe escolar'
+    )
+    if (isEquipe) continue
+
+    const gSync = String(g.syncId || g.dados?.syncId || (String(g.id || '').startsWith('sync-') ? g.id : '')).trim()
+    const resolvedGTurma = resolveTurmaForGrupo(g, turmasList, resolvedAno || gAno || undefined)
+
+    let includeGrupo = false
+    if (resolvedGTurma) {
+      includeGrupo = resolvedTurmaIdsOnly.has(String(resolvedGTurma.id ?? '').trim())
+    } else if (!gSync) {
+      // Grupo manual/extracurricular: respeitar ano letivo e verificar adesão direta do aluno
+      if (!resolvedAno || !gAno || gAno === resolvedAno) {
+        const aIds = parseIdsArrayField(g.alunosIds ?? g.dados?.alunosIds)
+        includeGrupo = Boolean(
+          cleanStudentId &&
+          aIds.some((id: any) => String(id).replace(/^(a_|_ALU)/, '').trim() === cleanStudentId)
+        )
+      }
+    }
+
+    if (includeGrupo) {
+      const gKey = String(g.id ?? g.nome ?? '').trim()
+      if (gKey && !matchedGrupoIdsSet.has(gKey)) {
+        matchedGrupoIdsSet.add(gKey)
+        matchedGrupos.push(g)
+      }
+    }
+  }
+
+  // Turnos ativos somente do último vínculo
+  const turnos = new Set<string>()
+  const checkAndAddTurno = (val: any) => {
+    if (!val) return
+    const s = String(val).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    if (s.includes('matutino') || s.includes('manha')) turnos.add('matutino')
+    if (s.includes('vespertino') || s.includes('tarde')) turnos.add('vespertino')
+    if (s.includes('noturno') || s.includes('noite')) turnos.add('noturno')
+    if (s.includes('integral')) turnos.add('integral')
+    if (s.includes('intermediario')) turnos.add('intermediario')
+  }
+
+  checkAndAddTurno(primaryVinculo.turno)
+  checkAndAddTurno(primaryVinculo.modalidade)
+  checkAndAddTurno(primaryVinculo.turmaNome)
+  checkAndAddTurno(primaryVinculo.serieTurma)
+  if (!hasHist) {
+    checkAndAddTurno(aluno.turno)
+    checkAndAddTurno(aluno.turno_nome)
+    checkAndAddTurno(aluno.dados?.turno)
+    checkAndAddTurno(aluno.dados?.turno_nome)
+    checkAndAddTurno(aluno.modalidade)
+    checkAndAddTurno(aluno.dados?.modalidade)
+  }
+  if (isVinculoIntegral) {
+    turnos.add('integral')
+    turnos.add('intermediario')
+  }
+  for (const t of matchedTurmas) {
+    checkAndAddTurno(t.turno || t.dados?.turno)
+    checkAndAddTurno(t.modalidade || t.dados?.modalidade)
+    checkAndAddTurno(t.nome || t.dados?.nome)
+  }
+  for (const g of matchedGrupos) {
+    checkAndAddTurno(g.nome || g.dados?.nome)
+  }
+
+  // Identificadores e nomes legíveis apenas do último vínculo
+  const primaryTurmaNameCandidates = [
+    primaryTurma?.nome,
+    primaryTurma?.dados?.nome,
+    primaryVinculo.turmaNome,
+    primaryVinculo.nome,
+    primaryVinculo.serieTurma,
+    primaryVinculo.turma,
+    (!hasHist || vRef === String(aluno.turma || '').trim()) ? (aluno.turma_nome || aluno.turmaNome || aluno.dados?.turma_nome) : '',
+  ]
+  const primaryTurmaName = primaryTurmaNameCandidates.find(isReadableClassName)
+    ? String(primaryTurmaNameCandidates.find(isReadableClassName)).trim()
+    : ''
+  const primaryTurmaId = String(primaryTurma?.id ?? (vRef || '')).trim()
+
+  const identifiersSet = new Set<string>()
+  const addIdToken = (val: any) => {
+    if (val === undefined || val === null) return
+    const s = String(val).trim()
+    if (s) identifiersSet.add(s)
+  }
+
+  if (primaryTurmaId) addIdToken(primaryTurmaId)
+  if (primaryTurmaName) addIdToken(primaryTurmaName)
+  if (vRef) addIdToken(vRef)
+
+  const rawDisplayNames: string[] = []
+  if (primaryTurmaName) rawDisplayNames.push(primaryTurmaName)
+
+  for (const t of matchedTurmas) {
+    addIdToken(t.id)
+    addIdToken(t.codigo)
+    addIdToken(t.dados?.codigo)
+    const tName = t.nome || t.dados?.nome
+    if (isReadableClassName(tName)) {
+      addIdToken(tName)
+      rawDisplayNames.push(String(tName).trim())
+    }
+  }
+
+  for (const sub of adicList) {
+    if (!sub) continue
+    if (typeof sub === 'object' && (sub.status === 'Inativo' || sub.status === 'Anterior')) continue
+    const sName = typeof sub === 'string' ? sub : (sub.nome || sub.serieTurma || sub.turma)
+    const sId = typeof sub === 'object' ? (sub.turmaId || sub.turma_id || sub.id) : ''
+    addIdToken(sId)
+    if (isReadableClassName(sName)) {
+      addIdToken(sName)
+      rawDisplayNames.push(String(sName).trim())
+    }
+  }
+
+  for (const g of matchedGrupos) {
+    addIdToken(g.id)
+    const gSync = g.syncId || g.dados?.syncId
+    if (gSync) addIdToken(gSync)
+    const gName = g.nome || g.dados?.nome
+    if (isReadableClassName(gName)) {
+      addIdToken(gName)
+      rawDisplayNames.push(String(gName).trim())
+    }
+  }
+
+  const displayNames: string[] = []
+  const seenDisplayNorms = new Set<string>()
+  for (const name of rawDisplayNames) {
+    const clean = name.trim()
+    const key = normalizeTurmaText(clean)
+    if (!key || seenDisplayNorms.has(key)) continue
+    seenDisplayNorms.add(key)
+    displayNames.push(clean)
+  }
+
+  const turmaIds = matchedTurmas.map(t => String(t.id ?? '').trim()).filter(Boolean)
+  if (turmaIds.length === 0 && primaryTurmaId) turmaIds.push(primaryTurmaId)
+  const grupoIds = matchedGrupos.map(g => String(g.id ?? '').trim()).filter(Boolean)
+
+  return {
+    primaryVinculo,
+    anoLetivo: resolvedAno,
+    primaryTurma,
+    primaryTurmaId,
+    primaryTurmaName,
+    matchedTurmas,
+    matchedGrupos,
+    turmaIds: Array.from(new Set(turmaIds)),
+    grupoIds: Array.from(new Set(grupoIds)),
+    identifiers: Array.from(identifiersSet),
+    displayNames,
+    turnos,
+  }
+}
+
+/**
+ * Returns clean, human-readable class and group names ONLY for the student's latest active class link.
+ */
+export function getAlunoNomesUltimaTurma(aluno: any, turmas: any[] = [], grupos: any[] = []): string[] {
+  return resolveAlunoUltimaTurmaContext(aluno, turmas, grupos).displayNames
+}
+
+/**
+ * Returns all identifiers (IDs, codes, names) ONLY for the student's latest active class link.
+ */
+export function getAlunoTurmasEGruposUltimaVinculacao(aluno: any, turmas: any[] = [], grupos: any[] = []): string[] {
+  return resolveAlunoUltimaTurmaContext(aluno, turmas, grupos).identifiers
+}
+
+/**
+ * Checks whether a single target token (class ID, code, name, or group ID/name) matches ONLY the
+ * student's latest active class link, enforcing strict shift compatibility and year/ID isolation.
+ */
+export function isTargetMatchUltimaTurma(
+  target: any,
+  aluno: any,
+  turmas: any[] = [],
+  grupos: any[] = [],
+  eventAnoLetivo?: string | number
+): boolean {
+  if (!aluno || !target) return false
+  const rawTarget = String(target).trim()
+  const targetNorm = normalizeTurmaText(rawTarget)
+  if (!targetNorm) return false
+
+  if (
+    targetNorm === 'todos' ||
+    targetNorm === 'toda a escola' ||
+    targetNorm === 'todas' ||
+    targetNorm === 'todos todos'
+  ) {
+    return true
+  }
+
+  const ctx = resolveAlunoUltimaTurmaContext(aluno, turmas, grupos)
+  if (!ctx.primaryVinculo && ctx.identifiers.length === 0) return false
+
+  if (rawTarget.toLowerCase().startsWith('todos:')) {
+    const targetAno = rawTarget.split(':')[1]?.trim()
+    if (!targetAno) return false
+    if (ctx.anoLetivo && ctx.anoLetivo === targetAno) return true
+    if (getAlunoVinculosAtivos(aluno, targetAno).length > 0) return true
+    return false
+  }
+
+  const evAnoStr = eventAnoLetivo !== undefined && eventAnoLetivo !== null ? String(eventAnoLetivo).trim() : ''
+  if (evAnoStr && ctx.anoLetivo && evAnoStr !== ctx.anoLetivo) {
+    return false
+  }
+
+  const turmasList = Array.isArray(turmas) ? turmas : []
+  const gruposList = Array.isArray(grupos) ? grupos : []
+  const rawTargetClean = cleanTargetTokenId(rawTarget)
+
+  // Shift compatibility check against student's latest active shifts
+  const matchedTurmaObj = turmasList.find(t =>
+    t && (
+      String(t.id) === rawTarget ||
+      cleanTargetTokenId(t.id) === rawTargetClean ||
+      (t.codigo && String(t.codigo) === rawTarget) ||
+      (evAnoStr ? String(t.ano || '') === evAnoStr && normalizeTurmaText(t.nome) === targetNorm : false) ||
+      (!evAnoStr && normalizeTurmaText(t.nome) === targetNorm)
+    )
+  )
+  const matchedGroupObj = gruposList.find(g =>
+    g && (
+      String(g.id) === rawTarget ||
+      cleanTargetTokenId(g.id) === rawTargetClean ||
+      cleanTargetTokenId(g.syncId || g.dados?.syncId) === rawTargetClean ||
+      normalizeTurmaText(g.nome || g.dados?.nome) === targetNorm
+    )
+  )
+
+  const checkShiftText = (text: string): { vespertino: boolean; matutino: boolean; noturno: boolean } => ({
+    vespertino: text.includes('vespertino') || text.includes('tarde'),
+    matutino: text.includes('matutino') || text.includes('manha'),
+    noturno: text.includes('noturno') || text.includes('noite'),
+  })
+
+  const tShifts = checkShiftText(targetNorm)
+  const objTurmaShifts = matchedTurmaObj
+    ? checkShiftText(normalizeTurmaText(matchedTurmaObj.turno || matchedTurmaObj.dados?.turno || matchedTurmaObj.nome))
+    : { vespertino: false, matutino: false, noturno: false }
+  const objGroupShifts = matchedGroupObj
+    ? checkShiftText(normalizeTurmaText(matchedGroupObj.nome || matchedGroupObj.dados?.nome))
+    : { vespertino: false, matutino: false, noturno: false }
+
+  if (ctx.turnos.size > 0) {
+    if ((tShifts.vespertino || objTurmaShifts.vespertino || objGroupShifts.vespertino) && !ctx.turnos.has('vespertino')) return false
+    if ((tShifts.matutino || objTurmaShifts.matutino || objGroupShifts.matutino) && !ctx.turnos.has('matutino')) return false
+    if ((tShifts.noturno || objTurmaShifts.noturno || objGroupShifts.noturno) && !ctx.turnos.has('noturno')) return false
+  }
+
+  for (const t of ctx.matchedTurmas) {
+    const tId = String(t.id ?? '').trim()
+    const tCod = String(t.codigo ?? '').trim()
+    const tNomeNorm = normalizeTurmaText(t.nome || t.dados?.nome)
+    if (tId && (tId === rawTarget || cleanTargetTokenId(tId) === rawTargetClean)) return true
+    if (tCod && (tCod === rawTarget || cleanTargetTokenId(tCod) === rawTargetClean)) return true
+    if (tNomeNorm && tNomeNorm === targetNorm) {
+      const tAno = String(t.ano || t.anoLetivo || '').trim()
+      if (!evAnoStr || !tAno || evAnoStr === tAno) return true
+    }
+  }
+
+  for (const g of ctx.matchedGrupos) {
+    const gId = String(g.id ?? '').trim()
+    const gSync = String(g.syncId || g.dados?.syncId || '').trim()
+    const gNomeNorm = normalizeTurmaText(g.nome || g.dados?.nome)
+    if (gId && (gId === rawTarget || cleanTargetTokenId(gId) === rawTargetClean)) return true
+    if (gSync && (gSync === rawTarget || cleanTargetTokenId(gSync) === rawTargetClean)) return true
+    if (gNomeNorm && gNomeNorm === targetNorm) return true
+  }
+
+  // Fallback quando turmasList não possui objeto correspondente (ex: antes do carregamento ou sem cadastro)
+  if (ctx.matchedTurmas.length === 0) {
+    for (const item of ctx.identifiers) {
+      if (rawTarget === item || rawTarget.toLowerCase() === item.toLowerCase()) return true
+      if (normalizeTurmaText(item) === targetNorm) return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * Determines if a calendar event should be visible / dispatched to a student based strictly
+ * on their LATEST linked class (`última turma`) and explicit event IDs (`turmasIds`/`gruposIds`/`anoLetivo`).
+ */
+export function isCalendarEventVisibleToStudent(
+  ev: any,
+  aluno: any,
+  turmas: any[] = [],
+  grupos: any[] = [],
+  options?: { preResolvedCtx?: AlunoUltimaTurmaContext }
+): boolean {
+  if (!ev || !aluno || isInactiveOrExitedStudent(aluno)) return false
+
+  const rawDados = ev.dados && typeof ev.dados === 'object' ? ev.dados : {}
+  const destinoRaw = String(ev.destino ?? rawDados.destino ?? '').toLowerCase().trim()
+  if (destinoRaw === 'interno' || destinoRaw === 'funcionarios' || destinoRaw === 'equipe') {
+    return false
+  }
+
+  const cleanAlunoId = String(aluno.id || '').replace(/^(a_|_ALU)/, '').trim()
+  const rawAlunosIds = [
+    ...parseIdsArrayField(ev.alunosIds),
+    ...parseIdsArrayField(ev.targetStudents),
+    ...parseIdsArrayField(rawDados.alunosIds),
+    ...parseIdsArrayField(rawDados.targetStudents),
+  ]
+  if (
+    cleanAlunoId &&
+    rawAlunosIds.some((id: any) => {
+      const s = String(id || '').trim()
+      if (s.startsWith('f_') || s.startsWith('func_')) return false
+      return s.replace(/^(a_|_ALU)/, '') === cleanAlunoId
+    })
+  ) {
+    return true
+  }
+
+  let targets: any = ev.turmas ?? rawDados.turmas ?? []
+  if (typeof targets === 'string') {
+    try { targets = JSON.parse(targets) } catch { targets = [targets] }
+  }
+  if (!Array.isArray(targets)) targets = []
+
+  const explicitTurmasIds = Array.from(new Set([
+    ...parseIdsArrayField(ev.turmasIds),
+    ...parseIdsArrayField(ev.targetClassesIds),
+    ...parseIdsArrayField(rawDados.turmasIds),
+    ...parseIdsArrayField(rawDados.targetClassesIds),
+  ].map(cleanTargetTokenId).filter(Boolean)))
+
+  const explicitGruposIds = Array.from(new Set([
+    ...parseIdsArrayField(ev.gruposIds),
+    ...parseIdsArrayField(rawDados.gruposIds),
+  ].map(cleanTargetTokenId).filter(Boolean)))
+
+  const hasExplicitIds = explicitTurmasIds.length > 0 || explicitGruposIds.length > 0
+
+  if (
+    !hasExplicitIds &&
+    targets.length === 0 &&
+    destinoRaw !== 'selecionados'
+  ) {
+    return true
+  }
+
+  const isGlobalTarget = targets.some((t: any) => {
+    const tl = normalizeTurmaText(t)
+    return tl === 'todos' || tl === 'toda a escola' || tl === 'todas' || tl === 'todos todos'
+  })
+  if (isGlobalTarget) return true
+
+  const ctx = options?.preResolvedCtx || resolveAlunoUltimaTurmaContext(aluno, turmas, grupos)
+  const evAno = String(ev.anoLetivo ?? rawDados.anoLetivo ?? '').trim()
+
+  // Year-scoped universal target (ex: TODOS:2026 ou TODOS:2027)
+  const todosAnoTarget = targets.find((t: any) => String(t || '').trim().toLowerCase().startsWith('todos:'))
+  if (todosAnoTarget) {
+    const targetAno = String(todosAnoTarget).split(':')[1]?.trim()
+    if (!targetAno) return false
+    if (ctx.anoLetivo && ctx.anoLetivo === targetAno) return true
+    if (getAlunoVinculosAtivos(aluno, targetAno).length > 0) return true
+    return false
+  }
+
+  // Isolamento estrito por IDs explícitos quando o evento os possui (evita colisão entre turmas homônimas 2026 vs 2027)
+  if (hasExplicitIds) {
+    const studentTurmaTokens = new Set<string>()
+    ctx.matchedTurmas.forEach((t: any) => {
+      if (t.id != null) studentTurmaTokens.add(cleanTargetTokenId(t.id))
+      if (t.codigo) studentTurmaTokens.add(cleanTargetTokenId(t.codigo))
+    })
+    ctx.turmaIds.forEach(id => studentTurmaTokens.add(cleanTargetTokenId(id)))
+
+    const studentGrupoTokens = new Set<string>()
+    ctx.matchedGrupos.forEach((g: any) => {
+      if (g.id != null) studentGrupoTokens.add(cleanTargetTokenId(g.id))
+      const gSync = g.syncId || g.dados?.syncId
+      if (gSync) studentGrupoTokens.add(cleanTargetTokenId(gSync))
+    })
+    ctx.grupoIds.forEach(id => studentGrupoTokens.add(cleanTargetTokenId(id)))
+
+    const matchedByTurmaId = explicitTurmasIds.some(eid => studentTurmaTokens.has(eid) || studentGrupoTokens.has(eid))
+    const matchedByGrupoId = explicitGruposIds.some(eid => studentGrupoTokens.has(eid) || studentTurmaTokens.has(eid))
+    return matchedByTurmaId || matchedByGrupoId
+  }
+
+  return targets.some((t: any) => isTargetMatchUltimaTurma(t, aluno, turmas, grupos, evAno || undefined))
+}
+
+/**
+ * Checks if a birthday candidate student belongs strictly to the target student's
+ * LATEST active linked class(es) or groups (never matching historical Anterior classes).
+ */
+export function doesBirthdayCandidateMatchUltimaTurma(
+  candidate: any,
+  targetAluno: any,
+  turmas: any[] = [],
+  grupos: any[] = [],
+  preResolvedTargetCtx?: AlunoUltimaTurmaContext
+): boolean {
+  if (!candidate || !targetAluno) return false
+  const targetCtx = preResolvedTargetCtx || resolveAlunoUltimaTurmaContext(targetAluno, turmas, grupos)
+  if (!targetCtx.primaryVinculo && targetCtx.identifiers.length === 0) return false
+
+  // Se o candidato já veio pré-resolvido da API com `turmasIds` / `gruposIds` / `anoLetivo`
+  const candPreTurmasIds: string[] = Array.isArray(candidate.turmasIds)
+    ? candidate.turmasIds.map((x: any) => cleanTargetTokenId(x)).filter(Boolean)
+    : []
+  const candPreGruposIds: string[] = Array.isArray(candidate.gruposIds)
+    ? candidate.gruposIds.map((x: any) => cleanTargetTokenId(x)).filter(Boolean)
+    : []
+  const hasPreResolvedIds = candPreTurmasIds.length > 0 || candPreGruposIds.length > 0
+
+  const candCtx = hasPreResolvedIds
+    ? null
+    : resolveAlunoUltimaTurmaContext(candidate, turmas, grupos)
+
+  const candAno = hasPreResolvedIds
+    ? String(candidate.anoLetivo || '').trim()
+    : (candCtx?.anoLetivo || '')
+
+  if (candAno && targetCtx.anoLetivo && candAno !== targetCtx.anoLetivo) {
+    return false
+  }
+
+  const targetTurmaTokens = new Set<string>(targetCtx.turmaIds.map(cleanTargetTokenId).filter(Boolean))
+  targetCtx.matchedTurmas.forEach((t: any) => {
+    if (t.id != null) targetTurmaTokens.add(cleanTargetTokenId(t.id))
+    if (t.codigo) targetTurmaTokens.add(cleanTargetTokenId(t.codigo))
+  })
+  const targetGrupoTokens = new Set<string>(targetCtx.grupoIds.map(cleanTargetTokenId).filter(Boolean))
+
+  if (hasPreResolvedIds) {
+    if (candPreTurmasIds.some(id => targetTurmaTokens.has(id))) return true
+    if (candPreGruposIds.some(id => targetGrupoTokens.has(id))) return true
+    if (candPreTurmasIds.length > 0 && targetTurmaTokens.size > 0) return false
+  } else if (candCtx) {
+    // Bloqueio estrito de turnos conflitantes quando identificáveis
+    if (targetCtx.turnos.size > 0 && candCtx.turnos.size > 0) {
+      if (candCtx.turnos.has('vespertino') && !targetCtx.turnos.has('vespertino')) return false
+      if (candCtx.turnos.has('matutino') && !targetCtx.turnos.has('matutino')) return false
+      if (candCtx.turnos.has('noturno') && !targetCtx.turnos.has('noturno')) return false
+    }
+
+    const candTurmaTokens = new Set<string>(candCtx.turmaIds.map(cleanTargetTokenId).filter(Boolean))
+    candCtx.matchedTurmas.forEach((t: any) => {
+      if (t.id != null) candTurmaTokens.add(cleanTargetTokenId(t.id))
+      if (t.codigo) candTurmaTokens.add(cleanTargetTokenId(t.codigo))
+    })
+    for (const cid of candTurmaTokens) {
+      if (targetTurmaTokens.has(cid)) return true
+    }
+
+    const candGrupoTokens = new Set<string>(candCtx.grupoIds.map(cleanTargetTokenId).filter(Boolean))
+    for (const gid of candGrupoTokens) {
+      if (targetGrupoTokens.has(gid)) return true
+    }
+
+    // Fallback por nome exato apenas se não houver IDs de turma resolvidos no catálogo
+    if (targetCtx.matchedTurmas.length === 0 || candCtx.matchedTurmas.length === 0) {
+      const targetNamesNorm = new Set(targetCtx.displayNames.map(normalizeTurmaText).filter(Boolean))
+      for (const cName of candCtx.displayNames) {
+        if (targetNamesNorm.has(normalizeTurmaText(cName))) return true
+      }
+    }
+    return false
+  }
+
+  // Fallback para objeto pré-resolvido sem turmasIds
+  const rawTurma = String(candidate.turma || '').trim()
+  const turmaNome = String(candidate.turma_nome || candidate.turmaNome || '').trim()
+  if (rawTurma && isTargetMatchUltimaTurma(rawTurma, targetAluno, turmas, grupos, candAno || undefined)) return true
+  if (turmaNome && isTargetMatchUltimaTurma(turmaNome, targetAluno, turmas, grupos, candAno || undefined)) return true
+  return false
 }
 

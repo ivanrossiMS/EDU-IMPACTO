@@ -6,6 +6,7 @@ import {
   FileSpreadsheet, Loader2, Download, Trash2
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { invalidateCache } from '@/lib/useSupabaseCollection'
 
 interface ImportarTurmasModalProps {
   isOpen: boolean
@@ -142,6 +143,8 @@ export default function ImportarTurmasModal({ isOpen, onClose, onSuccess }: Impo
         const result = await res.json()
 
         if (res.ok) {
+          invalidateCache('turmas')
+          invalidateCache('agenda/grupos')
           setImportedSummary(result)
           onSuccess()
         } else {

@@ -18,7 +18,7 @@ import { usePedagogicoData } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { formatDateTime } from '@/lib/utils'
-import { isAlunoCursandoTurma, getAlunoTurmaCursando, compareTurmasBySerie } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, getAlunoTurmaCursando, compareTurmasBySerie, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils'
 import { MomentoLightbox } from '@/components/agenda/MomentoLightbox'
 import { MomentoVideoPlayer } from '@/components/agenda/MomentoVideoPlayer'
 
@@ -145,6 +145,21 @@ export function resolveMomentoRecipientGroups(
     )
   )
 
+  const rawTargetIds = Array.from(
+    new Set(
+      [
+        ...(post.targetClassesIds || []),
+        ...((post as any).turmasIds || []),
+        ...((post as any).dados?.targetClassesIds || []),
+        ...((post as any).dados?.turmasIds || []),
+        ...((post as any).gruposIds || []),
+        ...((post as any).dados?.gruposIds || []),
+      ]
+        .map(id => String(id || '').replace(/^(?:t_|g_|sync-)+/i, '').trim())
+        .filter(Boolean)
+    )
+  )
+
   const rawAlunosIds: string[] = (post.alunosIds || (post as any).dados?.alunosIds || [])
     .map((id: any) => String(id).trim())
     .filter(Boolean)
@@ -180,36 +195,41 @@ export function resolveMomentoRecipientGroups(
     const tNorm = normStr(targetNameOrId)
     const cleanTargetId = tNorm.replace(/^[tg]_?/, '').replace(/^sync-/, '')
 
-    const matchedGroup = (chatGroups || []).find((g: any) => {
-      const gNome = normStr(g.nome || g.dados?.nome)
-      const gId = normStr(g.id)
-      const gSync = normStr(g.syncId || g.dados?.syncId)
-      return (
-        (gNome && gNome === tNorm) ||
-        (gId && (gId === tNorm || gId === cleanTargetId || gId === `sync-${cleanTargetId}`)) ||
-        (gSync && (gSync === tNorm || gSync === `sync-${cleanTargetId}`))
-      )
-    })
+    const matchedGroup =
+      (chatGroups || []).find((g: any) => {
+        const gId = normStr(g.id)
+        const gSync = normStr(g.syncId || g.dados?.syncId)
+        return (
+          (gId && (gId === tNorm || gId === cleanTargetId || gId === `sync-${cleanTargetId}`)) ||
+          (gSync && (gSync === tNorm || gSync === `sync-${cleanTargetId}`))
+        )
+      }) ||
+      (chatGroups || []).find((g: any) => {
+        const gNome = normStr(g.nome || g.dados?.nome)
+        return Boolean(gNome && gNome === tNorm)
+      })
 
-    const matchedTurma = (turmas || []).find((t: any) => {
-      const erpNome = normStr(t.nome)
-      const erpId = normStr(t.id)
-      const erpCod = normStr(t.codigo)
-      if ((erpNome && erpNome === tNorm) || (erpId && erpId === cleanTargetId) || (erpCod && erpCod === cleanTargetId)) {
-        return true
-      }
-      if (matchedGroup) {
-        const gSync = normStr(matchedGroup.syncId || matchedGroup.dados?.syncId || matchedGroup.id)
-        const gNome = normStr(matchedGroup.nome || matchedGroup.dados?.nome)
-        if ((erpId && gSync === `sync-${erpId}`) || (erpNome && gNome === erpNome)) {
-          return true
-        }
-      }
-      return false
-    })
+    const matchedTurma =
+      (turmas || []).find((t: any) => {
+        const erpId = normStr(t.id)
+        const erpCod = normStr(t.codigo)
+        return (erpId && erpId === cleanTargetId) || (erpCod && erpCod === cleanTargetId)
+      }) ||
+      (matchedGroup ? resolveTurmaForGrupo(matchedGroup, turmas) : null) ||
+      (turmas || []).find((t: any) => {
+        const erpNome = normStr(t.nome)
+        return Boolean(erpNome && erpNome === tNorm)
+      })
 
-    const displayName =
-      matchedGroup?.nome || matchedGroup?.dados?.nome || matchedTurma?.nome || targetNameOrId
+    const isNumericOrIdTarget = (matchedTurma || matchedGroup) && cleanTargetId !== '';
+    const displayName = (() => {
+      const base = matchedGroup?.nome || matchedGroup?.dados?.nome || matchedTurma?.nome || targetNameOrId
+      const tAno = matchedTurma?.ano ?? matchedGroup?.ano ?? matchedGroup?.dados?.ano
+      if (tAno && matchedTurma && turmas.filter((tx: any) => normStr(tx.nome) === normStr(matchedTurma.nome)).length > 1) {
+        return `${base} (${tAno})`
+      }
+      return base
+    })()
 
     const groupMemberIds = new Set<string>()
     if (matchedGroup) {
@@ -258,10 +278,12 @@ export function resolveMomentoRecipientGroups(
         return
       }
 
-      const directTurma = normStr(a.turma)
-      const directTurmaNome = normStr(a.turma_nome || a.dados?.turma_nome)
-      if ((directTurma && directTurma === tNorm) || (directTurmaNome && directTurmaNome === tNorm)) {
-        studentMap.set(cleanAId, { id: cleanAId, nome: String(a.nome).trim() })
+      if (!isNumericOrIdTarget) {
+        const directTurma = normStr(a.turma)
+        const directTurmaNome = normStr(a.turma_nome || a.dados?.turma_nome)
+        if ((directTurma && directTurma === tNorm) || (directTurmaNome && directTurmaNome === tNorm)) {
+          studentMap.set(cleanAId, { id: cleanAId, nome: String(a.nome).trim() })
+        }
       }
     })
 
@@ -283,9 +305,10 @@ export function resolveMomentoRecipientGroups(
   const targetAlunoIdSet = new Set(rawAlunosIds.map(id => String(id).replace(/^(a_|_ALU)/, '').trim()))
   const coveredStudentIds = new Set<string>()
 
-  // 1. Processar turmas/grupos explícitos em targetClasses / grupos
-  if (specificTargets.length > 0) {
-    specificTargets.forEach(tRaw => {
+  // 1. Processar turmas/grupos explícitos (priorizando IDs para evitar colisão entre anos homônimos)
+  const resolvedTargetsList = rawTargetIds.length > 0 ? rawTargetIds : specificTargets
+  if (resolvedTargetsList.length > 0) {
+    resolvedTargetsList.forEach(tRaw => {
       const { displayName, students } = getStudentsOfTurmaOrGroup(tRaw)
       if (!groupsMap.has(displayName)) {
         groupsMap.set(displayName, new Set<string>())

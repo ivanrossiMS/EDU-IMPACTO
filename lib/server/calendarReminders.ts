@@ -17,8 +17,9 @@ import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
 import { getStudentTargetsForComunicados } from '@/lib/server/notificationHelper'
 import { formatFriendlyStudentName } from '@/lib/studentNameHelper'
 import { getPushPauseStatus } from '@/lib/server/pushPauseService'
-import { getCachedFuncionarios, getCachedSystemUsers } from '@/lib/server/turmasGruposCache'
+import { getCachedActiveAlunos, getCachedFuncionarios, getCachedSystemUsers, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { getEventExclusiveUser, groupColabEventsByEventSet, normalizeVisibilityText } from '@/lib/calendarEventUtils'
+import { isCalendarEventVisibleToStudent } from '@/lib/studentTurmaUtils'
 
 const CAMPO_GRANDE_TZ = 'America/Campo_Grande'
 
@@ -139,10 +140,21 @@ export async function resolveEventTargets(
             t.toLowerCase().trim() === 'todas')
       ))
 
+  const explicitTurmasIds = Array.isArray(row.turmasIds)
+    ? row.turmasIds
+    : (Array.isArray(rowDados.turmasIds) ? rowDados.turmasIds : (Array.isArray(rowDados.targetClassesIds) ? rowDados.targetClassesIds : []))
+  const explicitGruposIds = Array.isArray(row.gruposIds)
+    ? row.gruposIds
+    : (Array.isArray(rowDados.gruposIds) ? rowDados.gruposIds : [])
+  const explicitAnoLetivo = String(row.anoLetivo || rowDados.anoLetivo || '').trim()
+
   const targetParams = {
     turmas: exclusiveUser ? [] : turmasList,
     targetClasses: exclusiveUser ? [] : turmasList,
+    turmasIds: exclusiveUser ? [] : explicitTurmasIds,
+    targetClassesIds: exclusiveUser ? [] : explicitTurmasIds,
     grupos: exclusiveUser ? [] : gruposList,
+    gruposIds: exclusiveUser ? [] : explicitGruposIds,
     colaboradoresIds: exclusiveUser ? [] : colaboradoresList,
     funcionariosIds: exclusiveUser ? [] : colaboradoresList,
     alunosIds: exclusiveUser ? [] : alunosList,
@@ -151,7 +163,10 @@ export async function resolveEventTargets(
 
   const cacheKey = JSON.stringify({
     turmas: [...targetParams.turmas].sort(),
+    turmasIds: [...targetParams.turmasIds].sort(),
     grupos: [...targetParams.grupos].sort(),
+    gruposIds: [...targetParams.gruposIds].sort(),
+    anoLetivo: explicitAnoLetivo,
     colaboradoresIds: [...targetParams.colaboradoresIds].sort(),
     alunosIds: [...targetParams.alunosIds].sort(),
     destino: targetParams.destino,
@@ -293,11 +308,32 @@ export async function resolveEventTargets(
   }
 
   const baseResolved = await getStudentTargetsForComunicados(targetParams)
-  const students: ResolvedEventTargetStudent[] = (baseResolved.students || []).map((s) => ({
+  let students: ResolvedEventTargetStudent[] = (baseResolved.students || []).map((s) => ({
     aluno_id: String(s.aluno_id),
     aluno_nome: s.aluno_nome || 'Aluno',
     responsaveis_ids: [...(s.responsaveis_ids || [])],
   }))
+
+  // Garantir que notificações/lembretes de calendário sigam estritamente a ÚLTIMA turma vinculada do aluno
+  if (students.length > 0) {
+    try {
+      const [activeAlunos, turmasGrupos] = await Promise.all([
+        getCachedActiveAlunos(),
+        getCachedTurmasAndGrupos(),
+      ])
+      const alunoById = new Map((activeAlunos || []).map((a: any) => [String(a.id), a]))
+      const allTurmas = turmasGrupos?.allTurmas || []
+      const allGrupos = turmasGrupos?.allGrupos || []
+      students = students.filter((s) => {
+        const fullAluno = alunoById.get(String(s.aluno_id))
+        if (!fullAluno) return false
+        return isCalendarEventVisibleToStudent(row, fullAluno, allTurmas, allGrupos)
+      })
+    } catch (err) {
+      console.warn('[CalendarReminders] Erro ao validar última turma dos alunos:', err)
+    }
+  }
+
   const directColaboradores = Array.from(new Set(baseResolved.directColaboradores || []))
 
   if (cache) {

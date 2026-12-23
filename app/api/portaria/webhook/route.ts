@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { syncPhotoFromDeviceToStudent } from '@/lib/portariaSync'
-import { getTurmaSchedule, calcularFrequenciaDia, getFirstPresentTempoIndex } from '@/lib/frequenciaEngine'
+import { getTurmaSchedule, calcularFrequenciaDia, getFirstPresentTempoIndex, isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 import { isValidStudentPhoto } from '@/lib/utils'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
@@ -695,6 +695,7 @@ export async function POST(req: Request) {
 
           console.log(`🚪 [Portaria Webhook] Registrando SAÍDA para ${alunoNome} às ${localTimeStr} via ${dispositivoNome} (Total saídas hoje: ${saidasExistentes.length})`)
 
+          const hasExistingAttendance = Boolean(existingFreq && !isRegistroApenasSaida(existingFreq))
           const existingRegPorSaida = String(existingFreq?.dados?.registradoPor || '')
           const existingOrigemSaida = String(existingFreq?.dados?.origem || '')
           const existingTemposSaida = existingFreq?.dados?.tempos || existingFreq?.tempos
@@ -704,28 +705,30 @@ export async function POST(req: Request) {
             Object.values(existingTemposSaida).some(v => v === 'P' || v === 'F' || v === 'J')
           )
           const hasValidExistingEntry = Boolean(
-            existingFreq?.dados?.horaEntrada ||
-            hasExistingTemposSaida ||
-            (existingFreq &&
-              existingOrigemSaida !== 'catraca_saida' &&
-              !existingRegPorSaida.toLowerCase().includes('saída') &&
-              !existingRegPorSaida.toLowerCase().includes('saida') &&
-              existingFreq.dados?.horaRegistro)
+            hasExistingAttendance &&
+            (existingFreq?.dados?.horaEntrada ||
+              hasExistingTemposSaida ||
+              (existingFreq &&
+                existingOrigemSaida !== 'catraca_saida' &&
+                !existingRegPorSaida.toLowerCase().includes('saída') &&
+                !existingRegPorSaida.toLowerCase().includes('saida') &&
+                existingFreq.dados?.horaRegistro))
           )
 
           // 1. Atualizar ou criar registro de frequência com o histórico de saídas
-          // CRÍTICO: Se o aluno NÃO tinha registro de entrada anterior, marcamos claramente como
-          // registro exclusivo de saída ('Catraca iDFace (Saída)' / 'catraca_saida') e NÃO preenchemos
-          // horaRegistro com o horário da saída para jamais ser confundido com Entrada Manual.
+          // CRÍTICO: Se o aluno NÃO tinha registro de chamada/entrada anterior, marcamos claramente como
+          // registro exclusivo de saída ('Catraca iDFace (Saída)' / 'catraca_saida', apenasSaida: true, presente: null)
+          // para jamais gerar falta automática ou ser confundido com Entrada Manual.
           const { error: freqUpdErr } = await supabase.from('frequencias').upsert({
             id: freqId,
             aluno_id: alunoId,
             turma_id: alunoTurma || existingFreq?.turma_id || null,
             data: localDate,
-            presente: hasValidExistingEntry ? (existingFreq?.presente ?? true) : false,
+            presente: hasExistingAttendance ? (existingFreq?.presente ?? true) : null,
             justificativa: existingFreq?.justificativa || '',
             dados: {
               ...(existingFreq?.dados || {}),
+              apenasSaida: !hasExistingAttendance,
               saidaCancelada: false,
               saidas: saidasExistentes,
               totalSaidas: saidasExistentes.length,
@@ -735,8 +738,8 @@ export async function POST(req: Request) {
               saidaOrigem: 'catraca',
               anoLetivo: currentYear,
               diarioId: existingFreq?.dados?.diarioId || diarioId,
-              registradoPor: hasValidExistingEntry ? (existingFreq?.dados?.registradoPor || 'Catraca iDFace') : 'Catraca iDFace (Saída)',
-              origem: hasValidExistingEntry ? (existingFreq?.dados?.origem || 'catraca') : 'catraca_saida',
+              registradoPor: hasExistingAttendance ? (existingFreq?.dados?.registradoPor || 'Catraca iDFace') : 'Catraca iDFace (Saída)',
+              origem: hasExistingAttendance ? (existingFreq?.dados?.origem || 'catraca') : 'catraca_saida',
               horaEntrada: existingFreq?.dados?.horaEntrada || '',
               horaRegistro: hasValidExistingEntry ? (existingFreq?.dados?.horaRegistro || existingFreq?.dados?.horaEntrada || '') : '',
             }
@@ -850,17 +853,11 @@ export async function POST(req: Request) {
           // ══════════════════════════════════════════════════════════════
           const permitirMultiplas = !!config.permitir_multiplas_entradas
 
-          const existingRegPor = String(existingFreq?.dados?.registradoPor || '')
-          const existingOrigem = String(existingFreq?.dados?.origem || '')
-          const isExistingSaidaOnly =
-            existingOrigem === 'catraca_saida' ||
-            existingRegPor.toLowerCase().includes('saída') ||
-            existingRegPor.toLowerCase().includes('saida') ||
-            (!existingFreq?.dados?.horaEntrada && !existingFreq?.dados?.tempos && Boolean(existingFreq?.dados?.saidaHorario))
+          const isExistingSaidaOnly = Boolean(existingFreq && isRegistroApenasSaida(existingFreq))
           const naoTinhaEntradaValida =
             !existingFreq ||
             !existingFreq.dados?.horaEntrada ||
-            existingFreq.presente === false ||
+            existingFreq.presente !== true ||
             isExistingSaidaOnly
 
           // 2. Verificar se já existe lançamento de ENTRADA válida para este aluno neste dia
@@ -905,6 +902,7 @@ export async function POST(req: Request) {
                   presente: true,
                   dados: {
                     ...(existingFreq.dados || {}),
+                    apenasSaida: false,
                     entradas: entradasExistentes,
                     ultimaEntrada: localTimeStr,
                     totalEntradas: entradasExistentes.length,
@@ -980,6 +978,7 @@ export async function POST(req: Request) {
               justificativa: '',
               dados: {
                 ...prevDados,
+                apenasSaida: false,
                 ...(updatedTempos ? { tempos: updatedTempos } : {}),
                 diarioId: prevDados.diarioId || diarioId,
                 anoLetivo: currentYear,

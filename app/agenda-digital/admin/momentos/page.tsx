@@ -403,27 +403,39 @@ export default function ADAdminMomentos() {
       if (isGlobal) return true
 
       // Se for direcionado a turmas ou grupos
-      const cleanFilter = filterTurma.replace(/^[tg]_?/, '');
-      const targetClassesIds = p.targetClassesIds || []
-      const postGrupos = (p as any).dados?.grupos || (p as any).grupos || []
-      const postGruposIds = (p as any).dados?.gruposIds || []
+      const cleanFilter = filterTurma.replace(/^(?:t_|g_|sync-)+/i, '');
+      const selectedTurmaObj = turmas.find((t: any) => String(t.id) === cleanFilter || String(t.codigo) === cleanFilter || t.nome === filterTurma);
+      const targetClassesIds = (p.targetClassesIds || (p as any).dados?.targetClassesIds || []).map((x: any) => String(x).trim());
+      const postGrupos = (p as any).dados?.grupos || (p as any).grupos || [];
+      const postGruposIds = ((p as any).dados?.gruposIds || (p as any).gruposIds || []).map((x: any) => String(x).trim());
 
-      if (
-        targetClasses.includes(filterTurma) ||
+      const hasExplicitIds = targetClassesIds.length > 0 || postGruposIds.length > 0;
+      const matchesById =
         targetClassesIds.includes(filterTurma) ||
         targetClassesIds.includes(cleanFilter) ||
         targetClassesIds.includes(`t_${cleanFilter}`) ||
         targetClassesIds.includes(`g_${cleanFilter}`) ||
+        postGruposIds.includes(cleanFilter);
+
+      if (matchesById) return true;
+
+      if (!hasExplicitIds && (
+        targetClasses.includes(filterTurma) ||
+        (selectedTurmaObj?.nome && targetClasses.includes(selectedTurmaObj.nome)) ||
         postGrupos.includes(filterTurma) ||
-        postGruposIds.includes(cleanFilter)
-      ) return true
+        (selectedTurmaObj?.nome && postGrupos.includes(selectedTurmaObj.nome))
+      )) return true;
 
       // Se for direcionado a alunos específicos
       if (targetAlunos.length > 0) {
         const matchedAlunos = (alunos || []).filter((a: any) => 
           targetAlunos.some((idRaw: string) => String(idRaw).replace(/^_*(ALU)?/, '') === String(a.id).replace(/^_*(ALU)?/, ''))
         )
-        const hasAlunoInSelectedTurma = matchedAlunos.some((a: any) => isAlunoCursandoTurma(a, filterTurma))
+        const hasAlunoInSelectedTurma = matchedAlunos.some((a: any) =>
+          selectedTurmaObj
+            ? isAlunoCursandoTurma(a, selectedTurmaObj, selectedTurmaObj.ano, turmas)
+            : isAlunoCursandoTurma(a, filterTurma, undefined, turmas)
+        )
         if (hasAlunoInSelectedTurma) return true
       }
 
@@ -538,7 +550,7 @@ export default function ADAdminMomentos() {
             <Filter size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#6b7280', pointerEvents: 'none' }} />
             <select style={{ ...selectStyle, paddingLeft: 32, minWidth: 160 }} value={filterTurma} onChange={e => setFilterTurma(e.target.value)}>
               <option value="all">Todas as Turmas</option>
-              {turmas.map(t => <option key={t.id} value={t.nome}>{t.nome}</option>)}
+              {turmas.map(t => <option key={t.id} value={String(t.id)}>{t.nome}{t.ano ? ` (${t.ano})` : ''}</option>)}
             </select>
             <ChevronDown size={14} style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', color: '#6b7280', pointerEvents: 'none' }} />
           </div>

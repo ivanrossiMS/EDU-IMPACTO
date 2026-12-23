@@ -401,34 +401,50 @@ export async function resolveFamilyScope(
   // Evita carregar e resolver todos os colaboradores da instituição inteira.
   const relevantGroups = allGrupos.filter(g => {
     if (g.isEquipeEscolar) return false
+    const gHasExplicitSync = Boolean(g.turma_id || String(g.id || '').startsWith('sync-'))
+    const gAno = String(g.dados?.ano || g.dados?.ano_letivo || '').trim()
+
     return alunos.some(a => {
       const aIds = (g.alunosIds || []).map(String)
       if (a.id && aIds.includes(String(a.id))) return true
       if (a.dados?.codigo && aIds.includes(String(a.dados.codigo))) return true
 
-      const allStudentTurmaRefs = new Set<string>()
+      const allStudentTurmaIds = new Set<string>()
+      const allStudentTurmaNamesByYear: { nome: string; ano: string }[] = []
       if (a.turma) {
-        allStudentTurmaRefs.add(String(a.turma))
-        allStudentTurmaRefs.add(`sync-${a.turma}`)
+        allStudentTurmaIds.add(String(a.turma))
+        allStudentTurmaIds.add(`sync-${a.turma}`)
         const tInfo = turmasMap[String(a.turma)]
-        if (tInfo?.nome) allStudentTurmaRefs.add(tInfo.nome)
-        if (tInfo?.id) allStudentTurmaRefs.add(tInfo.id)
+        if (tInfo?.id) {
+          allStudentTurmaIds.add(tInfo.id)
+          allStudentTurmaIds.add(`sync-${tInfo.id}`)
+        }
+        if (tInfo?.nome) {
+          allStudentTurmaNamesByYear.push({ nome: tInfo.nome, ano: String(tInfo.ano || '') })
+        }
       }
       const htList = Array.isArray(a.dados?.historicoTurmas) ? a.dados.historicoTurmas : []
       htList.forEach((ht: any) => {
         const ref = String(ht.serieTurma || ht.turma || ht.turmaId || ht.turma_id || '').trim()
         if (ref) {
-          allStudentTurmaRefs.add(ref)
-          allStudentTurmaRefs.add(`sync-${ref}`)
+          allStudentTurmaIds.add(ref)
+          allStudentTurmaIds.add(`sync-${ref}`)
           const tInfo = turmasMap[ref]
-          if (tInfo?.nome) allStudentTurmaRefs.add(tInfo.nome)
-          if (tInfo?.id) allStudentTurmaRefs.add(tInfo.id)
+          if (tInfo?.id) {
+            allStudentTurmaIds.add(tInfo.id)
+            allStudentTurmaIds.add(`sync-${tInfo.id}`)
+          }
+          if (tInfo?.nome) {
+            allStudentTurmaNamesByYear.push({ nome: tInfo.nome, ano: String(tInfo.ano || ht.anoLetivo || ht.ano || '') })
+          }
         }
       })
 
-      if (g.turma_id && allStudentTurmaRefs.has(String(g.turma_id))) return true
-      if (g.id && allStudentTurmaRefs.has(String(g.id))) return true
-      if (g.nome && allStudentTurmaRefs.has(String(g.nome))) return true
+      if (g.turma_id && allStudentTurmaIds.has(String(g.turma_id))) return true
+      if (g.id && allStudentTurmaIds.has(String(g.id))) return true
+      if (!gHasExplicitSync && g.nome) {
+        return allStudentTurmaNamesByYear.some(item => item.nome === g.nome && (!gAno || !item.ano || gAno === item.ano))
+      }
       return false
     })
   })
@@ -467,9 +483,13 @@ export async function resolveFamilyScope(
     const vinculos = getAlunoVinculosComPeriodo(aluno, undefined, Object.values(turmasMap))
 
     const studentCandidateTurmaIds = new Set<string>()
+    const studentCandidateNamesByYear: { nome: string; ano: string }[] = []
     if (aluno.turma) {
       studentCandidateTurmaIds.add(String(aluno.turma))
       studentCandidateTurmaIds.add(`sync-${aluno.turma}`)
+      if (tInfo?.nome) {
+        studentCandidateNamesByYear.push({ nome: tInfo.nome, ano: String(tInfo.ano || '') })
+      }
     }
     vinculos.forEach(v => {
       if (v.turmaId) {
@@ -477,7 +497,11 @@ export async function resolveFamilyScope(
         studentCandidateTurmaIds.add(`sync-${v.turmaId}`)
       }
       if (v.turmaNome) {
-        studentCandidateTurmaIds.add(String(v.turmaNome))
+        const vtInfo = turmasMap[String(v.turmaId || '')] || turmasMap[String(v.turmaNome)]
+        studentCandidateNamesByYear.push({
+          nome: String(v.turmaNome),
+          ano: String(v.anoLetivo || vtInfo?.ano || '')
+        })
       }
     })
 
@@ -490,9 +514,13 @@ export async function resolveFamilyScope(
         if (aluno.dados?.codigo && aIds.includes(String(aluno.dados.codigo))) return true
         if (g.turma_id && studentCandidateTurmaIds.has(String(g.turma_id))) return true
         if (g.id && studentCandidateTurmaIds.has(String(g.id))) return true
-        if (g.nome && studentCandidateTurmaIds.has(String(g.nome))) return true
         const rawId = String(g.id || '').replace(/^sync-/, '')
         if (rawId && studentCandidateTurmaIds.has(rawId)) return true
+        const gHasExplicitSync = Boolean(g.turma_id || String(g.id || '').startsWith('sync-'))
+        const gAno = String(g.dados?.ano || g.dados?.ano_letivo || '').trim()
+        if (!gHasExplicitSync && g.nome) {
+          return studentCandidateNamesByYear.some(item => item.nome === g.nome && (!gAno || !item.ano || gAno === item.ano))
+        }
         return false
       })
     )

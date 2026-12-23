@@ -16,6 +16,7 @@ import { TableSkeleton } from '@/components/skeletons/TableSkeleton'
 import { UpdatingIndicator } from '@/components/skeletons/States'
 import { useApiQuery } from '@/hooks/useApi'
 import { useQueryClient } from '@tanstack/react-query'
+import { invalidateCache } from '@/lib/useSupabaseCollection'
 import ImportarTurmasModal from '@/components/turmas/ImportarTurmasModal'
 import { compareTurmasBySerie } from '@/lib/studentTurmaUtils'
 
@@ -221,6 +222,8 @@ export default function TurmasPage() {
         setValidationErrors([])
         setIsValidationModalOpen(false)
         queryClient.invalidateQueries({ queryKey: ['turmas-paginadas'] })
+        invalidateCache('turmas')
+        invalidateCache('agenda/grupos')
       } else {
         const errData = await res.json().catch(() => ({}))
         alert(`Erro ao salvar turma: ${errData.error || 'Falha na comunicação com o servidor.'}`)
@@ -254,6 +257,8 @@ export default function TurmasPage() {
           { registroId: turmaToDelete.id, detalhesAntes: turmaToDelete }
         )
         queryClient.invalidateQueries({ queryKey: ['turmas-paginadas'] })
+        invalidateCache('turmas')
+        invalidateCache('agenda/grupos')
         setTurmaToDelete(null)
       } else {
         setDeleteError(resData.error || 'Erro ao excluir turma. Verifique se a turma possui registros vinculados.')
@@ -1856,7 +1861,11 @@ export default function TurmasPage() {
       <ImportarTurmasModal 
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
-        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['turmas-paginadas'] })}
+        onSuccess={() => {
+          queryClient.invalidateQueries({ queryKey: ['turmas-paginadas'] })
+          invalidateCache('turmas')
+          invalidateCache('agenda/grupos')
+        }}
       />
 
       {/* Modal Ultra Moderno de Confirmação de Exclusão */}

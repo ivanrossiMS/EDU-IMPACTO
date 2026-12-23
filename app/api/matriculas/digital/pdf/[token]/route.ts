@@ -108,6 +108,28 @@ export async function GET(request: Request, { params }: Props) {
       contrato = await buscarContratoPorHash(hashParam)
     }
 
+    // Busca direta de documento escolar da Secretaria (IMP-DOC-...) antes de exigir sessão para UUIDs
+    if (!contrato) {
+      const lookupKey = clean || protocoloParam || hashParam
+      if (lookupKey && (/^IMP-DOC-/i.test(lookupKey) || /^[a-f0-9]{64}$/i.test(lookupKey))) {
+        const { baixarPdfDocumentoEscolar } = await import('@/lib/server/documentoEscolarValidation')
+        const docEscolarPdf = await baixarPdfDocumentoEscolar(lookupKey)
+        if (docEscolarPdf) {
+          const disp = isDownload ? 'attachment' : 'inline'
+          return new NextResponse(new Uint8Array(docEscolarPdf.buffer), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/pdf',
+              'Content-Disposition': buildContentDisposition(disp, docEscolarPdf.fileName),
+              'Content-Length': String(docEscolarPdf.buffer.length),
+              'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          })
+        }
+      }
+    }
+
     // Busca direta por UUID (sem token/protocolo/hash válido) exige sessão autenticada ou prova de protocolo/hash
     if (!contrato) {
       const hasPublicProof = Boolean(protocoloParam || (hashParam && hashParam.length >= 8))

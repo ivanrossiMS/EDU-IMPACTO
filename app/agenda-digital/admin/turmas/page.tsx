@@ -1,19 +1,22 @@
 'use client'
-import { useSupabaseArray } from '@/lib/useSupabaseCollection';
+import { useSupabaseArray, invalidateCache } from '@/lib/useSupabaseCollection';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { useData } from '@/lib/dataContext'
-import { useState, useEffect, useMemo } from 'react'
+import { apiFetch } from '@/lib/api/apiClient'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { LoadingGlass } from '@/components/LoadingGlass'
-import { isAlunoCursandoTurma, compareTurmasBySerie, getTurmaSerieWeight } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, compareTurmasBySerie, getTurmaSerieWeight, resolveTurmaForGrupo, normalizeTurmaText } from '@/lib/studentTurmaUtils'
+import { copyCollaboratorsBetweenYears } from '@/lib/turmaGrupoSyncPlanner'
 import { 
   BookOpen, Users, Search, Plus, 
-  ArrowLeft, X, Trash2, Check,
+  ArrowLeft, ArrowRight, X, Trash2, Check,
   Layers, Link2, UserCheck, ChevronRight,
   Shield, Building, GraduationCap, DollarSign,
   Phone, FileText, Pencil, CheckCircle2, AlertCircle,
-  Unlink, UserPlus, CheckSquare, Square, Filter, Sparkles
+  Unlink, UserPlus, CheckSquare, Square, Filter, Sparkles,
+  Copy, Calendar
 } from 'lucide-react'
 import { UserAvatar } from '@/components/UserAvatar'
 
@@ -75,16 +78,24 @@ const EQUIPES_PREDEFINIDAS = [
 
 // ─── Componente Principal ─────────────────────────────────────────────────────
 export default function ADAdminTurmas() {
-  const { turmas = [], cfgCalendarioLetivo = [] } = useData();
+  const { turmas: contextTurmas = [], cfgCalendarioLetivo = [] } = useData();
+  const [turmasFresh, , { refresh: refreshTurmas }] = useSupabaseArray<any>('turmas');
+  const turmas = (turmasFresh && turmasFresh.length > 0) ? turmasFresh : contextTurmas;
   const [alunos] = useSupabaseArray<any>('alunos/lightweight?limit=2000');
-  const [grupos, setGrupos] = useSupabaseArray<GrupoDigital>('agenda/grupos');
+  const [grupos, setGrupos, { loading: gruposLoading, setLocal: setLocalGrupos, refresh: refreshGrupos }] = useSupabaseArray<GrupoDigital>('agenda/grupos');
   const [equipes, setEquipes] = useSupabaseArray<EquipeGrupo>('agenda/equipes');
   const [funcionarios] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000');
   const [mounted, setMounted] = useState(false);
+  const autoReconcileRanRef = useRef(false);
+  const manuallyDeletedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    invalidateCache('turmas');
+    invalidateCache('agenda/grupos');
+    refreshTurmas?.();
+    refreshGrupos?.();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Estado de navegação ─────────────────────────────────────────────────────
   const [telaAtual, setTelaAtual] = useState<'lista' | 'detalhe-grupo'>('lista')
@@ -110,6 +121,8 @@ export default function ADAdminTurmas() {
 
   // ── Estado de Atribuição em Massa de Colaboradores ──────────────────────────
   const [showVincularMassa, setShowVincularMassa] = useState(false)
+  const [modoMassa, setModoMassa] = useState<'vincular' | 'copiar'>('vincular')
+  const [anoMassa, setAnoMassa] = useState<string>('')
   const [colabSelecionadoId, setColabSelecionadoId] = useState<string | null>(null)
   const [turmasSelecionadasIds, setTurmasSelecionadasIds] = useState<string[]>([])
   const [buscaColabMassa, setBuscaColabMassa] = useState('')
@@ -117,6 +130,15 @@ export default function ADAdminTurmas() {
   const [segmentoFiltroMassa, setSegmentoFiltroMassa] = useState<'todos' | 'infantil' | 'fund1' | 'fund2' | 'medio' | 'equipe'>('todos')
   const [salvandoMassa, setSalvandoMassa] = useState(false)
   const [sucessoMassa, setSucessoMassa] = useState<string | null>(null)
+  // Estado de Cópia entre Anos Letivos
+  const [anoOrigemCopia, setAnoOrigemCopia] = useState<string>('')
+  const [anoDestinoCopia, setAnoDestinoCopia] = useState<string>('')
+  const [modoCopia, setModoCopia] = useState<'merge' | 'replace'>('merge')
+  const [copiaFiltrarColabs, setCopiaFiltrarColabs] = useState(false)
+  const [colabsCopiaIds, setColabsCopiaIds] = useState<string[]>([])
+  const [buscaColabCopia, setBuscaColabCopia] = useState('')
+  const [sincronizandoErp, setSincronizandoErp] = useState(false)
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(null)
 
   // Travar o scroll da tela e da página quando o modal de vincular em massa estiver aberto
   useEffect(() => {
@@ -165,17 +187,58 @@ export default function ADAdminTurmas() {
     return [...(grupos || [])].sort(compareTurmasBySerie)
   }, [grupos])
 
+  // Anos letivos acadêmicos disponíveis (ordenados do mais recente para o mais antigo)
+  const anosLetivosDisponiveis = useMemo(() => {
+    const set = new Set<string>()
+    ;(cfgCalendarioLetivo || []).forEach((c: any) => {
+      const a = String(c?.ano ?? '').trim()
+      if (a && a.toLowerCase() !== 'equipe escolar') set.add(a)
+    })
+    ;(grupos || []).forEach((g: any) => {
+      if (g?.isEquipeEscolar) return
+      const a = String(g?.ano ?? '').trim()
+      if (a && a.toLowerCase() !== 'equipe escolar') set.add(a)
+    })
+    return Array.from(set).sort((a, b) => b.localeCompare(a))
+  }, [cfgCalendarioLetivo, grupos])
+
+  const effectiveAnoMassa = useMemo(() => {
+    if (anoMassa) return anoMassa
+    if (anoParaImportar) return String(anoParaImportar)
+    return anosLetivosDisponiveis[0] || ''
+  }, [anoMassa, anoParaImportar, anosLetivosDisponiveis])
+
+  const isColabInGrupo = (g: GrupoDigital, colab: any): boolean => {
+    if (!g || !colab) return false
+    const cols = (g.colaboradoresIds || []).map(String)
+    return cols.includes(String(colab.id)) || (Boolean(colab.auth_id) && cols.includes(String(colab.auth_id)))
+  }
+
+  const grupoPertenceAoAnoMassa = (g: GrupoDigital, anoSel: string): boolean => {
+    if (!g) return false
+    if (!anoSel) return true
+    if (anoSel === 'Equipe Escolar') {
+      return Boolean(g.isEquipeEscolar || String(g.ano || '').trim().toLowerCase() === 'equipe escolar')
+    }
+    if (g.isEquipeEscolar || String(g.ano || '').trim().toLowerCase() === 'equipe escolar') {
+      return false
+    }
+    return String(g.ano || '').trim() === String(anoSel).trim()
+  }
+
   // Colaborador atualmente selecionado para atribuição em massa
   const colabSelecionadoInfo = useMemo(() => {
     if (!colabSelecionadoId) return null
     return apenasColaboradores.find((f: any) => f.id === colabSelecionadoId) || null
   }, [colabSelecionadoId, apenasColaboradores])
 
-  // Turmas originais do colaborador selecionado (para comparar alterações)
+  // Turmas originais do colaborador selecionado NO ANO LETIVO em questão (para comparar alterações sem misturar anos)
   const turmasOriginaisDoColab = useMemo(() => {
-    if (!colabSelecionadoId) return []
-    return (grupos || []).filter(g => (g.colaboradoresIds || []).includes(colabSelecionadoId)).map(g => g.id)
-  }, [colabSelecionadoId, grupos])
+    if (!colabSelecionadoId || !colabSelecionadoInfo) return []
+    return (grupos || [])
+      .filter(g => grupoPertenceAoAnoMassa(g, effectiveAnoMassa) && isColabInGrupo(g, colabSelecionadoInfo))
+      .map(g => g.id)
+  }, [colabSelecionadoId, colabSelecionadoInfo, grupos, effectiveAnoMassa])
 
   const qtdAdicionadas = useMemo(() => {
     return turmasSelecionadasIds.filter(id => !turmasOriginaisDoColab.includes(id)).length
@@ -185,10 +248,10 @@ export default function ADAdminTurmas() {
     return turmasOriginaisDoColab.filter(id => !turmasSelecionadasIds.includes(id)).length
   }, [turmasSelecionadasIds, turmasOriginaisDoColab])
 
-  // Filtragem de turmas para o modal de massa
+  // Filtragem de turmas para o modal de massa (restrita ao ano letivo selecionado)
   const turmasFiltradasMassa = useMemo(() => {
     return allGruposOrdenados.filter(g => {
-      if (anoParaImportar && g.ano && String(g.ano) !== String(anoParaImportar)) {
+      if (!grupoPertenceAoAnoMassa(g, effectiveAnoMassa)) {
         return false
       }
       if (buscaTurmaMassa.trim()) {
@@ -207,17 +270,92 @@ export default function ADAdminTurmas() {
       }
       return true
     })
-  }, [allGruposOrdenados, anoParaImportar, buscaTurmaMassa, segmentoFiltroMassa])
+  }, [allGruposOrdenados, effectiveAnoMassa, buscaTurmaMassa, segmentoFiltroMassa])
+
+  // Anos com vínculos do colaborador selecionado (para botão rápido "Copiar de {ano}" no Passo 2)
+  const anosOrigemParaColabSelecionado = useMemo(() => {
+    if (!colabSelecionadoInfo || !effectiveAnoMassa || effectiveAnoMassa === 'Equipe Escolar') return []
+    return anosLetivosDisponiveis
+      .filter(a => a !== effectiveAnoMassa)
+      .map(a => {
+        const linked = (grupos || []).filter(g => !g.isEquipeEscolar && String(g.ano || '').trim() === a && isColabInGrupo(g, colabSelecionadoInfo))
+        return { ano: a, count: linked.length, grupos: linked }
+      })
+      .filter(x => x.count > 0)
+  }, [colabSelecionadoInfo, effectiveAnoMassa, anosLetivosDisponiveis, grupos])
+
+  // Prévia em tempo real da cópia em lote entre anos letivos
+  const copiaPreview = useMemo(() => {
+    const colabFilter: string[] = []
+    if (copiaFiltrarColabs) {
+      colabsCopiaIds.forEach(cid => {
+        colabFilter.push(cid)
+        const c = apenasColaboradores.find((f: any) => f.id === cid)
+        if (c?.auth_id) colabFilter.push(String(c.auth_id))
+      })
+    }
+    return copyCollaboratorsBetweenYears({
+      grupos: grupos || [],
+      sourceAno: anoOrigemCopia,
+      targetAno: anoDestinoCopia,
+      mode: modoCopia,
+      collaboratorIds: copiaFiltrarColabs ? colabFilter : undefined,
+    })
+  }, [grupos, anoOrigemCopia, anoDestinoCopia, modoCopia, copiaFiltrarColabs, colabsCopiaIds, apenasColaboradores])
 
   // Ações do modal em massa
+  const handleAbrirVincularMassa = () => {
+    const defaultTargetAno = anoParaImportar && anoParaImportar !== 'Equipe Escolar'
+      ? String(anoParaImportar)
+      : (anosLetivosDisponiveis[0] || '')
+    const defaultSourceAno = anosLetivosDisponiveis.find(a => a !== defaultTargetAno) || ''
+
+    setAnoMassa(anoParaImportar ? String(anoParaImportar) : defaultTargetAno)
+    setModoMassa('vincular')
+    setColabSelecionadoId(null)
+    setTurmasSelecionadasIds([])
+    setBuscaColabMassa('')
+    setBuscaTurmaMassa('')
+    setSegmentoFiltroMassa('todos')
+    setSucessoMassa(null)
+    setAnoDestinoCopia(defaultTargetAno)
+    setAnoOrigemCopia(defaultSourceAno)
+    setModoCopia('merge')
+    setCopiaFiltrarColabs(false)
+    setColabsCopiaIds([])
+    setBuscaColabCopia('')
+    setShowVincularMassa(true)
+  }
+
+  const handleChangeAnoMassa = (novoAno: string) => {
+    setAnoMassa(novoAno)
+    setSucessoMassa(null)
+    if (colabSelecionadoId) {
+      const colab = apenasColaboradores.find((f: any) => f.id === colabSelecionadoId)
+      const turmasDoColabNoAno = (grupos || [])
+        .filter(g => grupoPertenceAoAnoMassa(g, novoAno) && (colab ? isColabInGrupo(g, colab) : (g.colaboradoresIds || []).includes(colabSelecionadoId)))
+        .map(g => g.id)
+      setTurmasSelecionadasIds(turmasDoColabNoAno)
+    }
+  }
+
   const handleSelectColabParaMassa = (id: string) => {
     setColabSelecionadoId(id)
+    const colab = apenasColaboradores.find((f: any) => f.id === id)
     const turmasDoColab = (grupos || [])
-      .filter(g => (g.colaboradoresIds || []).includes(id))
+      .filter(g => grupoPertenceAoAnoMassa(g, effectiveAnoMassa) && (colab ? isColabInGrupo(g, colab) : (g.colaboradoresIds || []).includes(id)))
       .map(g => g.id)
     setTurmasSelecionadasIds(turmasDoColab)
     setBuscaTurmaMassa('')
     setSegmentoFiltroMassa('todos')
+  }
+
+  const handleCopiarTurmasDeAnoParaColab = (gruposOrigem: GrupoDigital[]) => {
+    const nomesOrigem = new Set(gruposOrigem.map(g => normalizeTurmaText(g.nome)).filter(Boolean))
+    const idsDestinoCorrespondentes = (grupos || [])
+      .filter(g => grupoPertenceAoAnoMassa(g, effectiveAnoMassa) && nomesOrigem.has(normalizeTurmaText(g.nome)))
+      .map(g => g.id)
+    setTurmasSelecionadasIds(prev => Array.from(new Set([...prev, ...idsDestinoCorrespondentes])))
   }
 
   const handleToggleTurmaMassa = (grupoId: string) => {
@@ -240,20 +378,25 @@ export default function ADAdminTurmas() {
     if (!colabSelecionadoId) return
     setSalvandoMassa(true)
     try {
+      const colabIdsToMatch = [colabSelecionadoId, colabSelecionadoInfo?.auth_id].filter(Boolean).map(String)
       const novosGrupos = (grupos || []).map(g => {
+        // Garantir que alterações afetem APENAS os grupos do ano letivo em questão
+        if (!grupoPertenceAoAnoMassa(g, effectiveAnoMassa)) {
+          return g
+        }
         const deveEstar = turmasSelecionadasIds.includes(g.id)
-        const colsAtuais = g.colaboradoresIds || []
-        const esta = colsAtuais.includes(colabSelecionadoId)
+        const colsAtuais = (g.colaboradoresIds || []).map(String)
+        const esta = colsAtuais.some(cid => colabIdsToMatch.includes(cid))
 
         if (deveEstar && !esta) {
           return { ...g, colaboradoresIds: [...colsAtuais, colabSelecionadoId] }
         } else if (!deveEstar && esta) {
-          return { ...g, colaboradoresIds: colsAtuais.filter((id: string) => id !== colabSelecionadoId) }
+          return { ...g, colaboradoresIds: colsAtuais.filter((id: string) => !colabIdsToMatch.includes(id)) }
         }
         return g
       })
       await setGrupos(novosGrupos)
-      setSucessoMassa('Vínculos atualizados com sucesso!')
+      setSucessoMassa(`Vínculos de ${effectiveAnoMassa || 'turmas'} atualizados com sucesso!`)
       setTimeout(() => {
         setSucessoMassa(null)
         setShowVincularMassa(false)
@@ -261,6 +404,26 @@ export default function ADAdminTurmas() {
       }, 900)
     } catch (err) {
       console.error('Erro ao salvar vínculos em massa:', err)
+    } finally {
+      setSalvandoMassa(false)
+    }
+  }
+
+  const handleExecutarCopiaEntreAnos = async () => {
+    if (!anoOrigemCopia || !anoDestinoCopia || anoOrigemCopia === anoDestinoCopia) return
+    if (copiaFiltrarColabs && colabsCopiaIds.length === 0) return
+    setSalvandoMassa(true)
+    try {
+      await setGrupos(copiaPreview.updatedGrupos)
+      setAnoMassa(anoDestinoCopia)
+      setSucessoMassa(
+        `Cópia concluída (${anoOrigemCopia} → ${anoDestinoCopia}): ${copiaPreview.copiedLinksCount} ${copiaPreview.copiedLinksCount === 1 ? 'vínculo aplicado' : 'vínculos aplicados'} em ${copiaPreview.matchedTurmasCount} ${copiaPreview.matchedTurmasCount === 1 ? 'turma' : 'turmas'}.`
+      )
+      setTimeout(() => {
+        setModoMassa('vincular')
+      }, 700)
+    } catch (err) {
+      console.error('Erro ao copiar vínculos entre anos:', err)
     } finally {
       setSalvandoMassa(false)
     }
@@ -300,47 +463,138 @@ export default function ADAdminTurmas() {
     if (turmas.length > 0 && (alunos || []).length > 0) setIsLoaded(true)
   }, [turmas, alunos, grupos])
 
-  // ─── Sincronização com ERP ───────────────────────────────────────────────────
-  const handleAutoSync = () => {
-    if (!turmas?.length || !alunos?.length || !grupos) return
-
-    const gruposMap = new Map<string, GrupoDigital>()
-    
-    // 1. Preservar TODOS os grupos existentes (incluindo grupos manuais e equipe escolar)
-    ;(grupos || []).forEach(g => {
-      gruposMap.set(g.id, { ...g })
+  // Resolve os alunos ativos vinculados a um grupo digital respeitando rigorosamente o ano letivo
+  const getAlunosDoGrupo = (g: GrupoDigital) => {
+    if (!g || g.isEquipeEscolar || String(g.ano || '').trim().toLowerCase() === 'equipe escolar') {
+      return []
+    }
+    const turmaERP = resolveTurmaForGrupo(g, turmas, g.ano)
+    if (turmaERP) {
+      return (alunos || []).filter((a: any) =>
+        isAlunoCursandoTurma(a, turmaERP, g.ano || turmaERP?.ano, turmas)
+      )
+    }
+    const storedIds = new Set((g.alunosIds || []).map(String))
+    const hasExplicitSync = Boolean(g.syncId || String(g.id || '').startsWith('sync-'))
+    return (alunos || []).filter((a: any) => {
+      if (storedIds.has(String(a.id))) return true
+      return !hasExplicitSync && isAlunoCursandoTurma(a, g, g.ano, turmas)
     })
+  }
 
-    // 2. Atualizar ou adicionar turmas do ERP
-    const turmasFiltradas = turmas.filter(t => !anoParaImportar || String(t.ano) === String(anoParaImportar))
-    turmasFiltradas.forEach(t => {
-      const syncKey = `sync-${t.id}`
-      const grupoExistente = (grupos || []).find(g => g.syncId === syncKey || g.id === syncKey || g.nome === t.nome)
-      const alunosDaTurma = (alunos || []).filter(a => isAlunoCursandoTurma(a, t, t.ano))
-      
-      const grupoAtualizado: GrupoDigital = {
-        id: grupoExistente?.id || crypto.randomUUID(),
-        syncId: syncKey,
-        nome: t.nome,
-        cor: grupoExistente?.cor || DEFAULT_COLORS[Math.floor(Math.random() * DEFAULT_COLORS.length)],
-        alunosIds: alunosDaTurma.map(a => a.id),
-        colaboradoresIds: grupoExistente?.colaboradoresIds || [],
-        equipesIds: grupoExistente?.equipesIds || [],
-        ano: String(t.ano),
-        isGlobalAccess: grupoExistente?.isGlobalAccess || false,
-        isEquipeEscolar: grupoExistente?.isEquipeEscolar || false,
+  // ─── Sincronização com ERP (via servidor: cria novas, atualiza existentes e remove órfãs) ──
+  const runServerSync = async (options?: { ano?: string; pruneOrphans?: boolean; isAuto?: boolean }) => {
+    setSincronizandoErp(true)
+    if (!options?.isAuto) setSyncFeedback(null)
+    try {
+      const res = await apiFetch('/api/agenda/grupos/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ano: options?.ano || undefined,
+          pruneOrphans: options?.pruneOrphans ?? true,
+        }),
+      })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(result?.error || 'Falha ao sincronizar turmas com o ERP.')
       }
-      gruposMap.set(grupoAtualizado.id, grupoAtualizado)
+
+      if (Array.isArray(result.grupos)) {
+        setLocalGrupos?.(result.grupos)
+      }
+      invalidateCache('turmas')
+      invalidateCache('agenda/grupos')
+      await Promise.all([refreshTurmas?.(), refreshGrupos?.()])
+
+      const created = Number(result.createdCount || 0)
+      const removed = Number(result.removedOrphansCount || 0)
+      const synced = Number(result.syncedCount || 0)
+
+      if (!options?.isAuto || created > 0 || removed > 0) {
+        const partes: string[] = [`${synced} ${synced === 1 ? 'turma sincronizada' : 'turmas sincronizadas'}`]
+        if (created > 0) partes.push(`${created} ${created === 1 ? 'nova adicionada' : 'novas adicionadas'}`)
+        if (removed > 0) partes.push(`${removed} ${removed === 1 ? 'removida por exclusão no ERP' : 'removidas por exclusão no ERP'}`)
+        setSyncFeedback({
+          type: 'success',
+          text: `${options?.isAuto ? 'Sincronização automática concluída' : 'Sincronização concluída'}: ${partes.join(' · ')}.`
+        })
+      }
+    } catch (err) {
+      console.error('Erro ao sincronizar ERP:', err)
+      if (!options?.isAuto) {
+        setSyncFeedback({ type: 'error', text: 'Erro ao sincronizar turmas com o ERP. Tente novamente.' })
+      }
+    } finally {
+      setSincronizandoErp(false)
+    }
+  }
+
+  // Reconciliação automática ao abrir Gestão de Turmas caso falte alguma turma criada no ERP ou exista grupo órfão
+  useEffect(() => {
+    if (autoReconcileRanRef.current || gruposLoading || sincronizandoErp) return
+    if (!turmas || turmas.length === 0 || !Array.isArray(grupos)) return
+
+    const turmaById = new Map<string, any>()
+    turmas.forEach((t: any) => {
+      if (t?.id != null) turmaById.set(String(t.id).trim(), t)
     })
 
-    const listaFinal = Array.from(gruposMap.values())
-    listaFinal.sort(compareTurmasBySerie)
-    setGrupos(listaFinal)
+    const syncedTurmaIdsPresent = new Set<string>()
+    let hasOrphanOrStale = false
+
+    for (const g of grupos) {
+      if (!g || g.isEquipeEscolar || String(g.ano || '').trim().toLowerCase() === 'equipe escolar') continue
+      const syncRaw = g.syncId || (String(g.id || '').startsWith('sync-') ? String(g.id) : '')
+      const syncTurmaId = syncRaw ? String(syncRaw).replace(/^sync-/, '').trim() : ''
+      if (!syncTurmaId) continue
+
+      syncedTurmaIdsPresent.add(syncTurmaId)
+      const erpTurma = turmaById.get(syncTurmaId)
+      if (!erpTurma) {
+        hasOrphanOrStale = true
+        break
+      }
+      if (
+        String(g.nome || '').trim() !== String(erpTurma.nome || '').trim() ||
+        String(g.ano || '').trim() !== String(erpTurma.ano || '').trim()
+      ) {
+        hasOrphanOrStale = true
+        break
+      }
+    }
+
+    const hasMissingTurma = turmas.some((t: any) => {
+      const tId = String(t.id || '').trim()
+      if (!tId) return false
+      if (manuallyDeletedIdsRef.current.has(tId) || manuallyDeletedIdsRef.current.has(`sync-${tId}`)) return false
+      return !syncedTurmaIdsPresent.has(tId)
+    })
+
+    if (hasMissingTurma || hasOrphanOrStale) {
+      autoReconcileRanRef.current = true
+      runServerSync({ pruneOrphans: true, isAuto: true })
+    } else {
+      autoReconcileRanRef.current = true
+    }
+  }, [turmas, grupos, gruposLoading, sincronizandoErp]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAutoSync = async () => {
+    if (!turmas?.length) return
+    if (anoParaImportar === 'Equipe Escolar') {
+      setSyncFeedback({ type: 'info', text: 'Selecione um ano letivo ou "Todos Anos" para sincronizar turmas do ERP.' })
+      return
+    }
+    const anoFiltro = anoParaImportar ? String(anoParaImportar).trim() : undefined
+    await runServerSync({ ano: anoFiltro, pruneOrphans: true, isAuto: false })
   }
 
   // ─── Ações de Grupo de Turma ─────────────────────────────────────────────────
   const excluirGrupo = (id: string) => {
     if (confirm('Tem certeza que deseja excluir este grupo digital?')) {
+      const target = (grupos || []).find(g => g.id === id)
+      manuallyDeletedIdsRef.current.add(id)
+      if (target?.syncId) manuallyDeletedIdsRef.current.add(String(target.syncId).replace(/^sync-/, ''))
       setGrupos((grupos || []).filter(g => g.id !== id))
       setTelaAtual('lista')
     }
@@ -386,12 +640,8 @@ export default function ADAdminTurmas() {
   // TELA DETALHE DO GRUPO DE TURMA
   // ═══════════════════════════════════════════════════════════════════
   if (telaAtual === 'detalhe-grupo' && activeGrupo) {
-    // Filtrar para exibir apenas alunos cuja turma CURSANDO seja este grupo/turma (ignora turmas de HISTÓRICO ANTERIOR)
-    const alunosVinculados = (alunos || []).filter((a: any) => {
-      const turmaERP = turmas.find(t => (activeGrupo.syncId && (activeGrupo.syncId === `sync-${t.id}` || activeGrupo.id === `sync-${t.id}`)) || t.nome === activeGrupo.nome)
-      if (turmaERP) return isAlunoCursandoTurma(a, turmaERP, activeGrupo.ano || turmaERP?.ano)
-      return (activeGrupo.alunosIds || []).includes(a.id) || isAlunoCursandoTurma(a, activeGrupo, activeGrupo.ano)
-    })
+    // Filtrar para exibir apenas alunos cuja turma CURSANDO seja este grupo/turma (ignora turmas de HISTÓRICO ANTERIOR e outros anos letivos)
+    const alunosVinculados = getAlunosDoGrupo(activeGrupo)
     const colsDiretos = (apenasColaboradores || []).filter((u: any) => (activeGrupo.colaboradoresIds || []).includes(u.id) || (u.auth_id && (activeGrupo.colaboradoresIds || []).includes(u.auth_id)))
     const todosCols = resolveColaboradoresGrupo(activeGrupo)
     const todosFuncionarios = (apenasColaboradores || []).filter((u: any) => todosCols.includes(u.id) || (u.auth_id && todosCols.includes(u.auth_id)))
@@ -409,6 +659,7 @@ export default function ADAdminTurmas() {
               <div>
                 <h2 style={{ fontSize: 24, fontWeight: 900, fontFamily: 'Outfit, sans-serif', textTransform: 'uppercase', margin: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   {activeGrupo.nome}
+                  {activeGrupo.ano && !activeGrupo.isEquipeEscolar && <span style={{ fontSize: 12, padding: '3px 9px', background: 'rgba(15, 23, 42, 0.06)', color: '#475569', borderRadius: 20, textTransform: 'none', fontWeight: 700, letterSpacing: 'normal' }}>{activeGrupo.ano}</span>}
                   {activeGrupo.isEquipeEscolar && <span style={{ fontSize: 12, padding: '3px 9px', background: 'rgba(79, 70, 229, 0.1)', color: '#4f46e5', borderRadius: 20, textTransform: 'none', fontWeight: 700, letterSpacing: 'normal' }}>Equipe Escolar</span>}
                 </h2>
                 <p style={{ color: 'hsl(var(--text-muted))', fontSize: 13, margin: 0 }}>{alunosVinculados.length} alunos · {todosFuncionarios.length} colaboradores</p>
@@ -735,15 +986,15 @@ export default function ADAdminTurmas() {
           <motion.button 
             whileHover={{ scale: 1.04 }} 
             whileTap={{ scale: 0.96 }} 
-            onClick={() => { setShowVincularMassa(true); setColabSelecionadoId(null); setBuscaColabMassa(''); setBuscaTurmaMassa(''); }} 
+            onClick={handleAbrirVincularMassa} 
             className="btn btn-secondary" 
             style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 20, fontWeight: 700, border: '1.5px solid #c7d2fe', background: 'rgba(99, 102, 241, 0.08)', color: '#4f46e5' }}
             title="Selecionar um colaborador e atribuir múltiplas turmas de uma vez"
           >
             <UserPlus size={16} /> Vincular em Massa
           </motion.button>
-          <button onClick={handleAutoSync} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 20, fontWeight: 700 }}>
-            <DownloadCloud size={16} /> Sincronizar ERP
+          <button onClick={handleAutoSync} disabled={sincronizandoErp} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 20, fontWeight: 700, opacity: sincronizandoErp ? 0.7 : 1 }}>
+            <DownloadCloud size={16} /> {sincronizandoErp ? 'Sincronizando...' : 'Sincronizar ERP'}
           </button>
           <motion.button whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }} onClick={() => { setEditingGroupId(null); setNovoNome(''); setNovoAno(''); setNovaCor(DEFAULT_COLORS[0]); setNovoIsGlobal(false); setNovoIsEquipeEscolar(false); setShowNovoGrupo(true) }} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 20, background: 'linear-gradient(135deg, #4f46e5, #7c3aed)', border: 'none', fontWeight: 800 }}>
             <Plus size={16} /> Novo Grupo
@@ -751,14 +1002,38 @@ export default function ADAdminTurmas() {
         </div>
       </div>
 
+      {syncFeedback && (
+        <div style={{
+          marginBottom: 20,
+          padding: '12px 16px',
+          borderRadius: 14,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          fontSize: 13,
+          fontWeight: 700,
+          background: syncFeedback.type === 'success' ? 'rgba(16, 185, 129, 0.1)' : syncFeedback.type === 'error' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(99, 102, 241, 0.1)',
+          border: `1px solid ${syncFeedback.type === 'success' ? 'rgba(16, 185, 129, 0.25)' : syncFeedback.type === 'error' ? 'rgba(239, 68, 68, 0.25)' : 'rgba(99, 102, 241, 0.25)'}`,
+          color: syncFeedback.type === 'success' ? '#047857' : syncFeedback.type === 'error' ? '#dc2626' : '#4338ca'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {syncFeedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+            <span>{syncFeedback.text}</span>
+          </div>
+          <button type="button" onClick={() => setSyncFeedback(null)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'inherit', display: 'flex', alignItems: 'center' }}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
       {/* ── ABA TURMAS ──────────────────────────────────────────────────────── */}
       {abaLista === 'turmas' && (() => {
         // Agrupar turmas por ano letivo
         const gruposPorAno: Record<string, GrupoDigital[]> = {};
         ;(grupos || []).forEach(g => {
-          const turmaId = g.syncId ? g.syncId.replace('sync-', '') : (g.id.startsWith('sync-') ? g.id.replace('sync-', '') : null)
-          const turmaERP = turmaId ? turmas.find(t => String(t.id) === turmaId) : null
-          const ano = g.ano !== undefined && g.ano !== null ? g.ano : (turmaERP?.ano ? String(turmaERP.ano) : '')
+          const turmaERP = resolveTurmaForGrupo(g, turmas)
+          const ano = g.ano !== undefined && g.ano !== null ? String(g.ano).trim() : (turmaERP?.ano ? String(turmaERP.ano) : '')
           const grupoAno = g.isEquipeEscolar ? 'Equipe Escolar' : (ano || 'Outros / Sem Ano Letivo')
           if (!gruposPorAno[grupoAno]) gruposPorAno[grupoAno] = []
           gruposPorAno[grupoAno].push(g)
@@ -842,11 +1117,7 @@ export default function ADAdminTurmas() {
                     <tbody>
                       {gruposPorAno[ano].map(g => {
                         const todosColabs = resolveColaboradoresGrupo(g).filter(colId => (apenasColaboradores || []).some((f: any) => f.id === colId || (f.auth_id && f.auth_id === colId)))
-                        const turmaERP = turmas.find(t => (g.syncId && (g.syncId === `sync-${t.id}` || g.id === `sync-${t.id}`)) || t.nome === g.nome)
-                        const alunosDoGrupoCount = (alunos || []).filter((a: any) => {
-                          if (turmaERP) return isAlunoCursandoTurma(a, turmaERP, g.ano || turmaERP?.ano)
-                          return (g.alunosIds || []).includes(a.id) || isAlunoCursandoTurma(a, g, g.ano)
-                        }).length
+                        const alunosDoGrupoCount = getAlunosDoGrupo(g).length
 
                         return (
                           <tr key={g.id} onClick={() => { setActiveGrupoId(g.id); setTelaAtual('detalhe-grupo'); setTabDetalheGrupo('alunos') }} style={{ borderBottom: '1px solid hsl(var(--border-subtle))', cursor: 'pointer', transition: 'background 0.15s' }}
@@ -903,11 +1174,7 @@ export default function ADAdminTurmas() {
                 <div className="ad-turmas-cards-wrap">
                   {gruposPorAno[ano].map(g => {
                     const todosColabs = resolveColaboradoresGrupo(g).filter(colId => (apenasColaboradores || []).some((f: any) => f.id === colId || (f.auth_id && f.auth_id === colId)))
-                    const turmaERP = turmas.find(t => (g.syncId && (g.syncId === `sync-${t.id}` || g.id === `sync-${t.id}`)) || t.nome === g.nome)
-                    const alunosDoGrupoCount = (alunos || []).filter((a: any) => {
-                      if (turmaERP) return isAlunoCursandoTurma(a, turmaERP, g.ano || turmaERP?.ano)
-                      return (g.alunosIds || []).includes(a.id) || isAlunoCursandoTurma(a, g, g.ano)
-                    }).length
+                    const alunosDoGrupoCount = getAlunosDoGrupo(g).length
 
                     return (
                       <div
@@ -1098,6 +1365,7 @@ export default function ADAdminTurmas() {
                 display: 'flex', 
                 justifyContent: 'space-between', 
                 alignItems: 'center',
+                gap: 12,
                 background: 'linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)'
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1105,18 +1373,21 @@ export default function ADAdminTurmas() {
                     width: 40, height: 40, borderRadius: 12, 
                     background: 'linear-gradient(135deg, #4f46e5, #7c3aed)', 
                     display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                    color: 'white', boxShadow: '0 4px 12px rgba(79, 70, 229, 0.3)' 
+                    color: 'white', boxShadow: '0 4px 12px rgba(79, 70, 229, 0.3)',
+                    flexShrink: 0
                   }}>
-                    <UserPlus size={20} />
+                    {modoMassa === 'copiar' ? <Copy size={20} /> : <UserPlus size={20} />}
                   </div>
                   <div>
                     <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0, color: '#0f172a', fontFamily: 'Outfit, sans-serif' }}>
-                      Vincular Colaborador em Massa
+                      {modoMassa === 'copiar' ? 'Copiar Vínculos Entre Anos' : 'Vincular Colaborador em Massa'}
                     </h3>
                     <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>
-                      {colabSelecionadoInfo 
-                        ? `Selecione as turmas para ${colabSelecionadoInfo.nome}`
-                        : 'Escolha um colaborador para gerenciar os vínculos com múltiplas turmas'
+                      {modoMassa === 'copiar'
+                        ? 'Replique os vínculos de colaboradores de um ano letivo anterior para outro ano'
+                        : colabSelecionadoInfo
+                          ? `Selecione as turmas de ${effectiveAnoMassa || 'todos os anos'} para ${colabSelecionadoInfo.nome}`
+                          : 'Escolha o ano letivo e um colaborador para gerenciar seus vínculos'
                       }
                     </p>
                   </div>
@@ -1127,11 +1398,105 @@ export default function ADAdminTurmas() {
                     width: 32, height: 32, borderRadius: 16, 
                     border: '1px solid #e2e8f0', background: 'white', 
                     display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                    cursor: 'pointer', color: '#64748b' 
+                    cursor: 'pointer', color: '#64748b', flexShrink: 0
                   }}
                 >
                   <X size={16} />
                 </button>
+              </div>
+
+              {/* Barra de Modo e Seletor de Ano Letivo */}
+              <div style={{
+                padding: '12px 24px',
+                borderBottom: '1px solid #f1f5f9',
+                background: '#f8fafc',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap'
+              }}>
+                <div style={{ display: 'flex', gap: 6, background: '#e2e8f0', padding: 3, borderRadius: 12 }}>
+                  <button
+                    type="button"
+                    onClick={() => { setModoMassa('vincular'); setSucessoMassa(null); }}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 9,
+                      border: 'none',
+                      fontSize: 12,
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      background: modoMassa === 'vincular' ? '#ffffff' : 'transparent',
+                      color: modoMassa === 'vincular' ? '#4f46e5' : '#475569',
+                      boxShadow: modoMassa === 'vincular' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none'
+                    }}
+                  >
+                    <UserPlus size={14} /> Vincular Colaborador
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModoMassa('copiar')
+                      setSucessoMassa(null)
+                      if (!anoDestinoCopia && effectiveAnoMassa && effectiveAnoMassa !== 'Equipe Escolar') {
+                        setAnoDestinoCopia(effectiveAnoMassa)
+                      }
+                      if (!anoOrigemCopia) {
+                        const targetRef = anoDestinoCopia || effectiveAnoMassa
+                        setAnoOrigemCopia(anosLetivosDisponiveis.find(a => a !== targetRef) || '')
+                      }
+                    }}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 9,
+                      border: 'none',
+                      fontSize: 12,
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      background: modoMassa === 'copiar' ? '#ffffff' : 'transparent',
+                      color: modoMassa === 'copiar' ? '#4f46e5' : '#475569',
+                      boxShadow: modoMassa === 'copiar' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none'
+                    }}
+                  >
+                    <Copy size={14} /> Copiar de Outro Ano
+                  </button>
+                </div>
+
+                {modoMassa === 'vincular' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <Calendar size={13} color="#4f46e5" /> Ano Letivo:
+                    </span>
+                    <select
+                      className="form-input"
+                      value={effectiveAnoMassa}
+                      onChange={e => handleChangeAnoMassa(e.target.value)}
+                      style={{
+                        borderRadius: 10,
+                        fontSize: 13,
+                        fontWeight: 700,
+                        height: 34,
+                        padding: '0 12px',
+                        minWidth: 135,
+                        borderColor: '#c7d2fe',
+                        color: '#1e1b4b',
+                        background: 'white'
+                      }}
+                    >
+                      {anosLetivosDisponiveis.map(a => (
+                        <option key={a} value={a}>{a}</option>
+                      ))}
+                      <option value="Equipe Escolar">Equipe Escolar</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Success Notification Alert */}
@@ -1156,7 +1521,213 @@ export default function ADAdminTurmas() {
 
               {/* Modal Body */}
               <div style={{ flex: 1, overflowY: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {!colabSelecionadoInfo ? (
+                {modoMassa === 'copiar' ? (
+                  /* ─── MODO CÓPIA DE VÍNCULOS ENTRE ANOS LETIVOS ─── */
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1fr auto 1fr',
+                      alignItems: 'end',
+                      gap: 12,
+                      padding: 16,
+                      borderRadius: 16,
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0'
+                    }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: 11, fontWeight: 800, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
+                          Copiar do Ano (Origem)
+                        </label>
+                        <select
+                          className="form-input"
+                          value={anoOrigemCopia}
+                          onChange={e => setAnoOrigemCopia(e.target.value)}
+                          style={{ width: '100%', borderRadius: 12, fontSize: 13, fontWeight: 700, height: 40, background: 'white' }}
+                        >
+                          <option value="">Selecione o ano...</option>
+                          {anosLetivosDisponiveis.map(a => (
+                            <option key={a} value={a}>{a}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div style={{ paddingBottom: 10, color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <ArrowRight size={20} />
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: 11, fontWeight: 800, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
+                          Para o Ano (Destino)
+                        </label>
+                        <select
+                          className="form-input"
+                          value={anoDestinoCopia}
+                          onChange={e => setAnoDestinoCopia(e.target.value)}
+                          style={{ width: '100%', borderRadius: 12, fontSize: 13, fontWeight: 700, height: 40, background: 'white' }}
+                        >
+                          <option value="">Selecione o ano...</option>
+                          {anosLetivosDisponiveis.map(a => (
+                            <option key={a} value={a}>{a}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {anoOrigemCopia && anoDestinoCopia && anoOrigemCopia === anoDestinoCopia && (
+                      <div style={{ padding: '10px 14px', borderRadius: 12, background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#b45309', fontSize: 12, fontWeight: 700 }}>
+                        Selecione anos diferentes para origem e destino.
+                      </div>
+                    )}
+
+                    {/* Modo de Cópia: Mesclar vs Substituir */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                      {[
+                        {
+                          id: 'merge',
+                          title: 'Mesclar vínculos',
+                          desc: `Mantém vínculos já existentes em ${anoDestinoCopia || 'destino'} e adiciona os de ${anoOrigemCopia || 'origem'}.`
+                        },
+                        {
+                          id: 'replace',
+                          title: 'Substituir vínculos',
+                          desc: `Limpa os vínculos atuais em ${anoDestinoCopia || 'destino'} (dos colaboradores selecionados) e aplica os de ${anoOrigemCopia || 'origem'}.`
+                        }
+                      ].map(opt => {
+                        const active = modoCopia === opt.id
+                        return (
+                          <div
+                            key={opt.id}
+                            onClick={() => setModoCopia(opt.id as 'merge' | 'replace')}
+                            style={{
+                              padding: '12px 14px',
+                              borderRadius: 14,
+                              border: active ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
+                              background: active ? '#eef2ff' : '#ffffff',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <div style={{ fontSize: 13, fontWeight: 800, color: active ? '#312e81' : '#1e293b', display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <div style={{ width: 14, height: 14, borderRadius: 7, border: active ? '4px solid #4f46e5' : '2px solid #cbd5e1', background: 'white' }} />
+                              {opt.title}
+                            </div>
+                            <p style={{ margin: '4px 0 0', fontSize: 11, color: '#64748b', lineHeight: 1.35 }}>{opt.desc}</p>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    {/* Escopo de Colaboradores */}
+                    <div style={{ border: '1px solid #e2e8f0', borderRadius: 14, padding: 12, background: '#ffffff' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: copiaFiltrarColabs ? 10 : 0 }}>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: '#1e293b' }}>Quais colaboradores copiar?</span>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => setCopiaFiltrarColabs(false)}
+                            style={{
+                              padding: '4px 10px', borderRadius: 10, fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                              border: !copiaFiltrarColabs ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
+                              background: !copiaFiltrarColabs ? '#4f46e5' : '#f8fafc',
+                              color: !copiaFiltrarColabs ? 'white' : '#64748b'
+                            }}
+                          >
+                            Todos os Colaboradores
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCopiaFiltrarColabs(true)}
+                            style={{
+                              padding: '4px 10px', borderRadius: 10, fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                              border: copiaFiltrarColabs ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
+                              background: copiaFiltrarColabs ? '#4f46e5' : '#f8fafc',
+                              color: copiaFiltrarColabs ? 'white' : '#64748b'
+                            }}
+                          >
+                            Escolher Específicos ({colabsCopiaIds.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      {copiaFiltrarColabs && (
+                        <div>
+                          <div style={{ position: 'relative', marginBottom: 8 }}>
+                            <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: '#94a3b8' }} />
+                            <input
+                              className="form-input"
+                              placeholder="Filtrar colaboradores..."
+                              value={buscaColabCopia}
+                              onChange={e => setBuscaColabCopia(e.target.value)}
+                              style={{ paddingLeft: 32, width: '100%', borderRadius: 10, fontSize: 12, height: 34 }}
+                            />
+                          </div>
+                          <div style={{ maxHeight: 160, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {apenasColaboradores
+                              .filter((f: any) => !buscaColabCopia.trim() || (f.nome || '').toLowerCase().includes(buscaColabCopia.toLowerCase().trim()))
+                              .sort((a: any, b: any) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'))
+                              .map((f: any) => {
+                                const countOrigem = (grupos || []).filter(g => !g.isEquipeEscolar && String(g.ano || '').trim() === anoOrigemCopia && isColabInGrupo(g, f)).length
+                                const checked = colabsCopiaIds.includes(f.id)
+                                return (
+                                  <div
+                                    key={f.id}
+                                    onClick={() => setColabsCopiaIds(prev => prev.includes(f.id) ? prev.filter(id => id !== f.id) : [...prev, f.id])}
+                                    style={{
+                                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                                      padding: '6px 10px', borderRadius: 8, cursor: 'pointer',
+                                      background: checked ? '#eef2ff' : '#f8fafc',
+                                      border: checked ? '1px solid #a5b4fc' : '1px solid transparent'
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                      <div style={{
+                                        width: 16, height: 16, borderRadius: 4,
+                                        border: checked ? '2px solid #4f46e5' : '2px solid #cbd5e1',
+                                        background: checked ? '#4f46e5' : 'white',
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white'
+                                      }}>
+                                        {checked && <Check size={11} strokeWidth={3} />}
+                                      </div>
+                                      <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>{f.nome}</span>
+                                    </div>
+                                    <span style={{ fontSize: 11, fontWeight: 700, color: countOrigem > 0 ? '#4f46e5' : '#94a3b8' }}>
+                                      {countOrigem} em {anoOrigemCopia || 'origem'}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Prévia da Cópia */}
+                    {anoOrigemCopia && anoDestinoCopia && anoOrigemCopia !== anoDestinoCopia && (
+                      <div style={{
+                        padding: '14px 16px',
+                        borderRadius: 14,
+                        background: 'rgba(79, 70, 229, 0.05)',
+                        border: '1px solid rgba(79, 70, 229, 0.2)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6
+                      }}>
+                        <div style={{ fontSize: 13, fontWeight: 800, color: '#312e81' }}>
+                          Prévia da cópia ({anoOrigemCopia} → {anoDestinoCopia})
+                        </div>
+                        <div style={{ fontSize: 12, color: '#475569' }}>
+                          <strong>{copiaPreview.matchedTurmasCount}</strong> {copiaPreview.matchedTurmasCount === 1 ? 'turma correspondida' : 'turmas correspondidas'} ·{' '}
+                          <strong>{copiaPreview.copiedLinksCount}</strong> {copiaPreview.copiedLinksCount === 1 ? 'vínculo de colaborador será aplicado' : 'vínculos de colaboradores serão aplicados'} ·{' '}
+                          <strong>{copiaPreview.updatedGroupsCount}</strong> {copiaPreview.updatedGroupsCount === 1 ? 'grupo atualizado' : 'grupos atualizados'}.
+                        </div>
+                        {copiaPreview.unmatchedSourceTurmas.length > 0 && (
+                          <div style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>
+                            Sem correspondente em {anoDestinoCopia}: {copiaPreview.unmatchedSourceTurmas.join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : !colabSelecionadoInfo ? (
                   /* ─── PASSO 1: ESCOLHER COLABORADOR ─── */
                   <div>
                     <div style={{ position: 'relative', marginBottom: 16 }}>
@@ -1203,7 +1774,7 @@ export default function ADAdminTurmas() {
                         }
 
                         return listaFiltrada.map((f: any) => {
-                          const turmasDoColabCount = (grupos || []).filter(g => (g.colaboradoresIds || []).includes(f.id)).length
+                          const turmasDoColabCount = (grupos || []).filter(g => grupoPertenceAoAnoMassa(g, effectiveAnoMassa) && isColabInGrupo(g, f)).length
                           return (
                             <div
                               key={f.id}
@@ -1248,7 +1819,8 @@ export default function ADAdminTurmas() {
                                   background: turmasDoColabCount > 0 ? 'rgba(79, 70, 229, 0.08)' : 'rgba(148, 163, 184, 0.1)',
                                   color: turmasDoColabCount > 0 ? '#4f46e5' : '#64748b'
                                 }}>
-                                  {turmasDoColabCount} {turmasDoColabCount === 1 ? 'turma' : 'turmas'}
+                                  {turmasDoColabCount} {effectiveAnoMassa === 'Equipe Escolar' ? (turmasDoColabCount === 1 ? 'equipe' : 'equipes') : (turmasDoColabCount === 1 ? 'turma' : 'turmas')}
+                                  {effectiveAnoMassa && effectiveAnoMassa !== 'Equipe Escolar' ? ` (${effectiveAnoMassa})` : ''}
                                 </span>
                                 <ChevronRight size={16} color="#94a3b8" />
                               </div>
@@ -1270,7 +1842,9 @@ export default function ADAdminTurmas() {
                       borderRadius: 16,
                       background: 'linear-gradient(135deg, rgba(79, 70, 229, 0.06) 0%, rgba(124, 58, 237, 0.06) 100%)',
                       border: '1.5px solid rgba(99, 102, 241, 0.2)',
-                      marginBottom: 16
+                      marginBottom: 16,
+                      gap: 10,
+                      flexWrap: 'wrap'
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                         <UserAvatar userId={colabSelecionadoInfo.id} name={colabSelecionadoInfo.nome} size={40} fotoUrl={colabSelecionadoInfo.foto || colabSelecionadoInfo.fotoUrl || colabSelecionadoInfo.avatarUrl} />
@@ -1279,27 +1853,52 @@ export default function ADAdminTurmas() {
                             {colabSelecionadoInfo.nome}
                           </div>
                           <div style={{ fontSize: 12, color: '#4f46e5', fontWeight: 600 }}>
-                            {colabSelecionadoInfo.cargo || colabSelecionadoInfo.perfil || 'Colaborador'}
+                            {colabSelecionadoInfo.cargo || colabSelecionadoInfo.perfil || 'Colaborador'} · {effectiveAnoMassa || 'Todos'}
                           </div>
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setColabSelecionadoId(null)}
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 700,
-                          color: '#4f46e5',
-                          background: 'white',
-                          border: '1px solid #c7d2fe',
-                          padding: '6px 12px',
-                          borderRadius: 10,
-                          cursor: 'pointer'
-                        }}
-                      >
-                        Trocar Colaborador
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {anosOrigemParaColabSelecionado.map(item => (
+                          <button
+                            key={item.ano}
+                            type="button"
+                            onClick={() => handleCopiarTurmasDeAnoParaColab(item.grupos)}
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              color: '#059669',
+                              background: 'rgba(16, 185, 129, 0.1)',
+                              border: '1px solid rgba(16, 185, 129, 0.3)',
+                              padding: '6px 10px',
+                              borderRadius: 10,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 5
+                            }}
+                            title={`Copiar turmas que ${colabSelecionadoInfo.nome} tinha em ${item.ano} para ${effectiveAnoMassa}`}
+                          >
+                            <Copy size={13} /> Copiar de {item.ano} ({item.count})
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setColabSelecionadoId(null)}
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: '#4f46e5',
+                            background: 'white',
+                            border: '1px solid #c7d2fe',
+                            padding: '6px 12px',
+                            borderRadius: 10,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Trocar Colaborador
+                        </button>
+                      </div>
                     </div>
 
                     {/* Barra de Filtros e Busca de Turmas */}
@@ -1453,7 +2052,7 @@ export default function ADAdminTurmas() {
                                     )}
                                   </div>
                                   <div style={{ fontSize: 11, color: '#64748b' }}>
-                                    {(g.alunosIds || []).length} alunos vinculados
+                                    {getAlunosDoGrupo(g).length} alunos vinculados
                                   </div>
                                 </div>
                               </div>
@@ -1485,7 +2084,53 @@ export default function ADAdminTurmas() {
               </div>
 
               {/* Modal Footer */}
-              {colabSelecionadoInfo && (
+              {modoMassa === 'copiar' ? (
+                <div style={{
+                  padding: '16px 24px',
+                  borderTop: '1px solid #f1f5f9',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  background: '#f8fafc'
+                }}>
+                  <div style={{ fontSize: 12.5, color: '#475569' }}>
+                    {anoOrigemCopia && anoDestinoCopia && anoOrigemCopia !== anoDestinoCopia
+                      ? <>Destino: <strong>{anoDestinoCopia}</strong> ({modoCopia === 'merge' ? 'Mesclar' : 'Substituir'})</>
+                      : 'Selecione os anos de origem e destino'}
+                  </div>
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => setModoMassa('vincular')}
+                      className="btn btn-secondary"
+                      style={{ borderRadius: 12, fontWeight: 700 }}
+                      disabled={salvandoMassa}
+                    >
+                      Voltar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExecutarCopiaEntreAnos}
+                      className="btn btn-primary"
+                      style={{
+                        borderRadius: 12,
+                        fontWeight: 800,
+                        background: 'linear-gradient(135deg, #4f46e5, #7c3aed)',
+                        border: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        boxShadow: '0 4px 14px rgba(79, 70, 229, 0.3)',
+                        opacity: (!anoOrigemCopia || !anoDestinoCopia || anoOrigemCopia === anoDestinoCopia || (copiaFiltrarColabs && colabsCopiaIds.length === 0) || salvandoMassa) ? 0.6 : 1
+                      }}
+                      disabled={!anoOrigemCopia || !anoDestinoCopia || anoOrigemCopia === anoDestinoCopia || (copiaFiltrarColabs && colabsCopiaIds.length === 0) || salvandoMassa}
+                    >
+                      <Copy size={15} />
+                      <span>{salvandoMassa ? 'Copiando...' : `Copiar para ${anoDestinoCopia || 'Destino'}`}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : colabSelecionadoInfo && (
                 <div style={{
                   padding: '16px 24px',
                   borderTop: '1px solid #f1f5f9',

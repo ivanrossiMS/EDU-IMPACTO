@@ -2,10 +2,10 @@ import { NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { 
-  getAlunoTodasTurmasEGrupos, 
-  getAlunoNomesTurmasEGrupos,
-  getAlunoTurnosAtivos, 
-  normalizeTurmaText 
+  doesBirthdayCandidateMatchUltimaTurma,
+  isTargetMatchUltimaTurma,
+  normalizeTurmaText,
+  resolveAlunoUltimaTurmaContext,
 } from '@/lib/studentTurmaUtils'
 
 export const dynamic = 'force-dynamic'
@@ -68,7 +68,7 @@ export async function GET(request: Request) {
     const [alunosRes, profsRes, turmasRes, targetAlunoRes, gruposRes] = await Promise.all([
       supabase
         .from('alunos')
-        .select('id, nome, turma, data_nascimento, foto, dados')
+        .select('id, nome, status, turma, serie, turno, data_nascimento, foto, dados')
         .or(`data_nascimento.ilike.%-${mesStr}-%,data_nascimento.ilike.%/${mesStr}/%`)
         .or('status.neq.inativo,status.is.null'),
       supabase
@@ -142,59 +142,60 @@ export async function GET(request: Request) {
       }
     }
 
-    // Identificação de turmas e grupos alvo
+    // Identificação da última turma do aluno alvo ou filtros explícitos quando não há targetAluno
+    const targetAlunoCtx = targetAluno
+      ? resolveAlunoUltimaTurmaContext(targetAluno, allTurmas, allGrupos)
+      : null
+
     const targetTurmaKeys = new Set<string>()
     const targetTurnos = new Set<string>()
 
-    // 1. Se aluno_id informado, obter todas as turmas e grupos ativos do aluno
-    if (targetAluno) {
-      const studentKeys = getAlunoTodasTurmasEGrupos(targetAluno, allTurmas, allGrupos)
-      studentKeys.forEach(k => targetTurmaKeys.add(String(k).trim().toLowerCase()))
-      
-      const studentTurnos = getAlunoTurnosAtivos(targetAluno, allTurmas, allGrupos)
-      studentTurnos.forEach(tu => targetTurnos.add(tu.toLowerCase()))
-    }
-
-    // 2. Se turmaQuery informada
-    if (turmaQuery) {
-      const parts = turmaQuery.split(',').map(s => s.trim()).filter(Boolean)
-      for (const p of parts) {
-        const pLower = p.toLowerCase()
-        targetTurmaKeys.add(pLower)
-        if (turmaMap.has(p)) {
-          const mappedName = (turmaMap.get(p) || '').toLowerCase().trim()
-          if (mappedName) targetTurmaKeys.add(mappedName)
+    if (!targetAluno) {
+      // 1. Se turmaQuery informada
+      if (turmaQuery) {
+        const parts = turmaQuery.split(',').map(s => s.trim()).filter(Boolean)
+        for (const p of parts) {
+          const pLower = p.toLowerCase()
+          targetTurmaKeys.add(pLower)
+          if (turmaMap.has(p)) {
+            const mappedName = (turmaMap.get(p) || '').toLowerCase().trim()
+            if (mappedName) targetTurmaKeys.add(mappedName)
+          }
+          const pNorm = normalizeTurmaText(p)
+          if (pNorm.includes('matutino') || pNorm.includes('manha')) targetTurnos.add('matutino')
+          if (pNorm.includes('vespertino') || pNorm.includes('tarde')) targetTurnos.add('vespertino')
+          if (pNorm.includes('noturno') || pNorm.includes('noite')) targetTurnos.add('noturno')
+          if (pNorm.includes('integral')) targetTurnos.add('integral')
+          if (pNorm.includes('intermediario')) targetTurnos.add('intermediario')
         }
-        // Identificar turno da query
-        const pNorm = normalizeTurmaText(p)
-        if (pNorm.includes('matutino') || pNorm.includes('manha')) targetTurnos.add('matutino')
-        if (pNorm.includes('vespertino') || pNorm.includes('tarde')) targetTurnos.add('vespertino')
-        if (pNorm.includes('noturno') || pNorm.includes('noite')) targetTurnos.add('noturno')
-        if (pNorm.includes('integral')) targetTurnos.add('integral')
-        if (pNorm.includes('intermediario')) targetTurnos.add('intermediario')
+      }
+
+      // 2. Se turmasParam informadas
+      if (turmasParam) {
+        const parts = turmasParam.split(',').map(s => s.trim()).filter(Boolean)
+        for (const p of parts) {
+          const pLower = p.toLowerCase()
+          targetTurmaKeys.add(pLower)
+          if (turmaMap.has(p)) {
+            const mappedName = (turmaMap.get(p) || '').toLowerCase().trim()
+            if (mappedName) targetTurmaKeys.add(mappedName)
+          }
+          const pNorm = normalizeTurmaText(p)
+          if (pNorm.includes('matutino') || pNorm.includes('manha')) targetTurnos.add('matutino')
+          if (pNorm.includes('vespertino') || pNorm.includes('tarde')) targetTurnos.add('vespertino')
+          if (pNorm.includes('noturno') || pNorm.includes('noite')) targetTurnos.add('noturno')
+          if (pNorm.includes('integral')) targetTurnos.add('integral')
+          if (pNorm.includes('intermediario')) targetTurnos.add('intermediario')
+        }
       }
     }
 
-    // 3. Se turmasParam informadas
-    if (turmasParam) {
-      const parts = turmasParam.split(',').map(s => s.trim()).filter(Boolean)
-      for (const p of parts) {
-        const pLower = p.toLowerCase()
-        targetTurmaKeys.add(pLower)
-        if (turmaMap.has(p)) {
-          const mappedName = (turmaMap.get(p) || '').toLowerCase().trim()
-          if (mappedName) targetTurmaKeys.add(mappedName)
-        }
-        const pNorm = normalizeTurmaText(p)
-        if (pNorm.includes('matutino') || pNorm.includes('manha')) targetTurnos.add('matutino')
-        if (pNorm.includes('vespertino') || pNorm.includes('tarde')) targetTurnos.add('vespertino')
-        if (pNorm.includes('noturno') || pNorm.includes('noite')) targetTurnos.add('noturno')
-        if (pNorm.includes('integral')) targetTurnos.add('integral')
-        if (pNorm.includes('intermediario')) targetTurnos.add('intermediario')
-      }
-    }
+    const hasFilter = Boolean(targetAluno) || targetTurmaKeys.size > 0
 
-    const hasFilter = targetTurmaKeys.size > 0
+    const isStudentActive = (a: any) => {
+      const st = String(a?.status || a?.dados?.status || '').toLowerCase().trim()
+      return !['inativo', 'inativa', 'evadido', 'evadida', 'transferido', 'transferida', 'cancelado', 'cancelada'].includes(st)
+    }
 
     // Validação estrita de mês no JavaScript para garantir precisão
     const isMonthMatch = (dateStr?: string | null) => {
@@ -210,74 +211,43 @@ export async function GET(request: Request) {
       return false
     }
 
-    // Helper para verificar se um aluno candidato pertence a alguma das turmas/grupos alvo
+    // Pré-calcular contexto da última turma vinculada por candidato elegível
+    const candCtxCache = new Map<string, ReturnType<typeof resolveAlunoUltimaTurmaContext>>()
+    const getCandCtx = (a: any) => {
+      const key = String(a.id)
+      if (!candCtxCache.has(key)) {
+        candCtxCache.set(key, resolveAlunoUltimaTurmaContext(a, allTurmas, allGrupos))
+      }
+      return candCtxCache.get(key)!
+    }
+
+    // Helper para verificar se um aluno candidato pertence exclusivamente pela sua ÚLTIMA turma vinculada
     const candidateMatchesTarget = (a: any) => {
+      if (!isStudentActive(a)) return false
       if (!hasFilter) return true
 
-      const rawTurma = String(a.turma || '').trim()
-      const rawTurmaLower = rawTurma.toLowerCase()
-      const nomeTurma = String(turmaMap.get(rawTurma) || a.dados?.turma_nome || '').trim()
-      const nomeTurmaNorm = normalizeTurmaText(nomeTurma)
-
-      // Identificar turnos deste aluno candidato
-      const candTurnoDirect = String(a.dados?.turno || a.dados?.turno_nome || turmaTurnoMap.get(rawTurma) || '').toLowerCase()
-      const candIsVespertino = nomeTurmaNorm.includes('vespertino') || nomeTurmaNorm.includes('tarde') || candTurnoDirect.includes('vespertino')
-      const candIsMatutino = nomeTurmaNorm.includes('matutino') || nomeTurmaNorm.includes('manha') || candTurnoDirect.includes('matutino')
-      const candIsNoturno = nomeTurmaNorm.includes('noturno') || nomeTurmaNorm.includes('noite') || candTurnoDirect.includes('noturno')
-
-      // Bloqueio estrito de turnos conflitantes
-      if (targetTurnos.size > 0) {
-        if (candIsVespertino && !targetTurnos.has('vespertino')) return false
-        if (candIsMatutino && !targetTurnos.has('matutino')) return false
-        if (candIsNoturno && !targetTurnos.has('noturno')) return false
+      if (targetAluno && targetAlunoCtx) {
+        return doesBirthdayCandidateMatchUltimaTurma(a, targetAluno, allTurmas, allGrupos, targetAlunoCtx)
       }
 
-      // 1. Match direto por ID ou código
-      if (rawTurmaLower && targetTurmaKeys.has(rawTurmaLower)) return true
-      if (nomeTurma && targetTurmaKeys.has(nomeTurma.toLowerCase())) return true
+      const candCtx = getCandCtx(a)
+      if (!candCtx.primaryVinculo && candCtx.identifiers.length === 0) return false
 
-      // 2. Match normalizado de nome
-      for (const key of targetTurmaKeys) {
-        if (key && normalizeTurmaText(key) === nomeTurmaNorm) return true
+      // Bloqueio estrito de turnos conflitantes quando especificados na query
+      if (targetTurnos.size > 0 && candCtx.turnos.size > 0) {
+        if (candCtx.turnos.has('vespertino') && !targetTurnos.has('vespertino')) return false
+        if (candCtx.turnos.has('matutino') && !targetTurnos.has('matutino')) return false
+        if (candCtx.turnos.has('noturno') && !targetTurnos.has('noturno')) return false
       }
 
-      // 3. Match em historicoTurmas & turmasAdicionais do candidato
-      const hist = a.historicoTurmas || a.dados?.historicoTurmas
-      if (Array.isArray(hist)) {
-        for (const ht of hist) {
-          if (!ht || ht.status === 'Inativo') continue
-          const htTurma = String(ht.serieTurma || ht.turma || '').trim().toLowerCase()
-          if (htTurma && targetTurmaKeys.has(htTurma)) return true
-          if (normalizeTurmaText(htTurma) && targetTurmaKeys.has(normalizeTurmaText(htTurma))) return true
-
-          if (Array.isArray(ht.turmasAdicionais)) {
-            for (const sub of ht.turmasAdicionais) {
-              if (!sub || sub.status === 'Inativo') continue
-              const subTurma = String(sub.serieTurma || sub.turma || sub.nome || '').trim().toLowerCase()
-              if (subTurma && targetTurmaKeys.has(subTurma)) return true
-              if (normalizeTurmaText(subTurma) && targetTurmaKeys.has(normalizeTurmaText(subTurma))) return true
-            }
+      for (const tok of candCtx.identifiers) {
+        const tokLower = String(tok).toLowerCase().trim()
+        if (tokLower && targetTurmaKeys.has(tokLower)) return true
+        const tokNorm = normalizeTurmaText(tok)
+        if (tokNorm) {
+          for (const key of targetTurmaKeys) {
+            if (key && normalizeTurmaText(key) === tokNorm) return true
           }
-        }
-      }
-
-      // 4. Match em agenda_grupos onde o candidato é membro
-      const cleanCandId = String(a.id || '').replace(/^(a_|_ALU)/, '')
-      for (const g of allGrupos) {
-        if (!g) continue
-        let aIds = g.alunosIds || g.dados?.alunosIds || []
-        if (typeof aIds === 'string') {
-          try { aIds = JSON.parse(aIds) } catch { aIds = [] }
-        }
-        const isMember = (Array.isArray(aIds) ? aIds : []).some(
-          (id: any) => String(id).replace(/^(a_|_ALU)/, '') === cleanCandId
-        )
-        if (isMember) {
-          const gId = String(g.id || '').toLowerCase()
-          const gNome = String(g.nome || g.dados?.nome || '').toLowerCase()
-          if (gId && targetTurmaKeys.has(gId)) return true
-          if (gNome && targetTurmaKeys.has(gNome)) return true
-          if (normalizeTurmaText(gNome) && targetTurmaKeys.has(normalizeTurmaText(gNome))) return true
         }
       }
 
@@ -288,51 +258,23 @@ export async function GET(request: Request) {
       .filter(a => isMonthMatch(a.data_nascimento))
       .filter(candidateMatchesTarget)
       .map(a => {
-        const rawTurma = String(a.turma || '').trim()
+        const candCtx = getCandCtx(a)
+        const rawTurma = candCtx.primaryTurmaId || String(a.turma || '').trim()
 
-        // 1. Tentar mapear via turmaMap (ID ou código -> Nome legível)
-        let resolvedTurmaNome = turmaMap.get(rawTurma) || turmaMap.get(rawTurma.toLowerCase()) || ''
+        // 1. Resolver o nome da ÚLTIMA turma vinculada do candidato
+        let resolvedTurmaNome = candCtx.primaryTurmaName || candCtx.displayNames[0] || ''
 
-        // 2. Se não encontrou, verificar se a.dados.turma_nome é texto legível (não numérico nem UUID)
+        // 2. Fallback via turmaMap caso ainda falte nome
+        if (!resolvedTurmaNome && rawTurma) {
+          resolvedTurmaNome = turmaMap.get(rawTurma) || turmaMap.get(rawTurma.toLowerCase()) || ''
+        }
+
+        // 3. Fallback direto de turma_nome legível
         if (!resolvedTurmaNome && a.dados?.turma_nome && isNaN(Number(a.dados.turma_nome)) && !/^[0-9a-fA-F-]{10,}$/.test(String(a.dados.turma_nome))) {
           resolvedTurmaNome = String(a.dados.turma_nome).trim()
         }
 
-        // 3. Verificar se há histórico de turmas com nome legível
-        if (!resolvedTurmaNome) {
-          const hist = (a as any).historicoTurmas || a.dados?.historicoTurmas
-          if (Array.isArray(hist)) {
-            for (const ht of hist) {
-              if (!ht || ht.status === 'Inativo') continue
-              const candNome = ht.serieTurma || ht.turma || ht.nome
-              if (candNome && isNaN(Number(candNome)) && !/^[0-9a-fA-F-]{10,}$/.test(String(candNome))) {
-                resolvedTurmaNome = String(candNome).trim()
-                break
-              }
-            }
-          }
-        }
-
-        // 4. Usar helper de nomes legíveis do próprio aluno
-        if (!resolvedTurmaNome) {
-          const candNames = getAlunoNomesTurmasEGrupos(a, allTurmas, allGrupos)
-          if (candNames.length > 0) {
-            resolvedTurmaNome = candNames[0]
-          }
-        }
-
-        // 5. Se for colega de sala do aluno visualizador (mesmo rawTurma)
-        if (!resolvedTurmaNome && targetAluno) {
-          const targetRaw = String(targetAluno.turma || '').trim()
-          if (rawTurma && targetRaw && rawTurma === targetRaw) {
-            const targetNames = getAlunoNomesTurmasEGrupos(targetAluno, allTurmas, allGrupos)
-            if (targetNames.length > 0) {
-              resolvedTurmaNome = targetNames[0]
-            }
-          }
-        }
-
-        // 6. Se ainda for código numérico ou UUID ou vazio, buscar turma correspondente em allTurmas
+        // 4. Se ainda for código numérico ou UUID ou vazio, buscar turma correspondente em allTurmas
         if (!resolvedTurmaNome || /^\d+$/.test(resolvedTurmaNome) || /^[0-9a-fA-F-]{10,}$/.test(resolvedTurmaNome)) {
           const matchedT = allTurmas.find((t: any) => t && (
             String(t.id).trim() === rawTurma ||
@@ -346,12 +288,20 @@ export async function GET(request: Request) {
           }
         }
 
+        // Garante compatibilidade com cliente que também usa isTargetMatchUltimaTurma
+        if (!resolvedTurmaNome && targetAluno && targetAlunoCtx && isTargetMatchUltimaTurma(rawTurma, targetAluno, allTurmas, allGrupos)) {
+          resolvedTurmaNome = targetAlunoCtx.displayNames[0] || 'Aluno'
+        }
+
         return {
           id: a.id,
           nome: a.nome,
           turma: rawTurma,
           turma_nome: resolvedTurmaNome,
           turmaNome: resolvedTurmaNome,
+          turmasIds: candCtx.turmaIds,
+          gruposIds: candCtx.grupoIds,
+          anoLetivo: candCtx.anoLetivo,
           data_nascimento: a.data_nascimento,
           foto: a.foto || (a as any).foto_url || null,
           tipo: 'Aluno'

@@ -8,7 +8,7 @@ import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { useRelatorios, ReportTemplate, ReportField } from '@/lib/relatoriosContext'
 
 import { useApp } from '@/lib/context'
-import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, resolveTurmaForGrupo, resolveGrupoForTurma } from '@/lib/studentTurmaUtils'
 
 interface ReportsSelectionModalProps {
   isOpen: boolean
@@ -465,29 +465,16 @@ export function ReportsSelectionModal({
       ? String(selectedTurma.ano)
       : (selectedTurma.anoLetivo || selectedTurma.ano_letivo || selectedTurma.dados?.anoLetivo || year || String(new Date().getFullYear()))
 
-    // 1. Procura grupo espelhado em agenda/grupos (sync-{id}, id ou mesmo nome)
-    const syncGroup = (gruposManuais || []).find((g: any) => {
-      const gSync = g.syncId || (String(g.id).startsWith('sync-') ? g.id : '')
-      return (
-        gSync === `sync-${tIdStr}` || 
-        g.id === `sync-${tIdStr}` || 
-        g.id === tIdStr ||
-        (g.nome && String(g.nome).trim().toLowerCase() === String(selectedTurma.nome || '').trim().toLowerCase())
-      )
-    })
-
-    const tNomeLower = String(selectedTurma.nome || '').trim().toLowerCase()
-    const rawTurmaId = selectedTurma.rawId ? String(selectedTurma.rawId) : (tIdStr.startsWith('sync-') ? tIdStr.replace(/^sync-/, '') : tIdStr)
-
-    // Localiza a turma correspondente no ERP
-    const turmaERP = (turmas || []).find((t: any) => 
-      String(t.id) === tIdStr || 
-      String(t.id) === rawTurmaId || 
-      (syncGroup?.syncId && (syncGroup.syncId === `sync-${t.id}` || syncGroup.id === `sync-${t.id}`)) || 
-      (selectedTurma?.syncId && (selectedTurma.syncId === `sync-${t.id}` || selectedTurma.id === `sync-${t.id}`)) ||
-      String(t.nome).trim().toLowerCase() === tNomeLower || 
-      (syncGroup && String(t.nome).trim().toLowerCase() === String(syncGroup.nome || '').trim().toLowerCase())
+    // 1. Procura grupo espelhado em agenda/grupos (priorizando syncId/id e respeitando ano letivo)
+    const syncGroup = resolveGrupoForTurma(
+      { ...selectedTurma, id: selectedTurma.rawId || selectedTurma.id, ano: tAno },
+      gruposManuais || []
     )
+
+    // Localiza a turma correspondente no ERP (priorizando ID/syncId e evitando colisão por nome entre anos)
+    const turmaERP =
+      (syncGroup ? resolveTurmaForGrupo(syncGroup, turmas || [], tAno) : null) ||
+      resolveTurmaForGrupo(selectedTurma, turmas || [], tAno)
 
     // Se for grupo puramente manual sem turma no ERP
     let manualGroupAlunosIds: string[] = []

@@ -14,7 +14,7 @@ export async function GET(request: Request) {
     const result = (allGrupos || []).map((row: any) => ({ id: row.id, ...(row.dados || {}) }))
     
     return NextResponse.json(result, {
-      headers: { 'Cache-Control': 'private, max-age=60, stale-while-revalidate=120' }
+      headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' }
     })
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 400 })

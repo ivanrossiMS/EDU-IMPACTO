@@ -706,6 +706,8 @@ export default function SecretariaDocumentosPage() {
       fetchTimbrados()
     } catch (err: any) {
       toast.error('Erro ao enviar timbrado: ' + err.message)
+    } finally {
+      e.target.value = ''
     }
   }
 
@@ -1080,20 +1082,34 @@ export default function SecretariaDocumentosPage() {
   }
 
   const handleAbrirRevisao = () => {
-    setTextoFinalImp(cleanDocumentHtml(getConteudoInterpolado()))
+    if (!textoFinalImp) {
+      setTextoFinalImp(cleanDocumentHtml(getConteudoInterpolado()))
+    }
     setModalTab('editar')
     setShowPreviewModal(true)
   }
 
   const resolveTimbradoDataUrlNow = async (): Promise<string> => {
-    if (timbradoDataUrl) return timbradoDataUrl
+    if (timbradoDataUrl && timbradoDataUrl.startsWith('data:')) return timbradoDataUrl
     const tObj = timbrados.find(t => t.url === timbradoSelUrl || t.name === timbradoSelUrl)
+    const fallbackNameFromUrl = (() => {
+      try {
+        const part = timbradoSelUrl.split('/timbrados/')[1]?.split('?')[0]
+        return part ? decodeURIComponent(part) : ''
+      } catch {
+        return ''
+      }
+    })()
+    const fileNameToFetch = tObj?.name || fallbackNameFromUrl
+
     try {
-      if (tObj?.name) {
-        const res = await fetch(`/api/documentos-midia?name=${encodeURIComponent(tObj.name)}`, { credentials: 'include' })
+      if (fileNameToFetch) {
+        const res = await fetch(`/api/documentos-midia?name=${encodeURIComponent(fileNameToFetch)}`, {
+          credentials: 'include',
+        })
         if (res.ok) {
           const dataUrl = await blobToDataUrl(await res.blob())
-          if (dataUrl) {
+          if (dataUrl && dataUrl.startsWith('data:')) {
             setTimbradoDataUrl(dataUrl)
             return dataUrl
           }
@@ -1103,7 +1119,7 @@ export default function SecretariaDocumentosPage() {
         const res = await fetch(timbradoSelUrl, { mode: 'cors' })
         if (res.ok) {
           const dataUrl = await blobToDataUrl(await res.blob())
-          if (dataUrl) {
+          if (dataUrl && dataUrl.startsWith('data:')) {
             setTimbradoDataUrl(dataUrl)
             return dataUrl
           }
@@ -1115,13 +1131,44 @@ export default function SecretariaDocumentosPage() {
     return timbradoSelUrl
   }
 
+  const loadHtmlImage = (src: string, useCors = false): Promise<HTMLImageElement | null> => {
+    return new Promise(resolve => {
+      if (!src) return resolve(null)
+      const img = new Image()
+      if (useCors && !src.startsWith('data:')) {
+        img.crossOrigin = 'anonymous'
+      }
+      img.onload = async () => {
+        try {
+          if (typeof img.decode === 'function') {
+            await img.decode().catch(() => {})
+          }
+        } catch {}
+        resolve(img)
+      }
+      img.onerror = () => resolve(null)
+      img.src = src
+    })
+  }
+
   /**
-   * Captura o palco A4 exato (com timbrado, texto, assinaturas posicionadas e selo QR Code) e gera o Blob PDF base.
+   * Captura o palco A4 exato (com timbrado desenhado diretamente em Canvas 2D + overlay transparente de texto, assinaturas e QR Code)
+   * garantindo 100% de fidelidade no Safari macOS, iOS, Chrome e Android.
    */
   const renderA4StageToPdfBlob = async (seloParam: SeloEmitidoState | null): Promise<Blob> => {
     const textoHTML = cleanDocumentHtml(textoFinalImp || getConteudoInterpolado())
     const margens = getTimbradoMargensAtual(timbradoSelUrl)
     const imgSource = await resolveTimbradoDataUrlNow()
+
+    // Carrega o papel timbrado diretamente em HTMLImageElement para desenho nativo em Canvas 2D
+    // (evita o bug do WebKit/Safari onde imagens grandes em SVG foreignObject não são pintadas no PDF)
+    let bgImgEl: HTMLImageElement | null = null
+    if (imgSource) {
+      bgImgEl = await loadHtmlImage(imgSource, !imgSource.startsWith('data:'))
+      if (!bgImgEl && timbradoSelUrl && imgSource !== timbradoSelUrl) {
+        bgImgEl = await loadHtmlImage(timbradoSelUrl, true)
+      }
+    }
 
     const stage = document.createElement('div')
     stage.style.position = 'fixed'
@@ -1129,7 +1176,7 @@ export default function SecretariaDocumentosPage() {
     stage.style.top = '0'
     stage.style.width = `${A4_WIDTH_PX}px`
     stage.style.height = `${A4_HEIGHT_PX}px`
-    stage.style.background = '#ffffff'
+    stage.style.background = 'transparent'
     stage.style.overflow = 'hidden'
     stage.style.pointerEvents = 'none'
     stage.style.zIndex = '-1'
@@ -1138,24 +1185,8 @@ export default function SecretariaDocumentosPage() {
     pageEl.style.position = 'relative'
     pageEl.style.width = `${A4_WIDTH_PX}px`
     pageEl.style.height = `${A4_HEIGHT_PX}px`
-    pageEl.style.background = '#ffffff'
+    pageEl.style.background = 'transparent'
     pageEl.style.overflow = 'hidden'
-
-    if (imgSource) {
-      const bgImg = document.createElement('img')
-      bgImg.src = imgSource
-      if (!imgSource.startsWith('data:')) {
-        bgImg.crossOrigin = 'anonymous'
-      }
-      bgImg.style.position = 'absolute'
-      bgImg.style.top = '0'
-      bgImg.style.left = '0'
-      bgImg.style.width = '100%'
-      bgImg.style.height = '100%'
-      bgImg.style.objectFit = 'fill'
-      bgImg.style.zIndex = '1'
-      pageEl.appendChild(bgImg)
-    }
 
     const mmToPx = (mm: number) => (mm * 96) / 25.4
     const contentEl = document.createElement('div')
@@ -1345,35 +1376,48 @@ export default function SecretariaDocumentosPage() {
       )
       await new Promise<void>(res => requestAnimationFrame(() => requestAnimationFrame(() => res())))
 
-      let canvas: HTMLCanvasElement
+      let overlayCanvas: HTMLCanvasElement
       try {
         const { toCanvas } = await import('html-to-image')
-        canvas = await toCanvas(pageEl, {
+        overlayCanvas = await toCanvas(pageEl, {
           width: Math.round(A4_WIDTH_PX),
           height: Math.round(A4_HEIGHT_PX),
           canvasWidth: Math.round(A4_WIDTH_PX),
           canvasHeight: Math.round(A4_HEIGHT_PX),
           pixelRatio: 2,
-          backgroundColor: '#ffffff',
           skipFonts: true,
           cacheBust: false,
         })
       } catch (htmlToImageErr) {
         console.warn('Fallback html2canvas para geração do PDF:', htmlToImageErr)
         const html2canvas = (await import('html2canvas')).default
-        canvas = await html2canvas(pageEl, {
+        overlayCanvas = await html2canvas(pageEl, {
           scale: 2,
           useCORS: true,
           allowTaint: false,
-          backgroundColor: '#ffffff',
+          backgroundColor: null,
           width: Math.round(A4_WIDTH_PX),
           height: Math.round(A4_HEIGHT_PX),
         })
       }
 
+      // Composição final garantida: fundo branco + timbrado nativo + camada transparente de texto/assinaturas/QR
+      const finalCanvas = document.createElement('canvas')
+      finalCanvas.width = Math.round(A4_WIDTH_PX * 2)
+      finalCanvas.height = Math.round(A4_HEIGHT_PX * 2)
+      const ctx = finalCanvas.getContext('2d')
+      if (!ctx) throw new Error('Contexto Canvas 2D indisponível')
+
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, finalCanvas.width, finalCanvas.height)
+      if (bgImgEl) {
+        ctx.drawImage(bgImgEl, 0, 0, finalCanvas.width, finalCanvas.height)
+      }
+      ctx.drawImage(overlayCanvas, 0, 0, finalCanvas.width, finalCanvas.height)
+
       const { jsPDF } = await import('jspdf')
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
-      const imgData = canvas.toDataURL('image/png')
+      const imgData = finalCanvas.toDataURL('image/png')
       pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST')
       return pdf.output('blob')
     } finally {
@@ -1681,14 +1725,18 @@ export default function SecretariaDocumentosPage() {
       return
     }
 
-    // Se ainda não foi selado: emite o selo oficial + PKCS#7 agora; no desktop dispara print, no iOS mantém síncrono pronto com 1 toque
+    // Se ainda não foi selado: emite o selo oficial + PKCS#7 agora; garante que o QR Code esteja pintado no DOM antes de imprimir
     const res = await emitirESelarDocumentoOficial()
     if (!res) return
     const { isIOS, isCapacitorNative } = getClientPlatform()
     if (isCapacitorNative) {
       await triggerSyncShareOrOpenPdf(res.ready)
     } else if (!isIOS) {
-      setTimeout(() => executarPrintNativoSincrono(), 120)
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setTimeout(() => executarPrintNativoSincrono(), 80)
+        })
+      })
     } else {
       toast.success('Selo e QR Code prontos! Toque em "Imprimir Oficial" para abrir a impressão.')
     }
@@ -3563,9 +3611,21 @@ export default function SecretariaDocumentosPage() {
             <div style={{ padding: '16px', flex: 1, overflowY: 'auto', overscrollBehavior: 'contain' }}>
               {modalTab === 'editar' ? (
                 <>
-                  <div style={{ padding: '10px 14px', background: '#eff6ff', borderRadius: '10px', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '13px', marginBottom: '14px', display: 'flex', alignItems: 'flex-start', gap: '8px', lineHeight: 1.4 }}>
-                    <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <span>Os dados do aluno já foram preenchidos automaticamente. Ajuste qualquer trecho antes de emitir o selo ou imprimir.</span>
+                  <div style={{ padding: '10px 14px', background: '#eff6ff', borderRadius: '10px', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '13px', marginBottom: '14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap', lineHeight: 1.4 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', flex: '1 1 240px' }}>
+                      <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>Os dados do aluno já foram preenchidos automaticamente. Ajuste qualquer trecho antes de emitir o selo ou imprimir.</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTextoFinalImp(cleanDocumentHtml(getConteudoInterpolado()))
+                        toast.info('Texto restaurado a partir do modelo.')
+                      }}
+                      style={{ minHeight: 34, padding: '5px 10px', background: '#fff', border: '1px solid #93c5fd', borderRadius: '8px', fontSize: '12px', fontWeight: 700, color: '#1d4ed8', cursor: 'pointer', flexShrink: 0 }}
+                    >
+                      Restaurar modelo
+                    </button>
                   </div>
                   <div style={{ background: '#fff', borderRadius: '10px', border: '1px solid #cbd5e1' }}>
                     <ReactQuill

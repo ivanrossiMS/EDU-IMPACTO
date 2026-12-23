@@ -564,16 +564,35 @@ export function ReportFillerModal({ isOpen, anexoStr, onClose, onBack, currentUs
           if (valConteudo) textFinal.push(`**Conteúdo:**\n${valConteudo}`);
           if (valTarefa) textFinal.push(`**Tarefa:**\n${valTarefa}`);
 
-          // Enviar um registro para cada turma única envolvida neste relatório
-          const turmasParaLancar = uniqueTurmas.length > 0 ? uniqueTurmas : (payload.turmaId ? [payload.turmaId] : []);
-          
-          for (const turmaName of turmasParaLancar) {
-            const turmaObj = turmas?.find((t: any) => String(t.nome) === String(turmaName) || String(t.id) === String(turmaName));
-            const turmaAno = turmaObj?.ano || turmaObj?.dados?.anoLetivo || new Date().getFullYear().toString();
+          // Enviar um registro para cada turma única envolvida neste relatório (priorizando o ID real e ano da turma do aluno)
+          const turmasMap = new Map<string, { turmaId: string; ano: string }>();
+          activeStudents.forEach(aluno => {
+            const tObj = getAlunoTurmaObj(aluno);
+            if (tObj?.id) {
+              const tAno = String(tObj.ano || tObj.dados?.anoLetivo || payload?.anoLetivo || new Date().getFullYear()).trim();
+              turmasMap.set(String(tObj.id), { turmaId: String(tObj.id), ano: tAno });
+            } else {
+              const fallbackName = getTurmaName(aluno);
+              if (fallbackName) {
+                const sAno = String(aluno.dados?.anoLetivo || aluno.ano_letivo || aluno.ano || payload?.anoLetivo || new Date().getFullYear()).trim();
+                turmasMap.set(`${fallbackName}__${sAno}`, { turmaId: fallbackName, ano: sAno });
+              }
+            }
+          });
+          if (turmasMap.size === 0 && targetTurmaObjs.length > 0) {
+            targetTurmaObjs.forEach((tObj: any) => {
+              const tAno = String(tObj.ano || tObj.dados?.anoLetivo || payload?.anoLetivo || new Date().getFullYear()).trim();
+              turmasMap.set(String(tObj.id), { turmaId: String(tObj.id), ano: tAno });
+            });
+          } else if (turmasMap.size === 0 && payload.turmaId) {
+            const fallbackAno = String(payload?.anoLetivo || new Date().getFullYear()).trim();
+            turmasMap.set(String(payload.turmaId), { turmaId: String(payload.turmaId), ano: fallbackAno });
+          }
 
+          for (const entry of Array.from(turmasMap.values())) {
             const payloadDiario = {
-              turma_id: turmaName,
-              ano: turmaAno,
+              turma_id: entry.turmaId,
+              ano: entry.ano,
               data: new Date().toISOString().split('T')[0],
               disciplina: 'Rotina / Relatório Diário',
               conteudo: textFinal.join('\n\n'),

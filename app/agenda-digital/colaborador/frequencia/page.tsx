@@ -16,6 +16,7 @@ import { useAgendaRealtime } from '@/hooks/useAgendaRealtime'
 import { supabase } from '@/lib/supabase'
 import { UserAvatar } from '@/components/UserAvatar'
 import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
+import { isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 import { useCollaboratorTurmas } from '../hooks/useCollaboratorTurmas'
 import { TurmaDropdown } from '../components/TurmaDropdown'
 import { LoadingGlass } from '@/components/LoadingGlass'
@@ -277,6 +278,7 @@ export default function ColaboradorFrequenciaPage() {
     const countedStudentDay = new Set<string>()
 
     frequenciasAlunosVinculados.forEach(f => {
+      if (isRegistroApenasSaida(f)) return
       const d = String(f.data).split('T')[0]
       const aId = String(f.aluno_id || f.alunoId || '').trim()
       if (!map[d]) map[d] = { presencas: 0, faltas: 0, justificadas: 0, saidas: 0 }
@@ -418,14 +420,16 @@ export default function ColaboradorFrequenciaPage() {
           return String(dt).split('T')[0] === dateStr
         })
 
-        let status: 'P' | 'F' | 'J' | '-' = '-'
-        let horaEntrada = freq?.horaRegistro || freq?.dados?.horaRegistro || catracaInfo?.hora
-        let registradoPor = freq?.registradoPor || freq?.dados?.registradoPor || (catracaInfo ? 'Catraca iDFace' : undefined)
+        const attendanceFreq = freq && !isRegistroApenasSaida(freq) ? freq : null
 
-        if (freq) {
-          if (freq.justificativa === 'Justificada' || freq.justificativa?.toLowerCase().includes('justifica')) {
+        let status: 'P' | 'F' | 'J' | '-' = '-'
+        let horaEntrada = attendanceFreq?.horaRegistro || attendanceFreq?.dados?.horaRegistro || catracaInfo?.hora
+        let registradoPor = attendanceFreq?.registradoPor || attendanceFreq?.dados?.registradoPor || (catracaInfo ? 'Catraca iDFace' : undefined)
+
+        if (attendanceFreq) {
+          if (attendanceFreq.justificativa === 'Justificada' || attendanceFreq.justificativa?.toLowerCase().includes('justifica')) {
             status = 'J'
-          } else if (!freq.presente) {
+          } else if (!attendanceFreq.presente) {
             status = 'F'
           } else {
             status = 'P'

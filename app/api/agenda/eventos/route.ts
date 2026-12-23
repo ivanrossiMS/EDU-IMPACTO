@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js'
 import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
 import { formatFriendlyStudentName } from '@/lib/studentNameHelper'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
-import { isTurmaOrGroupMatch } from '@/lib/studentTurmaUtils'
+import { isCalendarEventVisibleToStudent, resolveAlunoUltimaTurmaContext } from '@/lib/studentTurmaUtils'
 import { getEventExclusiveUser, groupColabEventsByEventSet, matchesExclusiveUser } from '@/lib/calendarEventUtils'
 import {
   getCampoGrandeDateStr,
@@ -149,22 +149,29 @@ export async function GET(request: Request) {
         }
       }
 
+      const requestedAlunoId = alunoId ? String(alunoId).trim() : ''
       let studentsList: any[] = []
       if (candidateStudentIds.size > 0) {
+        const lookupIds =
+          requestedAlunoId && candidateStudentIds.has(requestedAlunoId)
+            ? [requestedAlunoId]
+            : Array.from(candidateStudentIds)
         const { data: alunosRows } = await supabase
           .from('alunos')
           .select('id, nome, turma, serie, turno, status, dados')
-          .in('id', Array.from(candidateStudentIds))
+          .in('id', lookupIds)
         if (alunosRows && alunosRows.length > 0) {
           studentsList = alunosRows.map((a: any) => {
             if (a.nome) familyNamesNorm.add(norm(a.nome))
-            const tObj = (allTurmas || []).find((t: any) =>
+            const ctx = resolveAlunoUltimaTurmaContext(a, allTurmas || [], allGrupos || [])
+            const fallbackT = (allTurmas || []).find((t: any) =>
               t && (String(t.id) === String(a.turma) || String(t.codigo) === String(a.turma) || t.nome === a.turma)
             )
             return {
               ...a,
-              turma_nome: tObj?.nome || a.turma_nome || a.turma || '',
-              turno_nome: tObj?.turno || a.turno_nome || a.turno || ''
+              turma_nome: ctx.primaryTurmaName || fallbackT?.nome || a.turma_nome || a.turma || '',
+              turno_nome: ctx.primaryTurma?.turno || fallbackT?.turno || a.turno_nome || a.turno || '',
+              _ultimaTurmaCtx: ctx,
             }
           })
         }
@@ -184,16 +191,24 @@ export async function GET(request: Request) {
           return studentsList.some((st) => matchesExclusiveUser(row, st))
         }
 
-        let targets: any = row.turmas || []
-        if (typeof targets === 'string') {
-          try { targets = JSON.parse(targets) } catch { targets = [targets] }
+        if (studentsList.length > 0) {
+          return studentsList.some(student =>
+            isCalendarEventVisibleToStudent(row, student, allTurmas || [], allGrupos || [], {
+              preResolvedCtx: student._ultimaTurmaCtx,
+            })
+          )
         }
-        if (!Array.isArray(targets)) targets = []
 
         const destinoRaw = String(rawDados.destino || '').toLowerCase().trim()
         if (destinoRaw === 'interno' || destinoRaw === 'funcionarios' || destinoRaw === 'equipe') {
           return false
         }
+
+        let targets: any = row.turmas || []
+        if (typeof targets === 'string') {
+          try { targets = JSON.parse(targets) } catch { targets = [targets] }
+        }
+        if (!Array.isArray(targets)) targets = []
 
         if (targets.length === 0) {
           return destinoRaw !== 'selecionados'
@@ -204,12 +219,6 @@ export async function GET(request: Request) {
           return tl === 'todos' || tl === 'toda a escola' || tl === 'todas'
         })
         if (isGlobal) return true
-
-        if (studentsList.length > 0) {
-          return studentsList.some(student =>
-            targets.some((t: any) => isTurmaOrGroupMatch(t, student, allTurmas || [], allGrupos || []))
-          )
-        }
 
         // Fallback se nenhum aluno foi resolvido ainda: permitir eventos universais do ano (ex: TODOS:2026)
         return targets.some((t: any) => String(t || '').trim().toLowerCase().startsWith('todos:'))

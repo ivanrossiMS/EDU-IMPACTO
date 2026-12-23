@@ -13,6 +13,7 @@ import Link from 'next/link'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 import { UserAvatar } from '@/components/UserAvatar'
 import { getWhatsAppShareUrl } from '@/lib/whatsapp'
+import { isRegistroApenasSaida } from '@/lib/frequenciaEngine'
 
 const SCHOOL_TZ = 'America/Campo_Grande'
 
@@ -636,9 +637,10 @@ export default function ADAdminPessoaDetail() {
 
   // Estatísticas de Frequência Acadêmica (Diário de Classe)
   const attendanceStats = useMemo(() => {
-    const total = realFrequenciaDb.length
-    const faltasInjustificadas = realFrequenciaDb.filter((f: any) => f.presente === false && !String(f.justificativa || '').toLowerCase().includes('justifica')).length
-    const faltasJustificadas = realFrequenciaDb.filter((f: any) => f.presente === false && String(f.justificativa || '').toLowerCase().includes('justifica')).length
+    const validFrequencias = realFrequenciaDb.filter((f: any) => !isRegistroApenasSaida(f))
+    const total = validFrequencias.length
+    const faltasInjustificadas = validFrequencias.filter((f: any) => f.presente === false && !String(f.justificativa || '').toLowerCase().includes('justifica')).length
+    const faltasJustificadas = validFrequencias.filter((f: any) => f.presente === false && String(f.justificativa || '').toLowerCase().includes('justifica')).length
     const presencas = Math.max(0, total - faltasInjustificadas - faltasJustificadas)
     const pct = total > 0 ? Math.round(((presencas + faltasJustificadas) / total) * 100) : 100
     return { total, presencas, faltasInjustificadas, faltasJustificadas, pct }
@@ -718,6 +720,7 @@ export default function ADAdminPessoaDetail() {
 
     // 3. Faltas em Sala de Aula (Diário de Classe)
     ;(realFrequenciaDb || []).forEach((f: any) => {
+      if (isRegistroApenasSaida(f)) return
       const isPresent = f.presente !== false && !f.falta
       if (isPresent || !f.data) return
       const isJustified = String(f.justificativa || '').toLowerCase().includes('justifica')

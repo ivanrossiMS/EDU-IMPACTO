@@ -3287,7 +3287,11 @@ const SpecialExitSticker = React.memo(function SpecialExitSticker({ showToast }:
 })
 
 // ── Proibidos Retirada Component ──────────────────────────────────────────
-const ProibidosRetiradaCard = React.memo(function ProibidosRetiradaCard() {
+const ProibidosRetiradaCard = React.memo(function ProibidosRetiradaCard({
+  turmaNameMap,
+}: {
+  turmaNameMap?: Map<string, string>
+}) {
   const [restritos, setRestritos] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const isMobile = useIsMobile()
@@ -3344,7 +3348,11 @@ const ProibidosRetiradaCard = React.memo(function ProibidosRetiradaCard() {
           </div>
         ) : (
           <div className="proibidos-grid">
-            {restritos.map(aluno => (
+            {restritos.map(aluno => {
+              const turmaLabel =
+                aluno.turmaNome ||
+                (aluno.turma ? (turmaNameMap?.get(String(aluno.turma)) || String(aluno.turma)) : '')
+              return (
               <div
                 key={aluno.id}
                 className="proibidos-item"
@@ -3377,16 +3385,51 @@ const ProibidosRetiradaCard = React.memo(function ProibidosRetiradaCard() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div
                     style={{
-                      fontWeight: 800,
-                      fontSize: 12.5,
-                      lineHeight: 1.25,
-                      color: 'hsl(var(--text-primary))',
-                      overflowWrap: 'anywhere',
-                      wordBreak: 'break-word',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '3px 6px',
+                      flexWrap: 'wrap',
+                      minWidth: 0,
                     }}
-                    title={aluno.nome}
                   >
-                    {abbreviateStudentName(aluno.nome, 32)}
+                    <span
+                      style={{
+                        fontWeight: 800,
+                        fontSize: 12.5,
+                        lineHeight: 1.25,
+                        color: 'hsl(var(--text-primary))',
+                        overflowWrap: 'anywhere',
+                        wordBreak: 'break-word',
+                        minWidth: 0,
+                      }}
+                      title={aluno.nome}
+                    >
+                      {abbreviateStudentName(aluno.nome, 32)}
+                    </span>
+                    {turmaLabel && (
+                      <span
+                        title={`Turma: ${turmaLabel}`}
+                        style={{
+                          fontSize: 9.5,
+                          fontWeight: 700,
+                          lineHeight: 1.2,
+                          padding: '2px 6px',
+                          borderRadius: 5,
+                          backgroundColor: 'hsl(var(--bg-elevated))',
+                          color: 'hsl(var(--text-secondary))',
+                          border: '1px solid hsl(var(--border-subtle))',
+                          whiteSpace: 'nowrap',
+                          maxWidth: '100%',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          flexShrink: 0,
+                          letterSpacing: '0.01em',
+                        }}
+                      >
+                        {turmaLabel}
+                      </span>
+                    )}
                   </div>
                   {aluno.restritos.map((r: any, idx: number) => (
                     <div
@@ -3445,7 +3488,8 @@ const ProibidosRetiradaCard = React.memo(function ProibidosRetiradaCard() {
                   ))}
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -4003,7 +4047,7 @@ function ChamadasContent() {
       {/* ── 2 CARDS GRID (PROIBIDOS RETIRADA & AUTORIZAÇÃO ESPECIAL - ADAPTS TO TABLET/MOBILE) ── */}
       <div className="chamada-top-cards-grid">
         {/* ── PROIBIDOS RETIRADA (50% WIDTH, INTERNAL 2-COLUMNS) ────────────── */}
-        <ProibidosRetiradaCard />
+        <ProibidosRetiradaCard turmaNameMap={turmaNameMap} />
 
         {/* ── AUTORIZAÇÃO ESPECIAL DO DIA (50% WIDTH, INTERNAL 2-COLUMNS) ────── */}
         <SpecialExitSticker showToast={showToast} />

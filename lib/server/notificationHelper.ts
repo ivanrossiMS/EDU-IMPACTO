@@ -14,7 +14,7 @@
  */
 
 import { supabaseServer } from '@/lib/supabaseServer'
-import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, resolveGrupoForTurma } from '@/lib/studentTurmaUtils'
 import { getAllAuthUsersCached } from '@/lib/server/supabaseAdminSingleton'
 import {
   getCachedActiveAlunos,
@@ -130,6 +130,8 @@ export interface TargetParams {
   targetClasses?: string[]
   /** IDs das turmas */
   turmasIds?: string[]
+  /** Alias para turmasIds */
+  targetClassesIds?: string[]
   /** IDs dos alunos destinatários */
   alunosIds?: string[]
   /** Alias para alunosIds */
@@ -151,6 +153,220 @@ export interface TargetParams {
 }
 
 /**
+ * Resolve alunos e colaboradores pertencentes às turmas, grupos e equipes informados,
+ * isolando rigorosamente por ID quando IDs explícitos forem fornecidos (evita colisão
+ * entre turmas homônimas de anos letivos distintos, ex: 2026 vs 2027).
+ */
+async function resolveTurmaAndGrupoTargets(params: {
+  allGroupTerms: string[]
+  explicitTurmaIds: string[]
+  explicitGrupoIds: string[]
+  todosAnoMatch?: string
+  includeEquipes?: boolean
+  includeColabs?: boolean
+}): Promise<{ matchedAlunos: Map<string, string>; matchedColaboradores: string[] }> {
+  const supabase = supabaseServer
+  const {
+    allGroupTerms,
+    explicitTurmaIds,
+    explicitGrupoIds,
+    todosAnoMatch,
+    includeEquipes = false,
+    includeColabs = false,
+  } = params
+
+  const matchedAlunos = new Map<string, string>()
+  const matchedColaboradores: string[] = []
+  const allExplicitIds = Array.from(new Set([...explicitTurmaIds, ...explicitGrupoIds]))
+  const hasExplicitIds = allExplicitIds.length > 0
+
+  if (allGroupTerms.length === 0 && !hasExplicitIds) {
+    return { matchedAlunos, matchedColaboradores }
+  }
+
+  const [turmasGruposRes, equipesRes] = await Promise.allSettled([
+    getCachedTurmasAndGrupos(),
+    includeEquipes ? getCachedEquipes() : Promise.resolve([]),
+  ])
+
+  const allGrupos = turmasGruposRes.status === 'fulfilled' ? (turmasGruposRes.value.allGrupos || []) : []
+  const allTurmas = turmasGruposRes.status === 'fulfilled' ? (turmasGruposRes.value.allTurmas || []) : []
+  const allEquipes = equipesRes.status === 'fulfilled' && Array.isArray(equipesRes.value) ? equipesRes.value : []
+
+  if (allGrupos.length > 0) {
+    const matchedGrupos = allGrupos.filter((g: any) => {
+      const gId = String(g.id || '').toLowerCase()
+      const gIdClean = gId.replace(/^(?:t_|g_|sync-)+/i, '')
+      const gSync = String(g.dados?.syncId || g.syncId || '').toLowerCase()
+      const gSyncClean = gSync.replace(/^sync-/, '')
+      if (hasExplicitIds) {
+        return allExplicitIds.some(eid => {
+          const el = eid.toLowerCase().trim()
+          return el === gId || el === gIdClean || (gSync && (el === gSync || el === gSyncClean))
+        })
+      }
+      const gNome = String(g.dados?.nome || g.nome || '').toLowerCase()
+      const gNomeNorm = normalizeTurmaTerm(g.dados?.nome || g.nome)
+      return allGroupTerms.some(term => {
+        const tl = term.toLowerCase().trim()
+        const tlNorm = normalizeTurmaTerm(term)
+        return tl === gId || tl === gNome || (tlNorm && gNomeNorm && tlNorm === gNomeNorm) || tl === `g_${gId}` || tl === gSync || (gSync && `sync-${tl}` === gSync)
+      })
+    })
+
+    const grupoAlunosIds: string[] = []
+    matchedGrupos.forEach((g: any) => {
+      let list = g.dados?.alunosIds || g.alunosIds || []
+      if (typeof list === 'string') {
+        try { list = JSON.parse(list) } catch { list = [] }
+      }
+      if (Array.isArray(list)) {
+        list.forEach((aId: string) => {
+          const cleanId = String(aId).replace(/^(a_|_ALU)/, '')
+          if (cleanId) grupoAlunosIds.push(cleanId)
+        })
+      }
+
+      if (includeColabs) {
+        let colabs = g.dados?.colaboradoresIds || g.dados?.funcionariosIds || g.colaboradoresIds || g.funcionariosIds || []
+        if (typeof colabs === 'string') {
+          try { colabs = JSON.parse(colabs) } catch { colabs = [] }
+        }
+        if (Array.isArray(colabs)) {
+          colabs.forEach((c: any) => {
+            const val = typeof c === 'object' && c !== null ? (c.id || c.colaboradorId || c.usuarioId || c.funcionarioId || c.user_id) : c
+            const clean = cleanEntityPrefix(val)
+            if (clean && clean !== '[object Object]') matchedColaboradores.push(clean)
+          })
+        }
+      }
+    })
+
+    if (grupoAlunosIds.length > 0) {
+      const data = await fetchInChunks<any>(supabase, 'alunos', 'id, nome', 'id', grupoAlunosIds)
+      data.forEach(a => matchedAlunos.set(String(a.id), a.nome || ''))
+    }
+  }
+
+  if (includeEquipes && allEquipes.length > 0) {
+    const matchedEquipes = allEquipes.filter((e: any) => {
+      const eId = String(e.id || '').toLowerCase()
+      const eNome = String(e.dados?.nome || e.nome || '').toLowerCase()
+      const eNomeNorm = normalizeTurmaTerm(e.dados?.nome || e.nome)
+      return [...allGroupTerms, ...allExplicitIds].some(term => {
+        const tl = term.toLowerCase().trim()
+        const tlNorm = normalizeTurmaTerm(term)
+        return tl === eId || tl === eNome || (tlNorm && eNomeNorm && tlNorm === eNomeNorm) || tl === `eq_${eId}` || tl === `g_${eId}`
+      })
+    })
+
+    matchedEquipes.forEach((e: any) => {
+      let membros = e.dados?.membrosIds || e.dados?.colaboradoresIds || e.dados?.funcionariosIds || e.membrosIds || e.colaboradoresIds || []
+      if (typeof membros === 'string') {
+        try { membros = JSON.parse(membros) } catch { membros = [] }
+      }
+      if (Array.isArray(membros)) {
+        membros.forEach((c: any) => {
+          const val = typeof c === 'object' && c !== null ? (c.id || c.colaboradorId || c.usuarioId || c.funcionarioId || c.user_id) : c
+          const clean = cleanEntityPrefix(val)
+          if (clean && clean !== '[object Object]') matchedColaboradores.push(clean)
+        })
+      }
+    })
+  }
+
+  if (allTurmas && allTurmas.length > 0) {
+    const matchedTurmas = allTurmas.filter((t: any) => {
+      if (todosAnoMatch && matchesTurmaTerm(t, todosAnoMatch)) return true
+      if (hasExplicitIds) {
+        const tId = String(t.id || '').toLowerCase()
+        const tCod = String(t.codigo || '').toLowerCase()
+        return allExplicitIds.some(eid => {
+          const el = eid.toLowerCase().trim()
+          return el === tId || (tCod && el === tCod)
+        })
+      }
+      return allGroupTerms.some(turma => matchesTurmaTerm(t, turma))
+    })
+
+    const matchedTurmaIds = matchedTurmas.map((t: any) => String(t.id))
+    const matchedTurmaCodes = matchedTurmas.map((t: any) => String(t.codigo || '').trim()).filter(Boolean)
+
+    if (includeColabs && allGrupos && allGrupos.length > 0) {
+      matchedTurmas.forEach((t: any) => {
+        const relatedGroup = resolveGrupoForTurma(t, allGrupos)
+        if (relatedGroup) {
+          let colabs = (relatedGroup as any).dados?.colaboradoresIds || (relatedGroup as any).colaboradoresIds || []
+          if (typeof colabs === 'string') {
+            try { colabs = JSON.parse(colabs) } catch { colabs = [] }
+          }
+          if (Array.isArray(colabs)) {
+            colabs.forEach((c: any) => {
+              const val = typeof c === 'object' && c !== null ? (c.id || c.colaboradorId || c.usuarioId || c.funcionarioId || c.user_id) : c
+              const clean = cleanEntityPrefix(val)
+              if (clean && clean !== '[object Object]') matchedColaboradores.push(clean)
+            })
+          }
+        }
+      })
+    }
+
+    const allSearchTerms = hasExplicitIds
+      ? Array.from(new Set([...matchedTurmaIds, ...matchedTurmaCodes]))
+      : Array.from(new Set([...allGroupTerms.filter(t => !t.toLowerCase().trim().startsWith('todos:')), ...matchedTurmaIds]))
+
+    if (allSearchTerms.length > 0) {
+      const alunosTurma = await fetchInChunks<any>(supabase, 'alunos', 'id, nome, status, turma, dados', 'turma', allSearchTerms)
+      alunosTurma.forEach((a: any) => {
+        if (matchedTurmas.length > 0) {
+          if (matchedTurmas.some((t: any) => isAlunoCursandoTurma(a, t, t.ano, allTurmas))) {
+            matchedAlunos.set(String(a.id), a.nome || '')
+          }
+        } else {
+          matchedAlunos.set(String(a.id), a.nome || '')
+        }
+      })
+    }
+
+    if (allGrupos && matchedTurmas.length > 0) {
+      matchedTurmas.forEach((t: any) => {
+        const syncG = resolveGrupoForTurma(t, allGrupos)
+        if (syncG) {
+          let aList = syncG.dados?.alunosIds || (syncG as any).alunosIds || []
+          if (typeof aList === 'string') {
+            try { aList = JSON.parse(aList) } catch { aList = [] }
+          }
+          if (Array.isArray(aList)) {
+            aList.forEach((aId: string) => {
+              const cleanId = String(aId).replace(/^(a_|_ALU)/, '')
+              if (cleanId && !matchedAlunos.has(cleanId)) matchedAlunos.set(cleanId, '')
+            })
+          }
+        }
+      })
+    }
+
+    if (matchedTurmas.length > 0) {
+      const allStudents = await getCachedActiveAlunos()
+      if (allStudents && allStudents.length > 0) {
+        allStudents.forEach((a: any) => {
+          matchedTurmas.forEach((t: any) => {
+            if (isAlunoCursandoTurma(a, t, t.ano, allTurmas)) {
+              matchedAlunos.set(String(a.id), a.nome || '')
+            }
+          })
+          if (matchedAlunos.has(String(a.id)) && !matchedAlunos.get(String(a.id))) {
+            matchedAlunos.set(String(a.id), a.nome || '')
+          }
+        })
+      }
+    }
+  }
+
+  return { matchedAlunos, matchedColaboradores }
+}
+
+/**
  * Resolve a lista de External User IDs (IDs dos responsáveis no banco)
  * que devem receber uma notificação push baseado nos parâmetros do comunicado.
  * 
@@ -162,12 +378,16 @@ export async function getResponsavelIdsForTargets(dados: TargetParams | null | u
 
   try {
     const supabase = supabaseServer
+    const innerDados = (dados as any)?.dados || {}
 
-    const grupos = (dados.grupos || []).map(String).filter(Boolean)
-    const allGroupTerms = Array.from(new Set([...(dados.turmas || dados.targetClasses || []).map(String).filter(Boolean), ...grupos]))
+    const grupos = [...(dados.grupos || []), ...(dados.targetGrupos || []), ...(innerDados.grupos || []), ...(innerDados.targetGrupos || [])].map(String).filter(Boolean)
+    const turmasTerms = [...(dados.turmas || []), ...(dados.targetClasses || []), ...(innerDados.turmas || []), ...(innerDados.targetClasses || [])].map(String).filter(Boolean)
+    const explicitTurmaIds = extractCleanIds([...(dados.turmasIds || []), ...(dados.targetClassesIds || []), ...(innerDados.turmasIds || []), ...(innerDados.targetClassesIds || [])], /^(?:t_|g_|sync-)+/i)
+    const explicitGrupoIds = extractCleanIds([...(dados.gruposIds || []), ...(innerDados.gruposIds || [])], /^(?:t_|g_|sync-)+/i)
+    const allGroupTerms = Array.from(new Set([...turmasTerms, ...grupos]))
     const alunosIds = (dados.alunosIds || dados.targetStudents || []).map(String).filter(Boolean)
     const colaboradoresIds = (dados.colaboradoresIds || []).map(String).filter(Boolean)
-    const destino = String(dados.destino || '').toLowerCase().trim()
+    const destino = String(dados.destino || innerDados.destino || '').toLowerCase().trim()
 
     const todosAnoMatch = allGroupTerms.find(t => t.toLowerCase().trim().startsWith('todos:'))
 
@@ -202,85 +422,16 @@ export async function getResponsavelIdsForTargets(dados: TargetParams | null | u
         if (cleanId) targetAlunosSet.add(cleanId)
       })
 
-      if (allGroupTerms.length > 0) {
-        // 1 & 2. Resolver grupos e turmas via cache compartilhado (60s TTL + dedup in-flight)
-        const { allTurmas, allGrupos } = await getCachedTurmasAndGrupos()
-
-        if (allGrupos && allGrupos.length > 0) {
-          const matchedGrupos = allGrupos.filter(g => {
-            const gId = String(g.id).toLowerCase()
-            const gNome = String(g.dados?.nome || (g as any).nome || '').toLowerCase()
-            return allGroupTerms.some(term => {
-              const tl = term.toLowerCase().trim()
-              return tl === gId || tl === gNome || gNome.includes(tl) || tl.includes(gNome)
-            })
-          })
-          
-          matchedGrupos.forEach(g => {
-            let alunosIdsList = g.dados?.alunosIds || (g as any).alunosIds || [];
-            if (typeof alunosIdsList === 'string') {
-              try { alunosIdsList = JSON.parse(alunosIdsList) } catch { alunosIdsList = [] }
-            }
-            if (Array.isArray(alunosIdsList)) {
-              alunosIdsList.forEach((aId: string) => {
-                const cleanId = String(aId).replace(/^(a_|_ALU)/, '')
-                if (cleanId) targetAlunosSet.add(cleanId)
-              })
-            }
-          })
-        }
-
-        if (allTurmas) {
-          const matchedTurmas = (allTurmas || []).filter((t: any) => {
-            return allGroupTerms.some(turma => matchesTurmaTerm(t, turma))
-          })
-
-          const matchedTurmaIds = matchedTurmas.map((t: any) => String(t.id))
-          const allSearchTerms = Array.from(new Set([...allGroupTerms.filter(t => !t.toLowerCase().trim().startsWith('todos:')), ...matchedTurmaIds]))
-
-          if (allSearchTerms.length > 0) {
-            const alunosTurma = await fetchInChunks<any>(supabase, 'alunos', 'id', 'turma', allSearchTerms)
-            alunosTurma.forEach((a: any) => targetAlunosSet.add(String(a.id)))
-          }
-
-          // Adicionar alunosIds de grupos sincronizados associados às turmas encontradas
-          if (allGrupos && matchedTurmas.length > 0) {
-            matchedTurmas.forEach((t: any) => {
-              const tIdStr = String(t.id)
-              const syncG = allGrupos.find((g: any) => {
-                const gSync = g.dados?.syncId || (g as any).syncId || (String(g.id).startsWith('sync-') ? g.id : '')
-                return gSync === `sync-${tIdStr}` || g.id === `sync-${tIdStr}` || ((g.nome || g.dados?.nome) && String(g.nome || g.dados?.nome).toLowerCase() === String(t.nome || '').toLowerCase())
-              })
-              if (syncG) {
-                let aList = syncG.dados?.alunosIds || (syncG as any).alunosIds || []
-                if (typeof aList === 'string') {
-                  try { aList = JSON.parse(aList) } catch { aList = [] }
-                }
-                if (Array.isArray(aList)) {
-                  aList.forEach((aId: string) => {
-                    const cleanId = String(aId).replace(/^(a_|_ALU)/, '')
-                    if (cleanId) targetAlunosSet.add(cleanId)
-                  })
-                }
-              }
-            })
-          }
-
-          // Buscar todos alunos ativos via cache para verificar pertencimento por duplo vínculo Integral/Intermediário
-          if (matchedTurmas.length > 0) {
-            const allStudents = await getCachedActiveAlunos()
-
-            if (allStudents && allStudents.length > 0) {
-              allStudents.forEach((a: any) => {
-                matchedTurmas.forEach((t: any) => {
-                  if (isAlunoCursandoTurma(a, t, t.ano)) {
-                    targetAlunosSet.add(String(a.id))
-                  }
-                })
-              })
-            }
-          }
-        }
+      if (allGroupTerms.length > 0 || explicitTurmaIds.length > 0 || explicitGrupoIds.length > 0) {
+        const { matchedAlunos } = await resolveTurmaAndGrupoTargets({
+          allGroupTerms,
+          explicitTurmaIds,
+          explicitGrupoIds,
+          todosAnoMatch,
+          includeEquipes: false,
+          includeColabs: false,
+        })
+        matchedAlunos.forEach((_nome, id) => targetAlunosSet.add(id))
       }
     }
 
@@ -596,24 +747,30 @@ export async function getStudentTargetsForComunicados(dados: TargetParams | null
     const supabase = supabaseServer
     const innerDados = (dados as any)?.dados || {}
 
-    const rawTurmas = [
+    const rawTurmasNames = [
       ...(dados.turmas || []),
       ...(dados.targetClasses || []),
-      ...(dados.turmasIds || []),
       ...(innerDados.turmas || []),
       ...(innerDados.targetClasses || []),
-      ...(innerDados.turmasIds || []),
     ]
-    const rawGrupos = [
+    const rawGruposNames = [
       ...(dados.grupos || []),
       ...(dados.targetGrupos || []),
-      ...(dados.gruposIds || []),
       ...(innerDados.grupos || []),
       ...(innerDados.targetGrupos || []),
-      ...(innerDados.gruposIds || []),
     ]
-    const turmas = extractCleanTerms(rawTurmas)
-    const grupos = extractCleanTerms(rawGrupos)
+    const explicitTurmaIds = extractCleanIds([
+      ...(dados.turmasIds || []),
+      ...(dados.targetClassesIds || []),
+      ...(innerDados.turmasIds || []),
+      ...(innerDados.targetClassesIds || []),
+    ], /^(?:t_|g_|sync-)+/i)
+    const explicitGrupoIds = extractCleanIds([
+      ...(dados.gruposIds || []),
+      ...(innerDados.gruposIds || []),
+    ], /^(?:t_|g_|sync-)+/i)
+    const turmas = extractCleanTerms(rawTurmasNames)
+    const grupos = extractCleanTerms(rawGruposNames)
     let allGroupTerms = Array.from(new Set([...turmas, ...grupos]))
 
     const itemId = String((dados as any)?.id || innerDados.id || (dados as any)?.itemId || '')
@@ -749,177 +906,27 @@ export async function getStudentTargetsForComunicados(dados: TargetParams | null
       }
 
       // Adicionar turmas, grupos e equipes
-      if (allGroupTerms.length > 0) {
-        // 1. Resolver grupos, turmas e equipes via cache compartilhado
-        const [turmasGruposRes, equipesRes] = await Promise.allSettled([
-          getCachedTurmasAndGrupos(),
-          getCachedEquipes()
-        ])
-
-        const allGrupos = turmasGruposRes.status === 'fulfilled' ? (turmasGruposRes.value.allGrupos || []) : []
-        const allTurmas = turmasGruposRes.status === 'fulfilled' ? (turmasGruposRes.value.allTurmas || []) : []
-        const allEquipes = equipesRes.status === 'fulfilled' && Array.isArray(equipesRes.value) ? equipesRes.value : []
-
-        if (allGrupos.length > 0) {
-          const matchedGrupos = allGrupos.filter((g: any) => {
-            const gId = String(g.id || '').toLowerCase()
-            const gNome = String(g.dados?.nome || g.nome || '').toLowerCase()
-            const gNomeNorm = normalizeTurmaTerm(g.dados?.nome || g.nome)
-            const gSync = String(g.dados?.syncId || g.syncId || '').toLowerCase()
-            return allGroupTerms.some(term => {
-              const tl = term.toLowerCase().trim()
-              const tlNorm = normalizeTurmaTerm(term)
-              return tl === gId || tl === gNome || (tlNorm && gNomeNorm && tlNorm === gNomeNorm) || tl === `g_${gId}` || tl === gSync || (gSync && `sync-${tl}` === gSync)
-            })
-          })
-          
-          let grupoAlunosIds: string[] = []
-          matchedGrupos.forEach((g: any) => {
-            const list = g.dados?.alunosIds || g.alunosIds || [];
-            let parsedList = list
-            if (typeof list === 'string') {
-              try { parsedList = JSON.parse(list) } catch { parsedList = [] }
-            }
-            if (Array.isArray(parsedList)) {
-              parsedList.forEach((aId: string) => {
-                const cleanId = String(aId).replace(/^(a_|_ALU)/, '')
-                if (cleanId) grupoAlunosIds.push(cleanId)
-              })
-            }
-
-            let colabs = g.dados?.colaboradoresIds || g.dados?.funcionariosIds || g.colaboradoresIds || g.funcionariosIds || [];
-            if (typeof colabs === 'string') {
-              try { colabs = JSON.parse(colabs); } catch(e) { colabs = []; }
-            }
-            if (Array.isArray(colabs)) {
-              colabs.forEach((c: any) => {
-                const val = typeof c === 'object' && c !== null ? (c.id || c.colaboradorId || c.usuarioId || c.funcionarioId || c.user_id) : c;
-                const clean = cleanEntityPrefix(val)
-                if (clean && clean !== '[object Object]') colaboradoresIds.push(clean)
-              });
-            }
-          })
-
-          if (grupoAlunosIds.length > 0) {
-            const data = await fetchInChunks<any>(supabase, 'alunos', 'id, nome', 'id', grupoAlunosIds)
-            data.forEach(a => targetAlunosSet.set(String(a.id), a.nome || ''))
+      if (allGroupTerms.length > 0 || explicitTurmaIds.length > 0 || explicitGrupoIds.length > 0) {
+        const { matchedAlunos, matchedColaboradores } = await resolveTurmaAndGrupoTargets({
+          allGroupTerms,
+          explicitTurmaIds,
+          explicitGrupoIds,
+          todosAnoMatch,
+          includeEquipes: true,
+          includeColabs: true,
+        })
+        matchedAlunos.forEach((nome, id) => {
+          if (!targetAlunosSet.has(id) || (!targetAlunosSet.get(id) && nome)) {
+            targetAlunosSet.set(id, nome)
           }
-        }
+        })
+        matchedColaboradores.forEach(cid => colaboradoresIds.push(cid))
 
-        // Resolver em agenda_equipes (equipes pedagógicas e escolares)
-        if (allEquipes.length > 0) {
-          const matchedEquipes = allEquipes.filter((e: any) => {
-            const eId = String(e.id || '').toLowerCase()
-            const eNome = String(e.dados?.nome || e.nome || '').toLowerCase()
-            const eNomeNorm = normalizeTurmaTerm(e.dados?.nome || e.nome)
-            return allGroupTerms.some(term => {
-              const tl = term.toLowerCase().trim()
-              const tlNorm = normalizeTurmaTerm(term)
-              return tl === eId || tl === eNome || (tlNorm && eNomeNorm && tlNorm === eNomeNorm) || tl === `eq_${eId}` || tl === `g_${eId}`
-            })
-          })
 
-          matchedEquipes.forEach((e: any) => {
-            let membros = e.dados?.membrosIds || e.dados?.colaboradoresIds || e.dados?.funcionariosIds || e.membrosIds || e.colaboradoresIds || [];
-            if (typeof membros === 'string') {
-              try { membros = JSON.parse(membros); } catch(err) { membros = []; }
-            }
-            if (Array.isArray(membros)) {
-              membros.forEach((c: any) => {
-                const val = typeof c === 'object' && c !== null ? (c.id || c.colaboradorId || c.usuarioId || c.funcionarioId || c.user_id) : c;
-                const clean = cleanEntityPrefix(val)
-                if (clean && clean !== '[object Object]') colaboradoresIds.push(clean)
-              })
-            }
-          })
-        }
 
-        // 2. Resolver nomes/IDs de turmas para IDs reais no banco (usando allTurmas do cache)
-        if (allTurmas && allTurmas.length > 0) {
-          const matchedTurmas = allTurmas.filter(t => {
-            return allGroupTerms.some(turma => matchesTurmaTerm(t, turma))
-          });
-          
-          const matchedTurmaIds = matchedTurmas.map(t => String(t.id))
 
-          // Extrair colaboradores dessas turmas (através dos agenda_grupos correspondentes)
-          if (allGrupos && allGrupos.length > 0) {
-             matchedTurmas.forEach(t => {
-                const tId = String(t.id);
-                const tNomeNorm = normalizeTurmaTerm(t.nome);
-                const relatedGroup = allGrupos.find((g: any) => {
-                  const sId = String(g.dados?.syncId || '');
-                  const gId = String(g.id || '');
-                  const gNomeNorm = normalizeTurmaTerm(g.dados?.nome || g.nome);
-                  return sId === `sync-${tId}` || gId === `sync-${tId}` || (tNomeNorm && gNomeNorm === tNomeNorm);
-                });
-                if (relatedGroup) {
-                  let colabs = (relatedGroup as any).dados?.colaboradoresIds || (relatedGroup as any).colaboradoresIds || [];
-                  if (typeof colabs === 'string') {
-                    try { colabs = JSON.parse(colabs); } catch(e) { colabs = []; }
-                  }
-                  if (Array.isArray(colabs)) {
-                    colabs.forEach((c: any) => {
-                      const val = typeof c === 'object' && c !== null ? (c.id || c.colaboradorId || c.usuarioId || c.funcionarioId || c.user_id) : c;
-                      const clean = cleanEntityPrefix(val)
-                      if (clean && clean !== '[object Object]') colaboradoresIds.push(clean)
-                    });
-                  }
+
                 }
-             });
-          }
-
-          const allSearchTerms = Array.from(new Set([...allGroupTerms.filter(t => !t.toLowerCase().trim().startsWith('todos:')), ...matchedTurmaIds]))
-
-          if (allSearchTerms.length > 0) {
-            const alunosTurma = await fetchInChunks<any>(supabase, 'alunos', 'id, nome', 'turma', allSearchTerms)
-            alunosTurma.forEach(a => targetAlunosSet.set(String(a.id), a.nome || ''))
-          }
-
-          // Adicionar alunosIds de grupos sincronizados associados às turmas encontradas (ex: sync-6866 para Integral)
-          if (allGrupos && matchedTurmas.length > 0) {
-            matchedTurmas.forEach((t: any) => {
-              const tIdStr = String(t.id);
-              const tNomeNorm = normalizeTurmaTerm(t.nome);
-              const syncG = allGrupos.find((g: any) => {
-                const gSync = g.dados?.syncId || (String(g.id).startsWith('sync-') ? g.id : '');
-                const gNomeNorm = normalizeTurmaTerm(g.dados?.nome || (g as any).nome);
-                return gSync === `sync-${tIdStr}` || g.id === `sync-${tIdStr}` || (tNomeNorm && gNomeNorm === tNomeNorm);
-              });
-              if (syncG) {
-                let aList = syncG.dados?.alunosIds || (syncG as any).alunosIds || [];
-                if (typeof aList === 'string') {
-                  try { aList = JSON.parse(aList); } catch { aList = []; }
-                }
-                if (Array.isArray(aList)) {
-                  aList.forEach((aId: string) => {
-                    const cleanId = String(aId).replace(/^(a_|_ALU)/, '');
-                    if (cleanId && !targetAlunosSet.has(cleanId)) targetAlunosSet.set(cleanId, '');
-                  });
-                }
-              }
-            });
-          }
-
-          // Buscar todos alunos ativos via cache para verificar pertencimento por duplo vínculo (Integral/Intermediário)
-          if (matchedTurmas.length > 0) {
-            const allStudents = await getCachedActiveAlunos();
-
-            if (allStudents && allStudents.length > 0) {
-              allStudents.forEach((a: any) => {
-                matchedTurmas.forEach((t: any) => {
-                  if (isAlunoCursandoTurma(a, t, t.ano)) {
-                    targetAlunosSet.set(String(a.id), a.nome || '');
-                  }
-                });
-                if (targetAlunosSet.has(String(a.id)) && !targetAlunosSet.get(String(a.id))) {
-                  targetAlunosSet.set(String(a.id), a.nome || '');
-                }
-              });
-            }
-          }
-        }
-      }
 
       alunosToProcess = Array.from(targetAlunosSet.entries()).map(([id, nome]) => ({ id, nome }))
     }
