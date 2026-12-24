@@ -7,11 +7,13 @@ import { useSupabaseArray } from '@/lib/useSupabaseCollection';
 import { useData } from '@/lib/dataContext'
 import { useLocalStorage } from '@/lib/useLocalStorage'
 import { useApp } from '@/lib/context'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
+import { CardSkeleton } from '@/components/skeletons/CardSkeleton'
 import {
   BookOpen, CheckCircle2, Clock, Search, Users, Building2,
   ChevronDown, X, MessageSquare, RotateCcw, Download, Filter,
   BookMarked, StickyNote, Check, Layers, PackageCheck, Plus, User, CalendarDays,
-  Edit2, Trash2, Loader2
+  Edit2, Trash2, Loader2, ArrowLeft, Calendar, Sparkles
 } from 'lucide-react'
 
 // ─── Tipos locais ─────────────────────────────────────────────────
@@ -61,16 +63,11 @@ function abreviarNome(nome?: string): string {
 
 function extractYearFromVencimento(vencimento?: string): string | null {
   if (!vencimento) return null
-  const str = vencimento.trim()
-  if (str.includes('/')) {
-    const parts = str.split('/')
-    if (parts.length === 3 && parts[2].length === 4) return parts[2]
-  }
-  if (str.includes('-')) {
-    const parts = str.split('-')
-    if (parts[0].length === 4) return parts[0]
-  }
-  if (str.length === 4 && !isNaN(Number(str))) return str
+  const str = String(vencimento).trim()
+  const iso = str.match(/^(\d{4})/)
+  if (iso) return iso[1]
+  const br = str.match(/^\d{2}\/\d{2}\/(\d{4})/)
+  if (br) return br[1]
   return null
 }
 
@@ -124,12 +121,26 @@ export default function PedidosLivrosPage() {
   const isLoading = isTitulosLoading || isAlunosLoading || isPedidosLoading || isPedidosManuaisLoading;
 
   // Filtros UI
+  const [anoLetivoSel, setAnoLetivoSel] = React.useState<string | null>(null)
   const [busca, setBusca]               = React.useState('')
   const [filtroView, setFiltroView]     = React.useState<FiltroView>('todos')
-  const [filtroAno, setFiltroAno]       = React.useState(new Date().getFullYear().toString())
+  const [filtroAno, setFiltroAno]       = React.useState('')
   const [filtroTurma, setFiltroTurma]   = React.useState('')
   const [filtroEvento, setFiltroEvento] = React.useState('')
   const [filtroSegmento, setFiltroSeg]  = React.useState('')
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const anoParam = (params.get('ano') || '').trim()
+    if (anoParam === 'todos') {
+      setAnoLetivoSel('todos')
+      setFiltroAno('')
+    } else if (/^\d{4}$/.test(anoParam)) {
+      setAnoLetivoSel(anoParam)
+      setFiltroAno(anoParam)
+    }
+  }, [])
   const [agrupamento, setAgrupamento]   = React.useState<FiltroAgrup>('turma')
   const [obsModal, setObsModal]         = React.useState<string | null>(null)
   const [obsTexto, setObsTexto]         = React.useState('')
@@ -266,6 +277,7 @@ export default function PedidosLivrosPage() {
     alunoId?: string
     turmaId?: string
     turma?: string
+    anoLetivo?: string
     eventoDescricao: string
     eventoId?: string
     valor: number
@@ -300,6 +312,9 @@ export default function PedidosLivrosPage() {
           id: `alu-${alu.id}-p-${p.num ?? p.codigo ?? `idx-${i}`}`,
           aluno: alu.nome,
           alunoId: alu.id,
+          turmaId: p.turmaId || p.turma_id,
+          turma: p.turma,
+          anoLetivo: p.anoLetivo || p.ano_letivo || p.ano,
           eventoDescricao: desc,
           eventoId: p.eventoId,
           valor: Number(p.valor) || 0,
@@ -321,6 +336,10 @@ export default function PedidosLivrosPage() {
       .map(t => ({
         id: t.id,
         aluno: t.aluno,
+        alunoId: t.alunoId || t.dados?.alunoId,
+        turmaId: t.turmaId || t.dados?.turmaId || t.dados?.turma_id,
+        turma: t.turma || t.dados?.turma,
+        anoLetivo: t.ano || t.anoLetivo || t.dados?.anoLetivo || t.dados?.ano,
         eventoDescricao: resolverDesc({
           eventoDescricao: t.eventoDescricao, descricao: t.descricao, eventoId: t.eventoId
         }),
@@ -367,14 +386,51 @@ export default function PedidosLivrosPage() {
       const key = `${p.aluno}__${p.eventoDescricao}__${groupIdentifier}`
       
       if (!map.has(key)) {
-        const tObj = rawTurmas.find((t: any) => t.id === (p.turmaId || alu?.turma))
-        const nomeTurma = p.turma || tObj?.nome || alu?.turma || '—'
+        const explicitTurmaObj = p.turmaId ? rawTurmas.find((t: any) => String(t.id) === String(p.turmaId)) : null
+        const alunoTurmaObj = alu?.turma ? rawTurmas.find((t: any) => String(t.id) === String(alu.turma) || t.nome === alu.turma) : null
 
-        const yearFromVenc  = extractYearFromVencimento(p.vencimento)
-        const yearFromTurma = tObj?.ano ? String(tObj.ano) : ((tObj as any)?.ano_letivo ? String((tObj as any).ano_letivo) : null)
-        const yearFromAluno = alu?.anoLetivo ? String(alu.anoLetivo) : ((alu as any)?.ano_letivo ? String((alu as any).ano_letivo) : null)
-        const yearFromParc  = (p as any).anoLetivo ? String((p as any).anoLetivo) : ((p as any).ano_letivo ? String((p as any).ano_letivo) : null)
-        const anoLetivoCalculado = yearFromParc || yearFromTurma || yearFromAluno || yearFromVenc || new Date().getFullYear().toString()
+        const studentYearsSet = new Set<string>()
+        const hist = alu?.historicoTurmas || alu?.dados?.historicoTurmas || []
+        if (Array.isArray(hist)) {
+          for (const h of hist) {
+            const y = extractYearFromVencimento(h?.anoLetivo || h?.ano)
+            if (y) studentYearsSet.add(y)
+          }
+        }
+        const yAlunoTurma = extractYearFromVencimento(alunoTurmaObj?.ano ?? (alunoTurmaObj as any)?.ano_letivo)
+        if (yAlunoTurma) studentYearsSet.add(yAlunoTurma)
+        const yAlunoRoot = extractYearFromVencimento(alu?.anoLetivo ?? (alu as any)?.ano_letivo ?? alu?.dados?.anoLetivo)
+        if (yAlunoRoot) studentYearsSet.add(yAlunoRoot)
+        const studentYears = Array.from(studentYearsSet)
+
+        const yearFromParc = extractYearFromVencimento((p as any).anoLetivo || (p as any).ano_letivo || (p as any).ano)
+        const yearFromExplicitTurma = extractYearFromVencimento(explicitTurmaObj?.ano ?? (explicitTurmaObj as any)?.ano_letivo)
+        const yearFromVenc = extractYearFromVencimento(p.vencimento)
+        const yearFromDataLanc = extractYearFromVencimento(p.dataLancamento)
+
+        let anoLetivoCalculado = yearFromParc || yearFromExplicitTurma
+        if (!anoLetivoCalculado) {
+          if (yearFromVenc && studentYears.includes(yearFromVenc)) {
+            anoLetivoCalculado = yearFromVenc
+          } else if (studentYears.length === 1) {
+            anoLetivoCalculado = studentYears[0]
+          } else {
+            anoLetivoCalculado = yearFromVenc || yearFromDataLanc || studentYears[0] || new Date().getFullYear().toString()
+          }
+        }
+
+        let nomeTurma = p.turma || explicitTurmaObj?.nome || ''
+        if (!nomeTurma && Array.isArray(hist) && hist.length > 0) {
+          const histMatch = hist.filter((h: any) => String(h?.anoLetivo || h?.ano || '').trim() === anoLetivoCalculado)
+          if (histMatch.length > 0) {
+            const lastH = histMatch[histMatch.length - 1]
+            const tH = rawTurmas.find((t: any) => String(t.id) === String(lastH.serieTurma || lastH.turma || ''))
+            nomeTurma = tH?.nome || lastH.turmaNome || lastH.serieTurma || ''
+          }
+        }
+        if (!nomeTurma) {
+          nomeTurma = alunoTurmaObj?.nome || alu?.turma || '—'
+        }
 
         map.set(key, {
           alunoNome: p.aluno,
@@ -405,7 +461,7 @@ export default function PedidosLivrosPage() {
       }
     }
     return Array.from(map.values()).sort((a, b) => a.turma.localeCompare(b.turma) || a.alunoNome.localeCompare(b.alunoNome))
-  }, [todasParcelas, alunos])
+  }, [todasParcelas, alunos, rawTurmas])
 
   // helper: obter estado do pedido
   function getPedido(pedidoId: string) {
@@ -493,12 +549,60 @@ export default function PedidosLivrosPage() {
   }
 
   // ── Filtrar grupos ─────────────────────────────────────────────────
-  const turmas       = [...new Set(grupos.map(g => g.turma))].filter(t => t !== '—').sort()
-  const anosOficiais = (cfgCalendarioLetivo || []).map((c: any) => c.ano ? String(c.ano) : null).filter(Boolean)
-  const anosTurmas   = rawTurmas.map((t: any) => t.ano ? String(t.ano) : t.ano_letivo ? String(t.ano_letivo) : null).filter(Boolean)
-  const anosDisponiveis = [...new Set([...anosOficiais, ...grupos.map(g => g.anoLetivo), ...anosTurmas, new Date().getFullYear().toString()])].filter(Boolean).sort().reverse()
-  const eventosLista = [...new Set(grupos.map(g => g.eventoDescricao))].sort()
-  const segmentos    = [...new Set(grupos.map(g => g.segmento))].filter(Boolean).sort()
+  const { anoVigente, anosDisponiveis } = React.useMemo(
+    () =>
+      resolveSystemSchoolYears({
+        cfgCalendarioLetivo,
+        turmas: rawTurmas,
+        extraYears: grupos.map(g => g.anoLetivo),
+        fallbackYears: [],
+      }),
+    [cfgCalendarioLetivo, rawTurmas, grupos]
+  )
+
+  const resumoPorAno = React.useMemo(() => {
+    const map: Record<string, { total: number; pendentes: number; entregues: number }> = {}
+    for (const ano of anosDisponiveis) {
+      map[ano] = { total: 0, pendentes: 0, entregues: 0 }
+    }
+    for (const g of grupos) {
+      const ano = g.anoLetivo
+      if (!ano) continue
+      if (!map[ano]) map[ano] = { total: 0, pendentes: 0, entregues: 0 }
+      map[ano].total += 1
+      if (isEntregue(g.pedidoId)) map[ano].entregues += 1
+      else if (!isFeito(g.pedidoId)) map[ano].pendentes += 1
+    }
+    return map
+  }, [anosDisponiveis, grupos, pedidos])
+
+  const handleSelectAnoLetivo = (nextAno: string) => {
+    if (nextAno === 'todos' || !nextAno) {
+      setAnoLetivoSel('todos')
+      setFiltroAno('')
+    } else {
+      setAnoLetivoSel(nextAno)
+      setFiltroAno(nextAno)
+    }
+    setFiltroTurma('')
+    setFiltroEvento('')
+    setFiltroSeg('')
+    setFiltroView('todos')
+  }
+
+  const handleFiltroAnoChange = (nextAno: string) => {
+    setFiltroAno(nextAno)
+    setAnoLetivoSel(nextAno || 'todos')
+    setFiltroTurma('')
+  }
+
+  const gruposDoAno = React.useMemo(
+    () => (!filtroAno ? grupos : grupos.filter(g => g.anoLetivo === filtroAno)),
+    [grupos, filtroAno]
+  )
+  const turmas       = [...new Set(gruposDoAno.map(g => g.turma))].filter(t => t !== '—').sort()
+  const eventosLista = [...new Set(gruposDoAno.map(g => g.eventoDescricao))].sort()
+  const segmentos    = [...new Set(gruposDoAno.map(g => g.segmento))].filter(Boolean).sort()
 
   const gruposFiltrados = grupos.filter(g => {
     const matchBusca = !busca ||
@@ -574,6 +678,262 @@ export default function PedidosLivrosPage() {
   function abrirObs(pedidoId: string) {
     setObsTexto(getPedido(pedidoId)?.obs ?? '')
     setObsModal(pedidoId)
+  }
+
+  // ── VISTA 0: Seleção do Ano Letivo ─────────────────────────────────────────
+  if (anoLetivoSel === null) {
+    const waitingInitialYears =
+      isLoading &&
+      (!Array.isArray(cfgCalendarioLetivo) || cfgCalendarioLetivo.length === 0) &&
+      anosDisponiveis.length <= 1
+
+    return (
+      <div style={{ padding: '28px 32px 48px', minHeight: '78vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', animation: 'fadeIn 0.25s ease' }}>
+        <style>{`
+          .pedidos-ano-card {
+            position: relative;
+            background: hsl(var(--bg-surface));
+            border: 1.5px solid hsl(var(--border-subtle));
+            border-radius: 20px;
+            padding: 26px 34px;
+            cursor: pointer;
+            transition: transform 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            min-width: 215px;
+            box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.08);
+          }
+          .pedidos-ano-card[data-vigente="true"] {
+            border-color: #3b82f6;
+            border-width: 2px;
+          }
+          .pedidos-ano-card:hover {
+            transform: translateY(-4px);
+            border-color: #3b82f6;
+            box-shadow: 0 16px 28px -8px rgba(59, 130, 246, 0.22);
+          }
+          .pedidos-ano-card:active {
+            transform: translateY(-1px) scale(0.98);
+          }
+          .pedidos-ano-card:focus-visible,
+          .pedidos-ano-secondary-btn:focus-visible {
+            outline: 3px solid #3b82f6;
+            outline-offset: 3px;
+          }
+          .pedidos-ano-secondary-btn {
+            transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 150ms ease-out;
+          }
+          .pedidos-ano-secondary-btn:active {
+            transform: scale(0.98);
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .pedidos-ano-card,
+            .pedidos-ano-secondary-btn {
+              transition: none;
+            }
+            .pedidos-ano-card:hover,
+            .pedidos-ano-card:active,
+            .pedidos-ano-secondary-btn:active {
+              transform: none;
+            }
+          }
+        `}</style>
+
+        <div
+          aria-hidden="true"
+          style={{
+            width: 82,
+            height: 82,
+            borderRadius: 24,
+            background: 'linear-gradient(135deg, #0f172a 0%, #2563eb 100%)',
+            color: '#ffffff',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: 22,
+            boxShadow: '0 14px 34px rgba(37, 99, 235, 0.28)',
+          }}
+        >
+          <BookMarked size={40} />
+        </div>
+
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 12px',
+            borderRadius: 999,
+            background: 'rgba(59, 130, 246, 0.1)',
+            border: '1px solid rgba(59, 130, 246, 0.2)',
+            marginBottom: 12,
+          }}
+        >
+          <Sparkles size={13} style={{ color: '#3b82f6' }} aria-hidden="true" />
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 800,
+              color: '#3b82f6',
+              textTransform: 'uppercase',
+              letterSpacing: '0.8px',
+            }}
+          >
+            Logística de Materiais
+          </span>
+        </div>
+
+        <h1
+          style={{
+            fontSize: 32,
+            fontWeight: 900,
+            margin: '0 0 8px 0',
+            fontFamily: 'Outfit, sans-serif',
+            color: 'hsl(var(--text-primary))',
+            letterSpacing: '-0.6px',
+          }}
+        >
+          Pedidos de Materiais
+        </h1>
+        <p
+          style={{
+            color: 'hsl(var(--text-secondary))',
+            margin: '0 0 34px 0',
+            fontSize: 15.5,
+            maxWidth: 560,
+            lineHeight: 1.5,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>Selecione o ano letivo para entrar com os pedidos de livros e apostilas já filtrados.</span>
+          {isLoading && <Loader2 className="animate-spin" size={16} color="#3b82f6" />}
+        </p>
+
+        <div
+          style={{
+            display: 'flex',
+            gap: 18,
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+            maxWidth: 900,
+            marginBottom: 28,
+          }}
+        >
+          {waitingInitialYears ? (
+            <CardSkeleton count={3} />
+          ) : (
+            anosDisponiveis.map(ano => {
+              const stats = resumoPorAno[ano] || { total: 0, pendentes: 0, entregues: 0 }
+              const isVigente = String(ano) === String(anoVigente)
+              return (
+                <button
+                  key={ano}
+                  type="button"
+                  className="pedidos-ano-card"
+                  data-vigente={isVigente ? 'true' : 'false'}
+                  onClick={() => handleSelectAnoLetivo(ano)}
+                >
+                  {isVigente && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: -11,
+                        background: '#2563eb',
+                        color: '#ffffff',
+                        fontSize: 10,
+                        fontWeight: 800,
+                        padding: '3px 11px',
+                        borderRadius: 999,
+                        letterSpacing: '0.05em',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Vigente
+                    </span>
+                  )}
+                  <div
+                    style={{
+                      fontSize: 38,
+                      fontWeight: 900,
+                      color: '#2563eb',
+                      fontFamily: 'Outfit, sans-serif',
+                      lineHeight: 1.1,
+                    }}
+                  >
+                    {ano}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'hsl(var(--text-secondary))', fontWeight: 600 }}>
+                    {stats.total} {stats.total === 1 ? 'pedido' : 'pedidos'}
+                  </div>
+                  {stats.total > 0 && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+                      {stats.pendentes > 0 && (
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            background: 'rgba(245, 158, 11, 0.14)',
+                            color: '#d97706',
+                          }}
+                        >
+                          {stats.pendentes} pendente{stats.pendentes > 1 ? 's' : ''}
+                        </span>
+                      )}
+                      {stats.entregues > 0 && (
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            background: 'rgba(16, 185, 129, 0.14)',
+                            color: '#059669',
+                          }}
+                        >
+                          {stats.entregues} entregue{stats.entregues > 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </button>
+              )
+            })
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="pedidos-ano-secondary-btn"
+            onClick={() => handleSelectAnoLetivo('todos')}
+            style={{
+              padding: '10px 18px',
+              borderRadius: 12,
+              border: '1px solid hsl(var(--border-default))',
+              background: 'hsl(var(--bg-surface))',
+              color: 'hsl(var(--text-primary))',
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+            }}
+          >
+            <Calendar size={15} color="#3b82f6" aria-hidden="true" />
+            Ver Todos os Anos ({grupos.length} pedidos)
+          </button>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -1033,11 +1393,55 @@ export default function PedidosLivrosPage() {
       {/* Cabeçalho da Página */}
       <div className="pedidos-header">
         <div className="pedidos-header-left">
+          <button
+            type="button"
+            onClick={() => setAnoLetivoSel(null)}
+            aria-label="Voltar para seleção de ano letivo"
+            title="Trocar ano letivo"
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 12,
+              border: '1px solid hsl(var(--border-subtle))',
+              background: 'hsl(var(--bg-surface))',
+              color: 'hsl(var(--text-secondary))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <ArrowLeft size={18} />
+          </button>
           <div className="pedidos-header-icon">
             <BookMarked size={24} />
           </div>
           <div>
-            <h1 className="page-title" style={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', margin: 0 }}>Pedidos de Materiais</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <h1 className="page-title" style={{ fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', margin: 0 }}>Pedidos de Materiais</h1>
+              <button
+                type="button"
+                onClick={() => setAnoLetivoSel(null)}
+                title="Clique para trocar o ano letivo"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '4px 10px',
+                  borderRadius: 9,
+                  background: 'rgba(59, 130, 246, 0.1)',
+                  border: '1px solid rgba(59, 130, 246, 0.25)',
+                  color: '#2563eb',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                <Calendar size={13} />
+                {filtroAno ? `Ano Letivo ${filtroAno}` : 'Todos os Anos'}
+              </button>
+            </div>
             <p className="page-subtitle" style={{ fontSize: 13, opacity: 0.75, margin: '2px 0 0 0' }}>
               Rastreamento completo desde o lançamento financeiro até a entrega ao aluno.
             </p>
@@ -1228,7 +1632,7 @@ export default function PedidosLivrosPage() {
             <div className="pedidos-selects-container">
               {/* Ano Letivo */}
               <div style={{ flex: '0 0 125px', minWidth: 110 }}>
-                <select className="pedidos-select" value={filtroAno} onChange={e => setFiltroAno(e.target.value)}>
+                <select className="pedidos-select" value={filtroAno} onChange={e => handleFiltroAnoChange(e.target.value)}>
                   <option value="">Todos os anos</option>
                   {anosDisponiveis.map(a => <option key={String(a)} value={a || ""}>{a}</option>)}
                 </select>
@@ -1259,11 +1663,17 @@ export default function PedidosLivrosPage() {
               </div>
 
               {/* Botão Limpar Filtros */}
-              {(busca || (filtroAno && filtroAno !== new Date().getFullYear().toString()) || filtroTurma || filtroEvento || filtroSegmento || filtroView !== 'todos') && (
+              {(busca || filtroTurma || filtroEvento || filtroSegmento || filtroView !== 'todos') && (
                 <button
                   className="btn btn-ghost btn-sm pedidos-btn-clear"
-                  onClick={() => { setBusca(''); setFiltroAno(new Date().getFullYear().toString()); setFiltroTurma(''); setFiltroEvento(''); setFiltroSeg(''); setFiltroView('todos') }}
-                  title="Resetar todos os filtros"
+                  onClick={() => {
+                    setBusca('')
+                    setFiltroTurma('')
+                    setFiltroEvento('')
+                    setFiltroSeg('')
+                    setFiltroView('todos')
+                  }}
+                  title="Resetar filtros desta visualização"
                 >
                   <RotateCcw size={12} />
                   <span>Limpar</span>
@@ -2333,12 +2743,15 @@ export default function PedidosLivrosPage() {
                       <div
                         key={a.id}
                         onMouseDown={() => {
+                          const preferredTurma =
+                            (filtroAno && turmas.find((t: any) => String(t.nome || '').includes(filtroAno))) ||
+                            (turmas.length === 1 ? turmas[0] : null)
                           setNovoPedidoForm(p => ({
                             ...p, 
                             alunoId: a.id, 
                             turmasDisponiveis: turmas,
-                            turmaId: turmas.length === 1 ? turmas[0].id : '',
-                            turma: turmas.length === 1 ? turmas[0].nome : ''
+                            turmaId: preferredTurma ? preferredTurma.id : '',
+                            turma: preferredTurma ? preferredTurma.nome : ''
                           }))
                           setBuscaAluno(`${a.nome}`)
                           setShowBuscaAluno(false)
@@ -2407,6 +2820,10 @@ export default function PedidosLivrosPage() {
                  const al = (alunos || []).find(a => a.id === novoPedidoForm.alunoId)
                  if (al) {
                    const pedidoId = `man-${Date.now()}`
+                   const selTurmaObj = rawTurmas.find((t: any) => String(t.id) === String(novoPedidoForm.turmaId))
+                   const anoManual = selTurmaObj?.ano
+                     ? String(selTurmaObj.ano).trim()
+                     : (filtroAno || anoVigente || new Date().getFullYear().toString())
                    const novo: ParcelaUnificada = {
                      id: pedidoId,
                      aluno: al.nome,
@@ -2414,8 +2831,9 @@ export default function PedidosLivrosPage() {
                      eventoDescricao: novoPedidoForm.eventoDescricao,
                      turmaId: novoPedidoForm.turmaId,
                      turma: novoPedidoForm.turma,
+                     anoLetivo: anoManual,
                      valor: 0,
-                     vencimento: new Date().toISOString().slice(0,10),
+                     vencimento: new Date().toISOString().slice(0, 10),
                      dataLancamento: new Date().toISOString()
                    }
                    setPedidosManuais(prev => [...prev, novo])

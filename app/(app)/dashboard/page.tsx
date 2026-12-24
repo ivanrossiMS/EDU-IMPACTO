@@ -7,6 +7,7 @@ import { useData, Tarefa } from '@/lib/dataContext'
 import { useApp } from '@/lib/context'
 import { resolveUserPerfil, isDashboardCardHidden } from '@/lib/auth/moduleRouting'
 import { canUserViewExclusiveEvent } from '@/lib/calendarEventUtils'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { 
   Users, AlertTriangle, GraduationCap, UserPlus,
   Calendar as CalendarIcon, ClipboardCheck, BookMarked,
@@ -97,6 +98,37 @@ const PATHS = {
   orange: "M 0 19 C 15 24, 26 12, 42 21 S 60 26, 74 14 S 86 19, 96 10"
 }
 
+const getOcorrenciaAno = (o: any, turmasList: any[] = []): string => {
+  if (!o) return ''
+  const directAno = o.ano || o.ano_letivo || o.dados?.ano || o.dados?.ano_letivo || o.dados?.anoLetivo
+  if (directAno && /^\d{4}$/.test(String(directAno).trim())) {
+    return String(directAno).trim()
+  }
+  const tId = String(o.turma_id || o.turmaId || o.dados?.turma_id || o.dados?.turmaId || '').trim()
+  if (tId && Array.isArray(turmasList)) {
+    const t = turmasList.find((item: any) => String(item.id) === tId)
+    if (t?.ano && /^\d{4}$/.test(String(t.ano).trim())) return String(t.ano).trim()
+  }
+  const oTurma = String(o.turma || o.dados?.turma || '').trim()
+  if (oTurma && Array.isArray(turmasList)) {
+    const t = turmasList.find((item: any) => String(item.id) === oTurma)
+    if (t?.ano && /^\d{4}$/.test(String(t.ano).trim())) return String(t.ano).trim()
+  }
+  const d = String(o.data || o.dados?.data || '').trim()
+  if (d) {
+    const mIso = d.match(/^(\d{4})-\d{2}-\d{2}/)
+    if (mIso) return mIso[1]
+    const mBr = d.match(/^\d{2}\/\d{2}\/(\d{4})/)
+    if (mBr) return mBr[1]
+  }
+  const c = String(o.created_at || o.createdAt || '').trim()
+  if (c) {
+    const m = c.match(/^(\d{4})/)
+    if (m) return m[1]
+  }
+  return ''
+}
+
 export default function DashboardPage() {
   const { currentUser, currentUserPerfil, hydrated } = useApp()
   const hoje = new Date()
@@ -134,14 +166,30 @@ export default function DashboardPage() {
   const [apenasMinhasTarefas, setApenasMinhasTarefas] = useState(true)
   const [engRoleFocus, setEngRoleFocus] = useState<'colab' | 'alunos' | 'resps' | null>(null)
 
+  // ── Ano Letivo Vigente ───────────────────────────────────────────────
+  const { anoVigente } = useMemo(
+    () => resolveSystemSchoolYears({ cfgCalendarioLetivo, turmas, fallbackYears: [] }),
+    [cfgCalendarioLetivo, turmas]
+  )
+  const pedidosSummaryUrl =
+    Array.isArray(cfgCalendarioLetivo) && cfgCalendarioLetivo.length > 0
+      ? `/api/administrativo/pedidos-summary?ano=${encodeURIComponent(anoVigente)}`
+      : '/api/administrativo/pedidos-summary'
+  const pedidosQueryKey =
+    Array.isArray(cfgCalendarioLetivo) && cfgCalendarioLetivo.length > 0 ? anoVigente : 'vigente'
+
   // ── Data for Stats
   const { data: aniversariantesList, isLoading: loadAniv } = useApiQuery<any[]>(['dash-aniversariantes'], '/api/alunos/aniversariantes', {}, { staleTime: 120_000 })
-  const { data: ordersData, isLoading: loadOrders } = useApiQuery<any>(['dash-pedidos-summary'], '/api/administrativo/pedidos-summary', {}, { staleTime: 60000 })
+  const { data: ordersData, isLoading: loadOrders } = useApiQuery<any>(['dash-pedidos-summary', pedidosQueryKey], pedidosSummaryUrl, {}, { staleTime: 30_000 })
   const ordersSummary = ordersData || { totalOrders: 0, totalValue: 0, entregueCount: 0, preparadoCount: 0, pendenteCount: 0, recentOrders: [] }
 
-  // ── Ocorrências (reutiliza dados já carregados pelo DataProvider para evitar request duplicado)
-  const ocorrencias: any[] = Array.isArray(contextOcorrencias) ? contextOcorrencias : []
-  const loadOcorr = loadContext && ocorrencias.length === 0
+  // ── Ocorrências (reutiliza dados já carregados pelo DataProvider, filtradas pelo ano letivo vigente)
+  const rawOcorrencias: any[] = Array.isArray(contextOcorrencias) ? contextOcorrencias : []
+  const ocorrencias = useMemo(
+    () => rawOcorrencias.filter((o: any) => getOcorrenciaAno(o, turmas) === anoVigente),
+    [rawOcorrencias, turmas, anoVigente]
+  )
+  const loadOcorr = loadContext && rawOcorrencias.length === 0
 
   // ── KPI principal (server-side aggregated)
   const { data: kpiData, isLoading: loadKpis } = useApiQuery<any>(
@@ -299,8 +347,8 @@ export default function DashboardPage() {
       borderTint: 'rgba(249, 115, 22, 0.24)',
       glow: 'rgba(234, 88, 12, 0.22)',
       iconGradient: 'linear-gradient(135deg, #c2410c 0%, #ea580c 55%, #f59e0b 100%)',
-      sub: 'Registradas', 
-      href: '/academico/ocorrencias',
+      sub: `Ano letivo ${anoVigente}`, 
+      href: `/academico/ocorrencias?ano=${encodeURIComponent(anoVigente)}`,
       path: PATHS.orange,
       gradient: 'linear-gradient(90deg, #c2410c 0%, #f97316 50%, #fbbf24 100%)'
     },
@@ -566,12 +614,12 @@ export default function DashboardPage() {
                     Pedido de Livros/Apostilas
                   </span>
                 </div>
-                <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.85)', fontWeight: 600 }}>Controle e logística de materiais</div>
+                <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.85)', fontWeight: 600 }}>Controle e logística de materiais • {anoVigente}</div>
               </div>
             </div>
 
             <Link 
-              href="/administrativo/pedidos-livros" 
+              href={`/administrativo/pedidos-livros?ano=${encodeURIComponent(anoVigente)}`} 
               style={{ 
                 fontSize: '12px', 
                 color: '#ffffff', 
@@ -641,7 +689,7 @@ export default function DashboardPage() {
                         </div>
                         <div className="dashboard-book-stat-value" style={{ color: '#0f172a' }}>{total}</div>
                         <div style={{ fontSize: '10.5px', fontWeight: 600, color: '#64748b', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          Materiais no ano
+                          Materiais em {anoVigente}
                         </div>
                       </div>
                       <div style={{
@@ -956,10 +1004,18 @@ export default function DashboardPage() {
                             <CheckCircle2 size={18} strokeWidth={2.3} />
                           </div>
                           <div style={{ fontSize: '12.5px', fontWeight: 800, color: 'hsl(var(--text-primary))' }}>
-                            {filtroPedidos === 'pendentes' ? 'Nenhum pedido pendente!' : 'Nenhum registro neste filtro'}
+                            {total === 0
+                              ? `Nenhum pedido registrado em ${anoVigente}`
+                              : filtroPedidos === 'pendentes'
+                                ? 'Nenhum pedido pendente!'
+                                : 'Nenhum registro neste filtro'}
                           </div>
                           <div style={{ fontSize: '11px', color: 'hsl(var(--text-secondary))', fontWeight: 600 }}>
-                            {filtroPedidos === 'pendentes' ? 'Todos os materiais já foram solicitados ou entregues.' : 'Experimente selecionar outra categoria acima.'}
+                            {total === 0
+                              ? `Os lançamentos de livros e apostilas de ${anoVigente} aparecerão aqui.`
+                              : filtroPedidos === 'pendentes'
+                                ? 'Todos os materiais já foram solicitados ou entregues.'
+                                : 'Experimente selecionar outra categoria acima.'}
                           </div>
                         </div>
                       ) : (
@@ -972,7 +1028,7 @@ export default function DashboardPage() {
 
                           return (
                             <Link
-                              href="/administrativo/pedidos-livros"
+                              href={`/administrativo/pedidos-livros?ano=${encodeURIComponent(anoVigente)}`}
                               key={o.id}
                               className="dashboard-order-row"
                               style={{ borderLeft: `3.5px solid ${statusColor}` }}
@@ -1101,7 +1157,7 @@ export default function DashboardPage() {
 
                   {/* ── Footer CTA Ultra Moderno ─────────────────────────── */}
                   <Link
-                    href="/administrativo/pedidos-livros"
+                    href={`/administrativo/pedidos-livros?ano=${encodeURIComponent(anoVigente)}`}
                     style={{
                       marginTop: 'auto',
                       width: '100%',
@@ -1748,11 +1804,11 @@ export default function DashboardPage() {
                       </span>
                     )}
                   </div>
-                  <div className="dashboard-header-subtitle">Registros e ciência disciplinar</div>
+                  <div className="dashboard-header-subtitle">Registros e ciência disciplinar • {anoVigente}</div>
                 </div>
               </div>
 
-              <Link href="/academico/ocorrencias" className="dashboard-header-cta">
+              <Link href={`/academico/ocorrencias?ano=${encodeURIComponent(anoVigente)}`} className="dashboard-header-cta">
                 <span>Ver todas</span>
                 <ArrowUpRight size={13} strokeWidth={2.5} />
               </Link>
@@ -1850,7 +1906,7 @@ export default function DashboardPage() {
                               transition={{ duration: 0.32, delay: 0.08 + idx * 0.06, ease: [0.16, 1, 0.3, 1] }}
                             >
                               <Link
-                                href="/academico/ocorrencias"
+                                href={`/academico/ocorrencias?ano=${encodeURIComponent(anoVigente)}&id=${encodeURIComponent(String(oc.id))}`}
                                 className={`dashboard-ocorr-card ${isConfirmada ? 'is-confirmed' : 'is-pending'}`}
                                 style={{ borderLeft: `4px solid ${accentBorder}` }}
                               >
