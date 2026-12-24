@@ -36,11 +36,63 @@ export async function GET(request: Request) {
 
     const filtered = (data || []).filter((l: any) => {
       if (!q) return true
-      const hay = `${l.responsavel_nome || ''} ${l.aluno_nome || ''} ${l.telefone || ''} ${l.serie_interesse || ''} ${l.email || ''}`.toLowerCase()
+      const hay = `${l.responsavel_nome || ''} ${l.aluno_nome || ''} ${l.telefone || ''} ${l.serie_interesse || ''} ${l.email || ''} ${l.origem || ''}`.toLowerCase()
       return hay.includes(q)
     })
 
-    return NextResponse.json({ migrationRequired: false, leads: filtered })
+    // Enriquece leads com visitas agendadas e resumo da conversa vinculada
+    const leadIds = filtered.map((l: any) => l.id).filter(Boolean)
+    const convIds = Array.from(new Set(filtered.map((l: any) => l.conversation_id).filter(Boolean)))
+    const phones = Array.from(new Set(filtered.map((l: any) => l.telefone).filter(Boolean)))
+
+    let allVisits: any[] = []
+    let allConvs: any[] = []
+
+    if (filtered.length > 0) {
+      const orVisitParts: string[] = []
+      if (leadIds.length > 0) orVisitParts.push(`lead_id.in.(${leadIds.join(',')})`)
+      if (convIds.length > 0) orVisitParts.push(`conversation_id.in.(${convIds.join(',')})`)
+      if (phones.length > 0) {
+        const safePhones = phones.map((p) => `"${String(p).replace(/"/g, '')}"`).join(',')
+        orVisitParts.push(`telefone.in.(${safePhones})`)
+      }
+
+      const [visitsRes, convsRes] = await Promise.all([
+        orVisitParts.length > 0
+          ? supabase
+              .from('atendimento_ia_visits')
+              .select('*')
+              .or(orVisitParts.join(','))
+              .order('scheduled_date', { ascending: false })
+              .order('scheduled_time', { ascending: false })
+          : Promise.resolve({ data: [] as any[] }),
+        convIds.length > 0
+          ? supabase
+              .from('atendimento_ia_conversations')
+              .select('id, channel, status, ai_status, last_message_at, last_message_preview, memoria_resumo, phone_e164')
+              .in('id', convIds)
+          : Promise.resolve({ data: [] as any[] }),
+      ])
+      allVisits = visitsRes.data || []
+      allConvs = convsRes.data || []
+    }
+
+    const convById = new Map<string, any>(allConvs.map((c) => [c.id, c]))
+    const enriched = filtered.map((lead: any) => {
+      const leadVisits = allVisits.filter(
+        (v) =>
+          (v.lead_id && v.lead_id === lead.id) ||
+          (lead.conversation_id && v.conversation_id && v.conversation_id === lead.conversation_id) ||
+          (lead.telefone && v.telefone && v.telefone === lead.telefone)
+      )
+      return {
+        ...lead,
+        visits: leadVisits,
+        conversation: lead.conversation_id ? convById.get(lead.conversation_id) || null : null,
+      }
+    })
+
+    return NextResponse.json({ migrationRequired: false, leads: enriched })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Erro ao carregar CRM' }, { status: 500 })
   }
@@ -55,9 +107,35 @@ export async function POST(request: Request) {
     const body = await request.json()
     const phone = normalizePhoneE164(body.telefone || '')
 
+    let resolvedContactId: string | null = body.contact_id || null
+    let resolvedConversationId: string | null = body.conversation_id || null
+
+    // Auto-vincula contato e conversa existentes pelo telefone se não informados
+    if (phone && (!resolvedContactId || !resolvedConversationId)) {
+      if (!resolvedContactId) {
+        const { data: contactRow } = await supabase
+          .from('atendimento_ia_contacts')
+          .select('id')
+          .eq('phone_e164', phone)
+          .maybeSingle()
+        if (contactRow?.id) resolvedContactId = contactRow.id
+      }
+      if (!resolvedConversationId) {
+        const { data: convRow } = await supabase
+          .from('atendimento_ia_conversations')
+          .select('id')
+          .eq('phone_e164', phone)
+          .neq('status', 'archived')
+          .order('last_message_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (convRow?.id) resolvedConversationId = convRow.id
+      }
+    }
+
     const payload = {
-      contact_id: body.contact_id || null,
-      conversation_id: body.conversation_id || null,
+      contact_id: resolvedContactId,
+      conversation_id: resolvedConversationId,
       responsavel_nome: String(body.responsavel_nome || '').trim(),
       telefone: phone,
       email: String(body.email || '').trim(),
@@ -90,6 +168,25 @@ export async function POST(request: Request) {
       .single()
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+
+    // Sincroniza estágio na conversa vinculada e amarra visitas órfãs desse telefone/conversa
+    if (resolvedConversationId) {
+      await supabase
+        .from('atendimento_ia_conversations')
+        .update({ lead_stage: data.stage })
+        .eq('id', resolvedConversationId)
+      await supabase
+        .from('atendimento_ia_visits')
+        .update({ lead_id: data.id })
+        .eq('conversation_id', resolvedConversationId)
+        .is('lead_id', null)
+    } else if (phone) {
+      await supabase
+        .from('atendimento_ia_visits')
+        .update({ lead_id: data.id })
+        .eq('telefone', phone)
+        .is('lead_id', null)
+    }
 
     await recordAtendimentoAudit({
       actorType: 'staff',

@@ -45,11 +45,39 @@ export async function PATCH(
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 
-    if (updates.status === 'realizada' && visit?.lead_id) {
-      await supabase
-        .from('atendimento_ia_leads')
-        .update({ stage: 'visita_realizada' })
-        .eq('id', visit.lead_id)
+    if (updates.status === 'realizada') {
+      if (visit?.lead_id) {
+        await supabase
+          .from('atendimento_ia_leads')
+          .update({ stage: 'visita_realizada' })
+          .eq('id', visit.lead_id)
+      } else if (visit?.conversation_id) {
+        await supabase
+          .from('atendimento_ia_leads')
+          .update({ stage: 'visita_realizada' })
+          .eq('conversation_id', visit.conversation_id)
+      }
+      if (visit?.conversation_id) {
+        await supabase
+          .from('atendimento_ia_conversations')
+          .update({ lead_stage: 'visita_realizada' })
+          .eq('id', visit.conversation_id)
+      }
+    } else if (updates.status === 'confirmada' || updates.status === 'agendada') {
+      if (visit?.lead_id) {
+        await supabase
+          .from('atendimento_ia_leads')
+          .update({ stage: 'visita_agendada', temperature: 'quente' })
+          .eq('id', visit.lead_id)
+          .in('stage', ['novo_lead', 'qualificado_ia', 'proposta_enviada'])
+      }
+      if (visit?.conversation_id) {
+        await supabase
+          .from('atendimento_ia_conversations')
+          .update({ lead_stage: 'visita_agendada' })
+          .eq('id', visit.conversation_id)
+          .in('lead_stage', ['novo_lead', 'qualificado_ia', 'proposta_enviada'])
+      }
     }
 
     await recordAtendimentoAudit({

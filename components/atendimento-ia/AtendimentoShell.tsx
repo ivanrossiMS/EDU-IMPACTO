@@ -80,6 +80,9 @@ export function AtendimentoShell({
         flexDirection: 'column',
         gap: 16,
         minHeight: 'calc(100dvh - 110px)',
+        minWidth: 0,
+        width: '100%',
+        maxWidth: '100%',
       }}
     >
       {/* Cabeçalho do Módulo + Subnavegação */}
@@ -171,19 +174,10 @@ export function AtendimentoShell({
           )}
         </div>
 
-        {/* Navegação horizontal com scroll em telas menores (sem quebra de linha) */}
+        {/* Navegação responsiva sem overflow horizontal da página */}
         <nav
           aria-label="Navegação do Atendimento IA"
-          className="no-scrollbar"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            overflowX: 'auto',
-            paddingBottom: 2,
-            borderTop: '1px solid hsl(var(--border-subtle))',
-            paddingTop: 10,
-          }}
+          className="aia-shell-nav"
         >
           {NAV_TABS.map((tab) => {
             const Icon = tab.icon
@@ -195,28 +189,7 @@ export function AtendimentoShell({
                 key={tab.href}
                 href={tab.href}
                 aria-current={active ? 'page' : undefined}
-                style={{
-                  flex: 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 7,
-                  padding: '8px 13px',
-                  borderRadius: 11,
-                  fontSize: 12.5,
-                  fontWeight: active ? 700 : 600,
-                  textDecoration: 'none',
-                  whiteSpace: 'nowrap',
-                  minHeight: 36,
-                  transition: 'all 0.18s ease',
-                  color: active ? '#fff' : 'hsl(var(--text-secondary))',
-                  background: active
-                    ? 'linear-gradient(135deg, #2563eb 0%, #7c3aed 100%)'
-                    : 'hsl(var(--bg-elevated))',
-                  border: active
-                    ? '1px solid rgba(99, 102, 241, 0.5)'
-                    : '1px solid hsl(var(--border-subtle))',
-                  boxShadow: active ? '0 4px 14px rgba(59, 130, 246, 0.25)' : 'none',
-                }}
+                className={`aia-shell-tab ${active ? 'is-active' : ''}`}
               >
                 <Icon size={14} />
                 <span>{tab.label}</span>
@@ -225,6 +198,45 @@ export function AtendimentoShell({
           })}
         </nav>
       </header>
+
+      <style jsx global>{`
+        .aia-shell-nav {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+          border-top: 1px solid hsl(var(--border-subtle));
+          padding-top: 10px;
+          min-width: 0;
+        }
+        .aia-shell-tab {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          padding: 7px 13px;
+          border-radius: 11px;
+          font-size: 12.5px;
+          font-weight: 600;
+          text-decoration: none;
+          white-space: nowrap;
+          min-height: 36px;
+          transition: all 0.16s ease;
+          color: hsl(var(--text-secondary));
+          background: hsl(var(--bg-elevated));
+          border: 1px solid hsl(var(--border-subtle));
+        }
+        .aia-shell-tab:hover {
+          color: hsl(var(--text-primary));
+          border-color: hsl(var(--border-default));
+        }
+        .aia-shell-tab.is-active {
+          font-weight: 700;
+          color: #fff;
+          background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+          border-color: rgba(99, 102, 241, 0.55);
+          box-shadow: 0 4px 14px rgba(59, 130, 246, 0.25);
+        }
+      `}</style>
 
       {/* Banner de Migração SQL caso as tabelas ainda não tenham sido criadas no Supabase remoto */}
       {migrationRequired && (
@@ -302,7 +314,7 @@ export function AtendimentoShell({
       )}
 
       {/* Conteúdo Principal */}
-      <div style={{ flex: 1, minHeight: 0 }}>{children}</div>
+      <div style={{ flex: 1, minHeight: 0, minWidth: 0, width: '100%' }}>{children}</div>
     </div>
   )
 }

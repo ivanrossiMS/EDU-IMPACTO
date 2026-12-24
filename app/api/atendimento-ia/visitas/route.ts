@@ -91,12 +91,83 @@ export async function POST(request: Request) {
     }
 
     const phone = normalizePhoneE164(body.telefone || '')
+    let resolvedContactId: string | null = body.contact_id || null
+    let resolvedConversationId: string | null = body.conversation_id || null
+    let resolvedLeadId: string | null = body.lead_id || null
+
+    if (phone && (!resolvedContactId || !resolvedConversationId)) {
+      if (!resolvedContactId) {
+        const { data: contactRow } = await supabase
+          .from('atendimento_ia_contacts')
+          .select('id')
+          .eq('phone_e164', phone)
+          .maybeSingle()
+        if (contactRow?.id) resolvedContactId = contactRow.id
+      }
+      if (!resolvedConversationId) {
+        const { data: convRow } = await supabase
+          .from('atendimento_ia_conversations')
+          .select('id')
+          .eq('phone_e164', phone)
+          .neq('status', 'archived')
+          .order('last_message_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (convRow?.id) resolvedConversationId = convRow.id
+      }
+    }
+
+    if (!resolvedLeadId && resolvedConversationId) {
+      const { data: leadByConv } = await supabase
+        .from('atendimento_ia_leads')
+        .select('id')
+        .eq('conversation_id', resolvedConversationId)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (leadByConv?.id) resolvedLeadId = leadByConv.id
+    }
+
+    if (!resolvedLeadId && phone) {
+      const { data: leadByPhone } = await supabase
+        .from('atendimento_ia_leads')
+        .select('id')
+        .eq('telefone', phone)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (leadByPhone?.id) resolvedLeadId = leadByPhone.id
+    }
+
+    if (!resolvedLeadId) {
+      const { data: createdLead } = await supabase
+        .from('atendimento_ia_leads')
+        .insert({
+          contact_id: resolvedContactId,
+          conversation_id: resolvedConversationId,
+          responsavel_nome: String(body.responsavel_nome).trim(),
+          telefone: phone,
+          email: String(body.email || '').trim(),
+          aluno_nome: String(body.aluno_nome || '').trim(),
+          serie_interesse: String(body.serie_interesse || '').trim(),
+          unidade: String(body.unidade || 'Unidade Centro').trim(),
+          stage: 'visita_agendada',
+          temperature: 'quente',
+          score_ia: 85,
+          origem: 'Visita Agendada',
+          notas: body.notes ? `Visita em ${body.scheduled_date} às ${body.scheduled_time}. ${String(body.notes).trim()}` : '',
+        })
+        .select('id')
+        .single()
+      if (createdLead?.id) resolvedLeadId = createdLead.id
+    }
+
     const { data: visit, error } = await supabase
       .from('atendimento_ia_visits')
       .insert({
-        lead_id: body.lead_id || null,
-        conversation_id: body.conversation_id || null,
-        contact_id: body.contact_id || null,
+        lead_id: resolvedLeadId,
+        conversation_id: resolvedConversationId,
+        contact_id: resolvedContactId,
         responsavel_nome: String(body.responsavel_nome).trim(),
         telefone: phone,
         email: String(body.email || '').trim(),
@@ -117,17 +188,17 @@ export async function POST(request: Request) {
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 
-    if (visit.lead_id) {
+    if (resolvedLeadId) {
       await supabase
         .from('atendimento_ia_leads')
         .update({ stage: 'visita_agendada', temperature: 'quente' })
-        .eq('id', visit.lead_id)
+        .eq('id', resolvedLeadId)
     }
-    if (visit.conversation_id) {
+    if (resolvedConversationId) {
       await supabase
         .from('atendimento_ia_conversations')
         .update({ lead_stage: 'visita_agendada' })
-        .eq('id', visit.conversation_id)
+        .eq('id', resolvedConversationId)
     }
 
     await recordAtendimentoAudit({

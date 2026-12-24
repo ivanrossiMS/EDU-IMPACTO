@@ -1160,7 +1160,15 @@ export async function processConversationAiTurn(
               })
               .select('id')
               .single()
-            if (newLead?.id) currentLeadId = newLead.id
+            if (newLead?.id) {
+              currentLeadId = newLead.id
+              // Vincula eventuais visitas anteriores da mesma conversa a este lead
+              await supabase
+                .from('atendimento_ia_visits')
+                .update({ lead_id: newLead.id })
+                .eq('conversation_id', conversationId)
+                .is('lead_id', null)
+            }
           }
 
           toolCallsExecuted.push({
@@ -1183,6 +1191,9 @@ export async function processConversationAiTurn(
             scheduledTime: args.scheduled_time,
             notes: args.notes,
           })
+          if (visitRes.ok && visitRes.visit?.lead_id && !currentLeadId) {
+            currentLeadId = visitRes.visit.lead_id
+          }
           toolCallsExecuted.push({
             name: fnName,
             summary: visitRes.ok ? `Agendada ${args.scheduled_date} ${args.scheduled_time}` : visitRes.message,

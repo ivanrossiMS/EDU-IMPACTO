@@ -173,6 +173,16 @@ export interface AtendimentoLead {
   dados: Record<string, any>
   created_at: string
   updated_at: string
+  visits?: AtendimentoVisit[]
+  conversation?: {
+    id: string
+    channel: ConversationChannel
+    status: ConversationStatus
+    ai_status: AiStatus
+    last_message_at: string
+    last_message_preview: string
+    memoria_resumo: string
+  } | null
 }
 
 export interface AtendimentoVisit {

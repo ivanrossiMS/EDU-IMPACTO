@@ -95,7 +95,12 @@ export function AtendimentoInbox() {
   const [loadingList, setLoadingList] = useState(true)
   const [conversations, setConversations] = useState<AtendimentoConversation[]>([])
   const [departments, setDepartments] = useState<AtendimentoDepartment[]>([])
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('conversationId')
+    }
+    return null
+  })
 
   const [filterStatus, setFilterStatus] = useState<string>('todos')
   const [filterAi, setFilterAi] = useState<string>('todos')
@@ -562,13 +567,15 @@ export function AtendimentoInbox() {
         style={{
           display: 'grid',
           gridTemplateColumns: isTabletOrMobile
-            ? '1fr'
+            ? 'minmax(0, 1fr)'
             : isDesktopWide
-              ? '330px minmax(0, 1fr) 330px'
-              : '300px minmax(0, 1fr)',
+              ? 'minmax(290px, 325px) minmax(0, 1fr) minmax(290px, 330px)'
+              : 'minmax(270px, 300px) minmax(0, 1fr)',
           gap: 14,
           height: isTabletOrMobile ? 'calc(100dvh - 210px)' : 'calc(100dvh - 245px)',
           minHeight: 540,
+          width: '100%',
+          minWidth: 0,
         }}
       >
         {/* ─── COLUNA 1: LISTA DE CONVERSAS ───────────────────────────── */}
@@ -1417,7 +1424,7 @@ export function AtendimentoInbox() {
                       value={composerText}
                       onChange={(e) => setComposerText(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
+                        if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing) {
                           e.preventDefault()
                           handleSendMessage()
                         }

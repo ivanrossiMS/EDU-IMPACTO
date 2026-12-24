@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   Database,
   Upload,
@@ -14,9 +14,12 @@ import {
   Mic,
   Sparkles,
   X,
-  Check,
   ExternalLink,
   Loader2,
+  BookOpen,
+  Layers,
+  Send,
+  RefreshCw,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
 import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
@@ -24,13 +27,44 @@ import { toast } from 'sonner'
 import { AtendimentoShell } from '@/components/atendimento-ia/AtendimentoShell'
 import { AtendimentoKbItem, AtendimentoMediaKitItem } from '@/lib/atendimento-ia/types'
 
+function setupDialogLightDismiss(dialog: HTMLDialogElement | null, onDismiss: () => void) {
+  if (!dialog) return () => {}
+  const handleClose = () => onDismiss()
+  if ('closedBy' in HTMLDialogElement.prototype) {
+    dialog.addEventListener('close', handleClose)
+    return () => dialog.removeEventListener('close', handleClose)
+  }
+  let pressedOutside = false
+  const isOutside = (e: PointerEvent) => {
+    const r = dialog.getBoundingClientRect()
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+  }
+  const onDown = (e: PointerEvent) => {
+    pressedOutside = isOutside(e)
+  }
+  const onUp = (e: PointerEvent) => {
+    if (pressedOutside && isOutside(e)) dialog.close()
+  }
+  dialog.addEventListener('pointerdown', onDown)
+  dialog.addEventListener('pointerup', onUp)
+  dialog.addEventListener('close', handleClose)
+  return () => {
+    dialog.removeEventListener('pointerdown', onDown)
+    dialog.removeEventListener('pointerup', onUp)
+    dialog.removeEventListener('close', handleClose)
+  }
+}
+
 export default function AtendimentoConhecimentoPage() {
   const [migrationRequired, setMigrationRequired] = useState(false)
   const [tab, setTab] = useState<'kb' | 'media'>('kb')
+  const [refreshing, setRefreshing] = useState(false)
 
   // Knowledge Base
   const [kbItems, setKbItems] = useState<AtendimentoKbItem[]>([])
   const [loadingKb, setLoadingKb] = useState(true)
+  const [localFilterQ, setLocalFilterQ] = useState('')
+  const [selectedCategory, setSelectedCategory] = useState<string>('todas')
   const [searchQuery, setSearchQuery] = useState('')
   const [searchTestResults, setSearchTestResults] = useState<any[] | null>(null)
   const [kbModalOpen, setKbModalOpen] = useState(false)
@@ -46,6 +80,8 @@ export default function AtendimentoConhecimentoPage() {
   const [uploadingKbFile, setUploadingKbFile] = useState(false)
   const [savingKb, setSavingKb] = useState(false)
   const [testingSearch, setTestingSearch] = useState(false)
+  const [confirmDeleteKbId, setConfirmDeleteKbId] = useState<string | null>(null)
+  const kbDialogRef = useRef<HTMLDialogElement>(null)
 
   // Media Kit
   const [mediaItems, setMediaItems] = useState<AtendimentoMediaKitItem[]>([])
@@ -58,9 +94,43 @@ export default function AtendimentoConhecimentoPage() {
   const [mediaAiCanSend, setMediaAiCanSend] = useState(true)
   const [mediaFile, setMediaFile] = useState<File | null>(null)
   const [uploadingMedia, setUploadingMedia] = useState(false)
+  const [confirmDeleteMediaId, setConfirmDeleteMediaId] = useState<string | null>(null)
+  const mediaDialogRef = useRef<HTMLDialogElement>(null)
 
-  const loadData = useCallback(async () => {
-    setLoadingKb(true)
+  useEffect(() => {
+    const dlg = kbDialogRef.current
+    if (!dlg) return
+    if (kbModalOpen) {
+      if (!dlg.open) dlg.showModal()
+    } else if (dlg.open) {
+      dlg.close()
+    }
+  }, [kbModalOpen])
+
+  useEffect(() => {
+    return setupDialogLightDismiss(kbDialogRef.current, () => setKbModalOpen(false))
+  }, [])
+
+  useEffect(() => {
+    const dlg = mediaDialogRef.current
+    if (!dlg) return
+    if (mediaModalOpen) {
+      if (!dlg.open) dlg.showModal()
+    } else if (dlg.open) {
+      dlg.close()
+    }
+  }, [mediaModalOpen])
+
+  useEffect(() => {
+    return setupDialogLightDismiss(mediaDialogRef.current, () => {
+      setMediaModalOpen(false)
+      setEditingMedia(null)
+    })
+  }, [])
+
+  const loadData = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true)
+    else setLoadingKb(true)
     try {
       const [kbRes, mkRes] = await Promise.all([
         apiFetch('/api/atendimento-ia/conhecimento'),
@@ -77,12 +147,57 @@ export default function AtendimentoConhecimentoPage() {
       }
     } finally {
       setLoadingKb(false)
+      setRefreshing(false)
     }
   }, [])
 
   useEffect(() => {
-    loadData()
+    loadData(false)
   }, [loadData])
+
+  const stats = useMemo(() => {
+    const totalChunks = kbItems.reduce((acc, i) => acc + Number(i.chunk_count || 0), 0)
+    const vectorCount = kbItems.filter((i) => i.embedding_status === 'indexed').length
+    const totalSends = mediaItems.reduce((acc, m) => acc + Number(m.send_count || 0), 0)
+    const aiEnabledMedia = mediaItems.filter((m) => m.ai_can_send).length
+    return {
+      kbCount: kbItems.length,
+      totalChunks,
+      vectorCount,
+      mediaCount: mediaItems.length,
+      aiEnabledMedia,
+      totalSends,
+    }
+  }, [kbItems, mediaItems])
+
+  const kbCategories = useMemo(() => {
+    const set = new Set<string>()
+    kbItems.forEach((i) => {
+      if (i.category) set.add(i.category)
+    })
+    return ['todas', ...Array.from(set)]
+  }, [kbItems])
+
+  const filteredKb = useMemo(() => {
+    return kbItems.filter((it) => {
+      if (selectedCategory !== 'todas' && it.category !== selectedCategory) return false
+      if (!localFilterQ.trim()) return true
+      const q = localFilterQ.toLowerCase()
+      return `${it.title} ${it.category} ${it.content} ${(it.tags || []).join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [kbItems, selectedCategory, localFilterQ])
+
+  const filteredMedia = useMemo(() => {
+    if (!localFilterQ.trim()) return mediaItems
+    const q = localFilterQ.toLowerCase()
+    return mediaItems.filter((m) =>
+      `${m.title} ${m.description} ${m.category} ${(m.trigger_keywords || []).join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    )
+  }, [mediaItems, localFilterQ])
 
   const handleTestSearch = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -122,7 +237,7 @@ export default function AtendimentoConhecimentoPage() {
       }
       toast.success(`Base de conhecimento atualizada e indexada (${data.item?.chunk_count || 0} blocos)!`)
       setKbModalOpen(false)
-      loadData()
+      loadData(true)
     } catch {
       toast.error('Erro de conexão ao salvar conhecimento.')
     } finally {
@@ -135,7 +250,6 @@ export default function AtendimentoConhecimentoPage() {
     if (!file) return
     setUploadingKbFile(true)
     try {
-      // Upload direto para o Supabase Storage (bucket staff simulados-arquivos aceita PDF/DOCX/XLSX/CSV/TXT até 50MB)
       const upRes = await uploadFileToSupabase({
         bucket: 'simulados-arquivos',
         folder: 'atendimento-ia/kb',
@@ -165,7 +279,7 @@ export default function AtendimentoConhecimentoPage() {
         toast.error(data.error || 'Falha ao processar arquivo.')
       } else {
         toast.success(`Arquivo "${file.name}" extraído e indexado (${data.item?.chunk_count || 0} blocos)!`)
-        loadData()
+        loadData(true)
       }
     } finally {
       setUploadingKbFile(false)
@@ -177,7 +291,8 @@ export default function AtendimentoConhecimentoPage() {
     const res = await apiFetch(`/api/atendimento-ia/conhecimento/${id}`, { method: 'DELETE' })
     if (res.ok) {
       toast.success('Item removido da base.')
-      loadData()
+      setConfirmDeleteKbId(null)
+      loadData(true)
     }
   }
 
@@ -260,10 +375,7 @@ export default function AtendimentoConhecimentoPage() {
         setMediaModalOpen(false)
         setEditingMedia(null)
         setMediaFile(null)
-        setMediaTitle('')
-        setMediaDesc('')
-        setMediaKeywords('')
-        loadData()
+        loadData(true)
       }
     } finally {
       setUploadingMedia(false)
@@ -274,7 +386,8 @@ export default function AtendimentoConhecimentoPage() {
     const res = await apiFetch(`/api/atendimento-ia/midia-kit/${id}`, { method: 'DELETE' })
     if (res.ok) {
       toast.success('Material removido.')
-      loadData()
+      setConfirmDeleteMediaId(null)
+      loadData(true)
     }
   }
 
@@ -283,470 +396,1351 @@ export default function AtendimentoConhecimentoPage() {
       title="Base de Conhecimento & Kit de Mídia Institucional"
       subtitle="Ensine a IA com textos, FAQs, tabelas, PDFs, DOCX e planilhas, e organize fotos/vídeos/documentos para envio."
       migrationRequired={migrationRequired}
-      onRetrySchema={loadData}
+      onRetrySchema={() => loadData(true)}
       actions={
-        tab === 'kb' ? (
-          <>
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '8px 13px',
-                borderRadius: 10,
-                background: 'hsl(var(--bg-elevated))',
-                border: '1px solid hsl(var(--border-subtle))',
-                color: 'hsl(var(--text-primary))',
-                fontSize: 12.5,
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              {uploadingKbFile ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-              {uploadingKbFile ? 'Extraindo e indexando...' : 'Importar PDF/DOCX/XLSX'}
-              <input
-                type="file"
-                accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md"
-                style={{ display: 'none' }}
-                onChange={handleUploadKbFile}
-                disabled={uploadingKbFile}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingKb(null)
-                setKbForm({ title: '', category: 'Pedagógico', source_type: 'text', content: '', tags: '', priority: 1 })
-                setKbModalOpen(true)
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '8px 14px',
-                borderRadius: 10,
-                border: 'none',
-                background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
-                color: '#fff',
-                fontWeight: 700,
-                fontSize: 12.5,
-                cursor: 'pointer',
-              }}
-            >
-              <Plus size={15} /> Novo Conhecimento
-            </button>
-          </>
-        ) : (
+        <div className="kb-header-actions">
           <button
             type="button"
-            onClick={openNewMediaModal}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 14px',
-              borderRadius: 10,
-              border: 'none',
-              background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
-              color: '#fff',
-              fontWeight: 700,
-              fontSize: 12.5,
-              cursor: 'pointer',
-            }}
+            onClick={() => loadData(true)}
+            disabled={refreshing}
+            className="kb-btn-secondary"
           >
-            <Plus size={15} /> Enviar Foto, Vídeo ou PDF
+            <RefreshCw size={14} className={refreshing ? 'kb-spin' : ''} />
+            <span className="kb-hide-sm">Atualizar</span>
           </button>
-        )
+
+          {tab === 'kb' ? (
+            <>
+              <label className="kb-btn-secondary" style={{ cursor: uploadingKbFile ? 'wait' : 'pointer' }}>
+                {uploadingKbFile ? <Loader2 size={14} className="kb-spin" /> : <Upload size={14} />}
+                <span>{uploadingKbFile ? 'Indexando...' : 'Importar PDF/DOCX/XLSX'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md"
+                  style={{ display: 'none' }}
+                  onChange={handleUploadKbFile}
+                  disabled={uploadingKbFile}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingKb(null)
+                  setKbForm({
+                    title: '',
+                    category: 'Pedagógico',
+                    source_type: 'text',
+                    content: '',
+                    tags: '',
+                    priority: 1,
+                  })
+                  setKbModalOpen(true)
+                }}
+                className="kb-btn-primary"
+              >
+                <Plus size={15} />
+                <span>Novo Conhecimento</span>
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={openNewMediaModal} className="kb-btn-primary">
+              <Plus size={15} />
+              <span>Enviar Foto, Vídeo ou PDF</span>
+            </button>
+          )}
+        </div>
       }
     >
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-        <button
-          type="button"
-          onClick={() => setTab('kb')}
-          style={{
-            padding: '8px 14px',
-            borderRadius: 10,
-            border: '1px solid hsl(var(--border-subtle))',
-            background: tab === 'kb' ? '#2563eb' : 'hsl(var(--bg-surface))',
-            color: tab === 'kb' ? '#fff' : 'hsl(var(--text-primary))',
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: 'pointer',
-          }}
-        >
-          📚 Base de Conhecimento ({kbItems.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('media')}
-          style={{
-            padding: '8px 14px',
-            borderRadius: 10,
-            border: '1px solid hsl(var(--border-subtle))',
-            background: tab === 'media' ? '#2563eb' : 'hsl(var(--bg-surface))',
-            color: tab === 'media' ? '#fff' : 'hsl(var(--text-primary))',
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: 'pointer',
-          }}
-        >
-          🎬 Kit de Mídia Institucional ({mediaItems.length})
-        </button>
-      </div>
-
-      {tab === 'kb' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {/* Testador de Busca Semântica */}
-          <form
-            onSubmit={handleTestSearch}
-            style={{
-              background: 'hsl(var(--bg-surface))',
-              border: '1px solid hsl(var(--border-subtle))',
-              borderRadius: 14,
-              padding: 12,
-              display: 'flex',
-              gap: 8,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ position: 'relative', flex: '1 1 260px' }}>
-              <Search size={14} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: 'hsl(var(--text-muted))' }} />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Testar o que a IA encontra na base (ex: horário integral, uniforme, lista de material)..."
-                style={{ width: '100%', padding: '9px 12px 9px 32px', borderRadius: 10, fontSize: 13, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }}
-              />
+      <div className="kb-root">
+        {/* KPIs Bento */}
+        <section aria-label="Indicadores da base e mídia" className="kb-kpi-grid">
+          <article className="kb-kpi-card">
+            <div className="kb-kpi-accent" style={{ background: '#8b5cf6' }} />
+            <div className="kb-kpi-top">
+              <span className="kb-kpi-label">Artigos na Base</span>
+              <span className="kb-kpi-icon" style={{ background: 'rgba(139,92,246,0.14)', color: '#8b5cf6' }}>
+                <BookOpen size={16} />
+              </span>
             </div>
-            <button
-              type="submit"
-              disabled={testingSearch}
-              style={{
-                padding: '9px 16px',
-                borderRadius: 10,
-                border: 'none',
-                background: '#7c3aed',
-                color: '#fff',
-                fontWeight: 700,
-                fontSize: 12.5,
-                cursor: testingSearch ? 'wait' : 'pointer',
-                opacity: testingSearch ? 0.8 : 1,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              {testingSearch && <Loader2 size={14} className="animate-spin" />}
-              {testingSearch ? 'Buscando...' : 'Testar Busca IA'}
-            </button>
-            {searchTestResults && (
-              <button type="button" onClick={() => { setSearchQuery(''); setSearchTestResults(null) }} style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid hsl(var(--border-subtle))', background: 'transparent', color: 'hsl(var(--text-secondary))', fontSize: 12, cursor: 'pointer' }}>
-                Limpar
-              </button>
-            )}
-          </form>
+            <div className="kb-kpi-value" style={{ color: '#8b5cf6' }}>{stats.kbCount}</div>
+            <div className="kb-kpi-meta">
+              <span>{stats.vectorCount} vetoriais ativos</span>
+              <span className="kb-kpi-pill">Anti-alucinação</span>
+            </div>
+          </article>
 
-          {searchTestResults && (
-            <div style={{ background: 'rgba(139,92,246,0.08)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: 14, padding: 14, display: 'grid', gap: 8 }}>
-              <div style={{ fontWeight: 800, fontSize: 13, color: '#a78bfa' }}>
-                Trechos recuperados pela IA ({searchTestResults.length})
-              </div>
-              {searchTestResults.length === 0 ? (
-                <div style={{ fontSize: 12.5, color: 'hsl(var(--text-secondary))' }}>Nenhum trecho correspondente encontrado.</div>
-              ) : (
-                searchTestResults.map((r, i) => (
-                  <div key={i} style={{ padding: 10, borderRadius: 10, background: 'hsl(var(--bg-surface))', fontSize: 12 }}>
-                    <div style={{ fontWeight: 700 }}>{r.title} · Score {(r.score * 100).toFixed(0)}%</div>
-                    <div style={{ color: 'hsl(var(--text-secondary))', marginTop: 4 }}>{r.content}</div>
-                  </div>
-                ))
+          <article className="kb-kpi-card">
+            <div className="kb-kpi-accent" style={{ background: '#3b82f6' }} />
+            <div className="kb-kpi-top">
+              <span className="kb-kpi-label">Blocos Indexados</span>
+              <span className="kb-kpi-icon" style={{ background: 'rgba(59,130,246,0.14)', color: '#3b82f6' }}>
+                <Layers size={16} />
+              </span>
+            </div>
+            <div className="kb-kpi-value" style={{ color: '#3b82f6' }}>{stats.totalChunks}</div>
+            <div className="kb-kpi-meta">
+              <span>Trechos semânticos</span>
+              <span className="kb-kpi-pill">Busca RAG</span>
+            </div>
+          </article>
+
+          <article className="kb-kpi-card">
+            <div className="kb-kpi-accent" style={{ background: '#06b6d4' }} />
+            <div className="kb-kpi-top">
+              <span className="kb-kpi-label">Kit de Mídia</span>
+              <span className="kb-kpi-icon" style={{ background: 'rgba(6,182,212,0.14)', color: '#06b6d4' }}>
+                <ImageIcon size={16} />
+              </span>
+            </div>
+            <div className="kb-kpi-value" style={{ color: '#06b6d4' }}>{stats.mediaCount}</div>
+            <div className="kb-kpi-meta">
+              <span>{stats.aiEnabledMedia} liberados p/ IA</span>
+              <span className="kb-kpi-pill">Fotos, Vídeos & PDF</span>
+            </div>
+          </article>
+
+          <article className="kb-kpi-card">
+            <div className="kb-kpi-accent" style={{ background: '#10b981' }} />
+            <div className="kb-kpi-top">
+              <span className="kb-kpi-label">Materiais Enviados</span>
+              <span className="kb-kpi-icon" style={{ background: 'rgba(16,185,129,0.14)', color: '#10b981' }}>
+                <Send size={16} />
+              </span>
+            </div>
+            <div className="kb-kpi-value" style={{ color: '#10b981' }}>{stats.totalSends}</div>
+            <div className="kb-kpi-meta">
+              <span>Disparos no WhatsApp</span>
+              <span className="kb-kpi-pill">Automático + Manual</span>
+            </div>
+          </article>
+        </section>
+
+        {/* Tabs + Filtro Local */}
+        <div className="kb-toolbar-card">
+          <div className="kb-toolbar-row">
+            <div className="kb-segmented" role="tablist" aria-label="Alternar Base e Kit de Mídia">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'kb'}
+                onClick={() => setTab('kb')}
+                className={`kb-segmented-btn ${tab === 'kb' ? 'is-active' : ''}`}
+              >
+                <Database size={13} />
+                <span>Base de Conhecimento ({kbItems.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'media'}
+                onClick={() => setTab('media')}
+                className={`kb-segmented-btn ${tab === 'media' ? 'is-active' : ''}`}
+              >
+                <ImageIcon size={13} />
+                <span>Kit de Mídia ({mediaItems.length})</span>
+              </button>
+            </div>
+
+            <div className="kb-search-box">
+              <Search size={14} className="kb-search-icon" />
+              <input
+                type="search"
+                value={localFilterQ}
+                onChange={(e) => setLocalFilterQ(e.target.value)}
+                placeholder={tab === 'kb' ? 'Filtrar artigos por título, tag ou conteúdo...' : 'Filtrar materiais por título ou gatilho...'}
+                className="kb-search-input"
+              />
+              {localFilterQ && (
+                <button
+                  type="button"
+                  onClick={() => setLocalFilterQ('')}
+                  className="kb-search-clear"
+                  aria-label="Limpar filtro"
+                >
+                  <X size={13} />
+                </button>
               )}
             </div>
-          )}
+          </div>
 
-          {loadingKb ? (
-            <div style={{ padding: 32, textAlign: 'center', color: 'hsl(var(--text-muted))' }}>Carregando base...</div>
-          ) : kbItems.length === 0 ? (
-            <div style={{ background: 'hsl(var(--bg-surface))', border: '1px solid hsl(var(--border-subtle))', borderRadius: 16, padding: 36, textAlign: 'center' }}>
-              <Database size={30} color="#8b5cf6" style={{ margin: '0 auto 10px' }} />
-              <div style={{ fontWeight: 800, fontSize: 15 }}>Base de Conhecimento vazia</div>
-              <p style={{ fontSize: 13, color: 'hsl(var(--text-secondary))', maxWidth: 480, margin: '6px auto 0' }}>
-                Adicione informações institucionais (proposta pedagógica, lista de materiais, uniformes, regras de bolsa) ou importe PDFs, DOCX e planilhas Excel para a IA responder sem inventar nada.
-              </p>
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
-              {kbItems.map((it) => (
-                <div
-                  key={it.id}
-                  style={{
-                    background: 'hsl(var(--bg-surface))',
-                    border: '1px solid hsl(var(--border-subtle))',
-                    borderRadius: 14,
-                    padding: 14,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                  }}
+          {tab === 'kb' && kbCategories.length > 1 && (
+            <div className="kb-cat-pills">
+              {kbCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`kb-cat-pill ${selectedCategory === cat ? 'is-active' : ''}`}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                    <div>
-                      <div style={{ fontWeight: 800, fontSize: 13.5 }}>{it.title}</div>
-                      <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))' }}>
-                        {it.category} · {it.source_type.toUpperCase()} · {it.chunk_count} bloco(s)
-                      </div>
-                    </div>
-                    <span
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 700,
-                        padding: '2px 7px',
-                        borderRadius: 999,
-                        background: it.embedding_status === 'indexed' ? 'rgba(16,185,129,0.14)' : 'rgba(59,130,246,0.14)',
-                        color: it.embedding_status === 'indexed' ? '#10b981' : '#60a5fa',
-                      }}
-                    >
-                      {it.embedding_status === 'indexed' ? 'Vetorial + Texto' : 'Busca Lexical'}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12, color: 'hsl(var(--text-secondary))', lineHeight: 1.45, maxHeight: 74, overflow: 'hidden' }}>
-                    {it.content}
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 'auto', paddingTop: 6 }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingKb(it)
-                        setKbForm({
-                          title: it.title,
-                          category: it.category,
-                          source_type: (['text', 'faq', 'table'].includes(it.source_type) ? it.source_type : 'text') as any,
-                          content: it.content,
-                          tags: (it.tags || []).join(', '),
-                          priority: it.priority || 1,
-                        })
-                        setKbModalOpen(true)
-                      }}
-                      style={{ padding: '5px 9px', borderRadius: 8, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))', fontSize: 11.5, cursor: 'pointer' }}
-                    >
-                      <Edit3 size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteKb(it.id)}
-                      style={{ padding: '5px 9px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.1)', color: '#ef4444', fontSize: 11.5, cursor: 'pointer' }}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
+                  {cat === 'todas' ? 'Todas categorias' : cat}
+                </button>
               ))}
             </div>
           )}
         </div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-          {mediaItems.length === 0 ? (
-            <div style={{ gridColumn: '1 / -1', background: 'hsl(var(--bg-surface))', border: '1px solid hsl(var(--border-subtle))', borderRadius: 16, padding: 36, textAlign: 'center' }}>
-              <ImageIcon size={30} color="#3b82f6" style={{ margin: '0 auto 10px' }} />
-              <div style={{ fontWeight: 800, fontSize: 15 }}>Kit de Mídia Institucional vazio</div>
-              <p style={{ fontSize: 13, color: 'hsl(var(--text-secondary))' }}>
-                Envie fotos das salas, vídeo tour, folders em PDF ou listas de materiais para que você e a IA enviem pelo WhatsApp.
-              </p>
-            </div>
-          ) : (
-            mediaItems.map((m) => (
-              <div key={m.id} style={{ background: 'hsl(var(--bg-surface))', border: '1px solid hsl(var(--border-subtle))', borderRadius: 14, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                {m.media_type === 'image' ? (
-                  <img src={m.file_url} alt={m.title} style={{ width: '100%', height: 150, objectFit: 'cover' }} />
+
+        {tab === 'kb' ? (
+          <div className="kb-section-col">
+            {/* Testador de Busca Semântica */}
+            <form onSubmit={handleTestSearch} className="kb-rag-tester">
+              <div className="kb-rag-label">
+                <Sparkles size={14} color="#8b5cf6" />
+                <span>Testar Busca Semântica da IA:</span>
+              </div>
+              <div className="kb-search-box" style={{ flex: '1 1 260px' }}>
+                <Search size={14} className="kb-search-icon" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Ex: horário integral, uniforme, lista de material..."
+                  className="kb-search-input"
+                />
+              </div>
+              <button type="submit" disabled={testingSearch} className="kb-btn-purple">
+                {testingSearch ? <Loader2 size={14} className="kb-spin" /> : <Sparkles size={14} />}
+                <span>{testingSearch ? 'Buscando...' : 'Testar Busca IA'}</span>
+              </button>
+              {searchTestResults && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('')
+                    setSearchTestResults(null)
+                  }}
+                  className="kb-btn-secondary"
+                >
+                  Limpar
+                </button>
+              )}
+            </form>
+
+            {searchTestResults && (
+              <div className="kb-rag-results">
+                <div className="kb-rag-results-title">
+                  Trechos recuperados pela IA ({searchTestResults.length})
+                </div>
+                {searchTestResults.length === 0 ? (
+                  <div style={{ fontSize: 12.5, color: 'hsl(var(--text-secondary))' }}>
+                    Nenhum trecho correspondente encontrado.
+                  </div>
                 ) : (
-                  <div style={{ height: 110, background: 'hsl(var(--bg-elevated))', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#60a5fa' }}>
-                    {m.media_type === 'video' ? <Video size={30} /> : m.media_type === 'audio' ? <Mic size={30} /> : <FileText size={30} />}
+                  <div className="kb-rag-list">
+                    {searchTestResults.map((r, i) => (
+                      <div key={i} className="kb-rag-hit">
+                        <div className="kb-rag-hit-head">
+                          <strong>{r.title}</strong>
+                          <span className="kb-score-pill">Relevância {(r.score * 100).toFixed(0)}%</span>
+                        </div>
+                        <div className="kb-rag-hit-body">{r.content}</div>
+                      </div>
+                    ))}
                   </div>
                 )}
-                <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                  <div style={{ fontWeight: 800, fontSize: 13.5 }}>{m.title}</div>
-                  <div style={{ fontSize: 11.5, color: 'hsl(var(--text-secondary))' }}>{m.description || m.file_name}</div>
-                  {Array.isArray(m.trigger_keywords) && m.trigger_keywords.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                      {m.trigger_keywords.map((kw, idx) => (
-                        <span key={idx} style={{ fontSize: 10, padding: '2px 6px', borderRadius: 6, background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-muted))', fontWeight: 600 }}>
-                          #{kw}
+              </div>
+            )}
+
+            {loadingKb ? (
+              <div className="kb-grid">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="kb-skeleton" />
+                ))}
+              </div>
+            ) : filteredKb.length === 0 ? (
+              <div className="kb-empty-hero">
+                <div className="kb-empty-icon">
+                  <Database size={28} />
+                </div>
+                <h2>{kbItems.length === 0 ? 'Base de Conhecimento vazia' : 'Nenhum item encontrado'}</h2>
+                <p>
+                  {kbItems.length === 0
+                    ? 'Adicione textos institucionais, FAQs, tabelas ou importe PDFs, DOCX e planilhas Excel para a IA responder com precisão.'
+                    : 'Tente ajustar o termo de filtro ou a categoria selecionada.'}
+                </p>
+              </div>
+            ) : (
+              <div className="kb-grid">
+                {filteredKb.map((it) => {
+                  const isVec = it.embedding_status === 'indexed'
+                  return (
+                    <article key={it.id} className="kb-card">
+                      <div className="kb-card-accent" style={{ background: isVec ? '#10b981' : '#3b82f6' }} />
+                      <div className="kb-card-top">
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="kb-card-title" title={it.title}>{it.title}</h3>
+                          <div className="kb-card-meta">
+                            <span>{it.category}</span>
+                            <span>·</span>
+                            <span>{it.source_type.toUpperCase()}</span>
+                            <span>·</span>
+                            <span>{it.chunk_count} bloco(s)</span>
+                          </div>
+                        </div>
+                        <span className={`kb-index-pill ${isVec ? 'is-vec' : ''}`}>
+                          {isVec ? 'Vetorial + Texto' : 'Busca Lexical'}
                         </span>
+                      </div>
+
+                      <p className="kb-card-content">{it.content}</p>
+
+                      {Array.isArray(it.tags) && it.tags.length > 0 && (
+                        <div className="kb-tags-row">
+                          {it.tags.slice(0, 5).map((tag, idx) => (
+                            <span key={idx} className="kb-tag-chip">#{tag}</span>
+                          ))}
+                        </div>
+                      )}
+
+                      <footer className="kb-card-footer">
+                        {confirmDeleteKbId === it.id ? (
+                          <div className="kb-confirm-row">
+                            <span>Excluir item?</span>
+                            <button type="button" onClick={() => handleDeleteKb(it.id)} className="kb-btn-danger">
+                              Confirmar
+                            </button>
+                            <button type="button" onClick={() => setConfirmDeleteKbId(null)} className="kb-btn-secondary">
+                              Não
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingKb(it)
+                                setKbForm({
+                                  title: it.title,
+                                  category: it.category,
+                                  source_type: (['text', 'faq', 'table'].includes(it.source_type)
+                                    ? it.source_type
+                                    : 'text') as any,
+                                  content: it.content,
+                                  tags: (it.tags || []).join(', '),
+                                  priority: it.priority || 1,
+                                })
+                                setKbModalOpen(true)
+                              }}
+                              className="kb-icon-btn"
+                              title="Editar"
+                            >
+                              <Edit3 size={13} />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKbId(it.id)}
+                              className="kb-icon-btn is-danger"
+                              title="Excluir"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </>
+                        )}
+                      </footer>
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        ) : filteredMedia.length === 0 ? (
+          <div className="kb-empty-hero">
+            <div className="kb-empty-icon">
+              <ImageIcon size={28} />
+            </div>
+            <h2>Kit de Mídia Institucional vazio</h2>
+            <p>
+              Envie fotos das salas, vídeo tour, folders em PDF ou listas de materiais para que você e a IA enviem pelo WhatsApp.
+            </p>
+            <button type="button" onClick={openNewMediaModal} className="kb-btn-primary">
+              <Plus size={15} />
+              <span>Enviar Primeiro Material</span>
+            </button>
+          </div>
+        ) : (
+          <div className="kb-media-grid">
+            {filteredMedia.map((m) => (
+              <article key={m.id} className="kb-media-card">
+                <div className="kb-media-preview">
+                  {m.media_type === 'image' ? (
+                    <img src={m.file_url} alt={m.title} className="kb-media-img" />
+                  ) : (
+                    <div className="kb-media-placeholder">
+                      {m.media_type === 'video' ? (
+                        <Video size={32} />
+                      ) : m.media_type === 'audio' ? (
+                        <Mic size={32} />
+                      ) : (
+                        <FileText size={32} />
+                      )}
+                    </div>
+                  )}
+                  <span className="kb-media-type-pill">{m.media_type.toUpperCase()}</span>
+                </div>
+
+                <div className="kb-media-body">
+                  <div className="kb-media-title">{m.title}</div>
+                  <div className="kb-media-desc">{m.description || m.file_name}</div>
+
+                  {Array.isArray(m.trigger_keywords) && m.trigger_keywords.length > 0 && (
+                    <div className="kb-tags-row">
+                      {m.trigger_keywords.map((kw, idx) => (
+                        <span key={idx} className="kb-tag-chip">#{kw}</span>
                       ))}
                     </div>
                   )}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto', paddingTop: 6, gap: 6 }}>
-                    <span style={{ fontSize: 10.5, fontWeight: 700, color: m.ai_can_send ? '#10b981' : '#94a3b8' }}>
-                      {m.ai_can_send ? '✓ IA pode enviar' : 'Apenas humano'} · {m.send_count} envio(s)
+
+                  <footer className="kb-media-footer">
+                    <span className={`kb-ai-perm ${m.ai_can_send ? 'is-ok' : ''}`}>
+                      {m.ai_can_send ? '✓ IA envia' : 'Manual'} · {m.send_count}x
                     </span>
                     <div style={{ display: 'flex', gap: 5 }}>
-                      <a
-                        href={m.file_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Abrir arquivo"
-                        style={{ padding: 5, borderRadius: 7, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))', display: 'inline-flex', alignItems: 'center' }}
-                      >
-                        <ExternalLink size={13} />
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => openEditMediaModal(m)}
-                        title="Editar material"
-                        style={{ padding: 5, borderRadius: 7, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}
-                      >
-                        <Edit3 size={13} />
-                      </button>
-                      <button type="button" onClick={() => handleDeleteMedia(m.id)} title="Excluir material" style={{ padding: 5, borderRadius: 7, border: 'none', background: 'rgba(239,68,68,0.12)', color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
-                        <Trash2 size={13} />
-                      </button>
+                      {confirmDeleteMediaId === m.id ? (
+                        <>
+                          <button type="button" onClick={() => handleDeleteMedia(m.id)} className="kb-btn-danger">
+                            Confirmar
+                          </button>
+                          <button type="button" onClick={() => setConfirmDeleteMediaId(null)} className="kb-icon-btn">
+                            <X size={13} />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <a
+                            href={m.file_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="kb-icon-btn"
+                            title="Abrir arquivo"
+                          >
+                            <ExternalLink size={13} />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => openEditMediaModal(m)}
+                            className="kb-icon-btn"
+                            title="Editar"
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteMediaId(m.id)}
+                            className="kb-icon-btn is-danger"
+                            title="Excluir"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </>
+                      )}
                     </div>
-                  </div>
+                  </footer>
                 </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
 
-      {/* Modal Conhecimento */}
-      {kbModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <form onSubmit={handleSaveKbText} style={{ width: '100%', maxWidth: 620, maxHeight: '90vh', overflowY: 'auto', background: 'hsl(var(--bg-surface))', borderRadius: 18, border: '1px solid hsl(var(--border-default))', padding: 22, display: 'grid', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 16 }}>{editingKb ? 'Editar Conhecimento' : 'Ensinar Novo Conhecimento à IA'}</strong>
-              <button type="button" onClick={() => setKbModalOpen(false)} style={{ background: 'transparent', border: 'none', color: 'hsl(var(--text-primary))', cursor: 'pointer' }}><X size={18} /></button>
+      {/* Modal Conhecimento (<dialog>) */}
+      <dialog
+        ref={kbDialogRef}
+        aria-labelledby="kb-modal-title"
+        className="kb-modal-dialog"
+        {...({ closedby: 'any' } as any)}
+      >
+        <form onSubmit={handleSaveKbText} className="kb-modal-form">
+          <header className="kb-modal-header">
+            <div>
+              <h1 id="kb-modal-title" className="kb-modal-title">
+                {editingKb ? 'Editar Conhecimento' : 'Ensinar Novo Conhecimento à IA'}
+              </h1>
+              <p className="kb-modal-subtitle">Conteúdo indexado em blocos para busca semântica instantânea.</p>
             </div>
-            <label style={{ fontSize: 12, fontWeight: 700 }}>
-              Título *
-              <input required value={kbForm.title} onChange={(e) => setKbForm({ ...kbForm, title: e.target.value })} placeholder="Ex: Proposta Pedagógica do Ensino Médio" style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }} />
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <label style={{ fontSize: 12, fontWeight: 700 }}>
-                Categoria
-                <input value={kbForm.category} onChange={(e) => setKbForm({ ...kbForm, category: e.target.value })} style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }} />
-              </label>
-              <label style={{ fontSize: 12, fontWeight: 700 }}>
-                Formato
-                <select value={kbForm.source_type} onChange={(e) => setKbForm({ ...kbForm, source_type: e.target.value as any })} style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }}>
+            <button type="button" onClick={() => setKbModalOpen(false)} className="kb-dialog-close" aria-label="Fechar">
+              <X size={18} />
+            </button>
+          </header>
+
+          <div className="kb-modal-body">
+            <div className="kb-field">
+              <label htmlFor="kb-title">Título *</label>
+              <input
+                id="kb-title"
+                autoFocus
+                required
+                value={kbForm.title}
+                onChange={(e) => setKbForm({ ...kbForm, title: e.target.value })}
+                placeholder="Ex: Proposta Pedagógica do Ensino Médio"
+              />
+            </div>
+
+            <div className="kb-form-grid-2">
+              <div className="kb-field">
+                <label htmlFor="kb-cat">Categoria</label>
+                <input
+                  id="kb-cat"
+                  value={kbForm.category}
+                  onChange={(e) => setKbForm({ ...kbForm, category: e.target.value })}
+                />
+              </div>
+              <div className="kb-field">
+                <label htmlFor="kb-format">Formato</label>
+                <select
+                  id="kb-format"
+                  value={kbForm.source_type}
+                  onChange={(e) => setKbForm({ ...kbForm, source_type: e.target.value as any })}
+                >
                   <option value="text">Texto Institucional</option>
                   <option value="faq">Pergunta & Resposta (FAQ)</option>
                   <option value="table">Tabela / Grade de Informações</option>
                 </select>
-              </label>
+              </div>
             </div>
-            <label style={{ fontSize: 12, fontWeight: 700 }}>
-              Conteúdo Completo *
-              <div style={{ fontSize: 11.5, fontWeight: 500, color: 'hsl(var(--text-muted))', marginTop: 2, marginBottom: 4 }}>
+
+            <div className="kb-field">
+              <label htmlFor="kb-content">Conteúdo Completo *</label>
+              <span className="kb-field-hint">
                 {kbForm.source_type === 'faq'
-                  ? 'Formato FAQ (ideal para dúvidas): escreva cada bloco como "Pergunta: ... / Resposta: ..." em linhas separadas.'
+                  ? 'Formato FAQ: escreva cada bloco como "Pergunta: ... / Resposta: ..." em linhas separadas.'
                   : kbForm.source_type === 'table'
                     ? 'Formato Tabela: organize uma linha por registro usando "Coluna: Valor | Coluna: Valor".'
-                    : 'Texto Institucional: divida por subtítulos claros (ex.: "## Funcionamento", "## Documentos"). Para regras de comportamento ("nunca citar X"), use Configurações > Diretrizes & Treinamento.'}
-              </div>
+                    : 'Texto Institucional: divida por subtítulos claros. Regras de comportamento vão em Configurações > Diretrizes.'}
+              </span>
               <textarea
+                id="kb-content"
                 required
-                rows={8}
+                rows={7}
                 value={kbForm.content}
                 onChange={(e) => setKbForm({ ...kbForm, content: e.target.value })}
-                placeholder={
-                  kbForm.source_type === 'faq'
-                    ? 'Pergunta: Pode ir de chinelo?\nResposta: Não, apenas a camiseta é obrigatória e o calçado deve ser fechado.\n\nPergunta: Como funciona a cantina?\nResposta: Usamos a Festpay School...'
-                    : kbForm.source_type === 'table'
-                      ? 'Segmento: Educação Infantil | Turno: Manhã | Horário: 07h00 às 11h00\nSegmento: Fundamental I | Turno: Tarde | Horário: 13h00 às 17h20'
-                      : 'Escreva os fatos e informações oficiais exatamente como a escola deseja que a IA responda...'
-                }
-                style={{ width: '100%', marginTop: 2, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }}
+                placeholder="Escreva os fatos e informações oficiais exatamente como a escola deseja que a IA responda..."
               />
-            </label>
-            <label style={{ fontSize: 12, fontWeight: 700 }}>
-              Palavras-chave / Tags (separadas por vírgula)
-              <input value={kbForm.tags} onChange={(e) => setKbForm({ ...kbForm, tags: e.target.value })} placeholder="integral, almoço, uniforme, transporte" style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }} />
-            </label>
-            <button
-              type="submit"
-              disabled={savingKb}
-              style={{
-                padding: '10px 14px',
-                borderRadius: 10,
-                border: 'none',
-                background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
-                color: '#fff',
-                fontWeight: 700,
-                cursor: savingKb ? 'wait' : 'pointer',
-                opacity: savingKb ? 0.8 : 1,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-              }}
-            >
-              {savingKb && <Loader2 size={16} className="animate-spin" />}
-              {savingKb ? 'Salvando e indexando vetores na IA...' : 'Salvar e Indexar na IA'}
-            </button>
-          </form>
-        </div>
-      )}
+            </div>
 
-      {/* Modal Kit Mídia (Criar / Editar) */}
-      {mediaModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <form onSubmit={handleSaveMediaKit} style={{ width: '100%', maxWidth: 480, background: 'hsl(var(--bg-surface))', borderRadius: 18, border: '1px solid hsl(var(--border-default))', padding: 22, display: 'grid', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 16 }}>{editingMedia ? 'Editar Material Institucional' : 'Adicionar ao Kit de Mídia'}</strong>
-              <button type="button" onClick={() => { setMediaModalOpen(false); setEditingMedia(null) }} style={{ background: 'transparent', border: 'none', color: 'hsl(var(--text-primary))', cursor: 'pointer' }}><X size={18} /></button>
+            <div className="kb-field">
+              <label htmlFor="kb-tags">Palavras-chave / Tags (separadas por vírgula)</label>
+              <input
+                id="kb-tags"
+                value={kbForm.tags}
+                onChange={(e) => setKbForm({ ...kbForm, tags: e.target.value })}
+                placeholder="integral, almoço, uniforme, transporte"
+              />
             </div>
-            <label style={{ fontSize: 12, fontWeight: 700 }}>
-              {editingMedia ? `Substituir Arquivo (opcional — atual: ${editingMedia.file_name})` : 'Arquivo (Foto, Vídeo, PDF ou Áudio) *'}
-              <input type="file" required={!editingMedia} accept="image/*,video/*,audio/*,.pdf" onChange={(e) => setMediaFile(e.target.files?.[0] || null)} style={{ width: '100%', marginTop: 4 }} />
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <label style={{ fontSize: 12, fontWeight: 700 }}>
-                Título
-                <input value={mediaTitle} onChange={(e) => setMediaTitle(e.target.value)} placeholder="Ex: Tour Virtual Villa Baby" style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }} />
-              </label>
-              <label style={{ fontSize: 12, fontWeight: 700 }}>
-                Categoria
-                <input value={mediaCat} onChange={(e) => setMediaCat(e.target.value)} placeholder="Ex: Estrutura & Tour" style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }} />
-              </label>
-            </div>
-            <label style={{ fontSize: 12, fontWeight: 700 }}>
-              Descrição para a IA saber quando enviar
-              <textarea rows={2} value={mediaDesc} onChange={(e) => setMediaDesc(e.target.value)} placeholder="Ex: Enviar quando a família pedir fotos da estrutura ou berçário" style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }} />
-            </label>
-            <label style={{ fontSize: 12, fontWeight: 700 }}>
-              Gatilhos (separados por vírgula)
-              <input value={mediaKeywords} onChange={(e) => setMediaKeywords(e.target.value)} placeholder="fotos, estrutura, laboratórios, tour" style={{ width: '100%', marginTop: 4, padding: '8px 10px', borderRadius: 9, border: '1px solid hsl(var(--border-subtle))', background: 'hsl(var(--bg-elevated))', color: 'hsl(var(--text-primary))' }} />
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600 }}>
-              <input type="checkbox" checked={mediaAiCanSend} onChange={(e) => setMediaAiCanSend(e.target.checked)} />
-              Permitir que a IA envie este material automaticamente quando relevante
-            </label>
-            <button
-              type="submit"
-              disabled={uploadingMedia}
-              style={{
-                padding: '10px 14px',
-                borderRadius: 10,
-                border: 'none',
-                background: 'linear-gradient(135deg, #2563eb, #7c3aed)',
-                color: '#fff',
-                fontWeight: 700,
-                cursor: uploadingMedia ? 'wait' : 'pointer',
-                opacity: uploadingMedia ? 0.8 : 1,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-              }}
-            >
-              {uploadingMedia && <Loader2 size={16} className="animate-spin" />}
-              {uploadingMedia ? 'Enviando e salvando...' : editingMedia ? 'Salvar Alterações' : 'Salvar Material'}
+          </div>
+
+          <footer className="kb-modal-footer">
+            <button type="button" onClick={() => setKbModalOpen(false)} className="kb-btn-secondary">
+              Cancelar
             </button>
-          </form>
-        </div>
-      )}
+            <button type="submit" disabled={savingKb} className="kb-btn-primary">
+              {savingKb && <Loader2 size={14} className="kb-spin" />}
+              <span>{savingKb ? 'Indexando na IA...' : 'Salvar e Indexar na IA'}</span>
+            </button>
+          </footer>
+        </form>
+      </dialog>
+
+      {/* Modal Kit Mídia (<dialog>) */}
+      <dialog
+        ref={mediaDialogRef}
+        aria-labelledby="media-modal-title"
+        className="kb-modal-dialog"
+        {...({ closedby: 'any' } as any)}
+      >
+        <form onSubmit={handleSaveMediaKit} className="kb-modal-form">
+          <header className="kb-modal-header">
+            <div>
+              <h1 id="media-modal-title" className="kb-modal-title">
+                {editingMedia ? 'Editar Material Institucional' : 'Adicionar ao Kit de Mídia'}
+              </h1>
+              <p className="kb-modal-subtitle">Fotos, vídeos, áudios ou PDFs prontos para envio pela IA ou equipe.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMediaModalOpen(false)
+                setEditingMedia(null)
+              }}
+              className="kb-dialog-close"
+              aria-label="Fechar"
+            >
+              <X size={18} />
+            </button>
+          </header>
+
+          <div className="kb-modal-body">
+            <div className="kb-field">
+              <label htmlFor="media-file">
+                {editingMedia
+                  ? `Substituir Arquivo (opcional — atual: ${editingMedia.file_name})`
+                  : 'Arquivo (Foto, Vídeo, PDF ou Áudio) *'}
+              </label>
+              <input
+                id="media-file"
+                type="file"
+                required={!editingMedia}
+                accept="image/*,video/*,audio/*,.pdf"
+                onChange={(e) => setMediaFile(e.target.files?.[0] || null)}
+              />
+            </div>
+
+            <div className="kb-form-grid-2">
+              <div className="kb-field">
+                <label htmlFor="media-title">Título</label>
+                <input
+                  id="media-title"
+                  value={mediaTitle}
+                  onChange={(e) => setMediaTitle(e.target.value)}
+                  placeholder="Ex: Tour Virtual Villa Baby"
+                />
+              </div>
+              <div className="kb-field">
+                <label htmlFor="media-cat">Categoria</label>
+                <input
+                  id="media-cat"
+                  value={mediaCat}
+                  onChange={(e) => setMediaCat(e.target.value)}
+                  placeholder="Ex: Estrutura & Tour"
+                />
+              </div>
+            </div>
+
+            <div className="kb-field">
+              <label htmlFor="media-desc">Descrição para a IA saber quando enviar</label>
+              <textarea
+                id="media-desc"
+                rows={2}
+                value={mediaDesc}
+                onChange={(e) => setMediaDesc(e.target.value)}
+                placeholder="Ex: Enviar quando a família pedir fotos da estrutura ou berçário"
+              />
+            </div>
+
+            <div className="kb-field">
+              <label htmlFor="media-kw">Gatilhos (separados por vírgula)</label>
+              <input
+                id="media-kw"
+                value={mediaKeywords}
+                onChange={(e) => setMediaKeywords(e.target.value)}
+                placeholder="fotos, estrutura, laboratórios, tour"
+              />
+            </div>
+
+            <label className="kb-checkbox-row">
+              <input
+                type="checkbox"
+                checked={mediaAiCanSend}
+                onChange={(e) => setMediaAiCanSend(e.target.checked)}
+              />
+              <span>Permitir que a IA envie este material automaticamente quando relevante</span>
+            </label>
+          </div>
+
+          <footer className="kb-modal-footer">
+            <button
+              type="button"
+              onClick={() => {
+                setMediaModalOpen(false)
+                setEditingMedia(null)
+              }}
+              className="kb-btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button type="submit" disabled={uploadingMedia} className="kb-btn-primary">
+              {uploadingMedia && <Loader2 size={14} className="kb-spin" />}
+              <span>{uploadingMedia ? 'Enviando...' : editingMedia ? 'Salvar Alterações' : 'Salvar Material'}</span>
+            </button>
+          </footer>
+        </form>
+      </dialog>
+
+      <style jsx global>{`
+        .kb-root {
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+          width: 100%;
+          min-width: 0;
+        }
+        .kb-header-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .kb-btn-primary {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          padding: 8px 15px;
+          border-radius: 10px;
+          border: none;
+          background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+          color: #fff;
+          font-size: 12.5px;
+          font-weight: 700;
+          cursor: pointer;
+          box-shadow: 0 4px 14px rgba(59, 130, 246, 0.28);
+          white-space: nowrap;
+        }
+        .kb-btn-secondary {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          padding: 8px 13px;
+          border-radius: 10px;
+          border: 1px solid hsl(var(--border-subtle));
+          background: hsl(var(--bg-elevated));
+          color: hsl(var(--text-primary));
+          font-size: 12.5px;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .kb-btn-purple {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 8px 15px;
+          border-radius: 10px;
+          border: none;
+          background: #7c3aed;
+          color: #fff;
+          font-size: 12.5px;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .kb-spin {
+          animation: kbSpin 0.8s linear infinite;
+        }
+        @keyframes kbSpin {
+          to {
+            transform: rotate(360deg);
+          }
+        }
+        .kb-kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 12px;
+        }
+        @media (max-width: 1080px) {
+          .kb-kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+        @media (max-width: 560px) {
+          .kb-kpi-grid {
+            grid-template-columns: 1fr;
+          }
+          .kb-hide-sm {
+            display: none;
+          }
+        }
+        .kb-kpi-card {
+          position: relative;
+          overflow: hidden;
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+          border-radius: 16px;
+          padding: 14px 16px;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          box-shadow: var(--shadow-sm);
+        }
+        .kb-kpi-accent {
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 3px;
+        }
+        .kb-kpi-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+        .kb-kpi-label {
+          font-size: 12px;
+          font-weight: 700;
+          color: hsl(var(--text-muted));
+        }
+        .kb-kpi-icon {
+          width: 30px;
+          height: 30px;
+          border-radius: 9px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .kb-kpi-value {
+          font-size: clamp(1.35rem, 1.15rem + 0.8vw, 1.7rem);
+          font-weight: 900;
+        }
+        .kb-kpi-meta {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          font-size: 11.5px;
+          color: hsl(var(--text-secondary));
+        }
+        .kb-kpi-pill {
+          font-size: 10.5px;
+          font-weight: 700;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: hsl(var(--bg-elevated));
+          color: hsl(var(--text-secondary));
+          white-space: nowrap;
+        }
+        .kb-toolbar-card {
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+          border-radius: 16px;
+          padding: 10px 12px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          box-shadow: var(--shadow-sm);
+        }
+        .kb-toolbar-row {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 10px;
+        }
+        .kb-segmented {
+          display: inline-flex;
+          padding: 3px;
+          border-radius: 11px;
+          background: hsl(var(--bg-elevated));
+          border: 1px solid hsl(var(--border-subtle));
+          gap: 2px;
+        }
+        .kb-segmented-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 6px 12px;
+          border-radius: 8px;
+          border: none;
+          background: transparent;
+          color: hsl(var(--text-secondary));
+          font-size: 12px;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .kb-segmented-btn.is-active {
+          background: linear-gradient(135deg, #2563eb, #4f46e5);
+          color: #fff;
+        }
+        .kb-search-box {
+          position: relative;
+          flex: 1 1 240px;
+          min-width: 0;
+          display: flex;
+          align-items: center;
+        }
+        .kb-search-icon {
+          position: absolute;
+          left: 11px;
+          color: hsl(var(--text-muted));
+          pointer-events: none;
+        }
+        .kb-search-input {
+          width: 100% !important;
+          padding: 8px 30px 8px 33px !important;
+          border-radius: 10px !important;
+          font-size: 13px !important;
+          min-height: 36px;
+        }
+        .kb-search-clear {
+          position: absolute;
+          right: 8px;
+          width: 20px;
+          height: 20px;
+          border-radius: 999px;
+          border: none;
+          background: hsl(var(--bg-overlay));
+          color: hsl(var(--text-secondary));
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        }
+        .kb-cat-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          padding-top: 8px;
+          border-top: 1px solid hsl(var(--border-subtle));
+        }
+        .kb-cat-pill {
+          padding: 4px 10px;
+          border-radius: 999px;
+          border: 1px solid hsl(var(--border-subtle));
+          background: hsl(var(--bg-elevated));
+          color: hsl(var(--text-secondary));
+          font-size: 11.5px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .kb-cat-pill.is-active {
+          background: rgba(139, 92, 246, 0.14);
+          border-color: rgba(139, 92, 246, 0.4);
+          color: #8b5cf6;
+        }
+        .kb-section-col {
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+        }
+        .kb-rag-tester {
+          background: hsl(var(--bg-surface));
+          border: 1px solid rgba(139, 92, 246, 0.3);
+          border-radius: 14px;
+          padding: 10px 12px;
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 10px;
+        }
+        .kb-rag-label {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 12.5px;
+          font-weight: 800;
+          color: hsl(var(--text-primary));
+        }
+        .kb-rag-results {
+          background: rgba(139, 92, 246, 0.08);
+          border: 1px solid rgba(139, 92, 246, 0.3);
+          border-radius: 14px;
+          padding: 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .kb-rag-results-title {
+          font-weight: 800;
+          font-size: 13px;
+          color: #8b5cf6;
+        }
+        .kb-rag-list {
+          display: grid;
+          gap: 8px;
+        }
+        .kb-rag-hit {
+          padding: 10px 12px;
+          border-radius: 10px;
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+        }
+        .kb-rag-hit-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-size: 12.5px;
+        }
+        .kb-score-pill {
+          font-size: 10.5px;
+          font-weight: 800;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(16, 185, 129, 0.14);
+          color: #10b981;
+        }
+        .kb-rag-hit-body {
+          font-size: 12px;
+          color: hsl(var(--text-secondary));
+          margin-top: 4px;
+          line-height: 1.45;
+        }
+        .kb-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+        }
+        .kb-media-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 12px;
+        }
+        @media (max-width: 1180px) {
+          .kb-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+          .kb-media-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+        @media (max-width: 680px) {
+          .kb-grid,
+          .kb-media-grid {
+            grid-template-columns: 1fr;
+          }
+        }
+        .kb-skeleton {
+          height: 185px;
+          border-radius: 16px;
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+        }
+        .kb-card {
+          position: relative;
+          overflow: hidden;
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+          border-radius: 16px;
+          padding: 15px;
+          display: flex;
+          flex-direction: column;
+          gap: 9px;
+          box-shadow: var(--shadow-sm);
+          min-width: 0;
+        }
+        .kb-card-accent {
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 3px;
+        }
+        .kb-card-top {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 8px;
+        }
+        .kb-card-title {
+          margin: 0;
+          font-size: 14px;
+          font-weight: 800;
+          color: hsl(var(--text-primary));
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .kb-card-meta {
+          font-size: 11px;
+          color: hsl(var(--text-muted));
+          display: flex;
+          gap: 5px;
+          margin-top: 2px;
+        }
+        .kb-index-pill {
+          font-size: 10px;
+          font-weight: 800;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(59, 130, 246, 0.14);
+          color: #3b82f6;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .kb-index-pill.is-vec {
+          background: rgba(16, 185, 129, 0.14);
+          color: #10b981;
+        }
+        .kb-card-content {
+          margin: 0;
+          font-size: 12px;
+          color: hsl(var(--text-secondary));
+          line-height: 1.45;
+          display: -webkit-box;
+          -webkit-line-clamp: 3;
+          -webkit-box-orient: vertical;
+          line-clamp: 3;
+          overflow: hidden;
+        }
+        .kb-tags-row {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 4px;
+        }
+        .kb-tag-chip {
+          font-size: 10px;
+          font-weight: 700;
+          padding: 2px 7px;
+          border-radius: 6px;
+          background: hsl(var(--bg-elevated));
+          color: hsl(var(--text-muted));
+        }
+        .kb-card-footer {
+          display: flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 6px;
+          margin-top: auto;
+          padding-top: 8px;
+          border-top: 1px solid hsl(var(--border-subtle));
+        }
+        .kb-media-card {
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+          border-radius: 16px;
+          overflow: hidden;
+          display: flex;
+          flex-direction: column;
+          box-shadow: var(--shadow-sm);
+          min-width: 0;
+        }
+        .kb-media-preview {
+          position: relative;
+          aspect-ratio: 16 / 10;
+          background: hsl(var(--bg-elevated));
+          overflow: hidden;
+        }
+        .kb-media-img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .kb-media-placeholder {
+          width: 100%;
+          height: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: #60a5fa;
+        }
+        .kb-media-type-pill {
+          position: absolute;
+          top: 8px;
+          right: 8px;
+          font-size: 10px;
+          font-weight: 800;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(15, 23, 42, 0.72);
+          color: #fff;
+        }
+        .kb-media-body {
+          padding: 12px;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          flex: 1;
+        }
+        .kb-media-title {
+          font-weight: 800;
+          font-size: 13.5px;
+          color: hsl(var(--text-primary));
+        }
+        .kb-media-desc {
+          font-size: 11.5px;
+          color: hsl(var(--text-secondary));
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          line-clamp: 2;
+          overflow: hidden;
+        }
+        .kb-media-footer {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          margin-top: auto;
+          padding-top: 8px;
+          border-top: 1px solid hsl(var(--border-subtle));
+        }
+        .kb-ai-perm {
+          font-size: 10.5px;
+          font-weight: 700;
+          color: hsl(var(--text-muted));
+        }
+        .kb-ai-perm.is-ok {
+          color: #10b981;
+        }
+        .kb-icon-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 5px 8px;
+          border-radius: 8px;
+          border: 1px solid hsl(var(--border-subtle));
+          background: hsl(var(--bg-elevated));
+          color: hsl(var(--text-primary));
+          font-size: 11.5px;
+          font-weight: 700;
+          text-decoration: none;
+          cursor: pointer;
+        }
+        .kb-icon-btn.is-danger {
+          color: #ef4444;
+          border-color: rgba(239, 68, 68, 0.28);
+          background: rgba(239, 68, 68, 0.08);
+        }
+        .kb-confirm-row {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 11.5px;
+          font-weight: 700;
+          color: #ef4444;
+        }
+        .kb-btn-danger {
+          padding: 5px 9px;
+          border-radius: 8px;
+          border: none;
+          background: #ef4444;
+          color: #fff;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .kb-empty-hero {
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-subtle));
+          border-radius: 20px;
+          padding: 42px 24px;
+          text-align: center;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 12px;
+        }
+        .kb-empty-icon {
+          width: 60px;
+          height: 60px;
+          border-radius: 18px;
+          background: rgba(139, 92, 246, 0.14);
+          color: #8b5cf6;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .kb-empty-hero h2 {
+          margin: 0;
+          font-size: 18px;
+          font-weight: 800;
+        }
+        .kb-empty-hero p {
+          margin: 0;
+          max-width: 520px;
+          font-size: 13.5px;
+          color: hsl(var(--text-secondary));
+        }
+        dialog.kb-modal-dialog {
+          border: none;
+          padding: 0;
+          background: transparent;
+          color: hsl(var(--text-primary));
+          max-width: 100vw;
+          max-height: 100dvh;
+        }
+        dialog.kb-modal-dialog:modal {
+          overscroll-behavior: contain;
+        }
+        dialog.kb-modal-dialog::backdrop {
+          background: rgba(15, 23, 42, 0.62);
+          backdrop-filter: blur(4px);
+          overflow: hidden;
+          overscroll-behavior: contain;
+        }
+        dialog.kb-modal-dialog[open] {
+          margin: auto;
+          width: min(600px, calc(100vw - 24px));
+          max-height: calc(100dvh - 24px);
+          background: hsl(var(--bg-surface));
+          border: 1px solid hsl(var(--border-default));
+          border-radius: 20px;
+          box-shadow: var(--shadow-xl);
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
+        .kb-modal-form {
+          display: flex;
+          flex-direction: column;
+          max-height: calc(100dvh - 24px);
+          min-height: 0;
+        }
+        .kb-modal-header {
+          padding: 18px 20px;
+          border-bottom: 1px solid hsl(var(--border-subtle));
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .kb-modal-title {
+          margin: 0;
+          font-size: 17px;
+          font-weight: 800;
+        }
+        .kb-modal-subtitle {
+          margin: 3px 0 0;
+          font-size: 12.5px;
+          color: hsl(var(--text-secondary));
+        }
+        .kb-dialog-close {
+          width: 32px;
+          height: 32px;
+          border-radius: 9px;
+          border: 1px solid hsl(var(--border-subtle));
+          background: hsl(var(--bg-elevated));
+          color: hsl(var(--text-primary));
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        }
+        .kb-modal-body {
+          padding: 18px 20px;
+          overflow-y: auto;
+          overscroll-behavior: contain;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .kb-form-grid-2 {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px;
+        }
+        @media (max-width: 540px) {
+          .kb-form-grid-2 {
+            grid-template-columns: 1fr;
+          }
+        }
+        .kb-field {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+        .kb-field label {
+          font-size: 12px;
+          font-weight: 700;
+          color: hsl(var(--text-secondary));
+        }
+        .kb-field-hint {
+          font-size: 11.5px;
+          color: hsl(var(--text-muted));
+        }
+        .kb-checkbox-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12.5px;
+          font-weight: 700;
+        }
+        .kb-modal-footer {
+          padding: 14px 20px;
+          border-top: 1px solid hsl(var(--border-subtle));
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+        }
+      `}</style>
     </AtendimentoShell>
   )
 }

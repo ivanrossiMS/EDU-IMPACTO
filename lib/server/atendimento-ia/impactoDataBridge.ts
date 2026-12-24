@@ -384,14 +384,63 @@ export async function scheduleSchoolVisitFromAi(params: {
     }
   }
 
+  const normalizedPhone = normalizePhoneE164(params.telefone)
+  let resolvedLeadId = params.leadId || null
+
+  // Garante vínculo automático com o CRM: localiza lead existente ou cria um novo lead quente
+  if (!resolvedLeadId && params.conversationId) {
+    const { data: leadByConv } = await supabase
+      .from('atendimento_ia_leads')
+      .select('id')
+      .eq('conversation_id', params.conversationId)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (leadByConv?.id) resolvedLeadId = leadByConv.id
+  }
+
+  if (!resolvedLeadId && normalizedPhone) {
+    const { data: leadByPhone } = await supabase
+      .from('atendimento_ia_leads')
+      .select('id')
+      .eq('telefone', normalizedPhone)
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (leadByPhone?.id) resolvedLeadId = leadByPhone.id
+  }
+
+  if (!resolvedLeadId) {
+    const { data: createdLead } = await supabase
+      .from('atendimento_ia_leads')
+      .insert({
+        contact_id: params.contactId || null,
+        conversation_id: params.conversationId || null,
+        responsavel_nome: params.responsavelNome || 'Responsável',
+        telefone: normalizedPhone,
+        email: params.email || '',
+        aluno_nome: params.alunoNome || '',
+        serie_interesse: params.serieInteresse || '',
+        unidade: params.unidade || cfg.defaultVisitUnit || 'Unidade Centro',
+        stage: 'visita_agendada',
+        temperature: 'quente',
+        score_ia: 85,
+        origem: 'Visita Agendada IA',
+        notas: params.notes ? `Visita agendada para ${dateStr} às ${timeStr}. ${params.notes}` : `Visita agendada pela IA para ${dateStr} às ${timeStr}.`,
+      })
+      .select('id')
+      .single()
+    if (createdLead?.id) resolvedLeadId = createdLead.id
+  }
+
   const { data: visit, error } = await supabase
     .from('atendimento_ia_visits')
     .insert({
-      lead_id: params.leadId || null,
+      lead_id: resolvedLeadId,
       conversation_id: params.conversationId || null,
       contact_id: params.contactId || null,
       responsavel_nome: params.responsavelNome || 'Responsável',
-      telefone: normalizePhoneE164(params.telefone),
+      telefone: normalizedPhone,
       email: params.email || '',
       aluno_nome: params.alunoNome || '',
       serie_interesse: params.serieInteresse || '',
@@ -411,11 +460,16 @@ export async function scheduleSchoolVisitFromAi(params: {
   }
 
   // Atualiza estágio do lead e da conversa
-  if (params.leadId) {
+  if (resolvedLeadId) {
     await supabase
       .from('atendimento_ia_leads')
-      .update({ stage: 'visita_agendada', temperature: 'quente' })
-      .eq('id', params.leadId)
+      .update({
+        stage: 'visita_agendada',
+        temperature: 'quente',
+        ...(params.alunoNome ? { aluno_nome: params.alunoNome } : {}),
+        ...(params.serieInteresse ? { serie_interesse: params.serieInteresse } : {}),
+      })
+      .eq('id', resolvedLeadId)
   }
   if (params.conversationId) {
     await supabase
