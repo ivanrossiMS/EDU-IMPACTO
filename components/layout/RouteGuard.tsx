@@ -488,7 +488,15 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
      userPerms.includes('academico') ||
      ['diretor geral', 'administrador', 'administrador master', 'coordenador', 'secretaria'].includes(normalize(activePerfilName)))
 
-  if (matchedRoute && !userPerms.includes(matchedRoute) && !hasMatriculaInheritedAccess && !hasFinanceiroInheritedAccess && !hasAdministrativoGeradorAccess && !hasAdministrativoValidacaoAccess && !hasAcademicoAtaResultadosAccess && !perfisFailedOrEmpty) {
+  const hasAtendimentoIaAccess =
+    pathname.startsWith('/atendimento-ia') &&
+    (userPerms.includes('/atendimento-ia') ||
+     userPerms.includes('atendimento-ia') ||
+     userPerms.includes('matriculas') ||
+     userPerms.includes('/matriculas/digital') ||
+     ['diretor geral', 'administrador', 'administrador master', 'coordenador', 'secretaria', 'ti'].includes(normalize(activePerfilName)))
+
+  if (matchedRoute && !userPerms.includes(matchedRoute) && !hasMatriculaInheritedAccess && !hasFinanceiroInheritedAccess && !hasAdministrativoGeradorAccess && !hasAdministrativoValidacaoAccess && !hasAcademicoAtaResultadosAccess && !hasAtendimentoIaAccess && !perfisFailedOrEmpty) {
     if (!showDenied) {
       return (
         <div style={{

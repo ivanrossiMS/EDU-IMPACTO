@@ -12,7 +12,8 @@ import {
   CalendarDays, Banknote, AlertTriangle, DoorOpen, Scan,
   Monitor, ListChecks, ShieldCheck, LogOut, UserCircle, Laptop,
   ShieldAlert, History, Landmark, Coins, FileSpreadsheet, Building, Building2,
-  Tablet, FileStack, FileCheck2, Calculator, Library, Check, X, Clock3, FileText, Wallet, CalendarClock
+  Tablet, FileStack, FileCheck2, Calculator, Library, Check, X, Clock3, FileText, Wallet, CalendarClock,
+  Bot, MessageSquare, Sparkles, CalendarCheck2, Send, Database, LineChart
 } from 'lucide-react'
 import { useApp } from '@/lib/context'
 import { useGlobalData, usePedagogicoData } from '@/lib/dataContext'
@@ -125,6 +126,9 @@ export function DesktopTopNav() {
       if (href === '/academico/ata-resultados' && (userPerms.includes('/academico/ata-resultados') || userPerms.includes('/academico/notas') || userPerms.includes('/academico/conselho') || userPerms.includes('/secretaria/documentos') || userPerms.includes('academico'))) {
         return true
       }
+      if (href.startsWith('/atendimento-ia') && (userPerms.includes('/atendimento-ia') || userPerms.includes('atendimento-ia') || userPerms.includes('matriculas') || userPerms.includes('/matriculas/digital'))) {
+        return true
+      }
       return userPerms.some(perm => href === perm || href.startsWith(perm + '/'))
     }
     return true
@@ -153,6 +157,36 @@ export function DesktopTopNav() {
         { id: 'mat-isaac', label: 'Conciliação ISAAC', href: '/matriculas/conciliacao-isaac', icon: <ShieldCheck size={15} />, badge: 'LIVE', badgeColor: 'purple' }
       ],
       matchPaths: (path) => path.startsWith('/matriculas')
+    },
+    {
+      id: 'atendimento-ia',
+      label: 'Atendimento IA',
+      icon: <Bot size={16} />,
+      hasSubmenu: true,
+      columns: 2,
+      sections: [
+        {
+          title: 'Atendimento & Captação',
+          icon: <MessageSquare size={14} />,
+          items: [
+            { id: 'aia-inbox', label: 'Central de Conversas', href: '/atendimento-ia', icon: <MessageSquare size={14} />, badge: 'IA', badgeColor: 'purple' },
+            { id: 'aia-crm', label: 'CRM de Matrículas', href: '/atendimento-ia/crm', icon: <TargetIcon size={14} />, badge: 'NOVO', badgeColor: 'green' },
+            { id: 'aia-visitas', label: 'Visitas ao Colégio', href: '/atendimento-ia/visitas', icon: <CalendarCheck2 size={14} /> },
+            { id: 'aia-camp', label: 'Campanhas & Follow-up', href: '/atendimento-ia/campanhas', icon: <Send size={14} /> },
+          ]
+        },
+        {
+          title: 'Inteligência & Governança',
+          icon: <Sparkles size={14} />,
+          items: [
+            { id: 'aia-kb', label: 'Base & Kit Mídia', href: '/atendimento-ia/conhecimento', icon: <Database size={14} /> },
+            { id: 'aia-sim', label: 'Simulador IA', href: '/atendimento-ia/simulador', icon: <Sparkles size={14} /> },
+            { id: 'aia-ana', label: 'Dashboard & Custos', href: '/atendimento-ia/analytics', icon: <LineChart size={14} /> },
+            { id: 'aia-cfg', label: 'Configurações & LGPD', href: '/atendimento-ia/configuracoes', icon: <Settings size={14} /> },
+          ]
+        }
+      ],
+      matchPaths: (path) => path.startsWith('/atendimento-ia')
     },
     {
       id: 'academico',

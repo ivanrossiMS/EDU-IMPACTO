@@ -50,6 +50,8 @@ const SENSITIVE_STAFF_ONLY_CONFIG_KEYS = new Set([
   'smtp_config',
   'isaac_config',
   'mercadopago_config',
+  'atendimento_ia_config_v1',
+  'atendimento_ia_secrets_v1',
 ]);
 
 // IDs de caixas simulados que não devem permanecer no banco de dados

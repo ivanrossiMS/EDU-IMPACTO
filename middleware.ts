@@ -50,6 +50,7 @@ const PUBLIC_PATHS = [
   '/api/matriculas/digital/reenviar-email', // Reenvio público com token ou protocolo
   '/api/matriculas/digital/pdf', // Visualização do PDF no portal de assinatura
   '/api/matriculas/zapsign/webhook', // Webhook externo do ZapSign
+  '/api/atendimento-ia/webhook', // Webhook oficial Meta WhatsApp Cloud API & Coexistence (assinatura HMAC-SHA256)
   '/_next',             // assets Next.js
   '/favicon.ico',
   '/mediapipe',

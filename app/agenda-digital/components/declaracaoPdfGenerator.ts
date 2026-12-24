@@ -173,7 +173,10 @@ function drawIvanRossiSignature(page: PDFPage, startX: number, startY: number, s
 /**
  * Gera o documento PDF completo da declaração de IRPF
  */
-export async function generateDeclaracaoPdf(data: DeclaracaoIrpfData): Promise<Uint8Array> {
+export async function generateDeclaracaoPdf(
+  data: DeclaracaoIrpfData,
+  externalLogoBytes?: Uint8Array | ArrayBuffer | null
+): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create()
 
   // Fontes padrão Helvetica e Courier
@@ -203,7 +206,7 @@ export async function generateDeclaracaoPdf(data: DeclaracaoIrpfData): Promise<U
   const colorWhite = rgb(1, 1, 1)
 
   // Tenta embutir o logo
-  const logoBytes = await fetchLogoBytes()
+  const logoBytes = externalLogoBytes !== undefined ? externalLogoBytes : await fetchLogoBytes()
   let embeddedLogo: any = null
   if (logoBytes) {
     try {

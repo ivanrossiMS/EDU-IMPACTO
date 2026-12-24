@@ -181,6 +181,7 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
         pathname === '/dashboard' ||
         pathname?.startsWith('/dashboard') ||
         pathname?.startsWith('/matriculas') ||
+        pathname?.startsWith('/atendimento-ia') ||
         pathname?.startsWith('/academico') ||
         pathname?.startsWith('/financeiro') ||
         pathname?.startsWith('/configuracoes') ||

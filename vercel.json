@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/limpeza-orfaos",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/cron/atendimento-ia",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

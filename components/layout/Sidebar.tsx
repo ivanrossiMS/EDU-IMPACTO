@@ -15,7 +15,7 @@ import {
   Home, LineChart, BookMarked, Database, Globe, Webhook, FolderOpen,
   BookOpenCheck, CalendarDays, FlaskConical, HardHat, ClipboardPenLine, Clock3, Banknote, Wallet, AlertTriangle, DoorOpen, Scan, Monitor, ListChecks, BookHeart, ShieldCheck, LogOut, Handshake,
   UserCircle, Laptop, ShieldAlert, History, Landmark, Coins, CreditCard as CardIcon, FileSpreadsheet, Building, Tablet, FileStack,
-  FileCheck2, Calculator, CalendarClock
+  FileCheck2, Calculator, CalendarClock, Bot, MessageSquare, Sparkles, CalendarCheck2, Send
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { UserAvatar } from '@/components/UserAvatar'
@@ -60,6 +60,20 @@ export const ALL_NAV_GROUPS: NavGroup[] = [
       { label: 'VALORES', href: '/matriculas/valores', icon: <Calculator size={16} />, badge: '2027', badgeColor: 'green' },
       { label: 'NEGOCIAÇÕES', href: '/matriculas/negociacoes', icon: <Handshake size={16} />, badge: '2027', badgeColor: 'green' },
       { label: 'CONCILIAÇÃO ISAAC', href: '/matriculas/conciliacao-isaac', icon: <ShieldCheck size={16} />, badge: 'LIVE', badgeColor: 'purple' },
+    ],
+  },
+  {
+    title: 'ATENDIMENTO IA',
+    collapsible: true,
+    items: [
+      { label: 'CENTRAL DE CONVERSAS', href: '/atendimento-ia', icon: <MessageSquare size={16} />, badge: 'IA', badgeColor: 'purple' },
+      { label: 'CRM DE MATRÍCULAS', href: '/atendimento-ia/crm', icon: <TargetIcon size={16} />, badge: 'NOVO', badgeColor: 'green' },
+      { label: 'VISITAS AO COLÉGIO', href: '/atendimento-ia/visitas', icon: <CalendarCheck2 size={16} /> },
+      { label: 'BASE & KIT MÍDIA', href: '/atendimento-ia/conhecimento', icon: <Database size={16} /> },
+      { label: 'CAMPANHAS & FOLLOW-UP', href: '/atendimento-ia/campanhas', icon: <Send size={16} /> },
+      { label: 'SIMULADOR IA', href: '/atendimento-ia/simulador', icon: <Sparkles size={16} /> },
+      { label: 'DASHBOARD & CUSTOS', href: '/atendimento-ia/analytics', icon: <LineChart size={16} /> },
+      { label: 'CONFIGURAÇÕES & LGPD', href: '/atendimento-ia/configuracoes', icon: <Bot size={16} /> },
     ],
   },
   {
