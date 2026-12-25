@@ -220,6 +220,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     const { clearPerfilAcessoCache } = await import('@/lib/server/perfilAcessoCache')
     const { invalidateAdConfigCache } = await import('@/lib/server/agendaNotifications')
+    const { invalidateBirthdayAutoCacheForDate } = await import('@/lib/server/aniversarioHelper')
     
     // Suporte a salvamento em lote de múltiplas configurações de uma só vez
     if (Array.isArray(body?.items) && body.items.length > 0) {
@@ -244,6 +245,7 @@ export async function POST(request: Request) {
       globalCache.clear()
       clearPerfilAcessoCache()
       invalidateAdConfigCache()
+      invalidateBirthdayAutoCacheForDate()
       return NextResponse.json({ ok: true, count: data?.length || rows.length, data })
     }
 
@@ -291,6 +293,9 @@ export async function POST(request: Request) {
     // Invalida o cache em memória do servidor ao atualizar qualquer chave
     globalCache.clear();
     invalidateAdConfigCache();
+    if (chave === 'ad_config') {
+      invalidateBirthdayAutoCacheForDate()
+    }
     if (chave === 'config_perfis_acesso') {
       clearPerfilAcessoCache()
     }

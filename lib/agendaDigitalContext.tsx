@@ -154,6 +154,18 @@ export interface ADConfig {
     prioridade?: "normal" | "alta" | "urgente"
     autorCargo?: string
   }
+  aniversario?: {
+    ativa: boolean
+    titulo: string
+    mensagem: string
+    imagemUrl?: string
+    horarioEnvio?: string
+    fixado?: boolean
+    exigeCiencia?: boolean
+    permiteResposta?: boolean
+    prioridade?: "normal" | "alta" | "urgente"
+    autorCargo?: string
+  }
   personalizacao?: {
     temaMesh?: "padrao" | "oceano" | "esmeralda" | "cosmos" | "solar" | "neutro"
     corPrimaria?: string
@@ -229,6 +241,7 @@ const AgendaDigitalContext = createContext<ADContextState>({
     horarios: { inicio: '07:00', fim: '18:00', msgAusencia: 'Fora do horário amigão' },
     notificacoes: { pushComunicados: true, pushComentariosComunicados: true, escopoPushComentariosComunicados: 'autor', pushMomentos: true, pushFinanceiro: true, pushCalendario: true, pushMensagemChat: false, pushRelatorios: false, pushAlteracaoCalendario: true },
     saudacao: { ativa: false, titulo: 'Bem-vindo à nossa escola!', mensagem: 'Olá {nome_responsavel},\n\nÉ com muita alegria que recebemos o(a) aluno(a) {nome_aluno} em nossa instituição.', imagemUrl: '' },
+    aniversario: { ativa: false, titulo: 'Feliz Aniversário, {primeiro_nome}! 🎂🎉', mensagem: 'Olá, {nome_responsavel}!\n\nHoje é um dia muito especial! Toda a equipe do Colégio Impacto deseja a {nome_aluno} um feliz aniversário repleto de alegria, saúde, descobertas e conquistas na turma {turma}!\n\nParabéns pelos seus {idade}! 💜', imagemUrl: '', horarioEnvio: '08:00' },
     chatAuto: DEFAULT_CHAT_AUTO_CONFIG
   },
   setAdConfig: () => {},

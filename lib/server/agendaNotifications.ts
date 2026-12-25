@@ -34,6 +34,8 @@ interface SendAgendaPushParams {
   message: string
   /** URL absoluta ou relativa ao domínio base. Abre ao clicar na notificação. */
   targetUrl: string
+  /** URL pública HTTPS de imagem exibida na notificação push (big_picture / ios_attachments) */
+  imageUrl?: string
   /** IDs externos dos usuários (responsáveis/colaboradores) no banco de dados */
   targetUserIds: string[]
   /** Subscription IDs diretos (Player IDs do OneSignal) para garantia física de entrega */
@@ -260,6 +262,7 @@ export async function sendAgendaPushNotification({
   title,
   message,
   targetUrl,
+  imageUrl,
   targetUserIds,
   targetSubscriptionIds,
   collapseId,
@@ -491,6 +494,9 @@ export async function sendAgendaPushNotification({
 
     const resolvedCollapseId = buildUniqueCollapseId(collapseId, itemId, metadata)
 
+    const safePushImageUrl =
+      imageUrl && /^https?:\/\//i.test(imageUrl.trim()) ? imageUrl.trim() : undefined
+
     const pushResponse = await sendPushNotification({
       title,
       body: message,
@@ -498,6 +504,7 @@ export async function sendAgendaPushNotification({
       targetSubscriptionIds,
       collapseId: resolvedCollapseId,
       url: fullUrl,
+      imageUrl: safePushImageUrl,
       data: {
         type,
         item_id: itemId,

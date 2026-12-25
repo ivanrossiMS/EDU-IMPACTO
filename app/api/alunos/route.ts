@@ -45,6 +45,7 @@ import {
 } from '@/lib/studentTurmaUtils'
 import { invalidateAlunosCache, invalidateGruposCache, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 import { dispatchSaudacoesForStudents } from '@/lib/server/saudacaoHelper'
+import { maybeDispatchBirthdayForStudents } from '@/lib/server/aniversarioHelper'
 import { invalidateServerPhotoCache } from '@/lib/server/studentPhotoServerCache'
 import {
   getStudentRefKeys,
@@ -1720,6 +1721,26 @@ export async function POST(request: Request) {
       )
     } catch (err: any) {
       console.error('[Saudacao Error]', err.message)
+    }
+
+    // Dispara Comunicado de Aniversário se hoje for aniversário do aluno cadastrado
+    try {
+      await maybeDispatchBirthdayForStudents(
+        [
+          {
+            id: savedStudent.id,
+            nome: savedStudent.nome,
+            turma: savedStudent.turma,
+            anoLetivo: savedStudent.anoLetivo || savedStudent.dados?.anoLetivo,
+            status: savedStudent.status,
+            dataNascimento: savedStudent.data_nascimento || savedStudent.dados?.data_nascimento,
+            responsaveisNomes: responsaveis.map((r: any) => String(r?.nome || '').trim()).filter(Boolean),
+          },
+        ],
+        { senderUserId: user?.id }
+      )
+    } catch (err: any) {
+      console.error('[Aniversario New Student Error]', err.message)
     }
 
     // Garante gravação na fila da portaria (e tentativa direta com timeout limitado para serverless)

@@ -35,7 +35,8 @@ import {
   Reply,
   Check,
   Wand2,
-  Sliders
+  Sliders,
+  Cake
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
@@ -45,6 +46,7 @@ import { Users, UserCheck } from 'lucide-react'
 import { AdminWhatsAppContactsManager } from '@/components/AdminWhatsAppContactsManager'
 import { AdminChatSettingsManager } from '@/components/AdminChatSettingsManager'
 import { AdminPerfisEquipesManager } from '@/components/AdminPerfisEquipesManager'
+import { AdminAniversarioSettings } from '@/components/AdminAniversarioSettings'
 import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { extractEquipesEscolares } from '@/lib/agenda/equipePerfis'
 
@@ -159,7 +161,7 @@ export default function ADAdminAjustes() {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const tabParam = new URLSearchParams(window.location.search).get('tab')
-    if (tabParam && ['permissoes', 'perfis', 'chat', 'notificacoes', 'personalizacao', 'saudacao', 'whatsapp'].includes(tabParam)) {
+    if (tabParam && ['permissoes', 'perfis', 'chat', 'notificacoes', 'personalizacao', 'saudacao', 'aniversario', 'whatsapp'].includes(tabParam)) {
       setActiveTab(tabParam)
     }
   }, [])
@@ -578,6 +580,16 @@ export default function ADAdminAjustes() {
       bg: '#ecfdf5',
       badge: saudacao.ativa ? 'Ativa' : 'Inativa',
       badgeSuccess: Boolean(saudacao.ativa)
+    },
+    {
+      id: 'aniversario',
+      label: 'Aniversário do Aluno',
+      sub: 'Parabéns automático',
+      icon: Cake,
+      color: '#db2777',
+      bg: '#fdf2f8',
+      badge: localConfig.aniversario?.ativa ? 'Ativa' : 'Inativa',
+      badgeSuccess: Boolean(localConfig.aniversario?.ativa)
     },
     {
       id: 'whatsapp',
@@ -3699,6 +3711,18 @@ export default function ADAdminAjustes() {
                 )}
               </div>
             </div>
+          )}
+
+          {/* ════════════════════════════════════════════════════════════════════
+              ABA 5.5: COMUNICADO DE ANIVERSÁRIO DO ALUNO
+          ════════════════════════════════════════════════════════════════════ */}
+          {activeTab === 'aniversario' && (
+            <AdminAniversarioSettings
+              localConfig={localConfig}
+              setLocalConfig={setLocalConfig}
+              savedActive={Boolean(adConfig.aniversario?.ativa)}
+              compressImage={compressImage}
+            />
           )}
 
           {/* ════════════════════════════════════════════════════════════════════
