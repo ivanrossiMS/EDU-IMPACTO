@@ -2,7 +2,7 @@ export interface CalendarioLetivoEntry {
   id?: string
   ano?: string | number
   status?: string
-  isVigente?: boolean | string
+  isVigente?: boolean | string | number
 }
 
 export interface TurmaYearEntry {
@@ -42,11 +42,15 @@ export function resolveSystemSchoolYears({
   const calList = Array.isArray(cfgCalendarioLetivo) ? cfgCalendarioLetivo : []
 
   const explicitVigente = calList.find(
-    (c) => c?.isVigente === true || c?.isVigente === 'true'
+    (c) => c?.isVigente === true || c?.isVigente === 'true' || c?.isVigente === 1
   )
-  const openFallback = calList.find(
-    (c) => String(c?.status || '').trim().toLowerCase() === 'aberto'
-  )
+  const openFallback = calList
+    .filter(
+      (c) =>
+        String(c?.status || '').trim().toLowerCase() === 'aberto' &&
+        normalizeSchoolYear(c?.ano)
+    )
+    .sort((a, b) => Number(b.ano) - Number(a.ano))[0]
 
   const anoVigente =
     normalizeSchoolYear(explicitVigente?.ano) ||

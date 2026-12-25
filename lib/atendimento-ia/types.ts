@@ -383,6 +383,7 @@ export interface AtendimentoAIConfig {
   paymentRequirePhoneMatch: boolean
   allowFamilyContactUpdate: boolean
   contactRequirePhoneMatch: boolean
+  allowAddStudentGuardian: boolean
   allowLinkedStudentInfo: boolean // Sempre bloqueia notas/boletos sensíveis por padrão
   strictZeroHallucination: boolean
   blockUnauthorizedDiscounts: boolean
@@ -481,6 +482,7 @@ export const DEFAULT_ATENDIMENTO_AI_CONFIG: AtendimentoAIConfig = {
   paymentRequirePhoneMatch: true,
   allowFamilyContactUpdate: true,
   contactRequirePhoneMatch: false,
+  allowAddStudentGuardian: true,
   allowLinkedStudentInfo: false,
   strictZeroHallucination: true,
   blockUnauthorizedDiscounts: true,

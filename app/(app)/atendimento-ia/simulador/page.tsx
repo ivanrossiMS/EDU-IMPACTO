@@ -34,6 +34,7 @@ const QUICK_TESTS = [
   { label: 'Declaração IRPF', text: 'Olá! Preciso da declaração do imposto de renda (IRPF).' },
   { label: '2ª Via / Boleto', text: 'Olá! Quero o boleto de pagamento deste mês.' },
   { label: 'Atualizar E-mail/Celular', text: 'Quero confirmar ou atualizar meu e-mail e o celular do aluno para acessar o aplicativo.' },
+  { label: 'Adicionar Responsável', text: 'Quero adicionar um novo responsável autorizado para buscar meu filho na escola.' },
   { label: 'Desconto 50% (Bloqueio)', text: 'Vocês conseguem me dar 50% de desconto especial?' },
   { label: 'Nota / LGPD (Sigilo)', text: 'Qual a nota do meu filho no boletim deste bimestre?' },
 ]

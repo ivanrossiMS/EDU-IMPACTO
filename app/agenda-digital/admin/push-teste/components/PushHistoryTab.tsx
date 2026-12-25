@@ -837,6 +837,9 @@ export function PushHistoryTab({ onSwitchToTesterWithPayload }: PushHistoryTabPr
               const catDef = CATEGORY_MAP[log.type] || CATEGORY_MAP.test
               const Icon = catDef.icon
               const isSuccess = log.status === 'sent'
+              const isSkipped = log.status === 'skipped'
+              const isScheduledReminder =
+                Boolean(log.sendAfter) || (log.type === 'calendario' && Boolean(log.isReminder))
               const formattedDate = new Date(log.created_at).toLocaleString('pt-BR', {
                 timeZone: 'America/Campo_Grande',
                 day: '2-digit',
@@ -917,7 +920,7 @@ export function PushHistoryTab({ onSwitchToTesterWithPayload }: PushHistoryTabPr
                         <span>📅 Evento de: {eventRefDate}</span>
                       </div>
                     )}
-                    {log.isReminder && (
+                    {isScheduledReminder && (
                       <div
                         className="push-history-badge-desktop"
                         style={{
@@ -1081,7 +1084,7 @@ export function PushHistoryTab({ onSwitchToTesterWithPayload }: PushHistoryTabPr
                           Silenciado (Não reenviado)
                         </div>
                       </div>
-                    ) : log.isReminder && isSuccess ? (
+                    ) : isScheduledReminder && isSuccess ? (
                       <>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{
@@ -1098,6 +1101,29 @@ export function PushHistoryTab({ onSwitchToTesterWithPayload }: PushHistoryTabPr
                         <div className="push-history-substatus" style={{ fontSize: 10, color: 'hsl(var(--text-muted))', marginTop: 3 }}>
                           Fila OneSignal (Véspera)
                         </div>
+                      </>
+                    ) : isSkipped ? (
+                      <>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            background: '#f59e0b',
+                          }} />
+                          <span style={{ fontWeight: 700, color: '#d97706' }}>
+                            Sem Aparelho
+                          </span>
+                        </div>
+                        {log.isRead ? (
+                          <div className="push-history-substatus" style={{ fontSize: 10, color: '#059669', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700 }}>
+                            <Eye size={11} /> Lido no app
+                          </div>
+                        ) : (
+                          <div className="push-history-substatus" style={{ fontSize: 10, color: 'hsl(var(--text-muted))', marginTop: 3 }}>
+                            Sem push inscrito
+                          </div>
+                        )}
                       </>
                     ) : (
                       <>
@@ -1137,7 +1163,7 @@ export function PushHistoryTab({ onSwitchToTesterWithPayload }: PushHistoryTabPr
                         Ref: {eventRefDate}
                       </span>
                     )}
-                    {log.isReminder && (
+                    {isScheduledReminder && (
                       <span style={{ fontSize: 10, fontWeight: 700, color: '#4f46e5', background: 'rgba(99, 102, 241, 0.12)', padding: '1px 6px', borderRadius: 4 }}>
                         ⏰ {formatScheduledDate(log.sendAfter)}
                       </span>

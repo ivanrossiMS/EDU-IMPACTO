@@ -325,3 +325,349 @@ test('Atendimento IA - Chunking RAG consciente de FAQ e Tabela (preserva Q&A e l
     }
   }
 })
+
+test('Atendimento IA - Cadastro de novo responsável (Outro) vinculado ao aluno pela conversa', async () => {
+  const {
+    parseAccessDaysInput,
+    normalizeGuardianParentesco,
+    canResponsavelAuthorizeNewGuardian,
+    inspectStudentsForAddGuardian,
+    addStudentGuardianFromChat,
+  } = await import('../lib/server/atendimento-ia/addGuardianService.ts')
+  const { DEFAULT_ATENDIMENTO_AI_CONFIG } = await import('../lib/atendimento-ia/types.ts')
+
+  assert.equal(DEFAULT_ATENDIMENTO_AI_CONFIG.allowAddStudentGuardian, true)
+
+  // 1. Parser de dias de retirada
+  const todosDias = parseAccessDaysInput({ retiradaTodosDias: true })
+  assert.equal(todosDias.ok, true)
+  assert.equal(todosDias.proibido, false)
+  assert.deepEqual(todosDias.diasAcesso, ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'])
+
+  const diasEspecificos = parseAccessDaysInput({
+    retiradaTodosDias: false,
+    diasRetirada: ['quarta-feira', 'segunda', 'sexta'],
+  })
+  assert.equal(diasEspecificos.ok, true)
+  assert.deepEqual(diasEspecificos.diasAcesso, ['Seg', 'Qua', 'Sex'])
+
+  const intervalo = parseAccessDaysInput({
+    diasRetirada: 'segunda a quinta',
+  })
+  assert.equal(intervalo.ok, true)
+  assert.deepEqual(intervalo.diasAcesso, ['Seg', 'Ter', 'Qua', 'Qui'])
+
+  const proibidoRes = parseAccessDaysInput({ retiradaLiberada: false })
+  assert.equal(proibidoRes.ok, true)
+  assert.equal(proibidoRes.proibido, true)
+  assert.deepEqual(proibidoRes.diasAcesso, [])
+
+  const faltaResposta = parseAccessDaysInput({})
+  assert.equal(faltaResposta.ok, false)
+
+  // 2. Normalização de parentesco
+  assert.equal(normalizeGuardianParentesco('Avó').canonical, 'avo')
+  assert.equal(normalizeGuardianParentesco('Tia').canonical, 'tio')
+  assert.equal(normalizeGuardianParentesco('Babá').canonical, 'outro')
+  assert.equal(normalizeGuardianParentesco('Babá').detail, 'Babá')
+
+  // 3. Permissão (Financeiro/Pedagógico pode; Outro-only não pode)
+  assert.equal(
+    canResponsavelAuthorizeNewGuardian({
+      id: 'al-1',
+      _link: { resp_financeiro: true, resp_pedagogico: false, resp_outro: false },
+    }),
+    true
+  )
+  assert.equal(
+    canResponsavelAuthorizeNewGuardian({
+      id: 'al-1',
+      _link: { resp_financeiro: false, resp_pedagogico: false, resp_outro: true },
+    }),
+    false
+  )
+
+  // 4. Fluxo completo com mock Supabase (vínculo automático 1 aluno, ID 7 dígitos, tipo Outro, confirmação e gravação)
+  const insertedResponsaveis = []
+  const insertedLinks = []
+  const insertedAudits = []
+
+  const createFakeSupabase = (opts = { failLinkInsert: false }) => ({
+    from(table) {
+      return {
+        select() {
+          const state = { filters: [] }
+          const chain = {
+            eq(col, val) {
+              state.filters.push({ col, val })
+              return chain
+            },
+            ilike() {
+              return chain
+            },
+            in() {
+              return chain
+            },
+            or() {
+              return chain
+            },
+            limit() {
+              return Promise.resolve({ data: [], error: null })
+            },
+          }
+          return chain
+        },
+        insert(payload) {
+          if (table === 'responsaveis') {
+            insertedResponsaveis.push(payload)
+            return {
+              select() {
+                return {
+                  single() {
+                    return Promise.resolve({ data: payload, error: null })
+                  },
+                }
+              },
+            }
+          }
+          if (table === 'aluno_responsavel') {
+            if (opts.failLinkInsert) {
+              return Promise.resolve({ data: null, error: { message: 'Falha simulada no vínculo' } })
+            }
+            const rows = Array.isArray(payload) ? payload : [payload]
+            insertedLinks.push(...rows)
+            return Promise.resolve({ data: rows, error: null })
+          }
+          if (table === 'logs_auditoria') {
+            insertedAudits.push(payload)
+            return Promise.resolve({ data: payload, error: null })
+          }
+          return Promise.resolve({ data: payload, error: null })
+        },
+        delete() {
+          return {
+            eq(col, val) {
+              if (table === 'responsaveis' && col === 'id') {
+                const idx = insertedResponsaveis.findIndex((r) => r.id === val)
+                if (idx >= 0) insertedResponsaveis.splice(idx, 1)
+              }
+              return Promise.resolve({ data: null, error: null })
+            },
+          }
+        },
+      }
+    },
+  })
+
+  const fakeFamilyBundle = async () => ({
+    ok: true,
+    phoneVerified: true,
+    responsavel: { id: '1002001', nome: 'Fernanda Souza', email: 'fernanda@teste.com' },
+    alunos: [
+      {
+        id: 'al-101',
+        nome: 'Lucas Souza',
+        matricula: '202601',
+        turma: '1º Ano A',
+        _link: { resp_financeiro: true, resp_pedagogico: true, resp_outro: false, parentesco: 'mae' },
+      },
+    ],
+  })
+
+  const prep = await inspectStudentsForAddGuardian(
+    {
+      identifiedResponsavelId: '1002001',
+      senderPhoneE164: '5567999887766',
+      isSimulator: true,
+    },
+    { resolveFamilyBundleFn: fakeFamilyBundle }
+  )
+  assert.equal(prep.ok, true)
+  assert.equal(prep.vinculoAutomatico, true)
+  assert.equal(prep.tipoResponsavelPadrao, 'Outro')
+  assert.equal(prep.idCodigoAutomatico, true)
+
+  // Rejeita usar o mesmo e-mail do responsável solicitante
+  const selfEmailRes = await addStudentGuardianFromChat(
+    {
+      identifiedResponsavelId: '1002001',
+      senderPhoneE164: '5567999887766',
+      isSimulator: true,
+      newGuardianName: 'Maria da Silva',
+      newGuardianEmail: 'fernanda@teste.com',
+      newGuardianPhone: '67988776655',
+      parentesco: 'Avó',
+      retiradaTodosDias: true,
+      confirmedByUser: false,
+      conversationId: 'conv-1',
+      assistantName: 'Lia',
+    },
+    {
+      supabase: createFakeSupabase(),
+      resolveFamilyBundleFn: fakeFamilyBundle,
+      findEmailConflictFn: async () => ({ conflict: false }),
+    }
+  )
+  assert.equal(selfEmailRes.ok, false)
+  assert.equal(selfEmailRes.status, 'invalid_input')
+
+  // Prévia antes da confirmação
+  const previewRes = await addStudentGuardianFromChat(
+    {
+      identifiedResponsavelId: '1002001',
+      senderPhoneE164: '5567999887766',
+      isSimulator: true,
+      newGuardianName: 'Maria da Silva',
+      newGuardianEmail: 'maria.avo@exemplo.com',
+      newGuardianPhone: '67988776655',
+      parentesco: 'Avó',
+      retiradaTodosDias: true,
+      confirmedByUser: false,
+      conversationId: 'conv-1',
+      assistantName: 'Lia',
+    },
+    {
+      supabase: createFakeSupabase(),
+      resolveFamilyBundleFn: fakeFamilyBundle,
+      findEmailConflictFn: async () => ({ conflict: false }),
+    }
+  )
+  assert.equal(previewRes.ok, false)
+  assert.equal(previewRes.status, 'confirmation_required')
+  assert.equal(previewRes.preview?.tipoResponsavel, 'Outro')
+  assert.equal(previewRes.preview?.whatsappCelular, '(67) 98877-6655')
+  assert.equal(previewRes.preview?.alunosVinculados.length, 1)
+  assert.equal(previewRes.preview?.alunosVinculados[0].nome, 'Lucas Souza')
+  assert.deepEqual(previewRes.preview?.diasAcesso, ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'])
+
+  // Rollback automático se falhar ao inserir vínculo
+  const rollbackRes = await addStudentGuardianFromChat(
+    {
+      identifiedResponsavelId: '1002001',
+      senderPhoneE164: '5567999887766',
+      isSimulator: true,
+      newGuardianName: 'Maria da Silva',
+      newGuardianEmail: 'maria.avo@exemplo.com',
+      newGuardianPhone: '67988776655',
+      parentesco: 'Avó',
+      retiradaTodosDias: true,
+      confirmedByUser: true,
+      conversationId: 'conv-1',
+      assistantName: 'Lia',
+    },
+    {
+      supabase: createFakeSupabase({ failLinkInsert: true }),
+      resolveFamilyBundleFn: fakeFamilyBundle,
+      findEmailConflictFn: async () => ({ conflict: false }),
+    }
+  )
+  assert.equal(rollbackRes.ok, false)
+  assert.equal(rollbackRes.status, 'error')
+  assert.equal(insertedResponsaveis.length, 0, 'Deve desfazer insert em responsaveis se aluno_responsavel falhar')
+
+  // Gravação confirmada com sucesso
+  const createdRes = await addStudentGuardianFromChat(
+    {
+      identifiedResponsavelId: '1002001',
+      senderPhoneE164: '5567999887766',
+      isSimulator: true,
+      newGuardianName: 'Maria da Silva',
+      newGuardianEmail: 'maria.avo@exemplo.com',
+      newGuardianPhone: '67988776655',
+      parentesco: 'Avó',
+      retiradaTodosDias: true,
+      confirmedByUser: true,
+      conversationId: 'conv-1',
+      assistantName: 'Lia',
+    },
+    {
+      supabase: createFakeSupabase(),
+      resolveFamilyBundleFn: fakeFamilyBundle,
+      findEmailConflictFn: async () => ({ conflict: false }),
+    }
+  )
+  assert.equal(createdRes.ok, true)
+  assert.equal(createdRes.status, 'created')
+  assert.match(createdRes.createdGuardian?.codigo || '', /^\d{7}$/)
+  assert.equal(createdRes.createdGuardian?.tipo, 'Outro')
+  assert.equal(createdRes.createdGuardian?.parentesco, 'avo')
+  assert.equal(createdRes.createdGuardian?.proibido, false)
+  assert.deepEqual(createdRes.createdGuardian?.diasAcesso, ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'])
+  assert.equal(insertedResponsaveis.length, 1)
+  assert.equal(insertedResponsaveis[0].codigo, createdRes.createdGuardian?.codigo)
+  assert.equal(insertedLinks.length, 1)
+  assert.equal(insertedLinks[0].aluno_id, 'al-101')
+  assert.equal(insertedLinks[0].resp_outro, true)
+  assert.equal(insertedLinks[0].resp_financeiro, false)
+  assert.equal(insertedLinks[0].resp_pedagogico, false)
+  assert.equal(insertedAudits.length, 1)
+
+  // Múltiplos alunos exige seleção quando não especificado
+  const multiBundle = async () => ({
+    ok: true,
+    phoneVerified: true,
+    responsavel: { id: '1002001', nome: 'Fernanda Souza', email: 'fernanda@teste.com' },
+    alunos: [
+      { id: 'al-1', nome: 'Lucas Souza', turma: '1º Ano', _link: { resp_financeiro: true } },
+      { id: 'al-2', nome: 'Sofia Souza', turma: 'Infantil 4', _link: { resp_financeiro: true } },
+    ],
+  })
+  const multiRes = await addStudentGuardianFromChat(
+    {
+      identifiedResponsavelId: '1002001',
+      senderPhoneE164: '5567999887766',
+      isSimulator: true,
+      newGuardianName: 'Carlos Souza',
+      newGuardianEmail: 'carlos@exemplo.com',
+      newGuardianPhone: '67991112222',
+      parentesco: 'Tio',
+      retiradaTodosDias: true,
+      confirmedByUser: false,
+      conversationId: 'conv-2',
+      assistantName: 'Lia',
+    },
+    {
+      supabase: createFakeSupabase(),
+      resolveFamilyBundleFn: multiBundle,
+      findEmailConflictFn: async () => ({ conflict: false }),
+    }
+  )
+  assert.equal(multiRes.ok, false)
+  assert.equal(multiRes.status, 'student_selection_required')
+  assert.equal(multiRes.alunosDisponiveis?.length, 2)
+})
+
+test('Atendimento IA - Saudação obrigatória com nome quando identificado pelo número', async () => {
+  const { extractGreetingFirstName, ensureIdentifiedUserGreeting } = await import(
+    '../lib/server/atendimento-ia/aiEngine.ts'
+  )
+
+  assert.equal(extractGreetingFirstName('ivan ross12'), 'Ivan')
+  assert.equal(extractGreetingFirstName('MARIA CLARA'), 'Maria')
+  assert.equal(extractGreetingFirstName('Dra. Fernanda Souza'), 'Fernanda')
+
+  // Quando a IA já disse o nome, não duplica
+  assert.equal(
+    ensureIdentifiedUserGreeting('Olá, Ivan! Tudo bem? Sou a Lia.', 'ivan ross12'),
+    'Olá, Ivan! Tudo bem? Sou a Lia.'
+  )
+
+  // Quando a IA respondeu de forma genérica (como "Olá! Tudo bem?"), injeta o nome naturalmente
+  assert.equal(
+    ensureIdentifiedUserGreeting(
+      'Olá! Tudo bem? 😊 Sou a Lia, assistente virtual do Colégio Impacto.',
+      'ivan ross12'
+    ),
+    'Olá, Ivan! Tudo bem? 😊 Sou a Lia, assistente virtual do Colégio Impacto.'
+  )
+
+  assert.equal(
+    ensureIdentifiedUserGreeting('Bom dia! Como posso ajudar?', 'MARIA CLARA'),
+    'Bom dia, Maria! Como posso ajudar?'
+  )
+
+  assert.equal(
+    ensureIdentifiedUserGreeting('Sou a Lia, assistente virtual.', 'Carlos Eduardo'),
+    'Olá, Carlos! Sou a Lia, assistente virtual.'
+  )
+})

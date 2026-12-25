@@ -25,6 +25,7 @@ import { createOpenAIChatCompletion, OpenAIChatMessage, OpenAIToolDef } from './
 import { issueIrpfDeclarationsForCpf } from './irpfService'
 import { issueIsaacPaymentLinksForFamily } from './paymentLinkService'
 import { inspectFamilyAccessContacts, updateFamilyAccessContact } from './contactUpdateService'
+import { addStudentGuardianFromChat, inspectStudentsForAddGuardian } from './addGuardianService'
 import { sendWhatsAppMediaMessage, sendWhatsAppTextMessage } from './whatsappCloud'
 
 export interface AiTurnResult {
@@ -111,6 +112,60 @@ export function applyResponseGuardrails(
   }
 
   return { text, flags }
+}
+
+export function extractGreetingFirstName(fullName?: string | null): string {
+  const clean = String(fullName || '').replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  const parts = clean.split(' ').filter(Boolean)
+  const skipPrefixes = new Set(['sr', 'sr.', 'sra', 'sra.', 'dr', 'dr.', 'dra', 'dra.'])
+  const chosen =
+    parts.length > 1 && skipPrefixes.has(parts[0].toLowerCase()) ? parts[1] : parts[0]
+  if (!chosen) return ''
+  return chosen.charAt(0).toUpperCase() + chosen.slice(1).toLowerCase()
+}
+
+export function ensureIdentifiedUserGreeting(
+  rawText: string,
+  identifiedName?: string | null
+): string {
+  const text = String(rawText || '').trim()
+  const fullClean = String(identifiedName || '').replace(/\s+/g, ' ').trim()
+  const firstName = extractGreetingFirstName(fullClean)
+  if (!text || !firstName) return text
+
+  const norm = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+
+  const normText = norm(text)
+  const normFirst = norm(firstName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const normFull = norm(fullClean).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  if (
+    new RegExp(`\\b${normFirst}\\b`, 'i').test(normText) ||
+    (normFull && normText.includes(normFull))
+  ) {
+    return text
+  }
+
+  const greetingRegex = /^(\s*(?:ol[áa]|oie?|bom dia|boa tarde|boa noite))(\s*[!,.?]*)/i
+  const match = text.match(greetingRegex)
+  if (match) {
+    const greetWord = match[1].trim()
+    const rest = text.slice(match[0].length).trimStart()
+    const punct = match[2] || ''
+    const hasCommaOnly = punct.trim() === ','
+    const separator = hasCommaOnly ? ', ' : '! '
+    if (!rest) {
+      return `${greetWord}, ${firstName}!`
+    }
+    return `${greetWord}, ${firstName}${separator}${rest}`
+  }
+
+  return `Olá, ${firstName}! ${text}`
 }
 
 export function splitHumanWhatsAppBubbles(text: string, maxBubbles = 3): string[] {
@@ -217,6 +272,10 @@ function buildSystemPrompt(params: {
     timeStyle: 'short',
   })
 
+  const greetingName = params.identifiedResponsavelId
+    ? extractGreetingFirstName(params.identifiedResponsavelNome || params.contactName)
+    : ''
+
   return `
 ${cfg.customPersonaPrompt}
 ${behaviorRulesSection}
@@ -227,6 +286,10 @@ IDENTIDADE E TRANSPARÊNCIA:
     cfg.transparencyEnabled && params.isFirstOutbound
       ? `Como esta é a primeira resposta nesta conversa, apresente-se de forma breve e natural com transparência de IA: "${cfg.transparencyNotice}"`
       : 'Seja sempre transparente se perguntarem se você é uma inteligência artificial.'
+  }${
+    params.identifiedResponsavelId && greetingName
+      ? `\n- SAUDAÇÃO PERSONALIZADA OBRIGATÓRIA (USUÁRIO IDENTIFICADO PELO NÚMERO): Este contato JÁ foi identificado automaticamente pelo telefone cadastrado como *${params.identifiedResponsavelNome || params.contactName}*. Cumprimente-o obrigatoriamente pelo nome logo no início da sua resposta (ex.: "Olá, ${greetingName}! Tudo bem? 😊"). Nunca envie uma saudação genérica sem o nome quando ele já estiver identificado.`
+      : ''
   }
 
 ESTILO DE ESCRITA NO WHATSAPP:
@@ -260,6 +323,10 @@ REGRAS CRÍTICAS DE SEGURANÇA, VERACIDADE E LGPD (OBRIGATÓRIO):
   }${
     cfg.allowFamilyContactUpdate !== false
       ? '\n   - ATUALIZAÇÃO DE E-MAIL E CELULAR DE ACESSO AO APP (GESTÃO ESCOLAR): Quando a família pedir para conferir, confirmar ou alterar o e-mail ou celular do próprio responsável ou do(s) aluno(s) vinculado(s) para acesso ao aplicativo (Agenda Digital / Impacto Edu): (1) Se "Responsável Financeiro identificado pelo telefone" abaixo for SIM, o número já é o telefone cadastrado: NÃO peça data de nascimento, NÃO peça e-mail atual e NÃO peça CPF — chame consultar_cadastro_acesso_familia imediatamente e já mostre os e-mails e celulares cadastrados (do responsável e de cada aluno vinculado, ou informe "Não cadastrado"). (2) Se "Responsável Financeiro identificado pelo telefone" for NÃO: NUNCA peça CPF nesse fluxo; se o sistema exigir telefone cadastrado, ofereça transferir para a Secretaria; caso contrário, peça o *nome completo do responsável* e a *data de nascimento de um dos alunos vinculados* no formato xx/xx/xxxx (NUNCA peça data de nascimento do responsável). (3) Nunca grave alteração sem antes apresentar claramente o nome do cadastro (você ou o aluno) e o novo e-mail/celular e receber a confirmação do responsável ("Posso confirmar?"); após confirmado, chame atualizar_contato_acesso_familia com confirmado_pelo_usuario=true. Nunca permita alterar dados de outro co-responsável de telefone diferente.'
+      : ''
+  }${
+    cfg.allowAddStudentGuardian !== false
+      ? '\n   - ADICIONAR NOVO RESPONSÁVEL VINCULADO AO ALUNO (TIPO "OUTRO"): Quando o responsável pedir para cadastrar/adicionar outra pessoa (avó, tio, tia, irmão, padrasto, madrasta, babá, motorista, etc.) vinculada ao aluno para contato ou retirada na escola: (1) Chame preparar_cadastro_novo_responsavel imediatamente! Se já estiver identificado pelo telefone, NÃO peça CPF nem data de nascimento; se NÃO estiver identificado pelo telefone e o sistema permitir validação por dados, peça o *nome completo do responsável* e a *data de nascimento de um dos alunos vinculados* (xx/xx/xxxx) — se o sistema exigir telefone cadastrado, oriente chamar pelo WhatsApp cadastrado ou transfira para a Secretaria. (2) Explique com clareza que o vínculo com o aluno será automático (se houver 2 ou mais filhos, pergunte se deseja vincular a todos ou a qual específico), que o tipo de responsável será cadastrado automaticamente como *Outro*, e que o *ID/Código* será gerado automaticamente pelo sistema. (3) Peça os dados obrigatórios que ainda faltarem na conversa: *nome completo*, *parentesco*, *WhatsApp/celular*, *e-mail* e pergunte expressamente *se todos os dias serão liberados para a retirada do aluno* (segunda a sexta) ou apenas dias específicos (ou não liberada). (4) Antes de salvar definitivamente, chame adicionar_responsavel_aluno com confirmado_pelo_usuario=false para validar os dados e montar o resumo completo, mostre esse resumo para a família e peça confirmação ("Posso confirmar o cadastro?"); somente após o "sim" explícito, chame adicionar_responsavel_aluno com confirmado_pelo_usuario=true e informe o ID/Código gerado.'
       : ''
   }
 4. DECISÕES ADMINISTRATIVAS: Nunca cancele matrículas, altere contratos ou confirme isenções sem aprovação humana.
@@ -575,6 +642,103 @@ function getAiTools(cfg: AtendimentoAIConfig): OpenAIToolDef[] {
             },
           },
           required: ['alvo_tipo', 'confirmado_pelo_usuario'],
+        },
+      },
+    })
+  }
+
+  if (cfg.allowAddStudentGuardian !== false) {
+    tools.push({
+      type: 'function',
+      function: {
+        name: 'preparar_cadastro_novo_responsavel',
+        description:
+          'Verifica a identidade e autoridade do responsável solicitante e lista os alunos ativos disponíveis para vínculo automático ao adicionar um novo responsável (tipo "Outro"). Chame logo no início quando a família pedir para cadastrar ou autorizar outra pessoa.',
+        parameters: {
+          type: 'object',
+          properties: {
+            nome_responsavel: {
+              type: 'string',
+              description: 'Nome completo do responsável solicitante (apenas se o telefone não estiver identificado).',
+            },
+            nome_aluno: {
+              type: 'string',
+              description: 'Nome do aluno (opcional, útil para desempate se o telefone não estiver identificado).',
+            },
+            data_nascimento_aluno: {
+              type: 'string',
+              description: 'Data de nascimento de um dos alunos vinculados no formato xx/xx/xxxx (apenas se o telefone não estiver identificado).',
+            },
+          },
+        },
+      },
+    })
+
+    tools.push({
+      type: 'function',
+      function: {
+        name: 'adicionar_responsavel_aluno',
+        description:
+          'Valida e cadastra um novo responsável do tipo "Outro" vinculado automaticamente ao(s) aluno(s) do responsável identificado, gerando ID/Código automaticamente pelo sistema e configurando os dias permitidos de retirada. Chame primeiro com confirmado_pelo_usuario=false para validar e obter a prévia, e depois com confirmado_pelo_usuario=true somente após confirmação explícita do usuário.',
+        parameters: {
+          type: 'object',
+          properties: {
+            nome_completo: {
+              type: 'string',
+              description: 'Nome completo (nome e sobrenome) do novo responsável a ser cadastrado.',
+            },
+            parentesco: {
+              type: 'string',
+              description: 'Parentesco ou relação com o aluno (ex: avó, avô, tio, tia, irmão, padrasto, madrasta, babá, motorista, outro).',
+            },
+            whatsapp_celular: {
+              type: 'string',
+              description: 'Número de WhatsApp ou celular com DDD do novo responsável.',
+            },
+            email: {
+              type: 'string',
+              description: 'E-mail válido do novo responsável (omita apenas se sem_email=true).',
+            },
+            sem_email: {
+              type: 'boolean',
+              description: 'Defina true SOMENTE se o responsável informar explicitamente que a pessoa não possui e-mail.',
+            },
+            aluno_nomes_ou_ids: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Lista de nomes ou IDs dos alunos a vincular quando o responsável tiver mais de um filho (opcional se houver apenas 1 aluno ou se vincular_todos_alunos=true).',
+            },
+            vincular_todos_alunos: {
+              type: 'boolean',
+              description: 'Defina true quando o responsável tiver mais de um aluno vinculado e confirmar que o cadastro vale para todos.',
+            },
+            retirada_todos_dias: {
+              type: 'boolean',
+              description: 'true se todos os dias letivos (segunda a sexta) serão liberados para retirada; false se forem apenas dias específicos ou não liberada.',
+            },
+            dias_retirada: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Dias específicos da semana liberados para retirada (ex: ["Seg", "Qua", "Sex"] ou ["Sab"]), quando aplicável.',
+            },
+            retirada_liberada: {
+              type: 'boolean',
+              description: 'Defina false explicitamente se a pessoa NÃO tiver permissão de retirada na escola (apenas contato); padrão true.',
+            },
+            nome_responsavel_solicitante: {
+              type: 'string',
+              description: 'Nome completo do responsável solicitante (apenas se telefone não identificado e sessão ainda não verificada).',
+            },
+            data_nascimento_aluno: {
+              type: 'string',
+              description: 'Data de nascimento de um dos alunos (xx/xx/xxxx), apenas se telefone não identificado.',
+            },
+            confirmado_pelo_usuario: {
+              type: 'boolean',
+              description: 'false para validar/gerar prévia antes de confirmar; true SOMENTE após o usuário confirmar explicitamente o resumo.',
+            },
+          },
+          required: ['confirmado_pelo_usuario'],
         },
       },
     })
@@ -900,6 +1064,61 @@ export async function processConversationAiTurn(
           : 'local_preview'
     const sentMediaItems: Array<{ id: string; title: string; media_type: string; file_url: string }> = []
 
+    // Reconhecimento inicial automático pelo telefone do responsável no sistema (quando cadastrado)
+    let identifiedResponsavelId: string | null = conv.contact?.responsavel_id || null
+    let identifiedResponsavelNome: string | null = null
+    let identifiedAlunosNomes: string[] = []
+    let effectiveIsExistingFamily = Boolean(conv.contact?.is_existing_family)
+
+    const phoneForLookup =
+      conv.channel !== 'simulator'
+        ? conv.phone_e164
+        : conv.contact?.phone_e164 && !String(conv.contact.phone_e164).startsWith('SIM_')
+          ? conv.contact.phone_e164
+          : ''
+
+    if (!identifiedResponsavelId && phoneForLookup) {
+      const dynFamily = await lookupFamilyByPhone(phoneForLookup)
+      if (dynFamily.isExistingFamily && dynFamily.responsavelId) {
+        identifiedResponsavelId = dynFamily.responsavelId
+        identifiedResponsavelNome = dynFamily.responsavelNome
+        identifiedAlunosNomes = dynFamily.alunosResumo.map((a) => a.nome).filter(Boolean)
+        effectiveIsExistingFamily = true
+        if (conv.contact_id) {
+          await supabase
+            .from('atendimento_ia_contacts')
+            .update({
+              is_existing_family: true,
+              responsavel_id: dynFamily.responsavelId,
+              aluno_ids: dynFamily.alunoIds,
+              ...(dynFamily.responsavelNome && !conv.contact?.display_name?.startsWith('Família Teste')
+                ? { display_name: dynFamily.responsavelNome }
+                : {}),
+            })
+            .eq('id', conv.contact_id)
+        }
+      }
+    } else if (identifiedResponsavelId) {
+      const { data: respRow } = await supabase
+        .from('responsaveis')
+        .select('nome')
+        .eq('id', identifiedResponsavelId)
+        .maybeSingle()
+      if (respRow?.nome) identifiedResponsavelNome = String(respRow.nome)
+
+      const alunoIds = Array.isArray(conv.contact?.aluno_ids) ? conv.contact.aluno_ids : []
+      if (alunoIds.length > 0) {
+        const safeIds = alunoIds.map((id: any) => String(id).replace(/[^A-Za-z0-9_-]/g, '')).filter(Boolean)
+        if (safeIds.length > 0) {
+          const { data: alRows } = await supabase
+            .from('alunos')
+            .select('nome')
+            .or(`id.in.(${safeIds.join(',')}),matricula.in.(${safeIds.join(',')})`)
+          identifiedAlunosNomes = (alRows || []).map((a: any) => String(a.nome || '')).filter(Boolean)
+        }
+      }
+    }
+
     // Se NÃO há chave Gemini nem OpenAI:
     // - No simulador: roda Local Preview determinístico com dados reais do Impacto Edu
     // - Em produção WhatsApp: registra claramente e não envia resposta inventada
@@ -917,67 +1136,12 @@ export async function processConversationAiTurn(
       const preview = await generateLocalPreviewReply({
         userCombinedText: combinedUserText,
         cfg,
-        contactName: conv.contact?.display_name || '',
+        contactName: identifiedResponsavelNome || conv.contact?.display_name || '',
       })
       replyText = preview.replyText
       citedKb = preview.citedKb
       toolCallsExecuted = preview.toolCalls
     } else {
-      // Reconhecimento inicial automático pelo telefone do responsável no sistema (quando cadastrado)
-      let identifiedResponsavelId: string | null = conv.contact?.responsavel_id || null
-      let identifiedResponsavelNome: string | null = null
-      let identifiedAlunosNomes: string[] = []
-      let effectiveIsExistingFamily = Boolean(conv.contact?.is_existing_family)
-
-      const phoneForLookup =
-        conv.channel !== 'simulator'
-          ? conv.phone_e164
-          : conv.contact?.phone_e164 && !String(conv.contact.phone_e164).startsWith('SIM_')
-            ? conv.contact.phone_e164
-            : ''
-
-      if (!identifiedResponsavelId && phoneForLookup) {
-        const dynFamily = await lookupFamilyByPhone(phoneForLookup)
-        if (dynFamily.isExistingFamily && dynFamily.responsavelId) {
-          identifiedResponsavelId = dynFamily.responsavelId
-          identifiedResponsavelNome = dynFamily.responsavelNome
-          identifiedAlunosNomes = dynFamily.alunosResumo.map((a) => a.nome).filter(Boolean)
-          effectiveIsExistingFamily = true
-          if (conv.contact_id) {
-            await supabase
-              .from('atendimento_ia_contacts')
-              .update({
-                is_existing_family: true,
-                responsavel_id: dynFamily.responsavelId,
-                aluno_ids: dynFamily.alunoIds,
-                ...(dynFamily.responsavelNome && !conv.contact?.display_name?.startsWith('Família Teste')
-                  ? { display_name: dynFamily.responsavelNome }
-                  : {}),
-              })
-              .eq('id', conv.contact_id)
-          }
-        }
-      } else if (identifiedResponsavelId) {
-        const { data: respRow } = await supabase
-          .from('responsaveis')
-          .select('nome')
-          .eq('id', identifiedResponsavelId)
-          .maybeSingle()
-        if (respRow?.nome) identifiedResponsavelNome = String(respRow.nome)
-
-        const alunoIds = Array.isArray(conv.contact?.aluno_ids) ? conv.contact.aluno_ids : []
-        if (alunoIds.length > 0) {
-          const safeIds = alunoIds.map((id: any) => String(id).replace(/[^A-Za-z0-9_-]/g, '')).filter(Boolean)
-          if (safeIds.length > 0) {
-            const { data: alRows } = await supabase
-              .from('alunos')
-              .select('nome')
-              .or(`id.in.(${safeIds.join(',')}),matricula.in.(${safeIds.join(',')})`)
-            identifiedAlunosNomes = (alRows || []).map((a: any) => String(a.nome || '')).filter(Boolean)
-          }
-        }
-      }
-
       // Fluxo completo com Provedor Ativo (Google Gemini ou OpenAI) + Tool Calling
       const systemPrompt = buildSystemPrompt({
         cfg,
@@ -1274,7 +1438,7 @@ export async function processConversationAiTurn(
           return payRes
         }
 
-        if (fnName === 'consultar_cadastro_acesso_familia') {
+        if (fnName === 'consultar_cadastro_acesso_familia' || fnName === 'atualizar_contato_acesso_familia' || fnName === 'preparar_cadastro_novo_responsavel' || fnName === 'adicionar_responsavel_aluno') {
           const activeRespId =
             identifiedResponsavelId ||
             conv.contact?.responsavel_id ||
@@ -1286,25 +1450,13 @@ export async function processConversationAiTurn(
               conv.memoria_dados?.familyContactVerified === true &&
               conv.memoria_dados?.familyContactRespId === activeRespId
           )
-          const contactRes = await inspectFamilyAccessContacts({
-            identifiedResponsavelId: activeRespId,
-            guardianNameInput: args.nome_responsavel ? String(args.nome_responsavel) : null,
-            studentNameInput: args.nome_aluno ? String(args.nome_aluno) : null,
-            senderPhoneE164: conv.phone_e164,
-            isSimulator: Boolean(options?.isSimulator),
-            requirePhoneMatch: Boolean(cfg.contactRequirePhoneMatch),
-            studentBirthDateInput: args.data_nascimento_aluno ? String(args.data_nascimento_aluno) : null,
-            alreadyVerifiedInSession: sessionVerified,
-            conversationId,
-            assistantName: cfg.assistantName,
-          })
-
-          const resolvedRespId = contactRes.responsavelId || activeRespId
-          if (contactRes.ok && resolvedRespId) {
+          const persistVerifiedSession = async (resolvedRespId: string | null | undefined, extraMem?: Record<string, any>) => {
+            if (!resolvedRespId) return
             const nextMem = {
               ...(conv.memoria_dados || {}),
               familyContactVerified: true,
               familyContactRespId: resolvedRespId,
+              ...(extraMem || {}),
             }
             conv.memoria_dados = nextMem
             await supabase
@@ -1313,65 +1465,142 @@ export async function processConversationAiTurn(
               .eq('id', conversationId)
           }
 
-          toolCallsExecuted.push({
-            name: fnName,
-            summary: contactRes.ok
-              ? `Cadastro consultado (${contactRes.alunos?.length || 0} aluno(s))`
-              : `Cadastro (${contactRes.status})`,
-          })
-          return contactRes
-        }
+          if (fnName === 'consultar_cadastro_acesso_familia') {
+            const contactRes = await inspectFamilyAccessContacts({
+              identifiedResponsavelId: activeRespId,
+              guardianNameInput: args.nome_responsavel ? String(args.nome_responsavel) : null,
+              studentNameInput: args.nome_aluno ? String(args.nome_aluno) : null,
+              senderPhoneE164: conv.phone_e164,
+              isSimulator: Boolean(options?.isSimulator),
+              requirePhoneMatch: Boolean(cfg.contactRequirePhoneMatch),
+              studentBirthDateInput: args.data_nascimento_aluno ? String(args.data_nascimento_aluno) : null,
+              alreadyVerifiedInSession: sessionVerified,
+              conversationId,
+              assistantName: cfg.assistantName,
+            })
 
-        if (fnName === 'atualizar_contato_acesso_familia') {
-          const activeRespId =
-            identifiedResponsavelId ||
-            conv.contact?.responsavel_id ||
-            (typeof conv.memoria_dados?.familyContactRespId === 'string'
-              ? conv.memoria_dados.familyContactRespId
-              : null)
-          const sessionVerified = Boolean(
-            activeRespId &&
-              conv.memoria_dados?.familyContactVerified === true &&
-              conv.memoria_dados?.familyContactRespId === activeRespId
-          )
-          const updateRes = await updateFamilyAccessContact({
+            if (contactRes.ok) {
+              await persistVerifiedSession(contactRes.responsavelId || activeRespId)
+            }
+
+            toolCallsExecuted.push({
+              name: fnName,
+              summary: contactRes.ok
+                ? `Cadastro consultado (${contactRes.alunos?.length || 0} aluno(s))`
+                : `Cadastro (${contactRes.status})`,
+            })
+            return contactRes
+          }
+
+          if (fnName === 'atualizar_contato_acesso_familia') {
+            const updateRes = await updateFamilyAccessContact({
+              identifiedResponsavelId: activeRespId,
+              guardianNameInput: args.nome_responsavel ? String(args.nome_responsavel) : null,
+              senderPhoneE164: conv.phone_e164,
+              isSimulator: Boolean(options?.isSimulator),
+              requirePhoneMatch: Boolean(cfg.contactRequirePhoneMatch),
+              studentBirthDateInput: args.data_nascimento_aluno ? String(args.data_nascimento_aluno) : null,
+              alreadyVerifiedInSession: sessionVerified,
+              targetType: args.alvo_tipo === 'aluno' ? 'aluno' : 'responsavel',
+              alunoNomeOuId: args.aluno_nome_ou_id ? String(args.aluno_nome_ou_id) : null,
+              newEmail: args.novo_email ? String(args.novo_email) : null,
+              newPhone: args.novo_celular ? String(args.novo_celular) : null,
+              confirmedByUser: Boolean(args.confirmado_pelo_usuario),
+              conversationId,
+              assistantName: cfg.assistantName,
+            })
+
+            if (updateRes.ok) {
+              await persistVerifiedSession(updateRes.responsavelId || activeRespId)
+            }
+
+            toolCallsExecuted.push({
+              name: fnName,
+              summary: updateRes.ok
+                ? `Contato atualizado (${updateRes.updatedEntity?.nome || updateRes.updatedEntity?.tipo || args.alvo_tipo})`
+                : `Atualização (${updateRes.status})`,
+            })
+            return updateRes
+          }
+
+          if (fnName === 'preparar_cadastro_novo_responsavel') {
+            const prepRes = await inspectStudentsForAddGuardian({
+              identifiedResponsavelId: activeRespId,
+              guardianNameInput: args.nome_responsavel ? String(args.nome_responsavel) : null,
+              studentNameInput: args.nome_aluno ? String(args.nome_aluno) : null,
+              studentBirthDateInput: args.data_nascimento_aluno ? String(args.data_nascimento_aluno) : null,
+              alreadyVerifiedInSession: sessionVerified,
+              senderPhoneE164: conv.phone_e164,
+              isSimulator: Boolean(options?.isSimulator),
+              requirePhoneMatch: Boolean(cfg.contactRequirePhoneMatch),
+            })
+
+            if (prepRes.ok) {
+              await persistVerifiedSession(prepRes.responsavelId || activeRespId)
+            }
+
+            toolCallsExecuted.push({
+              name: fnName,
+              summary: prepRes.ok
+                ? `Pronto para cadastrar (${prepRes.alunosDisponiveis?.length || 0} aluno(s))`
+                : `Preparação (${prepRes.status})`,
+            })
+            return prepRes
+          }
+
+          const addRes = await addStudentGuardianFromChat({
             identifiedResponsavelId: activeRespId,
-            guardianNameInput: args.nome_responsavel ? String(args.nome_responsavel) : null,
+            guardianNameInput: args.nome_responsavel_solicitante ? String(args.nome_responsavel_solicitante) : null,
+            studentBirthDateInput: args.data_nascimento_aluno ? String(args.data_nascimento_aluno) : null,
+            alreadyVerifiedInSession: sessionVerified,
             senderPhoneE164: conv.phone_e164,
             isSimulator: Boolean(options?.isSimulator),
             requirePhoneMatch: Boolean(cfg.contactRequirePhoneMatch),
-            studentBirthDateInput: args.data_nascimento_aluno ? String(args.data_nascimento_aluno) : null,
-            alreadyVerifiedInSession: sessionVerified,
-            targetType: args.alvo_tipo === 'aluno' ? 'aluno' : 'responsavel',
-            alunoNomeOuId: args.aluno_nome_ou_id ? String(args.aluno_nome_ou_id) : null,
-            newEmail: args.novo_email ? String(args.novo_email) : null,
-            newPhone: args.novo_celular ? String(args.novo_celular) : null,
+            newGuardianName: args.nome_completo ? String(args.nome_completo) : null,
+            newGuardianEmail: args.email ? String(args.email) : null,
+            semEmail: Boolean(args.sem_email),
+            newGuardianPhone: args.whatsapp_celular ? String(args.whatsapp_celular) : null,
+            parentesco: args.parentesco ? String(args.parentesco) : null,
+            alunoNomesOuIds: Array.isArray(args.aluno_nomes_ou_ids)
+              ? args.aluno_nomes_ou_ids.map((x: any) => String(x))
+              : args.aluno_nomes_ou_ids
+                ? String(args.aluno_nomes_ou_ids)
+                : null,
+            vincularTodosAlunos: Boolean(args.vincular_todos_alunos),
+            retiradaTodosDias:
+              typeof args.retirada_todos_dias === 'boolean' ? args.retirada_todos_dias : null,
+            diasRetirada: Array.isArray(args.dias_retirada)
+              ? args.dias_retirada.map((x: any) => String(x))
+              : args.dias_retirada
+                ? String(args.dias_retirada)
+                : null,
+            retiradaLiberada:
+              typeof args.retirada_liberada === 'boolean' ? args.retirada_liberada : null,
             confirmedByUser: Boolean(args.confirmado_pelo_usuario),
             conversationId,
             assistantName: cfg.assistantName,
           })
 
-          const resolvedRespId = updateRes.responsavelId || activeRespId
-          if (updateRes.ok && resolvedRespId) {
-            const nextMem = {
-              ...(conv.memoria_dados || {}),
-              familyContactVerified: true,
-              familyContactRespId: resolvedRespId,
-            }
-            conv.memoria_dados = nextMem
-            await supabase
-              .from('atendimento_ia_conversations')
-              .update({ memoria_dados: nextMem })
-              .eq('id', conversationId)
+          if (addRes.responsavelId && (addRes.ok || addRes.status === 'confirmation_required')) {
+            await persistVerifiedSession(
+              addRes.responsavelId,
+              addRes.ok && addRes.createdGuardian
+                ? {
+                    lastAddedGuardianId: addRes.createdGuardian.id,
+                    lastAddedGuardianCodigo: addRes.createdGuardian.codigo,
+                    lastAddedGuardianName: addRes.createdGuardian.nome,
+                  }
+                : undefined
+            )
           }
 
           toolCallsExecuted.push({
             name: fnName,
-            summary: updateRes.ok
-              ? `Contato atualizado (${updateRes.updatedEntity?.nome || updateRes.updatedEntity?.tipo || args.alvo_tipo})`
-              : `Atualização (${updateRes.status})`,
+            summary: addRes.ok
+              ? `Responsável "${addRes.createdGuardian?.nome}" (ID ${addRes.createdGuardian?.codigo}) cadastrado`
+              : `Cadastro responsável (${addRes.status})`,
           })
-          return updateRes
+          return addRes
         }
 
         if (fnName === 'transferir_para_atendimento_humano') {
@@ -1586,6 +1815,10 @@ export async function processConversationAiTurn(
     if (!replyText) {
       replyText =
         'Recebi sua mensagem! 💙 Para garantir uma resposta bem certinha, vou encaminhar seu atendimento para nossa equipe humana continuar com você por aqui.'
+    }
+
+    if (!hasPreviousAiReply && identifiedResponsavelId && identifiedResponsavelNome) {
+      replyText = ensureIdentifiedUserGreeting(replyText, identifiedResponsavelNome)
     }
 
     const guarded = applyResponseGuardrails(replyText, cfg)

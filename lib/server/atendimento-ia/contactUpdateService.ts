@@ -16,11 +16,12 @@ import {
   normalizeEmail,
 } from '@/lib/server/emailUniqueness'
 import { maskEmail } from '@/lib/server/firstAccessSecurity'
+import { isStudentInactiveStatus } from '@/lib/server/studentStatusHelper'
 import { recordAtendimentoAudit } from './configStore'
 import { cleanDigits } from './irpfService'
 import { buildBrazilianPhoneVariants, normalizePhoneE164 } from './whatsappCloud'
 
-function normalizeText(str?: string | null): string {
+export function normalizeText(str?: string | null): string {
   return String(str || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -84,7 +85,7 @@ export function normalizeDateIso(rawDate?: string | null): string | null {
 async function loadLinkedAlunosForResponsavel(supabase: any, responsavelId: string): Promise<any[]> {
   const { data: links } = await supabase
     .from('aluno_responsavel')
-    .select('aluno_id, parentesco, resp_pedagogico, resp_financeiro')
+    .select('aluno_id, parentesco, resp_pedagogico, resp_financeiro, resp_outro')
     .eq('responsavel_id', responsavelId)
 
   const studentRefs: string[] = Array.from(
@@ -102,14 +103,37 @@ async function loadLinkedAlunosForResponsavel(supabase: any, responsavelId: stri
     .select('id, nome, matricula, turma, email, telefone, data_nascimento, status, dados')
     .or(`id.in.(${formattedAll}),matricula.in.(${formattedAll})`)
 
-  if (alErr) {
-    const { data: fallbackRows } = await supabase
-      .from('alunos')
-      .select('id, nome, matricula, turma, email, telefone, status, dados')
-      .or(`id.in.(${formattedAll}),matricula.in.(${formattedAll})`)
-    return (fallbackRows || []).filter((a: any) => String(a.status || 'ativo').toLowerCase() !== 'inativo')
-  }
-  return (alRows || []).filter((a: any) => String(a.status || 'ativo').toLowerCase() !== 'inativo')
+  const rawRows = alErr
+    ? (
+        await supabase
+          .from('alunos')
+          .select('id, nome, matricula, turma, email, telefone, status, dados')
+          .or(`id.in.(${formattedAll}),matricula.in.(${formattedAll})`)
+      ).data || []
+    : alRows || []
+
+  return rawRows
+    .filter((a: any) => !isStudentInactiveStatus(a))
+    .map((a: any) => {
+      const aId = String(a.id || '').trim()
+      const aMat = String(a.matricula || '').trim()
+      const matchedLink = (links || []).find((l: any) => {
+        const ref = String(l.aluno_id || '').trim()
+        return ref === aId || (aMat && ref === aMat)
+      })
+      return {
+        ...a,
+        _link: matchedLink
+          ? {
+              aluno_id: String(matchedLink.aluno_id || '').trim(),
+              parentesco: matchedLink.parentesco || '',
+              resp_pedagogico: matchedLink.resp_pedagogico === true,
+              resp_financeiro: matchedLink.resp_financeiro === true,
+              resp_outro: matchedLink.resp_outro === true,
+            }
+          : null,
+      }
+    })
 }
 
 function getStudentBirthDateIsoList(aluno: any): string[] {
@@ -126,7 +150,7 @@ function getStudentBirthDateIsoList(aluno: any): string[] {
     .filter((d): d is string => Boolean(d))
 }
 
-async function resolveRegisteredFamilyBundle(params: {
+export async function resolveRegisteredFamilyBundle(params: {
   identifiedResponsavelId?: string | null
   guardianNameInput?: string | null
   studentNameInput?: string | null

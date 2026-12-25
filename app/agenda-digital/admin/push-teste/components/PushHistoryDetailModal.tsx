@@ -82,9 +82,16 @@ export function PushHistoryDetailModal({
   // Remetente resolvido (direto do log ou dos detalhes)
   const effectiveSender = detailsData?.sender || log?.sender || null
 
-  // Detecção de lembrete e agendamento
-  const isReminder = Boolean(log?.isReminder || (detailsData as any)?.isReminder || log?.item_id?.includes('-reminder') || log?.title?.toLowerCase().includes('lembrete'))
+  // Detecção de lembrete agendado (somente quando há sendAfter real ou lembrete de calendário)
   const sendAfter = log?.sendAfter || (detailsData as any)?.sendAfter || null
+  const isReminder = Boolean(
+    sendAfter ||
+      (log?.type === 'calendario' &&
+        (log?.isReminder ||
+          (detailsData as any)?.isReminder ||
+          log?.item_id?.includes('-reminder') ||
+          log?.title?.toLowerCase().includes('lembrete')))
+  )
 
   // Extrair ID do OneSignal do JSON armazenado no log
   const oneSignalId = log?.oneSignalId || (() => {
@@ -287,11 +294,11 @@ export function PushHistoryDetailModal({
                   textTransform: 'uppercase',
                   padding: '2px 8px',
                   borderRadius: 6,
-                  background: log.status === 'paused' ? 'rgba(245, 158, 11, 0.15)' : (isSuccess ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)'),
-                  color: log.status === 'paused' ? '#d97706' : (isSuccess ? '#059669' : '#dc2626'),
-                  border: `1px solid ${log.status === 'paused' ? 'rgba(245, 158, 11, 0.3)' : (isSuccess ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)')}`,
+                  background: log.status === 'paused' || log.status === 'skipped' ? 'rgba(245, 158, 11, 0.15)' : (isSuccess ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)'),
+                  color: log.status === 'paused' || log.status === 'skipped' ? '#d97706' : (isSuccess ? '#059669' : '#dc2626'),
+                  border: `1px solid ${log.status === 'paused' || log.status === 'skipped' ? 'rgba(245, 158, 11, 0.3)' : (isSuccess ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)')}`,
                 }}>
-                  {log.status === 'paused' ? 'Pausado' : (isSuccess ? 'Enviado' : 'Falha')}
+                  {log.status === 'paused' ? 'Pausado' : log.status === 'skipped' ? 'Sem Aparelho' : (isSuccess ? 'Enviado' : 'Falha')}
                 </span>
               </div>
               <div style={{ fontSize: 11, color: 'hsl(var(--text-muted))', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6 }}>

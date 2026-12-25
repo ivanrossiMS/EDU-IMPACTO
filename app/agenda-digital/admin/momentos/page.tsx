@@ -33,6 +33,8 @@ export default function ADAdminMomentos() {
   const { momentosFeed: feed, setMomentosFeed: setFeed, setMomentosFeedLocally, adAlert, adConfirm, isDataLoading, hasNextPageMomentos, fetchNextPageMomentos } = useAgendaDigital()
   const { turmas = [] } = useData()
   const [alunos = []] = useSupabaseArray<any>('alunos/lightweight?limit=2000', [])
+  const [colaboradores = []] = useSupabaseArray<any>('configuracoes/usuarios?type=colaboradores&limit=1000', [])
+  const [equipesList = []] = useSupabaseArray<any>('agenda/equipes', [])
   const { currentUser } = useApp()
   const [filterTurma, setFilterTurma] = useState('all')
   const [page, setPage] = useState(1)
@@ -617,6 +619,8 @@ export default function ADAdminMomentos() {
             onDelete={id => handleDelete(id)}
             alunos={alunos}
             turmas={turmas}
+            colaboradores={colaboradores}
+            equipes={equipesList}
           />
         ))}
       </div>

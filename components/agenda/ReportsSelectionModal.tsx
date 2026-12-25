@@ -8,6 +8,9 @@ import { useSupabaseArray } from '@/lib/useSupabaseCollection'
 import { useRelatorios, ReportTemplate, ReportField } from '@/lib/relatoriosContext'
 
 import { useApp } from '@/lib/context'
+import { usePedagogicoData } from '@/lib/dataContext'
+import { useConfigDb } from '@/lib/useConfigDb'
+import { resolveSystemSchoolYears } from '@/lib/schoolYearUtils'
 import { isAlunoCursandoTurma, resolveTurmaForGrupo, resolveGrupoForTurma } from '@/lib/studentTurmaUtils'
 
 interface ReportsSelectionModalProps {
@@ -39,6 +42,21 @@ export function ReportsSelectionModal({
   const { currentUser: contextCurrentUser } = useApp()
   const effectiveUser = propCurrentUser || contextCurrentUser
   const { templates: contextTemplates = [] } = useRelatorios()
+  const pedagogicoData = usePedagogicoData()
+  const hasContextCalendario = Boolean(pedagogicoData?.cfgCalendarioLetivo && pedagogicoData.cfgCalendarioLetivo.length > 0)
+  const { data: directCfgCalendarioLetivo = [], loading: loadingCfgCalendario } = useConfigDb<any>('cfgCalendarioLetivo', [], {
+    enabled: isOpen && !hasContextCalendario
+  })
+  const cfgCalendarioLetivo = React.useMemo(() => {
+    if (pedagogicoData?.cfgCalendarioLetivo && pedagogicoData.cfgCalendarioLetivo.length > 0) {
+      return pedagogicoData.cfgCalendarioLetivo
+    }
+    return directCfgCalendarioLetivo
+  }, [pedagogicoData?.cfgCalendarioLetivo, directCfgCalendarioLetivo])
+  const { anoVigente: anoVigenteCfg } = React.useMemo(
+    () => resolveSystemSchoolYears({ cfgCalendarioLetivo, fallbackYears: [] }),
+    [cfgCalendarioLetivo]
+  )
   const [alunos, _sa, { loading: loadingAlunos }] = useSupabaseArray<any>('alunos/lightweight?limit=2000', [], { enabled: isOpen })
   const [gruposManuais, _sg, { loading: loadingGrupos }] = useSupabaseArray<any>('agenda/grupos', [], { enabled: isOpen })
   const [turmas, _st, { loading: loadingTurmas }] = useSupabaseArray<any>('turmas', [], { enabled: isOpen })
@@ -58,7 +76,7 @@ export function ReportsSelectionModal({
   }, [isOpen])
 
   const isLoadingTurmas = !loadTimeoutPassed && (loadingTurmas || loadingGrupos)
-  const isAnyHookLoading = loadingTurmas || loadingGrupos || loadingAlunos || loadingColabs
+  const isAnyHookLoading = loadingTurmas || loadingGrupos || loadingAlunos || loadingColabs || (!hasContextCalendario && loadingCfgCalendario)
   const isLoadingData = !loadTimeoutPassed && isAnyHookLoading
 
   const [step, setStep] = useState<1 | 2>(1)
@@ -71,7 +89,7 @@ export function ReportsSelectionModal({
   // Report Assignment States
   const [dataReferencia, setDataReferencia] = useState<string>(new Date().toISOString().split('T')[0])
 
-  const [filterYear, setFilterYear] = useState<string>('')
+  const [selectedYear, setSelectedYear] = useState<string>('')
   const [filterTurmaIds, setFilterTurmaIds] = useState<string[]>([])
   
   // Custom selector states
@@ -158,7 +176,7 @@ export function ReportsSelectionModal({
   // 2. Turmas acadêmicas cadastradas no ERP
   const allTurmaSources = React.useMemo(() => {
     const map = new Map<string, any>()
-    const currentYearStr = new Date().getFullYear().toString()
+    const fallbackYear = anoVigenteCfg || new Date().getFullYear().toString()
 
     // 1. Grupos da Agenda Digital que representam turmas
     const digitalTurmaGroups = (gruposManuais || []).filter((g: any) => !isEquipeEscolarGrupo(g))
@@ -170,9 +188,12 @@ export function ReportsSelectionModal({
         String(t.nome).trim().toLowerCase() === String(g.nome).trim().toLowerCase()
       )
 
-      const ano = g.ano !== undefined && g.ano !== null && String(g.ano).trim() !== ''
+      const rawGroupAno = g.ano !== undefined && g.ano !== null && String(g.ano).trim() !== ''
         ? String(g.ano).trim()
-        : (matchedErp?.ano ? String(matchedErp.ano) : (matchedErp?.anoLetivo || currentYearStr))
+        : (g.anoLetivo || g.ano_letivo || g.dados?.anoLetivo || '')
+      const ano = rawGroupAno
+        ? String(rawGroupAno)
+        : (matchedErp?.ano ? String(matchedErp.ano) : (matchedErp?.anoLetivo || matchedErp?.ano_letivo || matchedErp?.dados?.anoLetivo || fallbackYear))
 
       const item = {
         id: String(g.id),
@@ -205,7 +226,7 @@ export function ReportsSelectionModal({
       if (!map.has(tId)) {
         const ano = t.ano !== undefined && t.ano !== null && String(t.ano).trim() !== ''
           ? String(t.ano).trim()
-          : (t.anoLetivo || t.ano_letivo || t.dados?.anoLetivo || currentYearStr)
+          : (t.anoLetivo || t.ano_letivo || t.dados?.anoLetivo || fallbackYear)
 
         map.set(tId, {
           id: tId,
@@ -230,7 +251,7 @@ export function ReportsSelectionModal({
     })
 
     return Array.from(new Set(map.values()))
-  }, [gruposManuais, turmas, isEquipeEscolarGrupo])
+  }, [gruposManuais, turmas, isEquipeEscolarGrupo, anoVigenteCfg])
 
   // Identifica com precisão cirúrgica quais turmas o usuário atual pode acessar
   const accessibleTurmas = React.useMemo(() => {
@@ -324,29 +345,32 @@ export function ReportsSelectionModal({
     })
   }, [allTurmaSources, effectiveUser, allowedTurmasIds, selectedDest, gruposManuais, isColabInIds, candidateColabIds])
 
-  // Derive available years from students and accessible turmas
-  const availableYears = React.useMemo(() => {
-    const years = new Set<string>()
-    const currentYear = new Date().getFullYear().toString()
-    years.add(currentYear)
+  // Derive available years from school calendar, accessible turmas and students,
+  // defaulting the initial filter to the active ("vigente") school year.
+  const { anoVigente, anosDisponiveis: availableYears } = React.useMemo(() => {
+    const extraYears: unknown[] = []
 
     accessibleTurmas.forEach((t: any) => {
-      const year = String(t.ano || t.anoLetivo || t.dados?.anoLetivo || '').trim()
-      if (year && year !== 'undefined' && year !== 'null' && year !== '') years.add(year)
+      extraYears.push(t.ano, t.anoLetivo, t.dados?.anoLetivo)
     })
 
-    alunos.forEach((a: any) => {
-      const year = String(a.ano_letivo || a.anoLetivo || a.ano || '').trim()
-      if (year && year !== 'undefined' && year !== 'null' && year !== '') years.add(year)
+    ;(alunos || []).forEach((a: any) => {
+      extraYears.push(a.ano_letivo, a.anoLetivo, a.ano)
     })
 
-    return Array.from(years).sort((a, b) => b.localeCompare(a))
-  }, [alunos, accessibleTurmas])
+    return resolveSystemSchoolYears({
+      cfgCalendarioLetivo,
+      extraYears,
+      fallbackYears: [],
+    })
+  }, [cfgCalendarioLetivo, accessibleTurmas, alunos])
+
+  const filterYear = (selectedYear && availableYears.includes(selectedYear)) ? selectedYear : anoVigente
 
   // Derive available classes from accessible turmas and students for the selected year
   const availableTurmas = React.useMemo(() => {
     if (!filterYear) return []
-    const currentYearStr = new Date().getFullYear().toString()
+    const currentYearStr = anoVigente || new Date().getFullYear().toString()
     const classMap = new Map<string, string>()
 
     accessibleTurmas.forEach((t: any) => {
@@ -359,7 +383,7 @@ export function ReportsSelectionModal({
     return Array.from(classMap.entries())
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
-  }, [accessibleTurmas, filterYear])
+  }, [accessibleTurmas, filterYear, anoVigente])
 
   // Derived selected turma names and summary
   const selectedTurmaNames = React.useMemo(() => {
@@ -439,23 +463,26 @@ export function ReportsSelectionModal({
       setStep(1)
       setSelectedTemplate(allTemplates[0] || null)
       setSearchStudent('')
-      const currentYearStr = new Date().getFullYear().toString()
-      const initialYear = availableYears.includes(currentYearStr)
-        ? currentYearStr
-        : (availableYears[0] || currentYearStr)
-      setFilterYear(prev => prev || initialYear)
+      setSelectedYear('')
       setFilterTurmaIds([])
       setShowTurmaModal(false)
       setShowYearDropdown(false)
       document.body.style.overflow = 'hidden'
     } else {
+      setSelectedYear('')
       document.body.style.overflow = ''
     }
     return () => {
       document.body.style.overflow = ''
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, availableYears])
+  }, [isOpen])
+
+  useEffect(() => {
+    if (isOpen && !selectedTemplate && allTemplates.length > 0) {
+      setSelectedTemplate(allTemplates[0])
+    }
+  }, [isOpen, selectedTemplate, allTemplates])
 
   // Resolver alunos vinculados a uma turma usando as regras completas da escola
   const resolveTurmaAlunos = React.useCallback((selectedTurma: any, year: string) => {
@@ -463,7 +490,7 @@ export function ReportsSelectionModal({
     const tIdStr = String(selectedTurma.id || selectedTurma.rawId || '')
     const tAno = selectedTurma.ano !== undefined && selectedTurma.ano !== null && String(selectedTurma.ano).trim() !== ''
       ? String(selectedTurma.ano)
-      : (selectedTurma.anoLetivo || selectedTurma.ano_letivo || selectedTurma.dados?.anoLetivo || year || String(new Date().getFullYear()))
+      : (selectedTurma.anoLetivo || selectedTurma.ano_letivo || selectedTurma.dados?.anoLetivo || year || anoVigente || String(new Date().getFullYear()))
 
     // 1. Procura grupo espelhado em agenda/grupos (priorizando syncId/id e respeitando ano letivo)
     const syncGroup = resolveGrupoForTurma(
@@ -500,7 +527,7 @@ export function ReportsSelectionModal({
       // Fallback para turma/grupo digital não mapeado no ERP
       return isAlunoCursandoTurma(a, selectedTurma, tAno, turmas)
     })
-  }, [alunos, gruposManuais, turmas])
+  }, [alunos, gruposManuais, turmas, anoVigente])
 
   // Contagem dinâmica de alunos para cada turma disponível
   const turmaStudentCounts = React.useMemo(() => {
@@ -672,7 +699,7 @@ export function ReportsSelectionModal({
       turmaIds: filterTurmaIds,
       turmaName: turmaNameSummary,
       turmaNames: validTurmaNames,
-      anoLetivo: filterYear || new Date().getFullYear().toString(),
+      anoLetivo: filterYear || anoVigente || new Date().getFullYear().toString(),
       studentTurmas,
       dataReferencia: new Date().toISOString().split('T')[0],
       studentCount: targetedStudents.length,
@@ -1019,7 +1046,7 @@ export function ReportsSelectionModal({
                                 <div
                                   key={y}
                                   onClick={() => {
-                                    setFilterYear(y)
+                                    setSelectedYear(y)
                                     setFilterTurmaIds([])
                                     setShowYearDropdown(false)
                                   }}

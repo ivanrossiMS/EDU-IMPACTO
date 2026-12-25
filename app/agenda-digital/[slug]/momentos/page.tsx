@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useSearchParams, useParams } from 'next/navigation'
 import { useQueryMomentos } from '@/lib/hooks/useAgendaQueries';
 import { getAlunoTodasTurmasEGrupos, canStudentViewMomento, isAlunoCursandoTurma, getAlunoVinculosComPeriodo, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils';
+import { formatFamilyMomentoTargetLabel } from '@/lib/agenda/momentoRecipients';
 
 
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
@@ -239,17 +240,6 @@ export default function ADMomentosPage({ params }: { params: Promise<{ slug: str
       console.error("Error deleting momento comment:", err)
     }
   }
-
-  const turmaNameMap = useMemo(() => {
-    const map = new Map<string, string>()
-    turmas.forEach((t: any) => {
-      if (t?.id != null) map.set(String(t.id), t.nome)
-      if (t?.codigo != null) map.set(String(t.codigo), t.nome)
-      if (t?.nome) map.set(String(t.nome), t.nome)
-    })
-    return map
-  }, [turmas])
-
 
   // Momentos filtrados e autorizados com segurança pelo backend e checagem defensiva para este aluno
   const meusMomentos = React.useMemo(() => {
@@ -859,25 +849,7 @@ export default function ADMomentosPage({ params }: { params: Promise<{ slug: str
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 700, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.author}</div>
                       <div style={{ fontSize: 11, color: '#64748b', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '340px' }}>
-                        {(() => {
-                          const hasAlunos = m.alunosIds && m.alunosIds.length > 0;
-                          const label = (() => {
-                            if (hasAlunos) {
-                              const names = m.alunosNomes || [];
-                              if (names.length > 0) {
-                                if (names.length > 2) return `${names.length} Alunos`;
-                                return names.join(', ');
-                              }
-                              return `${m.alunosIds?.length || 0} Aluno(s)`;
-                            }
-                            const classes = m.targetClasses || [];
-                            if (classes.some((c: string) => c.toLowerCase() === 'todos' || c.toLowerCase() === 'toda a escola' || c.toLowerCase() === 'todas')) return 'Toda a Escola';
-                            const classNames = classes.map((c: string) => turmaNameMap.get(String(c)) || c);
-                            if (classNames.length > 2) return `${classNames.length} Turmas`;
-                            return classNames.join(', ');
-                          })()
-                          return `${hasAlunos ? 'Alunos' : 'Turma'}: ${label}`;
-                        })()} • {displayTime}
+                        {formatFamilyMomentoTargetLabel(m, aluno, turmas, grupos)} • {displayTime}
                       </div>
                     </div>
                   </div>

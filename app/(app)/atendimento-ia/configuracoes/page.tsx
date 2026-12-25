@@ -660,6 +660,7 @@ export default function AtendimentoConfiguracoesPage() {
                   { key: 'allowSendPaymentLinks', label: 'Enviar 2ª via / link oficial de pagamento (Isaac)' },
                   { key: 'paymentRequirePhoneMatch', label: 'LGPD Boletos: exigir correspondência com telefone do Responsável Financeiro' },
                   { key: 'allowFamilyContactUpdate', label: 'Permitir que pais atualizem e-mail/celular de acesso no app' },
+                  { key: 'allowAddStudentGuardian', label: 'Permitir que responsáveis identificados cadastrem novos responsáveis (tipo Outro) vinculados ao aluno' },
                   { key: 'contactRequirePhoneMatch', label: 'LGPD Cadastro: exigir exclusivamente telefone cadastrado' },
                   { key: 'autoPauseOnPhoneEcho', label: 'Coexistence: pausar IA automaticamente ao responder pelo celular' },
                   { key: 'autoPauseOnHumanSystem', label: 'Pausar IA automaticamente ao responder pelo sistema' },
