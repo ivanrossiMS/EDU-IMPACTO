@@ -291,6 +291,7 @@ export interface Perfil {
   bloqueadoPlataformaShai?: boolean
   bloqueadoSimulados?: boolean
   bloqueadoProvasOnline?: boolean
+  bloqueadoImpactoPlay?: boolean
   bloqueadoCredImpacto?: boolean
   bloqueadoKpisDashboard?: boolean
   bloqueadoCardsDashboard?: string[]

@@ -1,0 +1,15 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="diamondFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe" />
+      <stop offset="30%" stop-color="#22d3ee" />
+      <stop offset="65%" stop-color="#a5f3fc" />
+      <stop offset="100%" stop-color="#3b82f6" />
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="68" fill="none" stroke="url(#diamondFrame)" stroke-width="20" />
+  <rect x="30" y="30" width="452" height="452" rx="54" fill="none" stroke="#e0f2fe" stroke-opacity="0.75" stroke-width="4" stroke-dasharray="16 8" />
+  <polygon points="256,2 278,24 256,46 234,24" fill="#67e8f9" stroke="#ffffff" stroke-width="2.5" />
+  <polygon points="50,26 68,50 50,74 32,50" fill="#a5f3fc" />
+  <polygon points="462,26 480,50 462,74 444,50" fill="#a5f3fc" />
+</svg>

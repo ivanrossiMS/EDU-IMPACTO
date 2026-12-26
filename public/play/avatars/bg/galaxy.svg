@@ -1,0 +1,33 @@
+<svg viewBox="0 0 800 800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="spaceBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f0728" />
+      <stop offset="50%" stop-color="#1e1b4b" />
+      <stop offset="100%" stop-color="#090d24" />
+    </linearGradient>
+    <radialGradient id="nebula1" cx="25%" cy="25%" r="55%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#a855f7" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="nebula2" cx="78%" cy="72%" r="52%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.48" />
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="800" height="800" fill="url(#spaceBg)" />
+  <rect width="800" height="800" fill="url(#nebula1)" />
+  <rect width="800" height="800" fill="url(#nebula2)" />
+  <g fill="#ffffff">
+    <circle cx="110" cy="120" r="3" opacity="0.9" />
+    <circle cx="240" cy="95" r="2" opacity="0.65" />
+    <circle cx="420" cy="140" r="4" opacity="0.95" />
+    <circle cx="670" cy="115" r="2.5" opacity="0.8" />
+    <circle cx="710" cy="280" r="3" opacity="0.7" />
+    <circle cx="150" cy="420" r="2" opacity="0.6" />
+    <circle cx="620" cy="540" r="3.5" opacity="0.85" />
+    <circle cx="195" cy="650" r="3" opacity="0.9" />
+    <circle cx="490" cy="690" r="2" opacity="0.7" />
+  </g>
+  <circle cx="630" cy="175" r="48" fill="#fde68a" opacity="0.14" />
+  <ellipse cx="630" cy="175" rx="85" ry="18" transform="rotate(-18 630 175)" fill="none" stroke="#c084fc" stroke-opacity="0.45" stroke-width="5" />
+</svg>

@@ -384,6 +384,8 @@ export interface AtendimentoAIConfig {
   allowFamilyContactUpdate: boolean
   contactRequirePhoneMatch: boolean
   allowAddStudentGuardian: boolean
+  allowConsultAttendance: boolean
+  allowConsultSairSozinho: boolean
   allowLinkedStudentInfo: boolean // Sempre bloqueia notas/boletos sensíveis por padrão
   strictZeroHallucination: boolean
   blockUnauthorizedDiscounts: boolean
@@ -483,6 +485,8 @@ export const DEFAULT_ATENDIMENTO_AI_CONFIG: AtendimentoAIConfig = {
   allowFamilyContactUpdate: true,
   contactRequirePhoneMatch: false,
   allowAddStudentGuardian: true,
+  allowConsultAttendance: true,
+  allowConsultSairSozinho: true,
   allowLinkedStudentInfo: false,
   strictZeroHallucination: true,
   blockUnauthorizedDiscounts: true,

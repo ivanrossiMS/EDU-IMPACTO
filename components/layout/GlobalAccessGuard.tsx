@@ -126,6 +126,7 @@ export function GlobalAccessGuard({ children }: { children: React.ReactNode }) {
     pathname === '/' ||
     pathname.startsWith('/agenda-digital') ||
     pathname.startsWith('/provas-online') ||
+    pathname.startsWith('/impacto-play') ||
     pathname.startsWith('/assinar') ||
     pathname.startsWith('/validar-assinatura') ||
     pathname.startsWith('/recibo') ||

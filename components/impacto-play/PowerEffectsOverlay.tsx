@@ -1,0 +1,1646 @@
+'use client'
+
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import { Flame, Hourglass, Shield, Snowflake, Sparkles, Zap } from 'lucide-react'
+import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
+
+export function usePowerVfx() {
+  const [burstPower, setBurstPower] = useState<PlayPowerType | null>(null)
+  const [burstKey, setBurstKey] = useState(0)
+  const [flashPower, setFlashPower] = useState<PlayPowerType | null>(null)
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null)
+
+  const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const resetPowerVfx = useCallback(() => {
+    if (burstTimer.current) clearTimeout(burstTimer.current)
+    if (flashTimer.current) clearTimeout(flashTimer.current)
+    if (bannerTimer.current) clearTimeout(bannerTimer.current)
+    setBurstPower(null)
+    setFlashPower(null)
+    setBannerMessage(null)
+  }, [])
+
+  useEffect(() => resetPowerVfx, [resetPowerVfx])
+
+  const showBanner = useCallback((msg: string, ms = 2600) => {
+    if (bannerTimer.current) clearTimeout(bannerTimer.current)
+    setBannerMessage(msg)
+    bannerTimer.current = setTimeout(() => setBannerMessage(null), ms)
+  }, [])
+
+  const triggerPowerVfx = useCallback(
+    (power: PlayPowerType, customBanner?: string) => {
+      if (burstTimer.current) clearTimeout(burstTimer.current)
+      if (flashTimer.current) clearTimeout(flashTimer.current)
+      setBurstKey(k => k + 1)
+      setBurstPower(power)
+      setFlashPower(power)
+      burstTimer.current = setTimeout(() => setBurstPower(null), 1850)
+      flashTimer.current = setTimeout(() => setFlashPower(null), 1150)
+      if (customBanner) showBanner(customBanner, 2800)
+    },
+    [showBanner]
+  )
+
+  return { burstPower, burstKey, flashPower, bannerMessage, triggerPowerVfx, showBanner, resetPowerVfx }
+}
+
+interface PowerStyleMeta {
+  kicker: string
+  heroTitle: string
+  bgGradient: string
+  borderClass: string
+  textClass: string
+  accentHex: string
+  secondaryHex: string
+  glowRgba: string
+  badgeText: string
+}
+
+const POWER_STYLES: Record<PlayPowerType, PowerStyleMeta> = {
+  shield: {
+    kicker: 'BARREIRA AEGIS',
+    heroTitle: 'ESCUDO ATIVADO',
+    bgGradient: 'from-cyan-950/95 via-slate-950/95 to-blue-950/95',
+    borderClass: 'border-cyan-400/85',
+    textClass: 'text-cyan-200',
+    accentHex: '#22d3ee',
+    secondaryHex: '#3b82f6',
+    glowRgba: 'rgba(34, 211, 238, 0.65)',
+    badgeText: 'Armadura holográfica armada — seu combo está protegido contra 1 erro!',
+  },
+  dica: {
+    kicker: 'VARREDURA NEURAL IA',
+    heroTitle: 'DICA ESTRATÉGICA',
+    bgGradient: 'from-amber-950/95 via-slate-950/95 to-yellow-950/95',
+    borderClass: 'border-amber-400/85',
+    textClass: 'text-amber-200',
+    accentHex: '#fbbf24',
+    secondaryHex: '#38bdf8',
+    glowRgba: 'rgba(251, 191, 36, 0.65)',
+    badgeText: 'Scanner inteligente revelou uma pista decisiva no enunciado!',
+  },
+  freeze: {
+    kicker: 'CRIOGENIA ZERO ABSOLUTO',
+    heroTitle: 'TEMPO CONGELADO',
+    bgGradient: 'from-sky-950/95 via-slate-950/95 to-indigo-950/95',
+    borderClass: 'border-sky-300/85',
+    textClass: 'text-sky-100',
+    accentHex: '#38bdf8',
+    secondaryHex: '#a5f3fc',
+    glowRgba: 'rgba(56, 189, 248, 0.68)',
+    badgeText: '+10 segundos adicionados e cronômetro congelado na arena!',
+  },
+  turbo: {
+    kicker: 'MODO OVERDRIVE 2X',
+    heroTitle: 'TURBO ENERGIA',
+    bgGradient: 'from-yellow-950/95 via-slate-950/95 to-amber-950/95',
+    borderClass: 'border-yellow-400/90',
+    textClass: 'text-yellow-200',
+    accentHex: '#facc15',
+    secondaryHex: '#fb923c',
+    glowRgba: 'rgba(250, 204, 21, 0.72)',
+    badgeText: 'Sobrecarga ativada — seus próximos 3 acertos geram energia em dobro!',
+  },
+  swap: {
+    kicker: 'DOBRA QUÂNTICA',
+    heroTitle: 'TROCA DE QUESTÃO',
+    bgGradient: 'from-teal-950/95 via-slate-950/95 to-emerald-950/95',
+    borderClass: 'border-teal-400/85',
+    textClass: 'text-teal-200',
+    accentHex: '#14b8a6',
+    secondaryHex: '#34d399',
+    glowRgba: 'rgba(20, 184, 166, 0.65)',
+    badgeText: 'Portal aberto — nova pergunta reserva carregada com tempo zerado!',
+  },
+  eliminate: {
+    kicker: 'CORTE DIMENSIONAL 50/50',
+    heroTitle: 'ALVOS CORTADOS',
+    bgGradient: 'from-purple-950/95 via-slate-950/95 to-fuchsia-950/95',
+    borderClass: 'border-fuchsia-400/85',
+    textClass: 'text-fuchsia-200',
+    accentHex: '#e879f9',
+    secondaryHex: '#a855f7',
+    glowRgba: 'rgba(217, 70, 239, 0.68)',
+    badgeText: 'Corte duplo eliminou 2 alternativas incorretas da arena!',
+  },
+  segunda_chance: {
+    kicker: 'REBOBINAR TEMPORAL',
+    heroTitle: '2ª CHANCE ARMADA',
+    bgGradient: 'from-orange-950/95 via-slate-950/95 to-red-950/95',
+    borderClass: 'border-orange-400/85',
+    textClass: 'text-orange-200',
+    accentHex: '#fb923c',
+    secondaryHex: '#facc15',
+    glowRgba: 'rgba(251, 146, 60, 0.65)',
+    badgeText: 'Relógio temporal pronto — se errar, você ganha outra tentativa!',
+  },
+  queima: {
+    kicker: 'IGNIÇÃO ESTELAR',
+    heroTitle: 'SUPERNOVA +25%',
+    bgGradient: 'from-orange-950/95 via-red-950/95 to-amber-950/95',
+    borderClass: 'border-amber-400/90',
+    textClass: 'text-amber-100',
+    accentHex: '#f97316',
+    secondaryHex: '#fde047',
+    glowRgba: 'rgba(249, 115, 22, 0.75)',
+    badgeText: 'Explosão solar — +25% de pontos bônus garantidos ao acertar!',
+  },
+}
+
+// 12 radial burst trajectories precomputed cleanly (no dynamic allocations in render)
+const RADIAL_RAYS = Array.from({ length: 12 }, (_, idx) => {
+  const angle = (idx * 30 * Math.PI) / 180
+  return {
+    id: idx,
+    dx: Math.round(Math.cos(angle) * 46),
+    dy: Math.round(Math.sin(angle) * 46),
+    deg: idx * 30,
+  }
+})
+
+const FROST_SNOW_POSITIONS = [6, 13, 21, 29, 38, 47, 56, 64, 73, 82, 91, 96]
+
+/**
+ * Full-screen per-power signature visual layer rendered across 100vw x 100vh during cinematic burst.
+ */
+const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyleMeta }> = ({ power, meta }) => {
+  switch (power) {
+    case 'shield':
+      return (
+        <>
+          {/* Full-screen hexagonal energy lattice sweeping outward */}
+          <motion.svg
+            viewBox="0 0 1200 800"
+            preserveAspectRatio="xMidYMid slice"
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: [0, 0.55, 0], scale: 1.08 }}
+            transition={{ duration: 1.65, ease: 'easeOut' }}
+            className="absolute inset-0 w-full h-full"
+          >
+            <defs>
+              <pattern id="playHexGrid" width="84" height="72" patternUnits="userSpaceOnUse">
+                <polygon
+                  points="42,2 82,20 82,52 42,70 2,52 2,20"
+                  fill="none"
+                  stroke="#22d3ee"
+                  strokeOpacity="0.48"
+                  strokeWidth="1.8"
+                />
+              </pattern>
+            </defs>
+            <rect width="1200" height="800" fill="url(#playHexGrid)" />
+          </motion.svg>
+
+          {/* 4 glowing corner HUD armor locks slamming inward */}
+          {[
+            { pos: 'top-4 left-4 border-t-4 border-l-4 rounded-tl-3xl', ix: -40, iy: -40 },
+            { pos: 'top-4 right-4 border-t-4 border-r-4 rounded-tr-3xl', ix: 40, iy: -40 },
+            { pos: 'bottom-4 left-4 border-b-4 border-l-4 rounded-bl-3xl', ix: -40, iy: 40 },
+            { pos: 'bottom-4 right-4 border-b-4 border-r-4 rounded-br-3xl', ix: 40, iy: 40 },
+          ].map((c, idx) => (
+            <motion.div
+              key={idx}
+              initial={{ x: c.ix, y: c.iy, opacity: 0 }}
+              animate={{ x: 0, y: 0, opacity: [0, 1, 0.2] }}
+              transition={{ duration: 1.45, ease: 'easeOut' }}
+              className={`absolute w-20 h-20 sm:w-28 sm:h-28 ${c.pos} border-cyan-300`}
+              style={{ boxShadow: '0 0 32px rgba(34,211,238,0.65)' }}
+            />
+          ))}
+
+          {/* Twin rotating holo-shield rings */}
+          <motion.div
+            initial={{ scale: 0.4, rotate: -45, opacity: 0 }}
+            animate={{ scale: 1.65, rotate: 95, opacity: [0, 0.85, 0] }}
+            transition={{ duration: 1.6, ease: 'easeOut' }}
+            className="absolute w-[62vmin] h-[62vmin] rounded-full border-2 border-dashed border-cyan-300/70"
+          />
+          <motion.div
+            initial={{ scale: 0.3, rotate: 45, opacity: 0 }}
+            animate={{ scale: 1.25, rotate: -75, opacity: [0, 0.9, 0] }}
+            transition={{ duration: 1.5, ease: 'easeOut' }}
+            className="absolute w-[48vmin] h-[48vmin] rounded-full border-2 border-sky-400/80"
+          />
+        </>
+      )
+
+    case 'dica':
+      return (
+        <>
+          {/* Neural cyber constellation lattice fading cleanly across viewport */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [0, 0.55, 0] }}
+            transition={{ duration: 1.7, ease: 'easeInOut' }}
+            className="absolute inset-0"
+            style={{
+              backgroundImage:
+                'radial-gradient(circle at center, rgba(251,191,36,0.28) 1px, transparent 1px), radial-gradient(circle at center, rgba(56,189,248,0.22) 1px, transparent 1px)',
+              backgroundSize: '48px 48px',
+              backgroundPosition: '0 0, 24px 24px',
+            }}
+          />
+
+          {/* Top-to-bottom full-screen AI laser scanline */}
+          <motion.div
+            initial={{ y: '-15vh', opacity: 0 }}
+            animate={{ y: '115vh', opacity: [0, 1, 1, 0] }}
+            transition={{ duration: 1.35, ease: 'easeInOut' }}
+            className="absolute inset-x-0 h-28"
+            style={{
+              background:
+                'linear-gradient(180deg, transparent 0%, rgba(251,191,36,0.18) 38%, rgba(253,224,71,0.92) 50%, rgba(56,189,248,0.22) 64%, transparent 100%)',
+              boxShadow: '0 0 60px rgba(251,191,36,0.75)',
+            }}
+          />
+
+          {/* Converging vertical spotlight cone */}
+          <motion.div
+            initial={{ opacity: 0, scaleX: 0.4 }}
+            animate={{ opacity: [0, 0.45, 0], scaleX: 1.1 }}
+            transition={{ duration: 1.6, ease: 'easeOut' }}
+            className="absolute inset-y-0 w-[68vw] max-w-3xl"
+            style={{
+              background:
+                'radial-gradient(ellipse at 50% 45%, rgba(251,191,36,0.34) 0%, rgba(56,189,248,0.12) 45%, transparent 72%)',
+            }}
+          />
+        </>
+      )
+
+    case 'freeze':
+      return (
+        <>
+          {/* Full-screen sub-zero rim vignette creeping inward */}
+          <motion.div
+            initial={{ opacity: 0, scale: 1.18 }}
+            animate={{ opacity: [0, 0.95, 0.35], scale: 1 }}
+            transition={{ duration: 1.65, ease: 'easeOut' }}
+            className="absolute inset-0"
+            style={{
+              boxShadow: 'inset 0 0 180px rgba(56,189,248,0.75), inset 0 0 70px rgba(224,242,254,0.65)',
+              background:
+                'radial-gradient(circle at center, transparent 42%, rgba(14,165,233,0.35) 100%)',
+            }}
+          />
+
+          {/* 4 spiky crystalline frost clusters freezing from screen corners */}
+          {[
+            'top-0 left-0 origin-top-left',
+            'top-0 right-0 origin-top-right -scale-x-100',
+            'bottom-0 left-0 origin-bottom-left -scale-y-100',
+            'bottom-0 right-0 origin-bottom-right -scale-x-100 -scale-y-100',
+          ].map((cls, idx) => (
+            <motion.svg
+              key={idx}
+              viewBox="0 0 260 260"
+              initial={{ opacity: 0, scale: 0.45 }}
+              animate={{ opacity: [0, 0.9, 0.35], scale: 1 }}
+              transition={{ duration: 1.45, ease: 'easeOut' }}
+              className={`absolute w-52 h-52 sm:w-72 sm:h-72 ${cls}`}
+            >
+              <path
+                d="M0,0 L210,18 L128,48 L185,112 L92,82 L135,175 L58,108 L18,225 Z"
+                fill="rgba(186,230,253,0.32)"
+                stroke="rgba(224,242,254,0.85)"
+                strokeWidth="2"
+              />
+            </motion.svg>
+          ))}
+
+          {/* Full-viewport diagonal blizzard crystals */}
+          {FROST_SNOW_POSITIONS.map((leftPct, i) => (
+            <motion.div
+              key={i}
+              initial={{ x: '-12vw', y: '-10vh', opacity: 0, rotate: 0 }}
+              animate={{
+                x: '18vw',
+                y: '112vh',
+                opacity: [0, 0.95, 0],
+                rotate: i % 2 === 0 ? 220 : -220,
+              }}
+              transition={{ duration: 1.45 + (i % 3) * 0.2, delay: i * 0.04, ease: 'easeOut' }}
+              className="absolute text-sky-100 select-none"
+              style={{
+                left: `${leftPct}%`,
+                fontSize: `${22 + (i % 4) * 9}px`,
+                textShadow: '0 0 18px rgba(125,211,252,0.95)',
+              }}
+            >
+              {i % 2 === 0 ? '❄️' : '💎'}
+            </motion.div>
+          ))}
+        </>
+      )
+
+    case 'turbo':
+      return (
+        <>
+          {/* Full-screen radial speedlines */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.7 }}
+            animate={{ opacity: [0, 0.75, 0], scale: 1.35 }}
+            transition={{ duration: 1.55, ease: 'easeOut' }}
+            className="absolute inset-0"
+            style={{
+              background:
+                'repeating-conic-gradient(from 0deg at 50% 50%, rgba(250,204,21,0.32) 0deg 3deg, transparent 3deg 15deg)',
+              maskImage: 'radial-gradient(circle at center, transparent 18%, black 58%)',
+              WebkitMaskImage: 'radial-gradient(circle at center, transparent 18%, black 58%)',
+            }}
+          />
+
+          {/* Twin full-height jagged SVG lightning bolts flanking viewport */}
+          {[
+            'left-[6vw] sm:left-[12vw]',
+            'right-[6vw] sm:right-[12vw] -scale-x-100',
+          ].map((pos, idx) => (
+            <motion.svg
+              key={idx}
+              viewBox="0 0 140 600"
+              initial={{ opacity: 0, scaleY: 0.3 }}
+              animate={{ opacity: [0, 1, 0], scaleY: 1 }}
+              transition={{ duration: 0.95, delay: idx * 0.1, ease: 'easeOut' }}
+              className={`absolute inset-y-0 h-full w-28 sm:w-44 ${pos}`}
+            >
+              <polyline
+                points="90,0 45,165 95,180 30,360 88,372 20,600"
+                fill="none"
+                stroke="#fde047"
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{ filter: 'drop-shadow(0 0 18px #facc15)' }}
+              />
+            </motion.svg>
+          ))}
+
+          {/* High-velocity horizontal light streaks across viewport */}
+          {[18, 34, 66, 82].map((topPct, i) => (
+            <motion.div
+              key={i}
+              initial={{ x: '-45vw', opacity: 0 }}
+              animate={{ x: '115vw', opacity: [0, 0.9, 0] }}
+              transition={{ duration: 0.72, delay: i * 0.09, ease: 'easeIn' }}
+              className="absolute h-1 w-72 rounded-full bg-gradient-to-r from-transparent via-yellow-300 to-white"
+              style={{ top: `${topPct}vh`, boxShadow: '0 0 20px rgba(250,204,21,0.9)' }}
+            />
+          ))}
+        </>
+      )
+
+    case 'swap':
+      return (
+        <>
+          {/* Full-screen dimensional horizontal warp slices */}
+          {[14, 28, 42, 58, 72, 86].map((topPct, idx) => (
+            <motion.div
+              key={idx}
+              initial={{ x: idx % 2 === 0 ? '-100vw' : '100vw', opacity: 0 }}
+              animate={{ x: idx % 2 === 0 ? '100vw' : '-100vw', opacity: [0, 0.85, 0] }}
+              transition={{ duration: 1.05, delay: idx * 0.05, ease: 'easeInOut' }}
+              className="absolute inset-x-0 h-5"
+              style={{
+                top: `${topPct}vh`,
+                background:
+                  'linear-gradient(90deg, transparent 0%, rgba(20,184,166,0.75) 50%, transparent 100%)',
+                boxShadow: '0 0 26px rgba(45,212,191,0.65)',
+              }}
+            />
+          ))}
+
+          {/* Spinning quantum portal vortex rings */}
+          <motion.div
+            initial={{ scale: 0.25, rotate: 0, opacity: 0 }}
+            animate={{ scale: 1.8, rotate: 240, opacity: [0, 0.9, 0] }}
+            transition={{ duration: 1.55, ease: 'easeOut' }}
+            className="absolute w-[65vmin] h-[65vmin] rounded-full border-4 border-teal-300/75"
+            style={{
+              background:
+                'conic-gradient(from 0deg, transparent, rgba(20,184,166,0.45), transparent, rgba(52,211,153,0.45), transparent)',
+            }}
+          />
+        </>
+      )
+
+    case 'eliminate':
+      return (
+        <>
+          {/* Twin full-screen diagonal plasma slashes slicing corner to corner */}
+          {[
+            { rot: -26, delay: 0.02 },
+            { rot: 26, delay: 0.14 },
+          ].map((slash, i) => (
+            <motion.div
+              key={i}
+              initial={{ scaleX: 0, opacity: 0 }}
+              animate={{ scaleX: 1.35, opacity: [0, 1, 0] }}
+              transition={{ duration: 0.95, delay: slash.delay, ease: 'easeOut' }}
+              className="absolute w-[150vmax] h-3 sm:h-4 rounded-full"
+              style={{
+                transformOrigin: 'center',
+                rotate: `${slash.rot}deg`,
+                background:
+                  'linear-gradient(90deg, transparent 0%, #c084fc 20%, #ffffff 50%, #e879f9 80%, transparent 100%)',
+                boxShadow: '0 0 42px 10px rgba(217,70,239,0.85)',
+              }}
+            />
+          ))}
+
+          {/* Crystal shards scattering radially from intersection */}
+          {RADIAL_RAYS.map(r => (
+            <motion.div
+              key={r.id}
+              initial={{ x: 0, y: 0, scale: 0.5, opacity: 0, rotate: 0 }}
+              animate={{
+                x: `${r.dx}vw`,
+                y: `${r.dy}vh`,
+                scale: 1.4,
+                opacity: [0, 1, 0],
+                rotate: r.deg + 90,
+              }}
+              transition={{ duration: 1.25, delay: 0.1, ease: 'easeOut' }}
+              className="absolute w-3.5 h-3.5 bg-fuchsia-300"
+              style={{
+                clipPath: 'polygon(50% 0%, 100% 60%, 30% 100%, 0% 35%)',
+                boxShadow: '0 0 18px rgba(232,121,249,0.9)',
+              }}
+            />
+          ))}
+        </>
+      )
+
+    case 'segunda_chance':
+      return (
+        <>
+          {/* Giant counter-rotating Chronos temporal clock rings */}
+          <motion.svg
+            viewBox="0 0 400 400"
+            initial={{ rotate: 180, scale: 0.55, opacity: 0 }}
+            animate={{ rotate: -60, scale: 1.35, opacity: [0, 0.78, 0] }}
+            transition={{ duration: 1.7, ease: 'easeOut' }}
+            className="absolute w-[78vmin] h-[78vmin]"
+          >
+            <circle
+              cx="200"
+              cy="200"
+              r="182"
+              fill="none"
+              stroke="#fb923c"
+              strokeWidth="4"
+              strokeDasharray="14 10"
+            />
+            <circle
+              cx="200"
+              cy="200"
+              r="138"
+              fill="none"
+              stroke="#facc15"
+              strokeWidth="3"
+              strokeDasharray="24 8"
+            />
+            <line x1="200" y1="200" x2="200" y2="68" stroke="#fed7aa" strokeWidth="6" strokeLinecap="round" />
+            <line x1="200" y1="200" x2="286" y2="200" stroke="#fbbf24" strokeWidth="5" strokeLinecap="round" />
+          </motion.svg>
+
+          {/* Reverse rewind implosion rings */}
+          {[0, 0.22].map((delay, i) => (
+            <motion.div
+              key={i}
+              initial={{ scale: 2.6, opacity: 0 }}
+              animate={{ scale: 0.25, opacity: [0, 0.75, 0] }}
+              transition={{ duration: 1.25, delay, ease: 'easeInOut' }}
+              className="absolute w-[62vmin] h-[62vmin] rounded-full border-2 border-orange-300"
+              style={{ boxShadow: '0 0 32px rgba(251,146,60,0.65)' }}
+            />
+          ))}
+        </>
+      )
+
+    case 'queima':
+      return (
+        <>
+          {/* Full-screen rotating volumetric solar god rays */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.5, rotate: 0 }}
+            animate={{ opacity: [0, 0.85, 0], scale: 1.45, rotate: 55 }}
+            transition={{ duration: 1.85, ease: 'easeOut' }}
+            className="absolute w-[140vmax] h-[140vmax]"
+            style={{
+              background:
+                'repeating-conic-gradient(from 0deg, rgba(249,115,22,0.42) 0deg 8deg, rgba(253,224,71,0.18) 8deg 14deg, transparent 14deg 28deg)',
+              maskImage: 'radial-gradient(circle, black 12%, transparent 65%)',
+              WebkitMaskImage: 'radial-gradient(circle, black 12%, transparent 65%)',
+            }}
+          />
+
+          {/* Twin fiery supernova shockwaves */}
+          {[0, 0.16].map((delay, i) => (
+            <motion.div
+              key={i}
+              initial={{ scale: 0.15, opacity: 0 }}
+              animate={{ scale: 3.4, opacity: [0, 0.95, 0] }}
+              transition={{ duration: 1.45, delay, ease: 'easeOut' }}
+              className="absolute w-72 h-72 rounded-full border-4 border-amber-300"
+              style={{
+                boxShadow: '0 0 65px 18px rgba(249,115,22,0.85)',
+              }}
+            />
+          ))}
+
+          {/* 360-degree comet embers blasting to screen borders */}
+          {RADIAL_RAYS.map((r, i) => (
+            <motion.div
+              key={r.id}
+              initial={{ x: 0, y: 0, scale: 0.4, opacity: 0 }}
+              animate={{
+                x: `${r.dx}vw`,
+                y: `${r.dy}vh`,
+                scale: 1.6,
+                opacity: [0, 1, 0],
+              }}
+              transition={{ duration: 1.35, delay: (i % 3) * 0.06, ease: 'easeOut' }}
+              className="absolute text-2xl sm:text-3xl select-none"
+              style={{ textShadow: `0 0 18px ${meta.glowRgba}` }}
+            >
+              {i % 2 === 0 ? '🔥' : '✨'}
+            </motion.div>
+          ))}
+        </>
+      )
+  }
+}
+
+/**
+ * Wraps the active game viewport so unleashing any power produces a subtle physical micro-recoil.
+ */
+export const ArenaKineticStage: React.FC<{
+  impactKey: number
+  className?: string
+  children: React.ReactNode
+}> = ({ impactKey, className = '', children }) => {
+  const reducedMotion = useReducedMotion()
+  return (
+    <motion.div
+      key={`stage-pulse-${impactKey}`}
+      initial={false}
+      animate={
+        impactKey > 0 && !reducedMotion
+          ? { scale: [1, 0.988, 1.004, 1], y: [0, 3, -1, 0] }
+          : undefined
+      }
+      transition={{ duration: 0.42, ease: 'easeOut' }}
+      className={className}
+    >
+      {children}
+    </motion.div>
+  )
+}
+
+interface PowerEffectsOverlayProps {
+  burstPower: PlayPowerType | null
+  burstKey?: number
+  flashPower: PlayPowerType | null
+  bannerMessage: string | null
+  freezeActive?: boolean
+  shieldActive?: boolean
+  turboRemaining?: number
+  burnBonusPct?: number
+  secondChanceArmed?: boolean
+}
+
+export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
+  burstPower,
+  burstKey = 0,
+  flashPower,
+  bannerMessage,
+  freezeActive = false,
+  shieldActive = false,
+  turboRemaining = 0,
+  burnBonusPct = 0,
+  secondChanceArmed = false,
+}) => {
+  const reducedMotion = useReducedMotion()
+  const burstInfo = burstPower ? PLAY_POWERS[burstPower] : null
+  const burstStyle = burstPower ? POWER_STYLES[burstPower] : null
+  const flashStyle = flashPower ? POWER_STYLES[flashPower] : null
+
+  return (
+    <>
+      {/* 1. PERSISTENT FULL-SCREEN ATMOSPHERIC EFFECTS WHILE POWERS ARE ACTIVE */}
+      <div className="fixed inset-0 pointer-events-none z-[55] overflow-hidden">
+        {/* Full-screen Frozen Viewport Atmosphere */}
+        <AnimatePresence>
+          {freezeActive && (
+            <motion.div
+              key="ambient-freeze"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.4 }}
+              className="absolute inset-0"
+              style={{
+                boxShadow: 'inset 0 0 110px rgba(56, 189, 248, 0.35), inset 0 0 28px rgba(186, 230, 253, 0.3)',
+                background:
+                  'radial-gradient(circle at 50% 45%, transparent 58%, rgba(14, 165, 233, 0.14) 100%)',
+              }}
+            >
+              {!reducedMotion &&
+                [8, 19, 31, 44, 58, 71, 83, 93].map((leftPct, idx) => (
+                  <motion.div
+                    key={idx}
+                    className="absolute text-sky-200/55 select-none"
+                    style={{
+                      left: `${leftPct}%`,
+                      fontSize: `${15 + (idx % 3) * 6}px`,
+                      textShadow: '0 0 10px rgba(125,211,252,0.8)',
+                    }}
+                    initial={{ y: '-6vh', opacity: 0, rotate: 0 }}
+                    animate={{
+                      y: '106vh',
+                      opacity: [0, 0.85, 0.85, 0],
+                      rotate: idx % 2 === 0 ? 180 : -180,
+                    }}
+                    transition={{
+                      duration: 4.2 + (idx % 3) * 0.9,
+                      delay: idx * 0.45,
+                      repeat: Infinity,
+                      ease: 'linear',
+                    }}
+                  >
+                    ❄
+                  </motion.div>
+                ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Aegis Shield HUD Edge Armor */}
+        <AnimatePresence>
+          {shieldActive && (
+            <motion.div
+              key="ambient-shield"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{ boxShadow: 'inset 0 0 70px rgba(34, 211, 238, 0.22)' }}
+            >
+              {[
+                'top-3 left-3 border-t-2 border-l-2 rounded-tl-2xl',
+                'top-3 right-3 border-t-2 border-r-2 rounded-tr-2xl',
+                'bottom-3 left-3 border-b-2 border-l-2 rounded-bl-2xl',
+                'bottom-3 right-3 border-b-2 border-r-2 rounded-br-2xl',
+              ].map((cls, i) => (
+                <motion.div
+                  key={i}
+                  animate={reducedMotion ? undefined : { opacity: [0.45, 0.95, 0.45] }}
+                  transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                  className={`absolute w-12 h-12 sm:w-16 sm:h-16 ${cls} border-cyan-300/75`}
+                />
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Turbo Overdrive Flank Streaks */}
+        <AnimatePresence>
+          {turboRemaining > 0 && (
+            <motion.div
+              key="ambient-turbo"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{
+                boxShadow: 'inset 0 0 80px rgba(250, 204, 21, 0.16)',
+              }}
+            >
+              {!reducedMotion &&
+                [0, 1].map(side => (
+                  <motion.div
+                    key={side}
+                    animate={{ y: ['-30vh', '110vh'], opacity: [0, 0.7, 0] }}
+                    transition={{ duration: 1.9, delay: side * 0.9, repeat: Infinity, ease: 'linear' }}
+                    className={`absolute w-0.5 h-32 rounded-full bg-gradient-to-b from-transparent via-yellow-300 to-transparent ${
+                      side === 0 ? 'left-3 sm:left-5' : 'right-3 sm:right-5'
+                    }`}
+                  />
+                ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Supernova Solar Corona & Margin Embers */}
+        <AnimatePresence>
+          {burnBonusPct > 0 && (
+            <motion.div
+              key="ambient-supernova"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{
+                boxShadow: 'inset 0 -85px 120px -40px rgba(249, 115, 22, 0.34)',
+                background:
+                  'radial-gradient(ellipse at 50% 105%, rgba(249,115,22,0.22) 0%, transparent 55%)',
+              }}
+            >
+              {!reducedMotion &&
+                [5, 12, 24, 76, 88, 94].map((leftPct, i) => (
+                  <motion.div
+                    key={i}
+                    className="absolute bottom-0 text-base sm:text-xl select-none"
+                    style={{ left: `${leftPct}%` }}
+                    initial={{ y: 20, opacity: 0 }}
+                    animate={{ y: '-48vh', opacity: [0, 0.85, 0] }}
+                    transition={{
+                      duration: 2.6 + (i % 3) * 0.5,
+                      delay: i * 0.35,
+                      repeat: Infinity,
+                      ease: 'easeOut',
+                    }}
+                  >
+                    🔥
+                  </motion.div>
+                ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen 2nd Chance Temporal Halo */}
+        <AnimatePresence>
+          {secondChanceArmed && (
+            <motion.div
+              key="ambient-second-chance"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{ boxShadow: 'inset 0 0 75px rgba(251, 146, 60, 0.2)' }}
+            />
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* 2. FULL-SCREEN RADIAL COLOR WASH ON TRIGGER (SINGLE SMOOTH PULSE - WCAG SAFE) */}
+      <AnimatePresence>
+        {flashPower && flashStyle && (
+          <motion.div
+            key={`flash-${flashPower}-${burstKey}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [0, 0.65, 0] }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 1.05, ease: 'easeOut' }}
+            className="fixed inset-0 pointer-events-none z-[88]"
+            style={{
+              background: `radial-gradient(circle at center, ${flashStyle.glowRgba} 0%, rgba(2,6,23,0.78) 85%)`,
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 3. FULL-VIEWPORT SIGNATURE CINEMATIC BURST (fixed inset-0 z-[94]) */}
+      <AnimatePresence>
+        {burstPower && burstInfo && burstStyle && (
+          <motion.div
+            key={`burst-${burstPower}-${burstKey}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.24 }}
+            className="fixed inset-0 z-[94] flex items-center justify-center pointer-events-none overflow-hidden p-4"
+          >
+            {/* Widescreen cinematic top & bottom letterbox bars */}
+            {!reducedMotion && (
+              <>
+                <motion.div
+                  initial={{ scaleY: 0 }}
+                  animate={{ scaleY: 1 }}
+                  exit={{ scaleY: 0 }}
+                  transition={{ duration: 0.26, ease: 'easeOut' }}
+                  className="fixed top-0 inset-x-0 h-5 sm:h-9 bg-black/80 origin-top border-b border-white/10"
+                />
+                <motion.div
+                  initial={{ scaleY: 0 }}
+                  animate={{ scaleY: 1 }}
+                  exit={{ scaleY: 0 }}
+                  transition={{ duration: 0.26, ease: 'easeOut' }}
+                  className="fixed bottom-0 inset-x-0 h-5 sm:h-9 bg-black/80 origin-bottom border-t border-white/10"
+                />
+              </>
+            )}
+
+            {/* Massive shockwave expanding edge-to-edge */}
+            {!reducedMotion && (
+              <motion.div
+                initial={{ scale: 0.2, opacity: 0.9 }}
+                animate={{ scale: 4.2, opacity: 0 }}
+                transition={{ duration: 1.35, ease: 'easeOut' }}
+                className="absolute w-72 h-72 rounded-full border-2"
+                style={{
+                  borderColor: burstStyle.accentHex,
+                  boxShadow: `0 0 80px 18px ${burstStyle.glowRgba}`,
+                }}
+              />
+            )}
+
+            {/* Bespoke full-viewport power visual layer */}
+            {!reducedMotion && <SignatureFullViewportVfx power={burstPower} meta={burstStyle} />}
+
+            {/* Center Glassmorphic Kinetic Emblem Card */}
+            <motion.div
+              initial={{ scale: reducedMotion ? 0.95 : 0.45, y: reducedMotion ? 0 : 48, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.85, y: reducedMotion ? 0 : -28, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 20 }}
+              className={`relative flex flex-col items-center gap-3 px-8 py-7 sm:px-12 sm:py-8 rounded-[2.25rem] border-2 bg-gradient-to-br ${burstStyle.bgGradient} ${burstStyle.borderClass} backdrop-blur-2xl max-w-md w-full text-center`}
+              style={{
+                boxShadow: `0 0 90px 18px ${burstStyle.glowRgba}, 0 28px 65px rgba(0, 0, 0, 0.82)`,
+              }}
+            >
+              {/* Expanding pulse outline */}
+              {!reducedMotion && (
+                <motion.div
+                  initial={{ scale: 0.7, opacity: 0.9 }}
+                  animate={{ scale: 1.65, opacity: 0 }}
+                  transition={{ duration: 0.95, ease: 'easeOut' }}
+                  className={`absolute inset-0 rounded-[2.25rem] border-2 ${burstStyle.borderClass}`}
+                />
+              )}
+
+              <span
+                className="px-3.5 py-1 rounded-full text-[10px] sm:text-[11px] font-black uppercase tracking-[0.28em] border bg-black/40"
+                style={{ borderColor: burstStyle.accentHex, color: burstStyle.accentHex }}
+              >
+                ⚡ {burstStyle.kicker}
+              </span>
+
+              <div className="relative flex items-center justify-center my-1">
+                {!reducedMotion && (
+                  <div
+                    className="play-spin-slow absolute w-28 h-28 rounded-full opacity-55"
+                    style={{
+                      background: `conic-gradient(from 0deg, transparent, ${burstStyle.accentHex}, transparent, ${burstStyle.secondaryHex}, transparent)`,
+                    }}
+                  />
+                )}
+                <motion.span
+                  className="relative z-10 text-7xl sm:text-8xl leading-none drop-shadow-2xl select-none"
+                  animate={
+                    reducedMotion
+                      ? undefined
+                      : { y: [0, -14, 0, -5, 0], scale: [1, 1.16, 1, 1.05, 1], rotate: [0, -8, 6, 0] }
+                  }
+                  transition={{ duration: 1.05, ease: 'easeInOut' }}
+                >
+                  {burstInfo.emoji}
+                </motion.span>
+              </div>
+
+              <div className={`text-2xl sm:text-3xl font-black uppercase tracking-wider play-display ${burstStyle.textClass}`}>
+                {burstStyle.heroTitle}
+              </div>
+
+              <p className="text-xs sm:text-sm font-bold text-slate-100 leading-snug max-w-xs">
+                {burstStyle.badgeText}
+              </p>
+
+              {/* Progress fuse bar across cinematic duration */}
+              {!reducedMotion && (
+                <div className="w-40 h-1 rounded-full bg-white/15 overflow-hidden mt-1">
+                  <motion.div
+                    initial={{ scaleX: 1 }}
+                    animate={{ scaleX: 0 }}
+                    transition={{ duration: 1.65, ease: 'linear' }}
+                    className="h-full w-full origin-left rounded-full"
+                    style={{ background: burstStyle.accentHex }}
+                  />
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 4. HIGH-CONTRAST TOP-CENTER EVENT BANNER */}
+      <AnimatePresence>
+        {bannerMessage && (
+          <motion.div
+            key={`banner-${bannerMessage}`}
+            initial={{ opacity: 0, y: -24, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -18, scale: 0.92 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-[96] pointer-events-none px-4 w-full max-w-md flex justify-center"
+          >
+            <div className="px-5 py-2.5 rounded-full bg-slate-950/95 border border-amber-400/70 shadow-[0_0_36px_rgba(251,191,36,0.5)] text-xs sm:text-sm font-black text-white text-center backdrop-blur-xl">
+              {bannerMessage}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  )
+}
+
+interface QuestionAuraLayerProps {
+  freezeActive?: boolean
+  shieldActive?: boolean
+  burnBonusPct?: number
+  turboRemaining?: number
+  secondChanceAvailable?: boolean
+}
+
+export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
+  freezeActive = false,
+  shieldActive = false,
+  burnBonusPct = 0,
+  turboRemaining = 0,
+  secondChanceAvailable = false,
+}) => {
+  const reducedMotion = useReducedMotion()
+  return (
+    <>
+      {shieldActive && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.4, 0.85, 0.4] }}
+          transition={{ duration: 1.8, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-cyan-400/75"
+          style={{ boxShadow: 'inset 0 0 38px rgba(34, 211, 238, 0.22), 0 0 34px rgba(34, 211, 238, 0.2)' }}
+        />
+      )}
+
+      {turboRemaining > 0 && !reducedMotion && (
+        <div className="absolute top-0 inset-x-0 h-1 overflow-hidden pointer-events-none z-20">
+          <motion.div
+            animate={{ x: ['-100%', '200%'] }}
+            transition={{ duration: 1.15, repeat: Infinity, ease: 'linear' }}
+            className="h-full w-1/2 bg-gradient-to-r from-transparent via-amber-300 to-transparent"
+          />
+        </div>
+      )}
+
+      <AnimatePresence>
+        {freezeActive && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 pointer-events-none z-10 overflow-hidden rounded-[inherit]"
+            style={{
+              background: 'linear-gradient(180deg, rgba(14, 165, 233, 0.16) 0%, rgba(30, 64, 175, 0.09) 100%)',
+              boxShadow: 'inset 0 0 46px rgba(56, 189, 248, 0.28)',
+            }}
+          >
+            {!reducedMotion &&
+              [0, 1, 2, 3, 4, 5].map(i => (
+                <motion.div
+                  key={i}
+                  className="absolute text-sky-200 select-none"
+                  style={{
+                    fontSize: `${18 + (i % 3) * 6}px`,
+                    left: `${10 + i * 15}%`,
+                    textShadow: '0 0 12px rgba(125, 211, 252, 0.9)',
+                  }}
+                  initial={{ y: '-24px', opacity: 0, rotate: 0 }}
+                  animate={{
+                    y: '115%',
+                    opacity: [0, 0.95, 0.95, 0.65, 0],
+                    rotate: 360 * (i % 2 === 0 ? 1 : -1),
+                  }}
+                  transition={{
+                    duration: 1.8 + i * 0.25,
+                    delay: i * 0.2,
+                    repeat: Infinity,
+                    ease: 'linear',
+                  }}
+                >
+                  ❄
+                </motion.div>
+              ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {burnBonusPct > 0 && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 pointer-events-none z-10 overflow-hidden rounded-[inherit]"
+            style={{
+              background: 'linear-gradient(0deg, rgba(249, 115, 22, 0.16) 0%, rgba(251, 191, 36, 0.06) 100%)',
+              boxShadow: 'inset 0 0 46px rgba(249, 115, 22, 0.25)',
+            }}
+          >
+            {!reducedMotion &&
+              [0, 1, 2, 3, 4, 5].map(i => (
+                <motion.div
+                  key={i}
+                  className="absolute select-none"
+                  style={{
+                    fontSize: `${15 + (i % 3) * 4}px`,
+                    left: `${7 + i * 16}%`,
+                    bottom: 0,
+                    textShadow: '0 0 12px rgba(251, 191, 36, 0.9)',
+                  }}
+                  initial={{ y: 20, opacity: 0 }}
+                  animate={{ y: -230, opacity: [0, 1, 0.85, 0] }}
+                  transition={{
+                    duration: 1.35 + i * 0.18,
+                    delay: i * 0.16,
+                    repeat: Infinity,
+                    ease: 'easeOut',
+                  }}
+                >
+                  🔥
+                </motion.div>
+              ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {secondChanceAvailable && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.3, 0.7, 0.3] }}
+          transition={{ duration: 1.4, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-orange-400/65"
+        />
+      )}
+    </>
+  )
+}
+
+export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
+  freezeActive = false,
+  shieldActive = false,
+  burnBonusPct = 0,
+  turboRemaining = 0,
+  secondChanceAvailable = false,
+}) => {
+  if (!freezeActive && !shieldActive && burnBonusPct <= 0 && turboRemaining <= 0 && !secondChanceAvailable) {
+    return null
+  }
+
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      {freezeActive && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-400/55 text-sky-200 text-xs font-black shadow-[0_0_16px_rgba(56,189,248,0.3)]"
+        >
+          <Snowflake size={13} className="play-spin-slow" />
+          Tempo Congelado (+10s)
+        </motion.span>
+      )}
+      {shieldActive && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/20 border border-cyan-400/55 text-cyan-200 text-xs font-black shadow-[0_0_16px_rgba(34,211,238,0.28)]"
+        >
+          <Shield size={13} /> Escudo Ativo
+        </motion.span>
+      )}
+      {secondChanceAvailable && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/20 border border-orange-400/55 text-orange-200 text-xs font-black shadow-[0_0_16px_rgba(251,146,60,0.28)]"
+        >
+          <Hourglass size={13} /> 2ª Chance Armada
+        </motion.span>
+      )}
+      {burnBonusPct > 0 && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/60 text-amber-200 text-xs font-black shadow-[0_0_16px_rgba(251,191,36,0.32)]"
+        >
+          <Flame size={13} /> Supernova +{burnBonusPct}% pts
+        </motion.span>
+      )}
+      {turboRemaining > 0 && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-yellow-500/20 border border-yellow-400/60 text-yellow-200 text-xs font-black shadow-[0_0_16px_rgba(250,204,21,0.28)]"
+        >
+          <Zap size={13} /> Turbo 2x ({turboRemaining}/3)
+        </motion.span>
+      )}
+    </div>
+  )
+}
+
+export type HourglassMode = 'normal' | 'warn' | 'urgent' | 'critical' | 'expired' | 'frozen' | 'revealed'
+
+export interface AnimatedHourglassProps {
+  mode?: HourglassMode
+  timeLeft?: number
+  maxTime?: number
+  className?: string
+}
+
+const HOURGLASS_PALETTES: Record<
+  HourglassMode,
+  { frame: string; sandTop: string; sandBottom: string; stream: string; glow: string }
+> = {
+  normal: {
+    frame: '#6ee7b7',
+    sandTop: '#34d399',
+    sandBottom: '#22d3ee',
+    stream: '#a7f3d0',
+    glow: 'rgba(52, 211, 153, 0.5)',
+  },
+  warn: {
+    frame: '#fcd34d',
+    sandTop: '#fbbf24',
+    sandBottom: '#fb923c',
+    stream: '#fde68a',
+    glow: 'rgba(251, 191, 36, 0.55)',
+  },
+  urgent: {
+    frame: '#fda4af',
+    sandTop: '#fb7185',
+    sandBottom: '#fbbf24',
+    stream: '#fecdd3',
+    glow: 'rgba(244, 63, 94, 0.78)',
+  },
+  critical: {
+    frame: '#fecdd3',
+    sandTop: '#f43f5e',
+    sandBottom: '#facc15',
+    stream: '#ffffff',
+    glow: 'rgba(244, 63, 94, 0.95)',
+  },
+  expired: {
+    frame: '#fda4af',
+    sandTop: '#fb7185',
+    sandBottom: '#f43f5e',
+    stream: '#fecdd3',
+    glow: 'rgba(244, 63, 94, 0.85)',
+  },
+  frozen: {
+    frame: '#bae6fd',
+    sandTop: '#38bdf8',
+    sandBottom: '#67e8f9',
+    stream: '#e0f2fe',
+    glow: 'rgba(56, 189, 248, 0.75)',
+  },
+  revealed: {
+    frame: '#6ee7b7',
+    sandTop: '#34d399',
+    sandBottom: '#10b981',
+    stream: '#a7f3d0',
+    glow: 'rgba(16, 185, 129, 0.5)',
+  },
+}
+
+/**
+ * Custom animated futuristic SVG hourglass whose sand drains dynamically
+ * and reacts with spring-bounce ticks in the final 10 seconds or on timeout.
+ */
+export const AnimatedHourglass: React.FC<AnimatedHourglassProps> = ({
+  mode = 'normal',
+  timeLeft = 30,
+  maxTime = 30,
+  className = 'w-7 h-7',
+}) => {
+  const reducedMotion = useReducedMotion()
+  const rawUid = useId()
+  const clipId = `hg-glass-${rawUid.replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const pal = HOURGLASS_PALETTES[mode]
+
+  const safeMax = Math.max(1, maxTime)
+  const sandFraction =
+    mode === 'expired' || mode === 'revealed'
+      ? 0
+      : Math.min(1, Math.max(0.04, timeLeft / safeMax))
+
+  const topSandHeight = sandFraction * 20
+  const topSandY = 31.5 - topSandHeight
+  const bottomSandHeight = (1 - sandFraction) * 19.5 + (mode === 'expired' ? 1.5 : 0)
+  const bottomSandY = 54 - bottomSandHeight
+  const isPouring = !['expired', 'revealed', 'frozen'].includes(mode) && sandFraction > 0
+  const isUrgentMode = mode === 'urgent' || mode === 'critical'
+
+  return (
+    <motion.div
+      key={
+        isUrgentMode
+          ? `hg-tick-${timeLeft}`
+          : mode === 'expired'
+            ? 'hg-expired'
+            : `hg-steady-${mode}`
+      }
+      initial={
+        reducedMotion
+          ? false
+          : mode === 'expired'
+            ? { scale: 0.72, rotate: -18 }
+            : isUrgentMode
+              ? {
+                  scale: mode === 'critical' ? 1.28 : 1.18,
+                  rotate: timeLeft % 2 === 0 ? -13 : 13,
+                }
+              : false
+      }
+      animate={
+        reducedMotion
+          ? { scale: 1, rotate: 0 }
+          : mode === 'expired'
+            ? { scale: [1.18, 0.94, 1.05, 1], rotate: [-14, 10, -5, 0] }
+            : isUrgentMode
+              ? { scale: 1, rotate: 0 }
+              : mode === 'frozen'
+                ? { scale: [1, 1.04, 1], rotate: 0 }
+                : { scale: 1, rotate: 0 }
+      }
+      transition={
+        mode === 'expired'
+          ? { duration: 0.65, ease: 'easeOut' }
+          : isUrgentMode
+            ? { type: 'spring', stiffness: 380, damping: 14 }
+            : { duration: 0.35 }
+      }
+      className={`inline-flex items-center justify-center shrink-0 ${className}`}
+      style={{
+        filter: `drop-shadow(0 0 ${isUrgentMode || mode === 'expired' ? '12px' : '6px'} ${pal.glow})`,
+      }}
+    >
+      <svg viewBox="0 0 64 64" aria-hidden="true" className="w-full h-full overflow-visible">
+        <defs>
+          <clipPath id={clipId}>
+            <path d="M17,10 H47 C47,20.5 35.5,27 33.8,31.2 C33.5,31.9 33.5,32.1 33.8,32.8 C35.5,37 47,43.5 47,54 H17 C17,43.5 28.5,37 30.2,32.8 C30.5,32.1 30.5,31.9 30.2,31.2 C28.5,27 17,20.5 17,10 Z" />
+          </clipPath>
+        </defs>
+
+        {/* Glass interior fill */}
+        <path
+          d="M17,10 H47 C47,20.5 35.5,27 33.8,31.2 C33.5,31.9 33.5,32.1 33.8,32.8 C35.5,37 47,43.5 47,54 H17 C17,43.5 28.5,37 30.2,32.8 C30.5,32.1 30.5,31.9 30.2,31.2 C28.5,27 17,20.5 17,10 Z"
+          fill="rgba(15, 23, 42, 0.72)"
+        />
+
+        {/* Sand & falling stream clipped cleanly inside the hourglass glass */}
+        <g clipPath={`url(#${clipId})`}>
+          {topSandHeight > 0.4 && (
+            <path
+              d={`M15,${topSandY + 1.5} Q32,${topSandY - 2} 49,${topSandY + 1.5} L49,33 L15,33 Z`}
+              fill={pal.sandTop}
+              opacity={0.95}
+            />
+          )}
+
+          {bottomSandHeight > 0.4 && (
+            <path
+              d={`M15,55 L15,${bottomSandY + 3.5} Q32,${Math.max(33, bottomSandY - 4)} 49,${bottomSandY + 3.5} L49,55 Z`}
+              fill={pal.sandBottom}
+              opacity={0.98}
+            />
+          )}
+
+          {isPouring && (
+            <line
+              x1="32"
+              y1="31"
+              x2="32"
+              y2="54"
+              stroke={pal.stream}
+              strokeWidth={isUrgentMode ? '2.4' : '1.8'}
+              strokeLinecap="round"
+              strokeDasharray="3 3"
+              className={reducedMotion ? undefined : 'play-sand-stream'}
+            />
+          )}
+        </g>
+
+        {/* Glass silhouette stroke + specular sheen */}
+        <path
+          d="M17,10 H47 C47,20.5 35.5,27 33.8,31.2 C33.5,31.9 33.5,32.1 33.8,32.8 C35.5,37 47,43.5 47,54 H17 C17,43.5 28.5,37 30.2,32.8 C30.5,32.1 30.5,31.9 30.2,31.2 C28.5,27 17,20.5 17,10 Z"
+          fill="none"
+          stroke={pal.frame}
+          strokeWidth="2.5"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M21.5,13.5 C21.5,19 24.5,23.5 28.5,27.5"
+          fill="none"
+          stroke="rgba(255,255,255,0.48)"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+
+        {/* Metallic End Caps */}
+        <rect x="13" y="5" width="38" height="5.5" rx="2.75" fill={pal.frame} />
+        <rect x="13" y="53.5" width="38" height="5.5" rx="2.75" fill={pal.frame} />
+        <rect x="17" y="6.3" width="30" height="1.4" rx="0.7" fill="rgba(255,255,255,0.55)" />
+        <rect x="17" y="54.8" width="30" height="1.4" rx="0.7" fill="rgba(255,255,255,0.4)" />
+      </svg>
+    </motion.div>
+  )
+}
+
+interface HeroTimerBarProps {
+  timeLeft: number
+  maxTime: number
+  freezeActive?: boolean
+  isRevealed?: boolean
+}
+
+export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
+  timeLeft,
+  maxTime,
+  freezeActive = false,
+  isRevealed = false,
+}) => {
+  const reducedMotion = useReducedMotion()
+  const safeMax = Math.max(1, maxTime)
+  const ratio = isRevealed ? 0 : Math.min(1, Math.max(0, timeLeft / safeMax))
+  const pct = Math.round(ratio * 100)
+  const isExpired = !isRevealed && !freezeActive && timeLeft <= 0
+  const isUrgent = !isRevealed && !freezeActive && !isExpired && timeLeft <= 10
+  const isCritical = isUrgent && timeLeft <= 5
+  const isWarn = !isRevealed && !freezeActive && timeLeft <= 15 && timeLeft > 10
+  const elapsed = Math.max(0, safeMax - timeLeft)
+
+  const hourglassMode: HourglassMode = isRevealed
+    ? 'revealed'
+    : freezeActive
+      ? 'frozen'
+      : isExpired
+        ? 'expired'
+        : isCritical
+          ? 'critical'
+          : isUrgent
+            ? 'urgent'
+            : isWarn
+              ? 'warn'
+              : 'normal'
+
+  const momentumBadge = isRevealed
+    ? { label: 'Resultado Revelado', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' }
+    : freezeActive
+      ? { label: '❄️ Tempo Congelado', cls: 'bg-sky-500/25 border-sky-300/60 text-sky-100' }
+      : isExpired
+        ? { label: '⏱️ Tempo Esgotado', cls: 'bg-rose-500/30 border-rose-400/70 text-rose-100' }
+        : isCritical
+          ? { label: '🚨 ÚLTIMOS SEGUNDOS!', cls: 'bg-rose-500/35 border-rose-300/75 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.45)]' }
+          : isUrgent
+            ? { label: '🔥 Reta Final! Acelere!', cls: 'bg-amber-500/25 border-rose-400/65 text-amber-100 shadow-[0_0_14px_rgba(249,115,22,0.35)]' }
+            : elapsed <= 4
+              ? { label: '⚡ +45 Bônus Relâmpago', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' }
+              : elapsed <= 8
+                ? { label: '⚡ +30 Bônus Veloz', cls: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200' }
+                : elapsed <= 14
+                  ? { label: '⚡ +15 Bônus Ágil', cls: 'bg-amber-500/20 border-amber-400/45 text-amber-200' }
+                  : { label: '🎯 Foco na Precisão', cls: 'bg-violet-500/20 border-violet-400/40 text-violet-200' }
+
+  return (
+    <motion.div
+      animate={
+        isUrgent && !reducedMotion
+          ? { scale: isCritical ? [1, 1.012, 1] : 1 }
+          : { scale: 1 }
+      }
+      transition={{ duration: 0.9, repeat: isCritical ? Infinity : 0, ease: 'easeInOut' }}
+      className={`play-card rounded-2xl px-4 relative overflow-hidden transition-all duration-300 border ${
+        isUrgent ? 'py-4 sm:py-4.5' : 'py-3.5'
+      } ${
+        isRevealed
+          ? 'border-emerald-400/45 shadow-[0_0_24px_rgba(16,185,129,0.2)]'
+          : freezeActive
+            ? 'border-sky-400/70 shadow-[0_0_32px_rgba(56,189,248,0.36)]'
+            : isExpired
+              ? 'border-rose-500/80 shadow-[0_0_34px_rgba(244,63,94,0.4)]'
+              : isCritical
+                ? 'border-rose-400/90 shadow-[0_0_46px_rgba(244,63,94,0.52)]'
+                : isUrgent
+                  ? 'border-rose-500/80 shadow-[0_0_36px_rgba(249,115,22,0.42)]'
+                  : isWarn
+                    ? 'border-amber-400/55 shadow-[0_0_22px_rgba(245,158,11,0.2)]'
+                    : 'border-white/15'
+      }`}
+    >
+      {isExpired && (
+        <span className="sr-only" role="status">
+          Tempo esgotado! Não é mais possível responder esta questão.
+        </span>
+      )}
+      {isUrgent && !reducedMotion && (
+        <div
+          aria-hidden="true"
+          className={`play-danger-breath pointer-events-none absolute inset-0 ${
+            isCritical
+              ? 'bg-gradient-to-r from-rose-600/28 via-amber-500/12 to-pink-600/28'
+              : 'bg-gradient-to-r from-orange-600/20 via-transparent to-rose-600/20'
+          }`}
+        />
+      )}
+
+      <div className="relative z-10 flex items-center justify-between gap-3 mb-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          {/* Hourglass Stage — Dramatically enlarges & animates from 10s down */}
+          <motion.div
+            layout={!reducedMotion}
+            transition={{ type: 'spring', stiffness: 320, damping: 20 }}
+            className={`relative rounded-2xl flex items-center justify-center shrink-0 border transition-all duration-300 ${
+              isUrgent
+                ? 'w-14 h-14 sm:w-[4.25rem] sm:h-[4.25rem] bg-gradient-to-br from-rose-500/35 via-amber-500/25 to-pink-500/30 border-rose-300/75 shadow-[0_0_30px_rgba(244,63,94,0.55)]'
+                : isExpired
+                  ? 'w-11 h-11 sm:w-12 sm:h-12 bg-rose-500/25 border-rose-400/60 shadow-[0_0_20px_rgba(244,63,94,0.35)]'
+                  : freezeActive
+                    ? 'w-10 h-10 bg-sky-500/25 border-sky-300/50'
+                    : isRevealed
+                      ? 'w-10 h-10 bg-emerald-500/20 border-emerald-400/45'
+                      : isWarn
+                        ? 'w-10 h-10 bg-amber-500/20 border-amber-400/45'
+                        : 'w-10 h-10 bg-emerald-500/20 border-emerald-400/45'
+            }`}
+          >
+            {isUrgent && !reducedMotion && (
+              <div
+                aria-hidden="true"
+                className="play-spin-slow absolute -inset-1.5 rounded-[1.25rem] border-2 border-dashed border-amber-300/75 pointer-events-none"
+              />
+            )}
+
+            {freezeActive ? (
+              <motion.div
+                animate={reducedMotion ? undefined : { rotate: [0, 180, 360] }}
+                transition={{ duration: 6, repeat: Infinity, ease: 'linear' }}
+                className="text-sky-200"
+              >
+                <Snowflake size={20} />
+              </motion.div>
+            ) : (
+              <AnimatedHourglass
+                mode={hourglassMode}
+                timeLeft={isRevealed ? 0 : timeLeft}
+                maxTime={safeMax}
+                className={
+                  isUrgent
+                    ? 'w-10 h-10 sm:w-12 sm:h-12'
+                    : isExpired
+                      ? 'w-7 h-7 sm:w-8 sm:h-8'
+                      : 'w-6 h-6'
+                }
+              />
+            )}
+          </motion.div>
+
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-300 leading-none">
+                {isRevealed
+                  ? 'Cronômetro Encerrado'
+                  : freezeActive
+                    ? 'Cronômetro Congelado'
+                    : isExpired
+                      ? 'Tempo Esgotado'
+                      : isUrgent
+                        ? 'Contagem Regressiva'
+                        : 'Tempo Restante'}
+              </span>
+              <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap ${momentumBadge.cls}`}>
+                {momentumBadge.label}
+              </span>
+            </div>
+            <span className="text-xs font-bold text-slate-200 block mt-0.5 truncate">
+              {isRevealed
+                ? 'Confira o gráfico de acertos e a explicação abaixo'
+                : freezeActive
+                  ? 'Pausa criogênica ativa (+10s extras)'
+                  : isExpired
+                    ? 'O tempo acabou — não é mais possível responder'
+                    : isCritical
+                      ? 'Corra! Últimos instantes antes de travar!'
+                      : isUrgent
+                        ? 'Reta final! Responda antes que a areia acabe!'
+                        : 'Responda rápido para multiplicar sua pontuação'}
+            </span>
+          </div>
+        </div>
+
+        {/* Seconds Counter — Enlarges & animates cinematically from 10s down */}
+        <div className="relative shrink-0 flex items-center justify-center">
+          {isUrgent && !reducedMotion && (
+            <motion.span
+              key={`sec-ring-${timeLeft}`}
+              aria-hidden="true"
+              initial={{ scale: 0.7, opacity: 0.85 }}
+              animate={{ scale: 1.65, opacity: 0 }}
+              transition={{ duration: 0.75, ease: 'easeOut' }}
+              className="absolute inset-0 rounded-2xl border-2 border-rose-400 pointer-events-none"
+            />
+          )}
+
+          <motion.div
+            key={isUrgent ? `urgent-${timeLeft}` : isExpired ? 'expired' : 'steady'}
+            initial={
+              isUrgent && !reducedMotion
+                ? {
+                    scale: isCritical ? 1.52 : 1.36,
+                    rotate: timeLeft % 2 === 0 ? -7 : 7,
+                    y: -3,
+                  }
+                : false
+            }
+            animate={{ scale: 1, rotate: 0, y: 0 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 16 }}
+            className={`tabular-nums play-display font-black leading-none transition-all ${
+              isUrgent
+                ? 'px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-2xl border-2 border-rose-300/80 bg-gradient-to-br from-rose-600/40 via-amber-500/25 to-pink-600/35 shadow-[0_0_32px_rgba(244,63,94,0.58)] text-4xl sm:text-6xl'
+                : 'text-2xl sm:text-3xl'
+            } ${
+              isRevealed
+                ? 'text-emerald-300'
+                : freezeActive
+                  ? 'text-sky-300'
+                  : isExpired
+                    ? 'text-rose-400'
+                    : isUrgent
+                      ? 'text-white'
+                      : isWarn
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+            }`}
+            style={
+              isUrgent
+                ? {
+                    textShadow:
+                      '0 0 24px rgba(244,63,94,0.9), 0 0 10px rgba(251,191,36,0.75), 0 3px 10px rgba(0,0,0,0.65)',
+                  }
+                : undefined
+            }
+          >
+            <span
+              className={
+                isUrgent
+                  ? 'bg-gradient-to-b from-white via-amber-200 to-rose-300 bg-clip-text text-transparent'
+                  : undefined
+              }
+            >
+              {String(isRevealed ? 0 : timeLeft).padStart(2, '0')}
+            </span>
+            <span className={`${isUrgent ? 'text-base sm:text-xl text-rose-200' : 'text-sm opacity-75'} ml-0.5`}>
+              s
+            </span>
+          </motion.div>
+        </div>
+      </div>
+
+      {/* GPU-composited scaleX track with moving energy sheen */}
+      <div className={`relative z-10 ${isUrgent ? 'h-3' : 'h-2.5'} w-full rounded-full bg-slate-950/90 overflow-hidden border border-white/10 transition-all`}>
+        <motion.div
+          animate={{ scaleX: ratio }}
+          initial={false}
+          transition={{ duration: 0.35, ease: 'linear' }}
+          className={`relative h-full w-full origin-left rounded-full overflow-hidden ${
+            freezeActive
+              ? 'bg-gradient-to-r from-sky-400 via-cyan-300 to-blue-400 shadow-[0_0_16px_rgba(56,189,248,0.8)]'
+              : isExpired || isUrgent
+                ? 'bg-gradient-to-r from-rose-600 via-amber-400 to-pink-500 shadow-[0_0_18px_rgba(244,63,94,0.9)]'
+                : isWarn
+                  ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-400 shadow-[0_0_14px_rgba(251,191,36,0.65)]'
+                  : 'bg-gradient-to-r from-emerald-500 via-cyan-400 to-violet-500 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
+          }`}
+        >
+          {!reducedMotion && pct > 0 && (
+            <div className="play-timer-beam absolute inset-y-0 w-24 bg-gradient-to-r from-transparent via-white/55 to-transparent" />
+          )}
+        </motion.div>
+      </div>
+    </motion.div>
+  )
+}
+
+export const HintCallout: React.FC<{ hintText: string }> = ({ hintText }) => (
+  <motion.div
+    initial={{ opacity: 0, y: -8, scale: 0.98 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/20 via-yellow-500/12 to-amber-500/10 border border-amber-400/50 shadow-[0_0_28px_rgba(251,191,36,0.22)] flex items-start gap-3"
+  >
+    <div className="w-8 h-8 rounded-xl bg-amber-400/25 text-amber-200 flex items-center justify-center shrink-0 mt-0.5">
+      <Sparkles size={16} />
+    </div>
+    <div>
+      <span className="text-[10px] font-black uppercase tracking-widest text-amber-300 block mb-0.5">
+        Dica Estratégica IA
+      </span>
+      <p className="text-xs sm:text-sm text-amber-100 font-semibold leading-relaxed">{hintText}</p>
+    </div>
+  </motion.div>
+)

@@ -36,7 +36,8 @@ import {
   Check,
   Wand2,
   Sliders,
-  Cake
+  Cake,
+  Gamepad2
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
@@ -1086,6 +1087,7 @@ export default function ADAdminAjustes() {
                           visualizarNotas: true,
                           visualizarFrequencia: true,
                           visualizarOcorrencias: true,
+                          visualizarImpactoPlay: true,
                           chamadaAlunoPortaria: true
                         }
                       }))
@@ -1254,6 +1256,14 @@ export default function ADAdminAjustes() {
                       desc: 'Permite consultar mensalidades, copiar código Pix e baixar 2ª via de boletos.',
                       icon: CreditCard,
                       color: '#7c3aed',
+                      bg: '#f5f3ff'
+                    },
+                    {
+                      key: 'visualizarImpactoPlay' as const,
+                      title: 'Impacto Play (Arena & Gamificação)',
+                      desc: 'Exibe o link do Impacto Play na barra lateral para alunos jogarem e responsáveis acompanharem o desempenho.',
+                      icon: Gamepad2,
+                      color: '#8b5cf6',
                       bg: '#f5f3ff'
                     },
                     {

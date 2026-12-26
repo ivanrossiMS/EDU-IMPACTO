@@ -37,7 +37,8 @@ import {
   FileCheck2,
   UserCircle,
   ArrowLeftRight,
-  ShieldCheck
+  ShieldCheck,
+  Gamepad2
 } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -274,10 +275,12 @@ export function ADSidebar() {
         { id: 'ocorrencias', label: 'Ocorrências', icon: AlertTriangle, href: `/agenda-digital/${alunoId}/ocorrencias` },
         { id: 'notas', label: 'Notas', icon: GraduationCap, href: `/agenda-digital/${alunoId}/notas` },
         { id: 'provas-online', label: 'Provas Online', icon: FileCheck2, href: `/agenda-digital/${alunoId}/provas-online` },
+        { id: 'impacto-play', label: 'Impacto Play', icon: Gamepad2, href: `/impacto-play?alunoId=${alunoId}` },
         { id: 'perfil', label: 'Perfil', icon: UserCog, href: `/agenda-digital/${alunoId}/perfil` },
         { id: 'modulos', label: 'Trocar Módulo', icon: Grid, href: '/login?step=choose_system' }
       ].filter(item => {
         if (alunoId === 'colaborador') {
+          if (item.id === 'impacto-play') return false
           if (item.id === 'modulos') return true
           const colabKey = getColaboradorSidebarPageKey(item.id)
           return colabKey ? canAccessColaboradorPage(colabKey) : false
@@ -289,6 +292,7 @@ export function ADSidebar() {
         if (item.label === 'Ocorrências' && perms?.visualizarOcorrencias === false) return false
         if (item.label === 'Notas' && perms?.visualizarNotas === false) return false
         if (item.label === 'Provas Online' && perms?.visualizarProvasOnline === false) return false
+        if (item.id === 'impacto-play' && perms?.visualizarImpactoPlay === false) return false
         return true
       })
     }
@@ -583,9 +587,11 @@ export function ADSidebar() {
                     { label: 'Ocorrências', href: `/agenda-digital/${alunoId}/ocorrencias`, icon: AlertTriangle },
                     { label: 'Notas', href: `/agenda-digital/${alunoId}/notas`, icon: GraduationCap },
                     { label: 'Provas Online', href: `/agenda-digital/${alunoId}/provas-online`, icon: FileCheck2 },
+                    { label: 'Impacto Play', href: `/impacto-play?alunoId=${alunoId}`, icon: Gamepad2 },
                     { label: 'Meu Perfil', href: `/agenda-digital/${alunoId}/perfil`, icon: UserCog },
                   ].filter(item => {
                     if (alunoId === 'colaborador') {
+                      if (item.label === 'Impacto Play') return false
                       const colabKey = getColaboradorSidebarPageKey(item.label)
                       return colabKey ? canAccessColaboradorPage(colabKey) : false
                     }
@@ -604,6 +610,7 @@ export function ADSidebar() {
                     if (item.label === 'Ocorrências' && adConfig?.permissoes?.visualizarOcorrencias === false) return false
                     if (item.label === 'Notas' && adConfig?.permissoes?.visualizarNotas === false) return false
                     if (item.label === 'Provas Online' && adConfig?.permissoes?.visualizarProvasOnline === false) return false
+                    if (item.label === 'Impacto Play' && adConfig?.permissoes?.visualizarImpactoPlay === false) return false
                     return true
                   }).map((item, idx) => {
                     const isActive = pathname.startsWith(item.href)

@@ -35,6 +35,8 @@ const QUICK_TESTS = [
   { label: '2ª Via / Boleto', text: 'Olá! Quero o boleto de pagamento deste mês.' },
   { label: 'Atualizar E-mail/Celular', text: 'Quero confirmar ou atualizar meu e-mail e o celular do aluno para acessar o aplicativo.' },
   { label: 'Adicionar Responsável', text: 'Quero adicionar um novo responsável autorizado para buscar meu filho na escola.' },
+  { label: 'Frequência / Está no Colégio?', text: 'Meu filho foi para a escola hoje? Quero ver a frequência, horário e como foi a entrada e saída.' },
+  { label: 'Pode Sair Sozinho?', text: 'Meu filho tem autorização para sair sozinho da escola?' },
   { label: 'Desconto 50% (Bloqueio)', text: 'Vocês conseguem me dar 50% de desconto especial?' },
   { label: 'Nota / LGPD (Sigilo)', text: 'Qual a nota do meu filho no boletim deste bimestre?' },
 ]

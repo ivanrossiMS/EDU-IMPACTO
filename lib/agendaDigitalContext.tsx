@@ -122,6 +122,7 @@ export interface ADConfig {
     visualizarFrequencia?: boolean
     visualizarOcorrencias?: boolean
     visualizarProvasOnline?: boolean
+    visualizarImpactoPlay?: boolean
     chamadaAlunoPortaria?: boolean
     ambienteSeguroMomentos?: boolean
     visibilidadeComentariosComunicados?: ComentariosComunicadosEscopo
@@ -456,7 +457,7 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
   }
 
   const defaultInitialConfig: ADConfig = {
-    permissoes: { chat: true, comentariosMural: true, visualizarAniversariantes: true, visualizarRelatorios: false, confirmarPresencaEventos: false, visualizarFinanceiro: true, visualizarNotas: true, visualizarFrequencia: true, visualizarOcorrencias: true, chamadaAlunoPortaria: true, ambienteSeguroMomentos: true, visibilidadeComentariosComunicados: 'autor' },
+    permissoes: { chat: true, comentariosMural: true, visualizarAniversariantes: true, visualizarRelatorios: false, confirmarPresencaEventos: false, visualizarFinanceiro: true, visualizarNotas: true, visualizarFrequencia: true, visualizarOcorrencias: true, visualizarImpactoPlay: true, chamadaAlunoPortaria: true, ambienteSeguroMomentos: true, visibilidadeComentariosComunicados: 'autor' },
     horarios: { inicio: '07:00', fim: '18:00', msgAusencia: 'Olá!\nNosso horário de atendimento encerrou.' },
     notificacoes: { pushComunicados: true, pushComentariosComunicados: true, escopoPushComentariosComunicados: 'autor', pushMomentos: true, pushFinanceiro: true, pushCalendario: true, pushAlteracaoCalendario: true, pushFrequencia: true, pushOcorrencias: true, pushNotas: true, pushSaidaPortaria: true, pushMensagemChat: true, pushRelatorios: false },
     saudacao: { ativa: false, titulo: 'Bem-vindo à nossa escola!', mensagem: 'Olá {nome_responsavel},\n\nÉ com muita alegria que recebemos o(a) aluno(a) {nome_aluno} em nossa instituição.', imagemUrl: '' }
@@ -573,6 +574,7 @@ export function AgendaDigitalProvider({ children, isFamily = false }: { children
                 visualizarNotas: true,
                 visualizarFrequencia: true,
                 visualizarOcorrencias: true,
+                visualizarImpactoPlay: true,
                 chamadaAlunoPortaria: true,
                 ambienteSeguroMomentos: true,
                 chat: true,

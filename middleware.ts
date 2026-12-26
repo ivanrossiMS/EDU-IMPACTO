@@ -102,8 +102,123 @@ const NO_CACHE_HEADERS = {
 }
 
 const EDGE_TOKEN_CACHE_TTL_MS = 45_000
+const EDGE_FETCH_ATTEMPT_TIMEOUT_MS = 4_500
+const EDGE_AUTH_RACE_TIMEOUT_MS = 15_000
 const edgeVerifiedTokenCache = new Map<string, { user: any; expiresAt: number }>()
 const edgeInflightVerifications = new Map<string, Promise<{ user: any | null; isTransientError: boolean }>>()
+
+function isEdgeTransientFetchError(err: any): boolean {
+  if (!err) return false
+  const name = String(err.name || '')
+  const msg = String(err.message || '').toLowerCase()
+  const causeMsg = String(err.cause?.message || '').toLowerCase()
+  const causeCode = String(err.cause?.code || err.code || '').toUpperCase()
+  const status = Number(err.status || err.statusCode || 0)
+
+  return (
+    name === 'AbortError' ||
+    name === 'AuthRetryableFetchError' ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('aborted') ||
+    msg.includes('fetch') ||
+    msg.includes('network') ||
+    msg.includes('socket') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('enotfound') ||
+    msg.includes('eai_again') ||
+    causeMsg.includes('fetch') ||
+    causeMsg.includes('other side closed') ||
+    causeMsg.includes('socket') ||
+    causeCode === 'ECONNRESET' ||
+    causeCode === 'ETIMEDOUT' ||
+    causeCode === 'ENOTFOUND' ||
+    causeCode === 'EAI_AGAIN' ||
+    causeCode === 'ECONNREFUSED' ||
+    causeCode.startsWith('UND_ERR_') ||
+    [408, 429, 502, 503, 504, 522].includes(status)
+  )
+}
+
+/**
+ * Fetch resiliente no Edge para chamadas ao Supabase Auth:
+ * Recupera automaticamente de quedas de socket keep-alive (fetch failed / UND_ERR_SOCKET / ECONNRESET),
+ * timeouts isolados e respostas 502/503/504/522 antes de retornar 503 ao cliente.
+ */
+const edgeSupabaseFetch: typeof fetch = async (input, init) => {
+  const urlStr =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+      ? input.href
+      : (input as Request)?.url || ''
+  const isAuthEndpoint = urlStr.includes('/auth/v1/')
+  const method = (
+    init?.method ||
+    (typeof input === 'object' && input && 'method' in input ? (input as Request).method : 'GET') ||
+    'GET'
+  ).toUpperCase()
+  const isIdempotent = ['GET', 'HEAD', 'OPTIONS'].includes(method) || urlStr.includes('/auth/v1/user')
+  const maxAttempts = isIdempotent ? 3 : 2
+
+  let lastErr: any = null
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController()
+    const outerSignal = init?.signal
+    const onOuterAbort = () => controller.abort(outerSignal?.reason)
+    if (outerSignal) {
+      if (outerSignal.aborted) {
+        controller.abort(outerSignal.reason)
+      } else {
+        outerSignal.addEventListener('abort', onOuterAbort, { once: true })
+      }
+    }
+    const timer = setTimeout(() => controller.abort(new Error('TIMEOUT')), EDGE_FETCH_ATTEMPT_TIMEOUT_MS)
+
+    try {
+      const res = await fetch(input, {
+        ...init,
+        cache: init?.cache || 'no-store',
+        signal: controller.signal,
+      })
+      clearTimeout(timer)
+      if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort)
+
+      if (isIdempotent && attempt < maxAttempts && [502, 503, 504, 522].includes(res.status)) {
+        if (outerSignal?.aborted) return res
+        await new Promise(r => setTimeout(r, attempt * 150))
+        continue
+      }
+      return res
+    } catch (err: any) {
+      clearTimeout(timer)
+      if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort)
+      lastErr = err
+      if (outerSignal?.aborted || !isEdgeTransientFetchError(err)) {
+        break
+      }
+      if (attempt < maxAttempts) {
+        await new Promise(r => setTimeout(r, attempt * 150))
+        continue
+      }
+    }
+  }
+
+  if (isAuthEndpoint && lastErr && isEdgeTransientFetchError(lastErr)) {
+    const errMsg = lastErr?.message || 'TypeError: fetch failed'
+    return new Response(
+      JSON.stringify({ message: errMsg, error: 'service_unavailable' }),
+      {
+        status: 503,
+        statusText: 'Service Unavailable',
+        headers: { 'Content-Type': 'application/json' },
+      }
+    )
+  }
+
+  throw lastErr
+}
 
 function getEdgeJwtExpMs(token: string): number | null {
   try {
@@ -200,7 +315,7 @@ async function verifyEdgeTokenWithDedup(
       try {
         const userPromise = supabase.auth.getUser(token)
         const timeoutPromise = new Promise<{ data: { user: any }; error?: any }>(res =>
-          setTimeout(() => res({ data: { user: null }, error: new Error('TIMEOUT') }), 8000)
+          setTimeout(() => res({ data: { user: null }, error: new Error('TIMEOUT') }), EDGE_AUTH_RACE_TIMEOUT_MS)
         )
         const { data, error } = await Promise.race([userPromise, timeoutPromise])
         if (!error && data?.user) {
@@ -214,13 +329,7 @@ async function verifyEdgeTokenWithDedup(
           return { user: data.user, isTransientError: false }
         }
         if (error) {
-          const errMsg = (error.message || '').toLowerCase()
-          const transient =
-            errMsg.includes('timeout') ||
-            errMsg.includes('fetch') ||
-            errMsg.includes('network') ||
-            (error as any).name === 'AuthRetryableFetchError'
-          return { user: null, isTransientError: transient }
+          return { user: null, isTransientError: isEdgeTransientFetchError(error) }
         }
         return { user: null, isTransientError: false }
       } catch {
@@ -269,6 +378,7 @@ export async function middleware(request: NextRequest) {
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
             {
+              global: { fetch: edgeSupabaseFetch },
               cookies: {
                 getAll() {
                   return request.cookies.getAll()
@@ -342,6 +452,7 @@ export async function middleware(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { fetch: edgeSupabaseFetch },
       cookies: {
         getAll() {
           return request.cookies.getAll()
@@ -420,7 +531,7 @@ export async function middleware(request: NextRequest) {
       try {
         const userPromise = supabase.auth.getUser()
         const timeoutPromise = new Promise<{ data: { user: any }, error?: any }>(res =>
-          setTimeout(() => res({ data: { user: null }, error: new Error('TIMEOUT') }), 8000)
+          setTimeout(() => res({ data: { user: null }, error: new Error('TIMEOUT') }), EDGE_AUTH_RACE_TIMEOUT_MS)
         )
         const { data, error } = await Promise.race([userPromise, timeoutPromise])
         if (!error && data?.user) {
@@ -432,13 +543,7 @@ export async function middleware(request: NextRequest) {
             })
           }
         } else if (error) {
-          const errMsg = (error.message || '').toLowerCase()
-          if (
-            errMsg.includes('timeout') ||
-            errMsg.includes('fetch') ||
-            errMsg.includes('network') ||
-            (error as any).name === 'AuthRetryableFetchError'
-          ) {
+          if (isEdgeTransientFetchError(error)) {
             isTransientError = true
           }
         }
@@ -543,6 +648,15 @@ export async function middleware(request: NextRequest) {
       '/api/configuracoes/logs',
       '/api/configuracoes/midia',
       '/api/provas-online/importar',
+      '/impacto-play/professor',
+      '/impacto-play/banco',
+      '/impacto-play/configuracoes',
+      '/api/impacto-play/admin',
+      '/api/impacto-play/ai',
+      '/api/impacto-play/questions/bank',
+      '/api/impacto-play/questions/manual',
+      '/api/impacto-play/questions/import-simulados',
+      '/api/impacto-play/questions/simulado-image',
     ]
 
     const isExplicitlyBlocked = blockedForFamily.some(
@@ -551,11 +665,13 @@ export async function middleware(request: NextRequest) {
 
     const allowedForFamily = [
       '/agenda-digital',
+      '/impacto-play',
       '/assinar',
       '/validar-assinatura',
       '/recibo',
       '/provas-online/fazer',
       '/api/provas-online',
+      '/api/impacto-play',
       '/api/alunos',
       '/api/comunicados',
       '/api/agenda',
@@ -594,6 +710,20 @@ export async function middleware(request: NextRequest) {
         )
       }
       return NextResponse.redirect(new URL('/agenda-digital', request.url))
+    }
+  } else {
+    // Docentes e Administradores não possuem perfil de jogador nem acessam rotas de jogador
+    const playerOnlyForStudents = [
+      '/impacto-play/solo',
+      '/impacto-play/duelos',
+      '/impacto-play/avatar',
+      '/impacto-play/missoes',
+    ]
+    const isStaffInPlayerRoute = playerOnlyForStudents.some(
+      p => pathname === p || pathname.startsWith(p + '/') || pathname.startsWith(p + '?')
+    )
+    if (isStaffInPlayerRoute) {
+      return NextResponse.redirect(new URL('/impacto-play', request.url))
     }
   }
 

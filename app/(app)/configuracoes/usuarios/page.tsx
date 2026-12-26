@@ -324,7 +324,7 @@ export default function UsuariosPage() {
   const [perfilModal, setPerfilModal] = useState<'add' | 'edit' | null>(null)
   const [editingPerfilId, setEditingPerfilId] = useState<string | null>(null)
   const [deletePerfilId, setDeletePerfilId] = useState<string | null>(null)
-  const [perfilForm, setPerfilForm] = useState<Omit<Perfil, 'id'>>({ nome: '', cor: '#3b82f6', descricao: '', permissoes: [], bloqueadoGestaoEscolar: false, bloqueadoAgendaDigital: false, bloqueadoGestaoPessoas: false, bloqueadoPlataformaShai: false, bloqueadoSimulados: false, bloqueadoProvasOnline: false, bloqueadoCredImpacto: false, bloqueadoKpisDashboard: false, bloqueadoCardsDashboard: [], bloqueadoKpisAlunos: false, bloqueadoCardsAlunos: [], bloqueadoKpisTurmas: false, bloqueadoCardsTurmas: [] })
+  const [perfilForm, setPerfilForm] = useState<Omit<Perfil, 'id'>>({ nome: '', cor: '#3b82f6', descricao: '', permissoes: [], bloqueadoGestaoEscolar: false, bloqueadoAgendaDigital: false, bloqueadoGestaoPessoas: false, bloqueadoPlataformaShai: false, bloqueadoSimulados: false, bloqueadoProvasOnline: false, bloqueadoImpactoPlay: false, bloqueadoCredImpacto: false, bloqueadoKpisDashboard: false, bloqueadoCardsDashboard: [], bloqueadoKpisAlunos: false, bloqueadoCardsAlunos: [], bloqueadoKpisTurmas: false, bloqueadoCardsTurmas: [] })
   const [expandedModulos, setExpandedModulos] = useState<string[]>([])
   const [perfilModalTab, setPerfilModalTab] = useState<'permissoes' | 'usuarios'>('permissoes')
   const [perfilUserSearch, setPerfilUserSearch] = useState('')
@@ -443,7 +443,7 @@ export default function UsuariosPage() {
   /* ── Perfil actions ── */
   /* ── Perfil actions ── */
   const openAddPerfil = () => {
-    setPerfilForm({ nome: '', cor: '#3b82f6', descricao: '', permissoes: [], bloqueadoGestaoEscolar: false, bloqueadoAgendaDigital: false, bloqueadoGestaoPessoas: false, bloqueadoPlataformaShai: false, bloqueadoSimulados: false, bloqueadoProvasOnline: false, bloqueadoCredImpacto: false, bloqueadoKpisDashboard: false, bloqueadoCardsDashboard: [], bloqueadoKpisAlunos: false, bloqueadoCardsAlunos: [], bloqueadoKpisTurmas: false, bloqueadoCardsTurmas: [] })
+    setPerfilForm({ nome: '', cor: '#3b82f6', descricao: '', permissoes: [], bloqueadoGestaoEscolar: false, bloqueadoAgendaDigital: false, bloqueadoGestaoPessoas: false, bloqueadoPlataformaShai: false, bloqueadoSimulados: false, bloqueadoProvasOnline: false, bloqueadoImpactoPlay: false, bloqueadoCredImpacto: false, bloqueadoKpisDashboard: false, bloqueadoCardsDashboard: [], bloqueadoKpisAlunos: false, bloqueadoCardsAlunos: [], bloqueadoKpisTurmas: false, bloqueadoCardsTurmas: [] })
     setEditingPerfilId(null)
     setPerfilModalTab('permissoes')
     setPerfilUserSearch('')
@@ -464,6 +464,7 @@ export default function UsuariosPage() {
       bloqueadoPlataformaShai: p.bloqueadoPlataformaShai || false,
       bloqueadoSimulados: p.bloqueadoSimulados || false,
       bloqueadoProvasOnline: p.bloqueadoProvasOnline || false,
+      bloqueadoImpactoPlay: p.bloqueadoImpactoPlay || false,
       bloqueadoCredImpacto: p.bloqueadoCredImpacto || false,
       bloqueadoKpisDashboard: p.bloqueadoKpisDashboard || false,
       bloqueadoCardsDashboard: Array.isArray(p.bloqueadoCardsDashboard) ? p.bloqueadoCardsDashboard : [],
@@ -1397,6 +1398,24 @@ export default function UsuariosPage() {
                     <ModernSwitch
                       checked={!perfilForm.bloqueadoProvasOnline}
                       onChange={() => setPerfilForm(p => ({ ...p, bloqueadoProvasOnline: !p.bloqueadoProvasOnline }))}
+                      color="#10b981"
+                    />
+                  </div>
+
+                  {/* IMPACTO PLAY */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', background: 'rgba(255,255,255,0.03)', borderRadius: 14, border: '1px solid hsl(var(--border-subtle))' }}>
+                    <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
+                      <div style={{ width: 44, height: 44, borderRadius: 12, background: 'linear-gradient(135deg, #8b5cf6, #ec4899)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, boxShadow: '0 8px 16px rgba(139,92,246,0.3)' }}>
+                        🎮
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 15, fontWeight: 800, color: 'hsl(var(--text-primary))', marginBottom: 2 }}>Acesso ao Impacto Play (Arena Gamer)</div>
+                        <div style={{ fontSize: 12, color: 'hsl(var(--text-secondary))' }}>Controle de acesso para professores criarem arenas ao vivo, quizzes e desafios da turma.</div>
+                      </div>
+                    </div>
+                    <ModernSwitch
+                      checked={!perfilForm.bloqueadoImpactoPlay}
+                      onChange={() => setPerfilForm(p => ({ ...p, bloqueadoImpactoPlay: !p.bloqueadoImpactoPlay }))}
                       color="#10b981"
                     />
                   </div>

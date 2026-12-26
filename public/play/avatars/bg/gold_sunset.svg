@@ -1,0 +1,16 @@
+<svg viewBox="0 0 800 800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sunsetGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#311042" />
+      <stop offset="48%" stop-color="#be185d" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+    <radialGradient id="sunsetGlow" cx="50%" cy="62%" r="55%">
+      <stop offset="0%" stop-color="#fef08a" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#fef08a" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="800" height="800" fill="url(#sunsetGrad)" />
+  <rect width="800" height="800" fill="url(#sunsetGlow)" />
+  <path d="M0 640 Q200 570 420 630 T800 610 L800 800 L0 800 Z" fill="rgba(15,23,42,0.55)" />
+</svg>

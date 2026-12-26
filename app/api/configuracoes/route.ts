@@ -52,6 +52,8 @@ const SENSITIVE_STAFF_ONLY_CONFIG_KEYS = new Set([
   'mercadopago_config',
   'atendimento_ia_config_v1',
   'atendimento_ia_secrets_v1',
+  'impacto_play_config_v1',
+  'impacto_play_admin_audit_v1',
 ]);
 
 // IDs de caixas simulados que não devem permanecer no banco de dados

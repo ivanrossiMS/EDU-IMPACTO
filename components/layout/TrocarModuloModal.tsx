@@ -9,6 +9,7 @@ import {
   Users,
   ClipboardPenLine,
   Laptop,
+  Gamepad2,
   Landmark,
   X,
   ArrowRight,
@@ -160,6 +161,19 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
       blockedKey: 'bloqueadoProvasOnline'
     },
     {
+      id: 'impacto-play',
+      href: '/impacto-play',
+      title: 'Impacto Play',
+      tag: 'Arena & Gamificação',
+      description: 'Quizzes ao vivo estilo Kahoot em sala, duelos 1v1/2v2, banco BNCC com IA e ranking escolar.',
+      icon: Gamepad2,
+      gradient: 'linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)',
+      glowColor: 'rgba(139, 92, 246, 0.45)',
+      borderColor: 'rgba(139, 92, 246, 0.4)',
+      badgeColor: '#8b5cf6',
+      blockedKey: 'bloqueadoImpactoPlay'
+    },
+    {
       id: 'credimpacto',
       href: '/credimpacto',
       title: 'CredImpacto',
@@ -195,7 +209,7 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
 
   // Check if blocked
   const isModuleBlocked = (item: ModuloItem) => {
-    if (isStudentUser && !['agenda-digital', 'provas-online'].includes(item.id)) {
+    if (isStudentUser && !['agenda-digital', 'provas-online', 'impacto-play'].includes(item.id)) {
       return true
     }
     if (item.blockedKey && userPerfilObj && (userPerfilObj as any)[item.blockedKey]) {

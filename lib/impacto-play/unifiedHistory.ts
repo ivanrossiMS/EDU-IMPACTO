@@ -1,0 +1,883 @@
+import type { MatchPowerConfig } from './powerConfig'
+import { unpackOptionsAndQuestionImages } from './questionMedia'
+import {
+  computePlayerBestStreak,
+  getValidRoomAnswers,
+  type RoomHistoryListItem,
+  type RoomParticipantProfileMeta,
+  type RoomTeamSummary,
+  type RoomWinnerSummary,
+} from './roomHistory'
+import {
+  PLAY_THEMES,
+  type PlayAnswerData,
+  type PlayAvatarCompose,
+  type PlayDifficulty,
+  type PlayPowerType,
+  type PlayTheme,
+} from './types'
+
+export type UnifiedHistoryMode = 'solo' | 'challenge' | '1v1' | '2v2' | 'classroom'
+
+export type UnifiedHistoryOutcome =
+  | 'victory'
+  | 'defeat'
+  | 'draw'
+  | 'completed'
+  | 'in_progress'
+  | 'declined'
+  | 'forfeit'
+
+export interface UnifiedHistoryListItem {
+  id: string
+  sourceType: 'duel' | 'room'
+  mode: UnifiedHistoryMode
+  title: string
+  theme: PlayTheme
+  difficulty: PlayDifficulty
+  status: string
+  outcome: UnifiedHistoryOutcome
+  createdAt: string
+  completedAt: string | null
+  totalQuestions: number
+  answeredCount: number
+  correctCount: number
+  accuracyPct: number
+  detailedScore: number
+  avgTimeUsed: number
+  maxStreak: number
+  powersUsed: PlayPowerType[]
+  powersEnabled: boolean
+  allowedPowers: PlayPowerType[]
+  code: string | null
+  turmaNome: string
+  hostName: string
+  participantCount: number
+  myRank: number | null
+  myTurnDone: boolean
+  oppTurnDone: boolean
+  isChallenger: boolean
+  opponentName: string | null
+  opponentScore: number | null
+  opponentCorrect: number | null
+  opponentAvatar: PlayAvatarCompose | null
+  myAvatar: PlayAvatarCompose | null
+  winners: RoomWinnerSummary[]
+  isDraw: boolean
+  teamSummary: RoomTeamSummary | null
+  hasDetailsAvailable: boolean
+  isStaffRoomView: boolean
+  avgRoomAccuracy: number | null
+}
+
+export interface UnifiedModeStat {
+  mode: UnifiedHistoryMode
+  count: number
+  completedCount: number
+  winsCount: number
+  accuracyPct: number
+  totalScore: number
+  bestScore: number
+}
+
+export interface UnifiedThemeStat {
+  theme: PlayTheme
+  count: number
+  correctCount: number
+  answeredCount: number
+  accuracyPct: number
+  bestScore: number
+}
+
+export interface UnifiedPowerStat {
+  power: PlayPowerType
+  count: number
+}
+
+export interface UnifiedTrendPoint {
+  id: string
+  sourceType: 'duel' | 'room'
+  mode: UnifiedHistoryMode
+  theme: PlayTheme
+  label: string
+  accuracyPct: number
+  score: number
+  outcome: UnifiedHistoryOutcome
+  date: string
+}
+
+export interface UnifiedHistoryStats {
+  totalMatches: number
+  participatedMatches: number
+  completedMatches: number
+  inProgressMatches: number
+  winsCount: number
+  drawsCount: number
+  lossesCount: number
+  winRatePct: number
+  totalQuestionsAnswered: number
+  totalCorrect: number
+  overallAccuracyPct: number
+  totalDetailedScore: number
+  bestScore: number
+  bestStreak: number
+  avgTimeUsed: number
+  modeBreakdown: Record<UnifiedHistoryMode, UnifiedModeStat>
+  themeBreakdown: UnifiedThemeStat[]
+  powersUsage: UnifiedPowerStat[]
+  recentTrend: UnifiedTrendPoint[]
+}
+
+export interface UnifiedDuelQuestionOptionReport {
+  id: string
+  text: string
+  imageUrl?: string
+  isCorrect: boolean
+}
+
+export interface UnifiedDuelSideAnswer {
+  playerId: string
+  playerName: string
+  selectedOptionId: string | null
+  selectedOptionText: string | null
+  isCorrect: boolean
+  isTimeout: boolean
+  notAnswered: boolean
+  timeUsed: number
+  pointsEarned: number
+  speedBonus: number
+  streakBonus: number
+  comboMultiplier: number
+  energyBurnBonus?: number
+  powerUsed?: PlayPowerType
+  shieldActivated?: boolean
+}
+
+export interface UnifiedDuelQuestionReport {
+  id: string
+  order: number
+  isReserveSwap: boolean
+  questionText: string
+  questionImages: string[]
+  options: UnifiedDuelQuestionOptionReport[]
+  correctOptionId: string | null
+  correctOptionText: string
+  hint: string
+  explanation: string
+  myAnswer: UnifiedDuelSideAnswer | null
+  opponentAnswer: UnifiedDuelSideAnswer | null
+}
+
+export interface UnifiedDuelSideSummary {
+  playerId: string
+  playerName: string
+  level: number
+  duelWins: number
+  turma: string
+  serie: string
+  avatarCompose: PlayAvatarCompose | null
+  correctCount: number
+  answeredCount: number
+  detailedScore: number
+  accuracyPct: number
+  avgTimeUsed: number
+  maxStreak: number
+  totalSpeedBonus: number
+  totalStreakBonus: number
+  powersUsed: PlayPowerType[]
+  shieldsActivated: number
+  turnCompleted: boolean
+  isWinner: boolean
+  isCurrentPlayer: boolean
+}
+
+export interface UnifiedDuelDetail {
+  duel: {
+    id: string
+    mode: 'solo' | 'challenge'
+    theme: PlayTheme
+    difficulty: PlayDifficulty
+    questionCount: number
+    status: string
+    outcome: UnifiedHistoryOutcome
+    winnerId: string | null
+    createdAt: string
+    completedAt: string | null
+    powersEnabled: boolean
+    allowedPowers: PlayPowerType[]
+  }
+  isCompleted: boolean
+  mySide: UnifiedDuelSideSummary
+  opponentSide: UnifiedDuelSideSummary | null
+  questions: UnifiedDuelQuestionReport[]
+}
+
+function getThemeLabel(theme: string): string {
+  return PLAY_THEMES.find(t => t.id === theme)?.label || theme
+}
+
+/**
+ * `finalizeLiveRoomRewards` insere um registro sintético em `play_duels` (mode='challenge',
+ * answer_data=[] e 0 linhas em `play_duel_questions`) apenas para contabilidade de ranking.
+ * Excluímos esses registros sintéticos no histórico unificado para evitar duplicidade com `play_live_rooms`.
+ */
+export function isSyntheticLiveRoomDuelRow(duel: any, duelQuestionCount: number): boolean {
+  if (!duel || duel.mode !== 'challenge' || duel.status !== 'completed') return false
+  const cArr = Array.isArray(duel.challenger_answer_data) ? duel.challenger_answer_data : []
+  const dArr = Array.isArray(duel.challenged_answer_data) ? duel.challenged_answer_data : []
+  return duelQuestionCount === 0 && cArr.length === 0 && dArr.length === 0
+}
+
+function summarizeDuelAnswers(rawAnswers: unknown, totalQuestions: number, fallbackScore?: number) {
+  const allAnswers = getValidRoomAnswers(rawAnswers)
+  const questionAnswers = allAnswers.filter(a => Boolean(a.questionId))
+  const answeredCount = questionAnswers.length
+  const computedCorrect = questionAnswers.filter(a => Boolean(a.isCorrect)).length
+  const correctCount = Math.max(0, Number(fallbackScore ?? computedCorrect))
+  const denominator = Math.max(1, answeredCount > 0 ? answeredCount : Number(totalQuestions || 1))
+  const accuracyPct =
+    answeredCount > 0 ? Math.min(100, Math.round((correctCount / denominator) * 100)) : 0
+
+  const timed = questionAnswers.filter(
+    a => a.selectedOptionId !== 'timeout_skip' && Number.isFinite(Number(a.timeUsed)) && Number(a.timeUsed) > 0
+  )
+  const avgTimeUsed =
+    timed.length > 0
+      ? Number((timed.reduce((sum, a) => sum + Number(a.timeUsed || 0), 0) / timed.length).toFixed(1))
+      : 0
+
+  const maxStreak = computePlayerBestStreak(allAnswers)
+  const powersUsed = Array.from(
+    new Set(
+      allAnswers
+        .map(a => a.powerUsed)
+        .filter((p): p is PlayPowerType => Boolean(p))
+    )
+  )
+  const shieldsActivated = allAnswers.filter(a => Boolean(a.shieldActivated)).length
+  const totalSpeedBonus = questionAnswers.reduce((s, a) => s + Number(a.speedBonus || 0), 0)
+  const totalStreakBonus = questionAnswers.reduce((s, a) => s + Number(a.streakBonus || 0), 0)
+
+  return {
+    allAnswers,
+    questionAnswers,
+    answeredCount,
+    correctCount,
+    accuracyPct,
+    avgTimeUsed,
+    maxStreak,
+    powersUsed,
+    shieldsActivated,
+    totalSpeedBonus,
+    totalStreakBonus,
+  }
+}
+
+export function buildUnifiedDuelHistoryItem(params: {
+  duel: any
+  actorPlayerId: string
+  powerConfig: MatchPowerConfig
+  profileMap?: Map<string, RoomParticipantProfileMeta>
+}): UnifiedHistoryListItem {
+  const { duel, actorPlayerId, powerConfig, profileMap = new Map() } = params
+  const isSolo = duel.mode === 'solo'
+  const totalQuestions = Math.max(1, Number(duel.question_count || 5))
+  const theme = (duel.theme || 'aleatorio') as PlayTheme
+  const difficulty = (duel.difficulty || 'medium') as PlayDifficulty
+
+  const isChallenger = isSolo || String(duel.challenger_id) === String(actorPlayerId)
+  const myId = isChallenger ? String(duel.challenger_id || '') : String(duel.challenged_id || '')
+  const oppId = isSolo ? '' : isChallenger ? String(duel.challenged_id || '') : String(duel.challenger_id || '')
+
+  const myAnswerRaw = isChallenger ? duel.challenger_answer_data : duel.challenged_answer_data
+  const myFallbackScore = isChallenger ? duel.challenger_score : duel.challenged_score
+  const myDetailedScore = Number(
+    isChallenger ? duel.challenger_detailed_score || 0 : duel.challenged_detailed_score || 0
+  )
+
+  const myStats = summarizeDuelAnswers(myAnswerRaw, totalQuestions, myFallbackScore)
+
+  const oppScore = isSolo
+    ? null
+    : Number(isChallenger ? duel.challenged_detailed_score || 0 : duel.challenger_detailed_score || 0)
+  const oppCorrect = isSolo
+    ? null
+    : Number(isChallenger ? duel.challenged_score || 0 : duel.challenger_score || 0)
+  const opponentName = isSolo
+    ? null
+    : String((isChallenger ? duel.challenged_name : duel.challenger_name) || 'Colega')
+
+  const myTurnDone = isChallenger
+    ? Boolean(duel.challenger_turn_completed) || duel.status === 'completed'
+    : Boolean(duel.challenged_turn_completed) || duel.status === 'completed'
+  const oppTurnDone = isSolo
+    ? true
+    : isChallenger
+      ? Boolean(duel.challenged_turn_completed) || duel.status === 'completed'
+      : Boolean(duel.challenger_turn_completed) || duel.status === 'completed'
+
+  let outcome: UnifiedHistoryOutcome
+  if (duel.status === 'declined') {
+    outcome = 'declined'
+  } else if (duel.status === 'expired') {
+    outcome = 'declined'
+  } else if (duel.status === 'completed') {
+    if (isSolo) {
+      outcome = 'completed'
+    } else if (duel.winner_id === actorPlayerId) {
+      outcome = 'victory'
+    } else if (duel.winner_id === 'draw') {
+      outcome = 'draw'
+    } else {
+      outcome = 'defeat'
+    }
+  } else {
+    outcome = 'in_progress'
+  }
+
+  const myProf = profileMap.get(myId)
+  const oppProf = oppId ? profileMap.get(oppId) : undefined
+
+  const title = isSolo
+    ? `Treino Solo • ${getThemeLabel(theme)}`
+    : `Duelo vs ${opponentName || 'Colega'}`
+
+  return {
+    id: String(duel.id),
+    sourceType: 'duel',
+    mode: isSolo ? 'solo' : 'challenge',
+    title,
+    theme,
+    difficulty,
+    status: String(duel.status || 'active'),
+    outcome,
+    createdAt: String(duel.created_at || new Date().toISOString()),
+    completedAt: duel.completed_at ? String(duel.completed_at) : null,
+    totalQuestions,
+    answeredCount: myStats.answeredCount,
+    correctCount: myStats.correctCount,
+    accuracyPct: myStats.accuracyPct,
+    detailedScore: myDetailedScore,
+    avgTimeUsed: myStats.avgTimeUsed,
+    maxStreak: myStats.maxStreak,
+    powersUsed: myStats.powersUsed,
+    powersEnabled: powerConfig.powersEnabled,
+    allowedPowers: powerConfig.allowedPowers,
+    code: null,
+    turmaNome: String(duel.turma_nome || ''),
+    hostName: String(duel.challenger_name || 'Estudante'),
+    participantCount: isSolo ? 1 : 2,
+    myRank:
+      outcome === 'victory'
+        ? 1
+        : outcome === 'defeat'
+          ? 2
+          : outcome === 'draw'
+            ? 1
+            : null,
+    myTurnDone,
+    oppTurnDone,
+    isChallenger,
+    opponentName,
+    opponentScore: oppScore,
+    opponentCorrect: oppCorrect,
+    opponentAvatar: oppProf?.avatarCompose || null,
+    myAvatar: myProf?.avatarCompose || null,
+    winners: [],
+    isDraw: outcome === 'draw',
+    teamSummary: null,
+    hasDetailsAvailable: duel.status === 'completed',
+    isStaffRoomView: false,
+    avgRoomAccuracy: null,
+  }
+}
+
+export function buildUnifiedRoomHistoryItem(
+  roomItem: RoomHistoryListItem,
+  actorPlayerId: string,
+  playersInRoom: any[] = []
+): UnifiedHistoryListItem {
+  const myRow = roomItem.myResult
+  const myRawPlayer = playersInRoom.find(p => String(p.player_id) === String(actorPlayerId)) || null
+  const myStats = myRawPlayer ? summarizeDuelAnswers(myRawPlayer.answer_data, roomItem.totalQuestions, myRow?.correctCount) : null
+
+  let outcome: UnifiedHistoryOutcome = 'completed'
+  if (myRow) {
+    if (myRow.hasForfeit) {
+      outcome = 'forfeit'
+    } else if (myRow.isWinner && roomItem.isDraw) {
+      outcome = 'draw'
+    } else if (myRow.isWinner) {
+      outcome = 'victory'
+    } else if (roomItem.mode === '2v2' && roomItem.teamSummary?.winningTeam) {
+      if (roomItem.teamSummary.winningTeam === 'draw') outcome = 'draw'
+      else if (roomItem.teamSummary.winningTeam === myRow.team) outcome = 'victory'
+      else outcome = 'defeat'
+    } else if (roomItem.mode === '1v1') {
+      outcome = 'defeat'
+    } else {
+      outcome = 'completed'
+    }
+  }
+
+  const oppPlayer =
+    myRow && roomItem.mode === '1v1'
+      ? playersInRoom.find(p => String(p.player_id) !== String(actorPlayerId)) || null
+      : null
+
+  const fallbackTitle =
+    roomItem.mode === 'classroom'
+      ? `Arena Turma • ${getThemeLabel(roomItem.theme)}`
+      : roomItem.mode === '2v2'
+        ? `Sala 2v2 • ${getThemeLabel(roomItem.theme)}`
+        : oppPlayer
+          ? `Sala 1v1 vs ${oppPlayer.player_name}`
+          : `Sala 1v1 • ${getThemeLabel(roomItem.theme)}`
+
+  return {
+    id: roomItem.id,
+    sourceType: 'room',
+    mode: roomItem.mode,
+    title: roomItem.title || fallbackTitle,
+    theme: roomItem.theme,
+    difficulty: roomItem.difficulty,
+    status: 'finished',
+    outcome,
+    createdAt: roomItem.createdAt,
+    completedAt: roomItem.createdAt,
+    totalQuestions: roomItem.totalQuestions,
+    answeredCount: myRow ? myRow.answeredCount : 0,
+    correctCount: myRow ? myRow.correctCount : 0,
+    accuracyPct: myRow ? myRow.accuracyPct : roomItem.avgRoomAccuracy,
+    detailedScore: myRow ? myRow.detailedScore : roomItem.winners[0]?.detailedScore || 0,
+    avgTimeUsed: myRow ? myRow.avgTimeUsed : 0,
+    maxStreak: myRow ? myRow.maxStreak : 0,
+    powersUsed: myStats?.powersUsed || [],
+    powersEnabled: roomItem.powersEnabled,
+    allowedPowers: roomItem.allowedPowers,
+    code: roomItem.code,
+    turmaNome: roomItem.turmaNome,
+    hostName: roomItem.hostName,
+    participantCount: roomItem.participantCount,
+    myRank: myRow ? myRow.rank : null,
+    myTurnDone: true,
+    oppTurnDone: true,
+    isChallenger: roomItem.isHost,
+    opponentName: oppPlayer ? String(oppPlayer.player_name || 'Rival') : null,
+    opponentScore: oppPlayer ? Number(oppPlayer.detailed_score || 0) : null,
+    opponentCorrect: oppPlayer ? Number(oppPlayer.score || 0) : null,
+    opponentAvatar: (oppPlayer?.avatar_compose || null) as PlayAvatarCompose | null,
+    myAvatar: (myRawPlayer?.avatar_compose || null) as PlayAvatarCompose | null,
+    winners: roomItem.winners,
+    isDraw: roomItem.isDraw,
+    teamSummary: roomItem.teamSummary,
+    hasDetailsAvailable: true,
+    isStaffRoomView: !myRow,
+    avgRoomAccuracy: roomItem.avgRoomAccuracy,
+  }
+}
+
+export function computeUnifiedHistoryStats(items: UnifiedHistoryListItem[]): UnifiedHistoryStats {
+  const modes: UnifiedHistoryMode[] = ['solo', 'challenge', '1v1', '2v2', 'classroom']
+  const modeBreakdown = {} as Record<UnifiedHistoryMode, UnifiedModeStat>
+  for (const m of modes) {
+    modeBreakdown[m] = {
+      mode: m,
+      count: 0,
+      completedCount: 0,
+      winsCount: 0,
+      accuracyPct: 0,
+      totalScore: 0,
+      bestScore: 0,
+    }
+  }
+
+  const themeMap = new Map<
+    PlayTheme,
+    { count: number; correctCount: number; answeredCount: number; bestScore: number }
+  >()
+  const powerCounts = new Map<PlayPowerType, number>()
+  const modeCorrectAcc = new Map<UnifiedHistoryMode, { correct: number; answered: number }>()
+
+  let participatedMatches = 0
+  let completedMatches = 0
+  let inProgressMatches = 0
+  let winsCount = 0
+  let drawsCount = 0
+  let lossesCount = 0
+  let totalQuestionsAnswered = 0
+  let totalCorrect = 0
+  let totalDetailedScore = 0
+  let bestScore = 0
+  let bestStreak = 0
+  let timeSum = 0
+  let timeCount = 0
+
+  for (const item of items) {
+    const mb = modeBreakdown[item.mode]
+    mb.count += 1
+    if (item.outcome === 'in_progress') {
+      inProgressMatches += 1
+    } else if (item.outcome !== 'declined') {
+      completedMatches += 1
+      mb.completedCount += 1
+    }
+
+    const isPlayed = !item.isStaffRoomView && (item.answeredCount > 0 || item.outcome !== 'in_progress')
+    if (isPlayed && item.outcome !== 'declined') {
+      participatedMatches += 1
+      if (item.outcome === 'victory') {
+        winsCount += 1
+        mb.winsCount += 1
+      } else if (item.outcome === 'draw') {
+        drawsCount += 1
+      } else if (item.outcome === 'defeat' || item.outcome === 'forfeit') {
+        lossesCount += 1
+      }
+
+      if (item.answeredCount > 0) {
+        totalQuestionsAnswered += item.answeredCount
+        totalCorrect += item.correctCount
+        const mc = modeCorrectAcc.get(item.mode) || { correct: 0, answered: 0 }
+        mc.correct += item.correctCount
+        mc.answered += item.answeredCount
+        modeCorrectAcc.set(item.mode, mc)
+
+        const tm = themeMap.get(item.theme) || {
+          count: 0,
+          correctCount: 0,
+          answeredCount: 0,
+          bestScore: 0,
+        }
+        tm.count += 1
+        tm.correctCount += item.correctCount
+        tm.answeredCount += item.answeredCount
+        if (item.detailedScore > tm.bestScore) tm.bestScore = item.detailedScore
+        themeMap.set(item.theme, tm)
+      }
+
+      totalDetailedScore += item.detailedScore
+      mb.totalScore += item.detailedScore
+      if (item.detailedScore > mb.bestScore) mb.bestScore = item.detailedScore
+      if (item.detailedScore > bestScore) bestScore = item.detailedScore
+      if (item.maxStreak > bestStreak) bestStreak = item.maxStreak
+      if (item.avgTimeUsed > 0) {
+        timeSum += item.avgTimeUsed
+        timeCount += 1
+      }
+
+      for (const p of item.powersUsed) {
+        powerCounts.set(p, (powerCounts.get(p) || 0) + 1)
+      }
+    } else if (item.isStaffRoomView) {
+      // Para professor/admin que apenas hospedou salas sem responder como jogador
+      const mc = modeCorrectAcc.get(item.mode) || { correct: 0, answered: 0 }
+      const roomAcc = item.avgRoomAccuracy ?? 0
+      mc.correct += roomAcc
+      mc.answered += 100
+      modeCorrectAcc.set(item.mode, mc)
+    }
+  }
+
+  for (const m of modes) {
+    const mc = modeCorrectAcc.get(m)
+    modeBreakdown[m].accuracyPct =
+      mc && mc.answered > 0 ? Math.min(100, Math.round((mc.correct / mc.answered) * 100)) : 0
+  }
+
+  const competitivePlayed = winsCount + drawsCount + lossesCount
+  const winRatePct =
+    competitivePlayed > 0 ? Math.round((winsCount / competitivePlayed) * 100) : 0
+
+  const overallAccuracyPct =
+    totalQuestionsAnswered > 0
+      ? Math.min(100, Math.round((totalCorrect / totalQuestionsAnswered) * 100))
+      : 0
+
+  const avgTimeUsed = timeCount > 0 ? Number((timeSum / timeCount).toFixed(1)) : 0
+
+  const themeBreakdown: UnifiedThemeStat[] = Array.from(themeMap.entries())
+    .map(([theme, t]) => ({
+      theme,
+      count: t.count,
+      correctCount: t.correctCount,
+      answeredCount: t.answeredCount,
+      accuracyPct:
+        t.answeredCount > 0 ? Math.min(100, Math.round((t.correctCount / t.answeredCount) * 100)) : 0,
+      bestScore: t.bestScore,
+    }))
+    .sort((a, b) => b.accuracyPct - a.accuracyPct || b.count - a.count)
+
+  const powersUsage: UnifiedPowerStat[] = Array.from(powerCounts.entries())
+    .map(([power, count]) => ({ power, count }))
+    .sort((a, b) => b.count - a.count)
+
+  const recentTrend: UnifiedTrendPoint[] = items
+    .filter(i => i.outcome !== 'in_progress' && i.outcome !== 'declined' && i.answeredCount > 0)
+    .slice(0, 12)
+    .reverse()
+    .map(i => ({
+      id: i.id,
+      sourceType: i.sourceType,
+      mode: i.mode,
+      theme: i.theme,
+      label: getThemeLabel(i.theme),
+      accuracyPct: i.accuracyPct,
+      score: i.detailedScore,
+      outcome: i.outcome,
+      date: i.completedAt || i.createdAt,
+    }))
+
+  return {
+    totalMatches: items.length,
+    participatedMatches,
+    completedMatches,
+    inProgressMatches,
+    winsCount,
+    drawsCount,
+    lossesCount,
+    winRatePct,
+    totalQuestionsAnswered,
+    totalCorrect,
+    overallAccuracyPct,
+    totalDetailedScore,
+    bestScore,
+    bestStreak,
+    avgTimeUsed,
+    modeBreakdown,
+    themeBreakdown,
+    powersUsage,
+    recentTrend,
+  }
+}
+
+export function buildUnifiedDuelDetail(params: {
+  duel: any
+  questions: any[]
+  actorPlayerId: string
+  powerConfig: MatchPowerConfig
+  profileMap?: Map<string, RoomParticipantProfileMeta>
+}): UnifiedDuelDetail | null {
+  const { duel, questions, actorPlayerId, powerConfig, profileMap = new Map() } = params
+  if (!duel) return null
+
+  const isSolo = duel.mode === 'solo'
+  const isChallenger = isSolo || String(duel.challenger_id) === String(actorPlayerId)
+  const isCompleted = duel.status === 'completed'
+
+  // Anti-cheat: nunca expõe gabarito/alternativas/explicação se o duelo ou solo não foi concluído
+  if (!isCompleted) {
+    return null
+  }
+
+  const totalQuestions = Math.max(1, Number(duel.question_count || questions.length || 5))
+  const myId = isChallenger ? String(duel.challenger_id || '') : String(duel.challenged_id || '')
+  const myName = String((isChallenger ? duel.challenger_name : duel.challenged_name) || 'Você')
+  const oppId = isSolo ? '' : isChallenger ? String(duel.challenged_id || '') : String(duel.challenger_id || '')
+  const oppName = isSolo ? '' : String((isChallenger ? duel.challenged_name : duel.challenger_name) || 'Rival')
+
+  const myAnsRaw = isChallenger ? duel.challenger_answer_data : duel.challenged_answer_data
+  const oppAnsRaw = isSolo ? [] : isChallenger ? duel.challenged_answer_data : duel.challenger_answer_data
+
+  const myStats = summarizeDuelAnswers(
+    myAnsRaw,
+    totalQuestions,
+    isChallenger ? duel.challenger_score : duel.challenged_score
+  )
+  const oppStats = isSolo
+    ? null
+    : summarizeDuelAnswers(
+        oppAnsRaw,
+        totalQuestions,
+        isChallenger ? duel.challenged_score : duel.challenger_score
+      )
+
+  const myScore = Number(
+    isChallenger ? duel.challenger_detailed_score || 0 : duel.challenged_detailed_score || 0
+  )
+  const oppScore = isSolo
+    ? 0
+    : Number(isChallenger ? duel.challenged_detailed_score || 0 : duel.challenger_detailed_score || 0)
+
+  const myProf = profileMap.get(myId)
+  const oppProf = oppId ? profileMap.get(oppId) : undefined
+
+  const outcome: UnifiedHistoryOutcome = isSolo
+    ? 'completed'
+    : duel.winner_id === actorPlayerId
+      ? 'victory'
+      : duel.winner_id === 'draw'
+        ? 'draw'
+        : 'defeat'
+
+  const mySide: UnifiedDuelSideSummary = {
+    playerId: myId,
+    playerName: myName,
+    level: myProf?.level || 1,
+    duelWins: myProf?.duelWins || 0,
+    turma: myProf?.turma || '',
+    serie: myProf?.serie || '',
+    avatarCompose: myProf?.avatarCompose || null,
+    correctCount: myStats.correctCount,
+    answeredCount: myStats.answeredCount,
+    detailedScore: myScore,
+    accuracyPct: myStats.accuracyPct,
+    avgTimeUsed: myStats.avgTimeUsed,
+    maxStreak: myStats.maxStreak,
+    totalSpeedBonus: myStats.totalSpeedBonus,
+    totalStreakBonus: myStats.totalStreakBonus,
+    powersUsed: myStats.powersUsed,
+    shieldsActivated: myStats.shieldsActivated,
+    turnCompleted: true,
+    isWinner: !isSolo && duel.winner_id === myId,
+    isCurrentPlayer: true,
+  }
+
+  const opponentSide: UnifiedDuelSideSummary | null =
+    isSolo || !oppStats
+      ? null
+      : {
+          playerId: oppId,
+          playerName: oppName,
+          level: oppProf?.level || 1,
+          duelWins: oppProf?.duelWins || 0,
+          turma: oppProf?.turma || '',
+          serie: oppProf?.serie || '',
+          avatarCompose: oppProf?.avatarCompose || null,
+          correctCount: oppStats.correctCount,
+          answeredCount: oppStats.answeredCount,
+          detailedScore: oppScore,
+          accuracyPct: oppStats.accuracyPct,
+          avgTimeUsed: oppStats.avgTimeUsed,
+          maxStreak: oppStats.maxStreak,
+          totalSpeedBonus: oppStats.totalSpeedBonus,
+          totalStreakBonus: oppStats.totalStreakBonus,
+          powersUsed: oppStats.powersUsed,
+          shieldsActivated: oppStats.shieldsActivated,
+          turnCompleted: true,
+          isWinner: duel.winner_id === oppId,
+          isCurrentPlayer: false,
+        }
+
+  const myAnsMap = new Map<string, PlayAnswerData>(
+    myStats.questionAnswers.map(a => [String(a.questionId), a])
+  )
+  const oppAnsMap = new Map<string, PlayAnswerData>(
+    (oppStats?.questionAnswers || []).map(a => [String(a.questionId), a])
+  )
+
+  const usedQuestionIds = new Set<string>([
+    ...Array.from(myAnsMap.keys()),
+    ...Array.from(oppAnsMap.keys()),
+  ])
+
+  const orderedRawQs = [...(questions || [])].sort(
+    (a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0)
+  )
+  const mainQs = orderedRawQs.slice(0, totalQuestions)
+  const mainIdSet = new Set(mainQs.map(q => String(q.id)))
+  const usedReserves = orderedRawQs
+    .slice(totalQuestions)
+    .filter(q => usedQuestionIds.has(String(q.id)) && !mainIdSet.has(String(q.id)))
+
+  const combinedQs = [
+    ...mainQs.map((q, idx) => ({ q, order: idx + 1, isReserveSwap: false })),
+    ...usedReserves.map((q, idx) => ({ q, order: mainQs.length + idx + 1, isReserveSwap: true })),
+  ]
+
+  const mapAnswer = (
+    ans: PlayAnswerData | undefined,
+    pid: string,
+    pname: string,
+    optionTextById: Map<string, string>
+  ): UnifiedDuelSideAnswer | null => {
+    if (!ans) {
+      return {
+        playerId: pid,
+        playerName: pname,
+        selectedOptionId: null,
+        selectedOptionText: null,
+        isCorrect: false,
+        isTimeout: false,
+        notAnswered: true,
+        timeUsed: 0,
+        pointsEarned: 0,
+        speedBonus: 0,
+        streakBonus: 0,
+        comboMultiplier: 1,
+      }
+    }
+    const isTimeout = ans.selectedOptionId === 'timeout_skip'
+    const selId = isTimeout ? null : String(ans.selectedOptionId || '')
+    return {
+      playerId: pid,
+      playerName: pname,
+      selectedOptionId: selId,
+      selectedOptionText: selId ? optionTextById.get(selId) ?? null : null,
+      isCorrect: Boolean(ans.isCorrect),
+      isTimeout,
+      notAnswered: false,
+      timeUsed: Number(ans.timeUsed || 0),
+      pointsEarned: Number(ans.pointsEarned || 0),
+      speedBonus: Number(ans.speedBonus || 0),
+      streakBonus: Number(ans.streakBonus || 0),
+      comboMultiplier: Number(ans.comboMultiplier || 1),
+      energyBurnBonus: ans.energyBurnBonus ? Number(ans.energyBurnBonus) : undefined,
+      powerUsed: ans.powerUsed,
+      shieldActivated: Boolean(ans.shieldActivated),
+    }
+  }
+
+  const questionReports: UnifiedDuelQuestionReport[] = combinedQs.map(({ q, order, isReserveSwap }) => {
+    const qId = String(q.id)
+    const { options: rawOpts, questionImages } = unpackOptionsAndQuestionImages(
+      q.options,
+      q.question_images
+    )
+    const optionTextById = new Map<string, string>(
+      rawOpts.map(o => [String(o.id), String(o.text || (o.imageUrl ? '[Imagem]' : ''))])
+    )
+    const correctOpt = rawOpts.find(o => Boolean(o.isCorrect)) || null
+
+    return {
+      id: qId,
+      order,
+      isReserveSwap,
+      questionText: String(q.question_text || ''),
+      questionImages,
+      options: rawOpts.map(o => ({
+        id: String(o.id),
+        text: String(o.text || ''),
+        ...(o.imageUrl ? { imageUrl: o.imageUrl } : {}),
+        isCorrect: Boolean(o.isCorrect),
+      })),
+      correctOptionId: correctOpt ? String(correctOpt.id) : null,
+      correctOptionText: correctOpt ? String(correctOpt.text || '') : '',
+      hint: String(q.hint || ''),
+      explanation: String(q.explanation || ''),
+      myAnswer: mapAnswer(myAnsMap.get(qId), myId, myName, optionTextById),
+      opponentAnswer: isSolo ? null : mapAnswer(oppAnsMap.get(qId), oppId, oppName, optionTextById),
+    }
+  })
+
+  return {
+    duel: {
+      id: String(duel.id),
+      mode: isSolo ? 'solo' : 'challenge',
+      theme: (duel.theme || 'aleatorio') as PlayTheme,
+      difficulty: (duel.difficulty || 'medium') as PlayDifficulty,
+      questionCount: totalQuestions,
+      status: String(duel.status || 'completed'),
+      outcome,
+      winnerId: duel.winner_id ? String(duel.winner_id) : null,
+      createdAt: String(duel.created_at || ''),
+      completedAt: duel.completed_at ? String(duel.completed_at) : null,
+      powersEnabled: powerConfig.powersEnabled,
+      allowedPowers: powerConfig.allowedPowers,
+    },
+    isCompleted: true,
+    mySide,
+    opponentSide,
+    questions: questionReports,
+  }
+}

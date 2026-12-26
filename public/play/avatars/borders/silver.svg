@@ -1,0 +1,16 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="silverFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="35%" stop-color="#94a3b8" />
+      <stop offset="65%" stop-color="#e2e8f0" />
+      <stop offset="100%" stop-color="#475569" />
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="68" fill="none" stroke="url(#silverFrame)" stroke-width="18" />
+  <rect x="28" y="28" width="456" height="456" rx="54" fill="none" stroke="#e2e8f0" stroke-opacity="0.55" stroke-width="4" />
+  <circle cx="52" cy="52" r="9" fill="#f8fafc" />
+  <circle cx="460" cy="52" r="9" fill="#f8fafc" />
+  <circle cx="52" cy="460" r="9" fill="#cbd5e1" />
+  <circle cx="460" cy="460" r="9" fill="#cbd5e1" />
+</svg>

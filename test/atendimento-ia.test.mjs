@@ -671,3 +671,400 @@ test('Atendimento IA - Saudação obrigatória com nome quando identificado pelo
     'Olá, Carlos! Sou a Lia, assistente virtual.'
   )
 })
+
+test('Atendimento IA - Consulta de frequência (/frequencia) apenas para responsável identificado', async () => {
+  const {
+    formatPortariaOrFreqTime,
+    parseAttendanceDateQuery,
+    evaluateStudentDayAttendance,
+    queryLinkedStudentsAttendance,
+  } = await import('../lib/server/atendimento-ia/attendanceQueryService.ts')
+  const { DEFAULT_ATENDIMENTO_AI_CONFIG } = await import('../lib/atendimento-ia/types.ts')
+
+  assert.equal(DEFAULT_ATENDIMENTO_AI_CONFIG.allowConsultAttendance, true)
+
+  // Horário local de catraca (+00:00 sem milissegundos) vs UTC com milissegundos
+  assert.equal(formatPortariaOrFreqTime('2026-12-25T07:08:15+00:00'), '07:08')
+  assert.equal(formatPortariaOrFreqTime('2026-12-25T15:30:00.000Z'), '11:30')
+  assert.equal(formatPortariaOrFreqTime('7:5'), undefined)
+  assert.equal(formatPortariaOrFreqTime('07:15:00'), '07:15')
+
+  const nov = parseAttendanceDateQuery({ mes: 'novembro', now: new Date('2026-12-25T15:00:00Z') })
+  assert.equal(nov.rangeStart, '2026-11-01')
+  assert.equal(nov.rangeEnd, '2026-11-30')
+
+  const yesterday = parseAttendanceDateQuery({ data: 'ontem', now: new Date('2026-12-25T15:00:00Z') })
+  assert.equal(yesterday.targetDate, '2026-12-24')
+
+  const aluno = { id: 'al-10', matricula: '3978', nome: 'Lucas Souza', turma: 't1' }
+
+  // 1. Entrada na catraca sem saída => está no colégio!
+  const naEscolaCatraca = evaluateStudentDayAttendance({
+    aluno,
+    dateStr: '2026-12-25',
+    freqRecord: null,
+    portariaEvents: [
+      {
+        id: 'ev1',
+        aluno_id: 'al-10',
+        data_hora: '2026-12-25T07:12:00+00:00',
+        dispositivo_nome: 'Catraca Principal',
+        tipo: 'entrada',
+        status: 'sucesso',
+      },
+    ],
+    saidaCalls: [],
+  })
+  assert.equal(naEscolaCatraca.status, 'presente')
+  assert.equal(naEscolaCatraca.estaNoColegio, true)
+  assert.equal(naEscolaCatraca.entrada?.tipo, 'catraca')
+  assert.equal(naEscolaCatraca.entrada?.horario, '07:12')
+  assert.equal(naEscolaCatraca.saida, null)
+
+  // 2. Registro apenas saída + entrada catraca + chamada confirmada => já saiu!
+  const saiuPortaria = evaluateStudentDayAttendance({
+    aluno,
+    dateStr: '2026-12-25',
+    freqRecord: {
+      id: 'FREQ-al-10-2026-12-25',
+      aluno_id: 'al-10',
+      data: '2026-12-25',
+      presente: true,
+      dados: { apenasSaida: true, origem: 'saida_chamadas', saidaHorario: '11:35' },
+    },
+    portariaEvents: [
+      {
+        id: 'ev1',
+        user_id_equipamento: '3978',
+        data_hora: '2026-12-25T07:12:00+00:00',
+        dispositivo_nome: 'Catraca iDFace',
+        tipo: 'entrada',
+        status: 'sucesso',
+      },
+    ],
+    saidaCalls: [
+      {
+        id: 'call-1',
+        studentId: 'al-10',
+        status: 'confirmed',
+        confirmedAt: '2026-12-25T15:35:00.000Z',
+        guardianName: 'Maria Silva',
+        guardianId: 'rfid-123',
+        source: 'rfid',
+      },
+    ],
+  })
+  assert.equal(saiuPortaria.status, 'presente')
+  assert.equal(saiuPortaria.estaNoColegio, false)
+  assert.equal(saiuPortaria.entrada?.tipo, 'catraca')
+  assert.equal(saiuPortaria.entrada?.horario, '07:12')
+  assert.equal(saiuPortaria.saida?.tipo, 'rfid')
+  assert.equal(saiuPortaria.saida?.horario, '11:35')
+  assert.equal(saiuPortaria.saida?.responsavel, 'Maria Silva')
+
+  // 3. Entrada manual
+  const manual = evaluateStudentDayAttendance({
+    aluno,
+    dateStr: '2026-12-24',
+    freqRecord: {
+      id: 'f2',
+      aluno_id: 'al-10',
+      data: '2026-12-24',
+      presente: true,
+      dados: {
+        origem: 'manual',
+        registradoPor: 'Manual (Prof. Ana)',
+        horaEntrada: '07:20',
+      },
+    },
+  })
+  assert.equal(manual.status, 'presente')
+  assert.equal(manual.entrada?.tipo, 'manual')
+  assert.equal(manual.entrada?.horario, '07:20')
+  assert.equal(manual.entrada?.registradoPor, 'Prof. Ana')
+
+  // 4. Falta automática do Totem não deve virar entrada via Totem
+  const faltaTotem = evaluateStudentDayAttendance({
+    aluno,
+    dateStr: '2026-12-23',
+    freqRecord: {
+      id: 'f3',
+      aluno_id: 'al-10',
+      data: '2026-12-23',
+      presente: false,
+      dados: { origem: 'totem', tempos: { '1': 'F', '2': 'F' } },
+    },
+  })
+  assert.equal(faltaTotem.status, 'falta')
+  assert.equal(faltaTotem.estaNoColegio, false)
+  assert.equal(faltaTotem.entrada, null)
+  assert.match(faltaTotem.origemFalta || '', /Totem/i)
+
+  // 5. Falta justificada
+  const faltaJust = evaluateStudentDayAttendance({
+    aluno,
+    dateStr: '2026-12-22',
+    freqRecord: {
+      id: 'f4',
+      aluno_id: 'al-10',
+      data: '2026-12-22',
+      presente: false,
+      justificativa: 'Justificada',
+      dados: { observacao: 'Atestado médico entregue na secretaria' },
+    },
+  })
+  assert.equal(faltaJust.status, 'falta_justificada')
+  assert.equal(faltaJust.justificativa, 'Atestado médico entregue na secretaria')
+
+  // 6. Bloqueio estrito se responsável NÃO estiver identificado
+  const blockedRes = await queryLinkedStudentsAttendance(
+    {
+      identifiedResponsavelId: null,
+      senderPhoneE164: '5567999990000',
+      isSimulator: true,
+      conversationId: 'conv-anon',
+      assistantName: 'Lia',
+    },
+    {
+      resolveFamilyBundleFn: async () => ({
+        ok: false,
+        status: 'phone_not_registered',
+        phoneVerified: false,
+        reason: 'Telefone não cadastrado.',
+      }),
+    }
+  )
+  assert.equal(blockedRes.ok, false)
+  assert.equal(blockedRes.status, 'not_identified')
+
+  // 7. Consulta completa quando responsável identificado
+  const fakeSupabase = {
+    from(table) {
+      const chain = {
+        select() { return chain },
+        in() { return chain },
+        or() { return chain },
+        gte() { return chain },
+        lte() { return chain },
+        order() { return chain },
+        limit() {
+          if (table === 'frequencias') {
+            return Promise.resolve({
+              data: [
+                {
+                  id: 'f1',
+                  aluno_id: 'al-10',
+                  data: '2026-12-25',
+                  presente: true,
+                  dados: { origem: 'catraca', horaEntrada: '07:09', saidaHorario: '11:40', saidaOrigem: 'chamadas', saidaResponsavel: 'Ivan' },
+                },
+                {
+                  id: 'f2',
+                  aluno_id: 'al-10',
+                  data: '2026-12-24',
+                  presente: false,
+                  justificativa: 'Justificada',
+                  dados: { observacao: 'Consulta médica' },
+                },
+              ],
+            })
+          }
+          if (table === 'turmas') {
+            return Promise.resolve({ data: [{ id: 't1', nome: '1º Ano A' }] })
+          }
+          return Promise.resolve({ data: [] })
+        },
+        insert() {
+          return Promise.resolve({ data: null, error: null })
+        },
+      }
+      return chain
+    },
+  }
+
+  const okRes = await queryLinkedStudentsAttendance(
+    {
+      identifiedResponsavelId: 'resp-1',
+      senderPhoneE164: '5567992806464',
+      isSimulator: true,
+      conversationId: 'conv-ok',
+      assistantName: 'Lia',
+    },
+    {
+      supabase: fakeSupabase,
+      now: new Date('2026-12-25T15:00:00Z'),
+      resolveFamilyBundleFn: async () => ({
+        ok: true,
+        phoneVerified: true,
+        responsavel: { id: 'resp-1', nome: 'Ivan Rossi' },
+        alunos: [aluno],
+      }),
+    }
+  )
+  assert.equal(okRes.ok, true)
+  assert.equal(okRes.alunos?.length, 1)
+  assert.equal(okRes.alunos?.[0].turma, '1º Ano A')
+  assert.equal(okRes.alunos?.[0].diaConsultado.status, 'presente')
+  assert.equal(okRes.alunos?.[0].diaConsultado.entrada?.tipo, 'catraca')
+  assert.equal(okRes.alunos?.[0].diaConsultado.entrada?.horario, '07:09')
+  assert.equal(okRes.alunos?.[0].diaConsultado.saida?.horario, '11:40')
+  assert.equal(okRes.alunos?.[0].diaConsultado.saida?.responsavel, 'Ivan')
+  assert.equal(okRes.alunos?.[0].resumoPeriodo.presencas, 1)
+  assert.equal(okRes.alunos?.[0].resumoPeriodo.justificadas, 1)
+})
+
+test('Atendimento IA - Verificação de permissão de sair sozinho apenas para responsável identificado', async () => {
+  const { queryStudentSairSozinhoPermission } = await import(
+    '../lib/server/atendimento-ia/saidaSozinhoQueryService.ts'
+  )
+  const { DEFAULT_ATENDIMENTO_AI_CONFIG } = await import('../lib/atendimento-ia/types.ts')
+
+  assert.equal(DEFAULT_ATENDIMENTO_AI_CONFIG.allowConsultSairSozinho, true)
+
+  // 1. Bloqueio estrito quando não identificado
+  const unverified = await queryStudentSairSozinhoPermission(
+    {
+      identifiedResponsavelId: null,
+      senderPhoneE164: '5567999990000',
+      isSimulator: true,
+      conversationId: 'conv-unverified',
+      assistantName: 'Lia',
+    },
+    {
+      resolveFamilyBundleFn: async () => ({
+        ok: false,
+        status: 'phone_not_registered',
+        phoneVerified: false,
+        reason: 'Telefone não cadastrado.',
+      }),
+    }
+  )
+  assert.equal(unverified.ok, false)
+  assert.equal(unverified.status, 'not_identified')
+
+  // 2. Identificado pelo telefone: 1 filho autorizado com comprovante + 1 filho não autorizado com autorização especial hoje
+  const fakeSupabase = {
+    from(table) {
+      const chain = {
+        select() { return chain },
+        eq() { return chain },
+        in() { return chain },
+        or() { return chain },
+        order() { return chain },
+        limit() {
+          if (table === 'logs_auditoria') {
+            return Promise.resolve({
+              data: [
+                {
+                  id: 'log-1',
+                  registro_id: 'al-1',
+                  acao: 'AUTORIZAR_SAIDA_SOZINHO',
+                  data_hora: '2026-12-20T14:00:00.000Z',
+                  dados_novos: {
+                    protocolo: 'IMP-SAIDA-2026-001',
+                    autorizado: true,
+                    assinanteNome: 'Ivan Rossi',
+                    assinanteParentesco: 'Pai',
+                    dataHoraFormatada: '20/12/2026 às 10:00:00',
+                    origem: 'agenda_digital',
+                    observacoes: 'Pode sair após 12h30',
+                  },
+                },
+              ],
+            })
+          }
+          if (table === 'saida_calls') {
+            return Promise.resolve({
+              data: [
+                {
+                  id: 'sp-1',
+                  created_at: '2026-12-25T10:00:00-04:00',
+                  dados: {
+                    status: 'special_auth',
+                    studentId: 'al-2',
+                    authorizedPerson: 'Tia Ana Paula',
+                    targetTime: '11:30',
+                    validFrom: '2026-12-25',
+                    validUntil: '2026-12-25',
+                    notes: 'Consulta às 12h',
+                  },
+                },
+              ],
+            })
+          }
+          if (table === 'turmas') {
+            return Promise.resolve({
+              data: [
+                { id: 't1', nome: '7º Ano A' },
+                { id: 't2', nome: '3º Ano B' },
+              ],
+            })
+          }
+          return Promise.resolve({ data: [] })
+        },
+        insert() {
+          return Promise.resolve({ data: null, error: null })
+        },
+      }
+      return chain
+    },
+  }
+
+  const res = await queryStudentSairSozinhoPermission(
+    {
+      identifiedResponsavelId: 'resp-1',
+      senderPhoneE164: '5567992806464',
+      isSimulator: true,
+      conversationId: 'conv-ok',
+      assistantName: 'Lia',
+    },
+    {
+      supabase: fakeSupabase,
+      now: new Date('2026-12-25T15:00:00Z'),
+      resolveFamilyBundleFn: async () => ({
+        ok: true,
+        phoneVerified: true,
+        responsavel: { id: 'resp-1', nome: 'Ivan Rossi' },
+        alunos: [
+          {
+            id: 'al-1',
+            nome: 'Cecília Rossi',
+            turma: 't1',
+            dados: {
+              autorizadoSairSozinho: true,
+              autorizacaoSairSozinhoComprovante: {
+                protocolo: 'IMP-SAIDA-2026-001',
+                autorizado: true,
+                assinanteNome: 'Ivan Rossi',
+                assinanteParentesco: 'Pai',
+                dataHoraFormatada: '20/12/2026 às 10:00:00',
+                origem: 'agenda_digital',
+                observacoes: 'Pode sair após 12h30',
+              },
+            },
+          },
+          {
+            id: 'al-2',
+            nome: 'Pedro Rossi',
+            turma: 't2',
+            dados: {
+              autorizadoSairSozinho: false,
+            },
+          },
+        ],
+      }),
+    }
+  )
+
+  assert.equal(res.ok, true)
+  assert.equal(res.alunos?.length, 2)
+  assert.equal(res.alunos?.[0].nome, 'Cecília Rossi')
+  assert.equal(res.alunos?.[0].turma, '7º Ano A')
+  assert.equal(res.alunos?.[0].autorizadoSairSozinho, true)
+  assert.equal(res.alunos?.[0].comprovanteVigente?.protocolo, 'IMP-SAIDA-2026-001')
+  assert.equal(res.alunos?.[0].comprovanteVigente?.assinanteNome, 'Ivan Rossi')
+  assert.equal(res.alunos?.[1].nome, 'Pedro Rossi')
+  assert.equal(res.alunos?.[1].autorizadoSairSozinho, false)
+  assert.equal(res.alunos?.[1].autorizacoesEspeciaisHoje.length, 1)
+  assert.equal(res.alunos?.[1].autorizacoesEspeciaisHoje[0].autorizadoPara, 'Tia Ana Paula')
+})

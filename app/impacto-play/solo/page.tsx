@@ -1,0 +1,1276 @@
+'use client'
+
+import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { motion, AnimatePresence } from 'framer-motion'
+import { ArrowLeft, Flame, Gamepad2, Loader2, Sparkles, Trophy, Users, Zap } from 'lucide-react'
+import { toast } from 'sonner'
+import { apiFetch } from '@/lib/api/apiClient'
+import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode } from '@/lib/impacto-play/guardianModeClient'
+import {
+  PLAY_POWERS,
+  PLAY_THEMES,
+  type PlayDifficulty,
+  type PlayPowerType,
+  type PlayProfile,
+  type PlayQuestionClient,
+  type PlayTheme,
+} from '@/lib/impacto-play/types'
+import { MAX_ENERGY, TIME_PER_QUESTION } from '@/lib/impacto-play/scoring'
+import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-play/AnswerFeedbackOverlay'
+import {
+  ArenaAmbientBackdrop,
+  KineticOptionTile,
+  QuestionIntroSplash,
+  TimedOutOptionsStage,
+} from '@/components/impacto-play/ArenaGameplayCinema'
+import {
+  QuestionStemWithImages,
+} from '@/components/impacto-play/QuestionMediaContent'
+import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import { AnimatedNumber, DuelResultCinematic } from '@/components/impacto-play/DuelResultCinematic'
+import {
+  RewardAchievementCinematic,
+  type CelebratedAchievement,
+  type RewardCelebrationPayload,
+} from '@/components/impacto-play/RewardAchievementCinematic'
+import {
+  ActiveBuffChips,
+  ArenaKineticStage,
+  HeroTimerBar,
+  HintCallout,
+  PowerEffectsOverlay,
+  QuestionAuraLayer,
+  usePowerVfx,
+} from '@/components/impacto-play/PowerEffectsOverlay'
+import { PowerDeck } from '@/components/impacto-play/PowerDeck'
+import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
+import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { playSfx } from '@/lib/impacto-play/soundEffects'
+
+type Phase = 'setup' | 'loading' | 'game' | 'result'
+
+const SHAPE_ICONS = ['▲', '◆', '●', '■', '★']
+const DIFFS: { id: PlayDifficulty; label: string; desc: string; color: string }[] = [
+  { id: 'easy', label: 'Iniciante', desc: 'Aquecimento leve', color: '#4ade80' },
+  { id: 'medium', label: 'Médio', desc: 'Equilíbrio ideal', color: '#fbbf24' },
+  { id: 'hard', label: 'Mestre', desc: 'Alto desafio', color: '#f87171' },
+]
+
+function SoloPlayPageInner() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const alunoId = searchParams?.get('alunoId') || ''
+  const qSuffix = alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''
+  const backUrl = `/impacto-play${qSuffix}`
+
+  const [phase, setPhase] = useState<Phase>('setup')
+  const [theme, setTheme] = useState<PlayTheme>('aleatorio')
+  const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
+  const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(8)
+  const [powersEnabled, setPowersEnabled] = useState(true)
+  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...ALL_PLAY_POWER_IDS])
+  const [matchAllowedPowers, setMatchAllowedPowers] = useState<PlayPowerType[]>(ALL_PLAY_POWER_IDS)
+  const [availablePowerPool, setAvailablePowerPool] = useState<PlayPowerType[]>(ALL_PLAY_POWER_IDS)
+  const [studentPowersAllowed, setStudentPowersAllowed] = useState(true)
+  const [soloDisabledByAdmin, setSoloDisabledByAdmin] = useState(false)
+  const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(false)
+  const [activatingPlayMode, setActivatingPlayMode] = useState(false)
+  const [soloRateBadge, setSoloRateBadge] = useState<{ xpNetPct: number; coinsNetPct: number; eventName?: string } | null>(null)
+  const [profile, setProfile] = useState<PlayProfile | null>(null)
+
+  const [duelId, setDuelId] = useState('')
+  const [questions, setQuestions] = useState<PlayQuestionClient[]>([])
+  const [qIdx, setQIdx] = useState(0)
+  const [timeLeft, setTimeLeft] = useState(TIME_PER_QUESTION)
+  const [maxTimerDisplay, setMaxTimerDisplay] = useState(TIME_PER_QUESTION)
+  const [answered, setAnswered] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [pendingOptionId, setPendingOptionId] = useState<string | null>(null)
+  const [powerBusy, setPowerBusy] = useState(false)
+
+  // Powers & streak
+  const [energy, setEnergy] = useState(0)
+  const [streak, setStreak] = useState(0)
+  const [maxStreak, setMaxStreak] = useState(0)
+  const [totalPoints, setTotalPoints] = useState(0)
+  const [totalCorrect, setTotalCorrect] = useState(0)
+  const [usedPowers, setUsedPowers] = useState<PlayPowerType[]>([])
+  const [activePower, setActivePower] = useState<PlayPowerType | undefined>(undefined)
+  const [shieldActive, setShieldActive] = useState(false)
+  const [freezeActive, setFreezeActive] = useState(false)
+  const [turboRemaining, setTurboRemaining] = useState(0)
+  const [secondChanceAvailable, setSecondChanceAvailable] = useState(false)
+  const [burnBonusPct, setBurnBonusPct] = useState(0)
+  const [eliminatedIds, setEliminatedIds] = useState<string[]>([])
+  const [hintText, setHintText] = useState<string | null>(null)
+  const [hasReserve, setHasReserve] = useState(false)
+
+  const { burstPower, burstKey, flashPower, bannerMessage, triggerPowerVfx, showBanner, resetPowerVfx } =
+    usePowerVfx()
+
+  const [feedback, setFeedback] = useState<{
+    type: FeedbackType
+    shieldAbsorbed?: boolean
+    correctText?: string
+    correctImageUrl?: string
+    explanation?: string
+    points?: number
+    speedBonus?: number
+    streakBonus?: number
+    comboMultiplier?: number
+    burnBonusPct?: number
+    streakCount?: number
+  } | null>(null)
+
+  const [finalSummary, setFinalSummary] = useState<{
+    xpEarned: number
+    coinsEarned: number
+    leveledUp?: boolean
+    newLevel?: number
+    newlyUnlockedAchievementDetails?: CelebratedAchievement[]
+  } | null>(null)
+  const [showSoloCinematic, setShowSoloCinematic] = useState(false)
+  const [achievementCelebration, setAchievementCelebration] = useState<RewardCelebrationPayload | null>(null)
+  const achievementsShownRef = useRef(false)
+
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const freezeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const soloTimeoutSubmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const soloTimeoutSentKeyRef = useRef<string>('')
+  const [completedIntroKey, setCompletedIntroKey] = useState<string | null>(null)
+
+  const currentSoloQuestion = questions[qIdx]
+  const currentIntroKey =
+    phase === 'game' && currentSoloQuestion?.id ? `${duelId}-${currentSoloQuestion.id}-${qIdx}` : ''
+  const introActive = Boolean(currentIntroKey && completedIntroKey !== currentIntroKey)
+  const isTimeExpired = phase === 'game' && !introActive && !answered && !freezeActive && timeLeft <= 0
+  const handleIntroComplete = useCallback(() => {
+    if (currentIntroKey) setCompletedIntroKey(currentIntroKey)
+  }, [currentIntroKey])
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current)
+      timerRef.current = null
+    }
+  }, [])
+
+  const clearFreezeTimer = useCallback(() => {
+    if (freezeTimeoutRef.current) {
+      clearTimeout(freezeTimeoutRef.current)
+      freezeTimeoutRef.current = null
+    }
+  }, [])
+
+  const clearTimeoutSubmitDelay = useCallback(() => {
+    if (soloTimeoutSubmitTimerRef.current) {
+      clearTimeout(soloTimeoutSubmitTimerRef.current)
+      soloTimeoutSubmitTimerRef.current = null
+    }
+  }, [])
+
+  const loadMe = useCallback(async () => {
+    const meUrl = alunoId
+      ? `/api/impacto-play/me?alunoId=${encodeURIComponent(alunoId)}`
+      : '/api/impacto-play/me'
+    try {
+      const r = await apiFetch(meUrl, { cache: 'no-store' })
+      if (!r.ok) return
+      const json = await r.json()
+      if (!json) return
+      if (json.profile) setProfile(json.profile)
+      setIsGuardianReadOnly(Boolean(json.actor?.isGuardianReadOnly))
+      const cfgSum = json.playConfigSummary
+      if (cfgSum) {
+        const isStaffUser = Boolean(json.actor?.isStaff)
+        if (!isStaffUser && cfgSum.rules?.soloEnabled === false) {
+          setSoloDisabledByAdmin(true)
+        }
+        const qDef = cfgSum.rules?.defaultQuestionCount
+        if (qDef === 5 || qDef === 8 || qDef === 10) setQuestionCount(qDef)
+        if (!isStaffUser && cfgSum.rules?.allowStudentPowers === false) {
+          setStudentPowersAllowed(false)
+          setPowersEnabled(false)
+          setAllowedPowers([])
+          setAvailablePowerPool([])
+        } else if (!isStaffUser && Array.isArray(cfgSum.rules?.allowedPowers)) {
+          const pool = cfgSum.rules.allowedPowers as PlayPowerType[]
+          setAvailablePowerPool(pool)
+          if (pool.length === 0) {
+            setStudentPowersAllowed(false)
+            setPowersEnabled(false)
+            setAllowedPowers([])
+          } else {
+            setAllowedPowers(prev => prev.filter(p => pool.includes(p)))
+          }
+        }
+        const soloMult = cfgSum.multipliers?.solo
+        if (soloMult && (soloMult.xpNetPct !== 0 || soloMult.coinsNetPct !== 0 || cfgSum.event?.active)) {
+          setSoloRateBadge({
+            xpNetPct: soloMult.xpNetPct,
+            coinsNetPct: soloMult.coinsNetPct,
+            eventName: cfgSum.event?.active ? cfgSum.event.name : undefined,
+          })
+        }
+      }
+    } catch {}
+  }, [alunoId])
+
+  useEffect(() => {
+    void loadMe()
+    const onModeChange = () => {
+      void loadMe()
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, onModeChange)
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onModeChange)
+      }
+      clearTimer()
+      clearFreezeTimer()
+      clearTimeoutSubmitDelay()
+    }
+  }, [loadMe, clearTimer, clearFreezeTimer, clearTimeoutSubmitDelay])
+
+  const handleStart = async () => {
+    playSfx.click()
+    setPhase('loading')
+    try {
+      const res = await apiFetch('/api/impacto-play/solo/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme, difficulty, questionCount, powersEnabled, allowedPowers }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Erro ao iniciar treino solo')
+
+      clearFreezeTimer()
+      clearTimeoutSubmitDelay()
+      resetPowerVfx()
+      setDuelId(json.duelId)
+      setQuestions(json.questions || [])
+      setHasReserve(Boolean(json.hasReserve))
+      setMatchAllowedPowers(
+        json.powersEnabled === false
+          ? []
+          : Array.isArray(json.allowedPowers)
+            ? json.allowedPowers
+            : ALL_PLAY_POWER_IDS
+      )
+      setQIdx(0)
+      setEnergy(0)
+      setStreak(0)
+      setMaxStreak(0)
+      setTotalPoints(0)
+      setTotalCorrect(0)
+      setUsedPowers([])
+      setShieldActive(false)
+      setFreezeActive(false)
+      setTurboRemaining(0)
+      setSecondChanceAvailable(false)
+      setBurnBonusPct(0)
+      setEliminatedIds([])
+      setHintText(null)
+      setAnswered(false)
+      setPendingOptionId(null)
+      const tPerQ = Math.max(10, Math.min(60, Number(json.timePerQuestion || TIME_PER_QUESTION)))
+      setTimeLeft(tPerQ)
+      setMaxTimerDisplay(tPerQ)
+      setFinalSummary(null)
+      achievementsShownRef.current = false
+      setCompletedIntroKey(null)
+      soloTimeoutSentKeyRef.current = ''
+      setPhase('game')
+    } catch (err: any) {
+      toast.error(err?.message || 'Não foi possível iniciar a partida.')
+      setPhase('setup')
+    }
+  }
+
+  const submitAnswer = useCallback(
+    async (selectedOptionId: string) => {
+      const isTimeoutSkip = selectedOptionId === 'timeout_skip'
+      if (introActive || answered || submitting) return
+      if (!isTimeoutSkip && isTimeExpired) return
+      const q = questions[qIdx]
+      if (!q) return
+
+      clearTimer()
+      clearFreezeTimer()
+      setSubmitting(true)
+      if (selectedOptionId !== 'timeout_skip') {
+        setPendingOptionId(selectedOptionId)
+        playSfx.lockIn()
+      }
+      const timeUsed = Math.max(1, TIME_PER_QUESTION - Math.min(TIME_PER_QUESTION, timeLeft))
+
+      try {
+        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            duelId,
+            action: 'answer',
+            questionId: q.id,
+            selectedOptionId,
+            timeUsed,
+            streakBefore: streak,
+            shieldActive,
+            secondChanceArmed: secondChanceAvailable,
+            burnBonusPct,
+            powerUsed: activePower,
+          }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao validar resposta')
+
+        if (json.retryWithSecondChance) {
+          setPendingOptionId(null)
+          setSecondChanceAvailable(false)
+          setEliminatedIds(prev => (prev.includes(selectedOptionId) ? prev : [...prev, selectedOptionId]))
+          setTimeLeft(t => Math.max(t, 6))
+          playSfx.power()
+          triggerPowerVfx('segunda_chance', '⏳ REBOBINAR! 2ª Chance salvou sua jogada — escolha outra!')
+          setSubmitting(false)
+          return
+        }
+
+        setAnswered(true)
+        setFreezeActive(false)
+        setShieldActive(false)
+        setSecondChanceAvailable(false)
+        setBurnBonusPct(0)
+        setActivePower(undefined)
+        setStreak(json.newStreak)
+        setMaxStreak(m => Math.max(m, json.newStreak))
+        setTotalPoints(json.totalDetailed || 0)
+        setTotalCorrect(json.totalCorrect || 0)
+
+        if (json.isCorrect || json.shieldAbsorbed) {
+          const gain = turboRemaining > 0 ? 2 : json.newStreak >= 2 ? 2 : 1
+          setEnergy(e => Math.min(MAX_ENERGY, e + gain))
+          if (turboRemaining > 0) setTurboRemaining(t => t - 1)
+        }
+
+        if (json.isCorrect) {
+          playSfx.correct(json.newStreak)
+        } else if (json.shieldAbsorbed) {
+          playSfx.power()
+        } else if (!isTimeoutSkip) {
+          playSfx.wrong()
+        }
+
+        if (json.rewardSummary) {
+          setFinalSummary(json.rewardSummary)
+        }
+
+        setFeedback({
+          type: selectedOptionId === 'timeout_skip' ? 'timeout' : json.isCorrect ? 'correct' : 'wrong',
+          shieldAbsorbed: Boolean(json.shieldAbsorbed),
+          correctText: json.correctOptionText,
+          correctImageUrl: json.correctOptionImageUrl,
+          explanation: json.explanation,
+          points: json.pointsEarned,
+          speedBonus: json.speedBonus,
+          streakBonus: json.streakBonus,
+          comboMultiplier: json.comboMultiplier,
+          burnBonusPct: json.energyBurnBonus,
+          streakCount: json.newStreak,
+        })
+      } catch (err: any) {
+        setPendingOptionId(null)
+        toast.error(err?.message || 'Erro ao enviar resposta.')
+      } finally {
+        setSubmitting(false)
+      }
+    },
+    [
+      introActive,
+      answered,
+      submitting,
+      isTimeExpired,
+      questions,
+      qIdx,
+      qSuffix,
+      timeLeft,
+      duelId,
+      streak,
+      shieldActive,
+      secondChanceAvailable,
+      burnBonusPct,
+      activePower,
+      turboRemaining,
+      clearTimer,
+      clearFreezeTimer,
+      triggerPowerVfx,
+    ]
+  )
+
+  useEffect(() => {
+    if (phase !== 'game' || introActive || answered || freezeActive || submitting || timeLeft <= 0) return
+    clearTimer()
+    timerRef.current = setInterval(() => {
+      setTimeLeft(prev => {
+        if (prev <= 11 && prev > 1) playSfx.tick(prev <= 6)
+        return Math.max(0, prev - 1)
+      })
+    }, 1000)
+    return clearTimer
+  }, [phase, introActive, qIdx, answered, freezeActive, submitting, timeLeft, clearTimer])
+
+  useEffect(() => {
+    const activeQ = questions[qIdx]
+    const timeoutKey = activeQ ? `${duelId}:${qIdx}:${activeQ.id}` : ''
+    if (!isTimeExpired || submitting || !timeoutKey || soloTimeoutSentKeyRef.current === timeoutKey) {
+      return
+    }
+    soloTimeoutSentKeyRef.current = timeoutKey
+    playSfx.wrong()
+    clearTimeoutSubmitDelay()
+    soloTimeoutSubmitTimerRef.current = setTimeout(() => {
+      soloTimeoutSubmitTimerRef.current = null
+      void submitAnswer('timeout_skip')
+    }, 1250)
+  }, [isTimeExpired, submitting, questions, qIdx, duelId, submitAnswer, clearTimeoutSubmitDelay])
+
+  const handlePower = async (powerId: PlayPowerType) => {
+    const info = PLAY_POWERS[powerId]
+    if (
+      !info ||
+      !matchAllowedPowers.includes(powerId) ||
+      introActive ||
+      answered ||
+      submitting ||
+      Boolean(pendingOptionId) ||
+      isTimeExpired ||
+      powerBusy ||
+      usedPowers.includes(powerId) ||
+      usedPowers.length >= 3
+    ) {
+      return
+    }
+    if (energy < info.cost) {
+      showBanner(`⚡ Energia insuficiente (${info.cost}⚡ necessários)`)
+      return
+    }
+    const q = questions[qIdx]
+    if (!q) return
+
+    setPowerBusy(true)
+    try {
+      if (powerId === 'dica') {
+        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ duelId, action: 'power_hint', questionId: q.id }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao obter dica.')
+        setHintText(json.hint || 'Observe os termos principais do enunciado.')
+      } else if (powerId === 'eliminate') {
+        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            duelId,
+            action: 'power_eliminate',
+            questionId: q.id,
+            excludeOptionIds: eliminatedIds,
+          }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao eliminar opções.')
+        const nextRemoved = Array.isArray(json.eliminatedOptionIds) ? json.eliminatedOptionIds : []
+        setEliminatedIds(prev => Array.from(new Set([...prev, ...nextRemoved])))
+      } else if (powerId === 'swap') {
+        if (!hasReserve) {
+          showBanner('Sem questão reserva disponível nesta partida.')
+          return
+        }
+        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ duelId, action: 'power_swap', questionId: q.id }),
+        })
+        const json = await res.json()
+        if (!res.ok || !json.replacementQuestion) {
+          throw new Error(json.error || 'Erro ao trocar questão.')
+        }
+        setQuestions(prev => prev.map((item, idx) => (idx === qIdx ? json.replacementQuestion : item)))
+        setHasReserve(false)
+        setEliminatedIds([])
+        setHintText(null)
+        setTimeLeft(TIME_PER_QUESTION)
+        setMaxTimerDisplay(TIME_PER_QUESTION)
+      } else if (powerId === 'shield') {
+        setShieldActive(true)
+      } else if (powerId === 'freeze') {
+        clearFreezeTimer()
+        setFreezeActive(true)
+        setTimeLeft(t => {
+          const next = t + 10
+          setMaxTimerDisplay(m => Math.max(m, next))
+          return next
+        })
+        freezeTimeoutRef.current = setTimeout(() => {
+          setFreezeActive(false)
+        }, 10000)
+      } else if (powerId === 'turbo') {
+        setTurboRemaining(3)
+      } else if (powerId === 'segunda_chance') {
+        setSecondChanceAvailable(true)
+      } else if (powerId === 'queima') {
+        setBurnBonusPct(25)
+      }
+
+      playSfx.power()
+      setEnergy(e => Math.max(0, e - info.cost))
+      setUsedPowers(prev => [...prev, powerId])
+      setActivePower(powerId)
+      triggerPowerVfx(powerId)
+    } catch (err: any) {
+      toast.error(err?.message || 'Não foi possível ativar o poder.')
+    } finally {
+      setPowerBusy(false)
+    }
+  }
+
+  const handleNextQuestion = () => {
+    clearFreezeTimer()
+    clearTimeoutSubmitDelay()
+    setFreezeActive(false)
+    setFeedback(null)
+    if (qIdx + 1 >= questions.length) {
+      playSfx.victory()
+      setShowSoloCinematic(true)
+      setPhase('result')
+      return
+    }
+    setQIdx(i => i + 1)
+    setAnswered(false)
+    setPendingOptionId(null)
+    setEliminatedIds([])
+    setHintText(null)
+    setSecondChanceAvailable(false)
+    setBurnBonusPct(0)
+    setTimeLeft(TIME_PER_QUESTION)
+    setMaxTimerDisplay(TIME_PER_QUESTION)
+  }
+
+  // ── SETUP PHASE ─────────────────────────────────────────────────────────────
+  if (phase === 'setup') {
+    if (isGuardianReadOnly) {
+      const studentFirstName = String(profile?.display_name || 'o aluno').split(' ')[0]
+      return (
+        <div className="max-w-lg mx-auto p-6 my-14">
+          <div className="play-card rounded-3xl p-8 text-center space-y-5 border border-violet-400/30">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-cyan-500 text-white flex items-center justify-center mx-auto shadow-lg shadow-violet-600/35">
+              <Users size={26} aria-hidden="true" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-2xl font-black text-white play-display">Modo Família (Somente Leitura)</h1>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Ative a visão de aluno para jogar o Desafio Solo junto com {studentFirstName}.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={activatingPlayMode}
+                onClick={async () => {
+                  setActivatingPlayMode(true)
+                  playSfx.click()
+                  try {
+                    await setGuardianPlayMode({ enabled: true, alunoId: alunoId || profile?.player_id })
+                    playSfx.power()
+                    toast.success(`Visão de aluno ativada para jogar com ${studentFirstName}!`)
+                    await loadMe()
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Não foi possível ativar o modo de jogo.')
+                  } finally {
+                    setActivatingPlayMode(false)
+                  }
+                }}
+                className="play-power-sheen w-full sm:w-auto min-h-[46px] px-6 py-3 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-500 hover:brightness-110 text-white text-sm font-black inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-65"
+              >
+                {activatingPlayMode ? <Loader2 size={17} className="animate-spin" /> : <Gamepad2 size={18} />}
+                <span>Jogar com o aluno</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push(backUrl)}
+                className="w-full sm:w-auto min-h-[46px] px-5 py-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/15 text-slate-200 text-sm font-bold cursor-pointer"
+              >
+                ← Voltar
+              </button>
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    if (soloDisabledByAdmin) {
+      return (
+        <div className="max-w-lg mx-auto p-6 my-14">
+          <div className="play-card rounded-3xl p-8 text-center space-y-4">
+            <h1 className="text-2xl font-black text-white play-display">Treino Solo Pausado</h1>
+            <p className="text-sm text-slate-300">
+              A coordenação escolar pausou temporariamente o Treino Solo para os estudantes.
+            </p>
+            <button
+              type="button"
+              onClick={() => router.push(backUrl)}
+              className="px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 to-pink-600 text-white text-sm font-black cursor-pointer"
+            >
+              ← Voltar à Arena
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <div className="max-w-4xl mx-auto p-4 sm:p-8 flex flex-col justify-center min-h-[calc(100vh-2rem)]">
+        <div className="play-card rounded-3xl p-6 sm:p-8 space-y-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span className="text-xs font-black uppercase tracking-widest text-cyan-300">Treino Adaptativo IA</span>
+              <h1 className="text-3xl font-black text-white play-display mt-1">⚡ Desafio Solo</h1>
+              <p className="text-sm text-slate-300 mt-1">
+                O sistema adapta a dificuldade ao seu desempenho e nunca repete questões vistas recentemente.
+              </p>
+            </div>
+            {soloRateBadge && (
+              <div className="px-3.5 py-2 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-xs font-black text-amber-200 space-y-0.5">
+                {soloRateBadge.eventName && <div>✨ {soloRateBadge.eventName}</div>}
+                <div>
+                  {soloRateBadge.xpNetPct >= 0 ? `+${soloRateBadge.xpNetPct}%` : `${soloRateBadge.xpNetPct}%`} XP •{' '}
+                  {soloRateBadge.coinsNetPct >= 0 ? `+${soloRateBadge.coinsNetPct}%` : `${soloRateBadge.coinsNetPct}%`} Moedas
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-3">
+              1. Escolha o Tema
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+              {PLAY_THEMES.map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    playSfx.click()
+                    setTheme(t.id)
+                  }}
+                  className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                    theme === t.id
+                      ? 'border-2 bg-slate-800/95'
+                      : 'play-subcard border-white/12 hover:border-white/25'
+                  }`}
+                  style={theme === t.id ? { borderColor: t.color } : undefined}
+                >
+                  <div className="text-2xl mb-1">{t.emoji}</div>
+                  <div className="text-xs font-black text-white">{t.label}</div>
+                  <div className="text-[11px] text-slate-300 leading-snug line-clamp-2 mt-0.5">{t.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div>
+              <label className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-2.5">
+                2. Dificuldade
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {DIFFS.map(d => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      playSfx.click()
+                      setDifficulty(d.id)
+                    }}
+                    className={`p-3 rounded-2xl border text-center transition-all cursor-pointer ${
+                      difficulty === d.id
+                        ? 'bg-slate-800/95 border-2'
+                        : 'play-subcard border-white/12 hover:border-white/25'
+                    }`}
+                    style={difficulty === d.id ? { borderColor: d.color } : undefined}
+                  >
+                    <div className="text-sm font-black text-white">{d.label}</div>
+                    <div className="text-[11px] text-slate-300 mt-0.5">{d.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-2.5">
+                3. Quantidade de Questões
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {([5, 8, 10] as const).map(cnt => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => {
+                      playSfx.click()
+                      setQuestionCount(cnt)
+                    }}
+                    className={`p-3 rounded-2xl border text-center transition-all cursor-pointer ${
+                      questionCount === cnt
+                        ? 'bg-violet-600/30 border-violet-400 border-2 text-white'
+                        : 'play-subcard border-white/12 hover:border-white/25 text-slate-200'
+                    }`}
+                  >
+                    <div className="text-lg font-black">{cnt}</div>
+                    <div className="text-[11px] font-bold text-slate-300">Questões</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {studentPowersAllowed ? (
+            <PowerConfigSelector
+              powersEnabled={powersEnabled}
+              allowedPowers={allowedPowers}
+              availablePowers={availablePowerPool}
+              compact
+              onChange={next => {
+                setPowersEnabled(next.powersEnabled)
+                setAllowedPowers(next.allowedPowers)
+              }}
+            />
+          ) : (
+            <div className="play-subcard rounded-2xl p-4 text-xs font-bold text-slate-300 border border-white/10">
+              ⚡ Poderes especiais estão desativados pela coordenação para este modo.
+            </div>
+          )}
+
+          <div className="flex flex-row items-stretch gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                playSfx.click()
+                router.push(backUrl)
+              }}
+              className="px-4 sm:px-6 py-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 hover:border-white/30 text-slate-200 hover:text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0"
+            >
+              <ArrowLeft size={17} />
+              <span className="hidden sm:inline">Voltar à Arena</span>
+              <span className="sm:hidden">Voltar</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleStart}
+              className="flex-1 py-4 px-5 rounded-2xl bg-gradient-to-r from-cyan-500 via-violet-600 to-pink-600 text-white font-black text-sm sm:text-base shadow-xl shadow-violet-900/40 hover:opacity-95 transition-all cursor-pointer"
+            >
+              🚀 COMEÇAR DESAFIO SOLO
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // ── LOADING PHASE ───────────────────────────────────────────────────────────
+  if (phase === 'loading') {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center gap-4">
+        <Loader2 className="animate-spin text-violet-400" size={48} />
+        <h2 className="text-2xl font-black text-white play-display">Preparando Questões BNCC...</h2>
+        <p className="text-sm text-slate-300 max-w-sm">
+          Selecionando desafios inéditos para sua série e calibrando a energia da arena.
+        </p>
+      </div>
+    )
+  }
+
+  // ── RESULT PHASE ────────────────────────────────────────────────────────────
+  if (phase === 'result') {
+    const accuracy = questions.length > 0 ? Math.round((totalCorrect / questions.length) * 100) : 0
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <DuelResultCinematic
+          open={showSoloCinematic}
+          outcome={accuracy >= 70 ? 'victory' : 'solo'}
+          headline={accuracy >= 70 ? 'Treino Espetacular!' : 'Desafio Solo Concluído!'}
+          subtitle={`Você acertou ${totalCorrect} de ${questions.length} questões com precisão de ${accuracy}%.`}
+          primaryName={profile?.display_name || 'Jogador Solo'}
+          primaryAvatar={
+            profile
+              ? {
+                  avatarUrl: profile.selected_avatar_url,
+                  backgroundUrl: profile.selected_background_url,
+                  borderUrl: profile.selected_border_url,
+                  stickerUrls: profile.equipped_sticker_urls,
+                }
+              : null
+          }
+          primaryScore={totalPoints}
+          primaryCorrect={totalCorrect}
+          totalQuestions={questions.length}
+          accuracy={accuracy}
+          xpEarned={finalSummary?.xpEarned}
+          coinsEarned={finalSummary?.coinsEarned}
+          onDismiss={() => {
+            setShowSoloCinematic(false)
+            if (
+              !achievementsShownRef.current &&
+              finalSummary?.newlyUnlockedAchievementDetails &&
+              finalSummary.newlyUnlockedAchievementDetails.length > 0
+            ) {
+              achievementsShownRef.current = true
+              setAchievementCelebration({ achievements: finalSummary.newlyUnlockedAchievementDetails })
+            }
+          }}
+        />
+        <RewardAchievementCinematic
+          payload={achievementCelebration}
+          onDismiss={() => setAchievementCelebration(null)}
+        />
+        <motion.div
+          initial={{ scale: 0.94, y: 16, opacity: 0 }}
+          animate={{ scale: 1, y: 0, opacity: 1 }}
+          transition={{ duration: 0.4, ease: 'easeOut' }}
+          className="play-card rounded-[2.25rem] p-6 sm:p-9 max-w-2xl w-full text-center space-y-6 relative overflow-hidden border border-white/15 shadow-[0_0_70px_rgba(139,92,246,0.2)]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[11px] font-black text-emerald-200">
+              {accuracy >= 70 ? '🏆 Alta Performance' : '⚡ Treino Finalizado'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowSoloCinematic(true)}
+              className="play-power-sheen px-3 py-1 rounded-full bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] font-black text-violet-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Sparkles size={12} className="text-amber-300" /> Rever Animação
+            </button>
+          </div>
+
+          <div className="flex flex-col items-center gap-3">
+            <div className="relative flex items-center justify-center">
+              <div
+                className="play-spin-slow absolute w-36 h-36 rounded-full opacity-45"
+                style={{
+                  background:
+                    accuracy >= 70
+                      ? 'conic-gradient(from 0deg, transparent, #facc15, transparent, #34d399, transparent)'
+                      : 'conic-gradient(from 0deg, transparent, #38bdf8, transparent, #a78bfa, transparent)',
+                }}
+              />
+              <AvatarComposer
+                avatarUrl={profile?.selected_avatar_url}
+                backgroundUrl={profile?.selected_background_url}
+                borderUrl={profile?.selected_border_url}
+                stickerUrls={profile?.equipped_sticker_urls}
+                size="md"
+                isFloating
+              />
+            </div>
+            <div>
+              <h1 className="text-3xl font-black text-white play-display play-text-gradient">
+                Desafio Concluído!
+              </h1>
+              <p className="text-sm text-slate-300 mt-1">
+                Você acertou <strong className="text-white">{totalCorrect} de {questions.length}</strong> questões ({accuracy}% de precisão)
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="play-subcard rounded-2xl p-4 border border-white/10">
+              <div className="text-[10px] text-slate-400 font-black uppercase tracking-wider">Pontos</div>
+              <div className="text-2xl font-black text-violet-300 tabular-nums mt-0.5">
+                <AnimatedNumber to={totalPoints} />
+              </div>
+            </div>
+            <div className="play-subcard rounded-2xl p-4 border border-white/10">
+              <div className="text-[10px] text-slate-400 font-black uppercase tracking-wider">Acertos</div>
+              <div className="text-2xl font-black text-cyan-300 tabular-nums mt-0.5">
+                {totalCorrect}/{questions.length}
+              </div>
+            </div>
+            <div className="play-subcard rounded-2xl p-4 border border-white/10">
+              <div className="text-[10px] text-slate-400 font-black uppercase tracking-wider">Combo Máx</div>
+              <div className="text-2xl font-black text-orange-300 tabular-nums mt-0.5">{maxStreak}x</div>
+            </div>
+            <div className="play-subcard rounded-2xl p-4 border border-white/10">
+              <div className="text-[10px] text-slate-400 font-black uppercase tracking-wider">Precisão</div>
+              <div className="text-2xl font-black text-emerald-300 tabular-nums mt-0.5">{accuracy}%</div>
+            </div>
+          </div>
+
+          {finalSummary && (
+            <div className="rounded-2xl bg-gradient-to-r from-violet-500/20 via-indigo-500/15 to-amber-500/20 border border-violet-400/40 p-4 flex items-center justify-around">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 block">XP Ganho</span>
+                <span className="text-xl font-black text-cyan-300">
+                  +<AnimatedNumber to={finalSummary.xpEarned} /> XP
+                </span>
+              </div>
+              <div className="h-8 w-px bg-white/10" />
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 block">Moedas</span>
+                <span className="text-xl font-black text-amber-300">
+                  +<AnimatedNumber to={finalSummary.coinsEarned} /> 🪙
+                </span>
+              </div>
+              {finalSummary.leveledUp && (
+                <>
+                  <div className="h-8 w-px bg-white/10" />
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block">Level Up!</span>
+                    <span className="text-xl font-black text-emerald-300">Nív. {finalSummary.newLevel} 🚀</span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setPhase('setup')}
+              className="py-3.5 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 hover:border-cyan-400/40 text-white font-black text-sm cursor-pointer transition-all"
+            >
+              ⚡ Jogar Novamente
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push(backUrl)}
+              className="play-power-sheen py-3.5 rounded-2xl bg-gradient-to-r from-violet-600 to-pink-600 text-white font-black text-sm cursor-pointer transition-all"
+            >
+              Voltar à Arena
+            </button>
+          </div>
+        </motion.div>
+      </div>
+    )
+  }
+
+  // ── ACTIVE GAME PHASE (ULTRA-MODERN COCKPIT) ────────────────────────────────
+  const q = questions[qIdx]
+  if (!q) return null
+
+  const activePowerList: PlayPowerType[] = [
+    ...(shieldActive ? (['shield'] as PlayPowerType[]) : []),
+    ...(freezeActive ? (['freeze'] as PlayPowerType[]) : []),
+    ...(turboRemaining > 0 ? (['turbo'] as PlayPowerType[]) : []),
+    ...(secondChanceAvailable ? (['segunda_chance'] as PlayPowerType[]) : []),
+    ...(burnBonusPct > 0 ? (['queima'] as PlayPowerType[]) : []),
+  ]
+  const themeObj = PLAY_THEMES.find(t => t.id === theme)
+  const progressPct = Math.round(((qIdx + 1) / Math.max(1, questions.length)) * 100)
+  const urgentTimeLeft =
+    phase === 'game' && !introActive && !answered && !freezeActive && timeLeft > 0 && timeLeft <= 10
+      ? timeLeft
+      : 0
+
+  return (
+    <div className="min-h-screen max-w-6xl mx-auto p-3.5 sm:p-6 lg:py-8 relative">
+      <ArenaAmbientBackdrop
+        danger={urgentTimeLeft > 0}
+        urgentTimeLeft={urgentTimeLeft}
+        frozen={freezeActive}
+      />
+
+      {currentIntroKey && (
+        <QuestionIntroSplash
+          key={currentIntroKey}
+          questionKey={currentIntroKey}
+          questionNumber={qIdx + 1}
+          totalQuestions={questions.length}
+          subtitle={themeObj?.label}
+          modeLabel="🎯 Treino Solo"
+          onComplete={handleIntroComplete}
+        />
+      )}
+
+      <PowerEffectsOverlay
+        burstPower={burstPower}
+        burstKey={burstKey}
+        flashPower={flashPower}
+        bannerMessage={bannerMessage}
+        freezeActive={freezeActive}
+        shieldActive={shieldActive}
+        turboRemaining={turboRemaining}
+        burnBonusPct={burnBonusPct}
+        secondChanceArmed={secondChanceAvailable}
+      />
+
+      <ArenaKineticStage impactKey={burstKey} className="flex flex-col gap-4">
+      {/* Mobile Compact Header (< lg) */}
+      <div className="flex lg:hidden items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            clearTimer()
+            clearFreezeTimer()
+            router.push(backUrl)
+          }}
+          className="px-3 py-2 rounded-xl bg-slate-900/90 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+        >
+          ← Sair
+        </button>
+
+        <div className="flex items-center gap-2">
+          <div className="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/12 text-xs font-black text-white">
+            {qIdx + 1}/{questions.length}
+          </div>
+          {streak >= 2 && (
+            <div className="px-2.5 py-1.5 rounded-xl bg-orange-500/20 border border-orange-400/45 text-orange-200 text-xs font-black flex items-center gap-1">
+              <Flame size={13} /> {streak}x
+            </div>
+          )}
+          <div className="px-3 py-1.5 rounded-xl bg-violet-500/25 border border-violet-400/45 text-violet-100 text-xs font-black">
+            {totalPoints} pts
+          </div>
+        </div>
+      </div>
+
+      {/* Main Responsive Split Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT TACTICAL COCKPIT (Desktop) */}
+        <aside className="hidden lg:flex lg:col-span-4 flex-col gap-4 play-card rounded-3xl p-5">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                clearTimer()
+                clearFreezeTimer()
+                router.push(backUrl)
+              }}
+              className="px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+            >
+              ← Sair
+            </button>
+            <span className="px-2.5 py-1 rounded-full bg-violet-500/20 border border-violet-400/35 text-[11px] font-black text-violet-200">
+              {themeObj?.emoji} {themeObj?.label}
+            </span>
+          </div>
+
+          {/* Player Identity Mini-Card */}
+          <div className="play-subcard rounded-2xl p-3.5 flex items-center gap-3">
+            <AvatarComposer
+              avatarUrl={profile?.selected_avatar_url}
+              backgroundUrl={profile?.selected_background_url}
+              borderUrl={profile?.selected_border_url}
+              size="sm"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-black text-white truncate">
+                {profile?.display_name || 'Jogador Solo'}
+              </div>
+              <div className="text-xs font-bold text-cyan-300 mt-0.5 flex items-center gap-1.5">
+                <Sparkles size={12} /> Nív. {profile?.level || 1}
+                {profile?.serie ? ` • ${profile.serie}` : ''}
+              </div>
+            </div>
+          </div>
+
+          {/* Match Progress & Stats */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-black">
+              <span className="text-slate-300 uppercase tracking-wider">Progresso</span>
+              <span className="text-white">
+                {qIdx + 1} / {questions.length}
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-950/90 overflow-hidden border border-white/10">
+              <motion.div
+                animate={{ width: `${progressPct}%` }}
+                transition={{ type: 'spring', stiffness: 200, damping: 24 }}
+                className="h-full rounded-full bg-gradient-to-r from-violet-500 via-cyan-400 to-emerald-400"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div className="play-subcard rounded-2xl p-3 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-black uppercase text-slate-300 block">Pontos</span>
+                  <span className="text-xl font-black text-violet-200 tabular-nums">{totalPoints}</span>
+                </div>
+                <Trophy size={18} className="text-violet-300/80" />
+              </div>
+              <div className="play-subcard rounded-2xl p-3 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-black uppercase text-slate-300 block">Combo</span>
+                  <span className="text-xl font-black text-orange-300 tabular-nums">{streak}x</span>
+                </div>
+                <Flame size={18} className={streak >= 2 ? 'text-orange-400 animate-pulse' : 'text-slate-400'} />
+              </div>
+            </div>
+          </div>
+
+          <div className="h-px bg-white/10" />
+
+          {/* Tactical 2x4 Power Deck */}
+          <PowerDeck
+            energy={energy}
+            usedPowers={usedPowers}
+            activePowers={activePowerList}
+            disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerBusy || isTimeExpired}
+            hasReserve={hasReserve}
+            allowedPowerIds={matchAllowedPowers}
+            variant="rail"
+            onActivate={handlePower}
+          />
+        </aside>
+
+        {/* RIGHT ARENA STAGE */}
+        <section className="lg:col-span-8 flex flex-col gap-4">
+          <HeroTimerBar
+            timeLeft={timeLeft}
+            maxTime={maxTimerDisplay}
+            freezeActive={freezeActive}
+          />
+
+          {/* Mobile Power Bar */}
+          <div className="lg:hidden play-card rounded-2xl p-3.5">
+            <PowerDeck
+              energy={energy}
+              usedPowers={usedPowers}
+              activePowers={activePowerList}
+              disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerBusy || isTimeExpired}
+              hasReserve={hasReserve}
+              allowedPowerIds={matchAllowedPowers}
+              variant="bar"
+              onActivate={handlePower}
+            />
+          </div>
+
+          {/* Question & Tactile 2x2 Options Card */}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={q.id}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.22 }}
+              className="play-card rounded-3xl p-5 sm:p-8 relative overflow-hidden space-y-6"
+            >
+              <QuestionAuraLayer
+                freezeActive={freezeActive}
+                shieldActive={shieldActive}
+                burnBonusPct={burnBonusPct}
+                turboRemaining={turboRemaining}
+                secondChanceAvailable={secondChanceAvailable}
+              />
+
+              {/* Subtle Watermark Number */}
+              <div className="absolute top-3 right-6 text-7xl font-black text-white/[0.04] play-display select-none pointer-events-none">
+                {String(qIdx + 1).padStart(2, '0')}
+              </div>
+
+              <div className="relative z-20 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-500/20 border border-violet-400/35 text-xs font-black uppercase tracking-wider text-violet-200">
+                    Questão {qIdx + 1} de {questions.length}
+                  </span>
+
+                  <ActiveBuffChips
+                    freezeActive={freezeActive}
+                    shieldActive={shieldActive}
+                    burnBonusPct={burnBonusPct}
+                    turboRemaining={turboRemaining}
+                    secondChanceAvailable={secondChanceAvailable}
+                  />
+                </div>
+
+                <QuestionStemWithImages
+                  questionText={q.questionText}
+                  questionImages={q.questionImages}
+                  variant="room-player"
+                  textClassName="text-xl sm:text-2xl lg:text-[1.65rem] font-extrabold text-white leading-snug pr-8"
+                />
+
+                {hintText && <HintCallout hintText={hintText} />}
+              </div>
+
+              <TimedOutOptionsStage
+                timedOut={isTimeExpired}
+                title="Tempo esgotado!"
+                subtitle="A areia acabou! Não é mais possível selecionar as alternativas."
+                badgeLabel="Tempo Esgotado • Alternativas Travadas"
+                footer={
+                  !submitting ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearTimeoutSubmitDelay()
+                        void submitAnswer('timeout_skip')
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 hover:brightness-110 text-white text-xs font-black cursor-pointer shadow-lg"
+                    >
+                      Ver Gabarito e Explicação →
+                    </button>
+                  ) : null
+                }
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {q.options.map((opt, idx) => {
+                    const isEliminated = eliminatedIds.includes(opt.id)
+                    const spanOdd = q.options.length % 2 === 1 && idx === q.options.length - 1 ? 'sm:col-span-2' : ''
+                    return (
+                      <KineticOptionTile
+                        key={opt.id}
+                        opt={opt}
+                        idx={idx}
+                        shape={SHAPE_ICONS[idx % 5]}
+                        disabled={introActive || answered || submitting || Boolean(pendingOptionId) || isTimeExpired}
+                        isEliminated={isEliminated}
+                        isSelected={pendingOptionId === opt.id}
+                        spanOdd={Boolean(spanOdd)}
+                        onSelect={submitAnswer}
+                      />
+                    )
+                  })}
+                </div>
+              </TimedOutOptionsStage>
+            </motion.div>
+          </AnimatePresence>
+        </section>
+      </div>
+      </ArenaKineticStage>
+
+      <AnswerFeedbackOverlay
+        feedback={feedback?.type || null}
+        shieldAbsorbed={feedback?.shieldAbsorbed}
+        correctAnswerText={feedback?.correctText}
+        correctAnswerImageUrl={feedback?.correctImageUrl}
+        explanation={feedback?.explanation}
+        points={feedback?.points}
+        speedBonus={feedback?.speedBonus}
+        streakBonus={feedback?.streakBonus}
+        comboMultiplier={feedback?.comboMultiplier}
+        burnBonusPct={feedback?.burnBonusPct}
+        streakCount={feedback?.streakCount}
+        manualAdvance
+        nextLabel={qIdx + 1 >= questions.length ? 'Ver Resultado Final' : 'Próxima Questão'}
+        onDismiss={handleNextQuestion}
+      />
+    </div>
+  )
+}
+
+export default function SoloPlayPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <Loader2 className="animate-spin text-violet-400" size={40} />
+        </div>
+      }
+    >
+      <SoloPlayPageInner />
+    </Suspense>
+  )
+}

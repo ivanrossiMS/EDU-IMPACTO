@@ -681,6 +681,29 @@ export async function fetchAllDbReferences(
         refs.push({ url: row.capa_url, table: 'gp_materiais_divulgacao', id: row.id, label: `Capa Material GP: ${row.titulo || row.id}` })
       }
     }),
+
+    // 21. Impacto Play — Questões importadas com imagens (banco, salas ao vivo e duelos)
+    () => safeQueryPaged('play_question_bank', 'id, options', (row) => {
+      if (row.options) {
+        for (const u of extractUrlsFromText(JSON.stringify(row.options))) {
+          refs.push({ url: u, table: 'play_question_bank', id: row.id, label: `Impacto Play Banco: ${row.id}` })
+        }
+      }
+    }),
+    () => safeQueryPaged('play_live_questions', 'id, options', (row) => {
+      if (row.options) {
+        for (const u of extractUrlsFromText(JSON.stringify(row.options))) {
+          refs.push({ url: u, table: 'play_live_questions', id: row.id, label: `Impacto Play Sala: ${row.id}` })
+        }
+      }
+    }),
+    () => safeQueryPaged('play_duel_questions', 'id, options', (row) => {
+      if (row.options) {
+        for (const u of extractUrlsFromText(JSON.stringify(row.options))) {
+          refs.push({ url: u, table: 'play_duel_questions', id: row.id, label: `Impacto Play Duelo: ${row.id}` })
+        }
+      }
+    }),
   ]
 
   for (const task of tasks) {

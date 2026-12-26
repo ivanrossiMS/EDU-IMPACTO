@@ -1,0 +1,17 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="rocketBody" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+  </defs>
+  <g transform="rotate(35 256 256)">
+    <path d="M256 44 C326 125 336 250 306 346 L206 346 C176 250 186 125 256 44 Z" fill="url(#rocketBody)" stroke="#334155" stroke-width="10" />
+    <path d="M256 44 C288 85 304 126 312 152 L200 152 C208 126 224 85 256 44 Z" fill="#ef4444" />
+    <circle cx="256" cy="222" r="40" fill="#38bdf8" stroke="#1e293b" stroke-width="10" />
+    <path d="M200 280 L145 362 L212 340 Z" fill="#f97316" />
+    <path d="M312 280 L367 362 L300 340 Z" fill="#f97316" />
+    <path d="M226 350 L256 458 L286 350 Z" fill="#facc15" />
+    <path d="M238 350 L256 420 L274 350 Z" fill="#fb7185" />
+  </g>
+</svg>

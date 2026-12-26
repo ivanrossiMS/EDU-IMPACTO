@@ -18,7 +18,8 @@ import {
   CalendarDays, 
   Users, 
   ClipboardCheck, 
-  Laptop, 
+  Laptop,
+  Gamepad2,
   CreditCard, 
   HeartHandshake, 
   Briefcase 
@@ -1977,6 +1978,24 @@ export default function LoginPage() {
         setLoadingSystem('provas-online')
         setTimeout(() => {
           window.location.href = '/provas-online'
+        }, 100)
+      }
+    },
+    {
+      id: 'impacto-play',
+      title: 'Impacto Play',
+      subtitle: 'Arena & Gamificação',
+      icon: Gamepad2,
+      gradient: 'linear-gradient(135deg, #a78bfa 0%, #8b5cf6 50%, #ec4899 100%)',
+      glowColor: 'rgba(139, 92, 246, 0.45)',
+      accentColor: '#8b5cf6',
+      visible: !isStudentUser && (!profileData || !profileData.bloqueadoImpactoPlay),
+      onClick: () => {
+        clearLogoutBarrierSync()
+        markExplicitLogin()
+        setLoadingSystem('impacto-play')
+        setTimeout(() => {
+          window.location.href = '/impacto-play'
         }, 100)
       }
     },

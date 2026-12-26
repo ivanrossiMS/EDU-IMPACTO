@@ -1,0 +1,593 @@
+import { ALL_PLAY_POWER_IDS } from './powerConfig'
+import { PLAY_REWARDS, calcDuelRewards, getStreakBonus } from './rewards'
+import { PLAY_POWERS, type PlayPowerType } from './types'
+
+export type PlayRewardSource = 'solo' | 'duels' | 'live' | 'missions' | 'achievements' | 'streak'
+
+export const PLAY_REWARD_SOURCES: PlayRewardSource[] = [
+  'solo',
+  'duels',
+  'live',
+  'missions',
+  'achievements',
+  'streak',
+]
+
+export const MIN_REWARD_ADJUST_PCT = -100
+export const MAX_REWARD_ADJUST_PCT = 400
+export const MIN_SHOP_ADJUST_PCT = -80
+export const MAX_SHOP_ADJUST_PCT = 200
+
+export interface ModeRewardAdjustment {
+  xpAdjustPct: number
+  coinsAdjustPct: number
+}
+
+export interface PlayBoostEventConfig {
+  enabled: boolean
+  name: string
+  xpBonusPct: number
+  coinsBonusPct: number
+  startsAt: string | null
+  endsAt: string | null
+  appliesToModes: PlayRewardSource[]
+}
+
+export interface PlayGameplayRulesConfig {
+  soloEnabled: boolean
+  duelsEnabled: boolean
+  liveRoomsStudentCreateEnabled: boolean
+  liveRoomsJoinEnabled: boolean
+  avatarShopEnabled: boolean
+  rankingEnabled: boolean
+  showCoinsInRanking: boolean
+  guardianAccessEnabled: boolean
+  allowStudentPowers: boolean
+  allowedPowers: PlayPowerType[]
+  defaultQuestionCount: 5 | 8 | 10
+  defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60
+  restrictDuelsToSameGrade: boolean
+}
+
+export interface ImpactoPlayConfig {
+  xpAdjustPct: number
+  coinsAdjustPct: number
+  shopPriceAdjustPct: number
+  modes: Record<PlayRewardSource, ModeRewardAdjustment>
+  firstLoginCoins: number
+  soloDailyLimit: number
+  soloPostLimitXp: number
+  soloPostLimitCoins: number
+  classroomPodiumBonusesEnabled: boolean
+  classroomPodium2ndPct: number
+  classroomPodium3rdPct: number
+  forfeitXp: number
+  event: PlayBoostEventConfig
+  rules: PlayGameplayRulesConfig
+  updatedAt?: string
+  updatedByName?: string
+}
+
+export interface PlayAdminAuditEntry {
+  id: string
+  createdAt: string
+  adminId: string
+  adminName: string
+  action:
+    | 'update_config'
+    | 'reset_config'
+    | 'adjust_player'
+    | 'reset_player'
+    | 'batch_turma_bonus'
+    | 'recalculate_levels'
+    | 'close_stale_rooms'
+    | 'create_shop_item'
+    | 'update_shop_item'
+    | 'delete_shop_item'
+    | 'bulk_shop_update'
+    | 'restore_shop_defaults'
+  summary: string
+  details?: Record<string, any>
+}
+
+export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
+  return {
+    xpAdjustPct: 0,
+    coinsAdjustPct: 0,
+    shopPriceAdjustPct: 0,
+    modes: {
+      solo: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+      duels: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+      live: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+      missions: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+      achievements: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+      streak: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+    },
+    firstLoginCoins: PLAY_REWARDS.FIRST_LOGIN_COINS,
+    soloDailyLimit: PLAY_REWARDS.SOLO_DAILY_LIMIT,
+    soloPostLimitXp: PLAY_REWARDS.SOLO_POST_LIMIT_XP,
+    soloPostLimitCoins: PLAY_REWARDS.SOLO_POST_LIMIT_COINS,
+    classroomPodiumBonusesEnabled: true,
+    classroomPodium2ndPct: 75,
+    classroomPodium3rdPct: 55,
+    forfeitXp: 10,
+    event: {
+      enabled: false,
+      name: 'Semana Turbo de Estudos',
+      xpBonusPct: 100,
+      coinsBonusPct: 50,
+      startsAt: null,
+      endsAt: null,
+      appliesToModes: [...PLAY_REWARD_SOURCES],
+    },
+    rules: {
+      soloEnabled: true,
+      duelsEnabled: true,
+      liveRoomsStudentCreateEnabled: true,
+      liveRoomsJoinEnabled: true,
+      avatarShopEnabled: true,
+      rankingEnabled: true,
+      showCoinsInRanking: true,
+      guardianAccessEnabled: true,
+      allowStudentPowers: true,
+      allowedPowers: [...ALL_PLAY_POWER_IDS],
+      defaultQuestionCount: 8,
+      defaultTimePerQuestion: 30,
+      restrictDuelsToSameGrade: false,
+    },
+  }
+}
+
+export const DEFAULT_IMPACTO_PLAY_CONFIG: ImpactoPlayConfig = createDefaultImpactoPlayConfig()
+
+export function isPlayAdminRole(input?: {
+  perfil?: string | null
+  cargo?: string | null
+  isStaff?: boolean
+} | null): boolean {
+  if (!input) return false
+  if (input.isStaff === false) return false
+  const p = String(input.perfil || '').toLowerCase()
+  const c = String(input.cargo || '').toLowerCase()
+  const combined = `${p} ${c}`.trim()
+  if (!combined) return false
+  if (
+    p === 'família' ||
+    p === 'familia' ||
+    p === 'responsável' ||
+    p === 'responsavel' ||
+    p === 'aluno' ||
+    c === 'responsável' ||
+    c === 'responsavel' ||
+    c === 'aluno'
+  ) {
+    return false
+  }
+  return (
+    combined.includes('admin') ||
+    combined.includes('master') ||
+    combined.includes('diret') ||
+    combined.includes('coorden') ||
+    combined.includes('gestor')
+  )
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return fallback
+  return Math.min(max, Math.max(min, Math.round(num)))
+}
+
+function normalizeIsoOrNull(val: unknown): string | null {
+  if (!val || typeof val !== 'string') return null
+  const clean = val.trim()
+  if (!clean) return null
+  const parsed = Date.parse(clean)
+  if (Number.isNaN(parsed)) return null
+  return new Date(parsed).toISOString()
+}
+
+export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
+  const def = createDefaultImpactoPlayConfig()
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const rawModes = src.modes && typeof src.modes === 'object' ? src.modes : {}
+
+  const modes = { ...def.modes }
+  for (const key of PLAY_REWARD_SOURCES) {
+    const m = rawModes[key] && typeof rawModes[key] === 'object' ? rawModes[key] : {}
+    modes[key] = {
+      xpAdjustPct: clampInt(m.xpAdjustPct, MIN_REWARD_ADJUST_PCT, MAX_REWARD_ADJUST_PCT, 0),
+      coinsAdjustPct: clampInt(m.coinsAdjustPct, MIN_REWARD_ADJUST_PCT, MAX_REWARD_ADJUST_PCT, 0),
+    }
+  }
+
+  const rawEvent = src.event && typeof src.event === 'object' ? src.event : {}
+  const appliesToModesRaw: PlayRewardSource[] = Array.isArray(rawEvent.appliesToModes)
+    ? Array.from(
+        new Set(
+          rawEvent.appliesToModes
+            .map((v: unknown) => String(v) as PlayRewardSource)
+            .filter((v: PlayRewardSource) => PLAY_REWARD_SOURCES.includes(v))
+        )
+      )
+    : [...PLAY_REWARD_SOURCES]
+
+  const startsAt = normalizeIsoOrNull(rawEvent.startsAt)
+  let endsAt = normalizeIsoOrNull(rawEvent.endsAt)
+  if (startsAt && endsAt && Date.parse(endsAt) < Date.parse(startsAt)) {
+    endsAt = startsAt
+  }
+
+  const rawRules = src.rules && typeof src.rules === 'object' ? src.rules : {}
+  const allowedPowersRaw: PlayPowerType[] = Array.isArray(rawRules.allowedPowers)
+    ? Array.from(
+        new Set(
+          rawRules.allowedPowers
+            .map((p: unknown) => String(p) as PlayPowerType)
+            .filter((p: PlayPowerType) => ALL_PLAY_POWER_IDS.includes(p) && Boolean(PLAY_POWERS[p]))
+        )
+      )
+    : [...ALL_PLAY_POWER_IDS]
+
+  const rawQCount = Number(rawRules.defaultQuestionCount)
+  const defaultQuestionCount: 5 | 8 | 10 = rawQCount === 5 || rawQCount === 10 ? rawQCount : 8
+
+  const rawTime = Number(rawRules.defaultTimePerQuestion)
+  const defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60 =
+    rawTime === 15 || rawTime === 20 || rawTime === 45 || rawTime === 60 ? rawTime : 30
+
+  return {
+    xpAdjustPct: clampInt(src.xpAdjustPct, MIN_REWARD_ADJUST_PCT, MAX_REWARD_ADJUST_PCT, def.xpAdjustPct),
+    coinsAdjustPct: clampInt(src.coinsAdjustPct, MIN_REWARD_ADJUST_PCT, MAX_REWARD_ADJUST_PCT, def.coinsAdjustPct),
+    shopPriceAdjustPct: clampInt(
+      src.shopPriceAdjustPct,
+      MIN_SHOP_ADJUST_PCT,
+      MAX_SHOP_ADJUST_PCT,
+      def.shopPriceAdjustPct
+    ),
+    modes,
+    firstLoginCoins: clampInt(src.firstLoginCoins, 0, 5000, def.firstLoginCoins),
+    soloDailyLimit: clampInt(src.soloDailyLimit, 0, 200, def.soloDailyLimit),
+    soloPostLimitXp: clampInt(src.soloPostLimitXp, 0, 200, def.soloPostLimitXp),
+    soloPostLimitCoins: clampInt(src.soloPostLimitCoins, 0, 100, def.soloPostLimitCoins),
+    classroomPodiumBonusesEnabled:
+      typeof src.classroomPodiumBonusesEnabled === 'boolean'
+        ? src.classroomPodiumBonusesEnabled
+        : def.classroomPodiumBonusesEnabled,
+    classroomPodium2ndPct: clampInt(src.classroomPodium2ndPct, 0, 100, def.classroomPodium2ndPct),
+    classroomPodium3rdPct: clampInt(src.classroomPodium3rdPct, 0, 100, def.classroomPodium3rdPct),
+    forfeitXp: clampInt(src.forfeitXp, 0, 100, def.forfeitXp),
+    event: {
+      enabled: Boolean(rawEvent.enabled),
+      name: String(rawEvent.name ?? def.event.name).trim().slice(0, 60) || def.event.name,
+      xpBonusPct: clampInt(rawEvent.xpBonusPct, MIN_REWARD_ADJUST_PCT, MAX_REWARD_ADJUST_PCT, def.event.xpBonusPct),
+      coinsBonusPct: clampInt(
+        rawEvent.coinsBonusPct,
+        MIN_REWARD_ADJUST_PCT,
+        MAX_REWARD_ADJUST_PCT,
+        def.event.coinsBonusPct
+      ),
+      startsAt,
+      endsAt,
+      appliesToModes: appliesToModesRaw.length > 0 ? appliesToModesRaw : [...PLAY_REWARD_SOURCES],
+    },
+    rules: {
+      soloEnabled: rawRules.soloEnabled !== false,
+      duelsEnabled: rawRules.duelsEnabled !== false,
+      liveRoomsStudentCreateEnabled: rawRules.liveRoomsStudentCreateEnabled !== false,
+      liveRoomsJoinEnabled: rawRules.liveRoomsJoinEnabled !== false,
+      avatarShopEnabled: rawRules.avatarShopEnabled !== false,
+      rankingEnabled: rawRules.rankingEnabled !== false,
+      showCoinsInRanking: rawRules.showCoinsInRanking !== false,
+      guardianAccessEnabled: rawRules.guardianAccessEnabled !== false,
+      allowStudentPowers: rawRules.allowStudentPowers !== false,
+      allowedPowers: allowedPowersRaw,
+      defaultQuestionCount,
+      defaultTimePerQuestion,
+      restrictDuelsToSameGrade: Boolean(rawRules.restrictDuelsToSameGrade),
+    },
+    updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : undefined,
+    updatedByName: typeof src.updatedByName === 'string' ? src.updatedByName : undefined,
+  }
+}
+
+export interface EventStatusInfo {
+  active: boolean
+  status: 'inactive' | 'scheduled' | 'active' | 'expired'
+  remainingMs: number | null
+}
+
+export function getBoostEventStatus(config: ImpactoPlayConfig, nowMs = Date.now()): EventStatusInfo {
+  const ev = config.event
+  if (!ev.enabled) {
+    return { active: false, status: 'inactive', remainingMs: null }
+  }
+  const startMs = ev.startsAt ? Date.parse(ev.startsAt) : null
+  const endMs = ev.endsAt ? Date.parse(ev.endsAt) : null
+
+  if (startMs !== null && !Number.isNaN(startMs) && nowMs < startMs) {
+    return { active: false, status: 'scheduled', remainingMs: null }
+  }
+  if (endMs !== null && !Number.isNaN(endMs) && nowMs > endMs) {
+    return { active: false, status: 'expired', remainingMs: 0 }
+  }
+  return {
+    active: true,
+    status: 'active',
+    remainingMs: endMs !== null && !Number.isNaN(endMs) ? Math.max(0, endMs - nowMs) : null,
+  }
+}
+
+export interface EffectiveSourceMultiplier {
+  xpMultiplier: number
+  coinsMultiplier: number
+  xpNetPct: number
+  coinsNetPct: number
+  eventApplied: boolean
+}
+
+export function getEffectiveRewardMultipliers(
+  config: ImpactoPlayConfig,
+  source: PlayRewardSource,
+  nowMs = Date.now()
+): EffectiveSourceMultiplier {
+  const modeAdj = config.modes[source] || { xpAdjustPct: 0, coinsAdjustPct: 0 }
+  const evStatus = getBoostEventStatus(config, nowMs)
+  const eventApplied = evStatus.active && config.event.appliesToModes.includes(source)
+
+  const globalXpFactor = Math.max(0, (100 + config.xpAdjustPct) / 100)
+  const modeXpFactor = Math.max(0, (100 + modeAdj.xpAdjustPct) / 100)
+  const eventXpFactor = eventApplied ? Math.max(0, (100 + config.event.xpBonusPct) / 100) : 1
+
+  const globalCoinsFactor = Math.max(0, (100 + config.coinsAdjustPct) / 100)
+  const modeCoinsFactor = Math.max(0, (100 + modeAdj.coinsAdjustPct) / 100)
+  const eventCoinsFactor = eventApplied ? Math.max(0, (100 + config.event.coinsBonusPct) / 100) : 1
+
+  const xpMultiplier = Number((globalXpFactor * modeXpFactor * eventXpFactor).toFixed(4))
+  const coinsMultiplier = Number((globalCoinsFactor * modeCoinsFactor * eventCoinsFactor).toFixed(4))
+
+  return {
+    xpMultiplier,
+    coinsMultiplier,
+    xpNetPct: Math.round((xpMultiplier - 1) * 100),
+    coinsNetPct: Math.round((coinsMultiplier - 1) * 100),
+    eventApplied,
+  }
+}
+
+export function applyRewardMultiplier(baseAmount: number, multiplier: number): number {
+  const base = Math.max(0, Number(baseAmount || 0))
+  const mult = Math.max(0, Number(multiplier || 0))
+  if (base <= 0 || mult <= 0) return 0
+  return Math.max(1, Math.round(base * mult))
+}
+
+export function applyShopPriceMultiplier(basePrice: number, shopPriceAdjustPct: number): number {
+  const base = Math.max(0, Number(basePrice || 0))
+  if (base <= 0) return 0
+  const factor = Math.max(0.05, (100 + shopPriceAdjustPct) / 100)
+  return Math.max(1, Math.round(base * factor))
+}
+
+export function formatAdjustmentLabel(adjustPct: number): string {
+  if (adjustPct === 0) return '0% (Padrão • 1,00×)'
+  const mult = Math.max(0, (100 + adjustPct) / 100).toFixed(2).replace('.', ',')
+  return adjustPct > 0 ? `+${adjustPct}% (${mult}×)` : `${adjustPct}% (${mult}×)`
+}
+
+export function calcScaledDuelRewards(
+  difficulty: string,
+  questionCount: number,
+  config: ImpactoPlayConfig,
+  source: 'duels' | 'live' = 'duels',
+  nowMs = Date.now()
+) {
+  const base = calcDuelRewards(difficulty, questionCount)
+  const mult = getEffectiveRewardMultipliers(config, source, nowMs)
+  return {
+    winXP: applyRewardMultiplier(base.winXP, mult.xpMultiplier),
+    loseXP: applyRewardMultiplier(base.loseXP, mult.xpMultiplier),
+    drawXP: applyRewardMultiplier(base.drawXP, mult.xpMultiplier),
+    winCoins: applyRewardMultiplier(base.winCoins, mult.coinsMultiplier),
+    loseCoins: applyRewardMultiplier(base.loseCoins, mult.coinsMultiplier),
+    drawCoins: applyRewardMultiplier(base.drawCoins, mult.coinsMultiplier),
+    xpPerCorrect: applyRewardMultiplier(base.xpPerCorrect, mult.xpMultiplier),
+    coinsPerCorrect: applyRewardMultiplier(base.coinsPerCorrect, mult.coinsMultiplier),
+  }
+}
+
+export function calcScaledSoloRewards(
+  params: {
+    correctCount: number
+    totalQuestions: number
+    withinDailyCap: boolean
+  },
+  config: ImpactoPlayConfig,
+  nowMs = Date.now()
+) {
+  const mult = getEffectiveRewardMultipliers(config, 'solo', nowMs)
+  const isPerfect = params.correctCount > 0 && params.correctCount === params.totalQuestions
+  if (!params.withinDailyCap) {
+    return {
+      xpEarned: applyRewardMultiplier(config.soloPostLimitXp, mult.xpMultiplier),
+      coinsEarned: applyRewardMultiplier(config.soloPostLimitCoins, mult.coinsMultiplier),
+    }
+  }
+  const baseXp =
+    PLAY_REWARDS.SOLO_COMPLETE_XP +
+    params.correctCount * PLAY_REWARDS.SOLO_XP_PER_CORRECT +
+    (isPerfect ? PLAY_REWARDS.SOLO_PERFECT_BONUS_XP : 0)
+  const baseCoins =
+    PLAY_REWARDS.SOLO_COMPLETE_COINS +
+    params.correctCount * PLAY_REWARDS.SOLO_COINS_PER_CORRECT +
+    (isPerfect ? PLAY_REWARDS.SOLO_PERFECT_BONUS_COINS : 0)
+
+  return {
+    xpEarned: applyRewardMultiplier(baseXp, mult.xpMultiplier),
+    coinsEarned: applyRewardMultiplier(baseCoins, mult.coinsMultiplier),
+  }
+}
+
+export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = Date.now()) {
+  const defaultCfg = createDefaultImpactoPlayConfig()
+
+  const soloMult = getEffectiveRewardMultipliers(config, 'solo', nowMs)
+  const duelMult = getEffectiveRewardMultipliers(config, 'duels', nowMs)
+  const liveMult = getEffectiveRewardMultipliers(config, 'live', nowMs)
+  const missionMult = getEffectiveRewardMultipliers(config, 'missions', nowMs)
+  const achMult = getEffectiveRewardMultipliers(config, 'achievements', nowMs)
+  const streakMult = getEffectiveRewardMultipliers(config, 'streak', nowMs)
+
+  const soloBase6of8 = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, defaultCfg)
+  const soloNew6of8 = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, config, nowMs)
+
+  const soloBasePerfect = calcScaledSoloRewards({ correctCount: 8, totalQuestions: 8, withinDailyCap: true }, defaultCfg)
+  const soloNewPerfect = calcScaledSoloRewards({ correctCount: 8, totalQuestions: 8, withinDailyCap: true }, config, nowMs)
+
+  const duelBase = calcDuelRewards('medium', 8)
+  const duelNew = calcScaledDuelRewards('medium', 8, config, 'duels', nowMs)
+
+  const liveNew = calcScaledDuelRewards('medium', 8, config, 'live', nowMs)
+  const live2ndXp = config.classroomPodiumBonusesEnabled
+    ? Math.max(liveNew.loseXP, Math.round((liveNew.winXP * config.classroomPodium2ndPct) / 100))
+    : liveNew.loseXP
+  const live2ndCoins = config.classroomPodiumBonusesEnabled
+    ? Math.max(liveNew.loseCoins, Math.round((liveNew.winCoins * config.classroomPodium2ndPct) / 100))
+    : liveNew.loseCoins
+
+  const streak7Base = getStreakBonus(7) || { xp: 150, coins: 75 }
+
+  return {
+    multipliers: {
+      solo: soloMult,
+      duels: duelMult,
+      live: liveMult,
+      missions: missionMult,
+      achievements: achMult,
+      streak: streakMult,
+    },
+    solo: {
+      completeXp: applyRewardMultiplier(PLAY_REWARDS.SOLO_COMPLETE_XP, soloMult.xpMultiplier),
+      perCorrectXp: applyRewardMultiplier(PLAY_REWARDS.SOLO_XP_PER_CORRECT, soloMult.xpMultiplier),
+      perfectBonusXp: applyRewardMultiplier(PLAY_REWARDS.SOLO_PERFECT_BONUS_XP, soloMult.xpMultiplier),
+      completeCoins: applyRewardMultiplier(PLAY_REWARDS.SOLO_COMPLETE_COINS, soloMult.coinsMultiplier),
+      perCorrectCoins: applyRewardMultiplier(PLAY_REWARDS.SOLO_COINS_PER_CORRECT, soloMult.coinsMultiplier),
+      perfectBonusCoins: applyRewardMultiplier(PLAY_REWARDS.SOLO_PERFECT_BONUS_COINS, soloMult.coinsMultiplier),
+      dailyLimit: config.soloDailyLimit,
+      sample6of8: { base: soloBase6of8, current: soloNew6of8 },
+      samplePerfect8: { base: soloBasePerfect, current: soloNewPerfect },
+    },
+    duels: {
+      base: {
+        winXpTotal: duelBase.winXP + 6 * duelBase.xpPerCorrect,
+        winCoinsTotal: duelBase.winCoins + 6 * duelBase.coinsPerCorrect,
+        winXP: duelBase.winXP,
+        drawXP: duelBase.drawXP,
+        loseXP: duelBase.loseXP,
+        xpPerCorrect: duelBase.xpPerCorrect,
+      },
+      current: {
+        winXpTotal: duelNew.winXP + 6 * duelNew.xpPerCorrect,
+        winCoinsTotal: duelNew.winCoins + 6 * duelNew.coinsPerCorrect,
+        winXP: duelNew.winXP,
+        drawXP: duelNew.drawXP,
+        loseXP: duelNew.loseXP,
+        xpPerCorrect: duelNew.xpPerCorrect,
+      },
+    },
+    live: {
+      firstXp: liveNew.winXP + 6 * liveNew.xpPerCorrect,
+      firstCoins: liveNew.winCoins + 6 * liveNew.coinsPerCorrect,
+      secondXp: live2ndXp + 5 * liveNew.xpPerCorrect,
+      secondCoins: live2ndCoins + 5 * liveNew.coinsPerCorrect,
+    },
+    missions: {
+      baseSampleXp: 55,
+      baseSampleCoins: 18,
+      currentSampleXp: applyRewardMultiplier(55, missionMult.xpMultiplier),
+      currentSampleCoins: applyRewardMultiplier(18, missionMult.coinsMultiplier),
+    },
+    achievements: {
+      baseSampleXp: 75,
+      baseSampleCoins: 30,
+      currentSampleXp: applyRewardMultiplier(75, achMult.xpMultiplier),
+      currentSampleCoins: applyRewardMultiplier(30, achMult.coinsMultiplier),
+    },
+    streak: {
+      minXp: applyRewardMultiplier(20, streakMult.xpMultiplier),
+      maxXp: applyRewardMultiplier(360, streakMult.xpMultiplier),
+      sample7dBase: { xp: streak7Base.xp, coins: streak7Base.coins },
+      sample7dCurrent: {
+        xp: applyRewardMultiplier(streak7Base.xp, streakMult.xpMultiplier),
+        coins: applyRewardMultiplier(streak7Base.coins, streakMult.coinsMultiplier),
+      },
+    },
+    shop: {
+      baseSamplePrice: 200,
+      currentSamplePrice: applyShopPriceMultiplier(200, config.shopPriceAdjustPct),
+    },
+  }
+}
+
+export function buildPublicPlayConfigSummary(
+  config: ImpactoPlayConfig,
+  isAdmin: boolean,
+  nowMs = Date.now()
+) {
+  const evStatus = getBoostEventStatus(config, nowMs)
+  const preview = buildAdjustedRewardsPreview(config, nowMs)
+  return {
+    isAdmin,
+    xpAdjustPct: config.xpAdjustPct,
+    coinsAdjustPct: config.coinsAdjustPct,
+    shopPriceAdjustPct: config.shopPriceAdjustPct,
+    firstLoginCoins: config.firstLoginCoins,
+    soloDailyLimit: config.soloDailyLimit,
+    event: {
+      ...config.event,
+      active: evStatus.active,
+      status: evStatus.status,
+      remainingMs: evStatus.remainingMs,
+    },
+    rules: config.rules,
+    multipliers: preview.multipliers,
+    rewardsInfo: {
+      soloCompleteXp: preview.solo.completeXp,
+      soloPerCorrectXp: preview.solo.perCorrectXp,
+      soloPerfectBonusXp: preview.solo.perfectBonusXp,
+      soloDailyLimit: config.soloDailyLimit,
+      duelWinBaseXp: preview.duels.current.winXP,
+      duelPerCorrectXp: preview.duels.current.xpPerCorrect,
+      duelDrawBaseXp: preview.duels.current.drawXP,
+      duelLoseBaseXp: preview.duels.current.loseXP,
+      streakMinXp: preview.streak.minXp,
+      streakMaxXp: preview.streak.maxXp,
+    },
+  }
+}
+
+export function applyRulesToPowerSelection(
+  input: { powersEnabled?: unknown; allowedPowers?: unknown },
+  config: ImpactoPlayConfig,
+  isStaff: boolean
+): { powersEnabled?: unknown; allowedPowers?: unknown } {
+  if (isStaff) return input
+  if (!config.rules.allowStudentPowers) {
+    return { powersEnabled: false, allowedPowers: [] }
+  }
+  const globalSet = new Set(config.rules.allowedPowers)
+  if (globalSet.size === 0) {
+    return { powersEnabled: false, allowedPowers: [] }
+  }
+  if (Array.isArray(input.allowedPowers)) {
+    const filtered = input.allowedPowers.filter(p => globalSet.has(String(p) as PlayPowerType))
+    return {
+      powersEnabled: input.powersEnabled !== false && filtered.length > 0,
+      allowedPowers: filtered,
+    }
+  }
+  return {
+    powersEnabled: input.powersEnabled,
+    allowedPowers: config.rules.allowedPowers,
+  }
+}

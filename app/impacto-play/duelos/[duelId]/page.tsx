@@ -1,0 +1,1805 @@
+'use client'
+
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
+import { motion, AnimatePresence } from 'framer-motion'
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Coins,
+  Crown,
+  Flame,
+  Hourglass,
+  Loader2,
+  Shield,
+  Sparkles,
+  Swords,
+  Target,
+  Trophy,
+  XCircle,
+  Zap,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { apiFetch } from '@/lib/api/apiClient'
+import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import { DuelMatchHeader } from '@/components/impacto-play/DuelMatchHeader'
+import { TierBadge } from '@/components/impacto-play/TierBadge'
+import {
+  AnimatedNumber,
+  DuelResultCinematic,
+  type DuelResultOutcome,
+} from '@/components/impacto-play/DuelResultCinematic'
+import {
+  RewardAchievementCinematic,
+  type CelebratedAchievement,
+  type RewardCelebrationPayload,
+} from '@/components/impacto-play/RewardAchievementCinematic'
+import { PowerDeck } from '@/components/impacto-play/PowerDeck'
+import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-play/AnswerFeedbackOverlay'
+import { ScoreFormulaNote } from '@/components/impacto-play/ScoreCalculationBreakdown'
+import {
+  ArenaAmbientBackdrop,
+  KineticOptionTile,
+  QuestionIntroSplash,
+  TimedOutOptionsStage,
+} from '@/components/impacto-play/ArenaGameplayCinema'
+import {
+  QuestionOptionContent,
+  QuestionStemWithImages,
+} from '@/components/impacto-play/QuestionMediaContent'
+import {
+  ActiveBuffChips,
+  ArenaKineticStage,
+  HeroTimerBar,
+  HintCallout,
+  PowerEffectsOverlay,
+  QuestionAuraLayer,
+  usePowerVfx,
+} from '@/components/impacto-play/PowerEffectsOverlay'
+import { playSfx } from '@/lib/impacto-play/soundEffects'
+import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import {
+  MAX_ENERGY,
+  MAX_POWERS_PER_MATCH,
+  TIME_PER_QUESTION,
+  calcComboMultiplier,
+  calcEnergyGain,
+  calcTotalDetailed,
+} from '@/lib/impacto-play/scoring'
+import { PLAY_THEMES, type PlayAnswerData, type PlayPowerType } from '@/lib/impacto-play/types'
+
+const SHAPES = ['▲', '◆', '●', '■', '★']
+const DIFFICULTY_LABELS: Record<string, { label: string; cls: string }> = {
+  easy: { label: 'Fácil', cls: 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200' },
+  medium: { label: 'Médio', cls: 'bg-amber-500/20 border-amber-400/40 text-amber-200' },
+  hard: { label: 'Difícil', cls: 'bg-rose-500/20 border-rose-400/40 text-rose-200' },
+}
+
+type QuestionDotStatus = 'pending' | 'correct' | 'wrong' | 'shield'
+
+interface DuelPlayerProfile {
+  player_id: string
+  display_name: string
+  level: number
+  xp: number
+  duel_wins: number
+  duels_played: number
+  serie?: string
+  turma?: string
+  selected_avatar_url?: string | null
+  selected_background_url?: string | null
+  selected_border_url?: string | null
+  equipped_sticker_urls?: string[]
+}
+
+function getTrailingStreak(answers: PlayAnswerData[]): number {
+  let streak = 0
+  for (let i = answers.length - 1; i >= 0; i--) {
+    if (answers[i].isCorrect || answers[i].shieldActivated) streak++
+    else break
+  }
+  return streak
+}
+
+function TurnDuelGameInner() {
+  const { duelId } = useParams<{ duelId: string }>()
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const alunoId = searchParams?.get('alunoId') || ''
+  const qSuffix = alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''
+  const backUrl = `/impacto-play/duelos${qSuffix}`
+  const soloUrl = `/impacto-play/solo${qSuffix}`
+
+  const [loading, setLoading] = useState(true)
+  const [duel, setDuel] = useState<any>(null)
+  const [questions, setQuestions] = useState<any[]>([])
+  const [reserveQuestion, setReserveQuestion] = useState<any>(null)
+  const [hasReserve, setHasReserve] = useState(false)
+  const [myPlayerId, setMyPlayerId] = useState('')
+  const [isReadOnly, setIsReadOnly] = useState(false)
+  const [challengerProfile, setChallengerProfile] = useState<DuelPlayerProfile | null>(null)
+  const [challengedProfile, setChallengedProfile] = useState<DuelPlayerProfile | null>(null)
+  const [rewardsConfig, setRewardsConfig] = useState<any>(null)
+  const [myRewardSummary, setMyRewardSummary] = useState<{
+    xpEarned: number
+    coinsEarned: number
+    leveledUp?: boolean
+    newLevel?: number
+    newlyUnlockedAchievementDetails?: CelebratedAchievement[]
+  } | null>(null)
+  const [achievementCelebration, setAchievementCelebration] = useState<RewardCelebrationPayload | null>(null)
+  const achievementsShownRef = useRef(false)
+
+  // Live Cockpit Match States
+  const [qIdx, setQIdx] = useState(0)
+  const [timeLeft, setTimeLeft] = useState(TIME_PER_QUESTION)
+  const [maxTimeForQ, setMaxTimeForQ] = useState(TIME_PER_QUESTION)
+  const [locked, setLocked] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [revealedCorrectId, setRevealedCorrectId] = useState<string | null>(null)
+  const [questionStatuses, setQuestionStatuses] = useState<QuestionDotStatus[]>([])
+
+  // Score, Combo & Energy
+  const [totalPoints, setTotalPoints] = useState(0)
+  const [totalCorrect, setTotalCorrect] = useState(0)
+  const [streak, setStreak] = useState(0)
+  const [energy, setEnergy] = useState(1)
+  const [usedPowers, setUsedPowers] = useState<PlayPowerType[]>([])
+  const [lastUsedPower, setLastUsedPower] = useState<PlayPowerType | undefined>(undefined)
+
+  // Active Per-Question Buffs
+  const [shieldActive, setShieldActive] = useState(false)
+  const [freezePaused, setFreezePaused] = useState(false)
+  const [turboRemaining, setTurboRemaining] = useState(0)
+  const [secondChanceArmed, setSecondChanceArmed] = useState(false)
+  const [burnBonusPct, setBurnBonusPct] = useState(0)
+  const [eliminatedIds, setEliminatedIds] = useState<string[]>([])
+  const [hintText, setHintText] = useState<string | null>(null)
+  const [reserveUsed, setReserveUsed] = useState(false)
+
+  // Overlay Feedback
+  const [feedbackState, setFeedbackState] = useState<{
+    type: FeedbackType
+    shieldAbsorbed: boolean
+    correctAnswerText: string
+    correctAnswerImageUrl?: string
+    explanation: string
+    points: number
+    speedBonus?: number
+    streakBonus?: number
+    comboMultiplier?: number
+    burnBonusPct?: number
+    streakCount?: number
+  } | null>(null)
+
+  const [showReview, setShowReview] = useState(true)
+  const [resultCinematic, setResultCinematic] = useState<{ outcome: DuelResultOutcome } | null>(null)
+  const lastCinematicKeyRef = useRef('')
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const freezeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const duelTimeoutSubmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const duelTimeoutSentKeyRef = useRef<string>('')
+  const [completedIntroKey, setCompletedIntroKey] = useState<string | null>(null)
+  const { burstPower, burstKey, flashPower, bannerMessage, triggerPowerVfx, resetPowerVfx } = usePowerVfx()
+
+  const clearFreezeTimer = useCallback(() => {
+    if (freezeTimeoutRef.current) {
+      clearTimeout(freezeTimeoutRef.current)
+      freezeTimeoutRef.current = null
+    }
+  }, [])
+
+  const clearTimeoutSubmitDelay = useCallback(() => {
+    if (duelTimeoutSubmitTimerRef.current) {
+      clearTimeout(duelTimeoutSubmitTimerRef.current)
+      duelTimeoutSubmitTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      clearFreezeTimer()
+      clearTimeoutSubmitDelay()
+      resetPowerVfx()
+    }
+  }, [clearFreezeTimer, clearTimeoutSubmitDelay, resetPowerVfx])
+
+  const applyLoadedPayload = useCallback((json: any, preserveActiveMatch: boolean) => {
+    const d = json.duel
+    const qs: any[] = json.questions || []
+    const pid: string = json.myPlayerId || ''
+    setDuel(d)
+    setQuestions(qs)
+    setReserveQuestion(json.reserveQuestion || null)
+    setHasReserve(Boolean(json.hasReserve))
+    setMyPlayerId(pid)
+    setIsReadOnly(Boolean(json.isReadOnly))
+    setChallengerProfile(json.challengerProfile || null)
+    setChallengedProfile(json.challengedProfile || null)
+    setRewardsConfig(json.rewards || null)
+
+    if (!preserveActiveMatch && d && qs.length > 0) {
+      const amChallenger = d.challenger_id === pid
+      const myAns: PlayAnswerData[] = (amChallenger ? d.challenger_answer_data : d.challenged_answer_data) || []
+      const doneCount = myAns.length
+
+      setQIdx(Math.min(doneCount, qs.length - 1))
+      setTotalPoints(myAns.reduce((sum, a) => sum + (a.pointsEarned || 0), 0))
+      setTotalCorrect(myAns.filter(a => a.isCorrect).length)
+      setStreak(getTrailingStreak(myAns))
+      setEnergy(Math.min(MAX_ENERGY, 1 + myAns.filter(a => a.isCorrect).length))
+
+      const restoredPowers = Array.from(
+        new Set(myAns.map(a => a.powerUsed).filter((p): p is PlayPowerType => Boolean(p)))
+      )
+      setUsedPowers(restoredPowers)
+      if (!json.hasReserve || myAns.some(a => !qs.some(q => q.id === a.questionId))) {
+        setReserveUsed(true)
+      }
+
+      const dots: QuestionDotStatus[] = qs.map((_, idx) => {
+        const a = myAns[idx]
+        if (!a) return 'pending'
+        if (a.isCorrect) return 'correct'
+        if (a.shieldActivated) return 'shield'
+        return 'wrong'
+      })
+      setQuestionStatuses(dots)
+    }
+  }, [])
+
+  const loadDuel = useCallback(
+    async (silent = false, preserveActiveMatch = false) => {
+      if (!silent) setLoading(true)
+      try {
+        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, { cache: 'no-store' })
+        if (!res.ok) {
+          toast.error('Duelo não encontrado.')
+          router.push(backUrl)
+          return
+        }
+        const json = await res.json()
+        applyLoadedPayload(json, preserveActiveMatch)
+      } catch {
+        if (!silent) toast.error('Erro ao carregar duelo.')
+      } finally {
+        if (!silent) setLoading(false)
+      }
+    },
+    [applyLoadedPayload, backUrl, duelId, qSuffix, router]
+  )
+
+  useEffect(() => {
+    void loadDuel(false, false)
+  }, [loadDuel])
+
+  const isChallenger = duel?.challenger_id === myPlayerId
+  const myTurnDone = isChallenger ? Boolean(duel?.challenger_turn_completed) : Boolean(duel?.challenged_turn_completed)
+  const oppTurnDone = isChallenger ? Boolean(duel?.challenged_turn_completed) : Boolean(duel?.challenger_turn_completed)
+
+  const myProfile = isChallenger ? challengerProfile : challengedProfile
+  const oppProfile = isChallenger ? challengedProfile : challengerProfile
+
+  // Trigger dramatic full-screen result cinematic when turn completes or duel resolves
+  useEffect(() => {
+    if (loading || !duel || feedbackState) return
+    if (duel.status === 'completed') {
+      const key = `completed:${duel.id}`
+      if (lastCinematicKeyRef.current !== key) {
+        lastCinematicKeyRef.current = key
+        const outcome: DuelResultOutcome =
+          duel.winner_id === myPlayerId
+            ? 'victory'
+            : duel.winner_id === 'draw'
+              ? 'draw'
+              : 'defeat'
+        playSfx.victory()
+        setResultCinematic({ outcome })
+      }
+      return
+    }
+    if (myTurnDone && !isReadOnly && duel.status !== 'declined') {
+      const key = `turn_done:${duel.id}`
+      if (!lastCinematicKeyRef.current) {
+        lastCinematicKeyRef.current = key
+        setResultCinematic({ outcome: 'turn_done' })
+      }
+    }
+  }, [duel, feedbackState, isReadOnly, loading, myPlayerId, myTurnDone])
+
+  // Poll every 5s when waiting for opponent turn so winner reveal appears automatically!
+  useEffect(() => {
+    if (!duel || duel.status === 'completed' || duel.status === 'declined') return
+    if (!myTurnDone && !isReadOnly) return
+    const poll = setInterval(() => {
+      void loadDuel(true, true)
+    }, 5000)
+    return () => clearInterval(poll)
+  }, [duel, isReadOnly, loadDuel, myTurnDone])
+
+  const activeDuelQuestion = questions[qIdx]
+  const currentIntroKey =
+    !loading &&
+    duel &&
+    !myTurnDone &&
+    duel.status !== 'completed' &&
+    duel.status !== 'declined' &&
+    !isReadOnly &&
+    activeDuelQuestion?.id
+      ? `${duel.id}-${activeDuelQuestion.id}-${qIdx}`
+      : ''
+  const introActive = Boolean(currentIntroKey && completedIntroKey !== currentIntroKey)
+  const isTimeExpired =
+    !loading &&
+    Boolean(duel) &&
+    !myTurnDone &&
+    duel.status !== 'completed' &&
+    duel.status !== 'declined' &&
+    !isReadOnly &&
+    !introActive &&
+    !feedbackState &&
+    !freezePaused &&
+    timeLeft <= 0
+  const handleIntroComplete = useCallback(() => {
+    if (currentIntroKey) setCompletedIntroKey(currentIntroKey)
+  }, [currentIntroKey])
+
+  // Question countdown timer (pauses on 5s intro, freeze, feedback overlay, or lock)
+  useEffect(() => {
+    if (timerRef.current) clearInterval(timerRef.current)
+    const canTick =
+      !loading &&
+      duel &&
+      !myTurnDone &&
+      duel.status !== 'completed' &&
+      duel.status !== 'declined' &&
+      !isReadOnly &&
+      !introActive &&
+      !locked &&
+      !feedbackState &&
+      !freezePaused &&
+      timeLeft > 0
+
+    if (!canTick) return
+
+    timerRef.current = setInterval(() => {
+      setTimeLeft(t => {
+        const next = Math.max(0, t - 1)
+        if (next > 0 && next <= 10) playSfx.tick(next <= 5)
+        return next
+      })
+    }, 1000)
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current)
+    }
+  }, [duel, feedbackState, freezePaused, introActive, isReadOnly, loading, locked, myTurnDone, timeLeft])
+
+  const resetQuestionBuffs = useCallback(() => {
+    clearFreezeTimer()
+    clearTimeoutSubmitDelay()
+    duelTimeoutSentKeyRef.current = ''
+    setHintText(null)
+    setEliminatedIds([])
+    setShieldActive(false)
+    setSecondChanceArmed(false)
+    setBurnBonusPct(0)
+    setFreezePaused(false)
+    setSelectedId(null)
+    setRevealedCorrectId(null)
+    setFeedbackState(null)
+    setLastUsedPower(undefined)
+    setTimeLeft(TIME_PER_QUESTION)
+    setMaxTimeForQ(TIME_PER_QUESTION)
+  }, [clearFreezeTimer, clearTimeoutSubmitDelay])
+
+  const handleAnswer = useCallback(
+    async (optionId: string) => {
+      const isTimeoutSkip = optionId === 'timeout_skip'
+      const q = questions[qIdx]
+      if (!q || introActive || locked || isReadOnly || myTurnDone) return
+      if (!isTimeoutSkip && isTimeExpired) return
+      if (!isTimeoutSkip && eliminatedIds.includes(optionId)) return
+
+      setLocked(true)
+      if (timerRef.current) clearInterval(timerRef.current)
+      if (optionId !== 'timeout_skip') {
+        setSelectedId(optionId)
+        playSfx.lockIn()
+      }
+
+      const timeUsed =
+        optionId === 'timeout_skip'
+          ? TIME_PER_QUESTION
+          : Math.max(1, Math.min(TIME_PER_QUESTION, maxTimeForQ - timeLeft))
+
+      try {
+        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'answer_question',
+            questionId: q.id,
+            selectedOptionId: optionId,
+            timeUsed,
+            streakBefore: streak,
+            shieldActive,
+            secondChanceArmed,
+            burnBonusPct,
+            powerUsed: lastUsedPower,
+          }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao registrar resposta')
+
+        if (json.retryWithSecondChance) {
+          playSfx.power()
+          setSecondChanceArmed(false)
+          setSelectedId(null)
+          setLocked(false)
+          setTimeLeft(t => Math.max(t, 6))
+          if (json.eliminatedOptionId) {
+            setEliminatedIds(prev => (prev.includes(json.eliminatedOptionId) ? prev : [...prev, json.eliminatedOptionId]))
+          }
+          triggerPowerVfx('segunda_chance', '⏳ REBOBINAR! 2ª Chance salvou sua jogada — escolha outra!')
+          return
+        }
+
+        if (json.isCorrect) {
+          playSfx.correct(json.newStreak || 1)
+          const gain = calcEnergyGain(json.newStreak, turboRemaining > 0)
+          setEnergy(e => Math.min(MAX_ENERGY, e + gain))
+          if (turboRemaining > 0) setTurboRemaining(t => Math.max(0, t - 1))
+        } else if (json.shieldAbsorbed) {
+          playSfx.power()
+        } else if (!isTimeoutSkip) {
+          playSfx.wrong()
+        }
+
+        setRevealedCorrectId(json.correctOptionId || null)
+        setTotalPoints(json.totalDetailed ?? totalPoints)
+        setTotalCorrect(json.totalCorrect ?? totalCorrect)
+        setStreak(json.newStreak ?? 0)
+        if (json.duel) setDuel(json.duel)
+        if (json.myRewardSummary) setMyRewardSummary(json.myRewardSummary)
+
+        setQuestionStatuses(prev => {
+          const next = [...prev]
+          next[qIdx] = json.isCorrect ? 'correct' : json.shieldAbsorbed ? 'shield' : 'wrong'
+          return next
+        })
+
+        setFeedbackState({
+          type: optionId === 'timeout_skip' ? 'timeout' : json.isCorrect ? 'correct' : 'wrong',
+          shieldAbsorbed: Boolean(json.shieldAbsorbed),
+          correctAnswerText: json.correctOptionText || '',
+          correctAnswerImageUrl: json.correctOptionImageUrl,
+          explanation: json.explanation || '',
+          points: json.pointsEarned || 0,
+          speedBonus: json.speedBonus,
+          streakBonus: json.streakBonus,
+          comboMultiplier: json.comboMultiplier,
+          burnBonusPct: json.energyBurnBonus,
+          streakCount: json.newStreak,
+        })
+      } catch (err: any) {
+        toast.error(err?.message || 'Erro ao enviar resposta.')
+        setLocked(false)
+      }
+    },
+    [
+      burnBonusPct,
+      duelId,
+      eliminatedIds,
+      introActive,
+      isReadOnly,
+      isTimeExpired,
+      lastUsedPower,
+      locked,
+      maxTimeForQ,
+      myTurnDone,
+      qIdx,
+      qSuffix,
+      questions,
+      secondChanceArmed,
+      shieldActive,
+      streak,
+      timeLeft,
+      totalCorrect,
+      totalPoints,
+      triggerPowerVfx,
+      turboRemaining,
+    ]
+  )
+
+  // Fire timeout automatically after a brief visual beat when timer hits 0
+  useEffect(() => {
+    const activeQ = questions[qIdx]
+    const timeoutKey = activeQ ? `${duelId}:${qIdx}:${activeQ.id}` : ''
+    if (timeLeft !== 0) return
+    if (
+      loading ||
+      !duel ||
+      myTurnDone ||
+      duel.status === 'completed' ||
+      duel.status === 'declined' ||
+      isReadOnly ||
+      introActive ||
+      locked ||
+      feedbackState ||
+      freezePaused ||
+      !timeoutKey ||
+      duelTimeoutSentKeyRef.current === timeoutKey
+    ) {
+      return
+    }
+    duelTimeoutSentKeyRef.current = timeoutKey
+    playSfx.wrong()
+    clearTimeoutSubmitDelay()
+    duelTimeoutSubmitTimerRef.current = setTimeout(() => {
+      duelTimeoutSubmitTimerRef.current = null
+      void handleAnswer('timeout_skip')
+    }, 1250)
+  }, [
+    clearTimeoutSubmitDelay,
+    duel,
+    duelId,
+    feedbackState,
+    freezePaused,
+    handleAnswer,
+    introActive,
+    isReadOnly,
+    loading,
+    locked,
+    myTurnDone,
+    qIdx,
+    questions,
+    timeLeft,
+  ])
+
+  const advanceAfterFeedback = useCallback(() => {
+    const turnFinished = qIdx + 1 >= questions.length || myTurnDone
+    if (turnFinished) {
+      resetQuestionBuffs()
+      setLocked(false)
+      playSfx.victory()
+      void loadDuel(true, true)
+      return
+    }
+    resetQuestionBuffs()
+    setLocked(false)
+    setQIdx(i => i + 1)
+  }, [loadDuel, myTurnDone, qIdx, questions.length, resetQuestionBuffs])
+
+  const duelAllowedPowers: PlayPowerType[] = useMemo(() => {
+    if (duel?.powers_enabled === false) return []
+    if (Array.isArray(duel?.allowed_powers)) {
+      return duel.allowed_powers.filter((p: any) => ALL_PLAY_POWER_IDS.includes(p))
+    }
+    return ALL_PLAY_POWER_IDS
+  }, [duel])
+
+  const activatePower = async (powerId: PlayPowerType) => {
+    const q = questions[qIdx]
+    if (!q || !duelAllowedPowers.includes(powerId) || introActive || locked || feedbackState || myTurnDone || isReadOnly || isTimeExpired) return
+    if (usedPowers.includes(powerId) || usedPowers.length >= MAX_POWERS_PER_MATCH) return
+
+    const powerCosts: Record<PlayPowerType, number> = {
+      shield: 1,
+      dica: 2,
+      freeze: 2,
+      turbo: 1,
+      swap: 3,
+      eliminate: 3,
+      segunda_chance: 3,
+      queima: 2,
+    }
+    const cost = powerCosts[powerId] ?? 1
+    if (energy < cost) {
+      toast.error(`Energia insuficiente (${energy}/${cost} ⚡)`)
+      return
+    }
+
+    try {
+      if (powerId === 'shield') {
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setShieldActive(true)
+        playSfx.power()
+        triggerPowerVfx('shield')
+        return
+      }
+
+      if (powerId === 'freeze') {
+        clearFreezeTimer()
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setFreezePaused(true)
+        const boosted = timeLeft + 10
+        setTimeLeft(boosted)
+        setMaxTimeForQ(m => Math.max(m, boosted))
+        freezeTimeoutRef.current = setTimeout(() => {
+          setFreezePaused(false)
+        }, 10000)
+        playSfx.power()
+        triggerPowerVfx('freeze')
+        return
+      }
+
+      if (powerId === 'turbo') {
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setTurboRemaining(3)
+        playSfx.power()
+        triggerPowerVfx('turbo')
+        return
+      }
+
+      if (powerId === 'segunda_chance') {
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setSecondChanceArmed(true)
+        playSfx.power()
+        triggerPowerVfx('segunda_chance')
+        return
+      }
+
+      if (powerId === 'queima') {
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setBurnBonusPct(25)
+        playSfx.power()
+        triggerPowerVfx('queima')
+        return
+      }
+
+      if (powerId === 'dica') {
+        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'power_hint', questionId: q.id }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao carregar dica')
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setHintText(json.hint)
+        playSfx.power()
+        triggerPowerVfx('dica')
+        return
+      }
+
+      if (powerId === 'eliminate') {
+        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'power_eliminate',
+            questionId: q.id,
+            excludeOptionIds: eliminatedIds,
+          }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao eliminar alternativas')
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setEliminatedIds(prev => [...prev, ...(json.eliminatedOptionIds || [])])
+        playSfx.power()
+        triggerPowerVfx('eliminate')
+        return
+      }
+
+      if (powerId === 'swap') {
+        if (!hasReserve || reserveUsed) {
+          toast.error('Sem questão reserva disponível neste duelo.')
+          return
+        }
+        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'power_swap' }),
+        })
+        const json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao trocar questão')
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setReserveUsed(true)
+        setQuestions(prev => prev.map((item, idx) => (idx === qIdx ? json.replacementQuestion : item)))
+        setHintText(null)
+        setEliminatedIds([])
+        setTimeLeft(TIME_PER_QUESTION)
+        setMaxTimeForQ(TIME_PER_QUESTION)
+        setFreezePaused(false)
+        playSfx.power()
+        triggerPowerVfx('swap')
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao ativar poder.')
+    }
+  }
+
+  const activePowersList: PlayPowerType[] = useMemo(() => {
+    const list: PlayPowerType[] = []
+    if (shieldActive) list.push('shield')
+    if (freezePaused) list.push('freeze')
+    if (turboRemaining > 0) list.push('turbo')
+    if (secondChanceArmed) list.push('segunda_chance')
+    if (burnBonusPct > 0) list.push('queima')
+    return list
+  }, [burnBonusPct, freezePaused, secondChanceArmed, shieldActive, turboRemaining])
+
+  const themeObj = PLAY_THEMES.find(t => t.id === duel?.theme) || PLAY_THEMES[0]
+  const diffMeta = DIFFICULTY_LABELS[duel?.difficulty || 'medium'] || DIFFICULTY_LABELS.medium
+
+  if (loading || !duel) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="animate-spin text-violet-400" size={40} />
+      </div>
+    )
+  }
+
+  // Declined view
+  if (duel.status === 'declined') {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="play-card rounded-3xl p-8 max-w-md w-full text-center space-y-5">
+          <div className="text-5xl">🏳️</div>
+          <h1 className="text-2xl font-black text-white play-display">Desafio Recusado</h1>
+          <p className="text-sm text-slate-300">
+            Este desafio foi recusado antes de começar. Você pode escolher outro colega nos Duelos.
+          </p>
+          <button
+            type="button"
+            onClick={() => router.push(backUrl)}
+            className="w-full py-3.5 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white font-black text-sm cursor-pointer transition-colors"
+          >
+            Voltar aos Duelos
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // Completed / Turn-Submitted / Guardian Read-Only Result View (wait for final question feedback dismissal first)
+  if ((duel.status === 'completed' || myTurnDone || isReadOnly) && !feedbackState) {
+    const isCompleted = duel.status === 'completed'
+    const won = duel.winner_id === myPlayerId
+    const draw = duel.winner_id === 'draw'
+
+    const cAns: PlayAnswerData[] = Array.isArray(duel.challenger_answer_data) ? duel.challenger_answer_data : []
+    const dAns: PlayAnswerData[] = Array.isArray(duel.challenged_answer_data) ? duel.challenged_answer_data : []
+    const myAns = isChallenger ? cAns : dAns
+    const myStats = calcTotalDetailed(myAns)
+
+    const cProfile = challengerProfile
+    const dProfile = challengedProfile
+    const qLookup = new Map<string, any>(
+      [...questions, ...(reserveQuestion ? [reserveQuestion] : [])].map(item => [item.id, item])
+    )
+
+    const estimatedRewards = (() => {
+      if (myRewardSummary) return myRewardSummary
+      if (!isCompleted || !rewardsConfig) return null
+      const myScore = isChallenger ? duel.challenger_score || 0 : duel.challenged_score || 0
+      const baseXp = won ? rewardsConfig.winXP : draw ? rewardsConfig.drawXP : rewardsConfig.loseXP
+      const baseCoins = won ? rewardsConfig.winCoins : draw ? rewardsConfig.drawCoins : rewardsConfig.loseCoins
+      return {
+        xpEarned: baseXp + myScore * rewardsConfig.xpPerCorrect,
+        coinsEarned: baseCoins + myScore * rewardsConfig.coinsPerCorrect,
+      }
+    })()
+
+    const cScore = Number(duel.challenger_detailed_score || 0)
+    const dScore = Number(duel.challenged_detailed_score || 0)
+    const totalBar = Math.max(1, cScore + dScore)
+    const cPct = isCompleted ? Math.round((cScore / totalBar) * 100) : 50
+
+    const primaryIsChallenger = isChallenger
+    const cinPrimaryScore = primaryIsChallenger ? cScore : dScore
+    const cinPrimaryCorrect = primaryIsChallenger ? duel.challenger_score || 0 : duel.challenged_score || 0
+    const cinSecondaryScore = isCompleted ? (primaryIsChallenger ? dScore : cScore) : undefined
+    const replayOutcome: DuelResultOutcome = !isCompleted
+      ? 'turn_done'
+      : won
+        ? 'victory'
+        : draw
+          ? 'draw'
+          : 'defeat'
+
+    const potentialWinXp = rewardsConfig
+      ? rewardsConfig.winXP + (isChallenger ? duel.challenger_score || 0 : duel.challenged_score || 0) * rewardsConfig.xpPerCorrect
+      : 0
+
+    const sideCards = [
+      {
+        key: 'challenger',
+        roleLabel: 'Desafiante',
+        name: duel.challenger_name,
+        profile: cProfile,
+        score: Number(duel.challenger_detailed_score || 0),
+        correct: Number(duel.challenger_score || 0),
+        turnDone: Boolean(duel.challenger_turn_completed),
+        isMe: duel.challenger_id === myPlayerId,
+        isWinner: isCompleted && duel.winner_id === duel.challenger_id,
+        revealScore: isCompleted || duel.challenger_id === myPlayerId,
+        accent: 'cyan' as const,
+      },
+      {
+        key: 'challenged',
+        roleLabel: 'Desafiado',
+        name: duel.challenged_name,
+        profile: dProfile,
+        score: Number(duel.challenged_detailed_score || 0),
+        correct: Number(duel.challenged_score || 0),
+        turnDone: Boolean(duel.challenged_turn_completed),
+        isMe: duel.challenged_id === myPlayerId,
+        isWinner: isCompleted && duel.winner_id === duel.challenged_id,
+        revealScore: isCompleted || duel.challenged_id === myPlayerId,
+        accent: 'pink' as const,
+      },
+    ]
+
+    return (
+      <div className="min-h-screen max-w-5xl mx-auto p-4 sm:p-8 space-y-5 relative">
+        {/* Ambient Volumetric Cinema Spotlights */}
+        <div className="pointer-events-none fixed inset-0 overflow-hidden -z-10">
+          <div
+            className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full blur-[110px] opacity-30"
+            style={{ background: won ? 'rgba(250,204,21,0.4)' : 'rgba(34,211,238,0.35)' }}
+          />
+          <div
+            className="absolute -bottom-24 -right-24 w-[440px] h-[440px] rounded-full blur-[120px] opacity-30"
+            style={{ background: won ? 'rgba(168,85,247,0.38)' : 'rgba(236,72,153,0.32)' }}
+          />
+        </div>
+
+        <DuelResultCinematic
+          open={Boolean(resultCinematic)}
+          outcome={resultCinematic?.outcome || replayOutcome}
+          headline={
+            !isCompleted
+              ? 'Turno Concluído!'
+              : won
+                ? 'Vitória Épica!'
+                : draw
+                  ? 'Empate Equilibrado!'
+                  : 'Duelo Finalizado!'
+          }
+          subtitle={
+            !isCompleted
+              ? `Aguardando ${
+                  duel.challenger_turn_completed ? duel.challenged_name : duel.challenger_name
+                } jogar para revelar o vencedor.`
+              : won
+                ? 'Você superou seu adversário e conquistou as recompensas da arena!'
+                : draw
+                  ? 'Placar acirrado! Ambos garantiram XP e moedas pela batalha.'
+                  : 'Ótimo desempenho! Veja os pontos, recompensas e explicações da partida.'
+          }
+          primaryName={myProfile?.display_name || (isChallenger ? duel.challenger_name : duel.challenged_name)}
+          primaryAvatar={
+            myProfile
+              ? {
+                  avatarUrl: myProfile.selected_avatar_url,
+                  backgroundUrl: myProfile.selected_background_url,
+                  borderUrl: myProfile.selected_border_url,
+                  stickerUrls: myProfile.equipped_sticker_urls,
+                }
+              : null
+          }
+          primaryScore={cinPrimaryScore}
+          primaryCorrect={cinPrimaryCorrect}
+          totalQuestions={duel.question_count}
+          secondaryName={oppProfile?.display_name || (isChallenger ? duel.challenged_name : duel.challenger_name)}
+          secondaryAvatar={
+            oppProfile
+              ? {
+                  avatarUrl: oppProfile.selected_avatar_url,
+                  backgroundUrl: oppProfile.selected_background_url,
+                  borderUrl: oppProfile.selected_border_url,
+                  stickerUrls: oppProfile.equipped_sticker_urls,
+                }
+              : null
+          }
+          secondaryScore={cinSecondaryScore}
+          xpEarned={estimatedRewards?.xpEarned}
+          coinsEarned={estimatedRewards?.coinsEarned}
+          accuracy={myAns.length > 0 ? myStats.accuracy : undefined}
+          onDismiss={() => {
+            setResultCinematic(null)
+            if (
+              !achievementsShownRef.current &&
+              myRewardSummary?.newlyUnlockedAchievementDetails &&
+              myRewardSummary.newlyUnlockedAchievementDetails.length > 0
+            ) {
+              achievementsShownRef.current = true
+              setAchievementCelebration({ achievements: myRewardSummary.newlyUnlockedAchievementDetails })
+            }
+          }}
+        />
+        <RewardAchievementCinematic
+          payload={achievementCelebration}
+          onDismiss={() => setAchievementCelebration(null)}
+        />
+
+        {/* Clean Top Navigation & Match Meta Bar */}
+        <motion.div
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3 }}
+          className="play-card rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 border border-white/12"
+        >
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => router.push(backUrl)}
+              className="px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-200 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <ArrowLeft size={14} /> Duelos
+            </button>
+            <div className="h-4 w-px bg-white/10 hidden sm:block" />
+            <span className="px-2.5 py-1 rounded-lg bg-slate-950/60 border border-white/10 text-xs font-bold text-slate-200 flex items-center gap-1.5">
+              <span>{themeObj.emoji}</span>
+              <span>{themeObj.label}</span>
+              <span className="opacity-35">•</span>
+              <span className="text-slate-300">{diffMeta.label}</span>
+              <span className="opacity-35">•</span>
+              <span className="text-cyan-300 font-black">{duel.question_count} questões</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setResultCinematic({ outcome: replayOutcome })}
+              className="play-power-sheen px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-violet-600/35 to-fuchsia-600/35 hover:from-violet-600/50 hover:to-fuchsia-600/50 border border-violet-400/50 text-xs font-black text-violet-100 flex items-center gap-1.5 cursor-pointer transition-all"
+            >
+              <Sparkles size={13} className="text-amber-300" /> Rever Animação
+            </button>
+            <span
+              className={`px-3 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1.5 ${
+                isCompleted
+                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                  : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isCompleted ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                }`}
+              />
+              {isCompleted ? 'Concluído' : 'Aguardando Rival'}
+            </span>
+          </div>
+        </motion.div>
+
+        {/* Main Cinema Stage Card */}
+        <motion.div
+          initial={{ opacity: 0, y: 18, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.42, ease: 'easeOut' }}
+          className={`play-card rounded-[2rem] p-5 sm:p-8 space-y-7 relative overflow-hidden border ${
+            isCompleted
+              ? won
+                ? 'border-amber-400/55 shadow-[0_0_65px_rgba(251,191,36,0.22)]'
+                : draw
+                  ? 'border-cyan-400/50 shadow-[0_0_55px_rgba(34,211,238,0.18)]'
+                  : 'border-violet-400/45 shadow-[0_0_55px_rgba(139,92,246,0.16)]'
+              : 'border-indigo-400/40 shadow-[0_0_55px_rgba(99,102,241,0.18)]'
+          }`}
+        >
+          {/* Decorative Corner Radial Sheen inside Stage */}
+          <div
+            className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[520px] h-[220px] opacity-30 blur-3xl"
+            style={{
+              background: isCompleted
+                ? won
+                  ? 'radial-gradient(circle, rgba(250,204,21,0.7), transparent 70%)'
+                  : draw
+                    ? 'radial-gradient(circle, rgba(34,211,238,0.65), transparent 70%)'
+                    : 'radial-gradient(circle, rgba(167,139,250,0.6), transparent 70%)'
+                : 'radial-gradient(circle, rgba(56,189,248,0.55), transparent 70%)',
+            }}
+          />
+
+          {/* Hero Outcome Header */}
+          <div className="relative z-10 text-center space-y-2.5 pt-1">
+            <div className="relative inline-flex items-center justify-center">
+              <div
+                className="play-spin-slow absolute w-24 h-24 rounded-full opacity-45"
+                style={{
+                  background: isCompleted
+                    ? won
+                      ? 'conic-gradient(from 0deg, transparent, #facc15, transparent, #f97316, transparent)'
+                      : 'conic-gradient(from 0deg, transparent, #22d3ee, transparent, #a78bfa, transparent)'
+                    : 'conic-gradient(from 0deg, transparent, #38bdf8, transparent, #c084fc, transparent)',
+                }}
+              />
+              <motion.div
+                initial={{ scale: 0.75, rotate: -8 }}
+                animate={{ scale: 1, rotate: 0 }}
+                transition={{ type: 'spring', stiffness: 280, damping: 18 }}
+                className="relative w-16 h-16 rounded-2xl bg-slate-950/90 border border-white/20 flex items-center justify-center text-4xl shadow-2xl"
+              >
+                {!isCompleted ? '⏳' : won ? '🏆' : draw ? '🤝' : '⚔️'}
+              </motion.div>
+            </div>
+
+            <div>
+              <span className="inline-block px-3 py-0.5 rounded-full bg-white/8 border border-white/12 text-[10px] font-black uppercase tracking-[0.22em] text-cyan-300 mb-2">
+                {!isCompleted ? 'Duelo 1v1 • Turno Enviado' : won ? 'Campeão do Duelo' : draw ? 'Empate Técnico' : 'Resultado Final'}
+              </span>
+              <h1
+                className={`text-2xl sm:text-4xl font-black play-display bg-gradient-to-r bg-clip-text text-transparent ${
+                  isCompleted && won
+                    ? 'from-amber-200 via-yellow-300 to-orange-300'
+                    : isCompleted && draw
+                      ? 'from-cyan-200 via-sky-200 to-pink-300'
+                      : 'from-white via-cyan-100 to-violet-200'
+                }`}
+              >
+                {!isCompleted
+                  ? isReadOnly
+                    ? 'Duelo em Andamento'
+                    : 'Seu Turno foi Concluído!'
+                  : won
+                    ? 'Vitória Épica no Duelo!'
+                    : draw
+                      ? 'Empate Equilibrado!'
+                      : 'Duelo Finalizado'}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-300 max-w-lg mx-auto mt-1.5 leading-relaxed">
+                {!isCompleted
+                  ? `Sua pontuação já está travada no placar. Assim que ${
+                      duel.challenger_turn_completed ? duel.challenged_name : duel.challenger_name
+                    } completar o turno, o vencedor será revelado automaticamente!`
+                  : won
+                    ? 'Você superou seu adversário em pontuação! Confira o comparativo detalhado e a revisão das questões abaixo.'
+                    : draw
+                      ? 'Batalha equilibrada até a última questão! Ambos receberam recompensas na arena.'
+                      : 'Ótimo treino! Analise cada explicação abaixo para virar o placar na revanche.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Symmetrical Esports VS Showcase Cards */}
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-stretch gap-4">
+            {sideCards.map((side, sIdx) => {
+              const isCyan = side.accent === 'cyan'
+              const sidePct = Math.round((side.correct / Math.max(1, duel.question_count || 5)) * 100)
+              return (
+                <React.Fragment key={side.key}>
+                  {sIdx === 1 && (
+                    <div className="flex flex-col items-center justify-center gap-2 py-2 px-1">
+                      <div className="relative flex items-center justify-center">
+                        <div className="play-spin-reverse absolute w-16 h-16 rounded-full border border-dashed border-violet-400/50" />
+                        <div className="relative w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-pink-600 border border-white/30 flex items-center justify-center shadow-[0_0_28px_rgba(168,85,247,0.55)]">
+                          <Swords size={22} className="text-white" />
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">VS</span>
+                    </div>
+                  )}
+
+                  <motion.div
+                    initial={{ opacity: 0, x: sIdx === 0 ? -18 : 18 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.4, delay: 0.08 + sIdx * 0.08, ease: 'easeOut' }}
+                    className={`play-subcard rounded-3xl p-5 flex flex-col justify-between gap-4 border h-full relative overflow-hidden transition-all ${
+                      side.isWinner
+                        ? 'border-amber-400/70 bg-gradient-to-b from-amber-500/15 via-slate-900/75 to-slate-950/90 shadow-[0_0_32px_rgba(251,191,36,0.22)]'
+                        : side.turnDone
+                          ? isCyan
+                            ? 'border-cyan-400/35 bg-gradient-to-b from-cyan-500/10 to-slate-950/80'
+                            : 'border-pink-400/35 bg-gradient-to-b from-pink-500/10 to-slate-950/80'
+                          : 'border-white/10 bg-slate-950/65'
+                    }`}
+                  >
+                    {/* Card Role & Status Pill */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full border ${
+                          isCyan
+                            ? 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
+                            : 'bg-pink-500/15 border-pink-400/35 text-pink-200'
+                        }`}
+                      >
+                        {side.roleLabel} {side.isMe ? '• Você' : ''}
+                      </span>
+
+                      {side.isWinner ? (
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] flex items-center gap-1 shadow-md">
+                          <Crown size={11} /> Vencedor
+                        </span>
+                      ) : side.turnDone ? (
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-black text-[10px] flex items-center gap-1">
+                          <CheckCircle2 size={11} /> Concluído
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 font-black text-[10px] flex items-center gap-1 animate-pulse">
+                          <Hourglass size={10} /> Aguardando
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Centered Avatar + Name + Level + Tier */}
+                    <div className="flex flex-col items-center gap-2.5 text-center py-1">
+                      <div className="relative">
+                        <div
+                          className={`absolute -inset-1.5 rounded-[2.25rem] blur-md opacity-45 ${
+                            side.isWinner
+                              ? 'bg-amber-400'
+                              : side.turnDone
+                                ? isCyan
+                                  ? 'bg-cyan-400'
+                                  : 'bg-pink-400'
+                                : 'bg-slate-600'
+                          }`}
+                        />
+                        <AvatarComposer
+                          avatarUrl={side.profile?.selected_avatar_url}
+                          backgroundUrl={side.profile?.selected_background_url}
+                          borderUrl={side.profile?.selected_border_url}
+                          stickerUrls={side.profile?.equipped_sticker_urls}
+                          size="lg"
+                          isFloating={side.isWinner || (!isCompleted && side.turnDone)}
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="font-black text-white text-base leading-snug">{side.name}</div>
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                          <span
+                            className={`text-[11px] font-bold ${isCyan ? 'text-cyan-300' : 'text-pink-300'}`}
+                          >
+                            Nív. {side.profile?.level || 1}
+                          </span>
+                          <TierBadge wins={side.profile?.duel_wins || 0} size="xs" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Mirrored Bottom Telemetry Block (Equal Height for Left & Right!) */}
+                    <div className="w-full pt-3 border-t border-white/10 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="rounded-2xl bg-slate-950/75 border border-white/8 py-2.5 px-3 text-center">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pontos</div>
+                          <div
+                            className={`text-xl font-black tabular-nums mt-0.5 ${
+                              side.revealScore
+                                ? isCyan
+                                  ? 'text-cyan-300'
+                                  : 'text-pink-300'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {side.revealScore ? <AnimatedNumber to={side.score} /> : '—'}
+                          </div>
+                        </div>
+                        <div className="rounded-2xl bg-slate-950/75 border border-white/8 py-2.5 px-3 text-center">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Acertos</div>
+                          <div
+                            className={`text-xl font-black tabular-nums mt-0.5 ${
+                              side.revealScore ? 'text-emerald-300' : 'text-slate-500'
+                            }`}
+                          >
+                            {side.revealScore ? `${side.correct}/${duel.question_count}` : `?/${duel.question_count}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Thin Progress / Pending Indicator Bar */}
+                      <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden border border-white/10">
+                        {side.revealScore ? (
+                          <motion.div
+                            initial={{ width: 0 }}
+                            animate={{ width: `${sidePct}%` }}
+                            transition={{ duration: 0.85, ease: 'easeOut' }}
+                            className={`h-full rounded-full ${
+                              side.isWinner
+                                ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
+                                : isCyan
+                                  ? 'bg-gradient-to-r from-cyan-400 to-sky-400'
+                                  : 'bg-gradient-to-r from-pink-400 to-violet-400'
+                            }`}
+                          />
+                        ) : (
+                          <motion.div
+                            animate={{ x: ['-40%', '140%'] }}
+                            transition={{ duration: 1.8, repeat: Infinity, ease: 'linear' }}
+                            className="h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-amber-400/70 to-transparent"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                </React.Fragment>
+              )
+            })}
+          </div>
+
+          {/* Duel Score Dominance Gauge when completed */}
+          {isCompleted && (
+            <div className="relative z-10 max-w-2xl mx-auto space-y-1.5 pt-1">
+              <div className="flex items-center justify-between text-[11px] font-black">
+                <span className="text-cyan-300">
+                  {duel.challenger_name.split(' ')[0]} ({cPct}%)
+                </span>
+                <span className="text-slate-400 uppercase tracking-widest text-[10px]">Domínio de Pontos</span>
+                <span className="text-pink-300">
+                  {duel.challenged_name.split(' ')[0]} ({100 - cPct}%)
+                </span>
+              </div>
+              <div className="h-3 w-full rounded-full bg-pink-500/45 overflow-hidden border border-white/12 p-0.5">
+                <motion.div
+                  initial={{ width: '50%' }}
+                  animate={{ width: `${cPct}%` }}
+                  transition={{ duration: 0.9, ease: 'easeOut' }}
+                  className="h-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-violet-500 rounded-full shadow-[0_0_12px_rgba(34,211,238,0.5)]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* 4-Column Telemetry & Reward Bento Strip */}
+          {myAns.length > 0 && (
+            <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-3.5 text-center space-y-1">
+                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center justify-center gap-1">
+                  <Target size={12} className="text-cyan-400" /> Precisão
+                </div>
+                <div className="text-xl font-black text-cyan-200 tabular-nums">{myStats.accuracy}%</div>
+              </div>
+              <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-3.5 text-center space-y-1">
+                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center justify-center gap-1">
+                  <Flame size={12} className="text-orange-400" /> Melhor Combo
+                </div>
+                <div className="text-xl font-black text-orange-200 tabular-nums">{myStats.maxStreak}x</div>
+              </div>
+              <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-3.5 text-center space-y-1">
+                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center justify-center gap-1">
+                  <Clock size={12} className="text-emerald-400" /> Tempo Médio
+                </div>
+                <div className="text-xl font-black text-emerald-200 tabular-nums">{myStats.avgTimeUsed}s</div>
+              </div>
+              <div className="rounded-2xl bg-gradient-to-br from-violet-500/20 to-amber-500/15 border border-violet-400/35 p-3.5 text-center space-y-1">
+                <div className="text-[10px] font-black uppercase tracking-wider text-violet-200 flex items-center justify-center gap-1">
+                  <Sparkles size={12} className="text-amber-300" /> {isCompleted ? 'Recompensas' : 'Prêmio Vitória'}
+                </div>
+                {isCompleted && estimatedRewards ? (
+                  <div className="text-sm sm:text-base font-black text-amber-200 tabular-nums">
+                    +<AnimatedNumber to={estimatedRewards.xpEarned} /> XP • +
+                    <AnimatedNumber to={estimatedRewards.coinsEarned} /> 🪙
+                  </div>
+                ) : (
+                  <div className="text-sm sm:text-base font-black text-amber-200 tabular-nums">
+                    Até +{potentialWinXp || 180} XP 🏆
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Per-Question Tactical Strip (Visible immediately, even before rival plays — zero spoilers!) */}
+          {myAns.length > 0 && (
+            <div className="relative z-10 rounded-2xl bg-slate-950/55 border border-white/10 p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-slate-300">
+                <span>Mapa das Suas {myAns.length} Questões</span>
+                <span className="text-emerald-300">{myStats.correctCount} acertos</span>
+              </div>
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                {myAns.map((a, idx) => (
+                  <div
+                    key={`${a.questionId}-${idx}`}
+                    className={`rounded-xl px-2 py-2 border text-center transition-all ${
+                      a.isCorrect
+                        ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                        : a.shieldActivated
+                          ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                          : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                    }`}
+                  >
+                    <div className="text-[10px] font-black uppercase opacity-80">Q{idx + 1}</div>
+                    <div className="text-xs font-black mt-0.5">
+                      {a.isCorrect ? `+${a.pointsEarned}` : a.shieldActivated ? '🛡️' : '0 pts'}
+                    </div>
+                    <div className="text-[9px] opacity-75">{a.timeUsed}s</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Unified Action CTA Row */}
+          <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl mx-auto pt-1">
+            <button
+              type="button"
+              onClick={() => router.push(backUrl)}
+              className="play-power-sheen py-3.5 px-6 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:brightness-110 text-white font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-violet-950/50 cursor-pointer transition-all"
+            >
+              <Trophy size={16} /> Ver Meus Duelos
+            </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() => router.push(soloUrl)}
+                className="py-3.5 px-6 rounded-2xl bg-slate-900/90 border border-white/15 hover:border-cyan-400/50 text-white font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <Zap size={16} className="text-cyan-400" />
+                {isCompleted ? 'Jogar Treino Solo' : 'Treinar Solo Enquanto Espera'}
+              </button>
+            )}
+          </div>
+        </motion.div>
+
+        {/* Completed Question-by-Question Breakdown */}
+        {isCompleted && myAns.length > 0 && (
+          <div className="play-card rounded-3xl p-5 sm:p-6 space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowReview(v => !v)}
+              className="w-full flex items-center justify-between text-left cursor-pointer"
+            >
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-white play-display">
+                  Revisão Pedagógica & Comparativo
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Confira suas respostas, pontuação detalhada, poderes usados e explicações da IA.
+                </p>
+              </div>
+              <span className="p-2 rounded-xl bg-white/5 text-slate-300">
+                {showReview ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+              </span>
+            </button>
+
+            {showReview && (
+              <div className="space-y-3 pt-2">
+                {myAns.map((ans, idx) => {
+                  const qObj = qLookup.get(ans.questionId)
+                  const oppEntry = (isChallenger ? dAns : cAns).find(o => o.questionId === ans.questionId)
+                  const correctOpt = qObj?.options?.find((o: any) => o.id === qObj.correctOptionId)
+                  const chosenOpt = qObj?.options?.find((o: any) => o.id === ans.selectedOptionId)
+
+                  return (
+                    <div
+                      key={`${ans.questionId}-${idx}`}
+                      className="play-subcard rounded-2xl p-4 space-y-2.5 border border-white/10"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-black text-slate-300">
+                          Questão {idx + 1} • {ans.timeUsed}s
+                        </span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {ans.shieldActivated && (
+                            <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-black text-cyan-200">
+                              🛡️ Escudo salvou combo
+                            </span>
+                          )}
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-black flex items-center gap-1 ${
+                              ans.isCorrect
+                                ? 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-200'
+                                : 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+                            }`}
+                          >
+                            {ans.isCorrect ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                            Você: {ans.pointsEarned} pts
+                          </span>
+                          {oppEntry && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                                oppEntry.isCorrect
+                                  ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-300'
+                                  : 'bg-slate-900 border-white/10 text-slate-400'
+                              }`}
+                            >
+                              Rival: {oppEntry.pointsEarned} pts
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <QuestionStemWithImages
+                        questionText={qObj?.questionText || 'Questão do duelo'}
+                        questionImages={qObj?.questionImages}
+                        variant="preview"
+                        textClassName="text-sm font-bold text-white leading-snug"
+                      />
+
+                      {ans.isCorrect && ans.pointsEarned > 0 && (
+                        <ScoreFormulaNote
+                          compact
+                          pointsEarned={ans.pointsEarned}
+                          speedBonus={ans.speedBonus}
+                          streakBonus={ans.streakBonus}
+                          comboMultiplier={ans.comboMultiplier}
+                          burnBonusPct={ans.energyBurnBonus}
+                        />
+                      )}
+
+                      {!ans.isCorrect && chosenOpt && (
+                        <div className="text-xs text-rose-300 space-y-1">
+                          <span>Sua escolha:</span>
+                          <QuestionOptionContent opt={chosenOpt} textClassName="font-bold inline" imageClassName="max-h-20" />
+                        </div>
+                      )}
+                      {correctOpt && (
+                        <div className="text-xs text-emerald-300 space-y-1">
+                          <span>Resposta correta:</span>
+                          <QuestionOptionContent opt={correctOpt} textClassName="font-bold inline" imageClassName="max-h-20" />
+                        </div>
+                      )}
+                      {qObj?.explanation && (
+                        <p className="text-xs text-slate-300 bg-slate-950/60 rounded-xl p-2.5 border border-white/10">
+                          💡 {qObj.explanation}
+                        </p>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const q = questions[qIdx]
+  if (!q) return null
+
+  const comboMult = calcComboMultiplier(streak)
+  const urgentTimeLeft =
+    !locked && !freezePaused && !introActive && !feedbackState && timeLeft > 0 && timeLeft <= 10
+      ? timeLeft
+      : 0
+
+  return (
+    <div className="min-h-screen max-w-7xl mx-auto p-3 sm:p-6 relative">
+      <ArenaAmbientBackdrop
+        danger={urgentTimeLeft > 0}
+        urgentTimeLeft={urgentTimeLeft}
+        frozen={freezePaused}
+      />
+
+      {currentIntroKey && (
+        <QuestionIntroSplash
+          key={currentIntroKey}
+          questionKey={currentIntroKey}
+          questionNumber={qIdx + 1}
+          totalQuestions={questions.length}
+          subtitle={themeObj.label}
+          modeLabel="⚔️ Duelo 1x1"
+          onComplete={handleIntroComplete}
+        />
+      )}
+
+      {/* Screen-wide animated VFX & feedback */}
+      <PowerEffectsOverlay
+        burstPower={burstPower}
+        burstKey={burstKey}
+        flashPower={flashPower}
+        bannerMessage={bannerMessage}
+        freezeActive={freezePaused}
+        shieldActive={shieldActive}
+        turboRemaining={turboRemaining}
+        burnBonusPct={burnBonusPct}
+        secondChanceArmed={secondChanceArmed}
+      />
+
+      <AnswerFeedbackOverlay
+        feedback={feedbackState?.type || null}
+        shieldAbsorbed={feedbackState?.shieldAbsorbed}
+        correctAnswerText={feedbackState?.correctAnswerText}
+        correctAnswerImageUrl={feedbackState?.correctAnswerImageUrl}
+        explanation={feedbackState?.explanation}
+        points={feedbackState?.points}
+        speedBonus={feedbackState?.speedBonus}
+        streakBonus={feedbackState?.streakBonus}
+        comboMultiplier={feedbackState?.comboMultiplier}
+        burnBonusPct={feedbackState?.burnBonusPct}
+        streakCount={feedbackState?.streakCount}
+        manualAdvance={true}
+        nextLabel={qIdx + 1 >= questions.length ? 'Ver Resultado Final' : 'Próxima Questão'}
+        onDismiss={advanceAfterFeedback}
+      />
+
+      <ArenaKineticStage impactKey={burstKey} className="flex flex-col gap-4">
+      {/* Top Navigation & Centralized Cinematic VS Arena Header */}
+      <DuelMatchHeader
+        onBack={() => router.push(backUrl)}
+        themeEmoji={themeObj.emoji}
+        themeLabel={themeObj.label}
+        difficultyLabel={diffMeta.label}
+        difficultyClass={diffMeta.cls}
+        myProfile={myProfile}
+        oppProfile={oppProfile}
+        fallbackMyName={isChallenger ? duel.challenger_name : duel.challenged_name}
+        fallbackOppName={isChallenger ? duel.challenged_name : duel.challenger_name}
+        totalPoints={totalPoints}
+        streak={streak}
+        oppTurnDone={oppTurnDone}
+        questionIndex={qIdx}
+        totalQuestions={questions.length}
+        questionStatuses={questionStatuses}
+      />
+
+      {/* Main 2-Column Cockpit */}
+      <div className="grid grid-cols-1 lg:grid-cols-[295px_1fr] gap-4 items-start">
+        {/* Left Tactical Rail */}
+        <aside className="hidden lg:flex flex-col gap-4 sticky top-4">
+          <div className="play-card rounded-3xl p-4 space-y-4 border border-white/12">
+            <div className="flex items-center gap-3">
+              <AvatarComposer
+                avatarUrl={myProfile?.selected_avatar_url}
+                backgroundUrl={myProfile?.selected_background_url}
+                borderUrl={myProfile?.selected_border_url}
+                stickerUrls={myProfile?.equipped_sticker_urls}
+                size="md"
+                isFloating
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="text-sm font-black text-white truncate">
+                  {myProfile?.display_name || 'Competidor'}
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] font-bold text-cyan-300">Nív. {myProfile?.level || 1}</span>
+                  <TierBadge wins={myProfile?.duel_wins || 0} size="xs" />
+                </div>
+                {myProfile?.serie && (
+                  <div className="text-[10px] font-semibold text-slate-400 truncate">{myProfile.serie}</div>
+                )}
+              </div>
+            </div>
+
+            {/* Segmented Duel Question Progress */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-300">
+                <span>Progresso do Turno</span>
+                <span>
+                  {qIdx + 1}/{questions.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {questions.map((_, i) => {
+                  const st = questionStatuses[i] || 'pending'
+                  const isCur = i === qIdx
+                  return (
+                    <div
+                      key={i}
+                      className={`h-2 flex-1 rounded-full transition-all ${
+                        st === 'correct'
+                          ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]'
+                          : st === 'shield'
+                            ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.6)]'
+                            : st === 'wrong'
+                              ? 'bg-rose-500'
+                              : isCur
+                                ? 'bg-violet-400 animate-pulse'
+                                : 'bg-slate-800'
+                      }`}
+                    />
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Telemetry Boxes */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <div className="rounded-2xl bg-slate-950/75 border border-white/10 p-2.5 text-center">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">Pontos</div>
+                <div className="text-base font-black text-cyan-300 tabular-nums">{totalPoints}</div>
+              </div>
+              <div className="rounded-2xl bg-slate-950/75 border border-white/10 p-2.5 text-center">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">Combo</div>
+                <div className="text-base font-black text-orange-300 tabular-nums flex items-center justify-center gap-0.5">
+                  <Flame size={13} /> {streak}x
+                </div>
+              </div>
+              <div className="rounded-2xl bg-slate-950/75 border border-white/10 p-2.5 text-center">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">Acertos</div>
+                <div className="text-base font-black text-emerald-300 tabular-nums">{totalCorrect}</div>
+              </div>
+            </div>
+
+            {comboMult > 1 && (
+              <div className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500/20 to-amber-500/15 border border-orange-400/40 text-[11px] font-black text-orange-200 text-center">
+                Multiplicador ativo: {comboMult.toFixed(1)}x pontos!
+              </div>
+            )}
+          </div>
+
+          {/* 8 Tactical Powers Rail */}
+          <div className="play-card rounded-3xl p-4 border border-white/12">
+            <div className="text-xs font-black uppercase tracking-wider text-slate-300 mb-3 flex items-center gap-1.5">
+              <Sparkles size={14} className="text-amber-300" /> Arsenal de Poderes
+            </div>
+            <PowerDeck
+              energy={energy}
+              usedPowers={usedPowers}
+              activePowers={activePowersList}
+              disabledAll={introActive || locked || Boolean(feedbackState) || isTimeExpired}
+              hasReserve={hasReserve && !reserveUsed}
+              allowedPowerIds={duelAllowedPowers}
+              variant="rail"
+              onActivate={activatePower}
+            />
+          </div>
+        </aside>
+
+        {/* Right Battle Stage */}
+        <main className="flex flex-col gap-4">
+          <HeroTimerBar timeLeft={timeLeft} maxTime={maxTimeForQ} freezeActive={freezePaused} />
+
+          {/* Mobile Power Bar */}
+          <div className="lg:hidden play-card rounded-2xl p-3.5 border border-white/12">
+            <div className="flex items-center justify-between gap-2 mb-2.5 text-xs font-bold text-slate-200">
+              <span className="flex items-center gap-1.5 text-cyan-300 font-black">
+                <Trophy size={13} /> {totalPoints} pts
+              </span>
+              <span className="flex items-center gap-1 text-orange-300 font-black">
+                <Flame size={13} /> Combo {streak}x
+              </span>
+              <span className="text-emerald-300 font-black">
+                {totalCorrect}/{questions.length} acertos
+              </span>
+            </div>
+            <PowerDeck
+              energy={energy}
+              usedPowers={usedPowers}
+              activePowers={activePowersList}
+              disabledAll={introActive || locked || Boolean(feedbackState) || isTimeExpired}
+              hasReserve={hasReserve && !reserveUsed}
+              allowedPowerIds={duelAllowedPowers}
+              variant="bar"
+              onActivate={activatePower}
+            />
+          </div>
+
+          {/* Question Card */}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={q.id}
+              initial={{ opacity: 0, y: 12, scale: 0.99 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.24 }}
+              className="play-card rounded-3xl p-5 sm:p-8 space-y-5 relative overflow-hidden border border-white/15"
+            >
+              <QuestionAuraLayer
+                freezeActive={freezePaused}
+                shieldActive={shieldActive}
+                burnBonusPct={burnBonusPct}
+                turboRemaining={turboRemaining}
+                secondChanceAvailable={secondChanceArmed}
+              />
+
+              {/* Watermark Index */}
+              <div className="absolute top-3 right-6 text-7xl sm:text-8xl font-black text-white/[0.04] play-display select-none pointer-events-none">
+                {String(qIdx + 1).padStart(2, '0')}
+              </div>
+
+              {/* Active Buff Chips + Question Header */}
+              <div className="relative z-20 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="px-3 py-1 rounded-full bg-violet-500/20 border border-violet-400/35 text-xs font-black text-violet-200">
+                    Questão {qIdx + 1} de {questions.length}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {secondChanceArmed && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-400/45 text-[11px] font-black text-orange-200">
+                        <Hourglass size={12} /> 2ª Chance Armada
+                      </span>
+                    )}
+                    {shieldActive && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-400/45 text-[11px] font-black text-cyan-200">
+                        <Shield size={12} /> Escudo Ativo
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <ActiveBuffChips
+                  freezeActive={freezePaused}
+                  shieldActive={shieldActive}
+                  burnBonusPct={burnBonusPct}
+                  turboRemaining={turboRemaining}
+                  secondChanceAvailable={secondChanceArmed}
+                />
+
+                <QuestionStemWithImages
+                  questionText={q.questionText}
+                  questionImages={q.questionImages}
+                  variant="room-player"
+                  textClassName="text-xl sm:text-2xl font-extrabold text-white leading-snug pr-8"
+                />
+              </div>
+
+              {/* Pedagogical Hint if activated */}
+              {hintText && (
+                <div className="relative z-20">
+                  <HintCallout hintText={hintText} />
+                </div>
+              )}
+
+              {/* Tactile Answer Options Grid */}
+              <TimedOutOptionsStage
+                timedOut={Boolean(isTimeExpired && !feedbackState)}
+                title="Tempo esgotado!"
+                subtitle="A areia acabou! Não é mais possível selecionar as alternativas."
+                badgeLabel="Tempo Esgotado • Alternativas Travadas"
+                footer={
+                  !locked ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearTimeoutSubmitDelay()
+                        void handleAnswer('timeout_skip')
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 hover:brightness-110 text-white text-xs font-black cursor-pointer shadow-lg"
+                    >
+                      Ver Gabarito e Explicação →
+                    </button>
+                  ) : null
+                }
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {q.options.map((opt: any, idx: number) => {
+                    const isEliminated = eliminatedIds.includes(opt.id)
+                    const isSelected = selectedId === opt.id
+                    const isCorrectOpt = revealedCorrectId === opt.id
+                    const showResult = Boolean(revealedCorrectId)
+                    const spanOdd = q.options.length % 2 === 1 && idx === q.options.length - 1 ? 'sm:col-span-2' : ''
+                    return (
+                      <KineticOptionTile
+                        key={opt.id}
+                        opt={opt}
+                        idx={idx}
+                        shape={SHAPES[idx % 5]}
+                        disabled={introActive || locked || isTimeExpired}
+                        isEliminated={isEliminated}
+                        isSelected={isSelected}
+                        isCorrect={isCorrectOpt}
+                        showResult={showResult}
+                        spanOdd={Boolean(spanOdd)}
+                        onSelect={handleAnswer}
+                      />
+                    )
+                  })}
+                </div>
+              </TimedOutOptionsStage>
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+      </ArenaKineticStage>
+    </div>
+  )
+}
+
+export default function TurnDuelGamePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <Loader2 className="animate-spin text-violet-400" size={40} />
+        </div>
+      }
+    >
+      <TurnDuelGameInner />
+    </Suspense>
+  )
+}

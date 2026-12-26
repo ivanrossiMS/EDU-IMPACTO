@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 import { clearAuthGuardCache } from '@/lib/server/authGuard'
+import { GUARDIAN_PLAY_COOKIE } from '@/lib/impacto-play/serverAuth'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,6 +58,7 @@ export async function GET(request: NextRequest) {
     }
   })
   response.cookies.set('edu_keep_connected', '', { maxAge: 0, expires: new Date(0), path: '/' })
+  response.cookies.set(GUARDIAN_PLAY_COOKIE, '', { maxAge: 0, expires: new Date(0), path: '/', sameSite: 'lax' })
   response.cookies.set('edu_logout_pending_barrier', '1', { maxAge: 86400, path: '/', sameSite: 'lax' })
 
   return response
@@ -113,6 +115,7 @@ export async function POST(request: NextRequest) {
     }
   })
   response.cookies.set('edu_keep_connected', '', { maxAge: 0, expires: new Date(0), path: '/' })
+  response.cookies.set(GUARDIAN_PLAY_COOKIE, '', { maxAge: 0, expires: new Date(0), path: '/', sameSite: 'lax' })
   response.cookies.set('edu_logout_pending_barrier', '1', { maxAge: 86400, path: '/', sameSite: 'lax' })
 
   return response

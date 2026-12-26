@@ -26,6 +26,8 @@ import { issueIrpfDeclarationsForCpf } from './irpfService'
 import { issueIsaacPaymentLinksForFamily } from './paymentLinkService'
 import { inspectFamilyAccessContacts, updateFamilyAccessContact } from './contactUpdateService'
 import { addStudentGuardianFromChat, inspectStudentsForAddGuardian } from './addGuardianService'
+import { queryLinkedStudentsAttendance } from './attendanceQueryService'
+import { queryStudentSairSozinhoPermission } from './saidaSozinhoQueryService'
 import { sendWhatsAppMediaMessage, sendWhatsAppTextMessage } from './whatsappCloud'
 
 export interface AiTurnResult {
@@ -312,7 +314,15 @@ REGRAS CRÍTICAS DE SEGURANÇA, VERACIDADE E LGPD (OBRIGATÓRIO):
       ? 'NUNCA conceda, prometa ou negocie descontos fora das campanhas e convênios oficiais retornados por consultar_valores_matriculas. Se a família pedir desconto especial/bolsa personalizada, transfira cordialmente para o departamento Comercial & Matrículas.'
       : 'Informe os descontos vigentes e encaminhe negociações especiais ao time comercial.'
   }
-3. LGPD & PRIVACIDADE: NUNCA informe notas, boletins, faltas, ocorrências disciplinares, CPF completo, endereço ou dados médicos de nenhum aluno ou responsável pelo WhatsApp. Se pedirem notas ou informações pedagógicas sigilosas, oriente o acesso pela Agenda Digital ou transfira para Secretaria/Financeiro.${
+3. LGPD & PRIVACIDADE: NUNCA informe notas, boletins, ocorrências disciplinares, CPF completo, endereço ou dados médicos de nenhum aluno ou responsável pelo WhatsApp. Se pedirem notas ou boletins, oriente o acesso pela Agenda Digital ou transfira para Secretaria/Financeiro.${
+    cfg.allowConsultAttendance !== false
+      ? '\n   - FREQUÊNCIA E PRESENÇA NO COLÉGIO (/frequencia): Quando os pais perguntarem se o aluno está no colégio, se foi hoje, horário de entrada/saída, como foi a entrada (catraca, manual, totem) ou se teve falta/falta justificada: SOMENTE consulte e informe se "Responsável Financeiro identificado pelo telefone" abaixo for SIM! Se for NÃO, NUNCA consulte nem revele informações de frequência — explique educadamente que, por segurança e LGPD, essa consulta só funciona pelo WhatsApp/telefone cadastrado do responsável (ou pela Agenda Digital). Quando for SIM, chame consultar_frequencia_presenca_aluno imediatamente e informe de forma clara: se o aluno está ou não no colégio no momento, o status do dia (Presente, Falta, Falta Justificada + justificativa, ou Sem registro), o horário e método de entrada (ex.: Catraca iDFace, Manual, Totem) e, quando houver, o horário, método e responsável da saída (ou informe que ainda não há saída registrada).'
+      : ' NUNCA informe faltas pelo WhatsApp.'
+  }${
+    cfg.allowConsultSairSozinho !== false
+      ? '\n   - AUTORIZAÇÃO PARA SAIR SOZINHO(A): Quando os pais perguntarem se o aluno tem permissão/autorização para sair sozinho da escola: SOMENTE consulte e informe se "Responsável Financeiro identificado pelo telefone" abaixo for SIM! Se for NÃO, NUNCA revele a permissão — explique educadamente que, por segurança e LGPD, essa verificação só está disponível quando o contato é feito pelo WhatsApp/telefone cadastrado do responsável (ou no app Impacto Edu / Secretaria). Quando for SIM, chame consultar_autorizacao_saida_sozinho imediatamente e informe claramente se o aluno está AUTORIZADO ou NÃO AUTORIZADO a sair sozinho, citando quem assinou/registrou, quando, origem (App Impacto Edu ou Secretaria) e protocolo quando disponíveis, além de eventuais autorizações especiais vigentes hoje e como alterar pelo aplicativo.'
+      : ''
+  }${
     cfg.allowIssueIrpf !== false
       ? '\n   - DECLARAÇÃO DE IMPOSTO DE RENDA (IRPF): Quando a família solicitar Declaração de IRPF, NÃO recuse. Se o responsável JÁ estiver identificado pelo telefone abaixo, chame emitir_declaracao_irpf_responsavel imediatamente sem precisar pedir CPF. Se não estiver identificado pelo telefone, peça o CPF (11 dígitos) do *Responsável Financeiro* primeiro. NUNCA repita o CPF completo na resposta.'
       : ''
@@ -739,6 +749,54 @@ function getAiTools(cfg: AtendimentoAIConfig): OpenAIToolDef[] {
             },
           },
           required: ['confirmado_pelo_usuario'],
+        },
+      },
+    })
+  }
+
+  if (cfg.allowConsultAttendance !== false) {
+    tools.push({
+      type: 'function',
+      function: {
+        name: 'consultar_frequencia_presenca_aluno',
+        description:
+          'Consulta no módulo de Frequência (/frequencia, catraca iDFace e portaria/saídas) se o aluno está no colégio, status de presença/falta/falta justificada, horário e forma da entrada (catraca, manual, totem) e horário/forma/responsável da saída. USO RESTRITO: só funciona quando o responsável estiver identificado pelo telefone cadastrado.',
+        parameters: {
+          type: 'object',
+          properties: {
+            aluno_nome_ou_id: {
+              type: 'string',
+              description: 'Nome ou ID do aluno caso deseje filtrar um filho específico (opcional; se omitido retorna todos os alunos vinculados).',
+            },
+            data: {
+              type: 'string',
+              description: 'Data específica no formato YYYY-MM-DD, DD/MM/YYYY, "hoje" ou "ontem" (opcional; padrão hoje).',
+            },
+            mes: {
+              type: 'string',
+              description: 'Mês opcional para resumo do período (ex: "2026-12" ou "dezembro").',
+            },
+          },
+        },
+      },
+    })
+  }
+
+  if (cfg.allowConsultSairSozinho !== false) {
+    tools.push({
+      type: 'function',
+      function: {
+        name: 'consultar_autorizacao_saida_sozinho',
+        description:
+          'Verifica no sistema se o(s) aluno(s) vinculado(s) têm autorização ativa para sair sozinho(a) da escola, exibindo status atual, dados do comprovante assinado (assinante, data/hora, origem, protocolo) e eventuais autorizações especiais vigentes hoje. USO RESTRITO: só funciona quando o responsável estiver identificado pelo telefone cadastrado.',
+        parameters: {
+          type: 'object',
+          properties: {
+            aluno_nome_ou_id: {
+              type: 'string',
+              description: 'Nome ou ID do aluno caso deseje filtrar um filho específico (opcional; se omitido verifica todos os alunos vinculados).',
+            },
+          },
         },
       },
     })
@@ -1601,6 +1659,46 @@ export async function processConversationAiTurn(
               : `Cadastro responsável (${addRes.status})`,
           })
           return addRes
+        }
+
+        if (fnName === 'consultar_frequencia_presenca_aluno') {
+          const attRes = await queryLinkedStudentsAttendance({
+            identifiedResponsavelId: identifiedResponsavelId || conv.contact?.responsavel_id || null,
+            senderPhoneE164: conv.phone_e164,
+            isSimulator: Boolean(options?.isSimulator),
+            alunoNomeOuId: args.aluno_nome_ou_id ? String(args.aluno_nome_ou_id) : null,
+            data: args.data ? String(args.data) : null,
+            mes: args.mes ? String(args.mes) : null,
+            conversationId,
+            assistantName: cfg.assistantName,
+          })
+
+          toolCallsExecuted.push({
+            name: fnName,
+            summary: attRes.ok
+              ? `Frequência consultada (${attRes.alunos?.length || 0} aluno(s) · ${attRes.dataConsultada})`
+              : `Frequência (${attRes.status})`,
+          })
+          return attRes
+        }
+
+        if (fnName === 'consultar_autorizacao_saida_sozinho') {
+          const sairRes = await queryStudentSairSozinhoPermission({
+            identifiedResponsavelId: identifiedResponsavelId || conv.contact?.responsavel_id || null,
+            senderPhoneE164: conv.phone_e164,
+            isSimulator: Boolean(options?.isSimulator),
+            alunoNomeOuId: args.aluno_nome_ou_id ? String(args.aluno_nome_ou_id) : null,
+            conversationId,
+            assistantName: cfg.assistantName,
+          })
+
+          toolCallsExecuted.push({
+            name: fnName,
+            summary: sairRes.ok
+              ? `Saída sozinho verificada (${sairRes.alunos?.map((a: any) => `${a.nome}: ${a.autorizadoSairSozinho ? 'Autorizado' : 'Não autorizado'}`).join(', ')})`
+              : `Saída sozinho (${sairRes.status})`,
+          })
+          return sairRes
         }
 
         if (fnName === 'transferir_para_atendimento_humano') {

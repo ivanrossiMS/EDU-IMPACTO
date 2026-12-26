@@ -1,0 +1,13 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="cosmicFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#c084fc" />
+      <stop offset="50%" stop-color="#ec4899" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="68" fill="none" stroke="url(#cosmicFrame)" stroke-width="20" />
+  <rect x="29" y="29" width="454" height="454" rx="54" fill="none" stroke="#f0abfc" stroke-opacity="0.65" stroke-width="4" />
+  <circle cx="52" cy="52" r="9" fill="#f0abfc" />
+  <circle cx="460" cy="460" r="9" fill="#67e8f9" />
+</svg>

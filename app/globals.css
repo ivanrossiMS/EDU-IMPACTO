@@ -157,10 +157,10 @@
   color: hsl(var(--text-muted));
 }
 
-[data-theme='light'] .form-input:not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.rfid-discrete-input):not(#test-rfid-input),
-[data-theme='light'] input:not([type="checkbox"]):not([type="radio"]):not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.rfid-discrete-input):not(#test-rfid-input),
-[data-theme='light'] select:not(.login-wrapper *):not(.login-card *):not(.auth-card *),
-[data-theme='light'] textarea:not(.login-wrapper *):not(.login-card *):not(.auth-card *) {
+[data-theme='light'] .form-input:not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *):not(.rfid-discrete-input):not(#test-rfid-input),
+[data-theme='light'] input:not([type="checkbox"]):not([type="radio"]):not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *):not(.rfid-discrete-input):not(#test-rfid-input),
+[data-theme='light'] select:not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *),
+[data-theme='light'] textarea:not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *) {
   background: white !important;
   border-color: hsl(var(--border-default)) !important;
   color: #0f172a !important;
@@ -262,12 +262,12 @@
   color: #0f172a !important;
 }
 
-[data-theme='light'] h1:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *),
-[data-theme='light'] h2:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *),
-[data-theme='light'] h3:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *),
-[data-theme='light'] h4:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *),
-[data-theme='light'] h5:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *),
-[data-theme='light'] h6:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *) {
+[data-theme='light'] h1:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *):not(.play-root *),
+[data-theme='light'] h2:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *):not(.play-root *),
+[data-theme='light'] h3:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *):not(.play-root *),
+[data-theme='light'] h4:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *):not(.play-root *),
+[data-theme='light'] h5:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *):not(.play-root *),
+[data-theme='light'] h6:not(.notification-popover-content *):not(.sidebar-dark *):not(.credimpacto-sidebar *):not(.login-wrapper *):not(.auth-card *):not(.play-root *) {
   color: #0f172a;
 }
 
@@ -282,10 +282,10 @@
 [data-theme='light'] .form-label:not(.login-wrapper *):not(.login-card *):not(.auth-card *) {
   color: #0f172a !important;
 }
-[data-theme='light'] th {
+[data-theme='light'] th:not(.play-root *) {
   color: #0f172a !important;
 }
-[data-theme='light'] td {
+[data-theme='light'] td:not(.play-root *) {
   color: #0f172a;
 }
 [data-theme='light'] .btn-ghost {
@@ -1307,16 +1307,16 @@ select option {
     padding-bottom: 4px;
     box-shadow: inset -10px 0 10px -10px rgba(0,0,0,0.1); /* Indicador sutil de scroll */
   }
-  table { 
+  table:not(.play-root *) { 
     min-width: max-content; /* Força scroll horizontal ao invés de espremer o texto */
   }
-  th, td { 
+  th:not(.play-root *), td:not(.play-root *) { 
     padding: 14px 16px !important; 
     white-space: nowrap !important;
     font-size: 13px !important;
   }
-  td:first-child, th:first-child { scroll-snap-align: start; padding-left: 20px !important; }
-  td:last-child, th:last-child { padding-right: 20px !important; }
+  td:not(.play-root *):first-child, th:not(.play-root *):first-child { scroll-snap-align: start; padding-left: 20px !important; }
+  td:not(.play-root *):last-child, th:not(.play-root *):last-child { padding-right: 20px !important; }
 
   /* ── Cards & KPI ── */
   .card, .kpi-card, .chart-container { 

@@ -1,0 +1,138 @@
+import { NextResponse } from 'next/server'
+import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
+import { getQuestionsForMatch, sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
+import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
+import { normalizeMatchPowerConfig, saveMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
+import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
+import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import type { PlayDifficulty, PlayTheme } from '@/lib/impacto-play/types'
+
+export const dynamic = 'force-dynamic'
+
+export async function POST(request: Request) {
+  const { actor, errorResponse } = await resolvePlayActor(request)
+  if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isGuardianReadOnly) {
+    return NextResponse.json(
+      { error: 'Responsáveis têm acesso de acompanhamento. Peça ao aluno para jogar na conta dele!' },
+      { status: 403 }
+    )
+  }
+
+  if (actor.isStaff) {
+    return NextResponse.json(
+      { error: 'Perfis docentes e administrativos não participam do modo jogador (Treino Solo).' },
+      { status: 403 }
+    )
+  }
+
+  try {
+    const cfg = await getImpactoPlayConfig()
+    if (!actor.isStaff && !cfg.rules.soloEnabled) {
+      return NextResponse.json(
+        { error: 'O Treino Solo está temporariamente pausado pela coordenação.' },
+        { status: 403 }
+      )
+    }
+
+    const body = await request.json().catch(() => ({}))
+    const theme = (body.theme || 'aleatorio') as PlayTheme
+    const difficulty = (body.difficulty || 'medium') as PlayDifficulty
+    const questionCount = Math.min(10, Math.max(5, Number(body.questionCount || cfg.rules.defaultQuestionCount || 8))) as 5 | 8 | 10
+    const governedPowerInput = applyRulesToPowerSelection(
+      { powersEnabled: body.powersEnabled, allowedPowers: body.allowedPowers },
+      cfg,
+      actor.isStaff
+    )
+    const powerConfig = normalizeMatchPowerConfig({
+      powersEnabled: governedPowerInput.powersEnabled,
+      allowedPowers: governedPowerInput.allowedPowers,
+      mode: 'solo',
+    })
+
+    const profile = await ensurePlayProfile(actor)
+    const sb = getAdminClient()
+
+    // Fetch questionCount + 1 reserve for Swap power
+    const fullQuestions = await getQuestionsForMatch({
+      theme,
+      difficulty,
+      count: questionCount + 1,
+      playerId: actor.playerId,
+      grade: actor.serie || profile.serie || '6º Ano',
+      includeSimulados: theme === 'simulados',
+      mode: 'solo',
+    })
+
+    const mainQuestions = fullQuestions.slice(0, questionCount)
+    const reserveQuestion = fullQuestions[questionCount] || null
+
+    const { data: duel, error } = await sb
+      .from('play_duels')
+      .insert({
+        mode: 'solo',
+        challenger_id: actor.playerId,
+        challenger_name: actor.displayName,
+        theme,
+        difficulty,
+        question_count: mainQuestions.length,
+        status: 'active',
+      })
+      .select('*')
+      .single()
+
+    if (error || !duel) {
+      throw new Error(error?.message || 'Falha ao criar partida solo.')
+    }
+
+    const questionRows = fullQuestions.map((q, idx) => ({
+      duel_id: duel.id,
+      sort_order: idx,
+      question_text: q.questionText,
+      options: packOptionsWithQuestionImages(q.options, q.questionImages),
+      hint: q.hint || '',
+      explanation: q.explanation || '',
+      bank_question_id: q.bankQuestionId || null,
+    }))
+
+    const { data: insertedQs, error: qErr } = await sb
+      .from('play_duel_questions')
+      .insert(questionRows)
+      .select('*')
+      .order('sort_order', { ascending: true })
+
+    if (qErr || !insertedQs) {
+      throw new Error(qErr?.message || 'Falha ao registrar questões da partida.')
+    }
+
+    const sanitizedMain = insertedQs.slice(0, mainQuestions.length).map((row: any) =>
+      sanitizeQuestionForClient({
+        id: row.id,
+        questionText: row.question_text,
+        options: row.options,
+        sortOrder: row.sort_order,
+      })
+    )
+
+    const reserveRow = reserveQuestion ? insertedQs[mainQuestions.length] : null
+
+    await saveMatchPowerConfig(sb, 'play_duels', duel.id, powerConfig, 'solo')
+
+    return NextResponse.json({
+      duelId: duel.id,
+      theme,
+      difficulty,
+      questionCount: sanitizedMain.length,
+      timePerQuestion: cfg.rules.defaultTimePerQuestion,
+      hasReserve: Boolean(reserveRow),
+      powersEnabled: powerConfig.powersEnabled,
+      allowedPowers: powerConfig.allowedPowers,
+      questions: sanitizedMain,
+    })
+  } catch (err: any) {
+    console.error('[impacto-play/solo/start]', err)
+    return NextResponse.json({ error: err?.message || 'Erro ao iniciar Treino Solo.' }, { status: 500 })
+  }
+}

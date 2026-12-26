@@ -6,10 +6,11 @@ export interface UserModuleAccess {
   hasGestaoPessoas: boolean
   hasSimulados: boolean
   hasProvasOnline: boolean
+  hasImpactoPlay: boolean
   hasCredImpacto: boolean
   totalModules: number
   onlyAgendaDigital: boolean
-  availableModules: ('gestao-escolar' | 'agenda-digital' | 'gestao-pessoas' | 'simulados' | 'provas-online' | 'credimpacto')[]
+  availableModules: ('gestao-escolar' | 'agenda-digital' | 'gestao-pessoas' | 'simulados' | 'provas-online' | 'impacto-play' | 'credimpacto')[]
 }
 
 const NORMALIZE = (s?: string) =>
@@ -118,6 +119,7 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
       hasGestaoPessoas: false,
       hasSimulados: false,
       hasProvasOnline: false,
+      hasImpactoPlay: false,
       hasCredImpacto: false,
       totalModules: 0,
       onlyAgendaDigital: false,
@@ -130,7 +132,7 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
   const isStudent = p === 'aluno' || c === 'aluno'
   const isFamily = p === 'familia' || p === 'responsavel' || c === 'responsavel'
 
-  // Família / Responsável têm apenas a Agenda Digital
+  // Família / Responsável acessam via Agenda Digital (inclui visão de acompanhamento do Impacto Play dentro da Agenda)
   if (isFamily) {
     return {
       hasGestaoEscolar: false,
@@ -138,6 +140,7 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
       hasGestaoPessoas: false,
       hasSimulados: false,
       hasProvasOnline: false,
+      hasImpactoPlay: true,
       hasCredImpacto: false,
       totalModules: 1,
       onlyAgendaDigital: true,
@@ -145,7 +148,7 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
     }
   }
 
-  // Alunos têm Agenda Digital e Provas Online
+  // Alunos entram direto na Agenda Digital (sem tela de Trocar Módulo) e acessam Provas Online / Impacto Play pela sidebar
   if (isStudent) {
     return {
       hasGestaoEscolar: false,
@@ -153,10 +156,11 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
       hasGestaoPessoas: false,
       hasSimulados: false,
       hasProvasOnline: true,
+      hasImpactoPlay: true,
       hasCredImpacto: false,
-      totalModules: 2,
-      onlyAgendaDigital: false,
-      availableModules: ['agenda-digital', 'provas-online']
+      totalModules: 1,
+      onlyAgendaDigital: true,
+      availableModules: ['agenda-digital', 'provas-online', 'impacto-play']
     }
   }
 
@@ -168,14 +172,16 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
     const hasGestaoPessoas = !perfilObj.bloqueadoGestaoPessoas
     const hasSimulados = !perfilObj.bloqueadoSimulados
     const hasProvasOnline = !perfilObj.bloqueadoProvasOnline
+    const hasImpactoPlay = !perfilObj.bloqueadoImpactoPlay
     const hasCredImpacto = !perfilObj.bloqueadoCredImpacto
 
-    const availableModules: ('gestao-escolar' | 'agenda-digital' | 'gestao-pessoas' | 'simulados' | 'provas-online' | 'credimpacto')[] = []
+    const availableModules: ('gestao-escolar' | 'agenda-digital' | 'gestao-pessoas' | 'simulados' | 'provas-online' | 'impacto-play' | 'credimpacto')[] = []
     if (hasGestaoEscolar) availableModules.push('gestao-escolar')
     if (hasAgendaDigital) availableModules.push('agenda-digital')
     if (hasGestaoPessoas) availableModules.push('gestao-pessoas')
     if (hasSimulados) availableModules.push('simulados')
     if (hasProvasOnline) availableModules.push('provas-online')
+    if (hasImpactoPlay) availableModules.push('impacto-play')
     if (hasCredImpacto) availableModules.push('credimpacto')
 
     const totalModules = availableModules.length
@@ -187,6 +193,7 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
       hasGestaoPessoas,
       hasSimulados,
       hasProvasOnline,
+      hasImpactoPlay,
       hasCredImpacto,
       totalModules,
       onlyAgendaDigital,
@@ -204,14 +211,16 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
   const hasGestaoPessoas = defaultFound ? !defaultFound.bloqueadoGestaoPessoas : true
   const hasSimulados = defaultFound ? !defaultFound.bloqueadoSimulados : true
   const hasProvasOnline = defaultFound ? !defaultFound.bloqueadoProvasOnline : true
+  const hasImpactoPlay = defaultFound ? !defaultFound.bloqueadoImpactoPlay : true
   const hasCredImpacto = defaultFound ? !defaultFound.bloqueadoCredImpacto : true
 
-  const availableModules: ('gestao-escolar' | 'agenda-digital' | 'gestao-pessoas' | 'simulados' | 'provas-online' | 'credimpacto')[] = []
+  const availableModules: ('gestao-escolar' | 'agenda-digital' | 'gestao-pessoas' | 'simulados' | 'provas-online' | 'impacto-play' | 'credimpacto')[] = []
   if (hasGestaoEscolar) availableModules.push('gestao-escolar')
   if (hasAgendaDigital) availableModules.push('agenda-digital')
   if (hasGestaoPessoas) availableModules.push('gestao-pessoas')
   if (hasSimulados) availableModules.push('simulados')
   if (hasProvasOnline) availableModules.push('provas-online')
+  if (hasImpactoPlay) availableModules.push('impacto-play')
   if (hasCredImpacto) availableModules.push('credimpacto')
 
   const totalModules = availableModules.length
@@ -223,6 +232,7 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
     hasGestaoPessoas,
     hasSimulados,
     hasProvasOnline,
+    hasImpactoPlay,
     hasCredImpacto,
     totalModules,
     onlyAgendaDigital,
@@ -232,11 +242,16 @@ export function getUserModuleAccess(user: any, perfilObj?: any): UserModuleAcces
 
 /**
  * Determina a rota inicial apropriada para um usuário autenticado.
- * - Se tiver APENAS a Agenda Digital: vai direto para a Agenda Digital.
+ * - Família / Responsável / Aluno vão SEMPRE direto para a Agenda Digital (sem seleção de módulo).
+ * - Se colaborador tiver APENAS a Agenda Digital: vai direto para a Agenda Digital.
  * - Se tiver APENAS 1 módulo diferente: vai direto para esse módulo.
  * - Se tiver múltiplos módulos: vai para a tela de escolha (/login?step=choose_system).
  */
 export function getInitialRouteForUser(user: any, perfilObj?: any): string {
+  if (isFamilyOrStudent(user)) {
+    return getAgendaDigitalDestination(user)
+  }
+
   const access = getUserModuleAccess(user, perfilObj)
 
   // 1. Só tem Agenda Digital liberada
@@ -250,6 +265,7 @@ export function getInitialRouteForUser(user: any, perfilObj?: any): string {
     if (access.hasGestaoPessoas) return '/gestao-pessoas'
     if (access.hasSimulados) return '/simulados'
     if (access.hasProvasOnline) return '/provas-online'
+    if (access.hasImpactoPlay) return '/impacto-play'
     if (access.hasCredImpacto) return '/credimpacto'
   }
 

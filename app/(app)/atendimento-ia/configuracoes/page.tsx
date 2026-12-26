@@ -661,6 +661,8 @@ export default function AtendimentoConfiguracoesPage() {
                   { key: 'paymentRequirePhoneMatch', label: 'LGPD Boletos: exigir correspondência com telefone do Responsável Financeiro' },
                   { key: 'allowFamilyContactUpdate', label: 'Permitir que pais atualizem e-mail/celular de acesso no app' },
                   { key: 'allowAddStudentGuardian', label: 'Permitir que responsáveis identificados cadastrem novos responsáveis (tipo Outro) vinculados ao aluno' },
+                  { key: 'allowConsultAttendance', label: 'Consultar frequência, presença no colégio e entrada/saída (somente responsável identificado)' },
+                  { key: 'allowConsultSairSozinho', label: 'Consultar se o aluno pode sair sozinho (somente responsável identificado)' },
                   { key: 'contactRequirePhoneMatch', label: 'LGPD Cadastro: exigir exclusivamente telefone cadastrado' },
                   { key: 'autoPauseOnPhoneEcho', label: 'Coexistence: pausar IA automaticamente ao responder pelo celular' },
                   { key: 'autoPauseOnHumanSystem', label: 'Pausar IA automaticamente ao responder pelo sistema' },

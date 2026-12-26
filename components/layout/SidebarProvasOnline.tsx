@@ -8,11 +8,12 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   LayoutDashboard, PlusCircle, Library, FileCheck2, LogOut,
   User, Loader2, Sparkles, ChevronLeft, ChevronRight, Award,
-  Clock, Shield, BookOpen, Layers, Users, Activity, CheckSquare, UserCircle
+  Clock, Shield, BookOpen, Layers, Users, Activity, CheckSquare, UserCircle, ArrowLeft
 } from 'lucide-react'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
 import { useApp } from '@/lib/context'
 import { TrocarModuloModal } from '@/components/layout/TrocarModuloModal'
+import { getAgendaDigitalDestination } from '@/lib/auth/moduleRouting'
 import { UserAvatar } from '@/components/UserAvatar'
 
 interface NavItem {
@@ -217,25 +218,47 @@ export function SidebarProvasOnline() {
               </Link>
             )
           })}
-          <button
-            onClick={() => setIsTrocarModuloOpen(true)}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 4,
-              border: 'none',
-              background: 'transparent',
-              color: 'rgba(255, 255, 255, 0.55)',
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: 'pointer',
-              padding: '6px 12px'
-            }}
-          >
-            <Layers size={20} />
-            <span>Módulos</span>
-          </button>
+          {isStudent || isResponsible ? (
+            <button
+              onClick={() => router.push(getAgendaDigitalDestination(currentUser))}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 4,
+                border: 'none',
+                background: 'transparent',
+                color: 'rgba(255, 255, 255, 0.7)',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                padding: '6px 12px'
+              }}
+            >
+              <ArrowLeft size={20} />
+              <span>Agenda</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => setIsTrocarModuloOpen(true)}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 4,
+                border: 'none',
+                background: 'transparent',
+                color: 'rgba(255, 255, 255, 0.55)',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                padding: '6px 12px'
+              }}
+            >
+              <Layers size={20} />
+              <span>Módulos</span>
+            </button>
+          )}
         </nav>
       </>
     )
@@ -508,32 +531,60 @@ export function SidebarProvasOnline() {
                   </motion.button>
                 )}
 
-                {/* 2. Trocar Módulo */}
-                <motion.button
-                  whileHover={{ scale: 1.02, backgroundColor: 'rgba(6, 182, 212, 0.16)', color: '#ffffff' }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() => setIsTrocarModuloOpen(true)}
-                  title="Trocar Módulo"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 5,
-                    padding: '6px 4px',
-                    borderRadius: 9,
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'rgba(255, 255, 255, 0.8)',
-                    cursor: 'pointer',
-                    fontSize: 11,
-                    fontWeight: 600,
-                    letterSpacing: '0.01em',
-                    transition: 'all 0.15s ease'
-                  }}
-                >
-                  <LayoutDashboard size={14} color="#06b6d4" style={{ filter: 'drop-shadow(0 0 5px rgba(6, 182, 212, 0.4))', flexShrink: 0 }} />
-                  <span>Módulos</span>
-                </motion.button>
+                {/* 2. Trocar Módulo (apenas colaboradores) / Voltar à Agenda (alunos e responsáveis) */}
+                {isStudent || isResponsible ? (
+                  <motion.button
+                    whileHover={{ scale: 1.02, backgroundColor: 'rgba(6, 182, 212, 0.16)', color: '#ffffff' }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => router.push(getAgendaDigitalDestination(currentUser))}
+                    title="Voltar à Agenda Digital"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                      padding: '6px 4px',
+                      borderRadius: 9,
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'rgba(255, 255, 255, 0.8)',
+                      cursor: 'pointer',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      letterSpacing: '0.01em',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    <ArrowLeft size={14} color="#06b6d4" style={{ filter: 'drop-shadow(0 0 5px rgba(6, 182, 212, 0.4))', flexShrink: 0 }} />
+                    <span>Agenda</span>
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    whileHover={{ scale: 1.02, backgroundColor: 'rgba(6, 182, 212, 0.16)', color: '#ffffff' }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => setIsTrocarModuloOpen(true)}
+                    title="Trocar Módulo"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                      padding: '6px 4px',
+                      borderRadius: 9,
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'rgba(255, 255, 255, 0.8)',
+                      cursor: 'pointer',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      letterSpacing: '0.01em',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    <LayoutDashboard size={14} color="#06b6d4" style={{ filter: 'drop-shadow(0 0 5px rgba(6, 182, 212, 0.4))', flexShrink: 0 }} />
+                    <span>Módulos</span>
+                  </motion.button>
+                )}
 
                 {/* 3. Sair */}
                 <motion.button
@@ -597,26 +648,49 @@ export function SidebarProvasOnline() {
                     <UserCircle size={15} />
                   </motion.button>
                 )}
-                <motion.button
-                  whileHover={{ scale: 1.1, backgroundColor: 'rgba(6, 182, 212, 0.18)' }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setIsTrocarModuloOpen(true)}
-                  title="Trocar Módulo"
-                  style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 8,
-                    background: 'transparent',
-                    border: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                    color: '#06b6d4'
-                  }}
-                >
-                  <LayoutDashboard size={15} />
-                </motion.button>
+                {isStudent || isResponsible ? (
+                  <motion.button
+                    whileHover={{ scale: 1.1, backgroundColor: 'rgba(6, 182, 212, 0.18)' }}
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => router.push(getAgendaDigitalDestination(currentUser))}
+                    title="Voltar à Agenda Digital"
+                    style={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 8,
+                      background: 'transparent',
+                      border: 'none',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      color: '#06b6d4'
+                    }}
+                  >
+                    <ArrowLeft size={15} />
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    whileHover={{ scale: 1.1, backgroundColor: 'rgba(6, 182, 212, 0.18)' }}
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => setIsTrocarModuloOpen(true)}
+                    title="Trocar Módulo"
+                    style={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 8,
+                      background: 'transparent',
+                      border: 'none',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      color: '#06b6d4'
+                    }}
+                  >
+                    <LayoutDashboard size={15} />
+                  </motion.button>
+                )}
                 <motion.button
                   whileHover={{ scale: 1.1, backgroundColor: 'rgba(244, 63, 94, 0.18)' }}
                   whileTap={{ scale: 0.95 }}
@@ -643,10 +717,12 @@ export function SidebarProvasOnline() {
         </div>
       </aside>
 
-      <TrocarModuloModal 
-        isOpen={isTrocarModuloOpen} 
-        onClose={() => setIsTrocarModuloOpen(false)} 
-      />
+      {!isStudent && !isResponsible && (
+        <TrocarModuloModal 
+          isOpen={isTrocarModuloOpen} 
+          onClose={() => setIsTrocarModuloOpen(false)} 
+        />
+      )}
     </>
   )
 }

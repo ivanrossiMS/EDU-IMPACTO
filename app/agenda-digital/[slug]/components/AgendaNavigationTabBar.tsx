@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { 
   Bell, Image as ImageIcon, Calendar, DollarSign, 
-  BarChart2, AlertTriangle, GraduationCap, UserCog, FileCheck2 
+  BarChart2, AlertTriangle, GraduationCap, UserCog, FileCheck2, Gamepad2 
 } from 'lucide-react'
 import { triggerHaptic } from '@/lib/utils/haptics'
 
@@ -32,6 +32,7 @@ export const AgendaNavigationTabBar = React.memo(function AgendaNavigationTabBar
       { label: 'Ocorrências', href: `/agenda-digital/${alunoId}/ocorrencias`, icon: <AlertTriangle size={18} /> },
       { label: 'Notas', href: `/agenda-digital/${alunoId}/notas`, icon: <GraduationCap size={18} /> },
       { label: 'Provas Online', href: `/agenda-digital/${alunoId}/provas-online`, icon: <FileCheck2 size={18} /> },
+      { label: 'Impacto Play', href: `/impacto-play?alunoId=${alunoId}`, icon: <Gamepad2 size={18} /> },
       { label: 'Meu Perfil', href: `/agenda-digital/${alunoId}/perfil`, icon: <UserCog size={18} /> },
     ]
     return items.filter(item => {
@@ -39,6 +40,7 @@ export const AgendaNavigationTabBar = React.memo(function AgendaNavigationTabBar
       if (item.label === 'Ocorrências' && perms?.visualizarOcorrencias === false) return false
       if (item.label === 'Notas' && perms?.visualizarNotas === false) return false
       if (item.label === 'Provas Online' && perms?.visualizarProvasOnline === false) return false
+      if (item.label === 'Impacto Play' && perms?.visualizarImpactoPlay === false) return false
       if (item.label === 'Financeiro' && perms?.visualizarFinanceiro === false) return false
       return true
     })

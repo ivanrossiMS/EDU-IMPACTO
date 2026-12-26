@@ -1,0 +1,29 @@
+<svg viewBox="0 0 800 800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="skyNeon" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#090318" />
+      <stop offset="55%" stop-color="#2e1065" />
+      <stop offset="100%" stop-color="#831843" />
+    </linearGradient>
+    <linearGradient id="sunNeon" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fde047" />
+      <stop offset="55%" stop-color="#f97316" />
+      <stop offset="100%" stop-color="#ec4899" />
+    </linearGradient>
+  </defs>
+  <rect width="800" height="800" fill="url(#skyNeon)" />
+  <circle cx="400" cy="390" r="195" fill="url(#sunNeon)" opacity="0.72" />
+  <g fill="#090318" opacity="0.88">
+    <rect x="30" y="340" width="95" height="460" />
+    <rect x="140" y="275" width="110" height="525" />
+    <rect x="265" y="420" width="85" height="380" />
+    <rect x="465" y="380" width="95" height="420" />
+    <rect x="580" y="255" width="105" height="545" />
+    <rect x="700" y="355" width="85" height="445" />
+  </g>
+  <g stroke="#22d3ee" stroke-opacity="0.35" stroke-width="2">
+    <line x1="0" y1="620" x2="800" y2="620" />
+    <line x1="0" y1="680" x2="800" y2="680" />
+    <line x1="0" y1="745" x2="800" y2="745" />
+  </g>
+</svg>
