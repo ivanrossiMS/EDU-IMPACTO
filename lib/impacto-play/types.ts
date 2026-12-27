@@ -1,5 +1,6 @@
 export type PlayTheme =
   | 'aleatorio'
+  | 'conhecimentos_gerais'
   | 'matematica'
   | 'portugues'
   | 'historia'
@@ -180,7 +181,8 @@ export const PLAY_THEMES: {
   color: string
   desc: string
 }[] = [
-  { id: 'aleatorio', emoji: '🎲', label: 'Aleatório', color: '#a78bfa', desc: 'Mix inteligente BNCC' },
+  { id: 'aleatorio', emoji: '🎲', label: 'Aleatório', color: '#a78bfa', desc: 'Mix variado de temas (sem simulados)' },
+  { id: 'conhecimentos_gerais', emoji: '💡', label: 'Conhecimentos Gerais', color: '#22d3ee', desc: 'Curiosidades, mundo, natureza e cotidiano' },
   { id: 'matematica', emoji: '🧮', label: 'Matemática', color: '#3b82f6', desc: 'Cálculos, álgebra e geometria' },
   { id: 'portugues', emoji: '📝', label: 'Português', color: '#f43f5e', desc: 'Gramática e interpretação' },
   { id: 'ciencias', emoji: '🧬', label: 'Ciências', color: '#34d399', desc: 'Biologia, física e química' },
@@ -194,6 +196,12 @@ export const PLAY_THEMES: {
   { id: 'simulados', emoji: '📚', label: 'Banco Escolar', color: '#818cf8', desc: 'Questões dos professores' },
 ]
 
+export function isValidPlayTheme(value: unknown): value is PlayTheme {
+  if (typeof value !== 'string') return false
+  const clean = value.trim()
+  return PLAY_THEMES.some(t => t.id === clean)
+}
+
 export const PLAY_POWERS: Record<
   PlayPowerType,
   {
@@ -205,7 +213,6 @@ export const PLAY_POWERS: Record<
     color: string
     glow: string
     cost: number
-    disabledByDefault?: boolean
   }
 > = {
   shield: {
@@ -297,7 +304,6 @@ export const PLAY_POWERS: Record<
     color: '#f59e0b',
     glow: 'rgba(245,158,11,0.55)',
     cost: 4,
-    disabledByDefault: true,
   },
   reflexo_relampago: {
     id: 'reflexo_relampago',
@@ -308,7 +314,6 @@ export const PLAY_POWERS: Record<
     color: '#818cf8',
     glow: 'rgba(129,140,248,0.52)',
     cost: 2,
-    disabledByDefault: true,
   },
   fenix: {
     id: 'fenix',
@@ -319,7 +324,6 @@ export const PLAY_POWERS: Record<
     color: '#fb7185',
     glow: 'rgba(251,113,133,0.55)',
     cost: 3,
-    disabledByDefault: true,
   },
   detector_pegadinha: {
     id: 'detector_pegadinha',
@@ -330,7 +334,6 @@ export const PLAY_POWERS: Record<
     color: '#10b981',
     glow: 'rgba(16,185,129,0.5)',
     cost: 2,
-    disabledByDefault: true,
   },
 }
 

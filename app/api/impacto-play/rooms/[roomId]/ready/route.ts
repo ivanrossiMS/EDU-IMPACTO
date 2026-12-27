@@ -47,11 +47,58 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       }
       const { data: players } = await sb
         .from('play_live_players')
-        .select('id')
+        .select('id, player_id, class_name, avatar_compose')
         .eq('room_id', roomId)
 
       if (!players || players.length === 0) {
         return NextResponse.json({ error: 'Aguarde pelo menos 1 aluno entrar na sala.' }, { status: 400 })
+      }
+
+      // If teacher created a quick classroom room without selecting a turma/série, adapt to the joined students' lowest grade!
+      let adaptedSerieLabel = room.serie_nome || ''
+      if (room.auto_balance && !room.turma_nome && !room.serie_nome) {
+        const playerIds = players.map((p: any) => p.player_id).filter(Boolean)
+        const { data: profs } = playerIds.length
+          ? await sb.from('play_profiles').select('player_id, serie, turma').in('player_id', playerIds)
+          : { data: [] }
+
+        const seriesList = players.map((p: any) => {
+          const prof = (profs || []).find((pr: any) => pr.player_id === p.player_id)
+          return p.avatar_compose?.serie || prof?.serie || p.class_name || prof?.turma || ''
+        })
+        const lowest = resolveLowestGradeFromSeries(seriesList)
+        if (lowest) {
+          adaptedSerieLabel = lowest.label
+          if (lowest.minYear !== 6 || lowest.isEarlyChildhood) {
+            const targetCount = Math.min(20, Math.max(5, Number(room.total_questions || 8)))
+            const participantSummary = Array.from(new Set(seriesList.filter(Boolean))).slice(0, 5).join(', ')
+            const balancedQuestions = await getQuestionsForMatch({
+              theme: room.theme || 'conhecimentos_gerais',
+              difficulty: room.difficulty || 'medium',
+              count: targetCount + 1,
+              playerId: room.host_player_id,
+              playerIds: playerIds.map(String),
+              grade: lowest.label,
+              participantGrades: participantSummary ? `${participantSummary} (calibrado para ${lowest.label})` : lowest.label,
+              includeSimulados: room.theme === 'simulados',
+              mode: 'classroom',
+            })
+            if (balancedQuestions.length > 0) {
+              await sb.from('play_live_questions').delete().eq('room_id', roomId)
+              await sb.from('play_live_questions').insert(
+                balancedQuestions.map((q, idx) => ({
+                  room_id: roomId,
+                  sort_order: idx,
+                  question_text: q.questionText,
+                  options: packOptionsWithQuestionImages(q.options, q.questionImages),
+                  hint: q.hint || '',
+                  explanation: q.explanation || '',
+                  bank_question_id: q.bankQuestionId || null,
+                }))
+              )
+            }
+          }
+        }
       }
 
       const { data: updatedRoom } = await sb
@@ -59,6 +106,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         .update({
           status: 'question_open',
           current_question: 0,
+          ...(adaptedSerieLabel && !room.serie_nome
+            ? { auto_balance_grade: adaptedSerieLabel, serie_nome: adaptedSerieLabel }
+            : {}),
           question_started_at: new Date().toISOString(),
         })
         .eq('id', roomId)
@@ -107,13 +157,17 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
 
           if (needsRegenerate) {
             const targetCount = Math.min(20, Math.max(5, Number(room.total_questions || 8)))
+            const participantSummary = Array.from(new Set(seriesList.filter(Boolean))).slice(0, 4).join(', ')
             const balancedQuestions = await getQuestionsForMatch({
-              theme: room.theme || 'aleatorio',
+              theme: room.theme || 'conhecimentos_gerais',
               difficulty: room.difficulty || 'medium',
               count: targetCount + 1,
               playerId: room.host_player_id,
               playerIds: (players || []).map((p: any) => String(p.player_id)).filter(Boolean),
               grade: lowest.label,
+              participantGrades: participantSummary
+                ? `${participantSummary} (calibrado para ${lowest.label})`
+                : lowest.label,
               includeSimulados: room.theme === 'simulados',
               mode: room.mode,
               turmaNome: room.turma_nome || undefined,

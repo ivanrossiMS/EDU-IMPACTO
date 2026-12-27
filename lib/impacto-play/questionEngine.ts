@@ -1,12 +1,24 @@
 import { GoogleGenAI, Schema, ThinkingLevel, Type } from '@google/genai'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
-import { cleanRichHtmlToText, extractNormalizedSimuladoQuestion } from './simuladosImporter'
-import { packOptionsWithQuestionImages, unpackOptionsAndQuestionImages } from './questionMedia'
+import { getImpactoPlayGeminiApiKey } from './playAiSecrets'
+import { createDefaultAiBehaviorConfig, type PlayAiBehaviorConfig } from './playConfig'
+import { getImpactoPlayConfig } from './playConfigServer'
+import {
+  cleanRichHtmlToText,
+  extractNormalizedSimuladoQuestion,
+  extractNormalizedSimuladoQuestionsFromList,
+} from './simuladosImporter'
+import {
+  detectUnresolvedQuestionMedia,
+  packOptionsWithQuestionImages,
+  unpackOptionsAndQuestionImages,
+} from './questionMedia'
 import { hydrateAndPersistQuestionMedia } from './questionMediaServer'
 import { parseGradeContext } from './gradeResolution'
 import {
   buildReadabilityPromptRules,
   evaluateQuestionReadability,
+  getGeminiTemperatureForCreativity,
   getReadabilityBudget,
   normalizeTargetAnswer,
 } from './questionReadability'
@@ -16,6 +28,7 @@ import {
   gradeToYear,
   isNearDuplicateQuestion,
   isSemanticEmbeddingDuplicate,
+  isSimuladoQuestionRow,
   normalizeQuestionFingerprint,
   selectQuestionsFromPool,
   tokenizeTopic,
@@ -86,7 +99,8 @@ export function stripHtmlToText(html: string): string {
 }
 
 const THEME_LABELS: Record<string, string> = {
-  aleatorio: 'Conhecimentos Gerais e BNCC (ciências, história, geografia, matemática, português, lógica)',
+  aleatorio: 'Mix Variado de Temas (matemática, português, ciências, história, geografia, lógica, arte, esportes e conhecimentos gerais — sem simulados)',
+  conhecimentos_gerais: 'Conhecimentos Gerais (curiosidades, mundo, natureza, animais, espaço, inventos, cultura e cotidiano)',
   matematica: 'Matemática',
   portugues: 'Língua Portuguesa e Interpretação',
   historia: 'História',
@@ -156,10 +170,13 @@ export async function generateQuestionsWithGeminiDetailed(params: {
   difficulty: PlayDifficulty
   count: number
   grade?: string
+  participantGrades?: string
   recentQuestions?: string[]
   avoidConcepts?: string[]
   preferredSubtopics?: string[]
   playerId?: string
+  aiBehavior?: PlayAiBehaviorConfig
+  skipLogging?: boolean
 }): Promise<{
   questions: GeneratedQuestionDraft[]
   usedFallback: boolean
@@ -168,7 +185,7 @@ export async function generateQuestionsWithGeminiDetailed(params: {
   outputTokens: number
   error?: string
 }> {
-  const apiKey = process.env.GEMINI_API_KEY
+  const apiKey = await getImpactoPlayGeminiApiKey()
   if (!apiKey) {
     return {
       questions: buildFallbackQuestions(params.theme, params.count),
@@ -176,7 +193,7 @@ export async function generateQuestionsWithGeminiDetailed(params: {
       modelUsed: null,
       inputTokens: 0,
       outputTokens: 0,
-      error: 'GEMINI_API_KEY não configurada',
+      error: 'Chave Gemini do Impacto Play não configurada',
     }
   }
 
@@ -184,15 +201,21 @@ export async function generateQuestionsWithGeminiDetailed(params: {
   const sb = getAdminClient()
   const ai = new GoogleGenAI({ apiKey })
 
+  const aiBehavior =
+    params.aiBehavior ||
+    (await getImpactoPlayConfig()
+      .then(c => c.aiBehavior)
+      .catch(() => createDefaultAiBehaviorConfig()))
+
   const parsedGrade = parseGradeContext(params.grade)
   const gradeYear = parsedGrade.year
-  const readabilityBudget = getReadabilityBudget(gradeYear)
+  const readabilityBudget = getReadabilityBudget(gradeYear, aiBehavior.concisenessLevel)
   const themeKey = String(params.theme || 'aleatorio').split(' ')[0].trim()
   const themeLabel = THEME_LABELS[params.theme] || THEME_LABELS[themeKey] || params.theme
   const gradeLabel = parsedGrade.isExplicit ? parsedGrade.label : params.grade || '6º Ano'
   const diffLabel =
     params.difficulty === 'easy'
-      ? `Fácil para ${gradeLabel} (conceito central da série, sem pegadinhas, leitura imediata)`
+      ? `Fácil para ${gradeLabel} (conceito acessível da série, sem pegadinhas, leitura imediata)`
       : params.difficulty === 'hard'
         ? `Difícil para ${gradeLabel} (raciocínio, comparação ou situação-problema curta com distratores plausíveis)`
         : `Médio para ${gradeLabel} (aplicação prática clara e direta)`
@@ -267,13 +290,19 @@ export async function generateQuestionsWithGeminiDetailed(params: {
     required: ['questions'],
   }
 
-  const readabilityRules = buildReadabilityPromptRules(gradeYear)
+  const readabilityRules = buildReadabilityPromptRules(
+    gradeYear,
+    aiBehavior,
+    gradeLabel,
+    params.participantGrades
+  )
+  const temperature = getGeminiTemperatureForCreativity(aiBehavior.creativityLevel)
 
   const prompt = `Crie exatamente ${params.count} questões inéditas estilo quiz educacional rápido (30s por pergunta) em Português do Brasil.
 - Tema: ${themeLabel}
-- Série/Turma alvo: ${gradeLabel}
+- Série/Turma alvo: ${gradeLabel}${params.participantGrades ? `\n- Turma(s) dos participantes: ${params.participantGrades}` : ''}
 - Dificuldade calibrada para a série: ${diffLabel}${subtopicBlock}${forbiddenConceptsBlock}
-Regras de clareza, tamanho e legibilidade:
+Regras de linguagem, comportamento da IA, clareza e legibilidade:
 - ${readabilityRules}
 - Varie os assuntos e o nível cognitivo (bloomLevel: "remember" | "understand" | "apply" | "analyze"), sem duas questões sobre o mesmo conceito ou com a mesma resposta.
 - Defina conceptTag curto em snake_case (ex: "camadas_da_terra", "regra_de_tres") e subtopic breve.${avoidBlock}`
@@ -288,7 +317,7 @@ Regras de clareza, tamanho e legibilidade:
         config: {
           responseMimeType: 'application/json',
           responseSchema: schema,
-          temperature: 0.78,
+          temperature,
           ...(model.startsWith('gemini-helium') || model.startsWith('gemini-4') || model.startsWith('gemini-3')
             ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
             : {}),
@@ -353,27 +382,30 @@ Regras de clareza, tamanho e legibilidade:
         Number(usageMeta?.candidatesTokenCount || 0) + Number(usageMeta?.thoughtsTokenCount || 0)
 
       if (normalized.length > 0) {
-        await sb
-          .from('play_ai_logs')
-          .insert({
-            feature: 'generate_questions',
-            model,
-            response_ms: Date.now() - startMs,
-            cache_hit: false,
-            success: true,
-            error_msg: JSON.stringify({
-              generated: normalized.length,
-              inputTokens,
-              outputTokens,
-              theme: String(params.theme).slice(0, 80),
-              gradeYear,
-            }),
-            player_id: params.playerId || null,
-          })
-          .then(
-            () => {},
-            () => {}
-          )
+        if (!params.skipLogging) {
+          await sb
+            .from('play_ai_logs')
+            .insert({
+              feature: 'generate_questions',
+              model,
+              response_ms: Date.now() - startMs,
+              cache_hit: false,
+              success: true,
+              error_msg: JSON.stringify({
+                generated: normalized.length,
+                inputTokens,
+                outputTokens,
+                theme: String(params.theme).slice(0, 80),
+                gradeYear,
+                languageStyle: aiBehavior.languageStyle,
+              }),
+              player_id: params.playerId || null,
+            })
+            .then(
+              () => {},
+              () => {}
+            )
+        }
 
         return {
           questions: normalized,
@@ -446,7 +478,7 @@ function toPlayQuestionFull(row: BankQuestionCandidate, sortOrder: number): Play
 }
 
 const BASE_BANK_SELECT =
-  'id, theme, subtopic, disciplina_nome, grade_min, grade_max, difficulty, question_text, options, hint, explanation, tags, bncc, origin, quality_score, usage_count, is_active, created_at'
+  'id, theme, subtopic, disciplina_nome, grade_min, grade_max, difficulty, question_text, options, hint, explanation, tags, bncc, origin, simulado_questao_id, quality_score, usage_count, is_active, created_at'
 
 const EXTENDED_BANK_SELECT =
   `${BASE_BANK_SELECT}, concept_tag, target_answer_norm, bloom_level, attempts_count, correct_count, calibrated_difficulty, grade_verified, is_concise, embedding`
@@ -484,7 +516,8 @@ async function fetchCandidatePoolFromBank(params: {
         p_limit: 300,
       })
       if (!rpcErr && Array.isArray(rpcRows)) {
-        return normalizeBankRows(rpcRows)
+        const rows = normalizeBankRows(rpcRows)
+        return theme === 'aleatorio' ? rows.filter(r => !isSimuladoQuestionRow(r)) : rows
       }
     } catch {
       // Fallback below if migration RPC is not yet installed
@@ -504,7 +537,9 @@ async function fetchCandidatePoolFromBank(params: {
 
     if (theme === 'simulados') {
       qbQuery = qbQuery.or('theme.eq.simulados,origin.eq.simulados,origin.eq.manual,origin.eq.teacher')
-    } else if (theme !== 'aleatorio') {
+    } else if (theme === 'aleatorio') {
+      qbQuery = qbQuery.neq('theme', 'simulados').neq('origin', 'simulados').is('simulado_questao_id', null)
+    } else {
       qbQuery = qbQuery.eq('theme', theme)
     }
 
@@ -691,18 +726,28 @@ async function bridgeUnimportedSimuladosToBank(params: {
   needed: number
   existingFingerprints: Set<string>
   existingTokenSets: Array<Set<string>>
+  repairableFingerprints: Set<string>
   excludeIds: Set<string>
 }): Promise<BankQuestionCandidate[]> {
-  const { sb, theme, gradeYear, needed, existingFingerprints, existingTokenSets, excludeIds } = params
+  const {
+    sb,
+    theme,
+    gradeYear,
+    needed,
+    existingFingerprints,
+    existingTokenSets,
+    repairableFingerprints,
+    excludeIds,
+  } = params
   if (needed <= 0) return []
 
   const bounds = getSafeGradeCycleBounds(gradeYear)
   const [{ data: simDocs }, { data: legacyPqs }, { data: legacySqs }, { data: onlineQs }] = await Promise.all([
     sb
       .from('simulados_upload')
-      .select('id, titulo, series, questoes_json')
+      .select('id, titulo, series, config_estudio, questoes_json')
       .order('created_at', { ascending: false })
-      .limit(8),
+      .limit(10),
     sb
       .from('provas_questoes')
       .select(
@@ -750,6 +795,7 @@ async function bridgeUnimportedSimuladosToBank(params: {
     if (!norm) return
     // Prevent leaking huge ENEM texts or questions without known grade into mismatched classes
     if (!hasExplicitSeries) return
+    if (norm.hasMissingMedia || norm.hasUnresolvedContext) return
     if (norm.questionText.length > maxBridgeStemChars) return
     candidates.push({ ...norm, hasExplicitSeries })
   }
@@ -757,14 +803,20 @@ async function bridgeUnimportedSimuladosToBank(params: {
   for (const doc of simDocs || []) {
     const hasExplicitSeries = Array.isArray(doc.series) && doc.series.length > 0
     const qList = Array.isArray(doc.questoes_json) ? doc.questoes_json : []
-    for (const rawQ of qList) {
-      const norm = extractNormalizedSimuladoQuestion(rawQ, {
-        source: 'simulados_upload',
-        sourceLabel: 'Simulado',
-        docId: doc.id,
-        docTitle: doc.titulo || 'Simulado Oficial',
-        series: doc.series,
-      })
+    const excludedKeys = new Set<string>(
+      Array.isArray(doc.config_estudio?.questoes_excluidas)
+        ? doc.config_estudio.questoes_excluidas.map(String)
+        : []
+    )
+    const normalizedList = extractNormalizedSimuladoQuestionsFromList(qList, {
+      source: 'simulados_upload',
+      sourceLabel: 'Simulado',
+      docId: doc.id,
+      docTitle: doc.titulo || 'Simulado Oficial',
+      series: doc.series,
+      excludedKeys,
+    })
+    for (const norm of normalizedList) {
       pushIfReadableAndScoped(norm, hasExplicitSeries)
     }
   }
@@ -814,6 +866,10 @@ async function bridgeUnimportedSimuladosToBank(params: {
     if (!overlapsGrade) return false
     if (theme !== 'aleatorio' && theme !== 'simulados' && c.suggestedTheme !== theme) {
       return false
+    }
+    const fp = normalizeQuestionFingerprint(c.questionText)
+    if (repairableFingerprints.has(fp) && c.questionImages.length > 0) {
+      return true
     }
     return !isNearDuplicateQuestion(c.questionText, existingFingerprints, existingTokenSets)
   })
@@ -929,6 +985,7 @@ export async function getQuestionsForMatch(params: {
   playerId: string
   playerIds?: string[]
   grade?: string
+  participantGrades?: string
   includeSimulados?: boolean
   topic?: string
   mode?: 'solo' | 'challenge' | '1v1' | '2v2' | 'classroom'
@@ -976,6 +1033,7 @@ export async function getQuestionsForMatch(params: {
 
   const existingFingerprints = new Set<string>()
   const existingTokenSets: Array<Set<string>> = []
+  const repairableFingerprints = new Set<string>()
   const existingEmbeddings: number[][] = []
 
   for (const r of pool) {
@@ -985,6 +1043,14 @@ export async function getQuestionsForMatch(params: {
     const fp = normalizeQuestionFingerprint(r.question_text)
     if (!fp) continue
     existingFingerprints.add(fp)
+    const mediaCheck = detectUnresolvedQuestionMedia({
+      questionText: r.question_text,
+      questionImages: r.question_images,
+      options: r.options,
+    })
+    if (mediaCheck.missingMedia) {
+      repairableFingerprints.add(fp)
+    }
     const toks = new Set(fp.split(' ').filter(t => t.length >= 3))
     if (toks.size >= 4) existingTokenSets.push(toks)
   }
@@ -1004,12 +1070,12 @@ export async function getQuestionsForMatch(params: {
   const selectedRows: BankQuestionCandidate[] = [...selection.selected]
   let bridgedCount = 0
 
-  // 4. Bridge unimported school Simulados / Provas before touching Gemini AI
-  if (selection.missingCount > 0 && !cleanTopic) {
+  // 4. Bridge unimported school Simulados / Provas before touching Gemini AI (never for 'aleatorio')
+  if (selection.missingCount > 0 && !cleanTopic && params.theme !== 'aleatorio') {
     const shouldBridge =
       params.theme === 'simulados' ||
       params.includeSimulados ||
-      ['matematica', 'portugues', 'ciencias', 'historia', 'geografia', 'arte', 'esportes', 'aleatorio'].includes(
+      ['matematica', 'portugues', 'ciencias', 'historia', 'geografia', 'arte', 'esportes'].includes(
         params.theme
       )
 
@@ -1026,6 +1092,7 @@ export async function getQuestionsForMatch(params: {
         needed: selection.missingCount,
         existingFingerprints,
         existingTokenSets,
+        repairableFingerprints,
         excludeIds,
       })
 
@@ -1077,6 +1144,7 @@ export async function getQuestionsForMatch(params: {
         difficulty: effectiveDifficulty,
         count: batchToGenerate,
         grade: parsedGrade.isExplicit ? parsedGrade.label : params.grade,
+        participantGrades: params.participantGrades || params.turmaNome || undefined,
         recentQuestions: [
           ...selectedRows.map(r => r.question_text),
           ...pool.slice(0, 12).map(r => r.question_text),
@@ -1089,8 +1157,9 @@ export async function getQuestionsForMatch(params: {
         const bounds = getSafeGradeCycleBounds(gradeYear)
         const gradeMin = Math.max(bounds.min, gradeYear - 1)
         const gradeMax = Math.min(bounds.max, gradeYear + 1)
-        const aiClient = process.env.GEMINI_API_KEY
-          ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
+        const resolvedEmbedKey = await getImpactoPlayGeminiApiKey()
+        const aiClient = resolvedEmbedKey
+          ? new GoogleGenAI({ apiKey: resolvedEmbedKey })
           : null
 
         const toSave: Array<{ draft: GeneratedQuestionDraft; embedding: number[] | null }> = []
@@ -1251,6 +1320,100 @@ export async function getQuestionsForMatch(params: {
 }
 
 function buildFallbackQuestions(theme: string, count: number): GeneratedQuestionDraft[] {
+  if (theme === 'conhecimentos_gerais') {
+    const gkBank: GeneratedQuestionDraft[] = [
+      {
+        questionText: 'Qual é o maior planeta do Sistema Solar?',
+        options: [
+          { id: 'a', text: 'Júpiter', isCorrect: true },
+          { id: 'b', text: 'Saturno', isCorrect: false },
+          { id: 'c', text: 'Terra', isCorrect: false },
+          { id: 'd', text: 'Marte', isCorrect: false },
+        ],
+        hint: 'É um gigante gasoso com uma famosa mancha vermelha.',
+        explanation: 'Júpiter é o maior planeta do nosso Sistema Solar!',
+      },
+      {
+        questionText: 'Qual animal terrestre é conhecido por ser o mais rápido do mundo?',
+        options: [
+          { id: 'a', text: 'Guepardo (chita)', isCorrect: true },
+          { id: 'b', text: 'Leão', isCorrect: false },
+          { id: 'c', text: 'Canguru', isCorrect: false },
+          { id: 'd', text: 'Cavalo', isCorrect: false },
+        ],
+        hint: 'É um felino cheio de pintinhas pretas que vive na savana.',
+        explanation: 'O guepardo pode passar de 100 km/h em corridas curtas!',
+      },
+      {
+        questionText: 'Qual é a capital do Brasil?',
+        options: [
+          { id: 'a', text: 'Brasília', isCorrect: true },
+          { id: 'b', text: 'Rio de Janeiro', isCorrect: false },
+          { id: 'c', text: 'São Paulo', isCorrect: false },
+          { id: 'd', text: 'Salvador', isCorrect: false },
+        ],
+        hint: 'Foi planejada e inaugurada em 1960 no Centro-Oeste.',
+        explanation: 'Brasília é a capital federal do Brasil desde 1960.',
+      },
+      {
+        questionText: 'De qual fruta vem o chocolate?',
+        options: [
+          { id: 'a', text: 'Cacau', isCorrect: true },
+          { id: 'b', text: 'Café', isCorrect: false },
+          { id: 'c', text: 'Cupuaçu', isCorrect: false },
+          { id: 'd', text: 'Guaraná', isCorrect: false },
+        ],
+        hint: 'Suas sementes são torradas e moídas para fazer o doce.',
+        explanation: 'O chocolate é produzido a partir das sementes do cacau!',
+      },
+      {
+        questionText: 'Quantos dias tem um ano bissexto?',
+        options: [
+          { id: 'a', text: '366 dias', isCorrect: true },
+          { id: 'b', text: '365 dias', isCorrect: false },
+          { id: 'c', text: '364 dias', isCorrect: false },
+          { id: 'd', text: '360 dias', isCorrect: false },
+        ],
+        hint: 'Fevereiro ganha um dia extra nesse ano especial.',
+        explanation: 'Nos anos bissextos, fevereiro tem 29 dias, somando 366 dias no ano.',
+      },
+      {
+        questionText: 'Qual gás as plantas liberam principalmente durante a fotossíntese?',
+        options: [
+          { id: 'a', text: 'Oxigênio', isCorrect: true },
+          { id: 'b', text: 'Gás hélio', isCorrect: false },
+          { id: 'c', text: 'Metano', isCorrect: false },
+          { id: 'd', text: 'Ozônio', isCorrect: false },
+        ],
+        hint: 'É o gás essencial que nós respiramos!',
+        explanation: 'Durante a fotossíntese, as plantas liberam oxigênio no ar.',
+      },
+      {
+        questionText: 'Qual continente abriga a maior parte dos países de língua espanhola na América?',
+        options: [
+          { id: 'a', text: 'América Latina', isCorrect: true },
+          { id: 'b', text: 'Europa Oriental', isCorrect: false },
+          { id: 'c', text: 'Oceania', isCorrect: false },
+          { id: 'd', text: 'Ásia Central', isCorrect: false },
+        ],
+        hint: 'Inclui países vizinhos do Brasil como Argentina e Colômbia.',
+        explanation: 'A América Latina reúne a maioria dos países que falam espanhol.',
+      },
+      {
+        questionText: 'Que instrumento usamos para medir a temperatura do corpo ou do ambiente?',
+        options: [
+          { id: 'a', text: 'Termômetro', isCorrect: true },
+          { id: 'b', text: 'Bússola', isCorrect: false },
+          { id: 'c', text: 'Barômetro', isCorrect: false },
+          { id: 'd', text: 'Velocímetro', isCorrect: false },
+        ],
+        hint: 'Mostra os graus Celsius (°C).',
+        explanation: 'O termômetro mede a temperatura em graus.',
+      },
+    ]
+    return shuffleArray(gkBank).slice(0, Math.min(count, gkBank.length))
+  }
+
   if (theme === 'series_tv') {
     const tvBank: GeneratedQuestionDraft[] = [
       {

@@ -8,6 +8,7 @@ import {
   type BankAuditIssueCode,
   type BankQuestionAuditItem,
 } from '@/lib/impacto-play/bankAuditService'
+import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { packOptionsWithQuestionImages, unpackOptionsAndQuestionImages } from '@/lib/impacto-play/questionMedia'
 import { evaluateQuestionReadability, normalizeTargetAnswer } from '@/lib/impacto-play/questionReadability'
 import type { PlayDifficulty } from '@/lib/impacto-play/types'
@@ -71,6 +72,7 @@ export async function GET(request: Request) {
       ).length,
       missingConceptCount: audited.filter(a => a.issues.includes('missing_concept_tag')).length,
       empiricalMismatchCount: audited.filter(a => a.issues.includes('empirical_difficulty_mismatch')).length,
+      missingMediaCount: audited.filter(a => a.issues.includes('missing_visual_media')).length,
     }
 
     const filtered = audited.filter(item => {
@@ -167,7 +169,8 @@ export async function POST(request: Request) {
       if (rowsRes.error) throw rowsRes.error
 
       const audited = (rowsRes.data || []).map(auditBankQuestionRow)
-      const aiOut = await proposeBankQuestionOptimizationsWithGemini(audited)
+      const cfg = await getImpactoPlayConfig().catch(() => null)
+      const aiOut = await proposeBankQuestionOptimizationsWithGemini(audited, cfg?.aiBehavior)
 
       if (aiOut.error && aiOut.proposals.length === 0) {
         return NextResponse.json({ error: aiOut.error }, { status: 503 })

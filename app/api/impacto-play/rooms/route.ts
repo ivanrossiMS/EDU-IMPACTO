@@ -4,6 +4,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { sanitizeRoomForClient } from '@/lib/impacto-play/roomBalancing'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getQuestionsForMatch, gradeToYear } from '@/lib/impacto-play/questionEngine'
+import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { normalizeManualQuestionsBatch } from '@/lib/impacto-play/manualQuestions'
 import { packOptionsWithQuestionImages, unpackOptionsAndQuestionImages } from '@/lib/impacto-play/questionMedia'
 import { hydrateAndPersistQuestionMedia } from '@/lib/impacto-play/questionMediaServer'
@@ -16,7 +17,7 @@ import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { notifyClassroomRoomOpened } from '@/lib/impacto-play/pushEngine'
 import { getVisibleLiveRoomsForActor, triggerStaleWaitingRoomCleanup } from '@/lib/impacto-play/sidebarBadges'
-import type { PlayDifficulty, PlayRoomMode, PlayTheme } from '@/lib/impacto-play/types'
+import { isValidPlayTheme, type PlayDifficulty, type PlayRoomMode, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -113,18 +114,30 @@ export async function POST(request: Request) {
       )
     }
 
-    const theme = (body.theme || 'aleatorio') as PlayTheme
+    const questionIds: string[] = Array.isArray(body.questionIds) ? body.questionIds.map(String).filter(Boolean) : []
+    const manualQuestionsRaw: any[] = Array.isArray(body.manualQuestions) ? body.manualQuestions : []
+    const hasExplicitSelection = manualQuestionsRaw.length > 0 || questionIds.length > 0
+
+    if (!hasExplicitSelection && !isValidPlayTheme(body.theme)) {
+      return NextResponse.json(
+        { error: 'Selecione um tema válido antes de criar a sala.' },
+        { status: 400 }
+      )
+    }
+
+    const theme: PlayTheme = isValidPlayTheme(body.theme) ? body.theme : 'simulados'
     const difficulty = (body.difficulty || 'medium') as PlayDifficulty
     const isPrivate = Boolean(body.isPrivate)
-    const autoBalance = Boolean(body.autoBalance)
+    const turmaNome = String(body.turmaNome || actor.turma || '').trim()
+    const serieNome = String(body.serieNome || actor.serie || '').trim()
+    const autoBalance =
+      typeof body.autoBalance === 'boolean'
+        ? body.autoBalance
+        : mode === 'classroom' && !turmaNome && !serieNome && !hasExplicitSelection
     const totalQuestions = Math.min(20, Math.max(5, Number(body.questionCount || cfg.rules.defaultQuestionCount || 8)))
     const timePerQuestion = Math.min(60, Math.max(10, Number(body.timePerQuestion || cfg.rules.defaultTimePerQuestion || 30)))
     const title = String(body.title || '').trim()
-    const turmaNome = String(body.turmaNome || actor.turma || '').trim()
-    const serieNome = String(body.serieNome || actor.serie || '').trim()
     const customTopic = String(body.customTopic || '').trim()
-    const questionIds: string[] = Array.isArray(body.questionIds) ? body.questionIds.map(String).filter(Boolean) : []
-    const manualQuestionsRaw: any[] = Array.isArray(body.manualQuestions) ? body.manualQuestions : []
     const saveManualToBank = body.saveManualToBank !== false
     const governedPowerInput = applyRulesToPowerSelection(
       { powersEnabled: body.powersEnabled, allowedPowers: body.allowedPowers },
@@ -187,9 +200,27 @@ export async function POST(request: Request) {
       bankQuestionId?: string
     }> = []
 
-    const hasExplicitSelection = manualQuestionsRaw.length > 0 || questionIds.length > 0
-
-    if (questionIds.length > 0) {
+    if (!hasExplicitSelection) {
+      const resolvedGradeInfo = resolveStudentGradeInfo({
+        serie: serieNome,
+        turma: turmaNome,
+        profileSerie: profile?.serie,
+      })
+      const fetched = await getQuestionsForMatch({
+        theme,
+        difficulty,
+        count: totalQuestions + 1,
+        playerId: actor.playerId,
+        playerIds: mode === 'classroom' ? [] : [actor.playerId],
+        grade: resolvedGradeInfo.label,
+        participantGrades: turmaNome
+          ? `${resolvedGradeInfo.label} (Turma: ${turmaNome})`
+          : resolvedGradeInfo.label,
+        includeSimulados: (mode === 'classroom' && theme !== 'aleatorio') || theme === 'simulados',
+        topic: customTopic || undefined,
+        mode,
+        turmaNome,
+      })
       const { data: picked } = await sb
         .from('play_question_bank')
         .select('*')

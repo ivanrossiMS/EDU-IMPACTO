@@ -410,11 +410,20 @@ export function usePlayContextParams() {
 
 export async function clearPlayFamilyContextOnServer(opts?: { clearMirrorOnly?: boolean }): Promise<void> {
   clearPlayFamilyContextCookie()
-  await apiFetch('/api/impacto-play/guardian-mode', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(opts?.clearMirrorOnly ? { clearMirror: true } : { clearContext: true }),
-  }).catch(() => {})
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 4000) : null
+  try {
+    await apiFetch('/api/impacto-play/guardian-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts?.clearMirrorOnly ? { clearMirror: true } : { clearContext: true }),
+      ...(controller ? { signal: controller.signal } : {}),
+    })
+  } catch {
+    // Non-blocking cleanup: client cookies are already cleared synchronously
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
+  }
 }
 
 export async function fetchGuardianPlayMode(

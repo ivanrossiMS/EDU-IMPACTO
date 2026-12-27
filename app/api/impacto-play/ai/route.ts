@@ -4,7 +4,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { generateQuestionsWithGeminiDetailed, gradeToYear } from '@/lib/impacto-play/questionEngine'
 import { getSafeGradeCycleBounds, isNearDuplicateQuestion, normalizeQuestionFingerprint } from '@/lib/impacto-play/questionSelection'
 import { evaluateQuestionReadability, normalizeTargetAnswer } from '@/lib/impacto-play/questionReadability'
-import { PLAY_THEMES, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
+import { isValidPlayTheme, PLAY_THEMES, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     const {
       topic,
-      theme = 'aleatorio',
+      theme: rawTheme,
       difficulty = 'medium',
       grade = '6º Ano',
       disciplinaNome,
@@ -24,13 +24,21 @@ export async function POST(request: Request) {
       saveToBank = true,
     } = body as {
       topic?: string
-      theme?: PlayTheme
+      theme?: PlayTheme | string
       difficulty?: PlayDifficulty
       grade?: string
       disciplinaNome?: string
       count?: number
       saveToBank?: boolean
     }
+
+    if (!isValidPlayTheme(rawTheme)) {
+      return NextResponse.json(
+        { error: 'Selecione um tema válido antes de gerar questões com IA.' },
+        { status: 400 }
+      )
+    }
+    const theme = rawTheme
 
     const qCount = Math.min(15, Math.max(3, Number(count || 8)))
     const sb = getAdminClient()

@@ -23,7 +23,7 @@ export interface PlaySelectProps<T extends string = string> {
   id?: string
   ariaLabel?: string
   ariaLabelledBy?: string
-  value: T
+  value: T | ''
   onValueChange: (value: T) => void
   options: PlaySelectOption<T>[]
   placeholder?: string
@@ -32,6 +32,7 @@ export interface PlaySelectProps<T extends string = string> {
   className?: string
   contentClassName?: string
   disabled?: boolean
+  invalid?: boolean
   portalContainer?: HTMLElement | null
 }
 
@@ -58,6 +59,7 @@ export function PlaySelect<T extends string = string>({
   className,
   contentClassName,
   disabled = false,
+  invalid = false,
   portalContainer,
 }: PlaySelectProps<T>) {
   const [open, setOpen] = useState(false)
@@ -68,6 +70,8 @@ export function PlaySelect<T extends string = string>({
   const decode = (v: string) => (v === EMPTY_VALUE_SENTINEL ? '' : v) as T
 
   const selected = options.find(opt => opt.value === value)
+  const hasEmptyOption = options.some(opt => opt.value === '')
+  const rootValue = value === '' && !hasEmptyOption ? undefined : encode(value)
   const isCompact = size === 'xs'
 
   const groupedSections = useMemo(() => {
@@ -148,7 +152,7 @@ export function PlaySelect<T extends string = string>({
 
   return (
     <Select.Root
-      value={encode(value)}
+      value={rootValue}
       open={open}
       onOpenChange={setOpen}
       disabled={disabled}
@@ -161,8 +165,10 @@ export function PlaySelect<T extends string = string>({
         id={triggerId}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
+        aria-invalid={invalid ? 'true' : undefined}
         className={cn(
-          'group w-full min-w-0 bg-slate-900/90 border border-white/15 hover:border-white/30 text-white font-semibold flex items-center justify-between gap-2 text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2 data-[state=open]:border-violet-400/75 data-[state=open]:ring-2 data-[state=open]:ring-violet-400/20',
+          'group w-full min-w-0 bg-slate-900/90 border hover:border-white/30 text-white font-semibold flex items-center justify-between gap-2 text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2 data-[state=open]:border-violet-400/75 data-[state=open]:ring-2 data-[state=open]:ring-violet-400/20',
+          invalid ? 'border-rose-400/90 ring-2 ring-rose-400/20' : 'border-white/15',
           TRIGGER_SIZE_CLASSES[size],
           className
         )}

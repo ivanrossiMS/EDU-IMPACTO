@@ -1,6 +1,46 @@
 import type { SchoolStage } from './gradeResolution'
 
 const SUBTOPICS_BY_THEME_AND_STAGE: Record<string, Record<SchoolStage, string[]>> = {
+  conhecimentos_gerais: {
+    ei: [
+      'animais e sons da natureza',
+      'estações do ano e clima',
+      'profissões do dia a dia',
+      'frutas, alimentos e cores',
+      'meios de transporte conhecidos',
+      'hábitos saudáveis e higiene',
+    ],
+    ef1: [
+      'animais incríveis e recordes da natureza',
+      'planetas do Sistema Solar e espaço',
+      'inventos do dia a dia e curiosidades',
+      'capitais, bandeiras e símbolos do Brasil',
+      'profissões, trânsito e cidadania',
+      'alimentos, vitaminas e corpo humano',
+      'brincadeiras e culturas pelo mundo',
+      'maravilhas e monumentos famosos',
+    ],
+    ef2: [
+      'curiosidades científicas e espaço sideral',
+      'países, bandeiras, idiomas e capitais',
+      'grandes invenções e tecnologia no cotidiano',
+      'recordes da natureza e ecologia global',
+      'patrimônios mundiais e fatos históricos curiosos',
+      'astronomia básica e fenômenos naturais',
+      'cultura brasileira, folclore e gastronomia',
+      'meio ambiente, reciclagem e sustentabilidade',
+    ],
+    em: [
+      'atualidades científicas e exploração espacial',
+      'geografia cultural, capitais e culturas do mundo',
+      'inovações tecnológicas e inteligência artificial',
+      'grandes marcos da humanidade e inventores',
+      'biodiversidade, clima e sustentabilidade global',
+      'curiosidades de arte, arquitetura e patrimônio',
+      'cidadania digital e economia do cotidiano',
+      'prêmios Nobel, literatura e cultura mundial',
+    ],
+  },
   matematica: {
     ei: ['contagem e quantidades', 'formas geométricas básicas', 'comparação maior e menor', 'sequências simples'],
     ef1: [
@@ -224,10 +264,18 @@ export function pickUnderrepresentedSubtopics(params: {
   const { theme, stage, usedTextsOrSubtopics = [], count = 3 } = params
   const stageMap = SUBTOPICS_BY_THEME_AND_STAGE[theme]
   if (!stageMap) {
-    // For 'aleatorio' or 'simulados', sample across core school themes
-    const pool = ['matematica', 'ciencias', 'portugues', 'historia', 'geografia', 'logica'].flatMap(
-      th => SUBTOPICS_BY_THEME_AND_STAGE[th]?.[stage] || []
-    )
+    // For 'aleatorio' (excluding simulados), sample across diverse core & general-knowledge themes
+    const pool = [
+      'conhecimentos_gerais',
+      'matematica',
+      'ciencias',
+      'portugues',
+      'historia',
+      'geografia',
+      'logica',
+      'arte',
+      'esportes',
+    ].flatMap(th => SUBTOPICS_BY_THEME_AND_STAGE[th]?.[stage] || [])
     if (pool.length === 0) return { chosen: [], avoidConcepts: [] }
     return scoreAndPickSubtopics(pool, usedTextsOrSubtopics, count)
   }

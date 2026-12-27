@@ -11,11 +11,55 @@ export function getMaxPowerUses(questionCount: number): number {
   return questionCount <= 5 ? 2 : 3
 }
 
-export function calcSpeedBonus(timeUsed: number): number {
-  if (timeUsed <= 4) return 45
-  if (timeUsed <= 8) return 30
-  if (timeUsed <= 14) return 15
-  return 0
+export interface SpeedBonusThresholds {
+  relampagoMax: number
+  velozMax: number
+  agilMax: number
+}
+
+export type SpeedBonusTierId = 'relampago' | 'veloz' | 'agil' | 'precisao'
+
+export interface SpeedBonusTierInfo {
+  tier: SpeedBonusTierId
+  bonus: number
+  thresholds: SpeedBonusThresholds
+}
+
+/**
+ * Calcula as janelas de tempo (em segundos) de acordo com o tempo total da questão:
+ * - Relâmpago (+45): primeiros ~17% (1/6) do tempo (mín. 3s)
+ * - Veloz (+30): até ~33% (1/3) do tempo
+ * - Ágil (+15): até ~53% do tempo
+ */
+export function getSpeedBonusThresholds(timeMax: number = TIME_PER_QUESTION): SpeedBonusThresholds {
+  const safeMax =
+    Number.isFinite(timeMax) && timeMax > 0 ? Math.max(10, Math.round(timeMax)) : TIME_PER_QUESTION
+  const relampagoMax = Math.max(3, Math.ceil(safeMax / 6))
+  const velozMax = Math.max(relampagoMax + 2, Math.round(safeMax / 3))
+  const agilMax = Math.max(velozMax + 2, Math.round(safeMax * 0.53))
+  return { relampagoMax, velozMax, agilMax }
+}
+
+export function getSpeedBonusTier(
+  timeUsed: number,
+  timeMax: number = TIME_PER_QUESTION
+): SpeedBonusTierInfo {
+  const thresholds = getSpeedBonusThresholds(timeMax)
+  const safeUsed = Number.isFinite(timeUsed) ? Math.max(0, timeUsed) : thresholds.agilMax + 1
+  if (safeUsed <= thresholds.relampagoMax) {
+    return { tier: 'relampago', bonus: MAX_SPEED_BONUS, thresholds }
+  }
+  if (safeUsed <= thresholds.velozMax) {
+    return { tier: 'veloz', bonus: 30, thresholds }
+  }
+  if (safeUsed <= thresholds.agilMax) {
+    return { tier: 'agil', bonus: 15, thresholds }
+  }
+  return { tier: 'precisao', bonus: 0, thresholds }
+}
+
+export function calcSpeedBonus(timeUsed: number, timeMax: number = TIME_PER_QUESTION): number {
+  return getSpeedBonusTier(timeUsed, timeMax).bonus
 }
 
 export function calcStreakBonus(streak: number): number {
@@ -43,6 +87,7 @@ export interface QuestionScoreResult {
 export function calcQuestionScore(params: {
   isCorrect: boolean
   timeUsed: number
+  timeMax?: number
   streakBefore: number
   shieldAbsorbed?: boolean
   wasSkipped?: boolean
@@ -53,6 +98,7 @@ export function calcQuestionScore(params: {
   const {
     isCorrect,
     timeUsed,
+    timeMax = TIME_PER_QUESTION,
     streakBefore,
     shieldAbsorbed,
     wasSkipped,
@@ -74,7 +120,7 @@ export function calcQuestionScore(params: {
     return { points: 0, speedBonus: 0, streakBonus: 0, comboMultiplier: 1, newStreak }
   }
 
-  const speedBonus = lightningReflexActive ? MAX_SPEED_BONUS : calcSpeedBonus(timeUsed)
+  const speedBonus = lightningReflexActive ? MAX_SPEED_BONUS : calcSpeedBonus(timeUsed, timeMax)
   const comboMultiplier = calcComboMultiplier(newStreak)
   const streakBonus = calcStreakBonus(newStreak)
   const basePoints = Math.round(BASE_CORRECT_POINTS * comboMultiplier + speedBonus + streakBonus)

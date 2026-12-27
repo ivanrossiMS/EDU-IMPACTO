@@ -342,9 +342,12 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     const effectiveStreakBefore =
       restorableFenixStreak > (player.streak || 0) ? restorableFenixStreak : player.streak || 0
 
+    const timeMax = Math.max(10, Math.min(60, Number(room.time_per_question || 30)))
+
     const scored = calcQuestionScore({
       isCorrect,
-      timeUsed: Math.max(1, Math.min(60, Number(timeUsed || 10))),
+      timeUsed: Math.max(1, Math.min(timeMax, Number(timeUsed || 10))),
+      timeMax,
       streakBefore: effectiveStreakBefore,
       shieldAbsorbed,
       wasSkipped,
@@ -365,7 +368,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       selectedOptionId: String(selectedOptionId || 'timeout_skip'),
       isCorrect,
       timeUsed: Number(timeUsed || 10),
-      timeMax: room.time_per_question || 30,
+      timeMax,
       pointsEarned: scored.points,
       speedBonus: scored.speedBonus,
       streakBonus: scored.streakBonus,

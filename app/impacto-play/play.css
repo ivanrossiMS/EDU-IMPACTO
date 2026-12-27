@@ -1534,3 +1534,66 @@ dialog.play-command-drawer::backdrop {
   line-height: 1;
   text-box: trim-both cap alphabetic;
 }
+
+/* Full-screen Cinematic Level-Up Top-Layer <dialog> */
+dialog.play-levelup-dialog {
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.24s ease-out,
+    display 0.24s,
+    overlay 0.24s;
+  transition-behavior: allow-discrete;
+}
+
+dialog.play-levelup-dialog[open] {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.play-levelup-dialog[open] {
+    opacity: 0;
+  }
+}
+
+dialog.play-levelup-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.play-levelup-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+@keyframes playLevelUpImpactShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15% { transform: translate3d(-4px, 3px, 0); }
+  30% { transform: translate3d(4px, -3px, 0); }
+  45% { transform: translate3d(-3px, -2px, 0); }
+  65% { transform: translate3d(2px, 2px, 0); }
+  85% { transform: translate3d(-1px, 1px, 0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .play-levelup-impact-shake {
+    animation: playLevelUpImpactShake 0.42s cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.play-levelup-dialog {
+    transition-duration: 0.12s;
+  }
+}

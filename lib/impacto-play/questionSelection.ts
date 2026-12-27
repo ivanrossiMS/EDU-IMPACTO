@@ -1,4 +1,5 @@
 import { getStrictAdjacentGradeBounds, parseGradeContext } from './gradeResolution'
+import { detectUnresolvedQuestionMedia, unpackOptionsAndQuestionImages } from './questionMedia'
 import { evaluateQuestionReadability, normalizeTargetAnswer } from './questionReadability'
 import type { PlayDifficulty, PlayOptionFull, PlayTheme } from './types'
 
@@ -19,6 +20,7 @@ export interface BankQuestionCandidate {
   tags?: unknown
   bncc?: string | null
   origin?: string | null
+  simulado_questao_id?: string | null
   concept_tag?: string | null
   target_answer_norm?: string | null
   bloom_level?: string | null
@@ -269,8 +271,20 @@ function difficultyDistance(target: PlayDifficulty, actual: PlayDifficulty | str
   return Math.abs(a - b)
 }
 
+export function isSimuladoQuestionRow(
+  row: Pick<BankQuestionCandidate, 'theme' | 'origin' | 'simulado_questao_id'>
+): boolean {
+  return (
+    row.theme === 'simulados' ||
+    row.origin === 'simulados' ||
+    Boolean(row.simulado_questao_id)
+  )
+}
+
 function matchesRequestedTheme(row: BankQuestionCandidate, requestedTheme: string): boolean {
-  if (!requestedTheme || requestedTheme === 'aleatorio') return true
+  if (!requestedTheme || requestedTheme === 'aleatorio') {
+    return !isSimuladoQuestionRow(row)
+  }
   if (requestedTheme === 'simulados') {
     return (
       row.theme === 'simulados' ||
@@ -446,7 +460,8 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   const reviewCooldownMs = reviewCooldownDays * 86_400_000
   const conceptFatigueMs = 3 * 86_400_000
   const hasTopic = tokenizeTopic(topic).length > 0
-  const diversifyCategories = theme === 'aleatorio' || theme === 'simulados'
+  const diversifyCategories =
+    theme === 'aleatorio' || theme === 'conhecimentos_gerais' || theme === 'simulados'
 
   // Collect concepts seen by this student in the last 3 days so even unseen questions avoid repeating the exact concept immediately
   const recentConceptSet = new Set<string>()
@@ -478,6 +493,14 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     if (row.is_active === false) continue
     if (!matchesRequestedTheme(row, theme)) continue
     if (hasTopic && !matchesTopicFilter(row, topic)) continue
+
+    const unpackedMedia = unpackOptionsAndQuestionImages(row.options, row.question_images)
+    const mediaCheck = detectUnresolvedQuestionMedia({
+      questionText: row.question_text,
+      questionImages: unpackedMedia.questionImages,
+      options: unpackedMedia.options,
+    })
+    if (mediaCheck.missingMedia) continue
 
     const fitTier = getCandidateFitTier(row, gradeYear, effectiveDifficulty)
     if (fitTier === null) continue

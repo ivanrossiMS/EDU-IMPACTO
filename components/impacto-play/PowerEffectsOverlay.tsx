@@ -3,9 +3,27 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Flame, Hourglass, Magnet, Shield, Snowflake, Sparkles, Target, Timer, Zap } from 'lucide-react'
+import {
+  DEFAULT_POWER_ANIMATION_MS,
+  MAX_POWER_ANIMATION_MS,
+  MIN_POWER_ANIMATION_MS,
+} from '@/lib/impacto-play/playConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
+import { getSpeedBonusTier, type SpeedBonusTierId } from '@/lib/impacto-play/scoring'
 
-export function usePowerVfx() {
+export const POWER_BURST_DURATION_MS = DEFAULT_POWER_ANIMATION_MS
+
+export function clampPowerBurstDurationMs(value?: number | null): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return DEFAULT_POWER_ANIMATION_MS
+  return Math.min(MAX_POWER_ANIMATION_MS, Math.max(MIN_POWER_ANIMATION_MS, Math.round(num)))
+}
+
+export function usePowerVfx(configuredDurationMs?: number | null) {
+  const effectiveDurationMs = clampPowerBurstDurationMs(configuredDurationMs)
+  const durationMsRef = useRef(effectiveDurationMs)
+  durationMsRef.current = effectiveDurationMs
+
   const [burstPower, setBurstPower] = useState<PlayPowerType | null>(null)
   const [burstKey, setBurstKey] = useState(0)
   const [flashPower, setFlashPower] = useState<PlayPowerType | null>(null)
@@ -36,17 +54,28 @@ export function usePowerVfx() {
     (power: PlayPowerType, customBanner?: string) => {
       if (burstTimer.current) clearTimeout(burstTimer.current)
       if (flashTimer.current) clearTimeout(flashTimer.current)
+      const burstMs = durationMsRef.current
+      const flashMs = Math.min(1800, Math.max(900, Math.round(burstMs * 0.46)))
       setBurstKey(k => k + 1)
       setBurstPower(power)
       setFlashPower(power)
-      burstTimer.current = setTimeout(() => setBurstPower(null), 1850)
-      flashTimer.current = setTimeout(() => setFlashPower(null), 1150)
-      if (customBanner) showBanner(customBanner, 2800)
+      burstTimer.current = setTimeout(() => setBurstPower(null), burstMs)
+      flashTimer.current = setTimeout(() => setFlashPower(null), flashMs)
+      if (customBanner) showBanner(customBanner, Math.max(2800, burstMs + 400))
     },
     [showBanner]
   )
 
-  return { burstPower, burstKey, flashPower, bannerMessage, triggerPowerVfx, showBanner, resetPowerVfx }
+  return {
+    burstPower,
+    burstKey,
+    burstDurationMs: effectiveDurationMs,
+    flashPower,
+    bannerMessage,
+    triggerPowerVfx,
+    showBanner,
+    resetPowerVfx,
+  }
 }
 
 interface PowerStyleMeta {
@@ -212,7 +241,12 @@ const FROST_SNOW_POSITIONS = [6, 13, 21, 29, 38, 47, 56, 64, 73, 82, 91, 96]
 /**
  * Full-screen per-power signature visual layer rendered across 100vw x 100vh during cinematic burst.
  */
-const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyleMeta }> = ({ power, meta }) => {
+const SignatureFullViewportVfx: React.FC<{
+  power: PlayPowerType
+  meta: PowerStyleMeta
+  durationScale?: number
+}> = ({ power, meta, durationScale = 1 }) => {
+  const d = (seconds: number) => Number(Math.max(0.35, seconds * durationScale).toFixed(2))
   switch (power) {
     case 'shield':
       return (
@@ -223,7 +257,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
             preserveAspectRatio="xMidYMid slice"
             initial={{ opacity: 0, scale: 0.92 }}
             animate={{ opacity: [0, 0.55, 0], scale: 1.08 }}
-            transition={{ duration: 1.65, ease: 'easeOut' }}
+            transition={{ duration: d(2.7), ease: 'easeOut' }}
             className="absolute inset-0 w-full h-full"
           >
             <defs>
@@ -251,7 +285,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
               key={idx}
               initial={{ x: c.ix, y: c.iy, opacity: 0 }}
               animate={{ x: 0, y: 0, opacity: [0, 1, 0.2] }}
-              transition={{ duration: 1.45, ease: 'easeOut' }}
+              transition={{ duration: d(2.4), ease: 'easeOut' }}
               className={`absolute w-20 h-20 sm:w-28 sm:h-28 ${c.pos} border-cyan-300`}
               style={{ boxShadow: '0 0 32px rgba(34,211,238,0.65)' }}
             />
@@ -261,13 +295,13 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ scale: 0.4, rotate: -45, opacity: 0 }}
             animate={{ scale: 1.65, rotate: 95, opacity: [0, 0.85, 0] }}
-            transition={{ duration: 1.6, ease: 'easeOut' }}
+            transition={{ duration: d(2.65), ease: 'easeOut' }}
             className="absolute w-[62vmin] h-[62vmin] rounded-full border-2 border-dashed border-cyan-300/70"
           />
           <motion.div
             initial={{ scale: 0.3, rotate: 45, opacity: 0 }}
             animate={{ scale: 1.25, rotate: -75, opacity: [0, 0.9, 0] }}
-            transition={{ duration: 1.5, ease: 'easeOut' }}
+            transition={{ duration: d(2.5), ease: 'easeOut' }}
             className="absolute w-[48vmin] h-[48vmin] rounded-full border-2 border-sky-400/80"
           />
         </>
@@ -280,7 +314,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: [0, 0.55, 0] }}
-            transition={{ duration: 1.7, ease: 'easeInOut' }}
+            transition={{ duration: d(2.75), ease: 'easeInOut' }}
             className="absolute inset-0"
             style={{
               backgroundImage:
@@ -294,7 +328,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ y: '-15vh', opacity: 0 }}
             animate={{ y: '115vh', opacity: [0, 1, 1, 0] }}
-            transition={{ duration: 1.35, ease: 'easeInOut' }}
+            transition={{ duration: d(2.2), ease: 'easeInOut' }}
             className="absolute inset-x-0 h-28"
             style={{
               background:
@@ -307,7 +341,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ opacity: 0, scaleX: 0.4 }}
             animate={{ opacity: [0, 0.45, 0], scaleX: 1.1 }}
-            transition={{ duration: 1.6, ease: 'easeOut' }}
+            transition={{ duration: d(2.65), ease: 'easeOut' }}
             className="absolute inset-y-0 w-[68vw] max-w-3xl"
             style={{
               background:
@@ -324,7 +358,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ opacity: 0, scale: 1.18 }}
             animate={{ opacity: [0, 0.95, 0.35], scale: 1 }}
-            transition={{ duration: 1.65, ease: 'easeOut' }}
+            transition={{ duration: d(2.7), ease: 'easeOut' }}
             className="absolute inset-0"
             style={{
               boxShadow: 'inset 0 0 180px rgba(56,189,248,0.75), inset 0 0 70px rgba(224,242,254,0.65)',
@@ -345,7 +379,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
               viewBox="0 0 260 260"
               initial={{ opacity: 0, scale: 0.45 }}
               animate={{ opacity: [0, 0.9, 0.35], scale: 1 }}
-              transition={{ duration: 1.45, ease: 'easeOut' }}
+              transition={{ duration: d(2.4), ease: 'easeOut' }}
               className={`absolute w-52 h-52 sm:w-72 sm:h-72 ${cls}`}
             >
               <path
@@ -368,7 +402,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
                 opacity: [0, 0.95, 0],
                 rotate: i % 2 === 0 ? 220 : -220,
               }}
-              transition={{ duration: 1.45 + (i % 3) * 0.2, delay: i * 0.04, ease: 'easeOut' }}
+              transition={{ duration: d(2.25 + (i % 3) * 0.25), delay: d(i * 0.05), ease: 'easeOut' }}
               className="absolute text-sky-100 select-none"
               style={{
                 left: `${leftPct}%`,
@@ -389,7 +423,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ opacity: 0, scale: 0.7 }}
             animate={{ opacity: [0, 0.75, 0], scale: 1.35 }}
-            transition={{ duration: 1.55, ease: 'easeOut' }}
+            transition={{ duration: d(2.55), ease: 'easeOut' }}
             className="absolute inset-0"
             style={{
               background:
@@ -462,7 +496,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ scale: 0.25, rotate: 0, opacity: 0 }}
             animate={{ scale: 1.8, rotate: 240, opacity: [0, 0.9, 0] }}
-            transition={{ duration: 1.55, ease: 'easeOut' }}
+            transition={{ duration: d(2.6), ease: 'easeOut' }}
             className="absolute w-[65vmin] h-[65vmin] rounded-full border-4 border-teal-300/75"
             style={{
               background:
@@ -508,7 +542,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
                 opacity: [0, 1, 0],
                 rotate: r.deg + 90,
               }}
-              transition={{ duration: 1.25, delay: 0.1, ease: 'easeOut' }}
+              transition={{ duration: d(2.1), delay: d(0.12), ease: 'easeOut' }}
               className="absolute w-3.5 h-3.5 bg-fuchsia-300"
               style={{
                 clipPath: 'polygon(50% 0%, 100% 60%, 30% 100%, 0% 35%)',
@@ -527,7 +561,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
             viewBox="0 0 400 400"
             initial={{ rotate: 180, scale: 0.55, opacity: 0 }}
             animate={{ rotate: -60, scale: 1.35, opacity: [0, 0.78, 0] }}
-            transition={{ duration: 1.7, ease: 'easeOut' }}
+            transition={{ duration: d(2.75), ease: 'easeOut' }}
             className="absolute w-[78vmin] h-[78vmin]"
           >
             <circle
@@ -553,12 +587,12 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           </motion.svg>
 
           {/* Reverse rewind implosion rings */}
-          {[0, 0.22].map((delay, i) => (
+          {[0, 0.28].map((delay, i) => (
             <motion.div
               key={i}
               initial={{ scale: 2.6, opacity: 0 }}
               animate={{ scale: 0.25, opacity: [0, 0.75, 0] }}
-              transition={{ duration: 1.25, delay, ease: 'easeInOut' }}
+              transition={{ duration: d(2.1), delay: d(delay), ease: 'easeInOut' }}
               className="absolute w-[62vmin] h-[62vmin] rounded-full border-2 border-orange-300"
               style={{ boxShadow: '0 0 32px rgba(251,146,60,0.65)' }}
             />
@@ -573,7 +607,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ opacity: 0, scale: 0.5, rotate: 0 }}
             animate={{ opacity: [0, 0.85, 0], scale: 1.45, rotate: 55 }}
-            transition={{ duration: 1.85, ease: 'easeOut' }}
+            transition={{ duration: d(2.8), ease: 'easeOut' }}
             className="absolute w-[140vmax] h-[140vmax]"
             style={{
               background:
@@ -584,12 +618,12 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           />
 
           {/* Twin fiery supernova shockwaves */}
-          {[0, 0.16].map((delay, i) => (
+          {[0, 0.22].map((delay, i) => (
             <motion.div
               key={i}
               initial={{ scale: 0.15, opacity: 0 }}
               animate={{ scale: 3.4, opacity: [0, 0.95, 0] }}
-              transition={{ duration: 1.45, delay, ease: 'easeOut' }}
+              transition={{ duration: d(2.3), delay: d(delay), ease: 'easeOut' }}
               className="absolute w-72 h-72 rounded-full border-4 border-amber-300"
               style={{
                 boxShadow: '0 0 65px 18px rgba(249,115,22,0.85)',
@@ -608,7 +642,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
                 scale: 1.6,
                 opacity: [0, 1, 0],
               }}
-              transition={{ duration: 1.35, delay: (i % 3) * 0.06, ease: 'easeOut' }}
+              transition={{ duration: d(2.2), delay: d((i % 3) * 0.08), ease: 'easeOut' }}
               className="absolute text-2xl sm:text-3xl select-none"
               style={{ textShadow: `0 0 18px ${meta.glowRgba}` }}
             >
@@ -625,7 +659,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ opacity: 0, scale: 0.65, rotate: -25 }}
             animate={{ opacity: [0, 0.85, 0], scale: 1.35, rotate: 45 }}
-            transition={{ duration: 1.75, ease: 'easeOut' }}
+            transition={{ duration: d(2.75), ease: 'easeOut' }}
             className="absolute w-[140vmax] h-[140vmax]"
             style={{
               background:
@@ -640,7 +674,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
             viewBox="0 0 400 400"
             initial={{ scale: 2.1, rotate: -45, opacity: 0 }}
             animate={{ scale: 1.05, rotate: 0, opacity: [0, 0.92, 0] }}
-            transition={{ duration: 1.45, ease: 'easeOut' }}
+            transition={{ duration: d(2.45), ease: 'easeOut' }}
             className="absolute w-[74vmin] h-[74vmin]"
           >
             <circle cx="200" cy="200" r="175" fill="none" stroke="#fbbf24" strokeWidth="3.5" strokeDasharray="18 10" />
@@ -663,7 +697,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
                 opacity: [0, 1, 0],
                 rotate: r.deg + 140,
               }}
-              transition={{ duration: 1.35, delay: (i % 4) * 0.05, ease: 'easeOut' }}
+              transition={{ duration: d(2.2), delay: d((i % 4) * 0.08), ease: 'easeOut' }}
               className="absolute text-2xl sm:text-3xl select-none"
               style={{ textShadow: `0 0 18px ${meta.glowRgba}` }}
             >
@@ -677,12 +711,12 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
       return (
         <>
           {/* Bullet-time concentric time-dilation shock ripples */}
-          {[0, 0.14, 0.28].map((delay, i) => (
+          {[0, 0.22, 0.44].map((delay, i) => (
             <motion.div
               key={i}
               initial={{ scale: 0.2, opacity: 0 }}
               animate={{ scale: 3.1, opacity: [0, 0.85, 0] }}
-              transition={{ duration: 1.35, delay, ease: 'easeOut' }}
+              transition={{ duration: d(2.2), delay: d(delay), ease: 'easeOut' }}
               className="absolute w-64 h-64 rounded-full border-2 border-indigo-300"
               style={{ boxShadow: '0 0 42px rgba(129,140,248,0.75)' }}
             />
@@ -693,7 +727,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
             viewBox="0 0 400 400"
             initial={{ rotate: -90, scale: 0.7, opacity: 0 }}
             animate={{ rotate: 18, scale: 1.25, opacity: [0, 0.8, 0] }}
-            transition={{ duration: 1.65, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: d(2.75), ease: [0.16, 1, 0.3, 1] }}
             className="absolute w-[76vmin] h-[76vmin]"
           >
             <circle cx="200" cy="200" r="180" fill="none" stroke="#818cf8" strokeWidth="3.5" strokeDasharray="6 14" />
@@ -729,7 +763,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
             viewBox="0 0 1000 600"
             initial={{ y: 120, scale: 0.65, opacity: 0 }}
             animate={{ y: -40, scale: 1.15, opacity: [0, 0.88, 0] }}
-            transition={{ duration: 1.65, ease: 'easeOut' }}
+            transition={{ duration: d(2.7), ease: 'easeOut' }}
             className="absolute w-[95vw] max-w-5xl"
           >
             <path
@@ -757,7 +791,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
                 opacity: [0, 1, 0],
                 scale: 1.4,
               }}
-              transition={{ duration: 1.35 + (i % 3) * 0.18, delay: i * 0.04, ease: 'easeOut' }}
+              transition={{ duration: d(2.15 + (i % 3) * 0.22), delay: d(i * 0.06), ease: 'easeOut' }}
               className="absolute text-xl sm:text-2xl select-none"
               style={{ left: `${leftPct}%`, textShadow: `0 0 18px ${meta.glowRgba}` }}
             >
@@ -774,7 +808,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           <motion.div
             initial={{ opacity: 0, rotate: 0, scale: 0.85 }}
             animate={{ opacity: [0, 0.85, 0], rotate: 360, scale: 1.15 }}
-            transition={{ duration: 1.6, ease: 'easeInOut' }}
+            transition={{ duration: d(2.65), ease: 'easeInOut' }}
             className="absolute w-[125vmax] h-[125vmax] rounded-full"
             style={{
               background:
@@ -790,7 +824,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
               key={i}
               initial={{ scale: sc * 0.5, opacity: 0 }}
               animate={{ scale: sc * 1.4, opacity: [0, 0.72, 0] }}
-              transition={{ duration: 1.4, delay: i * 0.12, ease: 'easeOut' }}
+              transition={{ duration: d(2.25), delay: d(i * 0.18), ease: 'easeOut' }}
               className="absolute w-[82vmin] h-[82vmin] rounded-full border-2 border-dashed border-emerald-300/75"
             />
           ))}
@@ -806,7 +840,7 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
               key={idx}
               initial={{ x: b.ix, y: b.iy, opacity: 0 }}
               animate={{ x: 0, y: 0, opacity: [0, 1, 0] }}
-              transition={{ duration: 1.45, ease: 'easeOut' }}
+              transition={{ duration: d(2.4), ease: 'easeOut' }}
               className={`absolute w-16 h-16 sm:w-24 sm:h-24 ${b.pos} border-emerald-300`}
               style={{ boxShadow: '0 0 28px rgba(16,185,129,0.7)' }}
             />
@@ -845,6 +879,7 @@ export const ArenaKineticStage: React.FC<{
 interface PowerEffectsOverlayProps {
   burstPower: PlayPowerType | null
   burstKey?: number
+  burstDurationMs?: number
   flashPower: PlayPowerType | null
   bannerMessage: string | null
   freezeActive?: boolean
@@ -860,6 +895,7 @@ interface PowerEffectsOverlayProps {
 export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
   burstPower,
   burstKey = 0,
+  burstDurationMs = DEFAULT_POWER_ANIMATION_MS,
   flashPower,
   bannerMessage,
   freezeActive = false,
@@ -872,6 +908,11 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
   fenixActive = false,
 }) => {
   const reducedMotion = useReducedMotion()
+  const effectiveBurstMs = clampPowerBurstDurationMs(burstDurationMs)
+  const durationScale = effectiveBurstMs / DEFAULT_POWER_ANIMATION_MS
+  const fuseDurationS = Number(Math.max(0.65, (effectiveBurstMs - 200) / 1000).toFixed(2))
+  const shockwaveDurationS = Number(Math.max(0.65, 2.1 * durationScale).toFixed(2))
+  const flashDurationS = Number(Math.min(1.65, Math.max(0.8, 1.3 * durationScale)).toFixed(2))
   const burstInfo = burstPower ? PLAY_POWERS[burstPower] : null
   const burstStyle = burstPower ? POWER_STYLES[burstPower] : null
   const flashStyle = flashPower ? POWER_STYLES[flashPower] : null
@@ -1094,7 +1135,7 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: [0, 0.65, 0] }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 1.05, ease: 'easeOut' }}
+            transition={{ duration: flashDurationS, ease: 'easeOut' }}
             className="fixed inset-0 pointer-events-none z-[88]"
             style={{
               background: `radial-gradient(circle at center, ${flashStyle.glowRgba} 0%, rgba(2,6,23,0.78) 85%)`,
@@ -1139,7 +1180,7 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
               <motion.div
                 initial={{ scale: 0.2, opacity: 0.9 }}
                 animate={{ scale: 4.2, opacity: 0 }}
-                transition={{ duration: 1.35, ease: 'easeOut' }}
+                transition={{ duration: shockwaveDurationS, ease: 'easeOut' }}
                 className="absolute w-72 h-72 rounded-full border-2"
                 style={{
                   borderColor: burstStyle.accentHex,
@@ -1149,7 +1190,13 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
             )}
 
             {/* Bespoke full-viewport power visual layer */}
-            {!reducedMotion && <SignatureFullViewportVfx power={burstPower} meta={burstStyle} />}
+            {!reducedMotion && (
+              <SignatureFullViewportVfx
+                power={burstPower}
+                meta={burstStyle}
+                durationScale={durationScale}
+              />
+            )}
 
             {/* Center Glassmorphic Kinetic Emblem Card */}
             <motion.div
@@ -1215,7 +1262,7 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
                   <motion.div
                     initial={{ scaleX: 1 }}
                     animate={{ scaleX: 0 }}
-                    transition={{ duration: 1.65, ease: 'linear' }}
+                    transition={{ duration: fuseDurationS, ease: 'linear' }}
                     className="h-full w-full origin-left rounded-full"
                     style={{ background: burstStyle.accentHex }}
                   />
@@ -1724,9 +1771,17 @@ export const AnimatedHourglass: React.FC<AnimatedHourglassProps> = ({
   )
 }
 
+const SPEED_TIER_BADGE_MAP: Record<SpeedBonusTierId, { label: string; cls: string }> = {
+  relampago: { label: '⚡ +45 Bônus Relâmpago', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' },
+  veloz: { label: '⚡ +30 Bônus Veloz', cls: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200' },
+  agil: { label: '⚡ +15 Bônus Ágil', cls: 'bg-amber-500/20 border-amber-400/45 text-amber-200' },
+  precisao: { label: '🎯 Foco na Precisão', cls: 'bg-violet-500/20 border-violet-400/40 text-violet-200' },
+}
+
 interface HeroTimerBarProps {
   timeLeft: number
   maxTime: number
+  bonusMaxTime?: number
   freezeActive?: boolean
   lightningReflexActive?: boolean
   isRevealed?: boolean
@@ -1735,19 +1790,23 @@ interface HeroTimerBarProps {
 export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
   timeLeft,
   maxTime,
+  bonusMaxTime,
   freezeActive = false,
   lightningReflexActive = false,
   isRevealed = false,
 }) => {
   const reducedMotion = useReducedMotion()
   const safeMax = Math.max(1, maxTime)
+  const bonusSafeMax = Math.max(1, bonusMaxTime ?? safeMax)
   const ratio = isRevealed ? 0 : Math.min(1, Math.max(0, timeLeft / safeMax))
   const pct = Math.round(ratio * 100)
   const isExpired = !isRevealed && !freezeActive && timeLeft <= 0
   const isUrgent = !isRevealed && !freezeActive && !isExpired && timeLeft <= 10
   const isCritical = isUrgent && timeLeft <= 5
   const isWarn = !isRevealed && !freezeActive && timeLeft <= 15 && timeLeft > 10
-  const elapsed = Math.max(0, safeMax - timeLeft)
+  const elapsedForBonus = Math.max(0, bonusSafeMax - timeLeft)
+  const speedTier = getSpeedBonusTier(elapsedForBonus, bonusSafeMax)
+  const speedBadge = SPEED_TIER_BADGE_MAP[speedTier.tier]
 
   const hourglassMode: HourglassMode = isRevealed
     ? 'revealed'
@@ -1776,15 +1835,12 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
             }
           : isCritical
             ? { label: '🚨 ÚLTIMOS SEGUNDOS!', cls: 'bg-rose-500/35 border-rose-300/75 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.45)]' }
-          : isUrgent
-            ? { label: '🔥 Reta Final! Acelere!', cls: 'bg-amber-500/25 border-rose-400/65 text-amber-100 shadow-[0_0_14px_rgba(249,115,22,0.35)]' }
-            : elapsed <= 4
-              ? { label: '⚡ +45 Bônus Relâmpago', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' }
-              : elapsed <= 8
-                ? { label: '⚡ +30 Bônus Veloz', cls: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200' }
-                : elapsed <= 14
-                  ? { label: '⚡ +15 Bônus Ágil', cls: 'bg-amber-500/20 border-amber-400/45 text-amber-200' }
-                  : { label: '🎯 Foco na Precisão', cls: 'bg-violet-500/20 border-violet-400/40 text-violet-200' }
+            : isUrgent
+              ? { label: '🔥 Reta Final! Acelere!', cls: 'bg-amber-500/25 border-rose-400/65 text-amber-100 shadow-[0_0_14px_rgba(249,115,22,0.35)]' }
+              : speedBadge
+
+  const showSecondarySpeedBadge =
+    !isRevealed && !freezeActive && !isExpired && !lightningReflexActive && isUrgent && speedTier.bonus > 0
 
   return (
     <motion.div
@@ -1895,6 +1951,11 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
               <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap ${momentumBadge.cls}`}>
                 {momentumBadge.label}
               </span>
+              {showSecondarySpeedBadge && (
+                <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap ${speedBadge.cls}`}>
+                  {speedBadge.label}
+                </span>
+              )}
             </div>
             <span className="text-xs font-bold text-slate-200 block mt-0.5 truncate">
               {isRevealed

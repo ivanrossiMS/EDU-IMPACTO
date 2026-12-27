@@ -62,8 +62,9 @@ import {
   usePowerVfx,
 } from '@/components/impacto-play/PowerEffectsOverlay'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
+import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import {
   MAX_ENERGY,
   MAX_POWERS_PER_MATCH,
@@ -132,7 +133,9 @@ function TurnDuelGameInner() {
     xpEarned: number
     coinsEarned: number
     leveledUp?: boolean
+    oldLevel?: number
     newLevel?: number
+    totalXp?: number
     newlyUnlockedAchievementDetails?: CelebratedAchievement[]
   } | null>(null)
   const [achievementCelebration, setAchievementCelebration] = useState<RewardCelebrationPayload | null>(null)
@@ -198,7 +201,16 @@ function TurnDuelGameInner() {
   const duelTimeoutSubmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const duelTimeoutSentKeyRef = useRef<string>('')
   const [completedIntroKey, setCompletedIntroKey] = useState<string | null>(null)
-  const { burstPower, burstKey, flashPower, bannerMessage, triggerPowerVfx, resetPowerVfx } = usePowerVfx()
+  const [powerAnimationDurationMs, setPowerAnimationDurationMs] = useState<number>(3000)
+  const {
+    burstPower,
+    burstKey,
+    burstDurationMs,
+    flashPower,
+    bannerMessage,
+    triggerPowerVfx,
+    resetPowerVfx,
+  } = usePowerVfx(powerAnimationDurationMs)
 
   const clearFreezeTimer = useCallback(() => {
     if (freezeTimeoutRef.current) {
@@ -236,6 +248,10 @@ function TurnDuelGameInner() {
     setChallengerProfile(json.challengerProfile || null)
     setChallengedProfile(json.challengedProfile || null)
     setRewardsConfig(json.rewards || null)
+    const animMs = Number(json.powerAnimationDurationMs)
+    if (Number.isFinite(animMs) && animMs > 0) {
+      setPowerAnimationDurationMs(animMs)
+    }
     const tPerQ = Math.max(10, Math.min(60, Number(json.timePerQuestion || TIME_PER_QUESTION)))
     setQuestionDuration(tPerQ)
 
@@ -619,7 +635,7 @@ function TurnDuelGameInner() {
     if (Array.isArray(duel?.allowed_powers)) {
       return duel.allowed_powers.filter((p: any) => ALL_PLAY_POWER_IDS.includes(p))
     }
-    return DEFAULT_ENABLED_POWER_IDS
+    return ALL_PLAY_POWER_IDS
   }, [duel])
 
   const myRecordedAnswers: PlayAnswerData[] = useMemo(() => {
@@ -1038,13 +1054,39 @@ function TurnDuelGameInner() {
           accuracy={myAns.length > 0 ? myStats.accuracy : undefined}
           onDismiss={() => {
             setResultCinematic(null)
-            if (
-              !achievementsShownRef.current &&
-              myRewardSummary?.newlyUnlockedAchievementDetails &&
-              myRewardSummary.newlyUnlockedAchievementDetails.length > 0
-            ) {
-              achievementsShownRef.current = true
-              setAchievementCelebration({ achievements: myRewardSummary.newlyUnlockedAchievementDetails })
+            const showAchievementsIfAny = () => {
+              if (
+                !achievementsShownRef.current &&
+                myRewardSummary?.newlyUnlockedAchievementDetails &&
+                myRewardSummary.newlyUnlockedAchievementDetails.length > 0
+              ) {
+                achievementsShownRef.current = true
+                setAchievementCelebration({ achievements: myRewardSummary.newlyUnlockedAchievementDetails })
+              }
+            }
+            if (myRewardSummary?.leveledUp && myRewardSummary.newLevel) {
+              triggerLevelUpCinematic({
+                playerId: myProfile?.player_id || myPlayerId,
+                oldLevel: myRewardSummary.oldLevel ?? Math.max(1, myRewardSummary.newLevel - 1),
+                newLevel: myRewardSummary.newLevel,
+                totalXp: myRewardSummary.totalXp ?? myProfile?.xp,
+                xpEarned: myRewardSummary.xpEarned,
+                coinsEarned: myRewardSummary.coinsEarned,
+                duelWins: myProfile?.duel_wins,
+                displayName: myProfile?.display_name,
+                avatar: myProfile
+                  ? {
+                      avatarUrl: myProfile.selected_avatar_url,
+                      backgroundUrl: myProfile.selected_background_url,
+                      borderUrl: myProfile.selected_border_url,
+                      stickerUrls: myProfile.equipped_sticker_urls,
+                    }
+                  : null,
+                source: 'duel',
+                onAfterDismiss: showAchievementsIfAny,
+              })
+            } else {
+              showAchievementsIfAny()
             }
           }}
         />
@@ -1631,6 +1673,7 @@ function TurnDuelGameInner() {
       <PowerEffectsOverlay
         burstPower={burstPower}
         burstKey={burstKey}
+        burstDurationMs={burstDurationMs}
         flashPower={flashPower}
         bannerMessage={bannerMessage}
         freezeActive={freezePaused}
@@ -1794,6 +1837,7 @@ function TurnDuelGameInner() {
           <HeroTimerBar
             timeLeft={timeLeft}
             maxTime={maxTimeForQ}
+            bonusMaxTime={questionDuration}
             freezeActive={freezePaused}
             lightningReflexActive={lightningReflexActive}
           />

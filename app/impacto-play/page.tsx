@@ -37,7 +37,11 @@ import { HubActivityPanels } from '@/components/impacto-play/hub/HubActivityPane
 import { TeacherDashboardHub } from '@/components/impacto-play/hub/TeacherDashboardHub'
 import { PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import {
+  notifyPlayHudRefresh,
+  triggerLevelUpCinematic,
+  type LevelUpCelebrationPayload,
+} from '@/lib/impacto-play/hudEvents'
 import {
   GUARDIAN_MODE_CHANGE_EVENT,
   setGuardianPlayMode,
@@ -83,6 +87,10 @@ function ImpactoPlayHubInner() {
   const [showTiersModal, setShowTiersModal] = useState(false)
   const [activatingPlayMode, setActivatingPlayMode] = useState(false)
   const [celebration, setCelebration] = useState<RewardCelebrationPayload | null>(null)
+  const pendingLevelUpRef = useRef<{
+    levelUp: LevelUpCelebrationPayload
+    achievements: CelebratedAchievement[]
+  } | null>(null)
   const shownAchievementIdsRef = useRef<Set<string>>(new Set())
   const loadSeqRef = useRef(0)
 
@@ -97,7 +105,14 @@ function ImpactoPlayHubInner() {
       if (!opts?.silent) setLoading(true)
       try {
         const targetId = opts?.alunoOverride ?? requestedAlunoId
-        const url = withPlayContext('/api/impacto-play/me', targetId)
+        let url = withPlayContext('/api/impacto-play/me', targetId)
+        if (
+          !targetId &&
+          typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search).get('origem') === 'modulo'
+        ) {
+          url += (url.includes('?') ? '&' : '?') + 'origem=modulo'
+        }
         const res = await apiFetch(url, { cache: 'no-store' })
         if (!res.ok) throw new Error('Falha ao carregar dados do Impacto Play')
         const json = await res.json()
@@ -230,6 +245,34 @@ function ImpactoPlayHubInner() {
         : []
       unlockedDetails.forEach(a => shownAchievementIdsRef.current.add(a.id))
 
+      const prof = json.profile || data?.profile
+      if (json.leveledUp && json.newLevel) {
+        pendingLevelUpRef.current = {
+          levelUp: {
+            playerId: prof?.player_id,
+            oldLevel: Number(json.oldLevel || Math.max(1, Number(json.newLevel) - 1)),
+            newLevel: Number(json.newLevel),
+            totalXp: typeof prof?.xp === 'number' ? prof.xp : undefined,
+            xpEarned: Number(json.rewardXp || 0),
+            coinsEarned: Number(json.rewardCoins || 0),
+            duelWins: prof?.duel_wins,
+            displayName: prof?.display_name,
+            avatar: prof
+              ? {
+                  avatarUrl: prof.selected_avatar_url,
+                  backgroundUrl: prof.selected_background_url,
+                  borderUrl: prof.selected_border_url,
+                  stickerUrls: prof.equipped_sticker_urls,
+                }
+              : null,
+            source: 'mission',
+          },
+          achievements: unlockedDetails,
+        }
+      } else {
+        pendingLevelUpRef.current = null
+      }
+
       setCelebration({
         missionClaim: {
           id: missionId,
@@ -242,7 +285,7 @@ function ImpactoPlayHubInner() {
           oldLevel: json.oldLevel,
           newLevel: json.newLevel,
         },
-        achievements: unlockedDetails,
+        achievements: json.leveledUp ? [] : unlockedDetails,
       })
 
       await loadData({ silent: true, skipAchievementCinematic: true })
@@ -909,7 +952,21 @@ function ImpactoPlayHubInner() {
 
       <RewardAchievementCinematic
         payload={celebration}
-        onDismiss={() => setCelebration(null)}
+        onDismiss={() => {
+          setCelebration(null)
+          const pending = pendingLevelUpRef.current
+          if (pending) {
+            pendingLevelUpRef.current = null
+            triggerLevelUpCinematic({
+              ...pending.levelUp,
+              onAfterDismiss: () => {
+                if (pending.achievements.length > 0) {
+                  setCelebration({ achievements: pending.achievements })
+                }
+              },
+            })
+          }
+        }}
       />
     </div>
   )

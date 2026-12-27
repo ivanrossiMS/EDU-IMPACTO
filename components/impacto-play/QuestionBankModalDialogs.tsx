@@ -82,7 +82,7 @@ export function QuestionEditorDialog({
     { id: 'c', text: '', isCorrect: false },
     { id: 'd', text: '', isCorrect: false },
   ])
-  const [theme, setTheme] = useState<PlayTheme>('simulados')
+  const [theme, setTheme] = useState<PlayTheme | ''>('')
   const [disciplinaNome, setDisciplinaNome] = useState('Manual do Professor')
   const [subtopic, setSubtopic] = useState('')
   const [bncc, setBncc] = useState('')
@@ -128,7 +128,7 @@ export function QuestionEditorDialog({
         { id: 'c', text: '', isCorrect: false },
         { id: 'd', text: '', isCorrect: false },
       ])
-      setTheme('simulados')
+      setTheme('')
       setDisciplinaNome('Manual do Professor')
       setSubtopic('')
       setBncc('')
@@ -154,6 +154,10 @@ export function QuestionEditorDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!theme) {
+      toast.error('Selecione o tema/matéria antes de salvar a questão.')
+      return
+    }
     setSaving(true)
     try {
       const payload = {
@@ -250,14 +254,18 @@ export function QuestionEditorDialog({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label htmlFor="bank-edit-theme" className="text-[11px] font-black uppercase text-slate-300 block mb-1">
-              Tema / Matéria
+              Tema / Matéria *
             </label>
             <select
               id="bank-edit-theme"
+              required
               value={theme}
               onChange={e => setTheme(e.target.value as PlayTheme)}
               className="w-full rounded-xl px-3 py-2 text-xs font-bold"
             >
+              <option value="" disabled>
+                Selecione um tema...
+              </option>
               {PLAY_THEMES.map(t => (
                 <option key={t.id} value={t.id}>
                   {t.emoji} {t.label}
@@ -510,7 +518,7 @@ export function QuickAiGeneratorDialog({ open, onClose, onGenerated }: QuickAiGe
   const titleId = useId()
 
   const [topic, setTopic] = useState('')
-  const [theme, setTheme] = useState<PlayTheme>('ciencias')
+  const [theme, setTheme] = useState<PlayTheme | ''>('')
   const [grade, setGrade] = useState('7º Ano')
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [count, setCount] = useState(6)
@@ -519,8 +527,12 @@ export function QuickAiGeneratorDialog({ open, onClose, onGenerated }: QuickAiGe
   useEffect(() => {
     const dlg = dlgRef.current
     if (!dlg) return
-    if (open && !dlg.open) dlg.showModal()
-    else if (!open && dlg.open) dlg.close()
+    if (open && !dlg.open) {
+      setTheme('')
+      dlg.showModal()
+    } else if (!open && dlg.open) {
+      dlg.close()
+    }
   }, [open])
 
   useEffect(() => {
@@ -529,6 +541,10 @@ export function QuickAiGeneratorDialog({ open, onClose, onGenerated }: QuickAiGe
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!theme) {
+      toast.error('Selecione o tema no Impacto Play antes de gerar.')
+      return
+    }
     if (!topic.trim()) {
       toast.error('Informe um assunto ou habilidade BNCC para gerar.')
       return
@@ -621,10 +637,14 @@ export function QuickAiGeneratorDialog({ open, onClose, onGenerated }: QuickAiGe
             </label>
             <select
               id="ai-modal-theme"
+              required
               value={theme}
               onChange={e => setTheme(e.target.value as PlayTheme)}
               className="w-full rounded-xl px-3 py-2.5 text-xs font-bold"
             >
+              <option value="" disabled>
+                Selecione um tema...
+              </option>
               {PLAY_THEMES.map(t => (
                 <option key={t.id} value={t.id}>
                   {t.emoji} {t.label}

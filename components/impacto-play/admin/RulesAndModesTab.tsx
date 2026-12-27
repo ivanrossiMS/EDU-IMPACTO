@@ -1,10 +1,15 @@
 'use client'
 
 import React from 'react'
-import { Bell, Clock, Eye, Lock, Moon, ShieldCheck, Sliders, Sparkles, Swords, Trophy, Tv, Users, Zap } from 'lucide-react'
-import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { Bell, Clock, Eye, Lock, Minus, Moon, Plus, RotateCcw, ShieldCheck, Sliders, Sparkles, Swords, Timer, Trophy, Tv, Users, Zap } from 'lucide-react'
+import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
-import type { ImpactoPlayConfig } from '@/lib/impacto-play/playConfig'
+import {
+  DEFAULT_POWER_ANIMATION_MS,
+  MAX_POWER_ANIMATION_MS,
+  MIN_POWER_ANIMATION_MS,
+  type ImpactoPlayConfig,
+} from '@/lib/impacto-play/playConfig'
 import { cn } from '@/lib/utils'
 
 interface RulesAndModesTabProps {
@@ -181,13 +186,6 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => updateRule('allowedPowers', [...DEFAULT_ENABLED_POWER_IDS])}
-            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
-          >
-            Padrão Ativo ({DEFAULT_ENABLED_POWER_IDS.length})
-          </button>
-          <button
-            type="button"
             onClick={() => updateRule('allowedPowers', [...ALL_PLAY_POWER_IDS])}
             className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
           >
@@ -230,20 +228,166 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                   <span className="text-xs font-black text-white">
                     {p.emoji} {p.label}
                   </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {p.disabledByDefault && !selected && (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-white/10 text-[9px] font-bold text-slate-300">
-                        Desativado
-                      </span>
-                    )}
-                    <span className="text-[10px] font-black text-amber-300">{p.cost}⚡</span>
-                  </div>
+                  <span className="text-[10px] font-black text-amber-300">{p.cost}⚡</span>
                 </div>
                 <p className="text-[11px] text-slate-300 mt-1 leading-snug">{p.shortDesc}</p>
               </button>
             )
           })}
         </div>
+
+        {/* Power Animation Duration */}
+        {(() => {
+          const rawMs = Number(rules.powerAnimationDurationMs ?? DEFAULT_POWER_ANIMATION_MS)
+          const animMs = Math.min(
+            MAX_POWER_ANIMATION_MS,
+            Math.max(MIN_POWER_ANIMATION_MS, Number.isFinite(rawMs) ? Math.round(rawMs) : DEFAULT_POWER_ANIMATION_MS)
+          )
+          const animSeconds = animMs / 1000
+          const formattedSeconds = `${animSeconds.toFixed(2).replace(/\.?0+$/, '').replace('.', ',')}s`
+          const progressPct =
+            ((animMs - MIN_POWER_ANIMATION_MS) / Math.max(1, MAX_POWER_ANIMATION_MS - MIN_POWER_ANIMATION_MS)) * 100
+          const setAnimMs = (nextMs: number) => {
+            if (!Number.isFinite(nextMs)) return
+            updateRule(
+              'powerAnimationDurationMs',
+              Math.min(MAX_POWER_ANIMATION_MS, Math.max(MIN_POWER_ANIMATION_MS, Math.round(nextMs)))
+            )
+          }
+          const presetsMs = [1500, 2000, 2500, 3000, 4000, 5000, 6000]
+
+          return (
+            <div className="play-subcard rounded-2xl p-4 sm:p-5 border border-white/12 space-y-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <label htmlFor="play-power-anim-slider" className="text-sm font-black text-white flex items-center gap-1.5">
+                    <Timer size={15} className="text-cyan-300 shrink-0" />
+                    <span>Duração da Animação dos Poderes</span>
+                  </label>
+                  <p className="text-[11px] text-slate-300 leading-snug">
+                    Define por quanto tempo o card cinemático e os efeitos visuais ficam na tela ao ativar um poder (Treino Solo, Duelos 1v1 e Salas Ao Vivo).
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="px-2.5 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/45 text-[11px] font-black text-cyan-200 tabular-nums">
+                    {formattedSeconds} ({animMs} ms)
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <input
+                    id="play-power-anim-slider"
+                    type="range"
+                    min={MIN_POWER_ANIMATION_MS}
+                    max={MAX_POWER_ANIMATION_MS}
+                    step={250}
+                    value={animMs}
+                    aria-valuetext={formattedSeconds}
+                    onChange={e => setAnimMs(Number(e.target.value))}
+                    className="play-range-slider"
+                    style={
+                      {
+                        '--slider-fill-color': '#22d3ee',
+                        '--slider-progress': `${progressPct}%`,
+                      } as React.CSSProperties
+                    }
+                  />
+                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 -mt-1 tabular-nums">
+                    <span>1s (Rápido)</span>
+                    <span>3s (Padrão)</span>
+                    <span>6s (Longo)</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAnimMs(animMs - 500)}
+                    disabled={animMs <= MIN_POWER_ANIMATION_MS}
+                    aria-label="Diminuir 0,5s na duração da animação dos poderes"
+                    className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
+                    title="-0,5s"
+                  >
+                    <Minus size={14} />
+                  </button>
+
+                  <div className="relative">
+                    <label htmlFor="play-power-anim-seconds" className="sr-only">
+                      Duração da animação dos poderes em segundos
+                    </label>
+                    <input
+                      id="play-power-anim-seconds"
+                      type="number"
+                      min={MIN_POWER_ANIMATION_MS / 1000}
+                      max={MAX_POWER_ANIMATION_MS / 1000}
+                      step={0.25}
+                      value={Number(animSeconds.toFixed(2))}
+                      onChange={e => {
+                        const secs = Number(e.target.value)
+                        if (Number.isFinite(secs)) setAnimMs(secs * 1000)
+                      }}
+                      className="w-20 h-9 rounded-xl bg-slate-950/90 border border-white/15 px-2 pr-6 text-center text-xs font-black text-white tabular-nums"
+                    />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-black text-slate-400 pointer-events-none">
+                      s
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setAnimMs(animMs + 500)}
+                    disabled={animMs >= MAX_POWER_ANIMATION_MS}
+                    aria-label="Aumentar 0,5s na duração da animação dos poderes"
+                    className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
+                    title="+0,5s"
+                  >
+                    <Plus size={14} />
+                  </button>
+
+                  {animMs !== DEFAULT_POWER_ANIMATION_MS && (
+                    <button
+                      type="button"
+                      onClick={() => setAnimMs(DEFAULT_POWER_ANIMATION_MS)}
+                      aria-label="Restaurar duração padrão de 3 segundos"
+                      title="Restaurar 3s (padrão)"
+                      className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-300 flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {presetsMs.map(preset => {
+                  const active = animMs === preset
+                  const label =
+                    preset === DEFAULT_POWER_ANIMATION_MS
+                      ? '3s Padrão'
+                      : `${(preset / 1000).toFixed(1).replace('.0', '').replace('.', ',')}s`
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setAnimMs(preset)}
+                      className={cn(
+                        'px-2.5 py-1 rounded-lg text-[11px] font-black border transition-colors cursor-pointer tabular-nums',
+                        active
+                          ? 'bg-cyan-500/25 border-cyan-400/60 text-cyan-100'
+                          : 'bg-slate-900/75 hover:bg-slate-800 border-white/10 text-slate-300'
+                      )}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })()}
       </section>
 
       {/* Default Match Parameters */}

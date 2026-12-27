@@ -7,6 +7,7 @@ import {
   Activity,
   ArrowLeft,
   CheckCircle2,
+  KeyRound,
   Loader2,
   RotateCcw,
   Save,
@@ -33,15 +34,17 @@ import { ShopManagementTab } from '@/components/impacto-play/admin/ShopManagemen
 import { RulesAndModesTab } from '@/components/impacto-play/admin/RulesAndModesTab'
 import { PlayersManagementTab, type AdminPlayerRow } from '@/components/impacto-play/admin/PlayersManagementTab'
 import { SystemAndAuditTab } from '@/components/impacto-play/admin/SystemAndAuditTab'
+import { AiKeySettingsTab } from '@/components/impacto-play/admin/AiKeySettingsTab'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
-type ConfigTabId = 'economy' | 'shop' | 'rules' | 'players' | 'system'
+type ConfigTabId = 'economy' | 'shop' | 'rules' | 'players' | 'ai' | 'system'
 
 const TABS: Array<{ id: ConfigTabId; label: string; icon: React.ReactNode }> = [
   { id: 'economy', label: 'XP, Moedas & Loja (%)', icon: <Zap size={15} /> },
   { id: 'shop', label: 'Loja de Capivaras', icon: <ShoppingBag size={15} /> },
   { id: 'rules', label: 'Modos, Poderes & Regras', icon: <Sliders size={15} /> },
   { id: 'players', label: 'Jogadores & Bônus', icon: <Users size={15} /> },
+  { id: 'ai', label: 'IA, Linguagem & Gemini', icon: <KeyRound size={15} /> },
   { id: 'system', label: 'Sistema & Auditoria', icon: <Activity size={15} /> },
 ]
 
@@ -57,7 +60,12 @@ function AdminPlayConfigInner() {
       isStaff: !isFamily,
     })
 
-  const [tab, setTab] = useState<ConfigTabId>('economy')
+  const initialTabParam = searchParams.get('tab') as ConfigTabId | null
+  const [tab, setTab] = useState<ConfigTabId>(
+    initialTabParam && ['economy', 'shop', 'rules', 'players', 'ai', 'system'].includes(initialTabParam)
+      ? initialTabParam
+      : 'economy'
+  )
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [savedBanner, setSavedBanner] = useState(false)
@@ -348,6 +356,16 @@ function AdminPlayConfigInner() {
             onAuditUpdate={setAuditLogs}
           />
         )}
+        {tab === 'ai' && (
+          <AiKeySettingsTab
+            config={config}
+            onChange={setConfig}
+            onSaveConfig={handleSave}
+            savingConfig={saving}
+            isDirty={isDirty}
+            onAuditUpdate={setAuditLogs}
+          />
+        )}
         {tab === 'system' && (
           <SystemAndAuditTab
             stats={stats}
@@ -359,7 +377,7 @@ function AdminPlayConfigInner() {
       </div>
 
       {/* Sticky Unsaved Changes Bar */}
-      {isDirty && (tab === 'economy' || tab === 'rules') && (
+      {isDirty && (tab === 'economy' || tab === 'rules' || tab === 'ai') && (
         <div className="sticky bottom-20 lg:bottom-4 z-40">
           <div className="play-card rounded-2xl px-4 sm:px-6 py-3.5 border border-amber-400/50 shadow-2xl flex flex-wrap items-center justify-between gap-3 bg-slate-950/95">
             <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-amber-200">

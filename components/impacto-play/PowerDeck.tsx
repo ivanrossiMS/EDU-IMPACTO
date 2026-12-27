@@ -480,71 +480,106 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
             ? 'grid-cols-4 sm:grid-cols-8'
             : 'grid-cols-4 sm:grid-cols-6'
 
+  const energyBadge = (
+    <motion.div
+      animate={energy > 0 && !reducedMotion ? { scale: [1, 1.08, 1] } : undefined}
+      transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+      className="h-6 w-6 rounded-[8px] bg-gradient-to-br from-amber-400/25 to-orange-500/20 border border-amber-300/40 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.28)]"
+    >
+      <Zap size={13} className="fill-amber-300 text-amber-300" />
+    </motion.div>
+  )
+
+  const renderEnergySegments = (segmentClass: string) => (
+    <div
+      className={`flex items-center gap-1 ${variant === 'rail' ? 'flex-1 min-w-0' : ''}`}
+      aria-label={`Energia ${energy} de ${MAX_ENERGY}`}
+    >
+      {Array.from({ length: MAX_ENERGY }).map((_, idx) => {
+        const filled = idx < energy
+        return (
+          <motion.div
+            key={idx}
+            initial={false}
+            animate={
+              filled && !reducedMotion
+                ? { scaleY: [0.85, 1.15, 1], opacity: 1 }
+                : { scaleY: 1, opacity: filled ? 1 : 0.45 }
+            }
+            transition={{ duration: 0.32, delay: idx * 0.03 }}
+            className={`h-2.5 ${segmentClass} -skew-x-12 rounded-[3px] border transition-colors ${
+              filled
+                ? 'bg-gradient-to-t from-amber-500 via-amber-300 to-yellow-200 border-yellow-200/75 shadow-[0_0_10px_rgba(251,191,36,0.55)]'
+                : 'bg-slate-800/90 border-white/10'
+            }`}
+          />
+        )
+      })}
+    </div>
+  )
+
+  const usesBadge = (
+    <span
+      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border tabular-nums whitespace-nowrap ${
+        limitReached
+          ? 'bg-white/[0.04] border-white/10 text-slate-400'
+          : 'bg-violet-500/15 border-violet-400/35 text-violet-200'
+      }`}
+    >
+      {usedPowers.length}/{MAX_POWERS_PER_MATCH} usos
+    </span>
+  )
+
+  const powersDrawerButton = (
+    <button
+      type="button"
+      onClick={openDrawer}
+      aria-expanded={drawerOpen}
+      aria-label="Abrir detalhes dos poderes"
+      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-gradient-to-r from-cyan-500/15 to-violet-500/15 hover:from-cyan-500/25 hover:to-violet-500/25 border border-cyan-300/30 text-cyan-100 transition-all cursor-pointer shadow-sm shrink-0"
+    >
+      <Sparkles size={10} className="text-cyan-300" />
+      <span>Poderes</span>
+    </button>
+  )
+
   return (
     <>
       <div className={variant === 'bar' ? 'space-y-2.5' : 'space-y-3'}>
         {/* Modern Plasma Energy Header */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <motion.div
-              animate={energy > 0 && !reducedMotion ? { scale: [1, 1.08, 1] } : undefined}
-              transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-              className="h-6 w-6 rounded-[8px] bg-gradient-to-br from-amber-400/25 to-orange-500/20 border border-amber-300/40 flex items-center justify-center shrink-0 shadow-[0_0_12px_rgba(251,191,36,0.28)]"
-            >
-              <Zap size={13} className="fill-amber-300 text-amber-300" />
-            </motion.div>
-
-            <div className="flex items-center gap-1" aria-label={`Energia ${energy} de ${MAX_ENERGY}`}>
-              {Array.from({ length: MAX_ENERGY }).map((_, idx) => {
-                const filled = idx < energy
-                return (
-                  <motion.div
-                    key={idx}
-                    initial={false}
-                    animate={
-                      filled && !reducedMotion
-                        ? { scaleY: [0.85, 1.15, 1], opacity: 1 }
-                        : { scaleY: 1, opacity: filled ? 1 : 0.45 }
-                    }
-                    transition={{ duration: 0.32, delay: idx * 0.03 }}
-                    className={`h-2.5 w-4 sm:w-5 -skew-x-12 rounded-[3px] border transition-colors ${
-                      filled
-                        ? 'bg-gradient-to-t from-amber-500 via-amber-300 to-yellow-200 border-yellow-200/75 shadow-[0_0_10px_rgba(251,191,36,0.55)]'
-                        : 'bg-slate-800/90 border-white/10'
-                    }`}
-                  />
-                )
-              })}
+        {variant === 'rail' ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                {energyBadge}
+                {renderEnergySegments('flex-1 max-w-8')}
+              </div>
+              <span className="text-xs font-black text-amber-200 tabular-nums tracking-tight shrink-0">
+                {energy}/{MAX_ENERGY}
+              </span>
             </div>
 
-            <span className="text-xs font-black text-amber-200 tabular-nums tracking-tight">
-              {energy}/{MAX_ENERGY}
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              {usesBadge}
+              {powersDrawerButton}
+            </div>
           </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+              {energyBadge}
+              {renderEnergySegments('w-3.5 sm:w-5')}
+              <span className="text-xs font-black text-amber-200 tabular-nums tracking-tight">
+                {energy}/{MAX_ENERGY}
+              </span>
+            </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border tabular-nums whitespace-nowrap ${
-                limitReached
-                  ? 'bg-white/[0.04] border-white/10 text-slate-400'
-                  : 'bg-violet-500/15 border-violet-400/35 text-violet-200'
-              }`}
-            >
-              {usedPowers.length}/{MAX_POWERS_PER_MATCH} usos
-            </span>
-
-            <button
-              type="button"
-              onClick={openDrawer}
-              aria-expanded={drawerOpen}
-              aria-label="Abrir detalhes dos poderes"
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-gradient-to-r from-cyan-500/15 to-violet-500/15 hover:from-cyan-500/25 hover:to-violet-500/25 border border-cyan-300/30 text-cyan-100 transition-all cursor-pointer shadow-sm"
-            >
-              <Sparkles size={10} className="text-cyan-300" />
-              <span>Poderes</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {usesBadge}
+              {powersDrawerButton}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* BAR VARIANT: 4x2 (mobile) / 8x1 (desktop) Expressive Arcade Squircle Grid */}
         {variant === 'bar' ? (

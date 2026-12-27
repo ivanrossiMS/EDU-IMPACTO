@@ -192,9 +192,6 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
     if (payload.missionClaim) {
       setStage('mission')
       playSfx.rewardClaim()
-      if (payload.missionClaim.leveledUp) {
-        setTimeout(() => playSfx.levelUp(), 220)
-      }
     } else if (payload.achievements && payload.achievements.length > 0) {
       setStage('achievement')
       playSfx.achievementUnlock()

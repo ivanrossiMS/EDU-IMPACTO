@@ -64,6 +64,33 @@ function tone(
   } catch {}
 }
 
+function sweepTone(
+  fromFreq: number,
+  toFreq: number,
+  durationSec: number,
+  type: OscillatorType = 'sine',
+  gainPeak = 0.12,
+  delaySec = 0
+) {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  try {
+    const start = ctx.currentTime + delaySec
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = type
+    osc.frequency.setValueAtTime(Math.max(20, fromFreq), start)
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, toFreq), start + durationSec)
+    gain.gain.setValueAtTime(0.0001, start)
+    gain.gain.exponentialRampToValueAtTime(gainPeak, start + Math.min(0.04, durationSec * 0.25))
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + durationSec)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start(start)
+    osc.stop(start + durationSec + 0.02)
+  } catch {}
+}
+
 export const playSfx = {
   click() {
     tone(520, 0.06, 'triangle', 0.07)
@@ -197,10 +224,34 @@ export const playSfx = {
     tone(1318.51, 0.34, 'sine', 0.1, 0.34)
     void triggerHaptic('success')
   },
+  levelUpAnticipation() {
+    sweepTone(210, 620, 0.52, 'sine', 0.08, 0)
+    sweepTone(315, 930, 0.5, 'triangle', 0.04, 0.04)
+    void triggerHaptic('selection')
+  },
   levelUp() {
-    const notes = [440, 554.37, 659.25, 880, 1108.73]
-    notes.forEach((n, idx) => tone(n, 0.18, 'triangle', 0.13, idx * 0.07))
+    // Stage 1: Cinematic sub-bass impact drop
+    sweepTone(128, 46, 0.24, 'sine', 0.18, 0)
+    // Stage 2: Heroic ascending major-9th fanfare with stereo-like detuned shimmer
+    const fanfare = [440, 554.37, 659.25, 880, 1108.73, 1318.51]
+    fanfare.forEach((freq, idx) => {
+      const delay = idx * 0.065
+      tone(freq, 0.22, 'triangle', 0.125, delay)
+      tone(freq * 1.004, 0.24, 'sine', 0.06, delay + 0.01)
+    })
+    // Stage 3: High crystal chimes
+    tone(1567.98, 0.28, 'sine', 0.08, 0.42)
+    tone(2093.0, 0.34, 'sine', 0.07, 0.5)
+    tone(2637.02, 0.4, 'sine', 0.055, 0.58)
     void triggerHaptic('impactHeavy')
+    setTimeout(() => void triggerHaptic('success'), 360)
+  },
+  levelUpPop(step = 0) {
+    const scale = [587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51]
+    const freq = scale[Math.abs(step) % scale.length]
+    tone(freq, 0.09, 'sine', 0.085, 0)
+    tone(freq * 1.5, 0.12, 'triangle', 0.05, 0.03)
+    void triggerHaptic('impactLight')
   },
   defeat() {
     tone(330, 0.18, 'sine', 0.1, 0)

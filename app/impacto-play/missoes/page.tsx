@@ -30,7 +30,11 @@ import {
   type RewardCelebrationPayload,
 } from '@/components/impacto-play/RewardAchievementCinematic'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import {
+  notifyPlayHudRefresh,
+  triggerLevelUpCinematic,
+  type LevelUpCelebrationPayload,
+} from '@/lib/impacto-play/hudEvents'
 import { cn } from '@/lib/utils'
 
 type MainTab = 'missoes' | 'conquistas'
@@ -130,6 +134,10 @@ function MissoesInner() {
   const [searchQuery, setSearchQuery] = useState('')
 
   const [celebration, setCelebration] = useState<RewardCelebrationPayload | null>(null)
+  const pendingLevelUpRef = useRef<{
+    levelUp: LevelUpCelebrationPayload
+    achievements: CelebratedAchievement[]
+  } | null>(null)
   const shownAchievementIdsRef = useRef<Set<string>>(new Set())
   const tabRefs = useRef<Record<MainTab, HTMLButtonElement | null>>({
     missoes: null,
@@ -212,6 +220,34 @@ function MissoesInner() {
         : []
       unlockedDetails.forEach(a => shownAchievementIdsRef.current.add(a.id))
 
+      if (json.leveledUp && json.newLevel) {
+        const prof = json.profile
+        pendingLevelUpRef.current = {
+          levelUp: {
+            playerId: prof?.player_id,
+            oldLevel: Number(json.oldLevel || Math.max(1, Number(json.newLevel) - 1)),
+            newLevel: Number(json.newLevel),
+            totalXp: typeof prof?.xp === 'number' ? prof.xp : undefined,
+            xpEarned: Number(json.rewardXp || 0),
+            coinsEarned: Number(json.rewardCoins || 0),
+            duelWins: prof?.duel_wins,
+            displayName: prof?.display_name,
+            avatar: prof
+              ? {
+                  avatarUrl: prof.selected_avatar_url,
+                  backgroundUrl: prof.selected_background_url,
+                  borderUrl: prof.selected_border_url,
+                  stickerUrls: prof.equipped_sticker_urls,
+                }
+              : null,
+            source: 'mission',
+          },
+          achievements: unlockedDetails,
+        }
+      } else {
+        pendingLevelUpRef.current = null
+      }
+
       setCelebration({
         missionClaim: {
           id: missionId,
@@ -224,7 +260,7 @@ function MissoesInner() {
           oldLevel: json.oldLevel,
           newLevel: json.newLevel,
         },
-        achievements: unlockedDetails,
+        achievements: json.leveledUp ? [] : unlockedDetails,
       })
 
       await load(false, true)
@@ -1065,7 +1101,21 @@ function MissoesInner() {
 
       <RewardAchievementCinematic
         payload={celebration}
-        onDismiss={() => setCelebration(null)}
+        onDismiss={() => {
+          setCelebration(null)
+          const pending = pendingLevelUpRef.current
+          if (pending) {
+            pendingLevelUpRef.current = null
+            triggerLevelUpCinematic({
+              ...pending.levelUp,
+              onAfterDismiss: () => {
+                if (pending.achievements.length > 0) {
+                  setCelebration({ achievements: pending.achievements })
+                }
+              },
+            })
+          }
+        }}
       />
     </div>
   )

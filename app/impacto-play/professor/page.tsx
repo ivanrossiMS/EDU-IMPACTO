@@ -104,7 +104,8 @@ function TeacherArenaStudioInner() {
   // Create Classroom Room State
   const [title, setTitle] = useState('')
   const [selectedTurma, setSelectedTurma] = useState('')
-  const [theme, setTheme] = useState<PlayTheme>('aleatorio')
+  const [theme, setTheme] = useState<PlayTheme | ''>('')
+  const [themeInvalid, setThemeInvalid] = useState(false)
   const [customTopic, setCustomTopic] = useState('')
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState(8)
@@ -296,7 +297,19 @@ function TeacherArenaStudioInner() {
   const handleLaunchClassroom = async () => {
     playSfx.click()
 
+    if (questionSource === 'auto' && !theme) {
+      setThemeInvalid(true)
+      toast.error('Selecione o tema da Arena antes de abrir o telão.')
+      document.getElementById('arena-tema')?.focus()
+      return
+    }
     if (questionSource === 'manual') {
+      if (!theme) {
+        setThemeInvalid(true)
+        toast.error('Selecione a categoria/tema antes de abrir a Arena.')
+        document.getElementById('manual-theme')?.focus()
+        return
+      }
       const check = normalizeManualQuestionsBatch(manualQuestions)
       if (!check.ok) {
         setShowManualValidation(true)
@@ -312,6 +325,7 @@ function TeacherArenaStudioInner() {
     try {
       const turmaObj = turmas.find(t => String(t.id) === selectedTurma || String(t.nome) === selectedTurma)
       const turmaNome = turmaObj ? String(turmaObj.nome || '').trim() : selectedTurma
+      const resolvedTheme = (theme || 'simulados') as PlayTheme
 
       const payload: Record<string, any> = {
         mode: 'classroom',
@@ -321,8 +335,8 @@ function TeacherArenaStudioInner() {
             ? `Arena Manual${turmaNome ? ` • ${turmaNome}` : ''}`
             : `Arena ${turmaNome || 'da Turma'}`),
         turmaNome,
-        serieNome: turmaObj?.serie || aiGrade,
-        theme,
+        serieNome: turmaObj?.serie || turmaNome || '',
+        theme: resolvedTheme,
         difficulty,
         timePerQuestion,
         powersEnabled,
@@ -337,7 +351,7 @@ function TeacherArenaStudioInner() {
           hint: mq.hint,
           explanation: mq.explanation,
           difficulty: mq.difficulty,
-          theme: mq.theme || theme,
+          theme: mq.theme || resolvedTheme,
           disciplinaNome: mq.disciplinaNome || 'Manual do Professor',
         }))
         payload.saveManualToBank = saveManualToBank
@@ -394,6 +408,12 @@ function TeacherArenaStudioInner() {
   }, [turmas])
 
   const handleGenerateAi = async () => {
+    if (!theme) {
+      setThemeInvalid(true)
+      toast.error('Selecione o tema no Banco antes de gerar questões com IA.')
+      document.getElementById('ai-tab-theme')?.focus()
+      return
+    }
     if (!aiTopic.trim()) {
       toast.error('Informe o tema ou assunto para a IA.')
       return
@@ -699,14 +719,24 @@ function TeacherArenaStudioInner() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="arena-tema" className="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-1.5">
-                    Tema / Fonte
+                    Tema / Fonte <span className="text-rose-300">*</span>
                   </label>
                   <PlaySelect
                     id="arena-tema"
                     value={theme}
-                    onValueChange={val => setTheme(val as PlayTheme)}
+                    placeholder="Selecione um tema..."
+                    invalid={themeInvalid && !theme}
+                    onValueChange={val => {
+                      setTheme(val as PlayTheme)
+                      setThemeInvalid(false)
+                    }}
                     options={THEME_SELECT_OPTIONS}
                   />
+                  {themeInvalid && !theme && (
+                    <p className="mt-1 text-[11px] font-bold text-rose-300">
+                      ⚠️ Selecione um tema obrigatório.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -760,9 +790,12 @@ function TeacherArenaStudioInner() {
                     size="sm"
                     className="w-56"
                     value={theme}
+                    placeholder="Selecione um tema..."
+                    invalid={themeInvalid && !theme}
                     onValueChange={val => {
                       const nextT = val as PlayTheme
                       setTheme(nextT)
+                      setThemeInvalid(false)
                       setManualQuestions(prev => prev.map(mq => ({ ...mq, theme: nextT })))
                     }}
                     options={THEME_SELECT_OPTIONS}
@@ -772,7 +805,7 @@ function TeacherArenaStudioInner() {
                 <button
                   type="button"
                   onClick={() => {
-                    setManualQuestions([createBlankManualQuestion('four', theme, difficulty)])
+                    setManualQuestions([createBlankManualQuestion('four', theme || 'simulados', difficulty)])
                     setShowManualValidation(false)
                     try {
                       localStorage.removeItem(MANUAL_DRAFT_STORAGE_KEY)
@@ -789,7 +822,7 @@ function TeacherArenaStudioInner() {
                 onChange={setManualQuestions}
                 saveToBank={saveManualToBank}
                 onSaveToBankChange={setSaveManualToBank}
-                defaultTheme={theme}
+                defaultTheme={theme || 'simulados'}
                 defaultDifficulty={difficulty}
                 showValidationErrors={showManualValidation}
                 onBankUpdated={() => void loadMeta(simFilters, 0, false)}
@@ -959,14 +992,24 @@ function TeacherArenaStudioInner() {
 
             <div className="lg:col-span-4">
               <label htmlFor="ai-tab-theme" className="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-1.5">
-                Tema no Banco
+                Tema no Banco <span className="text-rose-300">*</span>
               </label>
               <PlaySelect
                 id="ai-tab-theme"
                 value={theme}
-                onValueChange={val => setTheme(val as PlayTheme)}
+                placeholder="Selecione um tema..."
+                invalid={themeInvalid && !theme}
+                onValueChange={val => {
+                  setTheme(val as PlayTheme)
+                  setThemeInvalid(false)
+                }}
                 options={THEME_SELECT_OPTIONS}
               />
+              {themeInvalid && !theme && (
+                <p className="mt-1 text-[11px] font-bold text-rose-300">
+                  ⚠️ Selecione um tema obrigatório.
+                </p>
+              )}
             </div>
 
             <div className="lg:col-span-3">

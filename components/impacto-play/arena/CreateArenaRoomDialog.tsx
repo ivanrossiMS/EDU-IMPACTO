@@ -215,15 +215,18 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const [themeOpen, setThemeOpen] = useState(false)
   const [powersExpanded, setPowersExpanded] = useState(false)
+  const [themeInvalid, setThemeInvalid] = useState(false)
+  const themeTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const titleInputId = useId()
   const themeTriggerId = useId()
   const themeLabelId = useId()
+  const themeErrorId = useId()
   const groupPrefix = useId()
 
   const [mode, setMode] = useState<'1v1' | '2v2'>('1v1')
   const [title, setTitle] = useState('')
-  const [theme, setTheme] = useState<PlayTheme>('aleatorio')
+  const [theme, setTheme] = useState<PlayTheme | ''>('')
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState<5 | 8 | 10 | 12>(() =>
     normalizeQuestionCount(defaultQuestionCount)
@@ -242,7 +245,8 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
     if (!open) return
     setMode(initialConfig?.mode || '1v1')
     setTitle(initialConfig?.title || '')
-    setTheme(initialConfig?.theme || 'aleatorio')
+    setTheme('')
+    setThemeInvalid(false)
     setDifficulty(initialConfig?.difficulty || 'medium')
     setQuestionCount(normalizeQuestionCount(initialConfig?.questionCount ?? defaultQuestionCount))
     setTimePerQuestion(normalizeTimer(initialConfig?.timePerQuestion ?? defaultTimePerQuestion))
@@ -292,12 +296,17 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
     pointerDownOutside.current = false
   }
 
-  const selectedTheme = ARENA_THEMES.find(t => t.id === theme) || ARENA_THEMES[0]
+  const selectedTheme = theme ? ARENA_THEMES.find(t => t.id === theme) || null : null
   const diffMeta = DIFFICULTY_META[difficulty]
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (creating) return
+    if (!theme) {
+      setThemeInvalid(true)
+      themeTriggerRef.current?.focus()
+      return
+    }
     await onSubmit({
       mode,
       title: title.trim(),
@@ -363,34 +372,56 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
                 <label
                   htmlFor={themeTriggerId}
                   id={themeLabelId}
-                  className="text-xs font-bold text-slate-300 block"
+                  className="text-xs font-bold text-slate-300 flex items-center gap-1"
                 >
-                  Tema das questões
+                  <span>Tema das questões</span>
+                  <span className="text-rose-300" aria-hidden="true">*</span>
                 </label>
                 <Select.Root
-                  value={theme}
+                  value={theme || undefined}
                   open={themeOpen}
                   onOpenChange={setThemeOpen}
                   onValueChange={val => {
                     playSfx.click()
                     setTheme(val as PlayTheme)
+                    setThemeInvalid(false)
                   }}
                 >
                   <Select.Trigger
+                    ref={themeTriggerRef}
                     id={themeTriggerId}
                     autoFocus
+                    aria-required="true"
+                    aria-invalid={themeInvalid && !selectedTheme ? 'true' : 'false'}
                     aria-labelledby={themeLabelId}
-                    className="w-full h-[42px] rounded-xl bg-slate-900/90 border border-white/15 hover:border-white/30 px-3 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2"
+                    aria-describedby={themeInvalid && !selectedTheme ? themeErrorId : undefined}
+                    className={cn(
+                      'w-full h-[42px] rounded-xl bg-slate-900/90 border hover:border-white/30 px-3 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2',
+                      themeInvalid && !selectedTheme
+                        ? 'border-rose-400/90 bg-rose-950/30 ring-2 ring-rose-400/20'
+                        : 'border-white/15'
+                    )}
                   >
-                    <Select.Value className="flex-1 min-w-0 block">
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span className="text-base leading-none shrink-0" aria-hidden="true">
-                          {selectedTheme.emoji}
+                    <Select.Value placeholder="Selecione um tema..." className="flex-1 min-w-0 block">
+                      {selectedTheme ? (
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="text-base leading-none shrink-0" aria-hidden="true">
+                            {selectedTheme.emoji}
+                          </span>
+                          <span className="text-sm font-bold text-white truncate">
+                            {selectedTheme.label}
+                          </span>
                         </span>
-                        <span className="text-sm font-bold text-white truncate">
-                          {selectedTheme.label}
+                      ) : (
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="text-base leading-none shrink-0" aria-hidden="true">
+                            🎯
+                          </span>
+                          <span className="text-sm font-semibold text-slate-300 truncate">
+                            Selecione um tema...
+                          </span>
                         </span>
-                      </span>
+                      )}
                     </Select.Value>
                     <Select.Icon asChild>
                       <ChevronDown
@@ -446,6 +477,11 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
                     </Select.Content>
                   </Select.Portal>
                 </Select.Root>
+                {themeInvalid && !selectedTheme && (
+                  <p id={themeErrorId} className="text-[11px] font-bold text-rose-300">
+                    ⚠️ Escolha um tema obrigatório para criar a sala.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5 min-w-0">

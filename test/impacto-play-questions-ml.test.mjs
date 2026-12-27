@@ -19,7 +19,14 @@ import {
 } from '../lib/impacto-play/questionSelection.ts'
 import { pickUnderrepresentedSubtopics } from '../lib/impacto-play/curriculumCatalog.ts'
 import { auditBankQuestionRow, computeEmpiricalDifficulty } from '../lib/impacto-play/bankAuditService.ts'
-import { inferGradeRangeFromSeries } from '../lib/impacto-play/simuladosImporter.ts'
+import {
+  extractNormalizedSimuladoQuestionsFromList,
+  inferGradeRangeFromSeries,
+} from '../lib/impacto-play/simuladosImporter.ts'
+import {
+  detectUnresolvedExternalTextContext,
+  detectUnresolvedQuestionMedia,
+} from '../lib/impacto-play/questionMedia.ts'
 
 test('Resolução de turma/série diferencia 1ª Série EM, Educação Infantil, EF1/EF2 e anos letivos', () => {
   const em1 = parseGradeContext('1ª Série')
@@ -281,4 +288,221 @@ test('Catálogo Anti-Collapse e Auditoria do Banco identificam pendências reais
   assert.ok(audited.issues.includes('five_options'))
   assert.ok(audited.issues.includes('missing_concept_tag'))
   assert.ok(audited.issues.includes('empirical_difficulty_mismatch'))
+})
+
+test('Resolução de imagens compartilhadas em simulados e bloqueio de questões com mídia ausente', () => {
+  const infograficoUrl = 'https://example.supabase.co/storage/v1/object/public/comunicados-midia/uploads/infografico.png'
+  const fluxogramaUrl = 'https://example.supabase.co/storage/v1/object/public/comunicados-midia/uploads/fluxograma.png'
+  const chargeUrl = 'https://example.supabase.co/storage/v1/object/public/comunicados-midia/uploads/charge.png'
+
+  const docQuestions = [
+    {
+      _internalId: 'q-0-1',
+      numero: 1,
+      tipo_questao: 'multipla_escolha',
+      disciplina: 'Matemática',
+      enunciado: '<p>Consulte o infográfico. Qual é a população de MS?</p><p>[IMAGEM 1]</p>',
+      imagens: [{ src: `${infograficoUrl}#w=350` }],
+      gabarito: 'A',
+      alternativas: [
+        { letter: 'A', text: '2.901.895 habitantes.', correct: true },
+        { letter: 'B', text: '3.500.000 habitantes.', correct: false },
+      ],
+    },
+    {
+      _internalId: 'q-1-2',
+      numero: 2,
+      tipo_questao: 'multipla_escolha',
+      disciplina: 'Matemática',
+      enunciado: '<p>O Censo Escolar reúne informações sobre os estudantes matriculados nas escolas brasileiras. Observe o infográfico. Aproximadamente quantos alunos estão matriculados na rede privada?</p>',
+      imagens: [],
+      gabarito: 'B',
+      alternativas: [
+        { letter: 'A', text: '18.000 alunos.', correct: false },
+        { letter: 'B', text: '24.200 alunos.', correct: true },
+      ],
+    },
+    {
+      _internalId: 'q-2-3',
+      numero: 3,
+      tipo_questao: 'multipla_escolha',
+      disciplina: 'Matemática',
+      enunciado: '<p>Um fluxograma é uma representação gráfica utilizada para organizar etapas de um processo. Qual é a principal função de um fluxograma?</p>',
+      imagens: [],
+      gabarito: 'A',
+      alternativas: [
+        { letter: 'A', text: 'Representar etapas e decisões.', correct: true },
+        { letter: 'B', text: 'Decorar desenhos.', correct: false },
+      ],
+    },
+    {
+      _internalId: 'q-3-4',
+      numero: 4,
+      tipo_questao: 'multipla_escolha',
+      disciplina: 'Matemática',
+      enunciado: '<p>Observe o início do fluxograma. Qual é a primeira atividade realizada?</p><p>[IMAGEM 1]</p>',
+      imagens: [{ src: fluxogramaUrl }],
+      gabarito: 'A',
+      alternativas: [
+        { letter: 'A', text: 'Pré-aquecer o forno.', correct: true },
+        { letter: 'B', text: 'Untar a forma.', correct: false },
+      ],
+    },
+    {
+      _internalId: 'q-4-5',
+      numero: 5,
+      tipo_questao: 'multipla_escolha',
+      disciplina: 'Matemática',
+      enunciado: '<p>Depois que a massa descansa, qual caminho o fluxograma indica?</p>',
+      imagens: [],
+      gabarito: 'A',
+      alternativas: [
+        { letter: 'A', text: 'Sovar a massa.', correct: true },
+        { letter: 'B', text: 'Encerrar o processo.', correct: false },
+      ],
+    },
+    {
+      _internalId: 'apoio-port',
+      tipo_questao: 'texto_apoio',
+      disciplina: 'Língua Portuguesa',
+      enunciado: '<p>Observe a charge abaixo para responder:</p>',
+      imagens: [{ src: chargeUrl }],
+    },
+    {
+      _internalId: 'q-5-6',
+      numero: 6,
+      tipo_questao: 'multipla_escolha',
+      disciplina: 'Língua Portuguesa',
+      enunciado: '<p>Na construção da charge, a combinação entre os elementos visuais e verbais produz humor porque:</p>',
+      imagens: [],
+      gabarito: 'A',
+      alternativas: [
+        { letter: 'A', text: 'Cria contraste irônico.', correct: true },
+        { letter: 'B', text: 'Repete a mesma palavra.', correct: false },
+      ],
+    },
+    {
+      _internalId: 'q-6-7',
+      numero: 7,
+      tipo_questao: 'multipla_escolha',
+      disciplina: 'Língua Portuguesa',
+      enunciado: '<p>Leia a tirinha: [IMAGEM 1] Na tirinha, a expressão às vezes tem crase porque:</p>',
+      imagens: [],
+      gabarito: 'A',
+      alternativas: [
+        { letter: 'A', text: 'É locução adverbial.', correct: true },
+        { letter: 'B', text: 'É preposição simples.', correct: false },
+      ],
+    },
+  ]
+
+  const extracted = extractNormalizedSimuladoQuestionsFromList(docQuestions, {
+    source: 'simulados_upload',
+    sourceLabel: 'Simulado',
+    docId: 'doc-shared-1',
+    docTitle: 'SIMULADO - 6º ANO',
+    series: ['6º Ano EF'],
+  })
+
+  assert.equal(extracted.length, 7)
+
+  const qCenso = extracted.find(q => q.externalId.endsWith('q-1-2'))
+  assert.ok(qCenso)
+  assert.deepEqual(qCenso.questionImages, [infograficoUrl], 'Questão 2 deve herdar infográfico da Questão 1')
+  assert.equal(qCenso.hasMissingMedia, false)
+
+  const qDefFluxo = extracted.find(q => q.externalId.endsWith('q-2-3'))
+  assert.ok(qDefFluxo)
+  assert.deepEqual(qDefFluxo.questionImages, [], 'Questão conceitual não deve herdar imagem alheia')
+  assert.equal(qDefFluxo.hasMissingMedia, false)
+
+  const qFluxo2 = extracted.find(q => q.externalId.endsWith('q-4-5'))
+  assert.ok(qFluxo2)
+  assert.deepEqual(qFluxo2.questionImages, [fluxogramaUrl], 'Questão 5 deve herdar fluxograma da Questão 4')
+  assert.equal(qFluxo2.hasMissingMedia, false)
+
+  const qCharge = extracted.find(q => q.externalId.endsWith('q-5-6'))
+  assert.ok(qCharge)
+  assert.deepEqual(qCharge.questionImages, [chargeUrl], 'Questão deve herdar imagem de texto_apoio da mesma disciplina')
+  assert.equal(qCharge.hasMissingMedia, false)
+
+  const qBrokenTira = extracted.find(q => q.externalId.endsWith('q-6-7'))
+  assert.ok(qBrokenTira)
+  assert.deepEqual(qBrokenTira.questionImages, [], 'Questão com [IMAGEM 1] sem tirinha correspondente não deve herdar charge')
+  assert.equal(qBrokenTira.hasMissingMedia, true)
+
+  // Detector de mídia ausente não deve gerar falsos positivos em questões textuais válidas
+  assert.equal(
+    detectUnresolvedQuestionMedia({
+      questionText: 'Em um mapa com escala de 1:50.000, 1 cm equivale a quantos km?',
+      questionImages: [],
+    }).missingMedia,
+    false
+  )
+  assert.equal(
+    detectUnresolvedQuestionMedia({
+      questionText: 'Qual figura geométrica tem exatamente três lados?',
+      questionImages: [],
+    }).missingMedia,
+    false
+  )
+  assert.equal(
+    detectUnresolvedQuestionMedia({
+      questionText: 'Observe a figura de linguagem presente no verso.',
+      questionImages: [],
+    }).missingMedia,
+    false
+  )
+  assert.equal(
+    detectUnresolvedQuestionMedia({
+      questionText: 'Observe a sequência numérica: 2, 6, 12, 20, 30, ...',
+      questionImages: [],
+    }).missingMedia,
+    false
+  )
+  assert.equal(
+    detectUnresolvedExternalTextContext('De acordo com o texto, qual é o objetivo do Estado?'),
+    true
+  )
+  assert.equal(
+    detectUnresolvedExternalTextContext('Leia o texto: "A água ferve a 100 °C." De acordo com o texto, em que temperatura ferve?'),
+    false
+  )
+
+  // Seleção de pool deve bloquear questões com mídia ausente e auditoria deve sinalizá-las
+  const brokenCandidate = {
+    id: 'broken-1',
+    theme: 'matematica',
+    grade_min: 6,
+    grade_max: 6,
+    difficulty: 'medium',
+    question_text: 'Observe o infográfico. Quantos alunos estão na rede privada?',
+    options: [
+      { id: 'a', text: '24.200 alunos', isCorrect: true },
+      { id: 'b', text: '18.000 alunos', isCorrect: false },
+    ],
+    origin: 'simulados',
+    is_active: true,
+  }
+  const healthyCandidate = {
+    ...brokenCandidate,
+    id: 'healthy-1',
+    question_text: 'Quanto é 12 × 5?',
+    options: [
+      { id: 'a', text: '60', isCorrect: true },
+      { id: 'b', text: '50', isCorrect: false },
+    ],
+  }
+  const sel = selectQuestionsFromPool({
+    candidates: [brokenCandidate, healthyCandidate],
+    theme: 'matematica',
+    effectiveDifficulty: 'medium',
+    gradeYear: 6,
+    count: 2,
+    historyByQuestionId: new Map(),
+  })
+  assert.deepEqual(sel.selected.map(s => s.id), ['healthy-1'])
+
+  const auditedBroken = auditBankQuestionRow(brokenCandidate)
+  assert.ok(auditedBroken.issues.includes('missing_visual_media'))
 })

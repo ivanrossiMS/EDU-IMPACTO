@@ -27,7 +27,7 @@ import { TierBadge } from '@/components/impacto-play/TierBadge'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { DuelConfigFields } from '@/components/impacto-play/DuelConfigFields'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
-import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { resolveDuelQuestionBalancing } from '@/lib/impacto-play/roomBalancing'
 import { PLAY_THEMES, getTierByWins, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
@@ -94,12 +94,14 @@ function DuelosInner() {
   const balanceLabelId = useId()
   const balanceDescId = useId()
 
-  const [theme, setTheme] = useState<PlayTheme>('aleatorio')
+  const [theme, setTheme] = useState<PlayTheme | ''>('')
+  const [themeInvalid, setThemeInvalid] = useState(false)
+  const themeTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(5)
   const [autoBalance, setAutoBalance] = useState(true)
   const [powersEnabled, setPowersEnabled] = useState(true)
-  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...DEFAULT_ENABLED_POWER_IDS])
+  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...ALL_PLAY_POWER_IDS])
   const [playConfigSummary, setPlayConfigSummary] = useState<any>(null)
   const [creating, setCreating] = useState(false)
   const [themeSelectOpen, setThemeSelectOpen] = useState(false)
@@ -234,7 +236,7 @@ function DuelosInner() {
 
   const availableDuelPowers: PlayPowerType[] = Array.isArray(playConfigSummary?.rules?.allowedPowers)
     ? playConfigSummary.rules.allowedPowers
-    : DEFAULT_ENABLED_POWER_IDS
+    : ALL_PLAY_POWER_IDS
   const duelPowersAllowedByConfig =
     playConfigSummary?.rules?.allowStudentPowers !== false && availableDuelPowers.length > 0
 
@@ -269,6 +271,8 @@ function DuelosInner() {
   const handleOpenCreateModal = () => {
     playSfx.click()
     resetSearchModalState()
+    setTheme('')
+    setThemeInvalid(false)
     const qDef = playConfigSummary?.rules?.defaultQuestionCount
     if (qDef === 5 || qDef === 8 || qDef === 10) {
       setQuestionCount(qDef)
@@ -320,6 +324,12 @@ function DuelosInner() {
     }
     if (!oppId) {
       toast.error('Busque e selecione um colega para desafiar.')
+      return
+    }
+    if (!theme) {
+      setThemeInvalid(true)
+      toast.error('Selecione o tema do duelo antes de enviar o desafio.')
+      themeTriggerRef.current?.focus()
       return
     }
     setCreating(true)
@@ -1158,7 +1168,12 @@ function DuelosInner() {
 
             <DuelConfigFields
               theme={theme}
-              onThemeChange={setTheme}
+              onThemeChange={nextTheme => {
+                setTheme(nextTheme)
+                setThemeInvalid(false)
+              }}
+              themeInvalid={themeInvalid}
+              themeTriggerRef={themeTriggerRef}
               difficulty={difficulty}
               onDifficultyChange={setDifficulty}
               questionCount={questionCount}

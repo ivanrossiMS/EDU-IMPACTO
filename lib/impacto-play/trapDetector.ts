@@ -1,4 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai'
+import { getImpactoPlayGeminiApiKey } from './playAiSecrets'
+import { createDefaultAiBehaviorConfig } from './playConfig'
+import { getImpactoPlayConfig } from './playConfigServer'
 import type { PlayOptionFull } from './types'
 
 const TRAP_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash'] as const
@@ -76,7 +79,7 @@ export async function detectQuestionTrap(params: {
   if (!trap) return null
 
   const fallbackReason = buildFallbackTrapReason(trap.text)
-  const apiKey = process.env.GEMINI_API_KEY
+  const apiKey = await getImpactoPlayGeminiApiKey()
   if (!apiKey) {
     return { trapOptionId: trap.id, trapReason: fallbackReason }
   }
@@ -94,13 +97,24 @@ export async function detectQuestionTrap(params: {
     required: ['trapReason'],
   }
 
-  const prompt = `Você é um tutor pedagógico analisando uma questão de quiz escolar.
+  const aiBehavior = await getImpactoPlayConfig()
+    .then(c => c.aiBehavior)
+    .catch(() => createDefaultAiBehaviorConfig())
+  const toneHint =
+    aiBehavior.languageStyle === 'infantil_ludico'
+      ? 'linguagem infantil, leve, carinhosa e bem fácil de entender'
+      : aiBehavior.languageStyle === 'jovial_dinamico'
+        ? 'linguagem jovial, animada e direta (sem formalismo de prova)'
+        : 'linguagem clara, simples e amigável'
+
+  const prompt = `Você é um tutor pedagógico analisando uma questão de quiz escolar para crianças e jovens.
 Enunciado: "${String(params.questionText || '').slice(0, 360)}"
 Alternativa incorreta (pegadinha): "${String(trap.text || '').slice(0, 180)}"
 ${params.explanation ? `Contexto da explicação: "${String(params.explanation).slice(0, 220)}"` : ''}
 
 Explique em EXATAMENTE 1 frase curta (máximo 150 caracteres, em Português do Brasil) por que esta alternativa específica está errada ou é uma pegadinha.
 REGRAS RÍGIDAS:
+- Use ${toneHint}.
 - NÃO revele nem dê o resultado da alternativa correta.
 - NÃO cite letras (A, B, C, D).
 - Seja direto, didático e divertido.`

@@ -5,6 +5,7 @@ import {
 } from './questionMedia'
 import {
   extractNormalizedSimuladoQuestion,
+  extractNormalizedSimuladoQuestionsFromList,
   type NormalizedImportedQuestion,
   type SimuladoSourceKind,
 } from './simuladosImporter'
@@ -186,8 +187,8 @@ export async function fetchNormalizedQuestionFromSource(
             : []
         )
         const qList = Array.isArray(docRow.questoes_json) ? docRow.questoes_json : []
-        for (const rawQ of qList) {
-          const norm = extractNormalizedSimuladoQuestion(rawQ, {
+        list.push(
+          ...extractNormalizedSimuladoQuestionsFromList(qList, {
             source,
             sourceLabel: source === 'simulados_upload' ? 'Simulado' : 'Prova Bimestral',
             docId: String(docRow.id),
@@ -196,8 +197,7 @@ export async function fetchNormalizedQuestionFromSource(
             reqDisciplinaMap: reqMap,
             excludedKeys: excluded,
           })
-          if (norm) list.push(norm)
-        }
+        )
       }
     } else if (source === 'provas_online_questoes') {
       const [{ data: poRow }, { data: poQs }] = await Promise.all([

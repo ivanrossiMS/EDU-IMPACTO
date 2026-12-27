@@ -54,6 +54,7 @@ const SENSITIVE_STAFF_ONLY_CONFIG_KEYS = new Set([
   'atendimento_ia_secrets_v1',
   'impacto_play_config_v1',
   'impacto_play_admin_audit_v1',
+  'impacto_play_ai_secrets_v1',
 ]);
 
 // IDs de caixas simulados que não devem permanecer no banco de dados

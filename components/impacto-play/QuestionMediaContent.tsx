@@ -20,30 +20,48 @@ function ResilientQuestionImg({
   loading?: 'lazy' | 'eager'
 }) {
   const [resolvedSrc, setResolvedSrc] = useState<string>(() => apiImageBlobCache.get(src) || src)
+  const [loadFailed, setLoadFailed] = useState(false)
   const triedApiFetchRef = useRef(false)
 
   useEffect(() => {
     triedApiFetchRef.current = false
+    setLoadFailed(false)
     setResolvedSrc(apiImageBlobCache.get(src) || src)
   }, [src])
 
   const handleError = () => {
-    if (triedApiFetchRef.current || !src.startsWith('/api/')) return
-    triedApiFetchRef.current = true
-    const cached = apiImageBlobCache.get(src)
-    if (cached) {
-      setResolvedSrc(cached)
+    if (!triedApiFetchRef.current && src.startsWith('/api/')) {
+      triedApiFetchRef.current = true
+      const cached = apiImageBlobCache.get(src)
+      if (cached) {
+        setResolvedSrc(cached)
+        return
+      }
+      void apiFetch(src)
+        .then(async res => {
+          if (!res.ok) {
+            setLoadFailed(true)
+            return
+          }
+          const blob = await res.blob()
+          const objUrl = URL.createObjectURL(blob)
+          apiImageBlobCache.set(src, objUrl)
+          setResolvedSrc(objUrl)
+        })
+        .catch(() => {
+          setLoadFailed(true)
+        })
       return
     }
-    void apiFetch(src)
-      .then(async res => {
-        if (!res.ok) return
-        const blob = await res.blob()
-        const objUrl = URL.createObjectURL(blob)
-        apiImageBlobCache.set(src, objUrl)
-        setResolvedSrc(objUrl)
-      })
-      .catch(() => {})
+    setLoadFailed(true)
+  }
+
+  if (loadFailed) {
+    return (
+      <span className="inline-flex items-center px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg">
+        Imagem indisponível
+      </span>
+    )
   }
 
   return (

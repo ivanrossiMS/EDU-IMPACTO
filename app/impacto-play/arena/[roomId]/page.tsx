@@ -54,10 +54,9 @@ import { MAX_POWERS_PER_MATCH, computeRestorableFenixStreak } from '@/lib/impact
 import {
   ALL_PLAY_POWER_IDS,
   CLASSROOM_POWER_IDS as FULL_CLASSROOM_POWER_IDS,
-  DEFAULT_ENABLED_CLASSROOM_POWER_IDS,
-  DEFAULT_ENABLED_POWER_IDS,
 } from '@/lib/impacto-play/powerConfig'
 import { computeRoomRemainingSeconds } from '@/lib/impacto-play/roomTiming'
+import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   MIRROR_ALUNO_COOKIE,
@@ -143,10 +142,21 @@ export default function LiveRoomPage() {
     streakCount?: number
   } | null>(null)
 
-  const { burstPower, burstKey, flashPower, bannerMessage, triggerPowerVfx, showBanner, resetPowerVfx } =
-    usePowerVfx()
+  const [powerAnimationDurationMs, setPowerAnimationDurationMs] = useState<number>(3000)
+  const {
+    burstPower,
+    burstKey,
+    burstDurationMs,
+    flashPower,
+    bannerMessage,
+    triggerPowerVfx,
+    showBanner,
+    resetPowerVfx,
+  } = usePowerVfx(powerAnimationDurationMs)
   const [showRoomCinematic, setShowRoomCinematic] = useState(false)
   const roomCinematicPlayedRef = useRef(false)
+  const initialMyLevelRef = useRef<number | null>(null)
+  const myLatestTelemetryRef = useRef<{ level: number; xp: number; coins: number; duelWins: number } | null>(null)
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
   const [cancellingRoom, setCancellingRoom] = useState(false)
   const cancelDialogRef = useRef<HTMLDialogElement | null>(null)
@@ -201,6 +211,22 @@ export default function LiveRoomPage() {
       setQuestions(json.questions || [])
       setHasReserve(Boolean(json.hasReserve))
       setDistribution(json.answerDistribution || {})
+      const animMs = Number(json.powerAnimationDurationMs)
+      if (Number.isFinite(animMs) && animMs > 0) {
+        setPowerAnimationDurationMs(animMs)
+      }
+      if (json.myProfileTelemetry) {
+        const lvl = Number(json.myProfileTelemetry.level || 1)
+        if (initialMyLevelRef.current === null && json.room?.status !== 'finished') {
+          initialMyLevelRef.current = lvl
+        }
+        myLatestTelemetryRef.current = {
+          level: lvl,
+          xp: Number(json.myProfileTelemetry.xp || 0),
+          coins: Number(json.myProfileTelemetry.coins || 0),
+          duelWins: Number(json.myProfileTelemetry.duelWins || 0),
+        }
+      }
 
       const rStatus = json.room?.status || ''
       const isActiveStatus = rStatus === 'playing' || rStatus === 'question_open'
@@ -454,14 +480,12 @@ export default function LiveRoomPage() {
   }, [room, isHost, myAnswered, freezeActive, introActive, timeLeft])
   const effectiveEnergy = localEnergyOverride !== null ? localEnergyOverride : Number(me?.energy || 0)
   const fullPowerPool = room?.mode === 'classroom' ? FULL_CLASSROOM_POWER_IDS : ALL_PLAY_POWER_IDS
-  const defaultPowerPool =
-    room?.mode === 'classroom' ? DEFAULT_ENABLED_CLASSROOM_POWER_IDS : DEFAULT_ENABLED_POWER_IDS
   const roomAllowedPowers: PlayPowerType[] =
     room?.powers_enabled === false
       ? []
       : Array.isArray(room?.allowed_powers)
         ? room.allowed_powers.filter((p: any) => fullPowerPool.includes(p))
-        : defaultPowerPool
+        : fullPowerPool
   const fenixRestoreStreak = computeRestorableFenixStreak(
     Array.isArray(me?.answer_data) ? me.answer_data : [],
     Number(me?.streak || 0)
@@ -958,7 +982,24 @@ export default function LiveRoomPage() {
           secondaryName={sorted[1]?.player_name}
           secondaryAvatar={sorted[1]?.avatar_compose || null}
           secondaryScore={sorted[1] ? Number(sorted[1].detailed_score || 0) : undefined}
-          onDismiss={() => setShowRoomCinematic(false)}
+          onDismiss={() => {
+            setShowRoomCinematic(false)
+            const latest = myLatestTelemetryRef.current
+            const initial = initialMyLevelRef.current
+            const meRow = players.find(p => p.player_id === myPlayerId)
+            if (!isHost && !isStaffViewer && latest && initial !== null && latest.level > initial) {
+              triggerLevelUpCinematic({
+                playerId: myPlayerId,
+                oldLevel: initial,
+                newLevel: latest.level,
+                totalXp: latest.xp,
+                duelWins: latest.duelWins,
+                displayName: meRow?.player_name,
+                avatar: meRow?.avatar_compose || null,
+                source: 'arena',
+              })
+            }
+          }}
         />
         <motion.div
           initial={{ opacity: 0, y: 16, scale: 0.985 }}
@@ -1115,7 +1156,7 @@ export default function LiveRoomPage() {
                   {room.title || room.theme} • {room.turma_nome || 'Turma livre'} • {room.total_questions} questões
                   {room.powers_enabled === false
                     ? ' • 🚫 Sem Poderes'
-                    : roomAllowedPowers.length < defaultPowerPool.length
+                    : roomAllowedPowers.length < fullPowerPool.length
                       ? ` • ⚡ ${roomAllowedPowers.length} Poderes`
                       : ''}
                 </p>
@@ -1162,7 +1203,7 @@ export default function LiveRoomPage() {
                     🚫 Modo Clássico (Sem Poderes)
                   </div>
                 ) : (
-                  roomAllowedPowers.length < defaultPowerPool.length && (
+                  roomAllowedPowers.length < fullPowerPool.length && (
                     <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-xs font-black text-amber-200">
                       ⚡ {roomAllowedPowers.length} Poderes Selecionados
                     </div>
@@ -1560,6 +1601,7 @@ export default function LiveRoomPage() {
         <HeroTimerBar
           timeLeft={timeLeft}
           maxTime={maxTimerDisplay}
+          bonusMaxTime={room.time_per_question || 30}
           freezeActive={false}
           isRevealed={false}
         />
@@ -1676,6 +1718,7 @@ export default function LiveRoomPage() {
       <PowerEffectsOverlay
         burstPower={burstPower}
         burstKey={burstKey}
+        burstDurationMs={burstDurationMs}
         flashPower={flashPower}
         bannerMessage={bannerMessage}
         freezeActive={freezeActive}
@@ -1743,6 +1786,7 @@ export default function LiveRoomPage() {
       <HeroTimerBar
         timeLeft={effectiveTimeLeft}
         maxTime={maxTimerDisplay}
+        bonusMaxTime={room?.time_per_question || 30}
         freezeActive={freezeActive}
         lightningReflexActive={lightningReflexActive}
         isRevealed={isClassroomReveal}

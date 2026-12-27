@@ -6,8 +6,11 @@ import path from 'node:path'
 import {
   buildQuestionScoreBreakdown,
   calcQuestionScore,
+  calcSpeedBonus,
   calcTotalDetailed,
   computeRestorableFenixStreak,
+  getSpeedBonusThresholds,
+  getSpeedBonusTier,
 } from '../lib/impacto-play/scoring.ts'
 import { calculateLevel, getLevelProgress, getXPForLevel } from '../lib/impacto-play/rewards.ts'
 import { PLAY_POWERS, PLAY_THEMES, getTierByWins } from '../lib/impacto-play/types.ts'
@@ -57,6 +60,7 @@ import {
   DEFAULT_ENABLED_CLASSROOM_POWER_IDS,
   DEFAULT_ENABLED_POWER_IDS,
   DISABLED_BY_DEFAULT_POWER_IDS,
+  getDefaultEnabledPowersFromPool,
   isPowerAllowedInMatch,
   normalizeMatchPowerConfig,
   sanitizeModifiersByPowerConfig,
@@ -171,6 +175,51 @@ test('Scoring engine calcula bônus de velocidade, combo e proteção de Escudo'
   )
 
   assert.equal(buildQuestionScoreBreakdown({ pointsEarned: 0 }), null)
+})
+
+test('Bônus de velocidade escala proporcionalmente ao tempo total da questão (15s, 20s, 30s, 45s, 60s)', () => {
+  assert.deepEqual(getSpeedBonusThresholds(15), { relampagoMax: 3, velozMax: 5, agilMax: 8 })
+  assert.deepEqual(getSpeedBonusThresholds(20), { relampagoMax: 4, velozMax: 7, agilMax: 11 })
+  assert.deepEqual(getSpeedBonusThresholds(30), { relampagoMax: 5, velozMax: 10, agilMax: 16 })
+  assert.deepEqual(getSpeedBonusThresholds(45), { relampagoMax: 8, velozMax: 15, agilMax: 24 })
+  assert.deepEqual(getSpeedBonusThresholds(60), { relampagoMax: 10, velozMax: 20, agilMax: 32 })
+
+  // 45s: responder aos 7s ainda garante +45 Relâmpago; 15s dá +30 Veloz; 24s dá +15 Ágil; 25s dá 0
+  assert.equal(calcSpeedBonus(7, 45), 45)
+  assert.equal(calcSpeedBonus(8, 45), 45)
+  assert.equal(calcSpeedBonus(9, 45), 30)
+  assert.equal(calcSpeedBonus(15, 45), 30)
+  assert.equal(calcSpeedBonus(24, 45), 15)
+  assert.equal(calcSpeedBonus(25, 45), 0)
+
+  // 60s: 10s ainda é Relâmpago (+45), 20s é Veloz (+30), 32s é Ágil (+15)
+  assert.equal(calcQuestionScore({ isCorrect: true, timeUsed: 10, timeMax: 60, streakBefore: 0 }).speedBonus, 45)
+  assert.equal(calcQuestionScore({ isCorrect: true, timeUsed: 20, timeMax: 60, streakBefore: 0 }).speedBonus, 30)
+  assert.equal(calcQuestionScore({ isCorrect: true, timeUsed: 32, timeMax: 60, streakBefore: 0 }).speedBonus, 15)
+  assert.equal(calcQuestionScore({ isCorrect: true, timeUsed: 33, timeMax: 60, streakBefore: 0 }).speedBonus, 0)
+
+  // 15s: 4s já cai para Veloz (+30), 8s é Ágil (+15), 9s zera
+  assert.equal(calcSpeedBonus(3, 15), 45)
+  assert.equal(calcSpeedBonus(4, 15), 30)
+  assert.equal(calcSpeedBonus(8, 15), 15)
+  assert.equal(calcSpeedBonus(9, 15), 0)
+
+  assert.equal(getSpeedBonusTier(5, 30).tier, 'relampago')
+  assert.equal(getSpeedBonusTier(10, 30).tier, 'veloz')
+  assert.equal(getSpeedBonusTier(16, 30).tier, 'agil')
+  assert.equal(getSpeedBonusTier(17, 30).tier, 'precisao')
+
+  const overlay = readRepo('components/impacto-play/PowerEffectsOverlay.tsx')
+  assert.ok(overlay.includes('getSpeedBonusTier('), 'HeroTimerBar deve reutilizar getSpeedBonusTier como fonte única')
+
+  for (const routePath of [
+    'app/api/impacto-play/solo/answer/route.ts',
+    'app/api/impacto-play/rooms/[roomId]/answer/route.ts',
+    'app/api/impacto-play/duels/[duelId]/route.ts',
+  ]) {
+    const content = readRepo(routePath)
+    assert.ok(content.includes('timeMax,'), `${routePath} deve repassar timeMax para calcQuestionScore`)
+  }
 })
 
 test('Rewards e Tiers calculam níveis parabólicos e promoção corretamente', () => {
@@ -631,26 +680,38 @@ test('Questões Manuais: valida enunciado, 2-5 alternativas, duplicidade e lote 
   }
 })
 
-test('Configuração de Poderes: ativar/desativar, selecionar específicos, novos desativados por padrão e proteção no servidor', () => {
+test('Configuração de Poderes: ativar/desativar, selecionar específicos, todos disponíveis vêm selecionados por padrão e proteção no servidor', () => {
   const defClassroom = normalizeMatchPowerConfig({ mode: 'classroom' })
   assert.equal(defClassroom.powersEnabled, true)
-  assert.deepEqual(defClassroom.allowedPowers, DEFAULT_ENABLED_CLASSROOM_POWER_IDS)
+  assert.deepEqual(defClassroom.allowedPowers, CLASSROOM_POWER_IDS)
+  assert.deepEqual(DEFAULT_ENABLED_CLASSROOM_POWER_IDS, CLASSROOM_POWER_IDS)
+  assert.equal(defClassroom.allowedPowers.length, 11)
   assert.equal(isPowerAllowedInMatch(defClassroom, 'swap'), false)
 
-  const defSolo = normalizeMatchPowerConfig({ mode: 'solo' })
-  assert.equal(defSolo.powersEnabled, true)
-  assert.deepEqual(defSolo.allowedPowers, DEFAULT_ENABLED_POWER_IDS)
-
-  // Os 4 novos poderes ficam desativados por padrão tanto em partidas quanto na config global
-  const globalDef = createDefaultImpactoPlayConfig()
-  for (const pid of DISABLED_BY_DEFAULT_POWER_IDS) {
-    assert.equal(isPowerAllowedInMatch(defSolo, pid), false)
-    assert.equal(isPowerAllowedInMatch(defClassroom, pid), false)
-    assert.equal(globalDef.rules.allowedPowers.includes(pid), false)
-    assert.equal(PLAY_POWERS[pid].disabledByDefault, true)
+  for (const mode of ['solo', '1v1', '2v2', 'challenge']) {
+    const defMode = normalizeMatchPowerConfig({ mode })
+    assert.equal(defMode.powersEnabled, true)
+    assert.deepEqual(defMode.allowedPowers, ALL_PLAY_POWER_IDS)
+    assert.equal(defMode.allowedPowers.length, 12)
   }
 
-  // Quando explicitamente habilitados, todos os 12 poderes funcionam normalmente
+  assert.deepEqual(DEFAULT_ENABLED_POWER_IDS, ALL_PLAY_POWER_IDS)
+  assert.deepEqual(DISABLED_BY_DEFAULT_POWER_IDS, [])
+  assert.deepEqual(getDefaultEnabledPowersFromPool(ALL_PLAY_POWER_IDS), ALL_PLAY_POWER_IDS)
+  assert.deepEqual(getDefaultEnabledPowersFromPool(CLASSROOM_POWER_IDS), CLASSROOM_POWER_IDS)
+  assert.deepEqual(getDefaultEnabledPowersFromPool(['shield', 'fenix']), ['shield', 'fenix'])
+
+  // Todos os poderes disponíveis ficam habilitados por padrão tanto em partidas quanto na config global
+  const globalDef = createDefaultImpactoPlayConfig()
+  assert.deepEqual(globalDef.rules.allowedPowers, ALL_PLAY_POWER_IDS)
+  for (const pid of ALL_PLAY_POWER_IDS) {
+    assert.equal(isPowerAllowedInMatch(normalizeMatchPowerConfig({ mode: 'solo' }), pid), true)
+    assert.equal(globalDef.rules.allowedPowers.includes(pid), true)
+  }
+  for (const pid of CLASSROOM_POWER_IDS) {
+    assert.equal(isPowerAllowedInMatch(defClassroom, pid), true)
+  }
+
   const explicitAll = normalizeMatchPowerConfig({
     powersEnabled: true,
     allowedPowers: ALL_PLAY_POWER_IDS,
@@ -1512,6 +1573,9 @@ test('Configurações Admin Impacto Play: ajuste percentual de XP e Moedas, even
     modes: {
       solo: { xpAdjustPct: 50, coinsAdjustPct: -50 },
     },
+    rules: {
+      powerAnimationDurationMs: 4500,
+    },
   })
   assert.equal(clamped.xpAdjustPct, 400)
   assert.equal(clamped.coinsAdjustPct, -100)
@@ -1520,6 +1584,10 @@ test('Configurações Admin Impacto Play: ajuste percentual de XP e Moedas, even
   assert.equal(clamped.soloDailyLimit, 200)
   assert.equal(clamped.modes.solo.xpAdjustPct, 50)
   assert.equal(clamped.modes.solo.coinsAdjustPct, -50)
+  assert.equal(clamped.rules.powerAnimationDurationMs, 4500)
+  assert.equal(normalizeImpactoPlayConfig({ rules: { powerAnimationDurationMs: 99999 } }).rules.powerAnimationDurationMs, 6000)
+  assert.equal(normalizeImpactoPlayConfig({ rules: { powerAnimationDurationMs: 200 } }).rules.powerAnimationDurationMs, 1000)
+  assert.equal(createDefaultImpactoPlayConfig().rules.powerAnimationDurationMs, 3000)
 
   // 3) Multiplicadores em % (diminuir e aumentar) e composição com evento ativo
   const cfg = createDefaultImpactoPlayConfig()

@@ -1,6 +1,6 @@
 import { PLAY_POWERS, type PlayPowerType } from './types'
 
-export const DEFAULT_ENABLED_POWER_IDS: PlayPowerType[] = [
+export const ALL_PLAY_POWER_IDS: PlayPowerType[] = [
   'shield',
   'dica',
   'freeze',
@@ -9,9 +9,13 @@ export const DEFAULT_ENABLED_POWER_IDS: PlayPowerType[] = [
   'eliminate',
   'segunda_chance',
   'queima',
+  'aposta_maxima',
+  'reflexo_relampago',
+  'fenix',
+  'detector_pegadinha',
 ]
 
-export const DEFAULT_ENABLED_CLASSROOM_POWER_IDS: PlayPowerType[] = [
+export const CLASSROOM_POWER_IDS: PlayPowerType[] = [
   'shield',
   'dica',
   'freeze',
@@ -19,31 +23,23 @@ export const DEFAULT_ENABLED_CLASSROOM_POWER_IDS: PlayPowerType[] = [
   'eliminate',
   'segunda_chance',
   'queima',
-]
-
-export const DISABLED_BY_DEFAULT_POWER_IDS: PlayPowerType[] = [
   'aposta_maxima',
   'reflexo_relampago',
   'fenix',
   'detector_pegadinha',
 ]
 
-export const ALL_PLAY_POWER_IDS: PlayPowerType[] = [
-  ...DEFAULT_ENABLED_POWER_IDS,
-  ...DISABLED_BY_DEFAULT_POWER_IDS,
-]
+export const DISABLED_BY_DEFAULT_POWER_IDS: PlayPowerType[] = []
 
-export const CLASSROOM_POWER_IDS: PlayPowerType[] = [
-  ...DEFAULT_ENABLED_CLASSROOM_POWER_IDS,
-  ...DISABLED_BY_DEFAULT_POWER_IDS,
-]
+export const DEFAULT_ENABLED_POWER_IDS: PlayPowerType[] = [...ALL_PLAY_POWER_IDS]
+
+export const DEFAULT_ENABLED_CLASSROOM_POWER_IDS: PlayPowerType[] = [...CLASSROOM_POWER_IDS]
 
 export const POWER_PRESETS: Array<{
-  id: 'default' | 'all' | 'defense' | 'score'
+  id: 'all' | 'defense' | 'score'
   label: string
   powers: PlayPowerType[]
 }> = [
-  { id: 'default', label: 'Padrão (8)', powers: DEFAULT_ENABLED_POWER_IDS },
   { id: 'all', label: 'Todos', powers: ALL_PLAY_POWER_IDS },
   {
     id: 'defense',
@@ -69,13 +65,11 @@ export function getPowerPoolForMode(mode?: MatchPowerMode | string): PlayPowerTy
 }
 
 export function getDefaultEnabledPowerPoolForMode(mode?: MatchPowerMode | string): PlayPowerType[] {
-  return mode === 'classroom' ? DEFAULT_ENABLED_CLASSROOM_POWER_IDS : DEFAULT_ENABLED_POWER_IDS
+  return getPowerPoolForMode(mode)
 }
 
 export function getDefaultEnabledPowersFromPool(pool: PlayPowerType[]): PlayPowerType[] {
-  const disabledSet = new Set<PlayPowerType>(DISABLED_BY_DEFAULT_POWER_IDS)
-  const filtered = pool.filter(pid => !disabledSet.has(pid))
-  return filtered.length > 0 ? filtered : [...pool]
+  return [...pool]
 }
 
 export function normalizeMatchPowerConfig(input?: {

@@ -3,7 +3,7 @@
 import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, Check, Flame, Gamepad2, Loader2, Sparkles, Trophy, Users, Zap } from 'lucide-react'
+import { ArrowLeft, Check, Flame, Gamepad2, Loader2, LogOut, Sparkles, Trophy, Users, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
@@ -48,7 +48,8 @@ import {
 import { PowerDeck } from '@/components/impacto-play/PowerDeck'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
 import { PlayThemeSelect } from '@/components/impacto-play/PlayThemeSelect'
-import { DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
 type Phase = 'setup' | 'loading' | 'game' | 'result'
@@ -68,13 +69,15 @@ function SoloPlayPageInner() {
   const backUrl = withPlayContext('/impacto-play', alunoId)
 
   const [phase, setPhase] = useState<Phase>('setup')
-  const [theme, setTheme] = useState<PlayTheme>('aleatorio')
+  const [theme, setTheme] = useState<PlayTheme | ''>('')
+  const [themeInvalid, setThemeInvalid] = useState(false)
+  const themeTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(8)
   const [powersEnabled, setPowersEnabled] = useState(true)
-  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...DEFAULT_ENABLED_POWER_IDS])
-  const [matchAllowedPowers, setMatchAllowedPowers] = useState<PlayPowerType[]>(DEFAULT_ENABLED_POWER_IDS)
-  const [availablePowerPool, setAvailablePowerPool] = useState<PlayPowerType[]>(DEFAULT_ENABLED_POWER_IDS)
+  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...ALL_PLAY_POWER_IDS])
+  const [matchAllowedPowers, setMatchAllowedPowers] = useState<PlayPowerType[]>(ALL_PLAY_POWER_IDS)
+  const [availablePowerPool, setAvailablePowerPool] = useState<PlayPowerType[]>(ALL_PLAY_POWER_IDS)
   const [studentPowersAllowed, setStudentPowersAllowed] = useState(true)
   const [soloDisabledByAdmin, setSoloDisabledByAdmin] = useState(false)
   const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(false)
@@ -116,9 +119,18 @@ function SoloPlayPageInner() {
   const [trapReason, setTrapReason] = useState<string | null>(null)
   const [hintText, setHintText] = useState<string | null>(null)
   const [hasReserve, setHasReserve] = useState(false)
+  const [powerAnimationDurationMs, setPowerAnimationDurationMs] = useState<number>(3000)
 
-  const { burstPower, burstKey, flashPower, bannerMessage, triggerPowerVfx, showBanner, resetPowerVfx } =
-    usePowerVfx()
+  const {
+    burstPower,
+    burstKey,
+    burstDurationMs,
+    flashPower,
+    bannerMessage,
+    triggerPowerVfx,
+    showBanner,
+    resetPowerVfx,
+  } = usePowerVfx(powerAnimationDurationMs)
 
   const [feedback, setFeedback] = useState<{
     type: FeedbackType
@@ -142,7 +154,9 @@ function SoloPlayPageInner() {
     xpEarned: number
     coinsEarned: number
     leveledUp?: boolean
+    oldLevel?: number
     newLevel?: number
+    totalXp?: number
     newlyUnlockedAchievementDetails?: CelebratedAchievement[]
   } | null>(null)
   const [showSoloCinematic, setShowSoloCinematic] = useState(false)
@@ -209,6 +223,10 @@ function SoloPlayPageInner() {
           setTimeLeft(tDef)
           setMaxTimerDisplay(tDef)
         }
+        const animMs = Number(cfgSum.rules?.powerAnimationDurationMs)
+        if (Number.isFinite(animMs) && animMs > 0) {
+          setPowerAnimationDurationMs(animMs)
+        }
         if (!isStaffUser && cfgSum.rules?.allowStudentPowers === false) {
           setStudentPowersAllowed(false)
           setPowersEnabled(false)
@@ -268,6 +286,12 @@ function SoloPlayPageInner() {
       toast.info('Modo Espelhar (somente leitura): não é possível iniciar partidas pela conta do aluno.')
       return
     }
+    if (!theme) {
+      setThemeInvalid(true)
+      toast.error('Escolha um tema para começar o Desafio Solo.')
+      themeTriggerRef.current?.focus()
+      return
+    }
     playSfx.click()
     setPhase('loading')
     try {
@@ -290,7 +314,7 @@ function SoloPlayPageInner() {
           ? []
           : Array.isArray(json.allowedPowers)
             ? json.allowedPowers
-            : DEFAULT_ENABLED_POWER_IDS
+            : ALL_PLAY_POWER_IDS
       )
       setQIdx(0)
       setEnergy(0)
@@ -787,7 +811,12 @@ function SoloPlayPageInner() {
 
           <PlayThemeSelect
             value={theme}
-            onChange={setTheme}
+            onChange={nextTheme => {
+              setTheme(nextTheme)
+              setThemeInvalid(false)
+            }}
+            invalid={themeInvalid}
+            triggerRef={themeTriggerRef}
             label="1. Escolha o Tema"
           />
 
@@ -973,13 +1002,39 @@ function SoloPlayPageInner() {
           coinsEarned={finalSummary?.coinsEarned}
           onDismiss={() => {
             setShowSoloCinematic(false)
-            if (
-              !achievementsShownRef.current &&
-              finalSummary?.newlyUnlockedAchievementDetails &&
-              finalSummary.newlyUnlockedAchievementDetails.length > 0
-            ) {
-              achievementsShownRef.current = true
-              setAchievementCelebration({ achievements: finalSummary.newlyUnlockedAchievementDetails })
+            const showAchievementsIfAny = () => {
+              if (
+                !achievementsShownRef.current &&
+                finalSummary?.newlyUnlockedAchievementDetails &&
+                finalSummary.newlyUnlockedAchievementDetails.length > 0
+              ) {
+                achievementsShownRef.current = true
+                setAchievementCelebration({ achievements: finalSummary.newlyUnlockedAchievementDetails })
+              }
+            }
+            if (finalSummary?.leveledUp && finalSummary.newLevel) {
+              triggerLevelUpCinematic({
+                playerId: profile?.player_id,
+                oldLevel: finalSummary.oldLevel ?? Math.max(1, finalSummary.newLevel - 1),
+                newLevel: finalSummary.newLevel,
+                totalXp: finalSummary.totalXp ?? profile?.xp,
+                xpEarned: finalSummary.xpEarned,
+                coinsEarned: finalSummary.coinsEarned,
+                duelWins: profile?.duel_wins,
+                displayName: profile?.display_name,
+                avatar: profile
+                  ? {
+                      avatarUrl: profile.selected_avatar_url,
+                      backgroundUrl: profile.selected_background_url,
+                      borderUrl: profile.selected_border_url,
+                      stickerUrls: profile.equipped_sticker_urls,
+                    }
+                  : null,
+                source: 'solo',
+                onAfterDismiss: showAchievementsIfAny,
+              })
+            } else {
+              showAchievementsIfAny()
             }
           }}
         />
@@ -1074,13 +1129,43 @@ function SoloPlayPageInner() {
                   +<AnimatedNumber to={finalSummary.coinsEarned} /> 🪙
                 </span>
               </div>
-              {finalSummary.leveledUp && (
+              {finalSummary.leveledUp && finalSummary.newLevel && (
                 <>
                   <div className="h-8 w-px bg-white/10" />
-                  <div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block">Level Up!</span>
-                    <span className="text-xl font-black text-emerald-300">Nív. {finalSummary.newLevel} 🚀</span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerLevelUpCinematic({
+                        playerId: profile?.player_id,
+                        oldLevel: finalSummary.oldLevel ?? Math.max(1, finalSummary.newLevel! - 1),
+                        newLevel: finalSummary.newLevel!,
+                        totalXp: finalSummary.totalXp ?? profile?.xp,
+                        xpEarned: finalSummary.xpEarned,
+                        coinsEarned: finalSummary.coinsEarned,
+                        duelWins: profile?.duel_wins,
+                        displayName: profile?.display_name,
+                        avatar: profile
+                          ? {
+                              avatarUrl: profile.selected_avatar_url,
+                              backgroundUrl: profile.selected_background_url,
+                              borderUrl: profile.selected_border_url,
+                              stickerUrls: profile.equipped_sticker_urls,
+                            }
+                          : null,
+                        source: 'solo',
+                        forceReplay: true,
+                      })
+                    }
+                    className="group cursor-pointer rounded-xl px-2.5 py-1 hover:bg-emerald-500/15 transition-colors"
+                    title="Rever animação de subida de nível"
+                  >
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block">
+                      Level Up! ✨
+                    </span>
+                    <span className="text-xl font-black text-emerald-300 group-hover:text-emerald-200">
+                      Nív. {finalSummary.newLevel} 🚀
+                    </span>
+                  </button>
                 </>
               )}
             </div>
@@ -1123,7 +1208,15 @@ function SoloPlayPageInner() {
     ...(fenixActive ? (['fenix'] as PlayPowerType[]) : []),
   ]
   const themeObj = PLAY_THEMES.find(t => t.id === theme)
+  const diffObj = DIFFS.find(d => d.id === difficulty) || DIFFS[1]
   const progressPct = Math.round(((qIdx + 1) / Math.max(1, questions.length)) * 100)
+  const handleExitSolo = () => {
+    playSfx.click()
+    clearTimer()
+    clearFreezeTimer()
+    clearTimeoutSubmitDelay()
+    router.push(backUrl)
+  }
   const urgentTimeLeft =
     phase === 'game' && !introActive && !answered && !freezeActive && timeLeft > 0 && timeLeft <= 10
       ? timeLeft
@@ -1152,6 +1245,7 @@ function SoloPlayPageInner() {
       <PowerEffectsOverlay
         burstPower={burstPower}
         burstKey={burstKey}
+        burstDurationMs={burstDurationMs}
         flashPower={flashPower}
         bannerMessage={bannerMessage}
         freezeActive={freezeActive}
@@ -1165,30 +1259,42 @@ function SoloPlayPageInner() {
       />
 
       <ArenaKineticStage impactKey={burstKey} className="flex flex-col gap-4">
-      {/* Mobile Compact Header (< lg) */}
-      <div className="flex lg:hidden items-center justify-between gap-2">
+      {/* Top Action Strip: Mode Kicker + Prominent Exit Button (Desktop & Mobile) */}
+      <div className="flex items-center justify-between gap-3 px-0.5">
+        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/85 border border-white/12 text-[11px] font-black uppercase tracking-[0.14em] text-slate-200 shadow-sm min-w-0">
+          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+            <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
+          </span>
+          <span className="truncate">Treino Solo • Modo Adaptativo</span>
+        </div>
+
         <button
           type="button"
-          onClick={() => {
-            clearTimer()
-            clearFreezeTimer()
-            router.push(backUrl)
-          }}
-          className="px-3 py-2 rounded-xl bg-slate-900/90 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+          onClick={handleExitSolo}
+          className="play-power-sheen px-4 py-2 sm:px-5 rounded-xl bg-gradient-to-r from-rose-600 via-rose-500 to-orange-500 hover:from-rose-500 hover:via-rose-400 hover:to-orange-400 border border-rose-300/65 text-xs sm:text-[13px] font-black text-white inline-flex items-center gap-2 cursor-pointer shadow-[0_0_24px_rgba(244,63,94,0.45)] hover:shadow-[0_0_32px_rgba(244,63,94,0.7)] hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-rose-300 focus-visible:outline-offset-2 transition-all shrink-0"
         >
-          ← Sair
+          <LogOut size={15} aria-hidden="true" />
+          <span>Sair do Treino</span>
         </button>
+      </div>
 
-        <div className="flex items-center gap-2">
-          <div className="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/12 text-xs font-black text-white">
+      {/* Mobile Compact Telemetry Strip (< lg) */}
+      <div className="flex lg:hidden items-center justify-between gap-2">
+        <span className="px-2.5 py-1.5 rounded-xl bg-violet-500/20 border border-violet-400/35 text-[11px] font-black text-violet-200 truncate">
+          {themeObj?.emoji} {themeObj?.label}
+        </span>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/12 text-xs font-black text-white tabular-nums">
             {qIdx + 1}/{questions.length}
           </div>
           {streak >= 2 && (
-            <div className="px-2.5 py-1.5 rounded-xl bg-orange-500/20 border border-orange-400/45 text-orange-200 text-xs font-black flex items-center gap-1">
+            <div className="px-2.5 py-1.5 rounded-xl bg-orange-500/20 border border-orange-400/45 text-orange-200 text-xs font-black flex items-center gap-1 tabular-nums">
               <Flame size={13} /> {streak}x
             </div>
           )}
-          <div className="px-3 py-1.5 rounded-xl bg-violet-500/25 border border-violet-400/45 text-violet-100 text-xs font-black">
+          <div className="px-3 py-1.5 rounded-xl bg-violet-500/25 border border-violet-400/45 text-violet-100 text-xs font-black tabular-nums">
             {totalPoints} pts
           </div>
         </div>
@@ -1198,19 +1304,16 @@ function SoloPlayPageInner() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* LEFT TACTICAL COCKPIT (Desktop) */}
         <aside className="hidden lg:flex lg:col-span-4 flex-col gap-4 play-card rounded-3xl p-5">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => {
-                clearTimer()
-                clearFreezeTimer()
-                router.push(backUrl)
-              }}
-              className="px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
-            >
-              ← Sair
-            </button>
-            <span className="px-2.5 py-1 rounded-full bg-violet-500/20 border border-violet-400/35 text-[11px] font-black text-violet-200">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/90 border border-white/12 text-[11px] font-black text-slate-200">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: diffObj.color }}
+                aria-hidden="true"
+              />
+              {diffObj.label}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-violet-500/20 border border-violet-400/35 text-[11px] font-black text-violet-200 truncate">
               {themeObj?.emoji} {themeObj?.label}
             </span>
           </div>
@@ -1290,6 +1393,7 @@ function SoloPlayPageInner() {
           <HeroTimerBar
             timeLeft={timeLeft}
             maxTime={maxTimerDisplay}
+            bonusMaxTime={questionDuration}
             freezeActive={freezeActive}
             lightningReflexActive={lightningReflexActive}
           />

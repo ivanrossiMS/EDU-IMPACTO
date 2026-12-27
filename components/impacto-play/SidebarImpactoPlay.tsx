@@ -39,7 +39,7 @@ import { UserAvatar } from '@/components/UserAvatar'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { isPlayAdminRole } from '@/lib/impacto-play/playConfig'
 import { isPlayMuted, setPlayMuted, playSfx } from '@/lib/impacto-play/soundEffects'
-import { PLAY_HUD_REFRESH_EVENT } from '@/lib/impacto-play/hudEvents'
+import { PLAY_HUD_REFRESH_EVENT, triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import {
   GUARDIAN_MODE_CHANGE_EVENT,
   buildAgendaReturnHref,
@@ -128,6 +128,7 @@ export function SidebarImpactoPlay() {
   const guardianSyncSeqRef = useRef(0)
   const prevPathnameRef = useRef<string>(pathname)
   const realtimeSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const prevTelemetryLevelRef = useRef<{ playerId: string; level: number } | null>(null)
   const activeMobileLinkRef = useRef<HTMLAnchorElement | null>(null)
   const mobileRailRef = useRef<HTMLDivElement | null>(null)
 
@@ -211,17 +212,54 @@ export function SidebarImpactoPlay() {
 
       const run = (async () => {
         try {
-          const badgeUrl = buildPlayRouteWithContext('/api/impacto-play/badges?includeHud=1', {
+          let badgeUrl = buildPlayRouteWithContext('/api/impacto-play/badges?includeHud=1', {
             alunoId: isFamily ? alunoParam : '',
             mirrorMode: isFamily && !effectiveRejectedMirror ? playCtx.mirrorMode : null,
             espelharResponsavelId: isFamily && !effectiveRejectedMirror ? playCtx.mirrorResponsavelId : '',
           })
+          if (
+            !isFamily &&
+            typeof window !== 'undefined' &&
+            new URLSearchParams(window.location.search).get('origem') === 'modulo'
+          ) {
+            badgeUrl += (badgeUrl.includes('?') ? '&' : '?') + 'origem=modulo'
+          }
           const res = await apiFetch(badgeUrl, { cache: 'no-store' })
           if (!res.ok) return
           const json = await res.json()
           if (playCtx.isMirror && json.isStaff) {
             clearPlayFamilyContextCookie()
             setMirrorRejectedByServer(true)
+          }
+          if (
+            json.profile?.player_id &&
+            !isStaff &&
+            !effectiveResponsibleReadOnly &&
+            !playCtx.isMirror
+          ) {
+            const nextLevel = Number(json.profile.level || 1)
+            const prev = prevTelemetryLevelRef.current
+            if (prev && prev.playerId === json.profile.player_id && nextLevel > prev.level) {
+              triggerLevelUpCinematic({
+                playerId: json.profile.player_id,
+                oldLevel: prev.level,
+                newLevel: nextLevel,
+                totalXp: Number(json.profile.xp || 0),
+                duelWins: Number(json.profile.duel_wins || 0),
+                displayName: json.profile.display_name,
+                avatar: {
+                  avatarUrl: json.profile.selected_avatar_url,
+                  backgroundUrl: json.profile.selected_background_url,
+                  borderUrl: json.profile.selected_border_url,
+                  stickerUrls: json.profile.equipped_sticker_urls,
+                },
+                source: 'sync',
+              })
+            }
+            prevTelemetryLevelRef.current = {
+              playerId: json.profile.player_id,
+              level: nextLevel,
+            }
           }
           setTelemetry({
             profile: json.profile || null,

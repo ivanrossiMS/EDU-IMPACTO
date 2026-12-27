@@ -40,6 +40,9 @@ export interface SimuladoPreviewItem {
   questionImages?: string[]
   options: Array<{ id: string; text: string; imageUrl?: string; isCorrect: boolean }>
   hasImage: boolean
+  hasMissingMedia?: boolean
+  missingMediaReason?: string
+  hasUnresolvedContext?: boolean
   hint: string
   explanation: string
   alreadyImported?: boolean
@@ -495,6 +498,14 @@ export function SimuladosImportPanel({
                         {q.alreadyImported && (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 inline-flex items-center gap-1">
                             <Check size={10} /> Já no banco
+                          </span>
+                        )}
+                        {q.hasMissingMedia && (
+                          <span
+                            title={q.missingMediaReason || 'Questão referencia imagem não anexada no caderno original'}
+                            className="px-2 py-0.5 rounded-md bg-rose-500/20 border border-rose-400/40 text-rose-200 inline-flex items-center gap-1"
+                          >
+                            ⚠ Sem imagem anexa
                           </span>
                         )}
                       </div>

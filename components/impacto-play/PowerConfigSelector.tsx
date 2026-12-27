@@ -154,11 +154,6 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                       <span className="text-[10px] font-semibold text-amber-300/90 tabular-nums">
                         {info.cost}⚡
                       </span>
-                      {info.disabledByDefault && !active && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-bold text-slate-300">
-                          Desativado
-                        </span>
-                      )}
                     </div>
                     <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
                       {info.shortDesc}
@@ -232,13 +227,8 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                     {info.emoji}
                   </span>
                   <div className="min-w-0">
-                    <div className="text-xs font-black leading-tight text-white truncate flex items-center gap-1.5">
-                      <span className="truncate">{info.label}</span>
-                      {info.disabledByDefault && !active && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-white/10 text-[9px] font-bold text-slate-300 shrink-0">
-                          Desativado
-                        </span>
-                      )}
+                    <div className="text-xs font-black leading-tight text-white truncate">
+                      {info.label}
                     </div>
                     <span
                       className={`inline-flex items-center gap-0.5 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-black border ${

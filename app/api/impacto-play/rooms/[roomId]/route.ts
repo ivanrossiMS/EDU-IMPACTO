@@ -3,6 +3,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
+import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { resolveLowestGradeFromSeries, sanitizeRoomForClient } from '@/lib/impacto-play/roomBalancing'
 
 export const dynamic = 'force-dynamic'
@@ -89,18 +90,30 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
 
     const playerIds = (players || []).map((p: any) => p.player_id).filter(Boolean)
     const { data: profs } = playerIds.length
-      ? await sb.from('play_profiles').select('player_id, serie').in('player_id', playerIds)
+      ? await sb.from('play_profiles').select('player_id, serie, level, xp, coins, duel_wins').in('player_id', playerIds)
       : { data: [] }
     const serieByPlayer = new Map<string, string>()
+    let myProfileTelemetry: { level: number; xp: number; coins: number; duelWins: number } | null = null
     for (const pr of profs || []) {
       serieByPlayer.set(String(pr.player_id), String(pr.serie || ''))
+      if (String(pr.player_id) === String(actor.playerId)) {
+        myProfileTelemetry = {
+          level: Number(pr.level || 1),
+          xp: Number(pr.xp || 0),
+          coins: Number(pr.coins || 0),
+          duelWins: Number(pr.duel_wins || 0),
+        }
+      }
     }
     const enrichedPlayers = (players || []).map((p: any) => ({
       ...p,
       player_serie: p.avatar_compose?.serie || serieByPlayer.get(String(p.player_id)) || '',
     }))
 
-    const powerConfig = await loadMatchPowerConfig(sb, room, room.mode)
+    const [powerConfig, cfg] = await Promise.all([
+      loadMatchPowerConfig(sb, room, room.mode),
+      getImpactoPlayConfig(),
+    ])
 
     return NextResponse.json({
       room: sanitizeRoomForClient({
@@ -111,10 +124,12 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       isHost,
       isStaff: actor.isStaff,
       myPlayerId: actor.playerId,
+      myProfileTelemetry,
       players: enrichedPlayers,
       questions: sanitizedQs,
       hasReserve: (rawQs || []).length > total,
       answerDistribution,
+      powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
       serverNow: new Date().toISOString(),
     })
   } catch (err: any) {

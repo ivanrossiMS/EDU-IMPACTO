@@ -1,6 +1,9 @@
 import { GoogleGenAI, Schema, ThinkingLevel, Type } from '@google/genai'
-import { unpackOptionsAndQuestionImages } from './questionMedia'
+import { getImpactoPlayGeminiApiKey } from './playAiSecrets'
+import { createDefaultAiBehaviorConfig, type PlayAiBehaviorConfig } from './playConfig'
+import { detectUnresolvedQuestionMedia, unpackOptionsAndQuestionImages } from './questionMedia'
 import {
+  buildAiBehaviorPromptDirectives,
   buildReadabilityPromptRules,
   evaluateQuestionReadability,
   normalizeTargetAnswer,
@@ -15,6 +18,7 @@ export type BankAuditIssueCode =
   | 'length_skew'
   | 'missing_concept_tag'
   | 'empirical_difficulty_mismatch'
+  | 'missing_visual_media'
 
 export interface BankQuestionAuditItem {
   id: string
@@ -124,6 +128,16 @@ export function auditBankQuestionRow(row: any): BankQuestionAuditItem {
     issueLabels.push('Sem tag de conceito')
   }
 
+  const mediaCheck = detectUnresolvedQuestionMedia({
+    questionText: String(row.question_text || ''),
+    questionImages: unpacked.questionImages,
+    options: unpacked.options,
+  })
+  if (mediaCheck.missingMedia) {
+    issues.push('missing_visual_media')
+    issueLabels.push(mediaCheck.reason || 'Questão referencia imagem ausente')
+  }
+
   const emp = computeEmpiricalDifficulty(row.attempts_count, row.correct_count)
   if (emp.recommended && emp.recommended !== diff) {
     issues.push('empirical_difficulty_mismatch')
@@ -158,11 +172,12 @@ export function auditBankQuestionRow(row: any): BankQuestionAuditItem {
 const GEMINI_AUDIT_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'] as const
 
 export async function proposeBankQuestionOptimizationsWithGemini(
-  items: BankQuestionAuditItem[]
+  items: BankQuestionAuditItem[],
+  aiBehavior?: PlayAiBehaviorConfig
 ): Promise<{ proposals: AuditProposalDiff[]; error?: string }> {
-  const apiKey = process.env.GEMINI_API_KEY
+  const apiKey = await getImpactoPlayGeminiApiKey()
   if (!apiKey) {
-    return { proposals: [], error: 'GEMINI_API_KEY não configurada.' }
+    return { proposals: [], error: 'Chave Gemini do Impacto Play não configurada.' }
   }
   if (items.length === 0) return { proposals: [] }
 
@@ -239,19 +254,29 @@ export async function proposeBankQuestionOptimizationsWithGemini(
     required: ['items'],
   }
 
-  const prompt = `Você é um especialista em avaliação escolar brasileira (BNCC) e microlearning.
+  const behavior = aiBehavior || createDefaultAiBehaviorConfig()
+  const behaviorNotes =
+    behavior.adaptOnBankAudit !== false
+      ? `\nDiretrizes de linguagem configuradas pela escola:\n- ${buildAiBehaviorPromptDirectives({
+          gradeYear: 5,
+          gradeLabel: 'cada série alvo',
+          aiBehavior: behavior,
+        }).join('\n- ')}`
+      : ''
+
+  const prompt = `Você é um especialista em avaliação escolar brasileira (BNCC) e microlearning infantojuvenil.
 Receberá questões existentes de um quiz educacional (30s por pergunta) e deve:
 1. Classificar a faixa de série ideal (gradeMin e gradeMax de 1 a 12, onde 1..5 = EF1, 6..9 = EF2, 10..12 = 1ª..3ª Série EM), mantendo intervalo justo (máximo 2 ou 3 anos dentro da MESMA etapa escolar).
 2. Ajustar "difficulty" ("easy" | "medium" | "hard") **de acordo com a série alvo** (considere também empiricalAccuracyPct quando disponível).
-3. Reescrever o enunciado ("questionText") e as alternativas ("options") para ficarem MENORES, MAIS DIRETOS e FÁCEIS DE LER em celular/projetor, preservando o conteúdo exato, a resposta correta e eventuais marcadores [IMAGEM N] ou alternativas com hasImage=true.
+3. Reescrever o enunciado ("questionText") e as alternativas ("options") para ficarem MENORES, MAIS DIRETOS, com LINGUAGEM INFANTIL/JOVIAL adequada à série e FÁCEIS DE LER em celular/projetor, preservando o conteúdo exato, a resposta correta e eventuais marcadores [IMAGEM N] ou alternativas com hasImage=true.
 4. Garantir 4 alternativas paralelas e equilibradas (sem deixar a correta muito mais longa; remova a 5ª alternativa incorreta se houver 5).
 5. Definir "conceptTag" curto em snake_case e "bloomLevel" ("remember" | "understand" | "apply" | "analyze").
 6. Explicar brevemente em "reason" o que foi ajustado.
 
 Regras gerais de legibilidade por faixa:
-- EF1 (1..5): ${buildReadabilityPromptRules(3)}
-- EF2 (6..9): ${buildReadabilityPromptRules(7)}
-- EM (10..12): ${buildReadabilityPromptRules(11)}
+- EF1 (1..5): ${buildReadabilityPromptRules(3, behavior)}
+- EF2 (6..9): ${buildReadabilityPromptRules(7, behavior)}
+- EM (10..12): ${buildReadabilityPromptRules(11, behavior)}${behaviorNotes}
 
 Questões para otimizar:
 ${JSON.stringify(compactInput)}`

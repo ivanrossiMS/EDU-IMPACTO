@@ -1,4 +1,4 @@
-import { parseGradeContext, resolveStudentGradeInfo } from './gradeResolution'
+import { parseGradeContext, resolveStudentGradeInfo, yearToCanonicalGradeLabel } from './gradeResolution'
 
 export interface DuelBalanceResolution {
   autoBalance: boolean
@@ -225,30 +225,38 @@ export function sanitizeRoomForClient<T extends Record<string, any>>(room: T): T
   return room
 }
 
-export function yearToGradeLabel(year: number): string {
+export function yearToGradeLabel(year: number, isEarlyChildhood = false): string {
+  if (isEarlyChildhood) return 'Educação Infantil'
   const safe = Math.min(12, Math.max(1, Math.round(year)))
   if (safe >= 10) return `${safe - 9}º Médio`
   return `${safe}º Ano`
 }
 
 export function parseValidGradeYear(raw?: string | null): number | null {
-  const s = String(raw || '').trim()
-  if (!s) return null
-  if (!/\d+/.test(s) && !/m[eé]dio/i.test(s)) return null
-  return parseGradeContext(s).year
+  const parsed = parseGradeContext(raw)
+  return parsed.isExplicit ? parsed.year : null
 }
 
 export function resolveLowestGradeFromSeries(
   seriesList: Array<string | null | undefined>
-): { minYear: number; label: string } | null {
+): { minYear: number; label: string; isEarlyChildhood: boolean } | null {
   const parsed = seriesList
-    .map(s => parseValidGradeYear(s))
-    .filter((n): n is number => n !== null && !isNaN(n))
+    .map(s => parseGradeContext(s))
+    .filter(p => p.isExplicit)
 
   if (parsed.length === 0) return null
-  const minYear = Math.min(...parsed)
+  const hasEarlyChildhood = parsed.some(p => p.isEarlyChildhood)
+  if (hasEarlyChildhood) {
+    return {
+      minYear: 1,
+      label: yearToCanonicalGradeLabel(1, true),
+      isEarlyChildhood: true,
+    }
+  }
+  const minYear = Math.min(...parsed.map(p => p.year))
   return {
     minYear,
-    label: yearToGradeLabel(minYear),
+    label: yearToGradeLabel(minYear, false),
+    isEarlyChildhood: false,
   }
 }

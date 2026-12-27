@@ -12,7 +12,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
-import { CLASSROOM_POWER_IDS, DEFAULT_ENABLED_CLASSROOM_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { CLASSROOM_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import {
   PLAY_THEMES,
   type PlayDifficulty,
@@ -88,15 +88,18 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
   const [themeOpen, setThemeOpen] = useState(false)
   const [powersExpanded, setPowersExpanded] = useState(false)
+  const [themeInvalid, setThemeInvalid] = useState(false)
+  const themeTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const titleInputId = useId()
   const themeTriggerId = useId()
   const themeLabelId = useId()
+  const themeErrorId = useId()
   const groupPrefix = useId()
   const powersLabelId = useId()
 
   const [title, setTitle] = useState('')
-  const [theme, setTheme] = useState<PlayTheme>('aleatorio')
+  const [theme, setTheme] = useState<PlayTheme | ''>('')
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState<5 | 8 | 10 | 12>(() =>
     normalizeQuestionCount(defaultQuestionCount)
@@ -110,7 +113,8 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
   useEffect(() => {
     if (!open) return
     setTitle('')
-    setTheme('aleatorio')
+    setTheme('')
+    setThemeInvalid(false)
     setDifficulty('medium')
     setQuestionCount(normalizeQuestionCount(defaultQuestionCount))
     setTimePerQuestion(normalizeTimer(defaultTimePerQuestion))
@@ -150,12 +154,17 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
     pointerDownOutside.current = false
   }
 
-  const selectedTheme = QUICK_THEMES.find(t => t.id === theme) || QUICK_THEMES[0]
+  const selectedTheme = theme ? QUICK_THEMES.find(t => t.id === theme) || null : null
   const diffMeta = DIFFICULTY_META[difficulty]
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (creating) return
+    if (!theme) {
+      setThemeInvalid(true)
+      themeTriggerRef.current?.focus()
+      return
+    }
     await onSubmit({
       title: title.trim(),
       theme,
@@ -219,34 +228,56 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                 <label
                   htmlFor={themeTriggerId}
                   id={themeLabelId}
-                  className="text-xs font-bold text-slate-300 block"
+                  className="text-xs font-bold text-slate-300 flex items-center gap-1"
                 >
-                  Tema da partida
+                  <span>Tema da partida</span>
+                  <span className="text-rose-300" aria-hidden="true">*</span>
                 </label>
                 <Select.Root
-                  value={theme}
+                  value={theme || undefined}
                   open={themeOpen}
                   onOpenChange={setThemeOpen}
                   onValueChange={val => {
                     playSfx.click()
                     setTheme(val as PlayTheme)
+                    setThemeInvalid(false)
                   }}
                 >
                   <Select.Trigger
+                    ref={themeTriggerRef}
                     id={themeTriggerId}
                     autoFocus
+                    aria-required="true"
+                    aria-invalid={themeInvalid && !selectedTheme ? 'true' : 'false'}
                     aria-labelledby={themeLabelId}
-                    className="w-full h-[42px] rounded-xl bg-slate-900/90 border border-white/15 hover:border-white/30 px-3 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2"
+                    aria-describedby={themeInvalid && !selectedTheme ? themeErrorId : undefined}
+                    className={cn(
+                      'w-full h-[42px] rounded-xl bg-slate-900/90 border hover:border-white/30 px-3 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2',
+                      themeInvalid && !selectedTheme
+                        ? 'border-rose-400/90 bg-rose-950/30 ring-2 ring-rose-400/20'
+                        : 'border-white/15'
+                    )}
                   >
-                    <Select.Value className="flex-1 min-w-0 block">
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span className="text-base leading-none shrink-0" aria-hidden="true">
-                          {selectedTheme.emoji}
+                    <Select.Value placeholder="Selecione um tema..." className="flex-1 min-w-0 block">
+                      {selectedTheme ? (
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="text-base leading-none shrink-0" aria-hidden="true">
+                            {selectedTheme.emoji}
+                          </span>
+                          <span className="text-sm font-bold text-white truncate">
+                            {selectedTheme.label}
+                          </span>
                         </span>
-                        <span className="text-sm font-bold text-white truncate">
-                          {selectedTheme.label}
+                      ) : (
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="text-base leading-none shrink-0" aria-hidden="true">
+                            🎯
+                          </span>
+                          <span className="text-sm font-semibold text-slate-300 truncate">
+                            Selecione um tema...
+                          </span>
                         </span>
-                      </span>
+                      )}
                     </Select.Value>
                     <Select.Icon asChild>
                       <ChevronDown
@@ -302,6 +333,11 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                     </Select.Content>
                   </Select.Portal>
                 </Select.Root>
+                {themeInvalid && !selectedTheme && (
+                  <p id={themeErrorId} className="text-[11px] font-bold text-rose-300">
+                    ⚠️ Escolha um tema obrigatório para abrir a lousa.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5 min-w-0">
@@ -477,7 +513,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                         setPowersExpanded(false)
                       } else {
                         setPowersEnabled(true)
-                        setAllowedPowers(DEFAULT_ENABLED_CLASSROOM_POWER_IDS)
+                        setAllowedPowers([...CLASSROOM_POWER_IDS])
                       }
                     }}
                     className={cn(
@@ -515,7 +551,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
 
           <div className="px-5 sm:px-6 py-3.5 border-t border-white/10 bg-slate-950/75 shrink-0 flex items-center justify-between gap-3">
             <span className="hidden sm:block text-xs text-slate-400 font-medium tabular-nums truncate">
-              {selectedTheme.emoji} {selectedTheme.label} · {diffMeta.label} · {questionCount}q · {timePerQuestion}s
+              {selectedTheme ? `${selectedTheme.emoji} ${selectedTheme.label}` : '🎯 Tema não selecionado'} · {diffMeta.label} · {questionCount}q · {timePerQuestion}s
             </span>
 
             <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">

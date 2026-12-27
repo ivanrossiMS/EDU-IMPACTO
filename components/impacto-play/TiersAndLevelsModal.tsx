@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, ChevronRight, Flame, Lock, Sparkles, Swords, Target, Trophy, X, Zap } from 'lucide-react'
 import { PLAY_TIERS, getTierByWins } from '@/lib/impacto-play/types'
 import { MAX_LEVEL, PLAY_REWARDS, getLevelProgress, getXPForLevel } from '@/lib/impacto-play/rewards'
+import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { TierBadge } from './TierBadge'
 
 interface TiersRewardsInfo {
@@ -172,9 +173,34 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
 
               <div className="play-subcard rounded-2xl p-4 border border-cyan-400/25 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/45 text-cyan-200 text-xs font-black">
-                    <Sparkles size={13} aria-hidden="true" /> Nível {effectiveLevel}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/45 text-cyan-200 text-xs font-black">
+                      <Sparkles size={13} aria-hidden="true" /> Nível {effectiveLevel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const previewTarget = effectiveLevel >= MAX_LEVEL ? MAX_LEVEL : effectiveLevel + 1
+                        const previewOld = Math.max(1, previewTarget - 1)
+                        requestClose()
+                        setTimeout(() => {
+                          triggerLevelUpCinematic({
+                            oldLevel: previewOld,
+                            newLevel: previewTarget,
+                            totalXp: getXPForLevel(previewTarget) + Math.round((getXPForLevel(Math.min(MAX_LEVEL, previewTarget + 1)) - getXPForLevel(previewTarget)) * 0.35),
+                            xpEarned: 150,
+                            coinsEarned: 40,
+                            source: 'preview',
+                            forceReplay: true,
+                          })
+                        }, 160)
+                      }}
+                      className="px-2 py-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-[10px] font-black text-cyan-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      title="Ver animação de subida de nível"
+                    >
+                      🎬 Prévia
+                    </button>
+                  </div>
                   <span className="text-xs font-black text-cyan-200 tabular-nums">
                     {xp.toLocaleString('pt-BR')} XP total
                   </span>

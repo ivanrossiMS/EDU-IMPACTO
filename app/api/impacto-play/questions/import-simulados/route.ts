@@ -5,6 +5,7 @@ import {
   canonicalDisciplineKey,
   doesDisciplineMatchFilter,
   extractNormalizedSimuladoQuestion,
+  extractNormalizedSimuladoQuestionsFromList,
   normalizeTextKey,
   type NormalizedImportedQuestion,
 } from '@/lib/impacto-play/simuladosImporter'
@@ -411,18 +412,18 @@ async function scanNormalizedQuestions(params: {
         const qList = jsonById.get(docMeta.id) || []
         const reqMap = docMeta.source === 'simulados_upload' ? meta.simReqMapByDoc.get(docMeta.id) : meta.provReqMapByDoc.get(docMeta.id)
         const excludedSet = new Set(docMeta.excludedKeys)
+        const normalizedDocQs = extractNormalizedSimuladoQuestionsFromList(qList, {
+          source: docMeta.source,
+          sourceLabel: docMeta.sourceLabel,
+          docId: docMeta.id,
+          docTitle: docMeta.titulo,
+          series: docMeta.series,
+          reqDisciplinaMap: reqMap,
+          excludedKeys: excludedSet,
+        })
 
-        for (const rawQ of qList) {
+        for (const norm of normalizedDocQs) {
           if (collected.length >= targetNeed) break
-          const norm = extractNormalizedSimuladoQuestion(rawQ, {
-            source: docMeta.source,
-            sourceLabel: docMeta.sourceLabel,
-            docId: docMeta.id,
-            docTitle: docMeta.titulo,
-            series: docMeta.series,
-            reqDisciplinaMap: reqMap,
-            excludedKeys: excludedSet,
-          })
           pushIfMatches(norm)
         }
       }
@@ -620,7 +621,7 @@ export async function POST(request: Request) {
       const selectedSet = Array.isArray(questaoIds) && questaoIds.length > 0 ? new Set(questaoIds.map(String)) : null
       const chosen = selectedSet
         ? scanned.items.filter(it => selectedSet.has(it.externalId))
-        : scanned.items.slice(0, cap)
+        : scanned.items.filter(it => !it.hasMissingMedia && !it.hasUnresolvedContext).slice(0, cap)
 
       const seen = new Set<string>()
       for (const item of chosen) {

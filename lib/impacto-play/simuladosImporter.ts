@@ -3,6 +3,8 @@ import type { PlayDifficulty, PlayOptionFull, PlayTheme } from './types'
 import {
   cleanQuestionImageUrl,
   cleanQuestionImageUrls,
+  detectUnresolvedExternalTextContext,
+  detectUnresolvedQuestionMedia,
   extractHtmlImgTagsWithPlaceholders,
 } from './questionMedia'
 
@@ -30,6 +32,9 @@ export interface NormalizedImportedQuestion {
   questionImages: string[]
   options: PlayOptionFull[]
   hasImage: boolean
+  hasMissingMedia?: boolean
+  missingMediaReason?: string
+  hasUnresolvedContext?: boolean
   hint: string
   explanation: string
 }
@@ -415,6 +420,12 @@ export function extractNormalizedSimuladoQuestion(
 
   const { gradeMin, gradeMax, seriesLabel } = inferGradeRangeFromSeries(ctx.series)
   const hasImage = questionImages.length > 0 || options.some(o => Boolean(o.imageUrl))
+  const mediaCheck = detectUnresolvedQuestionMedia({
+    questionText,
+    questionImages,
+    options,
+  })
+  const hasUnresolvedContext = detectUnresolvedExternalTextContext(questionText)
 
   const uniqueSuffix = String(rawQ._internalId || rawQ.id || `${rawQ.numero || 'q'}-${questionText.slice(0, 32)}`)
   const externalId = `${ctx.source}:${ctx.docId}:${uniqueSuffix}`
@@ -436,11 +447,222 @@ export function extractNormalizedSimuladoQuestion(
     questionImages,
     options,
     hasImage,
+    hasMissingMedia: mediaCheck.missingMedia,
+    ...(mediaCheck.reason ? { missingMediaReason: mediaCheck.reason } : {}),
+    hasUnresolvedContext,
     hint: cleanRichHtmlToText(rawQ.dica || '') || 'Leia o enunciado com atenção e elimine as opções improváveis.',
     explanation:
       cleanRichHtmlToText(rawQ.explicacao_resposta || rawQ.explicacao || '') ||
       `Questão oficial (${ctx.docTitle} • ${disciplina}).`,
   }
+}
+
+const STIMULUS_KEYWORD_MAP: Array<[RegExp, string]> = [
+  [/\binfografico\b/, 'infografico'],
+  [/\bfluxograma\b/, 'fluxograma'],
+  [/\bcharge\b/, 'charge'],
+  [/\b(?:tirinha|tira|quadrinhos?)\b/, 'tirinha'],
+  [/\bgrafico\b/, 'grafico'],
+  [/\bmapa\b/, 'mapa'],
+  [/\btabela\b/, 'tabela'],
+  [/\bquadro\b/, 'quadro'],
+  [/\bdiagrama\b/, 'diagrama'],
+  [/\besquema\b/, 'esquema'],
+  [/\bmeme\b/, 'meme'],
+  [/\bilustracao\b/, 'ilustracao'],
+  [/\bfotografia\b/, 'fotografia'],
+  [/\borganograma\b/, 'organograma'],
+  [/\bcartaz\b/, 'cartaz'],
+  [/\bfigura(?!\s+de\s+linguagem)\b/, 'figura'],
+  [/\bimagens?\b/, 'imagem'],
+]
+
+function extractStimulusKeywords(text: string): string[] {
+  const norm = normalizeTextKey(text)
+  if (!norm) return []
+  const found: string[] = []
+  for (const [re, tag] of STIMULUS_KEYWORD_MAP) {
+    if (re.test(norm)) found.push(tag)
+  }
+  return found
+}
+
+function isTextoApoioItem(rawQ: any): boolean {
+  if (!rawQ || typeof rawQ !== 'object') return false
+  const tipo = normalizeTextKey(rawQ.tipo_questao || rawQ.tipo || rawQ.type)
+  return (
+    tipo === 'texto_apoio' ||
+    tipo === 'texto apoio' ||
+    isTruthyFlag(rawQ.is_texto_apoio) ||
+    isTruthyFlag(rawQ.isTextoApoio)
+  )
+}
+
+function announcesSharedMultiQuestion(text: string): boolean {
+  const norm = normalizeTextKey(text)
+  if (!norm) return false
+  return /\b(?:esta e a proxima|proximas?\s+(?:\d+|duas|tres|quatro|cinco)?\s*quest(?:ao|oes)|para\s+(?:responder\s+)?as\s+quest(?:ao|oes)|quest(?:ao|oes)\s+\d+\s*(?:e|,|a)\s*\d+)\b/.test(
+    norm
+  )
+}
+
+interface RecentImageStimulus {
+  index: number
+  isApoio: boolean
+  disciplinaKey: string
+  reqId: string
+  images: string[]
+  keywords: string[]
+  announcesMultiQuestion: boolean
+}
+
+export function extractNormalizedSimuladoQuestionsFromList(
+  rawList: unknown[],
+  ctx: {
+    source: SimuladoSourceKind
+    sourceLabel: string
+    docId: string
+    docTitle: string
+    series?: unknown
+    disciplinaFallback?: string
+    disciplinaIdFallback?: string
+    reqDisciplinaMap?: Map<string, { id?: string; nome: string }>
+    excludedKeys?: Set<string>
+  }
+): NormalizedImportedQuestion[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) return []
+
+  const results: NormalizedImportedQuestion[] = []
+  const recentStimuli: RecentImageStimulus[] = []
+
+  for (let i = 0; i < rawList.length; i++) {
+    const rawQ = rawList[i] as any
+    if (!rawQ || typeof rawQ !== 'object') continue
+    if (isTruthyFlag(rawQ.excluida) || isTruthyFlag(rawQ.is_excluida)) continue
+
+    const reqId = rawQ.id_requisicao ? String(rawQ.id_requisicao) : ''
+    const reqInfo = reqId && ctx.reqDisciplinaMap ? ctx.reqDisciplinaMap.get(reqId) : undefined
+    const rawDiscName =
+      rawQ.disciplina_nome ||
+      rawQ.disciplina ||
+      rawQ.simulados_disciplinas?.nome ||
+      reqInfo?.nome ||
+      ctx.disciplinaFallback ||
+      ''
+    const disciplinaKey = canonicalDisciplineKey(rawDiscName)
+
+    if (isTextoApoioItem(rawQ)) {
+      const seedImages = cleanQuestionImageUrls([
+        ...(Array.isArray(rawQ.imagens) ? rawQ.imagens : []),
+        ...(Array.isArray(rawQ.simulados_imagens) ? rawQ.simulados_imagens : []),
+        rawQ.imagem_url,
+        rawQ.imagem,
+        rawQ.image,
+      ])
+      const { htmlWithMasks, images } = extractHtmlImgTagsWithPlaceholders(
+        String(rawQ.enunciado ?? rawQ.question_text ?? ''),
+        seedImages
+      )
+      const apoioText = cleanRichHtmlToText(htmlWithMasks)
+      if (images.length > 0) {
+        recentStimuli.push({
+          index: i,
+          isApoio: true,
+          disciplinaKey,
+          reqId,
+          images,
+          keywords: extractStimulusKeywords(apoioText),
+          announcesMultiQuestion: true,
+        })
+        if (recentStimuli.length > 8) recentStimuli.shift()
+      }
+      continue
+    }
+
+    const norm = extractNormalizedSimuladoQuestion(rawQ, ctx)
+    if (!norm) continue
+
+    if (norm.questionImages.length > 0) {
+      recentStimuli.push({
+        index: i,
+        isApoio: false,
+        disciplinaKey: canonicalDisciplineKey(norm.disciplina),
+        reqId,
+        images: norm.questionImages,
+        keywords: extractStimulusKeywords(norm.questionText),
+        announcesMultiQuestion: announcesSharedMultiQuestion(norm.questionText),
+      })
+      if (recentStimuli.length > 8) recentStimuli.shift()
+      results.push(norm)
+      continue
+    }
+
+    const hasOptImages = norm.options.some(o => Boolean(o.imageUrl))
+    if (!hasOptImages && (norm.hasMissingMedia || norm.hasUnresolvedContext)) {
+      const normDiscKey = canonicalDisciplineKey(norm.disciplina)
+      const qKeywords = extractStimulusKeywords(norm.questionText)
+      const hasLiteralImageMask = /\[IMAGEM\s*\d+\]/i.test(norm.questionText)
+
+      let matchedStimulus: RecentImageStimulus | null = null
+      for (let sIdx = recentStimuli.length - 1; sIdx >= 0; sIdx--) {
+        const cand = recentStimuli[sIdx]
+        if (i - cand.index > 5) break
+        if (
+          cand.disciplinaKey &&
+          normDiscKey &&
+          cand.disciplinaKey !== normDiscKey &&
+          cand.disciplinaKey !== 'geral' &&
+          normDiscKey !== 'geral'
+        ) {
+          continue
+        }
+        if (cand.reqId && reqId && cand.reqId !== reqId) continue
+
+        const specificCandKws = cand.keywords.filter(kw => kw !== 'imagem' && kw !== 'figura')
+        const specificQKws = qKeywords.filter(kw => kw !== 'imagem' && kw !== 'figura')
+        const sharedSpecificKeyword = specificQKws.some(kw => specificCandKws.includes(kw))
+        const conflictingSpecificKeyword =
+          specificQKws.length > 0 && specificCandKws.length > 0 && !sharedSpecificKeyword
+        const sharedVisualKeyword = qKeywords.some(kw => cand.keywords.includes(kw))
+
+        if (sharedSpecificKeyword) {
+          matchedStimulus = cand
+          break
+        }
+        if (
+          !hasLiteralImageMask &&
+          !conflictingSpecificKeyword &&
+          cand.isApoio &&
+          i - cand.index <= 3 &&
+          (sharedVisualKeyword || norm.hasMissingMedia)
+        ) {
+          matchedStimulus = cand
+          break
+        }
+        if (!hasLiteralImageMask && !conflictingSpecificKeyword && cand.announcesMultiQuestion && i - cand.index <= 3) {
+          matchedStimulus = cand
+          break
+        }
+      }
+
+      if (matchedStimulus) {
+        const inheritedImages = [...matchedStimulus.images]
+        const recheck = detectUnresolvedQuestionMedia({
+          questionText: norm.questionText,
+          questionImages: inheritedImages,
+          options: norm.options,
+        })
+        norm.questionImages = inheritedImages
+        norm.hasImage = true
+        norm.hasMissingMedia = recheck.missingMedia
+        norm.missingMediaReason = recheck.reason
+      }
+    }
+
+    results.push(norm)
+  }
+
+  return results
 }
 
 export function computeSafeEliminateOptionIds(

@@ -255,6 +255,7 @@ export function QuestionBankAuditDialog({
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 {[
                   { id: 'any_issue', label: 'Com Pendências' },
+                  { id: 'missing_visual_media', label: 'Sem Imagem Anexa' },
                   { id: 'broad_grade', label: 'Série Ampla' },
                   { id: 'too_long_stem', label: 'Enunciado Longo' },
                   { id: 'too_long_options', label: 'Alternativa Longa' },

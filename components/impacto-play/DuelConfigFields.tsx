@@ -58,8 +58,11 @@ const RADIO_CARD_IDLE =
   'bg-slate-900/85 border-white/12 text-slate-300 hover:border-white/25 hover:bg-slate-800/80 hover:text-white'
 
 export interface DuelConfigFieldsProps {
-  theme: PlayTheme
+  theme: PlayTheme | ''
   onThemeChange: (theme: PlayTheme) => void
+  themeInvalid?: boolean
+  themeError?: string
+  themeTriggerRef?: React.RefObject<HTMLButtonElement | null>
   difficulty: PlayDifficulty
   onDifficultyChange: (difficulty: PlayDifficulty) => void
   questionCount: 5 | 8 | 10
@@ -75,6 +78,9 @@ export interface DuelConfigFieldsProps {
 export const DuelConfigFields: React.FC<DuelConfigFieldsProps> = ({
   theme,
   onThemeChange,
+  themeInvalid = false,
+  themeError = 'Selecione um tema obrigatório para o duelo.',
+  themeTriggerRef,
   difficulty,
   onDifficultyChange,
   questionCount,
@@ -87,9 +93,10 @@ export const DuelConfigFields: React.FC<DuelConfigFieldsProps> = ({
   const themeLabelId = useId()
   const themeValueId = useId()
   const themeDescId = useId()
+  const themeErrorId = useId()
   const radioGroupId = useId()
 
-  const selectedTheme = DUEL_THEMES.find(t => t.id === theme) || DUEL_THEMES[0]
+  const selectedTheme = theme ? DUEL_THEMES.find(t => t.id === theme) || null : null
 
   const handleOpenChange = (open: boolean) => {
     setThemeOpen(open)
@@ -104,9 +111,10 @@ export const DuelConfigFields: React.FC<DuelConfigFieldsProps> = ({
           <label
             htmlFor={themeTriggerId}
             id={themeLabelId}
-            className="text-[11px] font-black uppercase tracking-wider text-slate-200"
+            className="text-[11px] font-black uppercase tracking-wider text-slate-200 flex items-center gap-1"
           >
-            Tema do Duelo
+            <span>Tema do Duelo</span>
+            <span className="text-rose-300" aria-hidden="true">*</span>
           </label>
           <span className="text-[10px] font-bold text-slate-400">
             {DUEL_THEMES.length} categorias
@@ -114,7 +122,7 @@ export const DuelConfigFields: React.FC<DuelConfigFieldsProps> = ({
         </div>
 
         <Select.Root
-          value={theme}
+          value={theme || undefined}
           open={themeOpen}
           onOpenChange={handleOpenChange}
           onValueChange={val => {
@@ -123,55 +131,90 @@ export const DuelConfigFields: React.FC<DuelConfigFieldsProps> = ({
           }}
         >
           <Select.Trigger
+            ref={themeTriggerRef}
             id={themeTriggerId}
+            aria-required="true"
+            aria-invalid={themeInvalid && !selectedTheme ? 'true' : 'false'}
             aria-labelledby={`${themeLabelId} ${themeValueId}`}
-            aria-describedby={themeDescId}
-            className="group w-full min-h-[58px] rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2"
-            style={{
-              borderColor: themeOpen ? selectedTheme.color : `${selectedTheme.color}55`,
-              background: `linear-gradient(135deg, ${selectedTheme.color}1c 0%, rgba(15, 23, 42, 0.94) 68%)`,
-              boxShadow: themeOpen
-                ? `0 0 0 2px ${selectedTheme.color}30, 0 12px 26px -12px ${selectedTheme.color}55`
-                : 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
-            }}
+            aria-describedby={themeInvalid && !selectedTheme ? `${themeDescId} ${themeErrorId}` : themeDescId}
+            className={`group w-full min-h-[58px] rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2 ${
+              themeInvalid && !selectedTheme
+                ? 'border-rose-400/90 bg-rose-950/30 shadow-[0_0_0_2px_rgba(251,113,133,0.22)]'
+                : ''
+            }`}
+            style={
+              selectedTheme
+                ? {
+                    borderColor: themeOpen ? selectedTheme.color : `${selectedTheme.color}55`,
+                    background: `linear-gradient(135deg, ${selectedTheme.color}1c 0%, rgba(15, 23, 42, 0.94) 68%)`,
+                    boxShadow: themeOpen
+                      ? `0 0 0 2px ${selectedTheme.color}30, 0 12px 26px -12px ${selectedTheme.color}55`
+                      : 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+                  }
+                : themeInvalid
+                  ? undefined
+                  : {
+                      borderColor: themeOpen ? '#a78bfa' : 'rgba(255, 255, 255, 0.2)',
+                      background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.12) 0%, rgba(15, 23, 42, 0.94) 72%)',
+                    }
+            }
           >
-            <Select.Value className="flex-1 min-w-0 block">
-              <span className="flex items-center gap-3 min-w-0">
-                <span
-                  aria-hidden="true"
-                  className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 border transition-transform group-hover:scale-105 motion-reduce:transform-none"
-                  style={{
-                    backgroundColor: `${selectedTheme.color}22`,
-                    borderColor: `${selectedTheme.color}55`,
-                  }}
-                >
-                  {selectedTheme.emoji}
-                </span>
-                <span className="min-w-0 flex-1 block">
-                  <span className="flex items-center gap-2">
-                    <span id={themeValueId} className="text-sm font-black text-white truncate">
-                      {selectedTheme.label}
-                    </span>
-                    {selectedTheme.id === 'aleatorio' && (
-                      <span
-                        aria-hidden="true"
-                        className="px-1.5 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/35 text-[9px] font-black uppercase tracking-wide text-violet-200 shrink-0"
-                      >
-                        BNCC
+            <Select.Value placeholder="Selecione o tema do duelo..." className="flex-1 min-w-0 block">
+              {selectedTheme ? (
+                <span className="flex items-center gap-3 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 border transition-transform group-hover:scale-105 motion-reduce:transform-none"
+                    style={{
+                      backgroundColor: `${selectedTheme.color}22`,
+                      borderColor: `${selectedTheme.color}55`,
+                    }}
+                  >
+                    {selectedTheme.emoji}
+                  </span>
+                  <span className="min-w-0 flex-1 block">
+                    <span className="flex items-center gap-2">
+                      <span id={themeValueId} className="text-sm font-black text-white truncate">
+                        {selectedTheme.label}
                       </span>
-                    )}
-                  </span>
-                  <span id={themeDescId} className="text-[11px] font-medium text-slate-300 truncate mt-0.5 block">
-                    {selectedTheme.desc}
+                      {selectedTheme.id === 'conhecimentos_gerais' && (
+                        <span
+                          aria-hidden="true"
+                          className="px-1.5 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/35 text-[9px] font-black uppercase tracking-wide text-cyan-200 shrink-0"
+                        >
+                          Quiz
+                        </span>
+                      )}
+                    </span>
+                    <span id={themeDescId} className="text-[11px] font-medium text-slate-300 truncate mt-0.5 block">
+                      {selectedTheme.desc}
+                    </span>
                   </span>
                 </span>
-              </span>
+              ) : (
+                <span className="flex items-center gap-3 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 border border-dashed border-violet-400/45 bg-violet-500/12"
+                  >
+                    🎯
+                  </span>
+                  <span className="min-w-0 flex-1 block">
+                    <span id={themeValueId} className="text-sm font-black text-slate-100 truncate block">
+                      Selecione o tema do duelo...
+                    </span>
+                    <span id={themeDescId} className="text-[11px] font-medium text-slate-400 truncate mt-0.5 block">
+                      Escolha obrigatória para enviar o desafio
+                    </span>
+                  </span>
+                </span>
+              )}
             </Select.Value>
 
             <Select.Icon asChild>
               <span aria-hidden="true" className="flex items-center gap-1.5 shrink-0 pl-1">
                 <span className="hidden sm:inline text-[10px] font-bold text-slate-300/80 group-hover:text-white transition-colors">
-                  Alterar
+                  {selectedTheme ? 'Alterar' : 'Escolher'}
                 </span>
                 <span className="w-7 h-7 rounded-lg bg-white/5 border border-white/12 flex items-center justify-center text-slate-200 group-hover:text-white group-hover:border-white/25 transition-colors">
                   <ChevronDown
@@ -244,6 +287,13 @@ export const DuelConfigFields: React.FC<DuelConfigFieldsProps> = ({
             </Select.Content>
           </Select.Portal>
         </Select.Root>
+
+        {themeInvalid && !selectedTheme && (
+          <p id={themeErrorId} className="mt-1.5 text-xs font-bold text-rose-300 flex items-center gap-1.5">
+            <span role="img" aria-label="Erro">⚠️</span>
+            <span>{themeError}</span>
+          </p>
+        )}
       </div>
 
       {/* Difficulty & Question count (3 options each -> visible zero-click radio cards) */}

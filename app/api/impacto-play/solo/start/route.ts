@@ -7,7 +7,7 @@ import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
 import { normalizeMatchPowerConfig, saveMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
-import type { PlayDifficulty, PlayTheme } from '@/lib/impacto-play/types'
+import { isValidPlayTheme, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,7 +46,13 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => ({}))
-    const theme = (body.theme || 'aleatorio') as PlayTheme
+    if (!isValidPlayTheme(body.theme)) {
+      return NextResponse.json(
+        { error: 'Selecione um tema válido antes de iniciar o Desafio Solo.' },
+        { status: 400 }
+      )
+    }
+    const theme = body.theme as PlayTheme
     const difficulty = (body.difficulty || 'medium') as PlayDifficulty
     const questionCount = Math.min(10, Math.max(5, Number(body.questionCount || cfg.rules.defaultQuestionCount || 8))) as 5 | 8 | 10
     const governedPowerInput = applyRulesToPowerSelection(
@@ -76,6 +82,7 @@ export async function POST(request: Request) {
       count: questionCount + 1,
       playerId: actor.playerId,
       grade: gradeInfo.label,
+      participantGrades: actor.turma ? `${gradeInfo.label} (Turma: ${actor.turma})` : gradeInfo.label,
       turmaNome: actor.turma || undefined,
       includeSimulados: theme === 'simulados',
       mode: 'solo',

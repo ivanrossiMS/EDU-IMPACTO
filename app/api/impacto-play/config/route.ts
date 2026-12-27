@@ -84,7 +84,7 @@ export async function PUT(request: Request) {
 
     const auditSummary = isReset
       ? 'Restaurou todas as configurações do Impacto Play para o padrão de fábrica.'
-      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)}${
+      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)} • Animação poderes: ${(saved.rules.powerAnimationDurationMs / 1000).toFixed(1).replace('.0', '')}s • IA: ${saved.aiBehavior.languageStyle}/${saved.aiBehavior.gradeAdaptationMode}${
           saved.event.enabled ? ` • Evento: ${saved.event.name}` : ''
         }`
 
@@ -97,7 +97,9 @@ export async function PUT(request: Request) {
         xpAdjustPct: saved.xpAdjustPct,
         coinsAdjustPct: saved.coinsAdjustPct,
         shopPriceAdjustPct: saved.shopPriceAdjustPct,
+        powerAnimationDurationMs: saved.rules.powerAnimationDurationMs,
         eventEnabled: saved.event.enabled,
+        aiBehavior: saved.aiBehavior,
       },
     })
 

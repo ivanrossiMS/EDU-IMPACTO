@@ -118,7 +118,9 @@ async function applyCompletedDuelRewards(params: {
       xpEarned: myReward.xp,
       coinsEarned: myReward.coins,
       leveledUp: Boolean(myProg?.leveledUp),
+      oldLevel: myProg?.oldLevel || 1,
       newLevel: myProg?.newLevel || 1,
+      totalXp: myProg?.profile?.xp,
       newlyUnlockedAchievementDetails: myProg?.newlyUnlockedAchievementDetails || [],
     },
   }
@@ -188,6 +190,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       challengerProfile,
       challengedProfile,
       timePerQuestion: cfg.rules.defaultTimePerQuestion,
+      powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
       rewards: calcScaledDuelRewards(duel.difficulty, mainLimit, cfg, 'duels'),
     })
   } catch (err: any) {
@@ -399,6 +402,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       const scored = calcQuestionScore({
         isCorrect,
         timeUsed: Math.max(1, Math.min(timeMax, Number(timeUsed || 10))),
+        timeMax,
         streakBefore: effectiveStreakBefore,
         shieldAbsorbed,
         wasSkipped,
@@ -560,6 +564,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       const scored = calcQuestionScore({
         isCorrect,
         timeUsed: Math.max(1, Math.min(timeMax, Number(item.timeUsed || 10))),
+        timeMax,
         streakBefore: streak,
       })
       streak = scored.newStreak

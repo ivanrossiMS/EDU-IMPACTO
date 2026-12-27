@@ -23,7 +23,7 @@ import {
 import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { notifyDuelCreated } from '@/lib/impacto-play/pushEngine'
-import { getTierByWins, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
+import { getTierByWins, isValidPlayTheme, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -318,7 +318,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     const {
       challengedId,
-      theme = 'aleatorio',
+      theme: rawTheme,
       difficulty = 'medium',
       questionCount = 5,
       autoBalance = true,
@@ -326,13 +326,21 @@ export async function POST(request: Request) {
       allowedPowers,
     } = body as {
       challengedId: string
-      theme?: PlayTheme
+      theme?: PlayTheme | string
       difficulty?: PlayDifficulty
       questionCount?: 5 | 8 | 10
       autoBalance?: boolean
       powersEnabled?: boolean
       allowedPowers?: string[]
     }
+
+    if (!isValidPlayTheme(rawTheme)) {
+      return NextResponse.json(
+        { error: 'Selecione um tema válido antes de enviar o desafio.' },
+        { status: 400 }
+      )
+    }
+    const theme = rawTheme
 
     const governedPowerInput = applyRulesToPowerSelection(
       { powersEnabled, allowedPowers },
@@ -375,6 +383,10 @@ export async function POST(request: Request) {
       },
     })
 
+    const participantGradesLabel = balancing.hasGradeDifference
+      ? `${balancing.challengerGradeLabel} vs ${balancing.challengedGradeLabel} (calibrado para ${balancing.resolvedGrade})`
+      : balancing.resolvedGrade
+
     const questions = await getQuestionsForMatch({
       theme,
       difficulty,
@@ -382,6 +394,7 @@ export async function POST(request: Request) {
       playerId: actor.playerId,
       playerIds: [actor.playerId, challengedId],
       grade: balancing.resolvedGrade,
+      participantGrades: participantGradesLabel,
       turmaNome: balancing.resolvedTurma,
       includeSimulados: theme === 'simulados',
       mode: 'challenge',

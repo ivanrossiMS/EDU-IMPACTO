@@ -1,10 +1,10 @@
 'use client'
 
-import React, { Suspense, useEffect, useState } from 'react'
+import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useApp } from '@/lib/context'
 import { DataProvider, useGlobalData } from '@/lib/dataContext'
-import { isFamilyOrStudent, getAgendaDigitalDestination } from '@/lib/auth/moduleRouting'
+import { isFamilyOrStudent, getAgendaDigitalDestination, resolveUserPerfil } from '@/lib/auth/moduleRouting'
 import {
   buildPlayRouteWithContext,
   clearPlayFamilyContextCookie,
@@ -16,6 +16,7 @@ import {
 import { SidebarImpactoPlay } from '@/components/impacto-play/SidebarImpactoPlay'
 import { GuardianPlayModeBar } from '@/components/impacto-play/GuardianPlayModeBar'
 import { MirrorPlayModeBar } from '@/components/impacto-play/MirrorPlayModeBar'
+import { LevelUpCinematicOverlay } from '@/components/impacto-play/LevelUpCinematicOverlay'
 import './play.css'
 
 export default function ImpactoPlayLayout({ children }: { children: React.ReactNode }) {
@@ -33,7 +34,7 @@ export default function ImpactoPlayLayout({ children }: { children: React.ReactN
 }
 
 function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
-  const { hydrated, currentUser } = useApp()
+  const { hydrated, currentUser, setCurrentUser } = useApp()
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -43,28 +44,44 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
   const urlEspelharAluno = searchParams?.get('espelhar_aluno') === 'true'
   const urlEspelharResp = (searchParams?.get('espelhar_responsavel') || '').trim()
   const isModuleEntry = origem === 'modulo'
-  const [clearingModuleContext, setClearingModuleContext] = useState(false)
+  const moduleClearTriggeredRef = useRef(false)
+  const authRecoveryAttemptedRef = useRef(false)
+
+  // Clear client cookies synchronously before any child useEffect dispatches /api/impacto-play/* requests
+  useLayoutEffect(() => {
+    if (!hydrated || !isModuleEntry) return
+    clearPlayFamilyContextCookie()
+  }, [hydrated, isModuleEntry])
 
   useEffect(() => {
     if (!hydrated) return
+
     if (isModuleEntry) {
       clearPlayFamilyContextCookie()
-      if (!currentUser || isFamilyOrStudent(currentUser)) {
-        router.replace(pathname || '/impacto-play')
-        return
-      }
-      let cancelled = false
-      setClearingModuleContext(true)
-      clearPlayFamilyContextOnServer()
-        .finally(() => {
-          if (cancelled) return
-          setClearingModuleContext(false)
+
+      // Strip ?origem=modulo locally without triggering a blocking Next.js RSC roundtrip
+      if (typeof window !== 'undefined') {
+        try {
+          const nextParams = new URLSearchParams(window.location.search)
+          if (nextParams.has('origem')) {
+            nextParams.delete('origem')
+            const qs = nextParams.toString()
+            const cleanUrl = `${pathname || '/impacto-play'}${qs ? `?${qs}` : ''}${window.location.hash || ''}`
+            window.history.replaceState(null, '', cleanUrl)
+          }
+        } catch {
           router.replace(pathname || '/impacto-play')
-        })
-      return () => {
-        cancelled = true
+        }
       }
+
+      if (currentUser && !isFamilyOrStudent(currentUser) && !moduleClearTriggeredRef.current) {
+        moduleClearTriggeredRef.current = true
+        void clearPlayFamilyContextOnServer()
+      }
+      return
     }
+
+    moduleClearTriggeredRef.current = false
 
     if (currentUser && !isFamilyOrStudent(currentUser) && (urlEspelharAluno || urlEspelharResp)) {
       writePlayMirrorCookies({
@@ -84,7 +101,52 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
     }
   }, [hydrated, currentUser, isModuleEntry, urlAlunoId, urlEspelharAluno, urlEspelharResp, pathname, router])
 
-  if (!hydrated || isModuleEntry || clearingModuleContext) {
+  // Recover session from /api/auth/me or redirect to /login if hydrated without currentUser
+  useEffect(() => {
+    if (!hydrated) return
+    if (currentUser) {
+      authRecoveryAttemptedRef.current = false
+      return
+    }
+    if (authRecoveryAttemptedRef.current) return
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 4000) : null
+    let cancelled = false
+
+    fetch('/api/auth/me', {
+      cache: 'no-store',
+      credentials: 'include',
+      ...(controller ? { signal: controller.signal } : {}),
+    })
+      .then(async res => {
+        if (cancelled) return
+        authRecoveryAttemptedRef.current = true
+        if (res.ok) {
+          const json = await res.json().catch(() => null)
+          if (json?.user?.id) {
+            setCurrentUser(json.user)
+            return
+          }
+        }
+        if (res.status === 401 || res.status === 403) {
+          const loginNext = encodeURIComponent(pathname || '/impacto-play')
+          router.replace(`/login?next=${loginNext}`)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (timeoutId) clearTimeout(timeoutId)
+      })
+
+    return () => {
+      cancelled = true
+      if (timeoutId) clearTimeout(timeoutId)
+      controller?.abort()
+    }
+  }, [hydrated, currentUser, setCurrentUser, pathname, router])
+
+  if (!hydrated) {
     return (
       <div data-theme="dark" className="play-root play-immersive-root flex items-center justify-center min-h-[100dvh]">
         <div className="w-10 h-10 rounded-full border-4 border-violet-500/30 border-t-violet-400 animate-spin" />
@@ -162,7 +224,7 @@ function ImpactoPlayLayoutInner({
 
     if (perfisLoading) return
 
-    const userPerfilObj = (perfis || []).find(p => p.nome === currentUser.perfil)
+    const userPerfilObj = resolveUserPerfil(perfis, undefined, currentUser)
     const isBlocked = userPerfilObj?.bloqueadoImpactoPlay === true
     setAccessState(isBlocked ? 'denied' : 'allowed')
     clearTimeout(emergencyTimer)
@@ -188,16 +250,29 @@ function ImpactoPlayLayoutInner({
     )
 
   useEffect(() => {
-    if (accessState === 'allowed' && isStaffPlayerRoute) {
+    if (accessState !== 'allowed') return
+    if (isStaffPlayerRoute) {
       router.replace('/impacto-play')
-    } else if (accessState === 'allowed' && isFamilyStaffOnlyRoute) {
-      router.replace(
-        buildPlayRouteWithContext('/impacto-play', {
-          alunoId: activeAlunoId,
-          mirrorMode,
-          espelharResponsavelId: mirrorResponsavelId,
-        })
-      )
+      const fallback = setTimeout(() => {
+        if (typeof window !== 'undefined' && window.location.pathname !== '/impacto-play') {
+          window.location.replace('/impacto-play')
+        }
+      }, 2000)
+      return () => clearTimeout(fallback)
+    }
+    if (isFamilyStaffOnlyRoute) {
+      const target = buildPlayRouteWithContext('/impacto-play', {
+        alunoId: activeAlunoId,
+        mirrorMode,
+        espelharResponsavelId: mirrorResponsavelId,
+      })
+      router.replace(target)
+      const fallback = setTimeout(() => {
+        if (typeof window !== 'undefined' && window.location.pathname !== '/impacto-play') {
+          window.location.replace(target)
+        }
+      }, 2000)
+      return () => clearTimeout(fallback)
     }
   }, [accessState, isStaffPlayerRoute, isFamilyStaffOnlyRoute, activeAlunoId, mirrorMode, mirrorResponsavelId, router])
 
@@ -240,6 +315,7 @@ function ImpactoPlayLayoutInner({
           <MirrorPlayModeBar compact />
         </Suspense>
         {children}
+        <LevelUpCinematicOverlay />
       </div>
     )
   }
@@ -267,6 +343,7 @@ function ImpactoPlayLayoutInner({
           {children}
         </div>
       </main>
+      <LevelUpCinematicOverlay />
     </div>
   )
 }

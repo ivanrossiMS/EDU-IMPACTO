@@ -193,6 +193,7 @@ export async function POST(request: Request) {
     const scored = calcQuestionScore({
       isCorrect,
       timeUsed: Math.max(1, Math.min(timeMax, Number(timeUsed || 10))),
+      timeMax,
       streakBefore: effectiveStreakBefore,
       shieldAbsorbed,
       wasSkipped,
@@ -252,7 +253,9 @@ export async function POST(request: Request) {
       xpEarned: number
       coinsEarned: number
       leveledUp: boolean
+      oldLevel: number
       newLevel: number
+      totalXp?: number
       limitReached?: boolean
       newlyUnlockedAchievementDetails?: any[]
     } | null = null
@@ -317,7 +320,9 @@ export async function POST(request: Request) {
         xpEarned,
         coinsEarned,
         leveledUp: Boolean(progResult?.leveledUp),
+        oldLevel: progResult?.oldLevel || 1,
         newLevel: progResult?.newLevel || 1,
+        totalXp: progResult?.profile?.xp,
         limitReached: !withinDailyCap,
         newlyUnlockedAchievementDetails: progResult?.newlyUnlockedAchievementDetails || [],
       }

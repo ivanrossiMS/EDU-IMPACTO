@@ -1,4 +1,4 @@
-import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from './powerConfig'
+import { ALL_PLAY_POWER_IDS } from './powerConfig'
 import { PLAY_REWARDS, calcDuelRewards, getStreakBonus } from './rewards'
 import { PLAY_POWERS, type PlayPowerType } from './types'
 
@@ -17,6 +17,9 @@ export const MIN_REWARD_ADJUST_PCT = -100
 export const MAX_REWARD_ADJUST_PCT = 400
 export const MIN_SHOP_ADJUST_PCT = -80
 export const MAX_SHOP_ADJUST_PCT = 200
+export const MIN_POWER_ANIMATION_MS = 1000
+export const MAX_POWER_ANIMATION_MS = 6000
+export const DEFAULT_POWER_ANIMATION_MS = 3000
 
 export interface ModeRewardAdjustment {
   xpAdjustPct: number
@@ -46,6 +49,7 @@ export interface PlayGameplayRulesConfig {
   allowedPowers: PlayPowerType[]
   defaultQuestionCount: 5 | 8 | 10
   defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60
+  powerAnimationDurationMs: number
   restrictDuelsToSameGrade: boolean
 }
 
@@ -60,6 +64,237 @@ export interface PlayPushConfig {
   quietHoursEnabled: boolean
   quietHoursStart: string
   quietHoursEnd: string
+}
+
+export type PlayAiLanguageStyle =
+  | 'infantil_ludico'
+  | 'jovial_dinamico'
+  | 'equilibrado'
+  | 'didatico_escolar'
+
+export type PlayAiGradeAdaptationMode =
+  | 'estrito_turma'
+  | 'adaptativo_participantes'
+  | 'flexivel'
+
+export type PlayAiQuestionFormat =
+  | 'situacoes_cotidiano'
+  | 'curiosidades_desafios'
+  | 'perguntas_diretas'
+  | 'misto'
+
+export type PlayAiOptionsStyle =
+  | 'curtas_equilibradas'
+  | 'ludicas_plausiveis'
+  | 'desafiadoras'
+
+export type PlayAiEmojiLevel = 'nenhum' | 'moderado' | 'animado'
+
+export type PlayAiHintStyle = 'amigavel_pista' | 'passo_a_passo' | 'eliminacao'
+
+export type PlayAiExplanationStyle =
+  | 'divertida_curta'
+  | 'educativa_clara'
+  | 'curiosidade_extra'
+
+export type PlayAiConcisenessLevel = 'ultra_curto' | 'equilibrado' | 'detalhado'
+
+export type PlayAiCreativityLevel = 'precisa' | 'equilibrada' | 'criativa'
+
+export interface PlayAiBehaviorConfig {
+  languageStyle: PlayAiLanguageStyle
+  gradeAdaptationMode: PlayAiGradeAdaptationMode
+  questionFormat: PlayAiQuestionFormat
+  optionsStyle: PlayAiOptionsStyle
+  concisenessLevel: PlayAiConcisenessLevel
+  creativityLevel: PlayAiCreativityLevel
+  useEmojisInQuestions: PlayAiEmojiLevel
+  hintStyle: PlayAiHintStyle
+  explanationStyle: PlayAiExplanationStyle
+  avoidAcademicFormalism: boolean
+  avoidNegativeTraps: boolean
+  safetyAndEthicsFilter: boolean
+  adaptOnBankAudit: boolean
+  customInstructions: string
+}
+
+export function createDefaultAiBehaviorConfig(): PlayAiBehaviorConfig {
+  return {
+    languageStyle: 'jovial_dinamico',
+    gradeAdaptationMode: 'adaptativo_participantes',
+    questionFormat: 'misto',
+    optionsStyle: 'curtas_equilibradas',
+    concisenessLevel: 'equilibrado',
+    creativityLevel: 'equilibrada',
+    useEmojisInQuestions: 'moderado',
+    hintStyle: 'amigavel_pista',
+    explanationStyle: 'divertida_curta',
+    avoidAcademicFormalism: true,
+    avoidNegativeTraps: true,
+    safetyAndEthicsFilter: true,
+    adaptOnBankAudit: true,
+    customInstructions: '',
+  }
+}
+
+export const AI_BEHAVIOR_PRESETS: Array<{
+  id: string
+  label: string
+  emoji: string
+  desc: string
+  patch: Partial<PlayAiBehaviorConfig>
+}> = [
+  {
+    id: 'infantil_ludico',
+    emoji: '🧸',
+    label: 'Infantil & Lúdico',
+    desc: 'Frases bem curtinhas, palavras fáceis, exemplos do dia a dia e clima divertido.',
+    patch: {
+      languageStyle: 'infantil_ludico',
+      gradeAdaptationMode: 'estrito_turma',
+      questionFormat: 'situacoes_cotidiano',
+      optionsStyle: 'ludicas_plausiveis',
+      concisenessLevel: 'ultra_curto',
+      useEmojisInQuestions: 'animado',
+      hintStyle: 'amigavel_pista',
+      explanationStyle: 'divertida_curta',
+      avoidAcademicFormalism: true,
+      avoidNegativeTraps: true,
+    },
+  },
+  {
+    id: 'jovial_dinamico',
+    emoji: '🚀',
+    label: 'Jovial & Gamer (Padrão)',
+    desc: 'Linguagem leve, jovem e envolvente adaptada automaticamente à turma dos alunos.',
+    patch: {
+      languageStyle: 'jovial_dinamico',
+      gradeAdaptationMode: 'adaptativo_participantes',
+      questionFormat: 'misto',
+      optionsStyle: 'curtas_equilibradas',
+      concisenessLevel: 'equilibrado',
+      useEmojisInQuestions: 'moderado',
+      hintStyle: 'amigavel_pista',
+      explanationStyle: 'divertida_curta',
+      avoidAcademicFormalism: true,
+      avoidNegativeTraps: true,
+    },
+  },
+  {
+    id: 'curiosidades_show',
+    emoji: '✨',
+    label: 'Show de Curiosidades',
+    desc: 'Estilo game show com desafios inteligentes, fatos curiosos e explicações extras.',
+    patch: {
+      languageStyle: 'jovial_dinamico',
+      gradeAdaptationMode: 'adaptativo_participantes',
+      questionFormat: 'curiosidades_desafios',
+      optionsStyle: 'desafiadoras',
+      concisenessLevel: 'equilibrado',
+      creativityLevel: 'criativa',
+      useEmojisInQuestions: 'moderado',
+      hintStyle: 'passo_a_passo',
+      explanationStyle: 'curiosidade_extra',
+      avoidAcademicFormalism: true,
+      avoidNegativeTraps: true,
+    },
+  },
+  {
+    id: 'didatico_claro',
+    emoji: '📘',
+    label: 'Didático & Objetivo',
+    desc: 'Tom escolar claro e direto ao ponto, sem gírias nem textões de prova.',
+    patch: {
+      languageStyle: 'didatico_escolar',
+      gradeAdaptationMode: 'estrito_turma',
+      questionFormat: 'perguntas_diretas',
+      optionsStyle: 'curtas_equilibradas',
+      concisenessLevel: 'equilibrado',
+      creativityLevel: 'precisa',
+      useEmojisInQuestions: 'nenhum',
+      hintStyle: 'eliminacao',
+      explanationStyle: 'educativa_clara',
+      avoidAcademicFormalism: true,
+      avoidNegativeTraps: true,
+    },
+  },
+]
+
+function pickEnum<T extends string>(val: unknown, allowed: readonly T[], fallback: T): T {
+  const s = typeof val === 'string' ? (val.trim() as T) : fallback
+  return allowed.includes(s) ? s : fallback
+}
+
+export function normalizeAiBehaviorConfig(raw: unknown): PlayAiBehaviorConfig {
+  const def = createDefaultAiBehaviorConfig()
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  return {
+    languageStyle: pickEnum(
+      src.languageStyle,
+      ['infantil_ludico', 'jovial_dinamico', 'equilibrado', 'didatico_escolar'] as const,
+      def.languageStyle
+    ),
+    gradeAdaptationMode: pickEnum(
+      src.gradeAdaptationMode,
+      ['estrito_turma', 'adaptativo_participantes', 'flexivel'] as const,
+      def.gradeAdaptationMode
+    ),
+    questionFormat: pickEnum(
+      src.questionFormat,
+      ['situacoes_cotidiano', 'curiosidades_desafios', 'perguntas_diretas', 'misto'] as const,
+      def.questionFormat
+    ),
+    optionsStyle: pickEnum(
+      src.optionsStyle,
+      ['curtas_equilibradas', 'ludicas_plausiveis', 'desafiadoras'] as const,
+      def.optionsStyle
+    ),
+    concisenessLevel: pickEnum(
+      src.concisenessLevel,
+      ['ultra_curto', 'equilibrado', 'detalhado'] as const,
+      def.concisenessLevel
+    ),
+    creativityLevel: pickEnum(
+      src.creativityLevel,
+      ['precisa', 'equilibrada', 'criativa'] as const,
+      def.creativityLevel
+    ),
+    useEmojisInQuestions: pickEnum(
+      src.useEmojisInQuestions,
+      ['nenhum', 'moderado', 'animado'] as const,
+      def.useEmojisInQuestions
+    ),
+    hintStyle: pickEnum(
+      src.hintStyle,
+      ['amigavel_pista', 'passo_a_passo', 'eliminacao'] as const,
+      def.hintStyle
+    ),
+    explanationStyle: pickEnum(
+      src.explanationStyle,
+      ['divertida_curta', 'educativa_clara', 'curiosidade_extra'] as const,
+      def.explanationStyle
+    ),
+    avoidAcademicFormalism:
+      typeof src.avoidAcademicFormalism === 'boolean'
+        ? src.avoidAcademicFormalism
+        : def.avoidAcademicFormalism,
+    avoidNegativeTraps:
+      typeof src.avoidNegativeTraps === 'boolean'
+        ? src.avoidNegativeTraps
+        : def.avoidNegativeTraps,
+    safetyAndEthicsFilter:
+      typeof src.safetyAndEthicsFilter === 'boolean'
+        ? src.safetyAndEthicsFilter
+        : def.safetyAndEthicsFilter,
+    adaptOnBankAudit:
+      typeof src.adaptOnBankAudit === 'boolean'
+        ? src.adaptOnBankAudit
+        : def.adaptOnBankAudit,
+    customInstructions: String(src.customInstructions ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 500),
+  }
 }
 
 export interface ImpactoPlayConfig {
@@ -78,6 +313,7 @@ export interface ImpactoPlayConfig {
   event: PlayBoostEventConfig
   rules: PlayGameplayRulesConfig
   push: PlayPushConfig
+  aiBehavior: PlayAiBehaviorConfig
   updatedAt?: string
   updatedByName?: string
 }
@@ -100,6 +336,8 @@ export interface PlayAdminAuditEntry {
     | 'delete_shop_item'
     | 'bulk_shop_update'
     | 'restore_shop_defaults'
+    | 'update_ai_key'
+    | 'remove_ai_key'
   summary: string
   details?: Record<string, any>
 }
@@ -144,9 +382,10 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       showCoinsInRanking: true,
       guardianAccessEnabled: true,
       allowStudentPowers: true,
-      allowedPowers: [...DEFAULT_ENABLED_POWER_IDS],
+      allowedPowers: [...ALL_PLAY_POWER_IDS],
       defaultQuestionCount: 8,
       defaultTimePerQuestion: 30,
+      powerAnimationDurationMs: DEFAULT_POWER_ANIMATION_MS,
       restrictDuelsToSameGrade: false,
     },
     push: {
@@ -161,6 +400,7 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       quietHoursStart: '21:00',
       quietHoursEnd: '07:30',
     },
+    aiBehavior: createDefaultAiBehaviorConfig(),
   }
 }
 
@@ -263,7 +503,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
             .filter((p: PlayPowerType) => ALL_PLAY_POWER_IDS.includes(p) && Boolean(PLAY_POWERS[p]))
         )
       )
-    : [...DEFAULT_ENABLED_POWER_IDS]
+    : [...ALL_PLAY_POWER_IDS]
 
   const rawQCount = Number(rawRules.defaultQuestionCount)
   const defaultQuestionCount: 5 | 8 | 10 = rawQCount === 5 || rawQCount === 10 ? rawQCount : 8
@@ -322,6 +562,12 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       allowedPowers: allowedPowersRaw,
       defaultQuestionCount,
       defaultTimePerQuestion,
+      powerAnimationDurationMs: clampInt(
+        rawRules.powerAnimationDurationMs,
+        MIN_POWER_ANIMATION_MS,
+        MAX_POWER_ANIMATION_MS,
+        def.rules.powerAnimationDurationMs
+      ),
       restrictDuelsToSameGrade: Boolean(rawRules.restrictDuelsToSameGrade),
     },
     push: {
@@ -336,6 +582,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       quietHoursStart: normalizeTimeHHMM(rawPush.quietHoursStart, def.push.quietHoursStart),
       quietHoursEnd: normalizeTimeHHMM(rawPush.quietHoursEnd, def.push.quietHoursEnd),
     },
+    aiBehavior: normalizeAiBehaviorConfig(src.aiBehavior),
     updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : undefined,
     updatedByName: typeof src.updatedByName === 'string' ? src.updatedByName : undefined,
   }
