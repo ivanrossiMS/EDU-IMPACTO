@@ -11,6 +11,7 @@ import {
   Clock,
   Crown,
   Flame,
+  Gift,
   Globe,
   History,
   Loader2,
@@ -26,6 +27,7 @@ import { apiFetch } from '@/lib/api/apiClient'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { HistoryStatsDashboard } from '@/components/impacto-play/history/HistoryStatsDashboard'
+import { RewardCratesHistoryView } from '@/components/impacto-play/history/RewardCratesHistoryView'
 import type {
   UnifiedHistoryListItem,
   UnifiedHistoryMode,
@@ -38,7 +40,7 @@ interface UnifiedHistoryPanelProps {
   alunoId?: string
 }
 
-type HistoryTopTab = 'matches' | 'stats'
+type HistoryTopTab = 'matches' | 'stats' | 'crates'
 
 const MODE_FILTERS: Array<{ id: 'all' | UnifiedHistoryMode; label: string; emoji: string }> = [
   { id: 'all', label: 'Todos os Modos', emoji: '✨' },
@@ -207,6 +209,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   const tabRefs = useRef<Record<HistoryTopTab, HTMLButtonElement | null>>({
     matches: null,
     stats: null,
+    crates: null,
   })
 
   const loadHistory = useCallback(
@@ -258,7 +261,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   )
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const order: HistoryTopTab[] = ['matches', 'stats']
+    const order: HistoryTopTab[] = ['matches', 'stats', 'crates']
     const idx = order.indexOf(activeTab)
     let next: HistoryTopTab | null = null
     if (e.key === 'ArrowRight') next = order[(idx + 1) % order.length]
@@ -522,7 +525,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
           role="tablist"
           aria-label="Visualização do Histórico"
           onKeyDown={handleTabKeyDown}
-          className="grid grid-cols-2 sm:inline-flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 gap-1 w-full sm:w-fit"
+          className="grid grid-cols-3 sm:inline-flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 gap-1 w-full sm:w-fit"
         >
           <button
             ref={el => {
@@ -568,6 +571,29 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
           >
             <BarChart3 size={15} aria-hidden="true" />
             <span>Estatísticas Completas</span>
+          </button>
+
+          <button
+            ref={el => {
+              tabRefs.current.crates = el
+            }}
+            type="button"
+            role="tab"
+            id="history-tab-crates"
+            aria-selected={activeTab === 'crates'}
+            tabIndex={activeTab === 'crates' ? 0 : -1}
+            onClick={() => {
+              playSfx.click()
+              setActiveTab('crates')
+            }}
+            className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'crates'
+                ? 'bg-amber-500/30 text-amber-100 border border-amber-400/35'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Gift size={15} className="text-amber-300" aria-hidden="true" />
+            <span>Caixas &amp; Prêmios</span>
           </button>
         </div>
       )}
@@ -996,6 +1022,14 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                 setActiveTab('matches')
               }}
             />
+          )}
+        </div>
+      )}
+      {/* TAB 3: REWARD CRATES HISTORY (Students & Guardians) */}
+      {!isStaff && (
+        <div role="tabpanel" aria-labelledby="history-tab-crates" hidden={effectiveTab !== 'crates'}>
+          {effectiveTab === 'crates' && (
+            <RewardCratesHistoryView alunoId={alunoId} isReadOnly={isGuardian} />
           )}
         </div>
       )}

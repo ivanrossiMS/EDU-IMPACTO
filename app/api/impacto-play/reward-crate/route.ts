@@ -18,6 +18,101 @@ function makeClaimKey(playerId: string, source: CrateSourceMode, matchId: string
   return `play_crate:${playerId}:${source}:${matchId}`
 }
 
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url)
+  const requestedAlunoId = searchParams.get('alunoId')
+  const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
+  if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isStaff && !requestedAlunoId) {
+    return NextResponse.json({
+      crates: [],
+      summary: {
+        totalCrates: 0,
+        totalBonusXp: 0,
+        totalBonusCoins: 0,
+        cosmeticsUnlocked: 0,
+        tierCounts: { wood: 0, bronze: 0, silver: 0, gold: 0, diamond: 0 },
+        rarityCounts: { common: 0, rare: 0, epic: 0, legendary: 0 },
+      },
+      isReadOnly: true,
+      isMirrorSession: false,
+    })
+  }
+
+  try {
+    const sb = getAdminClient()
+    const prefix = `play_crate:${actor.playerId}:%`
+    const { data: rows, error } = await sb
+      .from('configuracoes')
+      .select('chave, valor, updated_at')
+      .like('chave', prefix)
+      .order('updated_at', { ascending: false })
+      .limit(120)
+
+    if (error) {
+      throw new Error(error.message || 'Erro ao buscar histórico de caixas.')
+    }
+
+    const tierCounts = { wood: 0, bronze: 0, silver: 0, gold: 0, diamond: 0 }
+    const rarityCounts = { common: 0, rare: 0, epic: 0, legendary: 0 }
+    let totalBonusXp = 0
+    let totalBonusCoins = 0
+    let cosmeticsUnlocked = 0
+
+    const crates = (rows || [])
+      .map((row: any) => {
+        const val = row?.valor
+        if (!val || typeof val !== 'object' || !val.winner) return null
+        const tier = (val.tier || 'wood') as keyof typeof tierCounts
+        const rarity = (val.winner.rarity || 'common') as keyof typeof rarityCounts
+        if (tier in tierCounts) tierCounts[tier]++
+        if (rarity in rarityCounts) rarityCounts[rarity]++
+
+        if (val.winner.kind === 'xp') {
+          totalBonusXp += Number(val.winner.amount || 0)
+        } else if (val.winner.kind === 'coins') {
+          totalBonusCoins += Number(val.winner.amount || 0)
+          if (val.winner.duplicateFallback?.xp) {
+            totalBonusXp += Number(val.winner.duplicateFallback.xp || 0)
+          }
+        } else {
+          cosmeticsUnlocked++
+        }
+
+        return {
+          id: String(row.chave),
+          source: val.source as CrateSourceMode,
+          matchId: String(val.matchId || ''),
+          outcome: val.outcome as CrateMatchOutcome,
+          tier: val.tier,
+          tierMeta: val.tierMeta || CRATE_TIER_META[tier],
+          evaluation: val.evaluation,
+          winner: val.winner,
+          claimedAt: val.claimedAt || row.updated_at,
+        }
+      })
+      .filter(Boolean)
+
+    return NextResponse.json({
+      crates,
+      summary: {
+        totalCrates: crates.length,
+        totalBonusXp,
+        totalBonusCoins,
+        cosmeticsUnlocked,
+        tierCounts,
+        rarityCounts,
+      },
+      isReadOnly: actor.isGuardianReadOnly,
+      isMirrorSession: Boolean(actor.isMirrorSession),
+    })
+  } catch (err: any) {
+    console.error('[impacto-play/reward-crate GET]', err)
+    return NextResponse.json({ error: err?.message || 'Erro ao carregar histórico de caixas.' }, { status: 500 })
+  }
+}
+
 export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
