@@ -25,6 +25,7 @@ import { useGlobalData } from '@/lib/dataContext'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
 import { getAgendaDigitalDestination } from '@/lib/auth/moduleRouting'
 import { getMeusAlunosDedup } from '@/lib/api/meusAlunosClient'
+import { clearPlayFamilyContextCookie } from '@/lib/impacto-play/guardianModeClient'
 
 interface TrocarModuloModalProps {
   isOpen: boolean
@@ -225,8 +226,11 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
       })
     : '/agenda-digital'
 
-  const resolveTargetHref = (item: ModuloItem) =>
-    item.id === 'agenda-digital' ? agendaDigitalHref : item.href
+  const resolveTargetHref = (item: ModuloItem) => {
+    if (item.id === 'agenda-digital') return agendaDigitalHref
+    if (item.id === 'impacto-play') return '/impacto-play?origem=modulo'
+    return item.href
+  }
 
   // Pre-carrega em background as rotas dos módulos quando o modal é aberto
   useEffect(() => {
@@ -264,6 +268,9 @@ export function TrocarModuloModal({ isOpen, onClose }: TrocarModuloModalProps) {
     }
 
     const targetHref = resolveTargetHref(item)
+    if (item.id === 'impacto-play') {
+      clearPlayFamilyContextCookie()
+    }
     setNavigatingId(item.id)
 
     // Ativa imediatamente a animação de carregamento luxuosa que permanece até entrar na página

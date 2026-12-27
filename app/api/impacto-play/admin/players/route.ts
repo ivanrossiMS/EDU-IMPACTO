@@ -4,6 +4,7 @@ import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { calculateLevel } from '@/lib/impacto-play/rewards'
 import { syncAndEvaluateAchievements } from '@/lib/impacto-play/achievementsEngine'
 import { getImpactoPlayConfig, getPlayAdminAuditLogs, recordPlayAdminAudit } from '@/lib/impacto-play/playConfigServer'
+import { notifyBatchTurmaBonus } from '@/lib/impacto-play/pushEngine'
 import { isStudentAccessBlocked } from '@/lib/server/studentStatusHelper'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
@@ -460,6 +461,16 @@ export async function POST(request: Request) {
         summary: `Turma "${turmaNome}" (${updatedCount} aluno(s)): ${parts.join(', ')} (${reason})`,
         details: { turmaNome, updatedCount, xpDelta, coinsDelta, reason },
       })
+
+      if (xpDelta > 0 || coinsDelta > 0) {
+        void notifyBatchTurmaBonus({
+          turmaNome,
+          studentIds: targetList,
+          xpDelta,
+          coinsDelta,
+          reason,
+        })
+      }
 
       return NextResponse.json({
         success: true,

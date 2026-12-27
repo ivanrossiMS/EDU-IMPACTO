@@ -14,6 +14,13 @@ export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível iniciar partidas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
+
   if (actor.isGuardianReadOnly) {
     return NextResponse.json(
       { error: 'Responsáveis têm acesso de acompanhamento. Peça ao aluno para jogar na conta dele!' },

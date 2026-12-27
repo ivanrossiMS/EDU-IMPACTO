@@ -1,13 +1,14 @@
 'use client'
 
-import React, { useMemo } from 'react'
+import React, { useCallback, useMemo } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { 
   Bell, Image as ImageIcon, Calendar, DollarSign, 
   BarChart2, AlertTriangle, GraduationCap, UserCog, FileCheck2, Gamepad2 
 } from 'lucide-react'
 import { triggerHaptic } from '@/lib/utils/haptics'
+import { useImpactoPlayBadge } from '../../hooks/useImpactoPlayBadge'
 
 interface AgendaNavigationTabBarProps {
   alunoId: string
@@ -20,6 +21,33 @@ export const AgendaNavigationTabBar = React.memo(function AgendaNavigationTabBar
   adConfig,
 }: AgendaNavigationTabBarProps) {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const espelharRespId = searchParams?.get('espelhar_responsavel')
+  const espelharAluno = searchParams?.get('espelhar_aluno') === 'true'
+  const isMirroring = Boolean(espelharRespId || espelharAluno)
+  const playMirrorMode = espelharAluno ? 'student' : espelharRespId ? 'guardian' : null
+
+  const appendMirrorParams = useCallback(
+    (href: string) => {
+      if (!isMirroring) return href
+      const qs = new URLSearchParams()
+      if (espelharRespId) qs.set('espelhar_responsavel', espelharRespId)
+      if (espelharAluno) qs.set('espelhar_aluno', 'true')
+      const suffix = qs.toString()
+      if (!suffix) return href
+      return href.includes('?') ? `${href}&${suffix}` : `${href}?${suffix}`
+    },
+    [isMirroring, espelharRespId, espelharAluno]
+  )
+
+  const playBadge = useImpactoPlayBadge({
+    alunoId,
+    enabled: Boolean(alunoId && alunoId !== 'colaborador' && adConfig?.permissoes?.visualizarImpactoPlay !== false),
+    isMirroring,
+    mirrorMode: playMirrorMode,
+    espelharRespId,
+    pathname,
+  })
 
   const filteredNavItems = useMemo(() => {
     const perms = adConfig?.permissoes
@@ -50,15 +78,39 @@ export const AgendaNavigationTabBar = React.memo(function AgendaNavigationTabBar
     <nav className="ad-quick-nav-bar" style={{ display: 'none' }}>
       {filteredNavItems.map(item => {
         const isActive = pathname?.startsWith(item.href)
+        const showPlayBadge = item.label === 'Impacto Play' && playBadge.totalPendingCount > 0
         return (
           <Link
             key={item.href}
-            href={item.href}
+            href={appendMirrorParams(item.href)}
+            title={showPlayBadge ? playBadge.summaryLabel : undefined}
             onClick={() => triggerHaptic('selection')}
             className={`ad-quick-nav-item ${isActive ? 'active' : ''}`}
           >
             {item.icon}
             <span>{item.label}</span>
+            {showPlayBadge && (
+              <span
+                aria-label={playBadge.summaryLabel}
+                style={{
+                  marginLeft: 4,
+                  minWidth: 18,
+                  height: 18,
+                  padding: '0 5px',
+                  borderRadius: 9999,
+                  background: '#ef4444',
+                  color: '#ffffff',
+                  fontSize: 10,
+                  fontWeight: 800,
+                  lineHeight: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {playBadge.totalPendingCount > 99 ? '99+' : playBadge.totalPendingCount}
+              </span>
+            )}
           </Link>
         )
       })}

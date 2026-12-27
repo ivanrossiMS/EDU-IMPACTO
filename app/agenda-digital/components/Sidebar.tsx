@@ -51,6 +51,20 @@ const SIDEBAR_LAYOUT_STYLES = `
   .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   .ad-nav-mobile-wrapper { display: none; }
   .ad-nav-desktop-wrapper { display: block; height: 100%; }
+  .ad-play-badge {
+    line-height: 1;
+    text-box: trim-both cap alphabetic;
+  }
+  @keyframes adPlayBadgePulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.25); opacity: 0.65; }
+  }
+  .ad-play-badge-dot {
+    animation: adPlayBadgePulse 1.8s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ad-play-badge-dot { animation: none; }
+  }
   @media (max-width: 768px) {
     .ad-nav-mobile-wrapper { display: block; }
     .ad-nav-desktop-wrapper { display: none; }
@@ -64,6 +78,7 @@ import { isFamilyOrStudent, isStandaloneStudentSession } from '@/lib/auth/module
 import { triggerHaptic } from '@/lib/utils/haptics'
 import { useEquipeMenuPermissions } from '@/lib/agenda/useEquipeMenuPermissions'
 import { getColaboradorSidebarPageKey, getSidebarMenuPageKey } from '@/lib/agenda/equipePerfis'
+import { useImpactoPlayBadge } from '../hooks/useImpactoPlayBadge'
 
 const menuItems = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, href: '/agenda-digital/admin' },
@@ -143,6 +158,17 @@ export function ADSidebar() {
   const nonSlugSegments = ['admin', 'selecionar-aluno', 'selecionar-perfil-admin']
   const isSlugPath = segments[1] === 'agenda-digital' && segments[2] && !nonSlugSegments.includes(segments[2])
   const alunoId = isSlugPath ? segments[2] : ''
+
+  const playMirrorMode = espelharAluno ? 'student' : espelharRespId ? 'guardian' : null
+
+  const playBadge = useImpactoPlayBadge({
+    alunoId,
+    enabled: Boolean(alunoId && alunoId !== 'colaborador' && adConfig?.permissoes?.visualizarImpactoPlay !== false),
+    isMirroring,
+    mirrorMode: playMirrorMode,
+    espelharRespId,
+    pathname,
+  })
 
   const { data: profileData } = useQuery({
     queryKey: ['agenda', 'perfil-acesso', alunoId, respId, isAlunoLogado],
@@ -405,6 +431,36 @@ export function ADSidebar() {
                         />
                       )}
                       <item.icon size={20} strokeWidth={isActive ? 2.5 : 2} style={{ zIndex: 1 }} />
+                      {item.id === 'impacto-play' && playBadge.totalPendingCount > 0 && (
+                        <span
+                          className="ad-play-badge"
+                          aria-label={playBadge.summaryLabel}
+                          title={playBadge.summaryLabel}
+                          style={{
+                            position: 'absolute',
+                            top: -4,
+                            right: -7,
+                            minWidth: 18,
+                            height: 18,
+                            padding: '0 4px',
+                            borderRadius: 9999,
+                            background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
+                            color: '#ffffff',
+                            fontSize: 10,
+                            fontWeight: 800,
+                            lineHeight: 1,
+                            fontVariantNumeric: 'tabular-nums',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            border: '2px solid #0f172a',
+                            boxShadow: '0 2px 10px rgba(239, 68, 68, 0.7)',
+                            zIndex: 3,
+                          }}
+                        >
+                          {playBadge.totalPendingCount > 99 ? '99+' : playBadge.totalPendingCount}
+                        </span>
+                      )}
                     </div>
                     <span style={{ fontSize: 9, fontWeight: isActive ? 800 : 500, color: 'white', textTransform: 'uppercase', letterSpacing: 0.3, whiteSpace: 'nowrap' }}>
                       {item.label}
@@ -614,10 +670,13 @@ export function ADSidebar() {
                     return true
                   }).map((item, idx) => {
                     const isActive = pathname.startsWith(item.href)
+                    const isPlayItem = item.label === 'Impacto Play'
+                    const showPlayBadge = isPlayItem && playBadge.totalPendingCount > 0
                     return (
                       <Link 
                         key={idx} 
                         href={appendMirrorParams(item.href)} 
+                        title={showPlayBadge ? playBadge.summaryLabel : undefined}
                         onClick={(e) => {
                           void triggerHaptic('selection')
                           if (item.label === 'Trocar Módulo' || (item as any).id === 'modulos') {
@@ -651,6 +710,34 @@ export function ADSidebar() {
                             position: 'relative'
                           }}>
                             <item.icon size={18} strokeWidth={2} />
+                            {isCollapsed && showPlayBadge && (
+                              <span
+                                className="ad-play-badge"
+                                aria-label={playBadge.summaryLabel}
+                                style={{
+                                  position: 'absolute',
+                                  top: -7,
+                                  right: -8,
+                                  minWidth: 18,
+                                  height: 18,
+                                  padding: '0 4px',
+                                  borderRadius: 9999,
+                                  background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
+                                  color: '#ffffff',
+                                  fontSize: 10,
+                                  fontWeight: 800,
+                                  lineHeight: 1,
+                                  fontVariantNumeric: 'tabular-nums',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  border: '2px solid #0b0e22',
+                                  boxShadow: '0 0 10px rgba(239, 68, 68, 0.65)',
+                                }}
+                              >
+                                {playBadge.totalPendingCount > 99 ? '99+' : playBadge.totalPendingCount}
+                              </span>
+                            )}
                           </div>
                           
                           {!isCollapsed && (
@@ -664,9 +751,49 @@ export function ADSidebar() {
                             </span>
                           )}
 
-                          {isActive && !isCollapsed && (
-                            <div style={{ marginLeft: 'auto', opacity: 0.4 }}>
-                               <ChevronRight size={18} />
+                          {!isCollapsed && (showPlayBadge || isActive) && (
+                            <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+                              {showPlayBadge && (
+                                <span
+                                  className="ad-play-badge"
+                                  aria-label={playBadge.summaryLabel}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 5,
+                                    minWidth: 22,
+                                    height: 22,
+                                    padding: '0 7px',
+                                    borderRadius: 9999,
+                                    background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
+                                    color: '#ffffff',
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    lineHeight: 1,
+                                    fontVariantNumeric: 'tabular-nums',
+                                    border: '1px solid rgba(254, 202, 202, 0.5)',
+                                    boxShadow: '0 0 12px rgba(239, 68, 68, 0.55)',
+                                  }}
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="ad-play-badge-dot"
+                                    style={{
+                                      width: 6,
+                                      height: 6,
+                                      borderRadius: '50%',
+                                      background: '#fecaca',
+                                    }}
+                                  />
+                                  <span>{playBadge.totalPendingCount > 99 ? '99+' : playBadge.totalPendingCount}</span>
+                                </span>
+                              )}
+                              {isActive && (
+                                <div style={{ opacity: 0.4 }}>
+                                  <ChevronRight size={18} />
+                                </div>
+                              )}
                             </div>
                           )}
                         </motion.div>

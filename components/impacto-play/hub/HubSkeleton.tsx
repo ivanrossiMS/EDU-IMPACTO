@@ -2,6 +2,68 @@
 
 import React from 'react'
 
+export function TeacherHubSkeleton() {
+  return (
+    <div
+      className="play-ranking-skeleton space-y-5 sm:space-y-6"
+      aria-busy="true"
+      aria-hidden="true"
+      inert
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
+        <div className="space-y-2">
+          <div className="play-skeleton-block h-5 w-44 rounded-full" />
+          <div className="play-skeleton-block h-8 w-52 rounded-xl" />
+          <div className="play-skeleton-block h-4 w-80 max-w-full rounded-lg" />
+        </div>
+        <div className="play-skeleton-block h-9 w-40 rounded-2xl" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        <div className="lg:col-span-7 play-card rounded-2xl sm:rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="play-skeleton-block w-12 h-12 rounded-2xl" />
+            <div className="space-y-2 flex-1">
+              <div className="play-skeleton-block h-5 w-44 rounded-lg" />
+              <div className="play-skeleton-block h-4 w-72 max-w-full rounded-lg" />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <div className="play-skeleton-block h-6 w-36 rounded-xl" />
+            <div className="play-skeleton-block h-6 w-36 rounded-xl" />
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="play-skeleton-block h-12 flex-1 rounded-2xl" />
+            <div className="play-skeleton-block h-12 w-full sm:w-36 rounded-2xl" />
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 play-card rounded-2xl sm:rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="play-skeleton-block w-12 h-12 rounded-2xl" />
+            <div className="space-y-2 flex-1">
+              <div className="play-skeleton-block h-5 w-36 rounded-lg" />
+              <div className="play-skeleton-block h-4 w-60 max-w-full rounded-lg" />
+            </div>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-4">
+            <div className="play-skeleton-block h-12 flex-1 rounded-2xl" />
+            <div className="play-skeleton-block h-12 w-full sm:w-28 rounded-2xl" />
+          </div>
+        </div>
+      </div>
+
+      <div className="play-card rounded-2xl sm:rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="play-skeleton-block h-6 w-40 rounded-lg" />
+          <div className="play-skeleton-block h-9 w-28 rounded-xl" />
+        </div>
+        <div className="play-skeleton-block h-28 rounded-2xl" />
+      </div>
+    </div>
+  )
+}
+
 export function HubSkeleton() {
   return (
     <div

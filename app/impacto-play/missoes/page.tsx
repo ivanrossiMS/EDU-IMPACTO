@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
-import { GUARDIAN_MODE_CHANGE_EVENT } from '@/lib/impacto-play/guardianModeClient'
+import { GUARDIAN_MODE_CHANGE_EVENT, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCounter'
 import {
   RewardAchievementCinematic,
@@ -30,26 +30,12 @@ import {
   type RewardCelebrationPayload,
 } from '@/components/impacto-play/RewardAchievementCinematic'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
+import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 import { cn } from '@/lib/utils'
 
 type MainTab = 'missoes' | 'conquistas'
 type MissionFilter = 'all' | 'claimable' | 'daily' | 'weekly' | 'epic' | 'claimed'
 type AchievementStatusFilter = 'all' | 'unlocked' | 'locked'
-
-const CATEGORY_TABS = [
-  { id: 'all', label: 'Todas', emoji: '✨' },
-  { id: 'questoes', label: 'Questões', emoji: '🧠' },
-  { id: 'materias', label: 'Matérias', emoji: '📚' },
-  { id: 'duelos', label: 'Duelos', emoji: '⚔️' },
-  { id: 'nivel_xp', label: 'Nível & XP', emoji: '⚡' },
-  { id: 'streak', label: 'Sequência', emoji: '🔥' },
-  { id: 'avatar', label: 'Avatar & Loja', emoji: '🎭' },
-  { id: 'missoes', label: 'Missões', emoji: '🎯' },
-  { id: 'moedas', label: 'Moedas', emoji: '🪙' },
-  { id: 'ranking', label: 'Ranking', emoji: '👑' },
-  { id: 'geral', label: 'Geral', emoji: '🚀' },
-  { id: 'supremo', label: 'Supremo', emoji: '🏆' },
-] as const
 
 const CATEGORY_LABEL_MAP: Record<string, { label: string; badgeClass: string }> = {
   questoes: { label: 'Questões', badgeClass: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/30' },
@@ -120,13 +106,15 @@ function MissoesSkeleton() {
 function MissoesInner() {
   const searchParams = useSearchParams()
   const reducedMotion = useReducedMotion()
-  const alunoId = searchParams?.get('alunoId') || ''
+  const { alunoId: ctxAlunoId, withPlayContext } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
   const initialTabParam = searchParams?.get('tab') === 'conquistas' ? 'conquistas' : 'missoes'
   const searchInputId = useId()
 
   const [missions, setMissions] = useState<any[]>([])
   const [achievements, setAchievements] = useState<any[]>([])
   const [isReadOnly, setIsReadOnly] = useState(false)
+  const [isMirrorSession, setIsMirrorSession] = useState(false)
   const [loading, setLoading] = useState(true)
   const [claimingId, setClaimingId] = useState<string | null>(null)
 
@@ -139,7 +127,6 @@ function MissoesInner() {
   const [showClaimedSection, setShowClaimedSection] = useState(false)
 
   const [statusFilter, setStatusFilter] = useState<AchievementStatusFilter>('all')
-  const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
 
   const [celebration, setCelebration] = useState<RewardCelebrationPayload | null>(null)
@@ -153,20 +140,27 @@ function MissoesInner() {
     async (notifyNew = true, silent = false) => {
       if (!silent) setLoading(true)
       try {
-        const url = alunoId
-          ? `/api/impacto-play/me?alunoId=${encodeURIComponent(alunoId)}`
-          : '/api/impacto-play/me'
+        const url = withPlayContext('/api/impacto-play/me', alunoId)
         const res = await apiFetch(url, { cache: 'no-store' })
         if (res.ok) {
           const json = await res.json()
           const allAchievements = Array.isArray(json.achievements) ? json.achievements : []
+          const guardianReadOnly = Boolean(json.actor?.isGuardianReadOnly)
+          const mirrorSession = Boolean(json.actor?.isMirrorSession)
           setMissions(json.missions || [])
           setAchievements(allAchievements)
-          setIsReadOnly(Boolean(json.actor?.isGuardianReadOnly))
+          setIsReadOnly(guardianReadOnly)
+          setIsMirrorSession(mirrorSession)
+          if (guardianReadOnly) {
+            setShowClaimedSection(true)
+          }
+          if (notifyNew) {
+            notifyPlayHudRefresh()
+          }
           const newlyIds: string[] = Array.isArray(json.newlyUnlockedAchievementIds)
             ? json.newlyUnlockedAchievementIds
             : []
-          if (notifyNew && newlyIds.length > 0 && !json.actor?.isGuardianReadOnly) {
+          if (notifyNew && newlyIds.length > 0 && !guardianReadOnly && !mirrorSession) {
             const freshIds = newlyIds.filter(id => !shownAchievementIdsRef.current.has(id))
             if (freshIds.length > 0) {
               freshIds.forEach(id => shownAchievementIdsRef.current.add(id))
@@ -184,7 +178,7 @@ function MissoesInner() {
         if (!silent) setLoading(false)
       }
     },
-    [alunoId]
+    [alunoId, withPlayContext]
   )
 
   useEffect(() => {
@@ -198,6 +192,10 @@ function MissoesInner() {
   }, [load])
 
   const handleClaim = async (missionId: string) => {
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível resgatar missões pela conta do aluno.')
+      return
+    }
     const missionSnapshot = missions.find(m => m.id === missionId)
     setClaimingId(missionId)
     try {
@@ -230,6 +228,7 @@ function MissoesInner() {
       })
 
       await load(false, true)
+      notifyPlayHudRefresh()
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao resgatar missão.')
     } finally {
@@ -297,27 +296,11 @@ function MissoesInner() {
   const overallPct =
     achievements.length > 0 ? Math.round((unlockedList.length / achievements.length) * 100) : 0
 
-  const categoryCounts = useMemo(() => {
-    const map: Record<string, number> = { all: achievements.length }
-    for (const a of achievements) {
-      const key = a.category === 'nivel' || a.category === 'xp' ? 'nivel_xp' : a.category
-      map[key] = (map[key] || 0) + 1
-    }
-    return map
-  }, [achievements])
-
   const filteredAchievements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const base = achievements.filter(a => {
       if (statusFilter === 'unlocked' && !a.unlocked) return false
       if (statusFilter === 'locked' && a.unlocked) return false
-      if (categoryFilter !== 'all') {
-        if (categoryFilter === 'nivel_xp') {
-          if (a.category !== 'nivel' && a.category !== 'xp') return false
-        } else if (a.category !== categoryFilter) {
-          return false
-        }
-      }
       if (q) {
         const hay = `${a.title || ''} ${a.description || ''}`.toLowerCase()
         if (!hay.includes(q)) return false
@@ -338,7 +321,7 @@ function MissoesInner() {
       }
       return 0
     })
-  }, [achievements, categoryFilter, searchQuery, statusFilter])
+  }, [achievements, searchQuery, statusFilter])
 
   const handleMainTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
@@ -931,41 +914,6 @@ function MissoesInner() {
                 style={{ width: `${overallPct}%` }}
               />
             </div>
-
-            {/* Category Filters — Responsive Wrap on Desktop so NO tab gets cut off */}
-            <div className="flex gap-1.5 overflow-x-auto sm:overflow-visible sm:flex-wrap no-scrollbar pb-0.5">
-              {CATEGORY_TABS.map(cat => {
-                const count = categoryCounts[cat.id] ?? 0
-                const selected = categoryFilter === cat.id
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => {
-                      playSfx.click()
-                      setCategoryFilter(cat.id)
-                    }}
-                    className={cn(
-                      'px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border inline-flex items-center gap-1.5 transition-all cursor-pointer shrink-0',
-                      selected
-                        ? 'bg-violet-600 border-violet-400/60 text-white shadow-md'
-                        : 'bg-slate-900/80 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
-                    )}
-                  >
-                    <span aria-hidden="true">{cat.emoji}</span>
-                    <span>{cat.label}</span>
-                    <span
-                      className={cn(
-                        'text-[10px] font-black tabular-nums px-1.5 py-0.5 rounded-md',
-                        selected ? 'bg-white/20 text-white' : 'bg-white/8 text-slate-400'
-                      )}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
           </div>
 
           {filteredAchievements.length === 0 ? (
@@ -976,7 +924,6 @@ function MissoesInner() {
               <button
                 type="button"
                 onClick={() => {
-                  setCategoryFilter('all')
                   setStatusFilter('all')
                   setSearchQuery('')
                 }}

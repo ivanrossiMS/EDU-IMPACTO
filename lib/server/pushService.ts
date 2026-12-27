@@ -12,6 +12,13 @@
  * - Respeita LGPD: sem dados sensíveis no corpo da notificação
  */
 
+export interface PushActionButton {
+  id: string
+  text: string
+  icon?: string
+  url?: string
+}
+
 export interface PushPayload {
   title: string
   body: string
@@ -26,6 +33,10 @@ export interface PushPayload {
    */
   targetSubscriptionIds?: string[]
   collapseId?: string
+  androidGroup?: string
+  threadId?: string
+  ttl?: number
+  buttons?: PushActionButton[]
   url?: string
   data?: Record<string, any>
   sendAfter?: string // formato: "2024-01-01 20:00:00 GMT-0300"
@@ -360,6 +371,42 @@ export async function sendPushNotification(params: PushPayload): Promise<PushRes
     return combined.slice(0, 64)
   })()
 
+  const resolvedButtons = Array.isArray(params.buttons) && params.buttons.length > 0
+    ? params.buttons.slice(0, 3).map(b => ({
+        id: b.id,
+        text: b.text,
+        ...(b.icon ? { icon: b.icon } : {}),
+      }))
+    : undefined
+
+  const resolvedWebButtons = Array.isArray(params.buttons) && params.buttons.length > 0
+    ? params.buttons
+        .slice(0, 2)
+        .map(b => {
+          const rawUrl = b.url || params.url
+          if (!rawUrl) return null
+          const fullBtnUrl =
+            rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+              ? rawUrl
+              : `${appBaseUrl}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
+          return { id: b.id, text: b.text, url: fullBtnUrl }
+        })
+        .filter(Boolean)
+    : undefined
+
+  const actionUrlsMap = Array.isArray(params.buttons) && params.buttons.length > 0
+    ? Object.fromEntries(
+        params.buttons
+          .filter(b => Boolean(b.id && b.url))
+          .map(b => [b.id, b.url as string])
+      )
+    : undefined
+
+  const resolvedTtl =
+    typeof params.ttl === 'number' && Number.isFinite(params.ttl) && params.ttl > 0
+      ? Math.min(2419200, Math.max(60, Math.round(params.ttl)))
+      : 86400
+
   const commonFields = {
     app_id: ONESIGNAL_APP_ID,
     headings: { en: params.title, pt: params.title },
@@ -370,6 +417,7 @@ export async function sendPushNotification(params: PushPayload): Promise<PushRes
     }),
     data: {
       ...(params.data || {}),
+      ...(actionUrlsMap && Object.keys(actionUrlsMap).length > 0 ? { actionUrls: actionUrlsMap } : {}),
       ...(params.url && {
         targetUrl: params.url,
         target_url: params.url,
@@ -378,6 +426,10 @@ export async function sendPushNotification(params: PushPayload): Promise<PushRes
       }),
     },
     ...(resolvedCollapseId ? { collapse_id: resolvedCollapseId } : {}),
+    ...(params.androidGroup ? { android_group: params.androidGroup } : {}),
+    ...(params.threadId ? { thread_id: params.threadId } : {}),
+    ...(resolvedButtons ? { buttons: resolvedButtons } : {}),
+    ...(resolvedWebButtons && resolvedWebButtons.length > 0 ? { web_buttons: resolvedWebButtons } : {}),
     ...(params.sendAfter && { send_after: params.sendAfter }),
     chrome_web_icon: params.largeIcon || `${process.env.NEXT_PUBLIC_APP_URL || 'https://impacto-edu.net'}/logo-impacto.png`,
     adm_large_icon: params.largeIcon || `${process.env.NEXT_PUBLIC_APP_URL || 'https://impacto-edu.net'}/logo-impacto.png`,
@@ -395,7 +447,7 @@ export async function sendPushNotification(params: PushPayload): Promise<PushRes
     ...(process.env.ONESIGNAL_DASHBOARD_CHANNEL_ID ? { android_channel_id: process.env.ONESIGNAL_DASHBOARD_CHANNEL_ID.trim() } : {}),
     android_accent_color: 'FF4F46E5',
     android_visibility: 1,
-    ttl: 86400,
+    ttl: resolvedTtl,
   }
 
   const validSubIds = (params.targetSubscriptionIds || [])

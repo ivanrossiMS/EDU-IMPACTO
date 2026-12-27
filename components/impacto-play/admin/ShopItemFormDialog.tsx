@@ -19,6 +19,13 @@ import { toast } from 'sonner'
 import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import {
+  ShopImageAdjuster,
+  DEFAULT_IMAGE_TRANSFORM,
+  isImageTransformModified,
+  renderAdjustedImageToFile,
+  type ImageTransformState,
+} from './ShopImageAdjuster'
+import {
   RARITY_META,
   bustLocalAsset,
   type AvatarCatalogItem,
@@ -109,6 +116,8 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
   const [galleryFilter, setGalleryFilter] = useState<'matching' | 'all'>('matching')
   const [previewMode, setPreviewMode] = useState<'card' | 'stage'>('card')
   const [uploading, setUploading] = useState(false)
+  const [applyingAdjustment, setApplyingAdjustment] = useState(false)
+  const [imageTransform, setImageTransform] = useState<ImageTransformState>(DEFAULT_IMAGE_TRANSFORM)
   const [formError, setFormError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -152,6 +161,8 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
     }
     setGalleryFilter('matching')
     setPreviewMode('card')
+    setImageTransform(DEFAULT_IMAGE_TRANSFORM)
+    setApplyingAdjustment(false)
   }, [open, mode, initialItem, nextSortOrder])
 
   const filteredGalleryAssets = useMemo(() => {
@@ -194,6 +205,7 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
         throw new Error(res.error || 'Falha no upload da imagem.')
       }
       setAssetUrl(res.url)
+      setImageTransform(DEFAULT_IMAGE_TRANSFORM)
       toast.success('Imagem enviada com sucesso!')
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao enviar imagem.')
@@ -216,13 +228,45 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
       return
     }
     setFormError(null)
+    let finalAssetUrl = cleanUrl
+
+    if (isImageTransformModified(imageTransform)) {
+      setApplyingAdjustment(true)
+      try {
+        const adjustedFile = await renderAdjustedImageToFile({
+          src: resolvedPreviewSrc,
+          type,
+          transform: imageTransform,
+          fileNameBase: cleanName,
+        })
+        const uploadRes = await uploadFileToSupabase({
+          bucket: 'comunicados-midia',
+          folder: 'impacto-play-loja',
+          file: adjustedFile,
+          usageType: 'fixed',
+        })
+        if (!uploadRes.ok || !uploadRes.url) {
+          throw new Error(uploadRes.error || 'Falha ao salvar a imagem ajustada.')
+        }
+        finalAssetUrl = uploadRes.url
+      } catch (err: any) {
+        const msg = err?.message || 'Erro ao aplicar zoom/posição na imagem.'
+        setFormError(msg)
+        toast.error(msg)
+        setApplyingAdjustment(false)
+        return
+      } finally {
+        setApplyingAdjustment(false)
+      }
+    }
+
     await onSubmit({
       id: mode === 'edit' && initialItem ? initialItem.id : undefined,
       name: cleanName,
       description: description.trim(),
       type,
       rarity,
-      asset_url: cleanUrl,
+      asset_url: finalAssetUrl,
       price_coins: isFree ? 0 : Math.max(0, Math.round(Number(priceCoins) || 0)),
       is_free: isFree || priceCoins <= 0,
       is_featured: isFeatured,
@@ -355,6 +399,14 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
                             src={resolvedPreviewSrc}
                             alt={name || 'Prévia'}
                             className="absolute inset-0 w-full h-full object-contain"
+                            style={
+                              isImageTransformModified(imageTransform)
+                                ? {
+                                    transform: `translate(${imageTransform.offsetX}%, ${imageTransform.offsetY}%) scale(${imageTransform.zoom})`,
+                                    transformOrigin: 'center center',
+                                  }
+                                : undefined
+                            }
                           />
                         </div>
                       ) : (
@@ -366,8 +418,16 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
                               ? 'w-full h-full object-cover'
                               : type === 'sticker'
                                 ? 'w-24 h-24 object-contain drop-shadow-xl'
-                                : 'max-h-full max-w-full object-contain drop-shadow-xl'
+                                : 'w-full h-full object-contain drop-shadow-xl'
                           )}
+                          style={
+                            isImageTransformModified(imageTransform)
+                              ? {
+                                  transform: `translate(${imageTransform.offsetX}%, ${imageTransform.offsetY}%) scale(${imageTransform.zoom})`,
+                                  transformOrigin: 'center center',
+                                }
+                              : undefined
+                          }
                         />
                       )
                     ) : (
@@ -404,6 +464,12 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
                     stickerUrls={type === 'sticker' && assetUrl ? [assetUrl] : []}
                     size="xl"
                     animate={false}
+                    previewTransform={{
+                      target: type,
+                      zoom: imageTransform.zoom,
+                      offsetX: imageTransform.offsetX,
+                      offsetY: imageTransform.offsetY,
+                    }}
                   />
                   <p className="text-[11px] text-slate-300 text-center leading-snug">
                     Simulação combinada com Capivara Clássica para conferir enquadramento e contraste.
@@ -746,7 +812,10 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
                           <button
                             key={asset.url}
                             type="button"
-                            onClick={() => setAssetUrl(asset.url)}
+                            onClick={() => {
+                              setAssetUrl(asset.url)
+                              setImageTransform(DEFAULT_IMAGE_TRANSFORM)
+                            }}
                             title={asset.label}
                             className={cn(
                               'relative aspect-square rounded-xl border p-1.5 bg-slate-950/80 flex items-center justify-center cursor-pointer transition-all overflow-hidden',
@@ -783,12 +852,23 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
                       type="text"
                       required
                       value={assetUrl}
-                      onChange={e => setAssetUrl(e.target.value)}
+                      onChange={e => {
+                        setAssetUrl(e.target.value)
+                        setImageTransform(DEFAULT_IMAGE_TRANSFORM)
+                      }}
                       placeholder="/play/avatars/3d/capy_gamer.png ou https://..."
                       className="w-full rounded-xl px-3.5 py-2 text-xs font-mono focus:outline-none focus:border-cyan-400"
                     />
                   </div>
                 )}
+
+                <ShopImageAdjuster
+                  src={resolvedPreviewSrc}
+                  type={type}
+                  transform={imageTransform}
+                  onChange={setImageTransform}
+                  disabled={saving || uploading || applyingAdjustment}
+                />
               </div>
 
               {/* Visibility & Featured Toggles */}
@@ -833,19 +913,23 @@ export const ShopItemFormDialog: React.FC<ShopItemFormDialogProps> = ({
             <button
               type="button"
               onClick={onClose}
-              disabled={saving}
-              className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              disabled={saving || applyingAdjustment}
+              className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              disabled={saving || uploading}
+              disabled={saving || uploading || applyingAdjustment}
               className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 via-violet-600 to-pink-600 hover:brightness-110 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-lg"
             >
-              {saving && <Loader2 size={14} className="animate-spin" />}
+              {(saving || applyingAdjustment) && <Loader2 size={14} className="animate-spin" />}
               <span>
-                {mode === 'edit' ? 'Salvar Alterações do Item' : 'Adicionar Item à Loja'}
+                {applyingAdjustment
+                  ? 'Aplicando ajuste...'
+                  : mode === 'edit'
+                    ? 'Salvar Alterações do Item'
+                    : 'Adicionar Item à Loja'}
               </span>
             </button>
           </div>

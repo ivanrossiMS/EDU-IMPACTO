@@ -5,6 +5,7 @@ import Link from 'next/link'
 import {
   ArrowDownUp,
   ArrowLeft,
+  BarChart3,
   Calendar,
   CheckCircle2,
   ChevronDown,
@@ -25,8 +26,10 @@ import {
   XCircle,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber } from '@/components/impacto-play/DuelResultCinematic'
+import { RoomStatsDashboard } from '@/components/impacto-play/history/RoomStatsDashboard'
 import {
   QuestionOptionContent,
   QuestionStemWithImages,
@@ -45,9 +48,10 @@ interface RoomHistoryDetailViewProps {
   alunoId?: string
   backHref: string
   backLabel: string
+  initialTab?: DetailTab
 }
 
-type DetailTab = 'participants' | 'questions'
+type DetailTab = 'participants' | 'stats' | 'questions'
 type ParticipantSort = 'rank' | 'score' | 'accuracy' | 'time'
 type QuestionFilter = 'all' | 'correct' | 'wrong' | 'hard'
 
@@ -81,7 +85,9 @@ export function RoomHistoryDetailView({
   alunoId = '',
   backHref,
   backLabel,
+  initialTab = 'participants',
 }: RoomHistoryDetailViewProps) {
+  const { withPlayContext } = usePlayContextParams()
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [detail, setDetail] = useState<RoomHistoryDetail | null>(null)
@@ -92,7 +98,7 @@ export function RoomHistoryDetailView({
     displayName: string
   } | null>(null)
 
-  const [tab, setTab] = useState<DetailTab>('participants')
+  const [tab, setTab] = useState<DetailTab>(initialTab)
   const [participantSearch, setParticipantSearch] = useState('')
   const [participantSort, setParticipantSort] = useState<ParticipantSort>('rank')
   const [questionFilter, setQuestionFilter] = useState<QuestionFilter>('all')
@@ -100,15 +106,19 @@ export function RoomHistoryDetailView({
 
   const tabRefs = useRef<Record<DetailTab, HTMLButtonElement | null>>({
     participants: null,
+    stats: null,
     questions: null,
   })
+
+  useEffect(() => {
+    setTab(initialTab)
+  }, [initialTab])
 
   const loadDetail = useCallback(async () => {
     setLoading(true)
     setErrorMsg(null)
     try {
-      const qs = alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''
-      const res = await apiFetch(`/api/impacto-play/rooms/${roomId}/history${qs}`, {
+      const res = await apiFetch(withPlayContext(`/api/impacto-play/rooms/${roomId}/history`, alunoId), {
         cache: 'no-store',
       })
       const json = await res.json()
@@ -120,14 +130,14 @@ export function RoomHistoryDetailView({
     } finally {
       setLoading(false)
     }
-  }, [roomId, alunoId])
+  }, [roomId, alunoId, withPlayContext])
 
   useEffect(() => {
     void loadDetail()
   }, [loadDetail])
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const order: DetailTab[] = ['participants', 'questions']
+    const order: DetailTab[] = ['participants', 'stats', 'questions']
     const idx = order.indexOf(tab)
     let next: DetailTab | null = null
     if (e.key === 'ArrowRight') next = order[(idx + 1) % order.length]
@@ -236,56 +246,59 @@ export function RoomHistoryDetailView({
   return (
     <div className="space-y-6">
       {/* Top Bar */}
-      <div className="play-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-white/12">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <Link
-            href={backHref}
-            onClick={() => playSfx.click()}
-            className="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-100 inline-flex items-center gap-1.5 transition-colors"
-          >
-            <ArrowLeft size={14} aria-hidden="true" />
-            <span>{backLabel}</span>
-          </Link>
-
-          <span
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-black uppercase ${
-              room.mode === 'classroom'
-                ? 'bg-violet-500/20 border-violet-400/40 text-violet-200'
+      <div className="play-card rounded-2xl px-4 py-3 flex items-start justify-between gap-3 border border-white/12">
+        <div className="space-y-2 min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-black uppercase ${
+                room.mode === 'classroom'
+                  ? 'bg-violet-500/20 border-violet-400/40 text-violet-200'
+                  : room.mode === '2v2'
+                    ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                    : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+              }`}
+            >
+              {room.mode === 'classroom'
+                ? '📺 Arena Turma'
                 : room.mode === '2v2'
-                  ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
-                  : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
-            }`}
-          >
-            {room.mode === 'classroom'
-              ? '📺 Arena Turma'
-              : room.mode === '2v2'
-                ? '🛡️ 2v2 Equipes'
-                : '⚔️ Sala 1v1'}
-          </span>
-
-          <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 border border-white/12 text-xs font-bold text-slate-200">
-            {themeObj.emoji} {themeObj.label}
-          </span>
-
-          <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${diffMeta.cls}`}>
-            {diffMeta.label}
-          </span>
-
-          {room.code ? (
-            <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-white/12 text-[11px] font-black text-slate-200 inline-flex items-center gap-1">
-              <Lock size={11} aria-hidden="true" /> PIN {room.code}
+                  ? '🛡️ 2v2 Equipes'
+                  : '⚔️ Sala 1v1'}
             </span>
-          ) : (
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-black text-emerald-200 inline-flex items-center gap-1">
-              <Globe size={11} aria-hidden="true" /> Sala Pública
+
+            <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 border border-white/12 text-xs font-bold text-slate-200">
+              {themeObj.emoji} {themeObj.label}
             </span>
-          )}
+
+            <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${diffMeta.cls}`}>
+              {diffMeta.label}
+            </span>
+
+            {room.code ? (
+              <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-white/12 text-[11px] font-black text-slate-200 inline-flex items-center gap-1">
+                <Lock size={11} aria-hidden="true" /> PIN {room.code}
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-black text-emerald-200 inline-flex items-center gap-1">
+                <Globe size={11} aria-hidden="true" /> Sala Pública
+              </span>
+            )}
+          </div>
+
+          <span className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+            <Calendar size={13} className="text-cyan-300" aria-hidden="true" />
+            {formatDateTimePt(room.createdAt)}
+          </span>
         </div>
 
-        <span className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
-          <Calendar size={13} className="text-cyan-300" aria-hidden="true" />
-          {formatDateTimePt(room.createdAt)}
-        </span>
+        <Link
+          href={backHref}
+          onClick={() => playSfx.click()}
+          aria-label={backLabel || 'Fechar'}
+          title="Fechar"
+          className="h-9 w-9 sm:h-10 sm:w-10 rounded-[12px] bg-white/14 hover:bg-rose-500/30 border border-white/30 hover:border-rose-400/60 text-white hover:text-rose-100 inline-flex items-center justify-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.3)] transition-all"
+        >
+          <X size={18} strokeWidth={2.75} aria-hidden="true" />
+        </Link>
       </div>
 
       {/* Hero: Room Overview & Winners Podium */}
@@ -511,13 +524,13 @@ export function RoomHistoryDetailView({
         )}
       </section>
 
-      {/* Accessible Tabs: Participantes e Pontuação | Perguntas e Respostas */}
+      {/* Accessible Tabs: Participantes e Pontuação | Estatísticas Completas | Perguntas e Respostas */}
       <div className="space-y-4">
         <div
           role="tablist"
           aria-label="Seções do histórico da sala"
           onKeyDown={handleTabKeyDown}
-          className="grid grid-cols-2 sm:inline-flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 gap-1 w-full sm:w-fit"
+          className="grid grid-cols-3 sm:inline-flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 gap-1 w-full sm:w-fit"
         >
           <button
             ref={el => {
@@ -532,15 +545,39 @@ export function RoomHistoryDetailView({
               playSfx.click()
               setTab('participants')
             }}
-            className={`px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer transition-colors border-b-2 ${
+            className={`px-2.5 sm:px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer transition-colors border-b-2 ${
               tab === 'participants'
                 ? 'bg-violet-600/35 text-white border-b-violet-400'
                 : 'text-slate-300 hover:text-white border-b-transparent'
             }`}
           >
             <Users size={15} className="shrink-0" aria-hidden="true" />
-            <span className="sm:hidden truncate">Participantes ({participants.length})</span>
+            <span className="sm:hidden truncate">Alunos ({participants.length})</span>
             <span className="hidden sm:inline whitespace-nowrap">Participantes e Pontuação ({participants.length})</span>
+          </button>
+
+          <button
+            ref={el => {
+              tabRefs.current.stats = el
+            }}
+            type="button"
+            role="tab"
+            id="room-tab-stats"
+            aria-selected={tab === 'stats'}
+            tabIndex={tab === 'stats' ? 0 : -1}
+            onClick={() => {
+              playSfx.click()
+              setTab('stats')
+            }}
+            className={`px-2.5 sm:px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer transition-colors border-b-2 ${
+              tab === 'stats'
+                ? 'bg-emerald-600/35 text-white border-b-emerald-400'
+                : 'text-slate-300 hover:text-white border-b-transparent'
+            }`}
+          >
+            <BarChart3 size={15} className="shrink-0" aria-hidden="true" />
+            <span className="sm:hidden truncate">Estatísticas</span>
+            <span className="hidden sm:inline whitespace-nowrap">Estatísticas Completas</span>
           </button>
 
           <button
@@ -556,16 +593,31 @@ export function RoomHistoryDetailView({
               playSfx.click()
               setTab('questions')
             }}
-            className={`px-3 sm:px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer transition-colors border-b-2 ${
+            className={`px-2.5 sm:px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer transition-colors border-b-2 ${
               tab === 'questions'
                 ? 'bg-cyan-600/35 text-white border-b-cyan-400'
                 : 'text-slate-300 hover:text-white border-b-transparent'
             }`}
           >
             <HelpCircle size={15} className="shrink-0" aria-hidden="true" />
-            <span className="sm:hidden truncate">Perguntas ({questions.length})</span>
+            <span className="sm:hidden truncate">Q&amp;A ({questions.length})</span>
             <span className="hidden sm:inline whitespace-nowrap">Perguntas e Respostas ({questions.length})</span>
           </button>
+        </div>
+
+        {/* TAB: ESTATÍSTICAS COMPLETAS DA SALA */}
+        <div role="tabpanel" aria-labelledby="room-tab-stats" hidden={tab !== 'stats'}>
+          {tab === 'stats' && (
+            <RoomStatsDashboard
+              detail={detail}
+              onInspectStudentAnswers={handleInspectStudentAnswers}
+              onOpenQuestionsTab={filter => {
+                setSelectedStudentId('all')
+                setQuestionFilter(filter || 'all')
+                setTab('questions')
+              }}
+            />
+          )}
         </div>
 
         {/* TAB 1: PARTICIPANTES E PONTUAÇÃO */}

@@ -1,14 +1,21 @@
 import { NextResponse } from 'next/server'
-import { resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
+import { resolveUserRole, resolveFamilyScope, isAdminStaff } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import { getCachedEquipes, getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
+import { extractEquipesEscolares, resolveEquipeMenuAccess } from '@/lib/agenda/equipePerfis'
 import { getAlunoTurmaCursando } from '@/lib/studentTurmaUtils'
-import { calculateLevel, calculateNewStreak, getStreakBonus } from './rewards'
+import { calculateLevel, calculateNewStreak, getPeriodKey, getStreakBonus } from './rewards'
+export { getPeriodKey }
 import { ensurePlayCatalogSeeded, getCachedMissionsCatalog, syncAndEvaluateAchievements } from './achievementsEngine'
 import { applyRewardMultiplier, getEffectiveRewardMultipliers, isPlayAdminRole } from './playConfig'
 import { getImpactoPlayConfig } from './playConfigServer'
 import type { PlayProfile } from './types'
 
 export const GUARDIAN_PLAY_COOKIE = 'impacto_play_guardian_play_aluno'
+export const GUARDIAN_CONTEXT_COOKIE = 'impacto_play_guardian_context_aluno'
+export const MIRROR_MODE_COOKIE = 'impacto_play_mirror_mode'
+export const MIRROR_ALUNO_COOKIE = 'impacto_play_mirror_aluno'
+export const MIRROR_RESP_COOKIE = 'impacto_play_mirror_responsavel'
 
 export function parseCookieValue(cookieHeader: string | null, name: string): string | null {
   if (!cookieHeader) return null
@@ -42,6 +49,10 @@ export interface PlayActorContext {
   serie?: string
   unidade?: string
   linkedStudents?: { id: string; nome: string; turma: string; serie: string; foto?: string | null }[]
+  isMirrorSession?: boolean
+  mirrorTarget?: 'student' | 'guardian'
+  mirrorGuardianId?: string | null
+  mirrorGuardianName?: string | null
 }
 
 function isStaffAdminRole(perfil: string, cargo: string): boolean {
@@ -51,6 +62,7 @@ function isStaffAdminRole(perfil: string, cargo: string): boolean {
 const TURMAS_CACHE_TTL_MS = 120_000
 const ALUNOS_CACHE_TTL_MS = 30_000
 const PROFILE_EXISTS_CACHE_TTL_MS = 60_000
+const MIRROR_AUTH_CACHE_TTL_MS = 60_000
 
 const gPlayAuth = globalThis as unknown as {
   __impactoPlayTurmasCache?: { rows: any[]; expiresAt: number } | null
@@ -58,6 +70,151 @@ const gPlayAuth = globalThis as unknown as {
   __impactoPlayAlunosCache?: Map<string, { rows: any[]; expiresAt: number }>
   __impactoPlayAlunosInflight?: Map<string, Promise<any[]>>
   __impactoPlayProfileExistsCache?: Map<string, { syncKey: string; expiresAt: number }>
+  __impactoPlayMirrorAuthCache?: Map<string, { allowed: boolean; expiresAt: number }>
+}
+
+function getMirrorAuthCache() {
+  if (!gPlayAuth.__impactoPlayMirrorAuthCache) gPlayAuth.__impactoPlayMirrorAuthCache = new Map()
+  return gPlayAuth.__impactoPlayMirrorAuthCache
+}
+
+function normalizeMirrorRoleStr(s?: string | null): string {
+  return String(s || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+const MIRROR_ALLOWED_ROLES = new Set([
+  'administrador',
+  'administrador master',
+  'gestor',
+  'direcao',
+  'diretor geral',
+  'coordenador',
+  'secretaria',
+])
+
+export async function canStaffMirrorAgenda(
+  sb: any,
+  resolved: { user?: any; dbUser?: any; isStaff?: boolean; perfil?: string; cargo?: string }
+): Promise<boolean> {
+  if (!resolved?.isStaff || !resolved?.dbUser) return false
+  if (String(resolved.dbUser.status || 'ativo').trim().toLowerCase() === 'inativo') return false
+
+  if (
+    isAdminStaff(resolved) ||
+    MIRROR_ALLOWED_ROLES.has(normalizeMirrorRoleStr(resolved.perfil)) ||
+    MIRROR_ALLOWED_ROLES.has(normalizeMirrorRoleStr(resolved.cargo))
+  ) {
+    return true
+  }
+
+  const cacheKey = String(resolved.dbUser.id || resolved.user?.id || '')
+  const cache = getMirrorAuthCache()
+  if (cacheKey) {
+    const hit = cache.get(cacheKey)
+    if (hit && hit.expiresAt > Date.now()) return hit.allowed
+  }
+
+  let allowed = false
+  try {
+    const [{ data: cfgRow }, turmasGrupos, equipes] = await Promise.all([
+      sb.from('configuracoes').select('valor').eq('chave', 'ad_config').maybeSingle(),
+      getCachedTurmasAndGrupos(),
+      getCachedEquipes(),
+    ])
+    const perfisEquipes = cfgRow?.valor?.perfisEquipes || {}
+    const equipesEscolares = extractEquipesEscolares(turmasGrupos?.allGrupos || [], equipes || [])
+    const access = resolveEquipeMenuAccess({
+      user: {
+        ...resolved.dbUser,
+        auth_id: resolved.dbUser.auth_id || resolved.user?.id,
+      },
+      equipesEscolares,
+      perfisEquipes,
+    })
+    allowed = Boolean(access.isRoleAdmin || access.canAccessAdminPage('admin:espelhar'))
+  } catch {
+    allowed = false
+  }
+
+  if (cacheKey) {
+    if (cache.size > 300) cache.clear()
+    cache.set(cacheKey, { allowed, expiresAt: Date.now() + MIRROR_AUTH_CACHE_TTL_MS })
+  }
+  return allowed
+}
+
+async function findMirroredStudentsByRef(sb: any, refs: string[]): Promise<any[]> {
+  const cleanRefs = Array.from(new Set(refs.map(r => String(r || '').trim()).filter(Boolean)))
+  if (cleanRefs.length === 0) return []
+  const formatRef = (r: string) => (/[ ,()\/"]/.test(r) ? `"${r.replace(/"/g, '\\"')}"` : r)
+  const formatted = cleanRefs.map(formatRef).join(',')
+  const { data } = await sb
+    .from('alunos')
+    .select('id, nome, matricula, turma, serie, unidade, foto, status, dados')
+    .or(`id.in.(${formatted}),matricula.in.(${formatted})`)
+  return Array.isArray(data) ? data : []
+}
+
+export async function resolveMirroredGuardianScope(
+  sb: any,
+  responsavelId: string,
+  fallbackAlunoRef?: string
+): Promise<{
+  responsavelNome: string
+  alunos: any[]
+}> {
+  const cleanRespId = String(responsavelId || '').trim()
+  const cleanFallbackRef = String(fallbackAlunoRef || '').trim()
+
+  const [{ data: respRow }, { data: links }] = await Promise.all([
+    cleanRespId
+      ? sb.from('responsaveis').select('id, nome, email, dados').eq('id', cleanRespId).maybeSingle()
+      : Promise.resolve({ data: null }),
+    cleanRespId
+      ? sb.from('aluno_responsavel').select('aluno_id').eq('responsavel_id', cleanRespId)
+      : Promise.resolve({ data: [] }),
+  ])
+
+  const candidateIds = new Set<string>()
+  for (const l of links || []) {
+    if (l?.aluno_id) candidateIds.add(String(l.aluno_id).trim())
+  }
+  const vincs = respRow?.dados?.alunosVinculados || respRow?.dados?.alunos_vinculados
+  if (Array.isArray(vincs)) {
+    for (const item of vincs) {
+      const aid = String(typeof item === 'object' ? item?.id || item?.aluno_id : item || '').trim()
+      if (aid) candidateIds.add(aid)
+    }
+  }
+  if (cleanFallbackRef) {
+    candidateIds.add(cleanFallbackRef)
+  }
+
+  const alunos = await findMirroredStudentsByRef(sb, Array.from(candidateIds))
+  let responsavelNome = String(respRow?.nome || '').trim()
+
+  if (!responsavelNome && cleanRespId && alunos.length > 0) {
+    for (const al of alunos) {
+      const inlineList = [
+        ...(Array.isArray(al?.dados?.responsaveis) ? al.dados.responsaveis : []),
+        ...(Array.isArray(al?.dados?.responsaveisOutros) ? al.dados.responsaveisOutros : []),
+      ]
+      const match = inlineList.find((r: any) => String(r?.id || '').trim() === cleanRespId)
+      if (match?.nome) {
+        responsavelNome = String(match.nome).trim()
+        break
+      }
+    }
+  }
+
+  return {
+    responsavelNome: responsavelNome || 'Responsável',
+    alunos,
+  }
 }
 
 function getAlunosCache() {
@@ -143,29 +300,247 @@ export async function resolvePlayActor(req: Request, requestedAlunoId?: string |
   const sb = getAdminClient()
   const { user, dbUser, isStaff, perfil, cargo } = resolved
 
+  const urlObj = (() => {
+    try {
+      return new URL(req.url)
+    } catch {
+      return null
+    }
+  })()
+  const forceStaffEntry = urlObj?.searchParams.get('origem') === 'modulo'
+  const cookieHeader = req.headers.get('cookie')
+  const urlEspelharAluno = forceStaffEntry ? false : urlObj?.searchParams.get('espelhar_aluno') === 'true'
+  const urlEspelharResp = forceStaffEntry
+    ? ''
+    : String(urlObj?.searchParams.get('espelhar_responsavel') || '').trim()
+  const urlAlunoParam = forceStaffEntry
+    ? ''
+    : String(requestedAlunoId || urlObj?.searchParams.get('alunoId') || '').trim()
+
+  const cookieMirrorMode = forceStaffEntry
+    ? ''
+    : String(parseCookieValue(cookieHeader, MIRROR_MODE_COOKIE) || '').trim()
+  const cookieMirrorAluno = forceStaffEntry
+    ? ''
+    : String(parseCookieValue(cookieHeader, MIRROR_ALUNO_COOKIE) || '').trim()
+  const cookieMirrorResp = forceStaffEntry
+    ? ''
+    : String(parseCookieValue(cookieHeader, MIRROR_RESP_COOKIE) || '').trim()
+
+  const familyContextCookie = forceStaffEntry
+    ? ''
+    : String(parseCookieValue(cookieHeader, GUARDIAN_CONTEXT_COOKIE) || '').trim()
+  const cookieAlunoId = forceStaffEntry
+    ? ''
+    : String(parseCookieValue(cookieHeader, GUARDIAN_PLAY_COOKIE) || '').trim()
+  const cleanReq = forceStaffEntry ? '' : urlAlunoParam
+  const effectiveFamilyRef = cleanReq || familyContextCookie || cookieAlunoId
+
+  let preResolvedFamilyScope: { alunoIds: Set<string>; responsavelIds: Set<string> } | null = null
+  let preResolvedAlunos: any[] | null = null
+
+  const buildTurmaInfoResolver = (turmasList: any[]) => (al: any) => {
+    const rawRef = getAlunoTurmaCursando(al) || String(al.turma || '').trim()
+    const match = turmasList.find(
+      (t: any) =>
+        String(t.id || '').trim() === rawRef ||
+        String(t.codigo || '').trim() === rawRef ||
+        String(t.nome || '').trim().toLowerCase() === rawRef.toLowerCase()
+    )
+    const nomeTurma = match?.nome || (rawRef && !/^\d+$/.test(rawRef) ? rawRef : '')
+    const nomeSerie = String(al.serie || al.dados?.serie || match?.serie || '').trim()
+    const rawTurno = String(al.turno || al.dados?.turno || match?.turno || '').trim()
+    const turno = /^[-–—_\s]+$/.test(rawTurno) ? '' : rawTurno
+    const formattedTurma = nomeTurma
+      ? turno && !nomeTurma.toLowerCase().includes(turno.toLowerCase())
+        ? `${nomeTurma} • ${turno}`
+        : nomeTurma
+      : nomeSerie || 'Turma não informada'
+    return { formattedTurma, nomeSerie }
+  }
+
   // 1. Staff / Professor / Direção / Coordenação
+  // Ordem de precedência:
+  //   a) ?origem=modulo -> entrada explícita como docente/admin
+  //   b) Modo Espelhar autorizado (espelhar_aluno / espelhar_responsavel via URL ou cookie)
+  //   c) Papel duplo (colaborador que também é responsável pelos próprios filhos)
+  //   d) Docente / Administrador padrão
   if (isStaff && dbUser) {
-    const isAdmin = isStaffAdminRole(perfil, cargo)
-    return {
-      actor: {
-        authUserId: user.id,
-        playerId: String(dbUser.id),
-        actorRole: isAdmin ? 'admin' : 'teacher',
-        isStaff: true,
-        isGuardianReadOnly: false,
-        canHostClassroom: true,
-        displayName: String(dbUser.nome || user.email || 'Professor(a)'),
-        alunoId: null,
-        turma: '',
-        serie: '',
-        unidade: String((dbUser.dados as any)?.unidade || ''),
-      },
-      errorResponse: null,
+    const requestedMirrorMode: 'student' | 'guardian' | null = urlEspelharAluno
+      ? 'student'
+      : urlEspelharResp
+        ? 'guardian'
+        : cookieMirrorMode === 'student' || cookieMirrorMode === 'guardian'
+          ? cookieMirrorMode
+          : null
+
+    if (!forceStaffEntry && requestedMirrorMode) {
+      const effectiveMirrorRespId =
+        requestedMirrorMode === 'guardian' ? urlEspelharResp || cookieMirrorResp : ''
+      const effectiveMirrorAlunoRef = urlAlunoParam || cookieMirrorAluno || familyContextCookie || ''
+
+      if (
+        (requestedMirrorMode === 'student' && effectiveMirrorAlunoRef) ||
+        (requestedMirrorMode === 'guardian' && effectiveMirrorRespId)
+      ) {
+        const canMirror = await canStaffMirrorAgenda(sb, resolved)
+        if (canMirror) {
+          if (requestedMirrorMode === 'student') {
+            const [matchedAlunos, turmasList] = await Promise.all([
+              findMirroredStudentsByRef(sb, [effectiveMirrorAlunoRef]),
+              getCachedTurmasList(sb),
+            ])
+            const targetAluno =
+              matchedAlunos.find(
+                a =>
+                  String(a.id) === effectiveMirrorAlunoRef ||
+                  String(a.matricula || '') === effectiveMirrorAlunoRef
+              ) || matchedAlunos[0]
+
+            if (targetAluno) {
+              const resolveTurmaInfo = buildTurmaInfoResolver(turmasList)
+              const info = resolveTurmaInfo(targetAluno)
+              return {
+                actor: {
+                  authUserId: user.id,
+                  playerId: String(targetAluno.id),
+                  actorRole: 'student',
+                  isStaff: false,
+                  isGuardianReadOnly: false,
+                  isGuardianUser: false,
+                  isGuardianPlayMode: false,
+                  canHostClassroom: false,
+                  displayName: String(targetAluno.nome || 'Estudante'),
+                  alunoId: String(targetAluno.id),
+                  turma: info.formattedTurma,
+                  serie: info.nomeSerie,
+                  unidade: String(targetAluno.unidade || ''),
+                  linkedStudents: [
+                    {
+                      id: String(targetAluno.id),
+                      nome: String(targetAluno.nome || 'Aluno'),
+                      turma: info.formattedTurma,
+                      serie: info.nomeSerie,
+                      foto: targetAluno.foto || null,
+                    },
+                  ],
+                  isMirrorSession: true,
+                  mirrorTarget: 'student',
+                  mirrorGuardianId: null,
+                  mirrorGuardianName: null,
+                },
+                errorResponse: null,
+              }
+            }
+          } else {
+            const [mirroredScope, turmasList, cfg] = await Promise.all([
+              resolveMirroredGuardianScope(sb, effectiveMirrorRespId, effectiveMirrorAlunoRef),
+              getCachedTurmasList(sb),
+              cookieAlunoId ? getImpactoPlayConfig() : Promise.resolve(null),
+            ])
+
+            if (mirroredScope.alunos.length > 0) {
+              const resolveTurmaInfo = buildTurmaInfoResolver(turmasList)
+              const targetAluno =
+                (effectiveMirrorAlunoRef
+                  ? mirroredScope.alunos.find(
+                      a =>
+                        String(a.id) === effectiveMirrorAlunoRef ||
+                        String(a.matricula || '') === effectiveMirrorAlunoRef
+                    )
+                  : null) || mirroredScope.alunos[0]
+
+              const info = resolveTurmaInfo(targetAluno)
+              let isGuardianPlayMode = false
+              if (
+                cfg &&
+                cookieAlunoId &&
+                (String(targetAluno.id) === cookieAlunoId ||
+                  String(targetAluno.matricula || '') === cookieAlunoId)
+              ) {
+                isGuardianPlayMode = Boolean(cfg.rules.guardianAccessEnabled)
+              }
+              const isGuardianReadOnly = !isGuardianPlayMode
+
+              return {
+                actor: {
+                  authUserId: user.id,
+                  playerId: String(targetAluno.id),
+                  actorRole: isGuardianReadOnly ? 'guardian' : 'student',
+                  isStaff: false,
+                  isGuardianReadOnly,
+                  isGuardianUser: true,
+                  isGuardianPlayMode,
+                  canHostClassroom: false,
+                  displayName: String(targetAluno.nome || 'Estudante'),
+                  alunoId: String(targetAluno.id),
+                  turma: info.formattedTurma,
+                  serie: info.nomeSerie,
+                  unidade: String(targetAluno.unidade || ''),
+                  linkedStudents: mirroredScope.alunos.map(a => {
+                    const aInfo = resolveTurmaInfo(a)
+                    return {
+                      id: String(a.id),
+                      nome: String(a.nome || 'Aluno'),
+                      turma: aInfo.formattedTurma,
+                      serie: aInfo.nomeSerie,
+                      foto: a.foto || null,
+                    }
+                  }),
+                  isMirrorSession: true,
+                  mirrorTarget: 'guardian',
+                  mirrorGuardianId: effectiveMirrorRespId,
+                  mirrorGuardianName: mirroredScope.responsavelNome,
+                },
+                errorResponse: null,
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let enterAsDualRoleGuardian = false
+
+    if (!forceStaffEntry && effectiveFamilyRef) {
+      const candidateScope = await resolveFamilyScope(user)
+      const candidateIds = Array.from(candidateScope.alunoIds)
+      if (candidateIds.length > 0 && candidateScope.responsavelIds.size > 0) {
+        const candidateAlunos = await getCachedAlunosRows(sb, candidateIds)
+        const matched = candidateAlunos.find(
+          a => String(a.id) === effectiveFamilyRef || String(a.matricula || '') === effectiveFamilyRef
+        )
+        if (matched) {
+          enterAsDualRoleGuardian = true
+          preResolvedFamilyScope = candidateScope
+          preResolvedAlunos = candidateAlunos
+        }
+      }
+    }
+
+    if (!enterAsDualRoleGuardian) {
+      const isAdmin = isStaffAdminRole(perfil, cargo)
+      return {
+        actor: {
+          authUserId: user.id,
+          playerId: String(dbUser.id),
+          actorRole: isAdmin ? 'admin' : 'teacher',
+          isStaff: true,
+          isGuardianReadOnly: false,
+          canHostClassroom: true,
+          displayName: String(dbUser.nome || user.email || 'Professor(a)'),
+          alunoId: null,
+          turma: '',
+          serie: '',
+          unidade: String((dbUser.dados as any)?.unidade || ''),
+        },
+        errorResponse: null,
+      }
     }
   }
 
-  // 2. Família (Aluno ou Responsável)
-  const familyScope = await resolveFamilyScope(user)
+  // 2. Família (Aluno, Responsável, ou Colaborador acessando pela Agenda Digital do filho)
+  const familyScope = preResolvedFamilyScope || (await resolveFamilyScope(user))
   const allowedAlunoIds = Array.from(familyScope.alunoIds)
   if (allowedAlunoIds.length === 0) {
     return {
@@ -174,13 +549,12 @@ export async function resolvePlayActor(req: Request, requestedAlunoId?: string |
     }
   }
 
-  const cookieAlunoId = String(parseCookieValue(req.headers.get('cookie'), GUARDIAN_PLAY_COOKIE) || '').trim()
-  const cleanReq = String(requestedAlunoId || '').trim()
-  const effectiveReq = cleanReq || cookieAlunoId
-  const isGuardian = familyScope.responsavelIds.size > 0 && String(cargo).toLowerCase() !== 'aluno'
+  const effectiveReq = effectiveFamilyRef
+  const isGuardian =
+    familyScope.responsavelIds.size > 0 && (isStaff || String(cargo).toLowerCase() !== 'aluno')
 
   const [alunos, turmasList, cfg] = await Promise.all([
-    getCachedAlunosRows(sb, allowedAlunoIds),
+    preResolvedAlunos ? Promise.resolve(preResolvedAlunos) : getCachedAlunosRows(sb, allowedAlunoIds),
     getCachedTurmasList(sb),
     isGuardian && cookieAlunoId ? getImpactoPlayConfig() : Promise.resolve(null),
   ])
@@ -262,7 +636,7 @@ export async function resolvePlayActor(req: Request, requestedAlunoId?: string |
 }
 
 export async function ensurePlayProfileExists(actor: PlayActorContext): Promise<void> {
-  if (actor.isStaff) return
+  if (actor.isStaff || actor.isMirrorSession) return
   const cache = getProfileExistsCache()
   const syncKey = buildActorProfileSyncKey(actor)
   const cached = cache.get(actor.playerId)
@@ -290,7 +664,7 @@ export async function ensurePlayProfile(actor: PlayActorContext): Promise<PlayPr
       (actor.serie && existing.serie !== actor.serie) ||
       existing.display_name !== actor.displayName
 
-    if (needsSync && !actor.isGuardianReadOnly) {
+    if (needsSync && !actor.isGuardianReadOnly && !actor.isMirrorSession) {
       await sb
         .from('play_profiles')
         .update({
@@ -338,6 +712,11 @@ export async function ensurePlayProfile(actor: PlayActorContext): Promise<PlayPr
     last_study_date: null,
   }
 
+  // No modo espelhar, nunca cria ou persiste um perfil novo caso o aluno ainda não tenha entrado no Impacto Play
+  if (actor.isMirrorSession) {
+    return initialRow as unknown as PlayProfile
+  }
+
   const { data: inserted, error } = await sb
     .from('play_profiles')
     .upsert(initialRow, { onConflict: 'player_id' })
@@ -366,19 +745,7 @@ export async function ensurePlayProfile(actor: PlayActorContext): Promise<PlayPr
   return inserted as PlayProfile
 }
 
-export function getPeriodKey(type: string): string {
-  const now = new Date()
-  if (type === 'daily') {
-    return now.toISOString().slice(0, 10)
-  }
-  if (type === 'weekly') {
-    const start = new Date(now.getFullYear(), 0, 1)
-    const days = Math.floor((now.getTime() - start.getTime()) / 86400000)
-    const week = Math.ceil((days + start.getDay() + 1) / 7)
-    return `${now.getFullYear()}-W${String(week).padStart(2, '0')}`
-  }
-  return 'all'
-}
+// getPeriodKey imported & re-exported from ./rewards to avoid circular imports with achievementsEngine
 
 export async function awardPlayProgress(
   playerId: string,
@@ -474,7 +841,13 @@ export async function awardPlayProgress(
     }
 
     const nowIso = new Date().toISOString()
-    const batchUpserts: any[] = []
+    const batchUpserts: Array<{
+      player_id: string
+      mission_id: string
+      period_key: string
+      current_count: number
+      completed_at: string | null
+    }> = []
     for (const mission of activeMissions) {
       const inc = criteriaUpdates.find(c => c.criteria === mission.criteria)?.amount || 0
       if (!inc) continue
@@ -484,8 +857,8 @@ export async function awardPlayProgress(
       const currentCount = (prog?.current_count || 0) + inc
       const completedAt = currentCount >= mission.target_count ? nowIso : null
 
+      // Do NOT include `id` in bulk upsert: mixing rows with/without `id` causes PostgREST to send id=NULL and fail the entire batch.
       batchUpserts.push({
-        ...(prog?.id ? { id: prog.id } : {}),
         player_id: playerId,
         mission_id: mission.id,
         period_key: periodKey,
@@ -495,9 +868,12 @@ export async function awardPlayProgress(
     }
 
     if (batchUpserts.length > 0) {
-      await sb
+      const { error: missionUpsertErr } = await sb
         .from('play_student_missions')
         .upsert(batchUpserts, { onConflict: 'player_id,mission_id,period_key' })
+      if (missionUpsertErr) {
+        console.error('[impacto-play] Falha ao atualizar missões em awardPlayProgress:', missionUpsertErr)
+      }
     }
   }
 

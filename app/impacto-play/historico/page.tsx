@@ -3,11 +3,13 @@
 import React, { Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { UnifiedHistoryPanel } from '@/components/impacto-play/history/UnifiedHistoryPanel'
 
 function HistoricoSalasInner() {
   const searchParams = useSearchParams()
-  const alunoId = searchParams?.get('alunoId') || ''
+  const { alunoId: ctxAlunoId } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
 
   return <UnifiedHistoryPanel alunoId={alunoId} />
 }

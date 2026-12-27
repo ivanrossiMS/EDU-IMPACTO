@@ -2,6 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import {
   Activity,
   ArrowLeft,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
-import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
+import { resolveClientPlayFamilyContext } from '@/lib/impacto-play/guardianModeClient'
 import { apiFetch } from '@/lib/api/apiClient'
 import {
   createDefaultImpactoPlayConfig,
@@ -45,8 +46,9 @@ const TABS: Array<{ id: ConfigTabId; label: string; icon: React.ReactNode }> = [
 ]
 
 function AdminPlayConfigInner() {
+  const searchParams = useSearchParams()
   const { currentUser, currentUserPerfil, hydrated } = useApp()
-  const isFamily = isFamilyOrStudent(currentUser)
+  const isFamily = resolveClientPlayFamilyContext(currentUser, searchParams).isFamily
   const isAdmin =
     !isFamily &&
     isPlayAdminRole({

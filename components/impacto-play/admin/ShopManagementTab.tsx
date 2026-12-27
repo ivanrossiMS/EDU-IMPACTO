@@ -52,7 +52,7 @@ interface ShopManagementTabProps {
   onOpenEconomyTab?: () => void
 }
 
-type SortKey = 'sort_order' | 'price_asc' | 'price_desc' | 'name_asc' | 'owned_desc' | 'rarity_desc'
+type SortKey = 'sort_order' | 'price_asc' | 'price_desc' | 'name_asc' | 'owned_desc' | 'rarity_asc' | 'rarity_desc'
 type StatusFilter = 'all' | 'active' | 'inactive' | 'free' | 'featured'
 
 const TYPE_LABEL: Record<AvatarItemType, { label: string; emoji: string; badgeClass: string }> = {
@@ -126,7 +126,7 @@ export const ShopManagementTab: React.FC<ShopManagementTabProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'all' | AvatarItemType>('all')
   const [rarityFilter, setRarityFilter] = useState<'all' | AvatarRarity>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [sortBy, setSortBy] = useState<SortKey>('sort_order')
+  const [sortBy, setSortBy] = useState<SortKey>('rarity_asc')
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table')
 
   // Inline price drafts keyed by item id
@@ -239,9 +239,9 @@ export const ShopManagementTab: React.FC<ShopManagementTabProps> = ({
       if (sortBy === 'price_desc') return Number(b.price_coins || 0) - Number(a.price_coins || 0)
       if (sortBy === 'name_asc') return a.name.localeCompare(b.name, 'pt-BR')
       if (sortBy === 'owned_desc') return Number(b.owned_count || 0) - Number(a.owned_count || 0)
-      if (sortBy === 'rarity_desc') {
-        const diff = RARITY_META[normalizeRarity(b.rarity)].rank - RARITY_META[normalizeRarity(a.rarity)].rank
-        if (diff !== 0) return diff
+      if (sortBy === 'rarity_asc' || sortBy === 'rarity_desc') {
+        const diff = RARITY_META[normalizeRarity(a.rarity)].rank - RARITY_META[normalizeRarity(b.rarity)].rank
+        if (diff !== 0) return sortBy === 'rarity_asc' ? diff : -diff
       }
       const orderDiff = Number(a.sort_order || 0) - Number(b.sort_order || 0)
       return orderDiff !== 0 ? orderDiff : a.name.localeCompare(b.name, 'pt-BR')
@@ -646,7 +646,8 @@ export const ShopManagementTab: React.FC<ShopManagementTabProps> = ({
                   <option value="price_desc">Maior preço</option>
                   <option value="name_asc">Nome (A–Z)</option>
                   <option value="owned_desc">Mais adquiridos</option>
-                  <option value="rarity_desc">Maior raridade</option>
+                  <option value="rarity_asc">Menor raridade (Comum → Lendário)</option>
+                  <option value="rarity_desc">Maior raridade (Lendário → Comum)</option>
                 </select>
               </div>
             </div>

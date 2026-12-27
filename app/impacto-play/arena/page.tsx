@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
-import { GUARDIAN_MODE_CHANGE_EVENT } from '@/lib/impacto-play/guardianModeClient'
+import { GUARDIAN_MODE_CHANGE_EVENT, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { supabase } from '@/lib/supabase'
 import { RoomHistoryPanel } from '@/components/impacto-play/RoomHistoryPanel'
 import { ArenaHeroBanner } from '@/components/impacto-play/arena/ArenaHeroBanner'
@@ -36,6 +36,7 @@ import {
 } from '@/components/impacto-play/arena/types'
 import { PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
+import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 import { cn } from '@/lib/utils'
 
 function normalizeSearch(val: string): string {
@@ -51,7 +52,8 @@ function ArenaLobbyInner() {
   const searchParams = useSearchParams()
   const reducedMotion = useReducedMotion()
 
-  const alunoId = searchParams?.get('alunoId') || ''
+  const { alunoId: ctxAlunoId, withPlayContext } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
   const tabParam = searchParams?.get('tab')
   const [arenaTab, setArenaTab] = useState<ArenaTab>(
     tabParam === 'historico' ? 'historico' : 'abertas'
@@ -88,7 +90,7 @@ function ArenaLobbyInner() {
   const loadRooms = useCallback(async (opts?: { silent?: boolean }) => {
     if (opts?.silent) setRefreshing(true)
     try {
-      const res = await apiFetch('/api/impacto-play/rooms', { cache: 'no-store' })
+      const res = await apiFetch(withPlayContext('/api/impacto-play/rooms', alunoId), { cache: 'no-store' })
       if (res.ok) {
         const json = await res.json()
         setRooms(Array.isArray(json.rooms) ? json.rooms : [])
@@ -97,13 +99,11 @@ function ArenaLobbyInner() {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [])
+  }, [withPlayContext, alunoId])
 
   const loadMe = useCallback(async () => {
     try {
-      const url = alunoId
-        ? `/api/impacto-play/me?alunoId=${encodeURIComponent(alunoId)}`
-        : '/api/impacto-play/me'
+      const url = withPlayContext('/api/impacto-play/me', alunoId)
       const res = await apiFetch(url, { cache: 'no-store' })
       if (res.ok) {
         const json = await res.json()
@@ -117,7 +117,7 @@ function ArenaLobbyInner() {
     } catch {
       // Non-blocking enrichment
     }
-  }, [alunoId])
+  }, [alunoId, withPlayContext])
 
   useEffect(() => {
     void Promise.allSettled([loadRooms(), loadMe()])
@@ -157,6 +157,10 @@ function ArenaLobbyInner() {
   }, [loadRooms, loadMe])
 
   const handleJoinPin = async (cleanCode: string) => {
+    if ((me?.actor as any)?.isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.')
+      return
+    }
     setJoiningPin(true)
     playSfx.click()
     try {
@@ -168,7 +172,7 @@ function ArenaLobbyInner() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Sala não encontrada')
       playSfx.power()
-      router.push(`/impacto-play/arena/${json.room.id}`)
+      router.push(withPlayContext(`/impacto-play/arena/${json.room.id}`, alunoId))
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao entrar na sala.')
     } finally {
@@ -177,6 +181,10 @@ function ArenaLobbyInner() {
   }
 
   const handleJoinRoom = async (roomId: string) => {
+    if ((me?.actor as any)?.isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.')
+      return
+    }
     setJoiningRoomId(roomId)
     playSfx.click()
     try {
@@ -188,7 +196,7 @@ function ArenaLobbyInner() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Não foi possível entrar')
       playSfx.power()
-      router.push(`/impacto-play/arena/${json.room.id}`)
+      router.push(withPlayContext(`/impacto-play/arena/${json.room.id}`, alunoId))
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao entrar na sala.')
     } finally {
@@ -197,6 +205,10 @@ function ArenaLobbyInner() {
   }
 
   const handleCreateRoom = async (payload: ArenaCreateRoomPayload) => {
+    if ((me?.actor as any)?.isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível criar salas pela conta do aluno.')
+      return
+    }
     setCreating(true)
     playSfx.click()
     try {
@@ -219,8 +231,9 @@ function ArenaLobbyInner() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Falha ao criar sala')
       playSfx.power()
+      notifyPlayHudRefresh()
       setShowCreate(false)
-      router.push(`/impacto-play/arena/${json.room.id}`)
+      router.push(withPlayContext(`/impacto-play/arena/${json.room.id}`, alunoId))
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao criar sala.')
     } finally {
@@ -229,12 +242,17 @@ function ArenaLobbyInner() {
   }
 
   const handleCancelLobbyRoom = async (roomId: string) => {
+    if ((me?.actor as any)?.isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível cancelar salas pela conta do aluno.')
+      return
+    }
     setCancellingId(roomId)
     playSfx.click()
     try {
       const res = await apiFetch(`/api/impacto-play/rooms/${roomId}`, { method: 'DELETE' })
       if (!res.ok) throw new Error('Não foi possível cancelar a sala.')
       toast.success('Sala cancelada com sucesso.')
+      notifyPlayHudRefresh()
       setConfirmCancelId(null)
       setStatusAnnouncement('Sala cancelada e removida da lista.')
       await loadRooms({ silent: true })

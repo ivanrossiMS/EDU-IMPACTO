@@ -62,6 +62,7 @@ export async function GET(request: Request) {
       catalog: adjustedCatalog,
       ownedItemIds: (owned || []).map((o: any) => o.catalog_item_id),
       isReadOnly: actor.isGuardianReadOnly,
+      isMirrorSession: Boolean(actor.isMirrorSession),
       shopEnabled: cfg.rules.avatarShopEnabled,
       shopPriceAdjustPct: cfg.shopPriceAdjustPct,
     })
@@ -73,6 +74,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível comprar ou alterar o avatar pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem comprar ou alterar o avatar do aluno.' }, { status: 403 })

@@ -213,8 +213,8 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
   const [timePerQuestion, setTimePerQuestion] = useState<20 | 30 | 45>(30)
   const [isPrivate, setIsPrivate] = useState(false)
   const [autoBalance, setAutoBalance] = useState(true)
-  const [powersEnabled, setPowersEnabled] = useState(false)
-  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>([])
+  const [powersEnabled, setPowersEnabled] = useState(allowPowers)
+  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(allowPowers ? availablePowers : [])
 
   useEffect(() => {
     if (!open) return
@@ -226,7 +226,7 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
     setTimePerQuestion(initialConfig?.timePerQuestion || 30)
     setIsPrivate(Boolean(initialConfig?.isPrivate))
     setAutoBalance(initialConfig?.autoBalance ?? true)
-    const nextPowersEnabled = allowPowers ? (initialConfig?.powersEnabled ?? false) : false
+    const nextPowersEnabled = allowPowers ? (initialConfig?.powersEnabled ?? true) : false
     setPowersEnabled(nextPowersEnabled)
     setAllowedPowers(
       nextPowersEnabled

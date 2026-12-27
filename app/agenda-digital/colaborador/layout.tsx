@@ -18,6 +18,7 @@ import { hideSplashScreen } from '@/lib/capacitor/splash'
 import { isFamilyOrStudent, getAgendaDigitalDestination } from '@/lib/auth/moduleRouting'
 import { useEquipeMenuPermissions } from '@/lib/agenda/useEquipeMenuPermissions'
 import { getColaboradorPageKeyFromPath } from '@/lib/agenda/equipePerfis'
+import { clearPlayMirrorCookies } from '@/lib/impacto-play/guardianModeClient'
 
 export default function AgendaDigitalColaboradorLayout({ 
   children 
@@ -79,6 +80,7 @@ export default function AgendaDigitalColaboradorLayout({
 
   useEffect(() => {
     if (!hydrated || !currentUser) return
+    clearPlayMirrorCookies()
     if (!isMirrorMode && !isUserActiveStaff) {
       const dest = isFamilyOrStudent(currentUser)
         ? getAgendaDigitalDestination(currentUser)

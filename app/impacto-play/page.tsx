@@ -6,39 +6,38 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ArrowRight,
   Award,
-  BookOpen,
   CheckCircle2,
   ChevronRight,
   Flame,
   Gamepad2,
-  History,
-  Library,
+  Gift,
   Loader2,
-  Settings,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Swords,
+  Target,
   TrendingUp,
   Trophy,
-  Tv,
   Users,
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useApp } from '@/lib/context'
+import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
 import { apiFetch } from '@/lib/api/apiClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { TierBadge } from '@/components/impacto-play/TierBadge'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCounter'
-import { HubSkeleton } from '@/components/impacto-play/hub/HubSkeleton'
+import { HubSkeleton, TeacherHubSkeleton } from '@/components/impacto-play/hub/HubSkeleton'
 import { StudentHubHero } from '@/components/impacto-play/hub/StudentHubHero'
 import { HubModePortals } from '@/components/impacto-play/hub/HubModePortals'
 import { HubActivityPanels } from '@/components/impacto-play/hub/HubActivityPanels'
-import { DIFFICULTY_META, MODE_META } from '@/components/impacto-play/arena/types'
-import { PLAY_THEMES, type PlayDifficulty, type PlayRoomMode } from '@/lib/impacto-play/types'
+import { TeacherDashboardHub } from '@/components/impacto-play/hub/TeacherDashboardHub'
+import { PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode } from '@/lib/impacto-play/guardianModeClient'
+import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -61,9 +60,12 @@ function formatTurmaSerie(turma?: string, serie?: string) {
 }
 
 function ImpactoPlayHubInner() {
+  const { currentUser } = useApp()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const requestedAlunoId = searchParams?.get('alunoId') || ''
+  const { alunoId: ctxAlunoId, mirrorResponsavelId, withPlayContext } = usePlayContextParams()
+  const requestedAlunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
+  const likelyStaffLoading = Boolean(currentUser) && !isFamilyOrStudent(currentUser) && !requestedAlunoId
 
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
@@ -77,13 +79,8 @@ function ImpactoPlayHubInner() {
   const shownAchievementIdsRef = useRef<Set<string>>(new Set())
 
   const withAlunoParam = useCallback(
-    (href: string) => {
-      if (!requestedAlunoId) return href
-      return href.includes('?')
-        ? `${href}&alunoId=${encodeURIComponent(requestedAlunoId)}`
-        : `${href}?alunoId=${encodeURIComponent(requestedAlunoId)}`
-    },
-    [requestedAlunoId]
+    (href: string) => withPlayContext(href, requestedAlunoId),
+    [withPlayContext, requestedAlunoId]
   )
 
   const loadData = useCallback(
@@ -91,9 +88,7 @@ function ImpactoPlayHubInner() {
       if (!opts?.silent) setLoading(true)
       try {
         const targetId = opts?.alunoOverride ?? requestedAlunoId
-        const url = targetId
-          ? `/api/impacto-play/me?alunoId=${encodeURIComponent(targetId)}`
-          : '/api/impacto-play/me'
+        const url = withPlayContext('/api/impacto-play/me', targetId)
         const res = await apiFetch(url, { cache: 'no-store' })
         if (!res.ok) throw new Error('Falha ao carregar dados do Impacto Play')
         const json = await res.json()
@@ -102,7 +97,7 @@ function ImpactoPlayHubInner() {
         const newlyIds: string[] = Array.isArray(json.newlyUnlockedAchievementIds)
           ? json.newlyUnlockedAchievementIds
           : []
-        if (!opts?.skipAchievementCinematic && !json.actor?.isGuardianReadOnly && newlyIds.length > 0) {
+        if (!opts?.skipAchievementCinematic && !json.actor?.isGuardianReadOnly && !json.actor?.isMirrorSession && newlyIds.length > 0) {
           const freshIds = newlyIds.filter(id => !shownAchievementIdsRef.current.has(id))
           if (freshIds.length > 0) {
             freshIds.forEach(id => shownAchievementIdsRef.current.add(id))
@@ -121,7 +116,7 @@ function ImpactoPlayHubInner() {
         setLoading(false)
       }
     },
-    [requestedAlunoId]
+    [requestedAlunoId, withPlayContext]
   )
 
   useEffect(() => {
@@ -138,6 +133,10 @@ function ImpactoPlayHubInner() {
   }, [loadData])
 
   const handleJoinByPin = async (cleanCode: string) => {
+    if (data?.actor?.isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.')
+      return
+    }
     setJoiningPin(true)
     playSfx.click()
     try {
@@ -158,6 +157,10 @@ function ImpactoPlayHubInner() {
   }
 
   const handleJoinRoom = async (roomId: string) => {
+    if (data?.actor?.isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.')
+      return
+    }
     setJoiningRoomId(roomId)
     playSfx.click()
     try {
@@ -178,6 +181,10 @@ function ImpactoPlayHubInner() {
   }
 
   const handleClaimMission = async (missionId: string) => {
+    if (data?.actor?.isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível resgatar missões pela conta do aluno.')
+      return
+    }
     const missionSnapshot = (data?.missions || []).find((m: any) => m.id === missionId)
     setClaimingMissionId(missionId)
     playSfx.click()
@@ -211,6 +218,7 @@ function ImpactoPlayHubInner() {
       })
 
       await loadData({ silent: true, skipAchievementCinematic: true })
+      notifyPlayHudRefresh()
     } catch (err: any) {
       toast.error(err?.message || 'Não foi possível resgatar a missão.')
     } finally {
@@ -219,7 +227,7 @@ function ImpactoPlayHubInner() {
   }
 
   if (loading || !data) {
-    return <HubSkeleton />
+    return likelyStaffLoading ? <TeacherHubSkeleton /> : <HubSkeleton />
   }
 
   if (data.guardianDisabledByAdmin) {
@@ -242,6 +250,7 @@ function ImpactoPlayHubInner() {
     levelProgress,
     tierInfo,
     playConfigSummary,
+    staffStats,
     missions = [],
     achievements = [],
     recentDuels = [],
@@ -270,7 +279,11 @@ function ImpactoPlayHubInner() {
       playSfx.click()
       try {
         const targetId = actor.playerId || requestedAlunoId
-        await setGuardianPlayMode({ enabled: true, alunoId: targetId })
+        await setGuardianPlayMode({
+          enabled: true,
+          alunoId: targetId,
+          espelharResponsavelId: actor.mirrorGuardianId || mirrorResponsavelId || undefined,
+        })
         playSfx.power()
         toast.success(`Visão de aluno ativada! Agora você pode jogar com ${firstName}.`)
         await loadData({ alunoOverride: targetId, silent: true })
@@ -289,8 +302,8 @@ function ImpactoPlayHubInner() {
           <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-cyan-500/15 blur-3xl pointer-events-none" />
           <div className="absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-violet-600/18 blur-3xl pointer-events-none" />
 
-          <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 text-center sm:text-left">
+          <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-6">
+            <div className="w-full lg:w-auto flex flex-col sm:flex-row items-center sm:items-start gap-5 text-center sm:text-left flex-1 min-w-0">
               <AvatarComposer
                 avatarUrl={profile.selected_avatar_url}
                 backgroundUrl={profile.selected_background_url}
@@ -300,11 +313,11 @@ function ImpactoPlayHubInner() {
                 isFloating
                 interactiveGlow
               />
-              <div className="space-y-2.5">
+              <div className="space-y-2.5 w-full sm:w-auto min-w-0 flex flex-col items-center sm:items-start">
                 <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-xs font-extrabold">
                   <Users size={13} aria-hidden="true" /> Acompanhamento Familiar
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-black text-white play-display leading-tight">
+                <h1 className="text-2xl sm:text-3xl font-black text-white play-display leading-tight play-card-title">
                   {profile.display_name}
                 </h1>
                 <p className="text-sm text-slate-300 font-semibold">{turmaDisplay}</p>
@@ -336,7 +349,7 @@ function ImpactoPlayHubInner() {
                   <select
                     id="hub-guardian-student"
                     value={actor.playerId}
-                    onChange={e => router.push(`/impacto-play?alunoId=${encodeURIComponent(e.target.value)}`)}
+                    onChange={e => router.push(withPlayContext('/impacto-play', e.target.value))}
                     className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold text-white cursor-pointer focus:outline-none focus:border-violet-400"
                   >
                     {linkedStudents.map((s: any) => (
@@ -494,13 +507,13 @@ function ImpactoPlayHubInner() {
               </div>
               <div className="flex items-center gap-3">
                 <Link
-                  href={`/impacto-play/historico?alunoId=${encodeURIComponent(actor.playerId)}`}
+                  href={withAlunoParam('/impacto-play/historico')}
                   className="text-xs font-bold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1"
                 >
                   Histórico <ChevronRight size={14} aria-hidden="true" />
                 </Link>
                 <Link
-                  href={`/impacto-play/duelos?alunoId=${encodeURIComponent(actor.playerId)}`}
+                  href={withAlunoParam('/impacto-play/duelos')}
                   className="text-xs font-bold text-violet-300 hover:text-violet-200 inline-flex items-center gap-1"
                 >
                   Duelos <ChevronRight size={14} aria-hidden="true" />
@@ -563,7 +576,7 @@ function ImpactoPlayHubInner() {
                 </div>
               </div>
               <Link
-                href={`/impacto-play/missoes?alunoId=${encodeURIComponent(actor.playerId)}`}
+                href={withAlunoParam('/impacto-play/missoes')}
                 className="text-xs font-bold text-amber-300 hover:text-amber-200 inline-flex items-center gap-1"
               >
                 Ver todas <ChevronRight size={14} aria-hidden="true" />
@@ -596,6 +609,119 @@ function ImpactoPlayHubInner() {
           </div>
         </div>
 
+        {/* Missões do Período na Visão Família */}
+        {(() => {
+          const getMissionMetrics = (m: any) => {
+            const target = Math.max(1, Number(m.target_count || 1))
+            const current = Math.min(Number(m.current_count || 0), target)
+            const isClaimed = Boolean(m.claimed_at)
+            const isDone = Boolean(m.completed_at) || current >= target
+            const isClaimable = isDone && !isClaimed
+            return { target, current, isClaimed, isDone, isClaimable, pct: Math.min(100, Math.round((current / target) * 100)) }
+          }
+
+          const completedMissionsCount = missions.filter((m: any) => getMissionMetrics(m).isDone).length
+          const claimableMissionsCount = missions.filter((m: any) => getMissionMetrics(m).isClaimable).length
+          const claimedMissionsCount = missions.filter((m: any) => getMissionMetrics(m).isClaimed).length
+
+          const sortedFamilyMissions = [...missions].sort((a: any, b: any) => {
+            const ma = getMissionMetrics(a)
+            const mb = getMissionMetrics(b)
+            const rankA = ma.isClaimable ? 0 : ma.isClaimed ? 1 : 2
+            const rankB = mb.isClaimable ? 0 : mb.isClaimed ? 1 : 2
+            if (rankA !== rankB) return rankA - rankB
+            return mb.pct - ma.pct
+          })
+
+          return (
+            <div className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
+                    <Target size={18} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-black text-white play-display">Missões do Período</h2>
+                    <p className="text-xs text-slate-400">
+                      {completedMissionsCount} de {missions.length} concluídas
+                      {claimedMissionsCount > 0 ? ` • ${claimedMissionsCount} resgatada${claimedMissionsCount === 1 ? '' : 's'}` : ''}
+                      {claimableMissionsCount > 0 ? ` • ${claimableMissionsCount} pronta${claimableMissionsCount === 1 ? '' : 's'} para o aluno resgatar` : ''}
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href={`/impacto-play/missoes?alunoId=${encodeURIComponent(actor.playerId)}`}
+                  className="text-xs font-bold text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1"
+                >
+                  Ver missões <ChevronRight size={14} aria-hidden="true" />
+                </Link>
+              </div>
+
+              {sortedFamilyMissions.length === 0 ? (
+                <div className="rounded-2xl play-subcard p-6 text-center text-xs text-slate-300">
+                  Nenhuma missão ativa no momento.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                  {sortedFamilyMissions.slice(0, 4).map((m: any) => {
+                    const { target, current, isClaimed, isClaimable, pct } = getMissionMetrics(m)
+                    return (
+                      <div
+                        key={m.id}
+                        className={`p-3.5 rounded-2xl border flex flex-col justify-between gap-2.5 ${
+                          isClaimable
+                            ? 'bg-emerald-500/15 border-emerald-400/45'
+                            : isClaimed
+                              ? 'play-subcard border-emerald-400/25'
+                              : 'play-subcard'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
+                              {m.type === 'daily' ? 'Diária' : m.type === 'weekly' ? 'Semanal' : 'Épica'}
+                            </span>
+                            {isClaimed ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-300">
+                                <CheckCircle2 size={11} aria-hidden="true" /> Feita
+                              </span>
+                            ) : isClaimable ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-black text-cyan-200">
+                                <Gift size={11} aria-hidden="true" /> Pronta
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold text-slate-300 tabular-nums">
+                                {current}/{target}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-black text-white leading-snug">{m.title}</div>
+                          <p className="text-[11px] text-slate-300 leading-snug line-clamp-2">{m.description}</p>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="h-1.5 w-full rounded-full bg-slate-950/85 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                isClaimed || isClaimable
+                                  ? 'bg-gradient-to-r from-emerald-400 to-cyan-400'
+                                  : 'bg-gradient-to-r from-violet-500 to-fuchsia-400'
+                              }`}
+                              style={{ width: `${Math.max(pct > 0 ? 5 : 0, pct)}%` }}
+                            />
+                          </div>
+                          <div className="text-[10px] font-bold text-slate-300 tabular-nums text-right">
+                            {current}/{target}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )
+        })()}
+
         <TiersAndLevelsModal
           open={showTiersModal}
           wins={profile.duel_wins || 0}
@@ -613,235 +739,41 @@ function ImpactoPlayHubInner() {
   // VISÃO DO PROFESSOR / STAFF
   // ──────────────────────────────────────────────────────────────────────────
   if (isStaff) {
-    const activeEvent = playConfigSummary?.event?.active ? playConfigSummary.event : null
-    const xpRate = playConfigSummary?.xpAdjustPct ?? 0
-    const coinsRate = playConfigSummary?.coinsAdjustPct ?? 0
-
-    const staffTools = [
-      ...(isAdmin
-        ? [
-            {
-              href: '/impacto-play/configuracoes',
-              title: 'Configurações & Economia',
-              desc: 'Ajuste XP e Moedas em %, ative eventos multiplicadores, controle modos e premie turmas.',
-              icon: <Settings size={21} className="md:w-6 md:h-6" aria-hidden="true" />,
-              iconClass: 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/25',
-              desktopTopBorder: 'md:border-t-cyan-400/80',
-            },
-          ]
-        : []),
-      {
-        href: '/impacto-play/professor',
-        title: 'Arena Ao Vivo da Turma',
-        desc: 'Projete o PIN e QR Code na lousa. Os alunos respondem no celular e o pódio atualiza ao vivo.',
-        icon: <Tv size={21} className="md:w-6 md:h-6" aria-hidden="true" />,
-        iconClass: 'bg-violet-500/20 text-violet-300 border border-violet-400/25',
-        desktopTopBorder: 'md:border-t-violet-400/60',
-      },
-      {
-        href: '/impacto-play/banco',
-        title: 'Banco de Questões Unificado',
-        desc: 'Reúne questões da IA, Simulados e Manuais para editar, filtrar e reutilizar economizando tokens.',
-        icon: <Library size={21} className="md:w-6 md:h-6" aria-hidden="true" />,
-        iconClass: 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/25',
-        desktopTopBorder: 'md:border-t-cyan-400/60',
-      },
-      {
-        href: '/impacto-play/professor?tab=importar',
-        title: 'Importar de Simulados',
-        desc: 'Reaproveite questões já cadastradas em Simulados e Provas diretamente nas batalhas dos alunos.',
-        icon: <BookOpen size={21} className="md:w-6 md:h-6" aria-hidden="true" />,
-        iconClass: 'bg-indigo-500/20 text-indigo-300 border border-indigo-400/25',
-        desktopTopBorder: 'md:border-t-indigo-400/60',
-      },
-      {
-        href: '/impacto-play/professor?tab=ia',
-        title: 'Gerar Questões com IA',
-        desc: 'Crie lotes inéditos alinhados à BNCC com Gemini IA e alimente automaticamente o banco.',
-        icon: <Sparkles size={21} className="md:w-6 md:h-6" aria-hidden="true" />,
-        iconClass: 'bg-pink-500/20 text-pink-300 border border-pink-400/25',
-        desktopTopBorder: 'md:border-t-pink-400/60',
-      },
-      {
-        href: '/impacto-play/historico',
-        title: 'Histórico das Salas',
-        desc: 'Veja participantes, pontuações, vencedores e o relatório completo de perguntas e respostas.',
-        icon: <History size={21} className="md:w-6 md:h-6" aria-hidden="true" />,
-        iconClass: 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/25',
-        desktopTopBorder: 'md:border-t-emerald-400/60',
-      },
-      {
-        href: '/impacto-play/ranking',
-        title: 'Ranking & Engajamento',
-        desc: 'Acompanhe os estudantes mais engajados por XP, sequência de estudos e vitórias na escola.',
-        icon: <Trophy size={21} className="md:w-6 md:h-6" aria-hidden="true" />,
-        iconClass: 'bg-amber-500/20 text-amber-300 border border-amber-400/25',
-        desktopTopBorder: 'md:border-t-amber-400/60',
-      },
-    ]
-
     return (
-      <div className="space-y-4 sm:space-y-8">
-        <header className="play-card rounded-2xl sm:rounded-[2rem] p-4 sm:p-8 relative overflow-hidden border border-white/15">
-          <div aria-hidden="true" className="play-arena-grid-bg pointer-events-none absolute inset-0 opacity-30" />
-          <div className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-violet-600/20 blur-3xl" />
-
-          <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 sm:gap-6">
-            <div className="space-y-2">
-              <div className="play-pill-balance items-center">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-violet-500/20 border border-violet-400/35 text-violet-200 text-[11px] sm:text-xs font-extrabold">
-                  <ShieldCheck size={12} aria-hidden="true" /> {isAdmin ? 'Administração • Impacto Play' : 'Central Docente • Impacto Play'}
-                </div>
-                {activeEvent && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] sm:text-xs font-black">
-                    <Sparkles size={11} /> {activeEvent.name} (+{activeEvent.xpBonusPct}% XP / +{activeEvent.coinsBonusPct}% 🪙)
-                  </span>
-                )}
-                {(xpRate !== 0 || coinsRate !== 0) && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-[11px] sm:text-xs font-extrabold">
-                    Taxa Global: {xpRate >= 0 ? `+${xpRate}` : xpRate}% XP • {coinsRate >= 0 ? `+${coinsRate}` : coinsRate}% 🪙
-                  </span>
-                )}
-              </div>
-              <h1 className="text-2xl sm:text-4xl font-black text-white play-display play-card-title">
-                Olá, <span className="play-text-gradient">{actor.displayName.split(' ')[0]}</span>! 🎮
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed play-card-desc">
-                Crie arenas ao vivo estilo Kahoot com QR Code para projetar em sala, importe questões do Banco de Simulados ou gere quizzes inéditos com IA BNCC.
-              </p>
-            </div>
-            <div className="flex items-center gap-2.5 w-full lg:w-auto shrink-0">
-              {isAdmin && (
-                <Link
-                  href="/impacto-play/configuracoes"
-                  onClick={() => playSfx.click()}
-                  className="px-3.5 py-3 sm:px-5 sm:py-4 rounded-xl sm:rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/40 text-cyan-200 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all shrink-0 whitespace-nowrap"
-                >
-                  <Settings size={16} className="sm:w-[18px] sm:h-[18px]" aria-hidden="true" />
-                  <span className="sm:hidden">Config.</span>
-                  <span className="hidden sm:inline">CONFIGURAÇÕES</span>
-                </Link>
-              )}
-              <Link
-                href="/impacto-play/professor"
-                onClick={() => playSfx.click()}
-                className="play-power-sheen flex-1 lg:flex-initial px-4 py-3 sm:px-6 sm:py-4 rounded-xl sm:rounded-2xl bg-gradient-to-r from-violet-600 via-purple-600 to-pink-600 hover:brightness-110 text-white font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-xl shadow-violet-900/40 transition-all whitespace-nowrap"
-              >
-                <Tv size={17} className="sm:w-[19px] sm:h-[19px]" aria-hidden="true" />
-                <span>CRIAR ARENA KAHOOT</span>
-                <ArrowRight size={15} className="sm:w-[17px] sm:h-[17px]" aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-        </header>
-
-        <section aria-label="Ferramentas da Arena" className="space-y-2.5 md:space-y-0">
-          <div className="flex items-center justify-between px-1 md:hidden">
-            <h2 className="text-[11px] font-black uppercase tracking-widest text-slate-400">
-              Ferramentas da Arena
-            </h2>
-            <span className="text-[11px] font-bold text-slate-400 tabular-nums">
-              {staffTools.length} acessos
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-5">
-            {staffTools.map(tool => (
-              <Link
-                key={tool.href}
-                href={tool.href}
-                onClick={() => playSfx.click()}
-                className={`play-card play-card-hover group rounded-2xl md:rounded-3xl p-3.5 md:p-6 flex flex-row md:flex-col items-center md:items-start gap-3.5 md:gap-0 md:space-y-3 border border-white/12 md:border-t-2 ${tool.desktopTopBorder}`}
-              >
-                <div className={`w-11 h-11 md:w-12 md:h-12 rounded-xl md:rounded-2xl flex items-center justify-center shrink-0 ${tool.iconClass}`}>
-                  {tool.icon}
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5 md:space-y-1.5">
-                  <h2 className="text-[15px] md:text-lg font-black text-white play-display leading-snug play-card-title">
-                    {tool.title}
-                  </h2>
-                  <p className="text-[11px] md:text-xs text-slate-300/90 leading-snug md:leading-relaxed line-clamp-2 md:line-clamp-none play-card-desc">
-                    {tool.desc}
-                  </p>
-                </div>
-                <ChevronRight
-                  size={17}
-                  className="text-slate-400 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0 md:hidden"
-                  aria-hidden="true"
-                />
-              </Link>
-            ))}
-          </div>
-        </section>
-
-        {/* Salas Ao Vivo Abertas */}
-        <div className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3 sm:space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base sm:text-lg font-black text-white play-display">
-              Salas Ativas Agora ({openRooms.length})
-            </h2>
-            <Link href="/impacto-play/arena" className="text-xs font-bold text-violet-300 hover:underline">
-              Ver Lobby Completo →
-            </Link>
-          </div>
-          {openRooms.length === 0 ? (
-            <p className="text-xs sm:text-sm text-slate-300 py-2 sm:py-4">Nenhuma sala ao vivo em andamento no momento.</p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
-              {openRooms.map((r: any) => {
-                const modeMeta = MODE_META[(r.mode as PlayRoomMode) || '1v1'] || MODE_META['1v1']
-                const diffMeta = DIFFICULTY_META[(r.difficulty as PlayDifficulty) || 'medium'] || DIFFICULTY_META.medium
-                const themeObj = PLAY_THEMES.find(t => t.id === r.theme)
-                const canOpenTelao = r.mode === 'classroom' && r.host_player_id === actor.playerId
-                const cardBody = (
-                  <>
-                    <div className="min-w-0 space-y-1">
-                      <div className="text-xs font-black text-violet-300 uppercase truncate">
-                        {modeMeta.emoji} {modeMeta.label} {r.code ? `• PIN ${r.code}` : ''}
-                      </div>
-                      <div className="text-sm font-bold text-white truncate">
-                        {r.title || themeObj?.label || r.theme}
-                      </div>
-                      <div className="text-[11px] text-slate-300 truncate">
-                        Host: {r.host_name} • {diffMeta.label}
-                      </div>
-                    </div>
-                    {canOpenTelao && <ArrowRight size={16} className="text-slate-300 shrink-0" aria-hidden="true" />}
-                  </>
-                )
-                return canOpenTelao ? (
-                  <Link
-                    key={r.id}
-                    href={`/impacto-play/arena/${r.id}`}
-                    className="p-3 sm:p-4 rounded-xl sm:rounded-2xl play-subcard hover:border-violet-400/50 transition-all flex items-center justify-between gap-3"
-                  >
-                    {cardBody}
-                  </Link>
-                ) : (
-                  <div
-                    key={r.id}
-                    className="p-3 sm:p-4 rounded-xl sm:rounded-2xl play-subcard flex items-center justify-between gap-3"
-                  >
-                    {cardBody}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+      <TeacherDashboardHub
+        actor={actor}
+        isAdmin={isAdmin}
+        playConfigSummary={playConfigSummary}
+        staffStats={staffStats}
+        initialRooms={openRooms}
+        onReloadHub={() => loadData({ silent: true })}
+      />
     )
   }
 
   // ──────────────────────────────────────────────────────────────────────────
   // VISÃO PRINCIPAL DO ALUNO (ARENA GAMER)
   // ──────────────────────────────────────────────────────────────────────────
-  const pendingDuelsCount = recentDuels.filter(
-    (d: any) => d.status === 'pending' && d.challenged_id === actor.playerId
-  ).length
-  const claimableMissionsCount = missions.filter(
-    (m: any) => (m.current_count || 0) >= (m.target_count || 1) && !m.claimed_at
-  ).length
+  const sidebarCounts = data.sidebarCounts
+  const pendingDuelsCount =
+    typeof sidebarCounts?.pendingDuelsCount === 'number'
+      ? sidebarCounts.pendingDuelsCount
+      : recentDuels.filter(
+          (d: any) =>
+            d.mode === 'challenge' &&
+            !['completed', 'declined', 'expired', 'cancelled'].includes(d.status) &&
+            (d.challenger_id === actor.playerId ? !d.challenger_turn_completed : d.challenged_id === actor.playerId ? !d.challenged_turn_completed : false)
+        ).length
+  const claimableMissionsCount =
+    typeof sidebarCounts?.claimableMissionsCount === 'number'
+      ? sidebarCounts.claimableMissionsCount
+      : missions.filter(
+          (m: any) =>
+            (Boolean(m.completed_at) || (m.current_count || 0) >= (m.target_count || 1)) &&
+            !m.claimed_at
+        ).length
+  const openRoomsCount =
+    typeof sidebarCounts?.openRoomsCount === 'number' ? sidebarCounts.openRoomsCount : openRooms.length
   const activeEvent = playConfigSummary?.event?.active ? playConfigSummary.event : null
 
   return (
@@ -883,7 +815,7 @@ function ImpactoPlayHubInner() {
       />
 
       <HubModePortals
-        openRoomsCount={openRooms.length}
+        openRoomsCount={openRoomsCount}
         pendingDuelsCount={pendingDuelsCount}
         coins={Number(profile.coins || 0)}
         tierName={tierInfo?.tier?.name || 'Bronze'}

@@ -134,3 +134,4 @@ ocorrencias_log.txt
 *.backup
 *.backup.*
 
+.capy3d-harness/

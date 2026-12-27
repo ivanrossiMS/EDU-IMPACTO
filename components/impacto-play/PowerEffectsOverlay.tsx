@@ -941,7 +941,8 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -18, scale: 0.92 }}
             transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-            className="fixed top-5 left-1/2 -translate-x-1/2 z-[96] pointer-events-none px-4 w-full max-w-md flex justify-center"
+            style={{ top: 'max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem))' }}
+            className="fixed left-1/2 -translate-x-1/2 z-[96] pointer-events-none px-4 w-full max-w-md flex justify-center"
           >
             <div className="px-5 py-2.5 rounded-full bg-slate-950/95 border border-amber-400/70 shadow-[0_0_36px_rgba(251,191,36,0.5)] text-xs sm:text-sm font-black text-white text-center backdrop-blur-xl">
               {bannerMessage}

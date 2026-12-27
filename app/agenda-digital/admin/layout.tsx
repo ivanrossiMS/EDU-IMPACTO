@@ -11,6 +11,7 @@ import { LoadingGlass } from '@/components/LoadingGlass'
 import { hideSplashScreen } from '@/lib/capacitor/splash'
 import { useEquipeMenuPermissions } from '@/lib/agenda/useEquipeMenuPermissions'
 import { getAdminPageKeyFromPath } from '@/lib/agenda/equipePerfis'
+import { clearPlayMirrorCookies } from '@/lib/impacto-play/guardianModeClient'
 
 const SECTION_LABELS: Record<string, { title: string; subtitle: string }> = {
   '/agenda-digital/admin': { title: 'Painel de Controle', subtitle: 'Visão executiva e operacional em tempo real' },
@@ -58,6 +59,7 @@ export default function AgendaDigitalAdminLayout({
 
   useEffect(() => {
     if (!hydrated) return;
+    clearPlayMirrorCookies();
     if (!currentUser) {
       router.replace('/login')
       return;

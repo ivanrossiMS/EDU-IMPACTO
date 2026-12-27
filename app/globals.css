@@ -1328,12 +1328,6 @@ select option {
   .search-input { width: 100% !important; min-height: 48px !important; font-size: 16px !important; }
   .search-input:focus { width: 100% !important; }
   
-  /* Conversão de Flex Horizontal para Empilhamento Vertical em forms */
-  .flex.items-end.gap-4, .flex.gap-4 { 
-    flex-direction: column !important; 
-    align-items: stretch !important;
-    gap: 16px !important;
-  }
   /* Exceções para manter coisas lado a lado se necessário (ex: botões de rádio ou ícones) */
   .flex-row-mobile { flex-direction: row !important; align-items: center !important; }
 }

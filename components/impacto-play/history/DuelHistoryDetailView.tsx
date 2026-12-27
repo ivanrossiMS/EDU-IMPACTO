@@ -22,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber } from '@/components/impacto-play/DuelResultCinematic'
 import {
@@ -76,6 +77,7 @@ export function DuelHistoryDetailView({
 }: DuelHistoryDetailViewProps) {
   const reducedMotion = useReducedMotion()
 
+  const { withPlayContext } = usePlayContextParams()
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [inProgressSummary, setInProgressSummary] = useState<any>(null)
@@ -94,11 +96,10 @@ export function DuelHistoryDetailView({
     setLoading(true)
     setErrorMsg(null)
     try {
-      const qs = new URLSearchParams({ kind: 'duel' })
-      if (alunoId) qs.set('alunoId', alunoId)
-      const res = await apiFetch(`/api/impacto-play/history/${duelId}?${qs.toString()}`, {
-        cache: 'no-store',
-      })
+      const res = await apiFetch(
+        withPlayContext(`/api/impacto-play/history/${duelId}?kind=duel`, alunoId),
+        { cache: 'no-store' }
+      )
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Erro ao carregar detalhes da partida.')
 
@@ -115,7 +116,7 @@ export function DuelHistoryDetailView({
     } finally {
       setLoading(false)
     }
-  }, [duelId, alunoId])
+  }, [duelId, alunoId, withPlayContext])
 
   useEffect(() => {
     void loadDetail()
@@ -149,8 +150,8 @@ export function DuelHistoryDetailView({
     const themeObj = PLAY_THEMES.find(t => t.id === inProgressSummary.theme) || PLAY_THEMES[0]
     const duelHref =
       inProgressSummary.mode === 'solo'
-        ? `/impacto-play/solo${alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''}`
-        : `/impacto-play/duelos/${duelId}${alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''}`
+        ? withPlayContext('/impacto-play/solo', alunoId)
+        : withPlayContext(`/impacto-play/duelos/${duelId}`, alunoId)
 
     return (
       <div className="play-card rounded-3xl p-8 sm:p-10 text-center space-y-5 max-w-lg mx-auto mt-8 border border-amber-400/35">
@@ -218,40 +219,43 @@ export function DuelHistoryDetailView({
   return (
     <div className="space-y-6">
       {/* Top Bar */}
-      <div className="play-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-white/12">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <Link
-            href={backHref}
-            onClick={() => playSfx.click()}
-            className="px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-100 inline-flex items-center gap-1.5 transition-colors"
-          >
-            <ArrowLeft size={14} aria-hidden="true" />
-            <span>{backLabel}</span>
-          </Link>
+      <div className="play-card rounded-2xl px-4 py-3 flex items-start justify-between gap-3 border border-white/12">
+        <div className="space-y-2 min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-black uppercase ${
+                isSolo
+                  ? 'bg-cyan-500/18 border-cyan-400/40 text-cyan-200'
+                  : 'bg-rose-500/18 border-rose-400/40 text-rose-200'
+              }`}
+            >
+              {isSolo ? '⚡ Treino Solo' : '⚔️ Duelo 1v1'}
+            </span>
 
-          <span
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-black uppercase ${
-              isSolo
-                ? 'bg-cyan-500/18 border-cyan-400/40 text-cyan-200'
-                : 'bg-rose-500/18 border-rose-400/40 text-rose-200'
-            }`}
-          >
-            {isSolo ? '⚡ Treino Solo' : '⚔️ Duelo 1v1'}
-          </span>
+            <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 border border-white/12 text-xs font-bold text-slate-200">
+              {themeObj.emoji} {themeObj.label}
+            </span>
 
-          <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 border border-white/12 text-xs font-bold text-slate-200">
-            {themeObj.emoji} {themeObj.label}
-          </span>
+            <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${diffMeta.cls}`}>
+              {diffMeta.label}
+            </span>
+          </div>
 
-          <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${diffMeta.cls}`}>
-            {diffMeta.label}
+          <span className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+            <Calendar size={13} className="text-cyan-300" aria-hidden="true" />
+            {formatDateTimePt(duel.completedAt || duel.createdAt)}
           </span>
         </div>
 
-        <span className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
-          <Calendar size={13} className="text-cyan-300" aria-hidden="true" />
-          {formatDateTimePt(duel.completedAt || duel.createdAt)}
-        </span>
+        <Link
+          href={backHref}
+          onClick={() => playSfx.click()}
+          aria-label={backLabel || 'Fechar'}
+          title="Fechar"
+          className="h-9 w-9 sm:h-10 sm:w-10 rounded-[12px] bg-white/14 hover:bg-rose-500/30 border border-white/30 hover:border-rose-400/60 text-white hover:text-rose-100 inline-flex items-center justify-center shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.3)] transition-all"
+        >
+          <X size={18} strokeWidth={2.75} aria-hidden="true" />
+        </Link>
       </div>
 
       {/* Hero Overview Card */}

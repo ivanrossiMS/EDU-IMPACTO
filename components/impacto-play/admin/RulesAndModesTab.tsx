@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { Eye, Lock, ShieldCheck, Sliders, Sparkles, Swords, Trophy, Users, Zap } from 'lucide-react'
+import { Bell, Clock, Eye, Lock, Moon, ShieldCheck, Sliders, Sparkles, Swords, Trophy, Tv, Users, Zap } from 'lucide-react'
 import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import type { ImpactoPlayConfig } from '@/lib/impacto-play/playConfig'
@@ -13,13 +13,20 @@ interface RulesAndModesTabProps {
 }
 
 export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onChange }) => {
-  const { rules } = config
+  const { rules, push } = config
 
   const updateRule = <K extends keyof ImpactoPlayConfig['rules']>(
     key: K,
     value: ImpactoPlayConfig['rules'][K]
   ) => {
     onChange(prev => ({ ...prev, rules: { ...prev.rules, [key]: value } }))
+  }
+
+  const updatePush = <K extends keyof ImpactoPlayConfig['push']>(
+    key: K,
+    value: ImpactoPlayConfig['push'][K]
+  ) => {
+    onChange(prev => ({ ...prev, push: { ...prev.push, [key]: value } }))
   }
 
   const togglePower = (pid: PlayPowerType) => {
@@ -267,6 +274,146 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
               <option value={45}>45 segundos (Reflexivo)</option>
               <option value={60}>60 segundos (Avançado)</option>
             </select>
+          </div>
+        </div>
+      </section>
+
+      {/* OneSignal Push Notifications Governance */}
+      <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-white play-display flex items-center gap-2">
+              <Bell size={18} className="text-cyan-300" />
+              Notificações Push (OneSignal)
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Controle os alertas push do Impacto Play. Alertas de <strong className="text-cyan-200">Arena da Turma</strong> são enviados apenas para contas de alunos e nunca para responsáveis.
+            </p>
+          </div>
+
+          <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900/90 border border-white/15 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={push.enabled}
+              onChange={e => updatePush('enabled', e.target.checked)}
+              className="w-4 h-4 accent-cyan-400 cursor-pointer"
+            />
+            <span className="text-xs font-black text-white">Ativar Push do Impacto Play</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
+          {(
+            [
+              {
+                key: 'classroomRoomsEnabled',
+                title: 'Arena da Turma (Somente Alunos)',
+                desc: 'Notifica alunos da turma quando o professor abre uma Arena Kahoot. Responsáveis nunca recebem.',
+                icon: <Tv size={16} className="text-rose-300" />,
+              },
+              {
+                key: 'pvpRoomJoinEnabled',
+                title: 'Adversário na Sala 1v1 / 2v2',
+                desc: 'Avisa apenas o criador da sala quando um colega entra para jogar.',
+                icon: <Users size={16} className="text-violet-300" />,
+              },
+              {
+                key: 'duelsEnabled',
+                title: 'Duelos 1v1 (Convite, Turno e Placar)',
+                desc: 'Avisa novos desafios, quando for a vez de jogar e o resultado final.',
+                icon: <Swords size={16} className="text-fuchsia-300" />,
+              },
+              {
+                key: 'missionsAndStreakEnabled',
+                title: 'Lembrete de Missões & Ofensiva',
+                desc: 'Envia 1 lembrete diário (fora do horário silencioso) se houver recompensas prontas ou streak em risco.',
+                icon: <Sparkles size={16} className="text-emerald-300" />,
+              },
+              {
+                key: 'eventsAndBonusesEnabled',
+                title: 'Eventos Boost & Bônus em Lote',
+                desc: 'Comunica quando a escola ativa Evento XP/Moedas ou premia uma turma.',
+                icon: <Zap size={16} className="text-amber-300" />,
+              },
+              {
+                key: 'includeGuardians',
+                title: 'Enviar Duelos/Missões aos Responsáveis',
+                desc: 'Quando ativo, pais também acompanham duelos, missões e bônus (Arena da Turma permanece exclusiva dos alunos).',
+                icon: <ShieldCheck size={16} className="text-cyan-300" />,
+              },
+            ] as const
+          ).map(item => {
+            const checked = Boolean(push[item.key])
+            return (
+              <label
+                key={item.key}
+                className={cn(
+                  'rounded-2xl p-3 sm:p-4 border flex items-start justify-between gap-3 cursor-pointer transition-colors',
+                  !push.enabled && 'opacity-50 pointer-events-none',
+                  checked
+                    ? 'play-subcard border-cyan-400/35'
+                    : 'bg-slate-950/60 border-white/10 opacity-85'
+                )}
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="text-xs font-black text-white flex items-center gap-1.5">
+                    {item.icon}
+                    <span>{item.title}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug">{item.desc}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!push.enabled}
+                  checked={checked}
+                  onChange={e => updatePush(item.key, e.target.checked)}
+                  className="w-4 h-4 mt-0.5 shrink-0 accent-cyan-400 cursor-pointer"
+                />
+              </label>
+            )
+          })}
+        </div>
+
+        {/* Quiet Hours */}
+        <div className="play-subcard rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-white/12">
+          <label className="inline-flex items-start sm:items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!push.enabled}
+              checked={push.quietHoursEnabled}
+              onChange={e => updatePush('quietHoursEnabled', e.target.checked)}
+              className="w-4 h-4 mt-0.5 sm:mt-0 accent-violet-400 cursor-pointer"
+            />
+            <div>
+              <div className="text-xs font-black text-white flex items-center gap-1.5">
+                <Moon size={14} className="text-violet-300" />
+                <span>Horário Silencioso para Lembretes Diários</span>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                Evita lembretes automáticos de missões e ofensiva durante a noite/madrugada (fuso da escola).
+              </p>
+            </div>
+          </label>
+
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-200 shrink-0">
+            <Clock size={14} className="text-cyan-300" />
+            <input
+              type="time"
+              aria-label="Início do horário silencioso"
+              disabled={!push.enabled || !push.quietHoursEnabled}
+              value={push.quietHoursStart}
+              onChange={e => updatePush('quietHoursStart', e.target.value)}
+              className="rounded-xl px-2.5 py-1.5 text-xs font-bold"
+            />
+            <span className="text-slate-400">até</span>
+            <input
+              type="time"
+              aria-label="Fim do horário silencioso"
+              disabled={!push.enabled || !push.quietHoursEnabled}
+              value={push.quietHoursEnd}
+              onChange={e => updatePush('quietHoursEnd', e.target.value)}
+              className="rounded-xl px-2.5 py-1.5 text-xs font-bold"
+            />
           </div>
         </div>
       </section>

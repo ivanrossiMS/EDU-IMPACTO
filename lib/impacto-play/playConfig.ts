@@ -49,6 +49,19 @@ export interface PlayGameplayRulesConfig {
   restrictDuelsToSameGrade: boolean
 }
 
+export interface PlayPushConfig {
+  enabled: boolean
+  classroomRoomsEnabled: boolean
+  pvpRoomJoinEnabled: boolean
+  duelsEnabled: boolean
+  missionsAndStreakEnabled: boolean
+  eventsAndBonusesEnabled: boolean
+  includeGuardians: boolean
+  quietHoursEnabled: boolean
+  quietHoursStart: string
+  quietHoursEnd: string
+}
+
 export interface ImpactoPlayConfig {
   xpAdjustPct: number
   coinsAdjustPct: number
@@ -64,6 +77,7 @@ export interface ImpactoPlayConfig {
   forfeitXp: number
   event: PlayBoostEventConfig
   rules: PlayGameplayRulesConfig
+  push: PlayPushConfig
   updatedAt?: string
   updatedByName?: string
 }
@@ -135,6 +149,18 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       defaultTimePerQuestion: 30,
       restrictDuelsToSameGrade: false,
     },
+    push: {
+      enabled: true,
+      classroomRoomsEnabled: true,
+      pvpRoomJoinEnabled: true,
+      duelsEnabled: true,
+      missionsAndStreakEnabled: true,
+      eventsAndBonusesEnabled: true,
+      includeGuardians: true,
+      quietHoursEnabled: true,
+      quietHoursStart: '21:00',
+      quietHoursEnd: '07:30',
+    },
   }
 }
 
@@ -187,6 +213,16 @@ function normalizeIsoOrNull(val: unknown): string | null {
   return new Date(parsed).toISOString()
 }
 
+function normalizeTimeHHMM(val: unknown, fallback: string): string {
+  if (typeof val !== 'string') return fallback
+  const m = val.trim().match(/^(\d{1,2}):(\d{2})$/)
+  if (!m) return fallback
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallback
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+}
+
 export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
   const def = createDefaultImpactoPlayConfig()
   const src = raw && typeof raw === 'object' ? raw : {}
@@ -235,6 +271,8 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
   const rawTime = Number(rawRules.defaultTimePerQuestion)
   const defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60 =
     rawTime === 15 || rawTime === 20 || rawTime === 45 || rawTime === 60 ? rawTime : 30
+
+  const rawPush = src.push && typeof src.push === 'object' ? src.push : {}
 
   return {
     xpAdjustPct: clampInt(src.xpAdjustPct, MIN_REWARD_ADJUST_PCT, MAX_REWARD_ADJUST_PCT, def.xpAdjustPct),
@@ -285,6 +323,18 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       defaultQuestionCount,
       defaultTimePerQuestion,
       restrictDuelsToSameGrade: Boolean(rawRules.restrictDuelsToSameGrade),
+    },
+    push: {
+      enabled: rawPush.enabled !== false,
+      classroomRoomsEnabled: rawPush.classroomRoomsEnabled !== false,
+      pvpRoomJoinEnabled: rawPush.pvpRoomJoinEnabled !== false,
+      duelsEnabled: rawPush.duelsEnabled !== false,
+      missionsAndStreakEnabled: rawPush.missionsAndStreakEnabled !== false,
+      eventsAndBonusesEnabled: rawPush.eventsAndBonusesEnabled !== false,
+      includeGuardians: rawPush.includeGuardians !== false,
+      quietHoursEnabled: rawPush.quietHoursEnabled !== false,
+      quietHoursStart: normalizeTimeHHMM(rawPush.quietHoursStart, def.push.quietHoursStart),
+      quietHoursEnd: normalizeTimeHHMM(rawPush.quietHoursEnd, def.push.quietHoursEnd),
     },
     updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : undefined,
     updatedByName: typeof src.updatedByName === 'string' ? src.updatedByName : undefined,

@@ -19,6 +19,7 @@ import {
   Swords,
   Target,
   Trophy,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react'
@@ -59,6 +60,7 @@ import {
   QuestionAuraLayer,
   usePowerVfx,
 } from '@/components/impacto-play/PowerEffectsOverlay'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import {
@@ -108,10 +110,10 @@ function TurnDuelGameInner() {
   const { duelId } = useParams<{ duelId: string }>()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const alunoId = searchParams?.get('alunoId') || ''
-  const qSuffix = alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''
-  const backUrl = `/impacto-play/duelos${qSuffix}`
-  const soloUrl = `/impacto-play/solo${qSuffix}`
+  const { alunoId: ctxAlunoId, withPlayContext } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
+  const backUrl = withPlayContext('/impacto-play/duelos', alunoId)
+  const soloUrl = withPlayContext('/impacto-play/solo', alunoId)
 
   const [loading, setLoading] = useState(true)
   const [duel, setDuel] = useState<any>(null)
@@ -120,6 +122,7 @@ function TurnDuelGameInner() {
   const [hasReserve, setHasReserve] = useState(false)
   const [myPlayerId, setMyPlayerId] = useState('')
   const [isReadOnly, setIsReadOnly] = useState(false)
+  const [isMirrorSession, setIsMirrorSession] = useState(false)
   const [challengerProfile, setChallengerProfile] = useState<DuelPlayerProfile | null>(null)
   const [challengedProfile, setChallengedProfile] = useState<DuelPlayerProfile | null>(null)
   const [rewardsConfig, setRewardsConfig] = useState<any>(null)
@@ -216,7 +219,8 @@ function TurnDuelGameInner() {
     setReserveQuestion(json.reserveQuestion || null)
     setHasReserve(Boolean(json.hasReserve))
     setMyPlayerId(pid)
-    setIsReadOnly(Boolean(json.isReadOnly))
+    setIsReadOnly(Boolean(json.isReadOnly) || Boolean(json.isMirrorSession))
+    setIsMirrorSession(Boolean(json.isMirrorSession))
     setChallengerProfile(json.challengerProfile || null)
     setChallengedProfile(json.challengedProfile || null)
     setRewardsConfig(json.rewards || null)
@@ -255,7 +259,7 @@ function TurnDuelGameInner() {
     async (silent = false, preserveActiveMatch = false) => {
       if (!silent) setLoading(true)
       try {
-        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, { cache: 'no-store' })
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), { cache: 'no-store' })
         if (!res.ok) {
           toast.error('Duelo não encontrado.')
           router.push(backUrl)
@@ -269,7 +273,7 @@ function TurnDuelGameInner() {
         if (!silent) setLoading(false)
       }
     },
-    [applyLoadedPayload, backUrl, duelId, qSuffix, router]
+    [applyLoadedPayload, backUrl, duelId, alunoId, withPlayContext, router]
   )
 
   useEffect(() => {
@@ -417,7 +421,7 @@ function TurnDuelGameInner() {
           : Math.max(1, Math.min(TIME_PER_QUESTION, maxTimeForQ - timeLeft))
 
       try {
-        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -502,7 +506,8 @@ function TurnDuelGameInner() {
       maxTimeForQ,
       myTurnDone,
       qIdx,
-      qSuffix,
+      alunoId,
+      withPlayContext,
       questions,
       secondChanceArmed,
       shieldActive,
@@ -662,7 +667,7 @@ function TurnDuelGameInner() {
       }
 
       if (powerId === 'dica') {
-        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'power_hint', questionId: q.id }),
@@ -679,7 +684,7 @@ function TurnDuelGameInner() {
       }
 
       if (powerId === 'eliminate') {
-        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -704,7 +709,7 @@ function TurnDuelGameInner() {
           toast.error('Sem questão reserva disponível neste duelo.')
           return
         }
-        const res = await apiFetch(`/api/impacto-play/duels/${duelId}${qSuffix}`, {
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'power_swap' }),
@@ -939,18 +944,59 @@ function TurnDuelGameInner() {
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
-          className="play-card rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 border border-white/12"
+          className="play-card rounded-2xl px-3.5 py-2.5 space-y-2.5 border border-white/15"
         >
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => router.push(backUrl)}
-              className="px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-200 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-[12px] bg-white/12 hover:bg-white/20 border border-white/25 text-xs font-extrabold text-white flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_4px_14px_rgba(0,0,0,0.28)]"
             >
-              <ArrowLeft size={14} /> Duelos
+              <ArrowLeft size={15} strokeWidth={2.5} />
+              <span>Voltar</span>
             </button>
-            <div className="h-4 w-px bg-white/10 hidden sm:block" />
-            <span className="px-2.5 py-1 rounded-lg bg-slate-950/60 border border-white/10 text-xs font-bold text-slate-200 flex items-center gap-1.5">
+
+            <div className="hidden sm:flex items-center gap-2">
+              <span className="px-2.5 py-1 rounded-[10px] bg-slate-950/60 border border-white/10 text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <span>{themeObj.emoji}</span>
+                <span>{themeObj.label}</span>
+                <span className="opacity-35">•</span>
+                <span className="text-slate-300">{diffMeta.label}</span>
+                <span className="opacity-35">•</span>
+                <span className="text-cyan-300 font-black">{duel.question_count} questões</span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span
+                className={`px-2.5 py-1 rounded-[10px] border text-[11px] font-black flex items-center gap-1.5 ${
+                  isCompleted
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                    : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isCompleted ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                  }`}
+                />
+                {isCompleted ? 'Concluído' : 'Aguardando Rival'}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => router.push(backUrl)}
+                aria-label="Fechar duelo"
+                title="Fechar"
+                className="h-9 w-9 rounded-[12px] bg-white/10 hover:bg-rose-500/25 border border-white/20 hover:border-rose-400/50 text-white hover:text-rose-200 flex items-center justify-center cursor-pointer transition-all shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.22)]"
+              >
+                <X size={16} strokeWidth={2.5} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 border-t border-white/8">
+            <span className="sm:hidden px-2.5 py-1 rounded-[10px] bg-slate-950/60 border border-white/10 text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
               <span>{themeObj.emoji}</span>
               <span>{themeObj.label}</span>
               <span className="opacity-35">•</span>
@@ -958,30 +1004,14 @@ function TurnDuelGameInner() {
               <span className="opacity-35">•</span>
               <span className="text-cyan-300 font-black">{duel.question_count} questões</span>
             </span>
-          </div>
 
-          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setResultCinematic({ outcome: replayOutcome })}
-              className="play-power-sheen px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-violet-600/35 to-fuchsia-600/35 hover:from-violet-600/50 hover:to-fuchsia-600/50 border border-violet-400/50 text-xs font-black text-violet-100 flex items-center gap-1.5 cursor-pointer transition-all"
+              className="play-power-sheen ml-auto px-3.5 py-1.5 rounded-[12px] bg-gradient-to-r from-violet-600/35 to-fuchsia-600/35 hover:from-violet-600/50 hover:to-fuchsia-600/50 border border-violet-400/50 text-xs font-black text-violet-100 flex items-center gap-1.5 cursor-pointer transition-all"
             >
               <Sparkles size={13} className="text-amber-300" /> Rever Animação
             </button>
-            <span
-              className={`px-3 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1.5 ${
-                isCompleted
-                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
-                  : 'bg-amber-500/15 border-amber-400/40 text-amber-200'
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  isCompleted ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
-                }`}
-              />
-              {isCompleted ? 'Concluído' : 'Aguardando Rival'}
-            </span>
           </div>
         </motion.div>
 
@@ -1039,7 +1069,17 @@ function TurnDuelGameInner() {
 
             <div>
               <span className="inline-block px-3 py-0.5 rounded-full bg-white/8 border border-white/12 text-[10px] font-black uppercase tracking-[0.22em] text-cyan-300 mb-2">
-                {!isCompleted ? 'Duelo 1v1 • Turno Enviado' : won ? 'Campeão do Duelo' : draw ? 'Empate Técnico' : 'Resultado Final'}
+                {!isCompleted
+                  ? isMirrorSession
+                    ? 'Duelo 1v1 • Modo Espelhar'
+                    : isReadOnly
+                      ? 'Duelo 1v1 • Acompanhamento'
+                      : 'Duelo 1v1 • Turno Enviado'
+                  : won
+                    ? 'Campeão do Duelo'
+                    : draw
+                      ? 'Empate Técnico'
+                      : 'Resultado Final'}
               </span>
               <h1
                 className={`text-2xl sm:text-4xl font-black play-display bg-gradient-to-r bg-clip-text text-transparent ${
@@ -1062,9 +1102,11 @@ function TurnDuelGameInner() {
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 max-w-lg mx-auto mt-1.5 leading-relaxed">
                 {!isCompleted
-                  ? `Sua pontuação já está travada no placar. Assim que ${
-                      duel.challenger_turn_completed ? duel.challenged_name : duel.challenger_name
-                    } completar o turno, o vencedor será revelado automaticamente!`
+                  ? !myTurnDone && (isReadOnly || isMirrorSession)
+                    ? 'Este duelo aguarda a jogada do aluno. No modo de visualização, o envio de respostas está desativado.'
+                    : `Sua pontuação já está travada no placar. Assim que ${
+                        duel.challenger_turn_completed ? duel.challenged_name : duel.challenger_name
+                      } completar o turno, o vencedor será revelado automaticamente!`
                   : won
                     ? 'Você superou seu adversário em pontuação! Confira o comparativo detalhado e a revisão das questões abaixo.'
                     : draw
@@ -1074,158 +1116,130 @@ function TurnDuelGameInner() {
             </div>
           </div>
 
-          {/* Symmetrical Esports VS Showcase Cards */}
-          <div className="relative z-10 grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-stretch gap-4">
+          {/* Symmetrical Side-by-Side Esports VS Showcase Cards */}
+          <div className="relative z-10 grid grid-cols-2 gap-2.5 sm:gap-5 items-stretch">
+            {/* Floating Center VS Emblem */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center justify-center"
+            >
+              <div className="relative flex items-center justify-center">
+                <div className="play-spin-reverse absolute w-11 h-11 sm:w-14 sm:h-14 rounded-full border border-dashed border-violet-400/50" />
+                <div className="relative w-8 h-8 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-pink-600 border border-white/30 flex items-center justify-center shadow-[0_0_24px_rgba(168,85,247,0.55)]">
+                  <Swords size={15} className="text-white sm:hidden" />
+                  <Swords size={20} className="text-white hidden sm:block" />
+                </div>
+              </div>
+            </div>
+
             {sideCards.map((side, sIdx) => {
               const isCyan = side.accent === 'cyan'
-              const sidePct = Math.round((side.correct / Math.max(1, duel.question_count || 5)) * 100)
               return (
-                <React.Fragment key={side.key}>
-                  {sIdx === 1 && (
-                    <div className="flex flex-col items-center justify-center gap-2 py-2 px-1">
-                      <div className="relative flex items-center justify-center">
-                        <div className="play-spin-reverse absolute w-16 h-16 rounded-full border border-dashed border-violet-400/50" />
-                        <div className="relative w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-pink-600 border border-white/30 flex items-center justify-center shadow-[0_0_28px_rgba(168,85,247,0.55)]">
-                          <Swords size={22} className="text-white" />
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">VS</span>
-                    </div>
-                  )}
-
-                  <motion.div
-                    initial={{ opacity: 0, x: sIdx === 0 ? -18 : 18 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.4, delay: 0.08 + sIdx * 0.08, ease: 'easeOut' }}
-                    className={`play-subcard rounded-3xl p-5 flex flex-col justify-between gap-4 border h-full relative overflow-hidden transition-all ${
-                      side.isWinner
-                        ? 'border-amber-400/70 bg-gradient-to-b from-amber-500/15 via-slate-900/75 to-slate-950/90 shadow-[0_0_32px_rgba(251,191,36,0.22)]'
-                        : side.turnDone
-                          ? isCyan
-                            ? 'border-cyan-400/35 bg-gradient-to-b from-cyan-500/10 to-slate-950/80'
-                            : 'border-pink-400/35 bg-gradient-to-b from-pink-500/10 to-slate-950/80'
-                          : 'border-white/10 bg-slate-950/65'
-                    }`}
-                  >
-                    {/* Card Role & Status Pill */}
-                    <div className="flex items-center justify-between gap-2">
+                <motion.article
+                  key={side.key}
+                  initial={{ opacity: 0, x: sIdx === 0 ? -14 : 14 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: 0.38, delay: 0.06 + sIdx * 0.06, ease: 'easeOut' }}
+                  className={`play-subcard rounded-2xl sm:rounded-3xl p-3 sm:p-5 flex flex-col items-center justify-between gap-2.5 sm:gap-3.5 border h-full relative overflow-hidden text-center transition-all ${
+                    side.isWinner
+                      ? 'border-amber-400/70 bg-gradient-to-b from-amber-500/15 via-slate-900/75 to-slate-950/90 shadow-[0_0_28px_rgba(251,191,36,0.2)]'
+                      : side.turnDone
+                        ? isCyan
+                          ? 'border-cyan-400/35 bg-gradient-to-b from-cyan-500/10 to-slate-950/80'
+                          : 'border-pink-400/35 bg-gradient-to-b from-pink-500/10 to-slate-950/80'
+                        : 'border-white/10 bg-slate-950/65'
+                  }`}
+                >
+                  {/* Single Minimalist Role / Status Pill */}
+                  <div className="w-full flex items-center justify-center">
+                    {side.isWinner ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] uppercase tracking-wider flex items-center gap-1 shadow-md">
+                        <Crown size={10} /> {side.isMe ? 'Você • Venceu' : 'Vencedor'}
+                      </span>
+                    ) : side.turnDone ? (
                       <span
-                        className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full border ${
+                        className={`px-2.5 py-0.5 rounded-full border font-black text-[10px] uppercase tracking-wider flex items-center gap-1 ${
                           isCyan
                             ? 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
                             : 'bg-pink-500/15 border-pink-400/35 text-pink-200'
                         }`}
                       >
-                        {side.roleLabel} {side.isMe ? '• Você' : ''}
+                        <CheckCircle2 size={10} className="text-emerald-300" />
+                        {side.isMe ? 'Você' : side.roleLabel}
                       </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 font-black text-[10px] uppercase tracking-wider flex items-center gap-1 animate-pulse">
+                        <Hourglass size={10} /> Aguardando
+                      </span>
+                    )}
+                  </div>
 
-                      {side.isWinner ? (
-                        <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] flex items-center gap-1 shadow-md">
-                          <Crown size={11} /> Vencedor
-                        </span>
-                      ) : side.turnDone ? (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-black text-[10px] flex items-center gap-1">
-                          <CheckCircle2 size={11} /> Concluído
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 font-black text-[10px] flex items-center gap-1 animate-pulse">
-                          <Hourglass size={10} /> Aguardando
-                        </span>
-                      )}
+                  {/* Avatar + Identity */}
+                  <div className="flex flex-col items-center gap-2 w-full min-w-0">
+                    <div className="relative">
+                      <div
+                        className={`absolute -inset-1 rounded-3xl blur-md opacity-40 ${
+                          side.isWinner
+                            ? 'bg-amber-400'
+                            : side.turnDone
+                              ? isCyan
+                                ? 'bg-cyan-400'
+                                : 'bg-pink-400'
+                              : 'bg-slate-600'
+                        }`}
+                      />
+                      <AvatarComposer
+                        avatarUrl={side.profile?.selected_avatar_url}
+                        backgroundUrl={side.profile?.selected_background_url}
+                        borderUrl={side.profile?.selected_border_url}
+                        stickerUrls={side.profile?.equipped_sticker_urls}
+                        size="md"
+                        isFloating={side.isWinner || (!isCompleted && side.turnDone)}
+                      />
                     </div>
 
-                    {/* Centered Avatar + Name + Level + Tier */}
-                    <div className="flex flex-col items-center gap-2.5 text-center py-1">
-                      <div className="relative">
-                        <div
-                          className={`absolute -inset-1.5 rounded-[2.25rem] blur-md opacity-45 ${
-                            side.isWinner
-                              ? 'bg-amber-400'
-                              : side.turnDone
-                                ? isCyan
-                                  ? 'bg-cyan-400'
-                                  : 'bg-pink-400'
-                                : 'bg-slate-600'
-                          }`}
-                        />
-                        <AvatarComposer
-                          avatarUrl={side.profile?.selected_avatar_url}
-                          backgroundUrl={side.profile?.selected_background_url}
-                          borderUrl={side.profile?.selected_border_url}
-                          stickerUrls={side.profile?.equipped_sticker_urls}
-                          size="lg"
-                          isFloating={side.isWinner || (!isCompleted && side.turnDone)}
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="font-black text-white text-base leading-snug">{side.name}</div>
-                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                          <span
-                            className={`text-[11px] font-bold ${isCyan ? 'text-cyan-300' : 'text-pink-300'}`}
-                          >
-                            Nív. {side.profile?.level || 1}
-                          </span>
-                          <TierBadge wins={side.profile?.duel_wins || 0} size="xs" />
-                        </div>
+                    <div className="w-full min-w-0 space-y-1">
+                      <h2
+                        title={side.name}
+                        className="font-black text-white text-xs sm:text-base leading-tight truncate sm:whitespace-normal"
+                      >
+                        {side.name}
+                      </h2>
+                      <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-bold ${isCyan ? 'text-cyan-300' : 'text-pink-300'}`}
+                        >
+                          Nív. {side.profile?.level || 1}
+                        </span>
+                        <TierBadge wins={side.profile?.duel_wins || 0} size="xs" />
                       </div>
                     </div>
+                  </div>
 
-                    {/* Mirrored Bottom Telemetry Block (Equal Height for Left & Right!) */}
-                    <div className="w-full pt-3 border-t border-white/10 space-y-2.5">
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="rounded-2xl bg-slate-950/75 border border-white/8 py-2.5 px-3 text-center">
-                          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pontos</div>
-                          <div
-                            className={`text-xl font-black tabular-nums mt-0.5 ${
-                              side.revealScore
-                                ? isCyan
-                                  ? 'text-cyan-300'
-                                  : 'text-pink-300'
-                                : 'text-slate-500'
-                            }`}
-                          >
-                            {side.revealScore ? <AnimatedNumber to={side.score} /> : '—'}
-                          </div>
-                        </div>
-                        <div className="rounded-2xl bg-slate-950/75 border border-white/8 py-2.5 px-3 text-center">
-                          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Acertos</div>
-                          <div
-                            className={`text-xl font-black tabular-nums mt-0.5 ${
-                              side.revealScore ? 'text-emerald-300' : 'text-slate-500'
-                            }`}
-                          >
-                            {side.revealScore ? `${side.correct}/${duel.question_count}` : `?/${duel.question_count}`}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Thin Progress / Pending Indicator Bar */}
-                      <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden border border-white/10">
-                        {side.revealScore ? (
-                          <motion.div
-                            initial={{ width: 0 }}
-                            animate={{ width: `${sidePct}%` }}
-                            transition={{ duration: 0.85, ease: 'easeOut' }}
-                            className={`h-full rounded-full ${
-                              side.isWinner
-                                ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
-                                : isCyan
-                                  ? 'bg-gradient-to-r from-cyan-400 to-sky-400'
-                                  : 'bg-gradient-to-r from-pink-400 to-violet-400'
-                            }`}
-                          />
-                        ) : (
-                          <motion.div
-                            animate={{ x: ['-40%', '140%'] }}
-                            transition={{ duration: 1.8, repeat: Infinity, ease: 'linear' }}
-                            className="h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-amber-400/70 to-transparent"
-                          />
-                        )}
-                      </div>
+                  {/* Clean Flat Telemetry (No Nested Boxes) */}
+                  <div className="w-full pt-2 sm:pt-3 border-t border-white/10">
+                    <div
+                      className={`text-2xl sm:text-3xl font-black tabular-nums leading-none ${
+                        side.revealScore
+                          ? side.isWinner
+                            ? 'text-amber-300'
+                            : isCyan
+                              ? 'text-cyan-300'
+                              : 'text-pink-300'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {side.revealScore ? <AnimatedNumber to={side.score} /> : '—'}
                     </div>
-                  </motion.div>
-                </React.Fragment>
+                    <div className="mt-1 flex items-center justify-center gap-1.5 text-[10px] sm:text-xs font-bold">
+                      <span className="uppercase tracking-wider text-slate-400">pts</span>
+                      <span className="text-slate-600">•</span>
+                      <span className={side.revealScore ? 'text-emerald-300 font-extrabold' : 'text-slate-500'}>
+                        {side.revealScore ? `${side.correct}/${duel.question_count} acertos` : `?/${duel.question_count}`}
+                      </span>
+                    </div>
+                  </div>
+                </motion.article>
               )
             })}
           </div>

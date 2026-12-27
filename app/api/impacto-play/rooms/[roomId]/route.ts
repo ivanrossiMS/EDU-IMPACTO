@@ -127,6 +127,13 @@ export async function DELETE(request: NextRequest, ctx: RouteContext<'/api/impac
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível sair ou cancelar salas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
+
   try {
     const { roomId } = await ctx.params
     const sb = getAdminClient()

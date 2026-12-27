@@ -9,6 +9,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível avançar salas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
+
   try {
     const { roomId } = await ctx.params
     const body = await request.json().catch(() => ({}))

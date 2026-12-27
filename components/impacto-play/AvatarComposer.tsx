@@ -12,6 +12,13 @@ import {
 } from 'framer-motion'
 import { cn } from '@/lib/utils'
 
+export interface AvatarPreviewTransform {
+  target: 'avatar' | 'background' | 'border' | 'sticker'
+  zoom: number
+  offsetX: number
+  offsetY: number
+}
+
 interface AvatarComposerProps {
   avatarUrl?: string | null
   backgroundUrl?: string | null
@@ -22,6 +29,7 @@ interface AvatarComposerProps {
   animate?: boolean
   isFloating?: boolean
   interactiveGlow?: boolean
+  previewTransform?: AvatarPreviewTransform
 }
 
 const STICKER_SIZE_CLASSES = {
@@ -49,7 +57,19 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
   animate = true,
   isFloating = false,
   interactiveGlow = false,
+  previewTransform,
 }) => {
+  const getLayerTransformStyle = (layer: AvatarPreviewTransform['target']): React.CSSProperties | undefined => {
+    if (!previewTransform || previewTransform.target !== layer) return undefined
+    const { zoom, offsetX, offsetY } = previewTransform
+    if (Math.abs(zoom - 1) <= 0.005 && Math.abs(offsetX) <= 0.1 && Math.abs(offsetY) <= 0.1) {
+      return undefined
+    }
+    return {
+      transform: `translate(${offsetX}%, ${offsetY}%) scale(${zoom})`,
+      transformOrigin: 'center center',
+    }
+  }
   const reducedMotion = useReducedMotion()
   const containerRef = useRef<HTMLDivElement>(null)
   const [hovered, setHovered] = useState(false)
@@ -149,6 +169,7 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
               src={backgroundUrl}
               alt="Fundo"
               className="absolute inset-0 w-full h-full object-cover"
+              style={getLayerTransformStyle('background')}
             />
           )}
         </AnimatePresence>
@@ -169,6 +190,7 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
               'relative z-10 object-contain pointer-events-none drop-shadow-[0_12px_18px_rgba(0,0,0,0.52)]',
               size === 'xl' || size === '2xl' ? 'w-[90%] h-[90%]' : 'w-[86%] h-[86%]'
             )}
+            style={getLayerTransformStyle('avatar')}
           />
         </AnimatePresence>
 
@@ -183,6 +205,7 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
               src={borderUrl}
               alt="Borda"
               className="absolute inset-0 z-20 w-full h-full object-contain pointer-events-none"
+              style={getLayerTransformStyle('border')}
             />
           )}
         </AnimatePresence>
@@ -199,7 +222,10 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
               'absolute z-30 object-contain pointer-events-none drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]',
               STICKER_SIZE_CLASSES[size]
             )}
-            style={STICKER_POSITIONS[idx % STICKER_POSITIONS.length]}
+            style={{
+              ...STICKER_POSITIONS[idx % STICKER_POSITIONS.length],
+              ...getLayerTransformStyle('sticker'),
+            }}
           />
         ))}
 

@@ -3,10 +3,10 @@
 import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, Flame, Gamepad2, Loader2, Sparkles, Trophy, Users, Zap } from 'lucide-react'
+import { ArrowLeft, Check, Flame, Gamepad2, Loader2, Sparkles, Trophy, Users, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
-import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode } from '@/lib/impacto-play/guardianModeClient'
+import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import {
   PLAY_POWERS,
   PLAY_THEMES,
@@ -45,6 +45,7 @@ import {
 } from '@/components/impacto-play/PowerEffectsOverlay'
 import { PowerDeck } from '@/components/impacto-play/PowerDeck'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
+import { PlayThemeSelect } from '@/components/impacto-play/PlayThemeSelect'
 import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
@@ -60,9 +61,9 @@ const DIFFS: { id: PlayDifficulty; label: string; desc: string; color: string }[
 function SoloPlayPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const alunoId = searchParams?.get('alunoId') || ''
-  const qSuffix = alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''
-  const backUrl = `/impacto-play${qSuffix}`
+  const { alunoId: ctxAlunoId, mirrorResponsavelId, withPlayContext } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
+  const backUrl = withPlayContext('/impacto-play', alunoId)
 
   const [phase, setPhase] = useState<Phase>('setup')
   const [theme, setTheme] = useState<PlayTheme>('aleatorio')
@@ -75,6 +76,7 @@ function SoloPlayPageInner() {
   const [studentPowersAllowed, setStudentPowersAllowed] = useState(true)
   const [soloDisabledByAdmin, setSoloDisabledByAdmin] = useState(false)
   const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(false)
+  const [isMirrorSession, setIsMirrorSession] = useState(false)
   const [activatingPlayMode, setActivatingPlayMode] = useState(false)
   const [soloRateBadge, setSoloRateBadge] = useState<{ xpNetPct: number; coinsNetPct: number; eventName?: string } | null>(null)
   const [profile, setProfile] = useState<PlayProfile | null>(null)
@@ -171,9 +173,7 @@ function SoloPlayPageInner() {
   }, [])
 
   const loadMe = useCallback(async () => {
-    const meUrl = alunoId
-      ? `/api/impacto-play/me?alunoId=${encodeURIComponent(alunoId)}`
-      : '/api/impacto-play/me'
+    const meUrl = withPlayContext('/api/impacto-play/me', alunoId)
     try {
       const r = await apiFetch(meUrl, { cache: 'no-store' })
       if (!r.ok) return
@@ -181,6 +181,7 @@ function SoloPlayPageInner() {
       if (!json) return
       if (json.profile) setProfile(json.profile)
       setIsGuardianReadOnly(Boolean(json.actor?.isGuardianReadOnly))
+      setIsMirrorSession(Boolean(json.actor?.isMirrorSession))
       const cfgSum = json.playConfigSummary
       if (cfgSum) {
         const isStaffUser = Boolean(json.actor?.isStaff)
@@ -215,7 +216,7 @@ function SoloPlayPageInner() {
         }
       }
     } catch {}
-  }, [alunoId])
+  }, [alunoId, withPlayContext])
 
   useEffect(() => {
     void loadMe()
@@ -236,6 +237,10 @@ function SoloPlayPageInner() {
   }, [loadMe, clearTimer, clearFreezeTimer, clearTimeoutSubmitDelay])
 
   const handleStart = async () => {
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível iniciar partidas pela conta do aluno.')
+      return
+    }
     playSfx.click()
     setPhase('loading')
     try {
@@ -308,7 +313,7 @@ function SoloPlayPageInner() {
       const timeUsed = Math.max(1, TIME_PER_QUESTION - Math.min(TIME_PER_QUESTION, timeLeft))
 
       try {
-        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+        const res = await apiFetch(withPlayContext('/api/impacto-play/solo/answer', alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -394,7 +399,8 @@ function SoloPlayPageInner() {
       isTimeExpired,
       questions,
       qIdx,
-      qSuffix,
+      alunoId,
+      withPlayContext,
       timeLeft,
       duelId,
       streak,
@@ -462,7 +468,7 @@ function SoloPlayPageInner() {
     setPowerBusy(true)
     try {
       if (powerId === 'dica') {
-        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+        const res = await apiFetch(withPlayContext('/api/impacto-play/solo/answer', alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ duelId, action: 'power_hint', questionId: q.id }),
@@ -471,7 +477,7 @@ function SoloPlayPageInner() {
         if (!res.ok) throw new Error(json.error || 'Erro ao obter dica.')
         setHintText(json.hint || 'Observe os termos principais do enunciado.')
       } else if (powerId === 'eliminate') {
-        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+        const res = await apiFetch(withPlayContext('/api/impacto-play/solo/answer', alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -490,7 +496,7 @@ function SoloPlayPageInner() {
           showBanner('Sem questão reserva disponível nesta partida.')
           return
         }
-        const res = await apiFetch(`/api/impacto-play/solo/answer${qSuffix}`, {
+        const res = await apiFetch(withPlayContext('/api/impacto-play/solo/answer', alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ duelId, action: 'power_swap', questionId: q.id }),
@@ -584,7 +590,11 @@ function SoloPlayPageInner() {
                   setActivatingPlayMode(true)
                   playSfx.click()
                   try {
-                    await setGuardianPlayMode({ enabled: true, alunoId: alunoId || profile?.player_id })
+                    await setGuardianPlayMode({
+                      enabled: true,
+                      alunoId: alunoId || profile?.player_id,
+                      espelharResponsavelId: mirrorResponsavelId || undefined,
+                    })
                     playSfx.power()
                     toast.success(`Visão de aluno ativada para jogar com ${studentFirstName}!`)
                     await loadMe()
@@ -633,18 +643,22 @@ function SoloPlayPageInner() {
     }
 
     return (
-      <div className="max-w-4xl mx-auto p-4 sm:p-8 flex flex-col justify-center min-h-[calc(100vh-2rem)]">
-        <div className="play-card rounded-3xl p-6 sm:p-8 space-y-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <span className="text-xs font-black uppercase tracking-widest text-cyan-300">Treino Adaptativo IA</span>
-              <h1 className="text-3xl font-black text-white play-display mt-1">⚡ Desafio Solo</h1>
-              <p className="text-sm text-slate-300 mt-1">
+      <main className="max-w-2xl mx-auto p-4 sm:p-8 flex flex-col justify-center min-h-[calc(100dvh-1rem)]">
+        <div className="play-card rounded-3xl p-5 sm:p-7 space-y-5 border border-white/12">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div className="min-w-0">
+              <span className="text-[11px] font-black uppercase tracking-widest text-cyan-300">
+                Treino Adaptativo IA
+              </span>
+              <h1 className="text-2xl sm:text-3xl font-black text-white play-display mt-1 text-balance">
+                ⚡ Desafio Solo
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-300 mt-1 text-pretty leading-relaxed">
                 O sistema adapta a dificuldade ao seu desempenho e nunca repete questões vistas recentemente.
               </p>
             </div>
             {soloRateBadge && (
-              <div className="px-3.5 py-2 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-xs font-black text-amber-200 space-y-0.5">
+              <div className="self-start shrink-0 px-3 py-1.5 rounded-xl bg-amber-500/12 border border-amber-400/35 text-[11px] font-black text-amber-200 space-y-0.5 tabular-nums">
                 {soloRateBadge.eventName && <div>✨ {soloRateBadge.eventName}</div>}
                 <div>
                   {soloRateBadge.xpNetPct >= 0 ? `+${soloRateBadge.xpNetPct}%` : `${soloRateBadge.xpNetPct}%`} XP •{' '}
@@ -654,87 +668,107 @@ function SoloPlayPageInner() {
             )}
           </div>
 
-          <div>
-            <label className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-3">
-              1. Escolha o Tema
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              {PLAY_THEMES.map(t => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    playSfx.click()
-                    setTheme(t.id)
-                  }}
-                  className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                    theme === t.id
-                      ? 'border-2 bg-slate-800/95'
-                      : 'play-subcard border-white/12 hover:border-white/25'
-                  }`}
-                  style={theme === t.id ? { borderColor: t.color } : undefined}
-                >
-                  <div className="text-2xl mb-1">{t.emoji}</div>
-                  <div className="text-xs font-black text-white">{t.label}</div>
-                  <div className="text-[11px] text-slate-300 leading-snug line-clamp-2 mt-0.5">{t.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
+          <PlayThemeSelect
+            value={theme}
+            onChange={setTheme}
+            label="1. Escolha o Tema"
+          />
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div>
-              <label className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <fieldset className="min-w-0">
+              <legend className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-2">
                 2. Dificuldade
-              </label>
+              </legend>
               <div className="grid grid-cols-3 gap-2">
-                {DIFFS.map(d => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      playSfx.click()
-                      setDifficulty(d.id)
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition-all cursor-pointer ${
-                      difficulty === d.id
-                        ? 'bg-slate-800/95 border-2'
-                        : 'play-subcard border-white/12 hover:border-white/25'
-                    }`}
-                    style={difficulty === d.id ? { borderColor: d.color } : undefined}
-                  >
-                    <div className="text-sm font-black text-white">{d.label}</div>
-                    <div className="text-[11px] text-slate-300 mt-0.5">{d.desc}</div>
-                  </button>
-                ))}
+                {DIFFS.map(d => {
+                  const selected = difficulty === d.id
+                  return (
+                    <label
+                      key={d.id}
+                      className={`relative flex flex-col items-center justify-center rounded-2xl border px-2 py-2.5 min-h-[64px] text-center transition-all cursor-pointer select-none has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-violet-400 has-[:focus-visible]:outline-offset-2 ${
+                        selected
+                          ? 'bg-slate-800/95 border-2 text-white'
+                          : 'play-subcard border-white/12 hover:border-white/25 text-slate-200'
+                      }`}
+                      style={
+                        selected
+                          ? {
+                              borderColor: d.color,
+                              background: `linear-gradient(160deg, ${d.color}20 0%, rgba(15, 23, 42, 0.96) 80%)`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <input
+                        type="radio"
+                        name="solo-difficulty"
+                        value={d.id}
+                        checked={selected}
+                        onChange={() => {
+                          playSfx.click()
+                          setDifficulty(d.id)
+                        }}
+                        className="sr-only"
+                      />
+                      {selected && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 right-1.5 w-3.5 h-3.5 rounded-full flex items-center justify-center text-slate-950"
+                          style={{ backgroundColor: d.color }}
+                        >
+                          <Check size={9} strokeWidth={3.5} />
+                        </span>
+                      )}
+                      <span className="text-xs sm:text-sm font-black leading-tight">{d.label}</span>
+                      <span className="text-[10px] text-slate-300 mt-0.5 leading-tight">{d.desc}</span>
+                    </label>
+                  )
+                })}
               </div>
-            </div>
+            </fieldset>
 
-            <div>
-              <label className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-2.5">
-                3. Quantidade de Questões
-              </label>
+            <fieldset className="min-w-0">
+              <legend className="text-xs font-black uppercase tracking-widest text-slate-200 block mb-2">
+                3. Quantidade
+              </legend>
               <div className="grid grid-cols-3 gap-2">
-                {([5, 8, 10] as const).map(cnt => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    onClick={() => {
-                      playSfx.click()
-                      setQuestionCount(cnt)
-                    }}
-                    className={`p-3 rounded-2xl border text-center transition-all cursor-pointer ${
-                      questionCount === cnt
-                        ? 'bg-violet-600/30 border-violet-400 border-2 text-white'
-                        : 'play-subcard border-white/12 hover:border-white/25 text-slate-200'
-                    }`}
-                  >
-                    <div className="text-lg font-black">{cnt}</div>
-                    <div className="text-[11px] font-bold text-slate-300">Questões</div>
-                  </button>
-                ))}
+                {([5, 8, 10] as const).map(cnt => {
+                  const selected = questionCount === cnt
+                  return (
+                    <label
+                      key={cnt}
+                      className={`relative flex flex-col items-center justify-center rounded-2xl border px-2 py-2.5 min-h-[64px] text-center transition-all cursor-pointer select-none has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-violet-400 has-[:focus-visible]:outline-offset-2 ${
+                        selected
+                          ? 'bg-gradient-to-br from-violet-600/30 via-fuchsia-600/15 to-slate-900/95 border-2 border-violet-400 text-white shadow-[0_8px_20px_-10px_rgba(139,92,246,0.55)]'
+                          : 'play-subcard border-white/12 hover:border-white/25 text-slate-200'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="solo-question-count"
+                        value={cnt}
+                        checked={selected}
+                        onChange={() => {
+                          playSfx.click()
+                          setQuestionCount(cnt)
+                        }}
+                        className="sr-only"
+                      />
+                      {selected && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 right-1.5 w-3.5 h-3.5 rounded-full bg-violet-400 text-slate-950 flex items-center justify-center"
+                        >
+                          <Check size={9} strokeWidth={3.5} />
+                        </span>
+                      )}
+                      <span className="text-base sm:text-lg font-black leading-none tabular-nums">{cnt}</span>
+                      <span className="text-[10px] font-bold text-slate-300 mt-1 leading-tight">Questões</span>
+                    </label>
+                  )
+                })}
               </div>
-            </div>
+            </fieldset>
           </div>
 
           {studentPowersAllowed ? (
@@ -761,22 +795,22 @@ function SoloPlayPageInner() {
                 playSfx.click()
                 router.push(backUrl)
               }}
-              className="px-4 sm:px-6 py-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 hover:border-white/30 text-slate-200 hover:text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0"
+              className="min-h-[48px] px-4 sm:px-6 py-3.5 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 hover:border-white/30 text-slate-200 hover:text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2"
             >
-              <ArrowLeft size={17} />
+              <ArrowLeft size={17} aria-hidden="true" />
               <span className="hidden sm:inline">Voltar à Arena</span>
               <span className="sm:hidden">Voltar</span>
             </button>
             <button
               type="button"
               onClick={handleStart}
-              className="flex-1 py-4 px-5 rounded-2xl bg-gradient-to-r from-cyan-500 via-violet-600 to-pink-600 text-white font-black text-sm sm:text-base shadow-xl shadow-violet-900/40 hover:opacity-95 transition-all cursor-pointer"
+              className="flex-1 min-h-[48px] py-3.5 px-5 rounded-2xl bg-gradient-to-r from-cyan-500 via-violet-600 to-pink-600 text-white font-black text-sm sm:text-base shadow-xl shadow-violet-900/40 hover:opacity-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2"
             >
               🚀 COMEÇAR DESAFIO SOLO
             </button>
           </div>
         </div>
-      </div>
+      </main>
     )
   }
 

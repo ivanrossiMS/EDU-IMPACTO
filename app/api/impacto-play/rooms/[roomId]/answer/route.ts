@@ -83,6 +83,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível responder partidas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
+
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem responder partidas.' }, { status: 403 })
   }

@@ -1,5 +1,6 @@
-import { calculateLevel } from './rewards'
+import { calculateLevel, getPeriodKey } from './rewards'
 import { applyRewardMultiplier, getEffectiveRewardMultipliers } from './playConfig'
+import { isSyntheticLiveRoomDuelRow } from './unifiedHistory'
 
 export interface PlayMissionSeed {
   id: string
@@ -1303,18 +1304,20 @@ export async function syncAndEvaluateAchievements(
     sb.from('play_student_achievements').select('*').eq('player_id', playerId),
     sb
       .from('play_student_question_history')
-      .select('theme, was_correct, seen_at')
+      .select('question_id, theme, was_correct, seen_at')
       .eq('player_id', playerId)
       .limit(2000),
     sb
       .from('play_duels')
-      .select('mode, status')
+      .select(
+        'id, mode, status, challenger_id, challenged_id, challenger_score, challenged_score, challenger_answer_data, challenged_answer_data, completed_at, created_at'
+      )
       .or(`challenger_id.eq."${playerId}",challenged_id.eq."${playerId}"`)
       .eq('status', 'completed')
       .limit(500),
     sb
       .from('play_live_players')
-      .select('room_id')
+      .select('room_id, score, answer_data')
       .eq('player_id', playerId)
       .limit(500),
     sb
@@ -1323,7 +1326,7 @@ export async function syncAndEvaluateAchievements(
       .eq('player_id', playerId),
     sb
       .from('play_student_missions')
-      .select('mission_id, completed_at, claimed_at')
+      .select('mission_id, period_key, current_count, completed_at, claimed_at')
       .eq('player_id', playerId),
     sb
       .from('play_profiles')
@@ -1337,47 +1340,184 @@ export async function syncAndEvaluateAchievements(
   const profile = profileRes?.data
 
   const histList = qHistory || []
-  let totalCorrect = 0
+  const bankIdsToResolveTheme = Array.from(
+    new Set(
+      histList
+        .filter((h: any) => {
+          if (!h?.was_correct || !h?.question_id) return false
+          const th = String(h.theme || '').toLowerCase()
+          return !th || th === 'aleatorio' || th === 'simulados'
+        })
+        .map((h: any) => String(h.question_id))
+    )
+  )
+
+  const liveRoomIds = Array.from(new Set((liveEntries || []).map((l: any) => l.room_id).filter(Boolean)))
+  const candidateSyntheticChallengeIds = (duels || [])
+    .filter((d: any) => {
+      if (d?.mode !== 'challenge' || d?.status !== 'completed') return false
+      const cArr = Array.isArray(d.challenger_answer_data) ? d.challenger_answer_data : []
+      const dArr = Array.isArray(d.challenged_answer_data) ? d.challenged_answer_data : []
+      return cArr.length === 0 && dArr.length === 0
+    })
+    .map((d: any) => String(d.id))
+
+  const [bankThemeRes, liveRoomsRes, duelQuestionsRes] = await Promise.all([
+    bankIdsToResolveTheme.length > 0
+      ? sb.from('play_question_bank').select('id, theme').in('id', bankIdsToResolveTheme.slice(0, 500))
+      : Promise.resolve({ data: [] as any[] }),
+    liveRoomIds.length > 0
+      ? sb
+          .from('play_live_rooms')
+          .select('id, status, created_at')
+          .in('id', liveRoomIds)
+          .eq('status', 'finished')
+      : Promise.resolve({ data: [] as any[] }),
+    candidateSyntheticChallengeIds.length > 0
+      ? sb
+          .from('play_duel_questions')
+          .select('duel_id')
+          .in('duel_id', candidateSyntheticChallengeIds)
+      : Promise.resolve({ data: [] as any[] }),
+  ])
+
+  const bankThemeById = new Map<string, string>()
+  for (const bq of bankThemeRes?.data || []) {
+    if (bq?.id && bq?.theme) bankThemeById.set(String(bq.id), String(bq.theme).toLowerCase())
+  }
+
+  const challengeIdsWithQuestions = new Set<string>(
+    (duelQuestionsRes?.data || []).map((q: any) => String(q.duel_id))
+  )
+
+  const realCompletedDuels = (duels || []).filter((d: any) => {
+    const qCount = challengeIdsWithQuestions.has(String(d.id)) ? 1 : 0
+    return !isSyntheticLiveRoomDuelRow(d, qCount)
+  })
+
+  const finishedRoomById = new Map<string, any>()
+  for (const r of liveRoomsRes?.data || []) {
+    if (r?.id) finishedRoomById.set(String(r.id), r)
+  }
+
+  const todayKey = getPeriodKey('daily')
+  const weekKey = getPeriodKey('weekly')
+
+  let histTotalCorrect = 0
+  let histCorrectToday = 0
+  let histCorrectWeek = 0
   const correctByTheme: Record<string, number> = {}
   let earlyBirdCount = 0
   let nightOwlCount = 0
   let weekendStudyCount = 0
 
+  const trackTimestampBadges = (isoDate: unknown) => {
+    if (!isoDate) return
+    const td = getBrasiliaHourAndDay(String(isoDate))
+    if (!td) return
+    if (td.hour < 8) earlyBirdCount = 1
+    if (td.hour >= 22) nightOwlCount = 1
+    if (td.dayOfWeek === 0) weekendStudyCount = 1
+  }
+
   for (const h of histList) {
     if (h.was_correct) {
-      totalCorrect++
-      const th = String(h.theme || '').toLowerCase()
-      if (th) correctByTheme[th] = (correctByTheme[th] || 0) + 1
-    }
-    if (h.seen_at) {
-      const td = getBrasiliaHourAndDay(h.seen_at)
-      if (td) {
-        if (td.hour < 8) earlyBirdCount = 1
-        if (td.hour >= 22) nightOwlCount = 1
-        if (td.dayOfWeek === 0) weekendStudyCount = 1
+      histTotalCorrect++
+      if (h.seen_at) {
+        if (getPeriodKey('daily', h.seen_at) === todayKey) histCorrectToday++
+        if (getPeriodKey('weekly', h.seen_at) === weekKey) histCorrectWeek++
       }
+      const rawTheme = String(h.theme || '').toLowerCase()
+      const resolvedTheme =
+        (rawTheme === 'aleatorio' || rawTheme === 'simulados' || !rawTheme) && h.question_id
+          ? bankThemeById.get(String(h.question_id)) || rawTheme
+          : rawTheme
+      if (resolvedTheme) correctByTheme[resolvedTheme] = (correctByTheme[resolvedTheme] || 0) + 1
     }
+    trackTimestampBadges(h.seen_at)
   }
 
   const distinctThemesCorrect = Object.keys(correctByTheme).filter(
     k => k !== 'aleatorio' && k !== 'simulados' && correctByTheme[k] >= 3
   ).length
 
-  const completedDuels = duels || []
-  const duelSoloCompleted = completedDuels.filter((d: any) => d.mode === 'solo').length
-  const duelChallengeCompleted = completedDuels.filter((d: any) => d.mode === 'challenge').length
+  let duelSoloCompleted = 0
+  let duelChallengeCompleted = 0
+  let soloToday = 0
+  let soloWeek = 0
+  let challengeToday = 0
+  let challengeWeek = 0
+  let matchCorrectTotal = 0
+  let matchCorrectToday = 0
+  let matchCorrectWeek = 0
 
-  const liveRoomIds = Array.from(new Set((liveEntries || []).map((l: any) => l.room_id).filter(Boolean)))
-  let duelRealtimeCompleted = 0
-  if (liveRoomIds.length > 0) {
-    const { count } = await sb
-      .from('play_live_rooms')
-      .select('id', { count: 'exact', head: true })
-      .in('id', liveRoomIds)
-      .eq('status', 'finished')
-    duelRealtimeCompleted = count ?? 0
+  for (const d of realCompletedDuels) {
+    const isSolo = d.mode === 'solo'
+    const isChallenge = d.mode === 'challenge'
+    if (isSolo) duelSoloCompleted++
+    else if (isChallenge) duelChallengeCompleted++
+
+    const ts = d.completed_at || d.created_at
+    trackTimestampBadges(ts)
+
+    const isSideChallenger = isSolo || String(d.challenger_id) === String(playerId)
+    const sideCorrect = Math.max(
+      0,
+      Number(isSideChallenger ? d.challenger_score || 0 : d.challenged_score || 0)
+    )
+    matchCorrectTotal += sideCorrect
+
+    if (ts) {
+      const dDay = getPeriodKey('daily', ts)
+      const dWeek = getPeriodKey('weekly', ts)
+      if (dDay === todayKey) {
+        if (isSolo) soloToday++
+        if (isChallenge) challengeToday++
+        matchCorrectToday += sideCorrect
+      }
+      if (dWeek === weekKey) {
+        if (isSolo) soloWeek++
+        if (isChallenge) challengeWeek++
+        matchCorrectWeek += sideCorrect
+      }
+    }
   }
 
+  let duelRealtimeCompleted = 0
+  let realtimeToday = 0
+  let realtimeWeek = 0
+  const countedLiveRoomIds = new Set<string>()
+  for (const le of liveEntries || []) {
+    const rId = String(le.room_id || '')
+    if (!rId || countedLiveRoomIds.has(rId)) continue
+    const room = finishedRoomById.get(rId)
+    if (!room) continue
+    countedLiveRoomIds.add(rId)
+    duelRealtimeCompleted++
+    trackTimestampBadges(room.created_at)
+
+    const ansArr = Array.isArray(le.answer_data) ? le.answer_data : []
+    const roomCorrect =
+      ansArr.length > 0
+        ? ansArr.filter((a: any) => Boolean(a?.isCorrect)).length
+        : Math.max(0, Number(le.score || 0))
+    matchCorrectTotal += roomCorrect
+
+    if (room.created_at) {
+      const rDay = getPeriodKey('daily', room.created_at)
+      const rWeek = getPeriodKey('weekly', room.created_at)
+      if (rDay === todayKey) {
+        realtimeToday++
+        matchCorrectToday += roomCorrect
+      }
+      if (rWeek === weekKey) {
+        realtimeWeek++
+        matchCorrectWeek += roomCorrect
+      }
+    }
+  }
+
+  const totalCorrect = Math.max(histTotalCorrect, matchCorrectTotal)
   const duelCompletedTotal = Math.max(
     profile?.duels_played || 0,
     duelSoloCompleted + duelChallengeCompleted + duelRealtimeCompleted
@@ -1399,18 +1539,12 @@ export async function syncAndEvaluateAchievements(
     if (r === 'legendary') hasLegendaryItem = true
   }
 
-  const missionTypeById = new Map<string, string>()
-  for (const m of missionsCatalog || []) missionTypeById.set(m.id, m.type)
-
-  const completedMissionsList = (studentMissions || []).filter((sm: any) => Boolean(sm.completed_at || sm.claimed_at))
-  const epicMissionsCompleted = completedMissionsList.filter(
-    (sm: any) => missionTypeById.get(sm.mission_id) === 'epic'
-  ).length
-
   const avatarCustomized = Boolean(
     itemsPurchasedTotal > 0 ||
-      (duelCompletedTotal >= 1 &&
+      ((duelCompletedTotal >= 1 || ownedList.some((o: any) => o.acquisition_type !== 'starter')) &&
         ((profile?.selected_avatar_url && profile.selected_avatar_url !== '/play/avatars/default-impacto.png') ||
+          Boolean(profile?.selected_background_url) ||
+          Boolean(profile?.selected_border_url) ||
           (Array.isArray(profile?.equipped_sticker_urls) && profile.equipped_sticker_urls.length > 0)))
   )
   const fullAvatarEquipped = Boolean(
@@ -1422,6 +1556,127 @@ export async function syncAndEvaluateAchievements(
   const stickersEquippedCount = Array.isArray(profile?.equipped_sticker_urls)
     ? profile.equipped_sticker_urls.length
     : 0
+
+  // Reconcile mission rows against real DB activity so failed/missed upserts never leave missions stuck
+  const effectiveStudentMissions = [...(studentMissions || [])]
+  if (profile && (missionsCatalog || []).length > 0) {
+    const computeExpectedMissionCount = (mType: string, mCriteria: string): number | null => {
+      if (mType === 'daily') {
+        switch (mCriteria) {
+          case 'duel_solo_completed':
+            return soloToday
+          case 'duel_challenge_completed':
+            return challengeToday
+          case 'duel_realtime_completed':
+            return realtimeToday
+          case 'duel_completed':
+            return soloToday + challengeToday + realtimeToday
+          case 'question_correct':
+            return Math.max(histCorrectToday, matchCorrectToday)
+          default:
+            return null
+        }
+      }
+      if (mType === 'weekly') {
+        switch (mCriteria) {
+          case 'duel_solo_completed':
+            return soloWeek
+          case 'duel_challenge_completed':
+            return challengeWeek
+          case 'duel_realtime_completed':
+            return realtimeWeek
+          case 'duel_completed':
+            return soloWeek + challengeWeek + realtimeWeek
+          case 'question_correct':
+            return Math.max(histCorrectWeek, matchCorrectWeek)
+          default:
+            return null
+        }
+      }
+      if (mType === 'epic') {
+        switch (mCriteria) {
+          case 'avatar_customized':
+            return avatarCustomized ? 1 : 0
+          case 'question_correct':
+            return totalCorrect
+          case 'duel_completed':
+            return duelCompletedTotal
+          case 'duel_solo_completed':
+            return duelSoloCompleted
+          case 'duel_challenge_completed':
+            return duelChallengeCompleted
+          case 'duel_realtime_completed':
+            return duelRealtimeCompleted
+          default:
+            return null
+        }
+      }
+      return null
+    }
+
+    const reconcileNowIso = new Date().toISOString()
+    const missionReconcileUpserts: Array<{
+      player_id: string
+      mission_id: string
+      period_key: string
+      current_count: number
+      completed_at: string | null
+    }> = []
+
+    for (const m of missionsCatalog || []) {
+      if (m.is_active === false) continue
+      const pKey = getPeriodKey(m.type)
+      const expected = computeExpectedMissionCount(m.type, m.criteria)
+      if (expected === null) continue
+      const existingIdx = effectiveStudentMissions.findIndex(
+        (sm: any) => sm.mission_id === m.id && sm.period_key === pKey
+      )
+      const existing = existingIdx >= 0 ? effectiveStudentMissions[existingIdx] : null
+      if (existing?.claimed_at) continue
+
+      const target = Math.max(1, Number(m.target_count || 1))
+      const storedCount = Number(existing?.current_count || 0)
+      const nextCount = Math.max(storedCount, expected)
+      const shouldBeCompleted = nextCount >= target
+      const nextCompletedAt =
+        existing?.completed_at || (shouldBeCompleted ? reconcileNowIso : null)
+
+      if (nextCount > storedCount || (shouldBeCompleted && !existing?.completed_at)) {
+        const row = {
+          player_id: playerId,
+          mission_id: m.id,
+          period_key: pKey,
+          current_count: nextCount,
+          completed_at: nextCompletedAt,
+        }
+        missionReconcileUpserts.push(row)
+        if (existingIdx >= 0) {
+          effectiveStudentMissions[existingIdx] = { ...existing, ...row }
+        } else {
+          effectiveStudentMissions.push({ ...row, claimed_at: null })
+        }
+      }
+    }
+
+    if (missionReconcileUpserts.length > 0 && !options?.readOnly) {
+      const { error: recErr } = await sb
+        .from('play_student_missions')
+        .upsert(missionReconcileUpserts, { onConflict: 'player_id,mission_id,period_key' })
+      if (recErr) {
+        console.error('[impacto-play] Falha ao reconciliar missões:', recErr)
+      }
+    }
+  }
+
+  const missionTypeById = new Map<string, string>()
+  for (const m of missionsCatalog || []) missionTypeById.set(m.id, m.type)
+
+  const completedMissionsList = effectiveStudentMissions.filter((sm: any) =>
+    Boolean(sm.completed_at || sm.claimed_at)
+  )
+  const epicMissionsCompleted = completedMissionsList.filter(
+    (sm: any) => missionTypeById.get(sm.mission_id) === 'epic'
+  ).length
 
   const rankedCompetitors = (topStudents || [])
     .filter((r: any) => Number(r.xp || 0) >= 100 && Number(r.duels_played || 0) >= 1)
@@ -1583,5 +1838,6 @@ export async function syncAndEvaluateAchievements(
     newlyUnlockedIds,
     updatedProfile,
     metrics: baseMetrics,
+    studentMissions: effectiveStudentMissions,
   }
 }

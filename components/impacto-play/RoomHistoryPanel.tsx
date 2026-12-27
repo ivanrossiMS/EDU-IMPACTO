@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   ArrowRight,
+  BarChart3,
   Calendar,
   CheckCircle2,
   Clock,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import type { RoomHistoryListItem } from '@/lib/impacto-play/roomHistory'
 import { PLAY_THEMES, type PlayRoomMode } from '@/lib/impacto-play/types'
@@ -71,6 +73,7 @@ export function RoomHistoryPanel({
   compactHeader = false,
 }: RoomHistoryPanelProps) {
   const router = useRouter()
+  const { withPlayContext } = usePlayContextParams()
   const [rooms, setRooms] = useState<RoomHistoryListItem[]>([])
   const [summary, setSummary] = useState({
     totalRooms: 0,
@@ -90,7 +93,7 @@ export function RoomHistoryPanel({
 
   const [modeFilter, setModeFilter] = useState<'all' | PlayRoomMode>('all')
   const [themeFilter, setThemeFilter] = useState('all')
-  const [staffScope, setStaffScope] = useState<'all' | 'mine'>('all')
+  const [staffScope, setStaffScope] = useState<'all' | 'mine'>('mine')
   const [searchInput, setSearchInput] = useState('')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -104,15 +107,15 @@ export function RoomHistoryPanel({
 
       try {
         const params = new URLSearchParams()
-        if (alunoId) params.set('alunoId', alunoId)
         if (modeFilter !== 'all') params.set('mode', modeFilter)
         if (themeFilter !== 'all') params.set('theme', themeFilter)
         if (staffScope === 'mine') params.set('scope', 'mine')
         if (searchInput.trim()) params.set('search', searchInput.trim())
 
-        const res = await apiFetch(`/api/impacto-play/rooms/history?${params.toString()}`, {
-          cache: 'no-store',
-        })
+        const res = await apiFetch(
+          withPlayContext(`/api/impacto-play/rooms/history?${params.toString()}`, alunoId),
+          { cache: 'no-store' }
+        )
         const json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao carregar histórico das salas.')
 
@@ -126,7 +129,7 @@ export function RoomHistoryPanel({
         setRefreshing(false)
       }
     },
-    [alunoId, modeFilter, themeFilter, staffScope, searchInput]
+    [alunoId, modeFilter, themeFilter, staffScope, searchInput, withPlayContext]
   )
 
   useEffect(() => {
@@ -140,12 +143,12 @@ export function RoomHistoryPanel({
   const isGuardian = Boolean(actorInfo?.isGuardianReadOnly)
   const linkedStudents = actorInfo?.linkedStudents || []
 
-  const buildDetailHref = (roomId: string) => {
+  const buildDetailHref = (roomId: string, tab?: 'stats' | 'questions') => {
     const qs = new URLSearchParams()
     if (fromContext) qs.set('from', fromContext)
-    if (alunoId) qs.set('alunoId', alunoId)
+    if (tab) qs.set('tab', tab)
     const str = qs.toString()
-    return `/impacto-play/historico/${roomId}${str ? `?${str}` : ''}`
+    return withPlayContext(`/impacto-play/historico/${roomId}${str ? `?${str}` : ''}`, alunoId)
   }
 
   const HeadingTag = compactHeader ? 'h2' : 'h1'
@@ -186,9 +189,9 @@ export function RoomHistoryPanel({
                   const nextId = e.target.value
                   const base =
                     fromContext === 'arena'
-                      ? '/impacto-play/arena?tab=historico&'
-                      : '/impacto-play/historico?'
-                  router.push(`${base}alunoId=${encodeURIComponent(nextId)}`)
+                      ? '/impacto-play/arena?tab=historico'
+                      : '/impacto-play/historico'
+                  router.push(withPlayContext(base, nextId))
                 }}
                 className="rounded-xl px-3 py-2 text-xs font-bold"
               >
@@ -590,14 +593,27 @@ export function RoomHistoryPanel({
                     )}
                   </div>
 
-                  <Link
-                    href={buildDetailHref(room.id)}
-                    onClick={() => playSfx.click()}
-                    className="w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white text-xs font-black inline-flex items-center gap-1.5 transition-all shadow-md shrink-0"
-                  >
-                    <span>Ver Placar e Q&amp;A</span>
-                    <ArrowRight size={14} aria-hidden="true" />
-                  </Link>
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    {isStaff && (
+                      <Link
+                        href={buildDetailHref(room.id, 'stats')}
+                        onClick={() => playSfx.click()}
+                        className="flex-1 sm:flex-initial justify-center px-3.5 py-2 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/40 text-emerald-100 text-xs font-black inline-flex items-center gap-1.5 transition-all shrink-0 whitespace-nowrap"
+                      >
+                        <BarChart3 size={13} aria-hidden="true" />
+                        <span>Estatísticas Completas</span>
+                      </Link>
+                    )}
+
+                    <Link
+                      href={buildDetailHref(room.id)}
+                      onClick={() => playSfx.click()}
+                      className="flex-1 sm:flex-initial justify-center px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white text-xs font-black inline-flex items-center gap-1.5 transition-all shadow-md shrink-0 whitespace-nowrap"
+                    >
+                      <span>Ver Placar e Q&amp;A</span>
+                      <ArrowRight size={14} aria-hidden="true" />
+                    </Link>
+                  </div>
                 </div>
               </article>
             )

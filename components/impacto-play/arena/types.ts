@@ -35,6 +35,7 @@ export interface ArenaRoom {
   auto_balance: boolean
   auto_balance_grade?: string | null
   status: string
+  current_question?: number
   total_questions?: number
   time_per_question?: number
   created_at?: string

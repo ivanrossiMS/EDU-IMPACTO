@@ -7,6 +7,7 @@ import {
 } from '@/lib/impacto-play/roomBalancing'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { notifyPvpRoomOpponentJoined } from '@/lib/impacto-play/pushEngine'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 
 export const dynamic = 'force-dynamic'
@@ -14,6 +15,13 @@ export const dynamic = 'force-dynamic'
 export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível entrar em salas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem entrar em salas de jogo.' }, { status: 403 })
@@ -166,6 +174,15 @@ export async function POST(request: Request) {
     }
 
     const pCfg = await loadMatchPowerConfig(sb, finalRoom, finalRoom.mode)
+
+    if (finalRoom.mode !== 'classroom') {
+      void notifyPvpRoomOpponentJoined({
+        room: finalRoom,
+        joinerPlayerId: actor.playerId,
+        joinerName: actor.displayName,
+      })
+    }
+
     return NextResponse.json({
       room: sanitizeRoomForClient({ ...finalRoom, powers_enabled: pCfg.powersEnabled, allowed_powers: pCfg.allowedPowers }),
       player: insertedPlayer,

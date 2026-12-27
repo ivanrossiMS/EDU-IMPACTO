@@ -1,4 +1,5 @@
 import { clearSessionSecurely, clearSessionCookiesOnClient, setLogoutBarrier, getProjectStorageKey, SESSION_KEY } from './secureSession';
+import { clearPlayFamilyContextCookie } from '@/lib/impacto-play/guardianModeClient';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { createClient } from '@/utils/supabase/client';
@@ -61,6 +62,7 @@ async function executeLogout(userId?: string): Promise<void> {
 
   // 3. Limpa cookies de sessão no cliente imediatamente (proteção para logout offline)
   clearSessionCookiesOnClient();
+  clearPlayFamilyContextCookie();
 
   // 2.5 Limpa caches em memória e stores Zustand para impedir vazamento entre sessões
   try {

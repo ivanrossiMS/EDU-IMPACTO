@@ -1,21 +1,92 @@
 'use client'
 
 import React, { Suspense, useEffect, useState } from 'react'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useApp } from '@/lib/context'
 import { DataProvider, useGlobalData } from '@/lib/dataContext'
 import { isFamilyOrStudent, getAgendaDigitalDestination } from '@/lib/auth/moduleRouting'
+import {
+  buildPlayRouteWithContext,
+  clearPlayFamilyContextCookie,
+  clearPlayFamilyContextOnServer,
+  resolveClientPlayFamilyContext,
+  writePlayFamilyContextCookie,
+  writePlayMirrorCookies,
+} from '@/lib/impacto-play/guardianModeClient'
 import { SidebarImpactoPlay } from '@/components/impacto-play/SidebarImpactoPlay'
 import { GuardianPlayModeBar } from '@/components/impacto-play/GuardianPlayModeBar'
+import { MirrorPlayModeBar } from '@/components/impacto-play/MirrorPlayModeBar'
 import './play.css'
 
 export default function ImpactoPlayLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div data-theme="dark" className="play-root play-immersive-root flex items-center justify-center min-h-[100dvh]">
+          <div className="w-10 h-10 rounded-full border-4 border-violet-500/30 border-t-violet-400 animate-spin" />
+        </div>
+      }
+    >
+      <ImpactoPlayLayoutRoot>{children}</ImpactoPlayLayoutRoot>
+    </Suspense>
+  )
+}
+
+function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
   const { hydrated, currentUser } = useApp()
   const pathname = usePathname()
+  const router = useRouter()
+  const searchParams = useSearchParams()
 
-  if (!hydrated) {
+  const origem = searchParams?.get('origem') || ''
+  const urlAlunoId = (searchParams?.get('alunoId') || '').trim()
+  const urlEspelharAluno = searchParams?.get('espelhar_aluno') === 'true'
+  const urlEspelharResp = (searchParams?.get('espelhar_responsavel') || '').trim()
+  const isModuleEntry = origem === 'modulo'
+  const [clearingModuleContext, setClearingModuleContext] = useState(false)
+
+  useEffect(() => {
+    if (!hydrated) return
+    if (isModuleEntry) {
+      clearPlayFamilyContextCookie()
+      if (!currentUser || isFamilyOrStudent(currentUser)) {
+        router.replace(pathname || '/impacto-play')
+        return
+      }
+      let cancelled = false
+      setClearingModuleContext(true)
+      clearPlayFamilyContextOnServer()
+        .finally(() => {
+          if (cancelled) return
+          setClearingModuleContext(false)
+          router.replace(pathname || '/impacto-play')
+        })
+      return () => {
+        cancelled = true
+      }
+    }
+
+    if (currentUser && !isFamilyOrStudent(currentUser) && (urlEspelharAluno || urlEspelharResp)) {
+      writePlayMirrorCookies({
+        mode: urlEspelharAluno ? 'student' : 'guardian',
+        alunoId: urlAlunoId || undefined,
+        responsavelId: urlEspelharResp || undefined,
+      })
+      return
+    }
+
+    if (
+      currentUser &&
+      urlAlunoId &&
+      (isFamilyOrStudent(currentUser) || Boolean(currentUser.hasDualRole || currentUser.responsavel_id))
+    ) {
+      writePlayFamilyContextCookie(urlAlunoId)
+    }
+  }, [hydrated, currentUser, isModuleEntry, urlAlunoId, urlEspelharAluno, urlEspelharResp, pathname, router])
+
+  if (!hydrated || isModuleEntry || clearingModuleContext) {
     return (
-      <div data-theme="dark" className="play-root flex items-center justify-center min-h-screen">
+      <div data-theme="dark" className="play-root play-immersive-root flex items-center justify-center min-h-[100dvh]">
         <div className="w-10 h-10 rounded-full border-4 border-violet-500/30 border-t-violet-400 animate-spin" />
       </div>
     )
@@ -27,12 +98,20 @@ export default function ImpactoPlayLayout({ children }: { children: React.ReactN
     /^\/impacto-play\/arena\/[^/]+$/.test(pathname || '') ||
     /^\/impacto-play\/duelos\/[^/]+$/.test(pathname || '')
 
-  // Família/Aluno não usa dados globais do ERP (evita chamadas 403 e contensão na rede)
-  const shouldLoadErpData = Boolean(currentUser) && !isFamilyOrStudent(currentUser)
+  const playCtx = resolveClientPlayFamilyContext(currentUser, searchParams)
+
+  // Família/Aluno (ou colaborador no contexto familiar/espelhar pela Agenda Digital) não usa dados globais do ERP
+  const shouldLoadErpData = Boolean(currentUser) && !playCtx.isFamily
 
   return (
     <DataProvider enabled={shouldLoadErpData}>
-      <ImpactoPlayLayoutInner hideSidebar={Boolean(isImmersiveMatch)}>
+      <ImpactoPlayLayoutInner
+        hideSidebar={Boolean(isImmersiveMatch)}
+        isFamilyContext={playCtx.isFamily}
+        activeAlunoId={playCtx.activeAlunoId}
+        mirrorMode={playCtx.mirrorMode}
+        mirrorResponsavelId={playCtx.mirrorResponsavelId}
+      >
         {children}
       </ImpactoPlayLayoutInner>
     </DataProvider>
@@ -42,9 +121,17 @@ export default function ImpactoPlayLayout({ children }: { children: React.ReactN
 function ImpactoPlayLayoutInner({
   children,
   hideSidebar,
+  isFamilyContext,
+  activeAlunoId,
+  mirrorMode,
+  mirrorResponsavelId,
 }: {
   children: React.ReactNode
   hideSidebar: boolean
+  isFamilyContext: boolean
+  activeAlunoId: string
+  mirrorMode: 'student' | 'guardian' | null
+  mirrorResponsavelId: string
 }) {
   const { currentUser, hydrated, setLoadingPath } = useApp()
   const { perfis, perfisLoading } = useGlobalData()
@@ -67,7 +154,7 @@ function ImpactoPlayLayoutInner({
       return () => clearTimeout(emergencyTimer)
     }
 
-    if (isFamilyOrStudent(currentUser)) {
+    if (isFamilyContext || isFamilyOrStudent(currentUser)) {
       setAccessState('allowed')
       clearTimeout(emergencyTimer)
       return
@@ -80,9 +167,9 @@ function ImpactoPlayLayoutInner({
     setAccessState(isBlocked ? 'denied' : 'allowed')
     clearTimeout(emergencyTimer)
     return () => clearTimeout(emergencyTimer)
-  }, [hydrated, currentUser, perfis, perfisLoading])
+  }, [hydrated, currentUser, isFamilyContext, perfis, perfisLoading])
 
-  const isStaffUser = Boolean(currentUser) && !isFamilyOrStudent(currentUser)
+  const isStaffUser = Boolean(currentUser) && !isFamilyContext
   const isStaffPlayerRoute =
     isStaffUser &&
     Boolean(
@@ -91,25 +178,41 @@ function ImpactoPlayLayoutInner({
           p => pathname === p || pathname.startsWith(p + '/')
         )
     )
+  const isFamilyStaffOnlyRoute =
+    isFamilyContext &&
+    Boolean(
+      pathname &&
+        ['/impacto-play/professor', '/impacto-play/banco', '/impacto-play/configuracoes'].some(
+          p => pathname === p || pathname.startsWith(p + '/')
+        )
+    )
 
   useEffect(() => {
     if (accessState === 'allowed' && isStaffPlayerRoute) {
       router.replace('/impacto-play')
+    } else if (accessState === 'allowed' && isFamilyStaffOnlyRoute) {
+      router.replace(
+        buildPlayRouteWithContext('/impacto-play', {
+          alunoId: activeAlunoId,
+          mirrorMode,
+          espelharResponsavelId: mirrorResponsavelId,
+        })
+      )
     }
-  }, [accessState, isStaffPlayerRoute, router])
+  }, [accessState, isStaffPlayerRoute, isFamilyStaffOnlyRoute, activeAlunoId, mirrorMode, mirrorResponsavelId, router])
 
-  if (accessState === 'checking' || isStaffPlayerRoute) {
+  if (accessState === 'checking' || isStaffPlayerRoute || isFamilyStaffOnlyRoute) {
     return (
-      <div data-theme="dark" className="play-root flex items-center justify-center min-h-screen">
+      <div data-theme="dark" className="play-root play-immersive-root flex items-center justify-center min-h-[100dvh]">
         <div className="w-10 h-10 rounded-full border-4 border-violet-500/30 border-t-violet-400 animate-spin" />
       </div>
     )
   }
 
   if (accessState === 'denied') {
-    const isFam = isFamilyOrStudent(currentUser)
+    const isFam = isFamilyContext || isFamilyOrStudent(currentUser)
     return (
-      <div data-theme="dark" className="play-root flex flex-col items-center justify-center min-h-screen p-6 text-center gap-4">
+      <div data-theme="dark" className="play-root play-immersive-root flex flex-col items-center justify-center min-h-[100dvh] p-6 text-center gap-4">
         <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-3xl">
           🎮
         </div>
@@ -130,7 +233,15 @@ function ImpactoPlayLayoutInner({
   }
 
   if (hideSidebar) {
-    return <div data-theme="dark" className="play-root min-h-screen w-full overflow-x-hidden">{children}</div>
+    return (
+      <div data-theme="dark" className="play-root play-immersive-root min-h-[100dvh] w-full overflow-x-hidden">
+        <div aria-hidden="true" className="play-mobile-statusbar-shield play-mobile-statusbar-shield--fixed md:hidden" />
+        <Suspense fallback={null}>
+          <MirrorPlayModeBar compact />
+        </Suspense>
+        {children}
+      </div>
+    )
   }
 
   return (
@@ -139,13 +250,17 @@ function ImpactoPlayLayoutInner({
         <SidebarImpactoPlay />
       </Suspense>
       <main
-        className="flex-1 h-[100dvh] overflow-y-auto overflow-x-hidden no-scrollbar"
+        className="play-main-scroll flex-1 h-[100dvh] overflow-y-auto overflow-x-hidden no-scrollbar"
         style={{
           paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 90px)',
           scrollPaddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 90px)',
         }}
       >
-        <div className="max-w-7xl mx-auto px-3 py-3.5 sm:p-6 lg:p-8">
+        <div aria-hidden="true" className="play-mobile-statusbar-shield md:hidden" />
+        <div className="play-main-inner max-w-7xl mx-auto px-3 pb-4 sm:p-6 lg:p-8">
+          <Suspense fallback={null}>
+            <MirrorPlayModeBar />
+          </Suspense>
           <Suspense fallback={null}>
             <GuardianPlayModeBar />
           </Suspense>

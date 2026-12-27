@@ -48,13 +48,62 @@ export function getStreakBonus(streak: number) {
   return null
 }
 
+const PLAY_TIMEZONE = 'America/Sao_Paulo'
+
+/**
+ * Returns YYYY-MM-DD in America/Sao_Paulo timezone so daily missions,
+ * solo daily caps, and streaks align with Brazilian school days.
+ */
+export function getBrasiliaDateParts(dateInput: Date | string = new Date()): {
+  year: number
+  month: number
+  day: number
+  dateKey: string
+} {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput)
+  const safeDate = isNaN(d.getTime()) ? new Date() : d
+  const formatted = new Intl.DateTimeFormat('en-CA', {
+    timeZone: PLAY_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(safeDate)
+  const [yStr, mStr, dStr] = formatted.split('-')
+  return {
+    year: Number(yStr),
+    month: Number(mStr),
+    day: Number(dStr),
+    dateKey: formatted,
+  }
+}
+
+export function getBrasiliaDateKey(dateInput: Date | string = new Date()): string {
+  return getBrasiliaDateParts(dateInput).dateKey
+}
+
+export function getPeriodKey(type: string, dateInput: Date | string = new Date()): string {
+  const { year, month, day, dateKey } = getBrasiliaDateParts(dateInput)
+  if (type === 'daily') {
+    return dateKey
+  }
+  if (type === 'weekly') {
+    const startUtc = Date.UTC(year, 0, 1)
+    const targetUtc = Date.UTC(year, month - 1, day)
+    const startDay = new Date(startUtc).getUTCDay()
+    const days = Math.floor((targetUtc - startUtc) / 86400000)
+    const week = Math.ceil((days + startDay + 1) / 7)
+    return `${year}-W${String(week).padStart(2, '0')}`
+  }
+  return 'all'
+}
+
 export function calculateNewStreak(currentStreak: number, lastStudyDateStr?: string | null): number {
   if (!lastStudyDateStr) return 1
-  const now = new Date()
-  const lastDate = new Date(lastStudyDateStr)
-  const d1 = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const d2 = new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate())
-  const diffDays = Math.round((d1.getTime() - d2.getTime()) / 86400000)
+  const nowParts = getBrasiliaDateParts(new Date())
+  const lastParts = getBrasiliaDateParts(lastStudyDateStr)
+  const d1 = Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day)
+  const d2 = Date.UTC(lastParts.year, lastParts.month - 1, lastParts.day)
+  const diffDays = Math.round((d1 - d2) / 86400000)
 
   if (diffDays === 0) return Math.max(1, currentStreak)
   if (diffDays === 1) return currentStreak + 1

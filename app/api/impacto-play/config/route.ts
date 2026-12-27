@@ -13,6 +13,7 @@ import {
   recordPlayAdminAudit,
   saveImpactoPlayConfig,
 } from '@/lib/impacto-play/playConfigServer'
+import { notifyBoostEventActivated } from '@/lib/impacto-play/pushEngine'
 
 export const dynamic = 'force-dynamic'
 
@@ -63,6 +64,7 @@ export async function PUT(request: Request) {
   }
 
   try {
+    const previousConfig = await getImpactoPlayConfig({ bypassCache: true }).catch(() => null)
     const body = await request.json().catch(() => ({}))
     const isReset = body?.action === 'reset_defaults'
     const payload = isReset ? createDefaultImpactoPlayConfig() : body?.config ?? body
@@ -71,6 +73,10 @@ export async function PUT(request: Request) {
       playerId: actor.playerId,
       displayName: actor.displayName,
     })
+
+    if (!isReset) {
+      void notifyBoostEventActivated({ config: saved, previousConfig })
+    }
 
     const summary = buildPublicPlayConfigSummary(saved, true)
     const preview = buildAdjustedRewardsPreview(saved)

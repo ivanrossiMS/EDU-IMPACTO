@@ -2,6 +2,7 @@
 
 import React from 'react'
 import Link from 'next/link'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { motion, useReducedMotion } from 'framer-motion'
 import { Crown, Flame, Sparkles, Swords, Trophy, Zap } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
@@ -76,8 +77,9 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({
   onInspectPlayer,
 }) => {
   const reducedMotion = useReducedMotion()
-  const soloHref = alunoId ? `/impacto-play/solo?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/solo'
-  const duelsHref = alunoId ? `/impacto-play/duelos?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/duelos'
+  const { withPlayContext } = usePlayContextParams()
+  const soloHref = withPlayContext('/impacto-play/solo', alunoId)
+  const duelsHref = withPlayContext('/impacto-play/duelos', alunoId)
 
   return (
     <section aria-labelledby="podium-section-title" className="space-y-4">

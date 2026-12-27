@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from 'react'
 import Link from 'next/link'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { Award, Crown, Flame, Sparkles, Swords, Trophy, X, Zap } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { TierBadge } from '@/components/impacto-play/TierBadge'
@@ -64,8 +65,9 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
     pointerDownOutside.current = false
   }
 
-  const avatarHref = alunoId ? `/impacto-play/avatar?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/avatar'
-  const duelsHref = alunoId ? `/impacto-play/duelos?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/duelos'
+  const { withPlayContext } = usePlayContextParams()
+  const avatarHref = withPlayContext('/impacto-play/avatar', alunoId)
+  const duelsHref = withPlayContext('/impacto-play/duelos', alunoId)
 
   return (
     <dialog

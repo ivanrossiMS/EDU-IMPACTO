@@ -4,6 +4,7 @@ import { awardPlayProgress, ensurePlayProfileExists, resolvePlayActor } from '@/
 import { calcQuestionScore } from '@/lib/impacto-play/scoring'
 import { calcScaledDuelRewards } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { notifyDuelTurnOrCompleted } from '@/lib/impacto-play/pushEngine'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { computeSafeEliminateOptionIds } from '@/lib/impacto-play/simuladosImporter'
 import {
@@ -174,6 +175,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       hasReserve: Boolean(reserveRow),
       myPlayerId: actor.playerId,
       isReadOnly: actor.isGuardianReadOnly,
+      isMirrorSession: Boolean(actor.isMirrorSession),
       challengerProfile,
       challengedProfile,
       rewards: calcScaledDuelRewards(duel.difficulty, mainLimit, cfg, 'duels'),
@@ -188,6 +190,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
   const requestedAlunoId = searchParams.get('alunoId')
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
   if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível jogar ou recusar duelos pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem jogar duelos.' }, { status: 403 })
@@ -433,6 +442,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         myRewardSummary = completion.myRewardSummary
       }
 
+      if (isTurnCompleted && updatedDuel) {
+        void notifyDuelTurnOrCompleted({
+          duel: updatedDuel,
+          completedByPlayerId: actor.playerId,
+        })
+      }
+
       return NextResponse.json({
         duel: updatedDuel,
         isCorrect,
@@ -548,6 +564,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       .eq('id', duelId)
       .select('*')
       .single()
+
+    if (updatedDuel) {
+      void notifyDuelTurnOrCompleted({
+        duel: updatedDuel,
+        completedByPlayerId: actor.playerId,
+      })
+    }
 
     return NextResponse.json({
       duel: updatedDuel,

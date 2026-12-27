@@ -22,6 +22,7 @@ import { Capacitor } from '@capacitor/core'
 import { Preferences } from '@capacitor/preferences'
 import { notificationService } from '@/lib/notifications/notificationService'
 import { triggerHaptic } from '@/lib/utils/haptics'
+import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 import { X } from 'lucide-react'
 import { useBroadcastRealtime } from '@/lib/hooks/useBroadcastRealtime'
 import { supabase } from '@/lib/supabase'
@@ -62,6 +63,8 @@ function mapTypeToRoute(type?: string): string {
     nota: 'notas',
     cobrancas: 'financeiro',
     saida: 'portaria',
+    'impacto-play': 'impacto-play',
+    impacto_play: 'impacto-play',
   }
   return map[t] || t
 }
@@ -105,8 +108,12 @@ export function resolveDestinationFromPayload(data: any, currentUser?: any): str
     data.ocorrencia_id ||
     data.nota_id
 
-  // 1. Se veio route, targetUrl ou url direta
-  const directUrl = data.route || data.targetUrl || data.target_url || data.url || data.launchURL
+  // 1. Se veio route, targetUrl ou url direta (ou botão de ação)
+  const actionUrl =
+    data.actionId && data.actionUrls && typeof data.actionUrls === 'object'
+      ? data.actionUrls[data.actionId]
+      : null
+  const directUrl = actionUrl || data.route || data.targetUrl || data.target_url || data.url || data.launchURL
   if (directUrl && typeof directUrl === 'string') {
     let cleanUrl = directUrl.trim()
     try {
@@ -121,6 +128,20 @@ export function resolveDestinationFromPayload(data: any, currentUser?: any): str
 
     if (!cleanUrl.startsWith('/')) {
       cleanUrl = '/' + cleanUrl
+    }
+
+    if (cleanUrl.startsWith('/impacto-play') || data.modulo === 'impacto-play') {
+      if (data.origem === 'modulo' && !cleanUrl.includes('origem=modulo')) {
+        cleanUrl += (cleanUrl.includes('?') ? '&' : '?') + 'origem=modulo'
+      } else if (
+        !isColab &&
+        candidateAlunoId &&
+        !cleanUrl.includes('alunoId=') &&
+        !cleanUrl.includes('origem=modulo')
+      ) {
+        cleanUrl += (cleanUrl.includes('?') ? '&' : '?') + `alunoId=${encodeURIComponent(String(candidateAlunoId))}`
+      }
+      return cleanUrl
     }
 
     // Regra mandatória: Nunca abrir a página /chat; sempre direciona para /comunicados
@@ -295,6 +316,24 @@ export function GlobalNotificationProvider() {
     if (!banner || !banner.title) return
     if (loadingPath === 'logout') return
 
+    const isImpactoPlayBanner =
+      banner.data?.modulo === 'impacto-play' ||
+      String(banner.data?.url || banner.data?.targetUrl || banner.data?.route || '').startsWith('/impacto-play')
+
+    if (isImpactoPlayBanner) {
+      notifyPlayHudRefresh()
+      if (typeof window !== 'undefined') {
+        const curPath = window.location.pathname || ''
+        const inActiveTimedMatch =
+          curPath.startsWith('/impacto-play/solo') ||
+          /^\/impacto-play\/arena\/[^/]+$/.test(curPath) ||
+          /^\/impacto-play\/duelos\/[^/]+$/.test(curPath)
+        if (inActiveTimedMatch) {
+          return
+        }
+      }
+    }
+
     const now = Date.now()
     // Limpa IDs processados há mais de 15 segundos
     recentProcessedIdsRef.current.forEach((ts, key) => {
@@ -389,7 +428,8 @@ export function GlobalNotificationProvider() {
       pathname.includes('/ocorrencias') ||
       pathname.includes('/notas') ||
       pathname.includes('/financeiro') ||
-      pathname.includes('/credimpacto')
+      pathname.includes('/credimpacto') ||
+      pathname.startsWith('/impacto-play')
     ) {
       if (typeof window !== 'undefined') {
         delete (window as any).__EDU_PENDING_PUSH_ROUTE__
@@ -617,6 +657,7 @@ export function GlobalNotificationProvider() {
             const launchURL = notif.launchURL || event?.result?.url
             const data = {
               ...addData,
+              actionId: event?.result?.actionId || event?.result?.action_id,
               launchURL,
               url: addData.url || addData.targetUrl || launchURL,
               targetUrl: addData.targetUrl || addData.url || launchURL,
@@ -680,6 +721,7 @@ export function GlobalNotificationProvider() {
           OneSignal.Notifications.addEventListener('click', (event: any) => {
             const data = {
               ...(event?.notification?.additionalData || {}),
+              actionId: event?.result?.actionId || event?.result?.action_id,
               launchURL: event?.notification?.launchURL,
             }
             handlePushClick(data)

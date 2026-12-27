@@ -26,6 +26,8 @@ import {
 } from '@/app/agenda-digital/components/AutorizacaoFinanceiraModal'
 import { AutorizacaoSaidaSozinhoSection } from '@/app/agenda-digital/components/AutorizacaoSaidaSozinhoSection'
 import { AlunoFotoSection } from '@/app/agenda-digital/components/AlunoFotoSection'
+import { ImpactoPlayPushToggle } from '@/components/impacto-play/ImpactoPlayPushToggle'
+import { useAgendaDigital } from '@/lib/agendaDigitalContext'
 
 const PERFIL_PAGE_STYLES = `
   .avatar-edit-overlay:hover {
@@ -246,6 +248,7 @@ const PERFIL_PAGE_STYLES = `
 export default function ADPerfilPage() {
   const queryClient = useQueryClient()
   const { currentUser, setCurrentUser } = useApp()
+  const { adConfig } = useAgendaDigital()
   const { turmas = [] } = useData()
   const { aluno: basicAluno, userAccessRole } = useSelectedStudent()
   const slug = basicAluno?.id
@@ -1280,6 +1283,10 @@ export default function ADPerfilPage() {
                   refetch()
                 }}
               />
+
+              {!isMirroring && adConfig?.permissoes?.visualizarImpactoPlay !== false && (
+                <ImpactoPlayPushToggle variant="agenda-light" />
+              )}
 
             </div>
           )}

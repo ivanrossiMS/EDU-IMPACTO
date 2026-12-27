@@ -1,8 +1,16 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { ensurePlayCatalogSeeded, syncAndEvaluateAchievements } from '@/lib/impacto-play/achievementsEngine'
-import { sanitizeRoomForClient } from '@/lib/impacto-play/roomBalancing'
-import { ensurePlayProfile, getPeriodKey, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
+import {
+  ensurePlayProfile,
+  getPeriodKey,
+  GUARDIAN_CONTEXT_COOKIE,
+  GUARDIAN_PLAY_COOKIE,
+  MIRROR_ALUNO_COOKIE,
+  MIRROR_MODE_COOKIE,
+  MIRROR_RESP_COOKIE,
+  resolvePlayActor,
+} from '@/lib/impacto-play/serverAuth'
 import {
   applyRewardMultiplier,
   buildPublicPlayConfigSummary,
@@ -10,6 +18,7 @@ import {
 } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { getLevelProgress } from '@/lib/impacto-play/rewards'
+import { getPlaySidebarBadgeCounts, getVisibleLiveRoomsForActor } from '@/lib/impacto-play/sidebarBadges'
 import { getTierByWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -17,6 +26,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const requestedAlunoId = searchParams.get('alunoId')
+  const forceStaffEntry = searchParams.get('origem') === 'modulo'
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
   if (errorResponse || !actor) return errorResponse!
 
@@ -27,35 +37,71 @@ export async function GET(request: Request) {
     const playConfigSummary = buildPublicPlayConfigSummary(cfg, isAdmin)
 
     if ((actor.isGuardianUser || actor.isGuardianReadOnly) && !cfg.rules.guardianAccessEnabled) {
-      return NextResponse.json({
+      const res = NextResponse.json({
         actor,
         guardianDisabledByAdmin: true,
         playConfigSummary,
       })
+      if (actor.alunoId) {
+        res.cookies.set(GUARDIAN_CONTEXT_COOKIE, String(actor.alunoId), {
+          httpOnly: false,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: 60 * 60 * 12,
+        })
+      }
+      return res
     }
 
     if (actor.isStaff) {
-      const { data: openRooms } = await sb
-        .from('play_live_rooms')
-        .select('*')
-        .in('status', ['waiting', 'starting', 'question_open', 'playing'])
-        .order('created_at', { ascending: false })
-        .limit(12)
+      const [enrichedOpenRooms, { count: activeQuestionsCount }] = await Promise.all([
+        getVisibleLiveRoomsForActor(sb, actor, { includePowerConfig: true, limit: 24 }),
+        sb
+          .from('play_question_bank')
+          .select('id', { count: 'exact', head: true })
+          .eq('is_active', true),
+      ])
 
-      return NextResponse.json({
+      const sidebarCounts = await getPlaySidebarBadgeCounts(sb, actor, {
+        cfg,
+        visibleRooms: enrichedOpenRooms,
+      })
+
+      const res = NextResponse.json({
         actor,
         profile: null,
         levelProgress: null,
         tierInfo: null,
         playConfigSummary,
+        staffStats: {
+          activeQuestionsCount: Number(activeQuestionsCount || 0),
+        },
         missions: [],
         achievements: [],
         newlyUnlockedAchievementIds: [],
         recentDuels: [],
-        openRooms: (openRooms || [])
-          .filter((r: any) => !r.is_private || r.host_player_id === actor.playerId)
-          .map((r: any) => sanitizeRoomForClient(r)),
+        openRooms: enrichedOpenRooms,
+        sidebarCounts,
       })
+      if (forceStaffEntry) {
+        res.cookies.set(GUARDIAN_PLAY_COOKIE, '', {
+          httpOnly: true,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: 0,
+          expires: new Date(0),
+        })
+        for (const cName of [GUARDIAN_CONTEXT_COOKIE, MIRROR_MODE_COOKIE, MIRROR_ALUNO_COOKIE, MIRROR_RESP_COOKIE]) {
+          res.cookies.set(cName, '', {
+            httpOnly: false,
+            sameSite: 'lax',
+            path: '/',
+            maxAge: 0,
+            expires: new Date(0),
+          })
+        }
+      }
+      return res
     }
 
     const baseProfile = await ensurePlayProfile(actor)
@@ -67,35 +113,36 @@ export async function GET(request: Request) {
     const [
       achResult,
       { data: missions },
-      { data: studentMissions },
       { data: recentDuels },
-      { data: openRooms },
+      openRooms,
     ] = await Promise.all([
       syncAndEvaluateAchievements(sb, actor.playerId, {
-        readOnly: actor.isGuardianReadOnly,
+        readOnly: actor.isGuardianReadOnly || Boolean(actor.isMirrorSession),
         achievementMultipliers: achMult,
+        prefetchedProfile: baseProfile,
       }),
       sb.from('play_missions').select('*').eq('is_active', true),
-      sb.from('play_student_missions').select('*').eq('player_id', actor.playerId),
       sb
         .from('play_duels')
         .select('*')
         .or(`challenger_id.eq."${actor.playerId}",challenged_id.eq."${actor.playerId}"`)
         .order('created_at', { ascending: false })
         .limit(10),
-      sb
-        .from('play_live_rooms')
-        .select('*')
-        .in('status', ['waiting', 'starting', 'question_open', 'playing'])
-        .order('created_at', { ascending: false })
-        .limit(12),
+      getVisibleLiveRoomsForActor(sb, actor, { includePowerConfig: true, limit: 16 }),
     ])
 
+    const studentMissions = achResult.studentMissions || []
     const profile = achResult.updatedProfile || baseProfile
+    const sidebarCounts = await getPlaySidebarBadgeCounts(sb, actor, {
+      cfg,
+      visibleRooms: openRooms,
+      missions: missions || [],
+      studentMissions,
+    })
 
     const activeMissions = (missions || []).map((m: any) => {
       const pKey = getPeriodKey(m.type)
-      const prog = (studentMissions || []).find(
+      const prog = studentMissions.find(
         (sm: any) => sm.mission_id === m.id && sm.period_key === pKey
       )
       return {
@@ -114,7 +161,7 @@ export async function GET(request: Request) {
     const levelProgress = getLevelProgress(profile.xp || 0)
     const tierInfo = getTierByWins(profile.duel_wins || 0)
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       actor,
       profile,
       levelProgress,
@@ -124,10 +171,20 @@ export async function GET(request: Request) {
       achievements: achResult.achievements,
       newlyUnlockedAchievementIds: achResult.newlyUnlockedIds,
       recentDuels: recentDuels || [],
-      openRooms: (openRooms || [])
-        .filter((r: any) => !r.is_private || r.host_player_id === actor.playerId)
-        .map((r: any) => sanitizeRoomForClient(r)),
+      openRooms,
+      sidebarCounts,
     })
+
+    if (actor.isGuardianUser && actor.alunoId) {
+      res.cookies.set(GUARDIAN_CONTEXT_COOKIE, String(actor.alunoId), {
+        httpOnly: false,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 60 * 60 * 12,
+      })
+    }
+
+    return res
   } catch (err: any) {
     console.error('[impacto-play/me]', err)
     return NextResponse.json({ error: err?.message || 'Erro ao carregar perfil gamer.' }, { status: 500 })

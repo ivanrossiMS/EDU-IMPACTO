@@ -39,6 +39,7 @@ import {
 } from '@/components/impacto-play/PlayFormControls'
 import { PLAY_THEMES, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
+import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 import { groupTurmasByAnoLetivo } from '@/lib/impacto-play/turmasGrouping'
 
 const THEME_SELECT_OPTIONS: PlaySelectOption<PlayTheme>[] = PLAY_THEMES.map(t => ({
@@ -253,6 +254,7 @@ function TeacherArenaStudioInner() {
       const res = await apiFetch(`/api/impacto-play/rooms/${roomId}`, { method: 'DELETE' })
       if (!res.ok) throw new Error('Não foi possível cancelar a sala.')
       toast.success('Sala cancelada com sucesso.')
+      notifyPlayHudRefresh()
       setConfirmCancelId(null)
       await loadMyActiveRooms()
     } catch (err: any) {
@@ -346,6 +348,7 @@ function TeacherArenaStudioInner() {
       }
 
       playSfx.power()
+      notifyPlayHudRefresh()
       router.push(`/impacto-play/arena/${json.room.id}`)
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao iniciar arena.')

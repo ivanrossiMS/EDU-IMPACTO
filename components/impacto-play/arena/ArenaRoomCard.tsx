@@ -133,6 +133,28 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
   const totalQuestions = Number(room.total_questions || 8)
   const timePerQ = Number(room.time_per_question || 30)
   const capacityPct = Math.min(100, Math.round((count / maxP) * 100))
+  const currentQ = Math.min(totalQuestions, Number(room.current_question || 0) + 1)
+  const canCancelRoom = Boolean(room.isHost || (isStaffViewer && room.mode === 'classroom'))
+  const livePhaseBadge =
+    room.status === 'question_open' || room.status === 'playing'
+      ? {
+          label: `Ao vivo • Q${currentQ}/${totalQuestions}`,
+          cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200',
+          pulse: true,
+        }
+      : room.status === 'question_reveal'
+        ? {
+            label: `Resultado • Q${currentQ}/${totalQuestions}`,
+            cls: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200',
+            pulse: false,
+          }
+        : room.status === 'starting'
+          ? {
+              label: 'Iniciando...',
+              cls: 'bg-violet-500/20 border-violet-400/45 text-violet-200',
+              pulse: true,
+            }
+          : null
 
   const handleCopyPin = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -203,6 +225,20 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
               {!room.isHost && isParticipant && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[11px] font-black">
                   <Check size={11} aria-hidden="true" /> Na Sala
+                </span>
+              )}
+
+              {livePhaseBadge && (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-black tabular-nums',
+                    livePhaseBadge.cls
+                  )}
+                >
+                  {livePhaseBadge.pulse && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
+                  )}
+                  <span>{livePhaseBadge.label}</span>
                 </span>
               )}
             </div>
@@ -413,7 +449,7 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {room.isHost &&
+            {canCancelRoom &&
               (confirmCancelId === room.id ? (
                 <>
                   <button

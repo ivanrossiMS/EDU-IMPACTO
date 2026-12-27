@@ -265,7 +265,7 @@ export function getInitialRouteForUser(user: any, perfilObj?: any): string {
     if (access.hasGestaoPessoas) return '/gestao-pessoas'
     if (access.hasSimulados) return '/simulados'
     if (access.hasProvasOnline) return '/provas-online'
-    if (access.hasImpactoPlay) return '/impacto-play'
+    if (access.hasImpactoPlay) return '/impacto-play?origem=modulo'
     if (access.hasCredImpacto) return '/credimpacto'
   }
 

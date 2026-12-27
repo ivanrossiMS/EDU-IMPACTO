@@ -52,6 +52,14 @@ import { PLAY_POWERS, PLAY_THEMES, type PlayAnswerData, type PlayPowerType } fro
 import { MAX_POWERS_PER_MATCH } from '@/lib/impacto-play/scoring'
 import { computeRoomRemainingSeconds } from '@/lib/impacto-play/roomTiming'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
+import {
+  MIRROR_ALUNO_COOKIE,
+  MIRROR_MODE_COOKIE,
+  MIRROR_RESP_COOKIE,
+  buildPlayRouteWithContext,
+  readClientCookie,
+  readPlayFamilyContextCookie,
+} from '@/lib/impacto-play/guardianModeClient'
 
 const SHAPES = ['▲', '◆', '●', '■', '★']
 const CLASSROOM_POWER_IDS: PlayPowerType[] = [
@@ -77,6 +85,23 @@ const DUEL_ROOM_POWER_IDS: PlayPowerType[] = [
 export default function LiveRoomPage() {
   const { roomId } = useParams<{ roomId: string }>()
   const router = useRouter()
+
+  const getArenaReturnHref = useCallback(() => {
+    if (typeof window === 'undefined') return '/impacto-play/arena'
+    const sp = new URLSearchParams(window.location.search)
+    const urlAluno = sp.get('alunoId') || readClientCookie(MIRROR_ALUNO_COOKIE) || readPlayFamilyContextCookie()
+    const mirrorMode = sp.get('espelhar_aluno') === 'true'
+      ? 'student'
+      : sp.get('espelhar_responsavel')
+        ? 'guardian'
+        : (readClientCookie(MIRROR_MODE_COOKIE) as 'student' | 'guardian' | '') || null
+    const espelharRespId = sp.get('espelhar_responsavel') || (mirrorMode === 'guardian' ? readClientCookie(MIRROR_RESP_COOKIE) : '')
+    return buildPlayRouteWithContext('/impacto-play/arena', {
+      alunoId: urlAluno,
+      mirrorMode: mirrorMode || null,
+      espelharResponsavelId: espelharRespId,
+    })
+  }, [])
 
   const [loading, setLoading] = useState(true)
   const [room, setRoom] = useState<any>(null)
@@ -153,7 +178,7 @@ export default function LiveRoomPage() {
         if (res.status === 404 && !roomCancelledLocallyRef.current) {
           roomCancelledLocallyRef.current = true
           toast.info('Esta sala foi cancelada ou encerrada.')
-          router.push('/impacto-play/arena')
+          router.push(getArenaReturnHref())
         }
         return
       }
@@ -226,7 +251,7 @@ export default function LiveRoomPage() {
     } finally {
       setLoading(false)
     }
-  }, [roomId, router])
+  }, [roomId, router, getArenaReturnHref])
 
   useEffect(() => {
     fetchRoomState()
@@ -240,7 +265,7 @@ export default function LiveRoomPage() {
             if (!roomCancelledLocallyRef.current) {
               roomCancelledLocallyRef.current = true
               toast.info('Esta sala foi cancelada pelo anfitrião.')
-              router.push('/impacto-play/arena')
+              router.push(getArenaReturnHref())
             }
             return
           }
@@ -767,11 +792,11 @@ export default function LiveRoomPage() {
       return
     }
     if (isStaffObserver) {
-      router.push('/impacto-play/arena')
+      router.push(getArenaReturnHref())
       return
     }
     await apiFetch(`/api/impacto-play/rooms/${roomId}`, { method: 'DELETE' }).catch(() => {})
-    router.push('/impacto-play/arena')
+    router.push(getArenaReturnHref())
   }
 
   const handleConfirmCancelRoom = async () => {
@@ -787,7 +812,7 @@ export default function LiveRoomPage() {
       }
       setCancelDialogOpen(false)
       toast.success('Sala cancelada e encerrada para todos os participantes.')
-      router.push(room?.mode === 'classroom' ? '/impacto-play/professor' : '/impacto-play/arena')
+      router.push(room?.mode === 'classroom' ? '/impacto-play/professor' : getArenaReturnHref())
     } catch (err: any) {
       roomCancelledLocallyRef.current = false
       toast.error(err?.message || 'Erro ao cancelar a sala.')
@@ -955,18 +980,20 @@ export default function LiveRoomPage() {
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() =>
-                router.push(
-                  `/impacto-play/historico/${room.id}?from=${isHost && room.mode === 'classroom' ? 'professor' : 'arena'}`
-                )
-              }
+              onClick={() => {
+                const urlAluno = typeof window !== 'undefined'
+                  ? (new URLSearchParams(window.location.search).get('alunoId') || readPlayFamilyContextCookie())
+                  : ''
+                const base = `/impacto-play/historico/${room.id}?from=${isHost && room.mode === 'classroom' ? 'professor' : 'arena'}`
+                router.push(urlAluno && !isHost ? `${base}&alunoId=${encodeURIComponent(urlAluno)}` : base)
+              }}
               className="px-6 py-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/45 text-cyan-200 font-black text-sm cursor-pointer transition-colors"
             >
               📋 Ver Participantes, Pontuação e Q&amp;A
             </button>
             <button
               type="button"
-              onClick={() => router.push(isHost && room.mode === 'classroom' ? '/impacto-play/professor' : '/impacto-play/arena')}
+              onClick={() => router.push(isHost && room.mode === 'classroom' ? '/impacto-play/professor' : getArenaReturnHref())}
               className="play-power-sheen px-8 py-4 rounded-2xl bg-gradient-to-r from-violet-600 to-pink-600 text-white font-black text-sm cursor-pointer shadow-xl shadow-violet-950/50"
             >
               Voltar ao Lobby

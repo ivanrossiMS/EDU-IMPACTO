@@ -1,6 +1,6 @@
 'use client'
 
-import React, { Suspense, useEffect, useRef, useState } from 'react'
+import React, { Suspense, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, useReducedMotion } from 'framer-motion'
@@ -9,8 +9,6 @@ import {
   Plus,
   Loader2,
   X,
-  Clock,
-  History,
   Search,
   CheckCircle2,
   ChevronRight,
@@ -18,10 +16,11 @@ import {
   Eye,
   Trophy,
   Zap,
+  Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
-import { GUARDIAN_MODE_CHANGE_EVENT } from '@/lib/impacto-play/guardianModeClient'
+import { GUARDIAN_MODE_CHANGE_EVENT, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { TierBadge } from '@/components/impacto-play/TierBadge'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
@@ -30,6 +29,7 @@ import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelect
 import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { PLAY_THEMES, getTierByWins, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
+import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 
 interface ClassmateResult {
   id: string
@@ -57,17 +57,23 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
 
+type DuelTab = 'all' | 'active' | 'pending' | 'history'
+
+const DUEL_TAB_ORDER: DuelTab[] = ['all', 'active', 'pending', 'history']
+
 function DuelosInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const reducedMotion = useReducedMotion()
-  const alunoId = searchParams?.get('alunoId') || ''
+  const { alunoId: ctxAlunoId, withPlayContext } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
 
   const [duels, setDuels] = useState<any[]>([])
   const [myProfile, setMyProfile] = useState<any>(null)
   const [myPlayerId, setMyPlayerId] = useState('')
   const [isReadOnly, setIsReadOnly] = useState(false)
-  const [tab, setTab] = useState<'active' | 'pending' | 'history'>('active')
+  const [isMirrorSession, setIsMirrorSession] = useState(false)
+  const [tab, setTab] = useState<DuelTab>('all')
   const [loading, setLoading] = useState(true)
   const [decliningId, setDecliningId] = useState<string | null>(null)
 
@@ -75,10 +81,13 @@ function DuelosInner() {
   const [showCreate, setShowCreate] = useState(false)
   const [oppId, setOppId] = useState('')
   const [oppSearch, setOppSearch] = useState('')
+  const [myTurma, setMyTurma] = useState('')
+  const [turmaClassmates, setTurmaClassmates] = useState<ClassmateResult[]>([])
   const [searchResults, setSearchResults] = useState<ClassmateResult[]>([])
   const [totalMatched, setTotalMatched] = useState(0)
   const [hasSearched, setHasSearched] = useState(false)
   const [searching, setSearching] = useState(false)
+  const searchInputId = useId()
 
   const [theme, setTheme] = useState<PlayTheme>('aleatorio')
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
@@ -90,21 +99,30 @@ function DuelosInner() {
   const [themeSelectOpen, setThemeSelectOpen] = useState(false)
   const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null)
   const createTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const tabRefs = useRef<Record<DuelTab, HTMLButtonElement | null>>({
+    all: null,
+    active: null,
+    pending: null,
+    history: null,
+  })
 
   const load = async () => {
     setLoading(true)
     try {
-      const url = alunoId ? `/api/impacto-play/duels?alunoId=${encodeURIComponent(alunoId)}` : '/api/impacto-play/duels'
+      const url = withPlayContext('/api/impacto-play/duels', alunoId)
       const [res, cfgRes] = await Promise.all([
         apiFetch(url, { cache: 'no-store' }),
-        apiFetch('/api/impacto-play/config', { cache: 'no-store' }).catch(() => null),
+        apiFetch(withPlayContext('/api/impacto-play/config', alunoId), { cache: 'no-store' }).catch(() => null),
       ])
       if (res.ok) {
         const json = await res.json()
         setDuels(json.duels || [])
         setMyProfile(json.myProfile || null)
+        setMyTurma(json.myTurma || json.myProfile?.turma || '')
+        setTurmaClassmates(Array.isArray(json.turmaClassmates) ? json.turmaClassmates : [])
         setMyPlayerId(json.myPlayerId || '')
         setIsReadOnly(Boolean(json.isReadOnly))
+        setIsMirrorSession(Boolean(json.isMirrorSession))
       }
       if (cfgRes && cfgRes.ok) {
         const cfgJson = await cfgRes.json()
@@ -150,8 +168,47 @@ function DuelosInner() {
   const pendingInvites = duels.filter(d => d.status === 'pending' && d.challenged_id === myPlayerId)
   const historyDuels = duels.filter(d => ['completed', 'declined', 'expired'].includes(d.status))
 
+  const allDuels = [...duels].sort((a, b) => {
+    const rank = (d: any) => {
+      if (d.status === 'pending' && d.challenged_id === myPlayerId) return 0
+      if (d.status === 'active' || (d.status === 'pending' && d.challenger_id === myPlayerId)) return 1
+      return 2
+    }
+    return rank(a) - rank(b)
+  })
+
   const filteredDuels =
-    tab === 'pending' ? pendingInvites : tab === 'history' ? historyDuels : activeDuels
+    tab === 'all'
+      ? allDuels
+      : tab === 'pending'
+        ? pendingInvites
+        : tab === 'history'
+          ? historyDuels
+          : activeDuels
+
+  const selectTab = (nextTab: DuelTab) => {
+    playSfx.click()
+    setTab(nextTab)
+    tabRefs.current[nextTab]?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+    })
+  }
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const currentIdx = DUEL_TAB_ORDER.indexOf(tab)
+    let nextIdx: number | null = null
+    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % DUEL_TAB_ORDER.length
+    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + DUEL_TAB_ORDER.length) % DUEL_TAB_ORDER.length
+    else if (e.key === 'Home') nextIdx = 0
+    else if (e.key === 'End') nextIdx = DUEL_TAB_ORDER.length - 1
+
+    if (nextIdx === null) return
+    e.preventDefault()
+    const next = DUEL_TAB_ORDER[nextIdx]
+    selectTab(next)
+    tabRefs.current[next]?.focus()
+  }
 
   const resetSearchModalState = () => {
     setOppSearch('')
@@ -195,9 +252,8 @@ function DuelosInner() {
     setOppId('')
     try {
       const qs = new URLSearchParams()
-      if (alunoId) qs.set('alunoId', alunoId)
       qs.set('search', clean)
-      const res = await apiFetch(`/api/impacto-play/duels?${qs.toString()}`, { cache: 'no-store' })
+      const res = await apiFetch(withPlayContext(`/api/impacto-play/duels?${qs.toString()}`, alunoId), { cache: 'no-store' })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Erro ao buscar colegas.')
       setSearchResults(json.classmates || [])
@@ -212,6 +268,10 @@ function DuelosInner() {
   }
 
   const handleCreate = async () => {
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível criar desafios pela conta do aluno.')
+      return
+    }
     if (!oppId) {
       toast.error('Busque e selecione um colega para desafiar.')
       return
@@ -234,9 +294,9 @@ function DuelosInner() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Erro ao criar duelo')
       playSfx.power()
+      notifyPlayHudRefresh()
       setShowCreate(false)
-      const targetSuffix = alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''
-      router.push(`/impacto-play/duelos/${json.duel.id}${targetSuffix}`)
+      router.push(withPlayContext(`/impacto-play/duelos/${json.duel.id}`, alunoId))
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao enviar desafio.')
     } finally {
@@ -245,6 +305,10 @@ function DuelosInner() {
   }
 
   const handleDeclineInvite = async (duelId: string) => {
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível recusar convites pela conta do aluno.')
+      return
+    }
     setDecliningId(duelId)
     playSfx.click()
     try {
@@ -256,6 +320,7 @@ function DuelosInner() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Não foi possível recusar')
       toast.success('Convite recusado.')
+      notifyPlayHudRefresh()
       await load()
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao recusar convite.')
@@ -268,17 +333,17 @@ function DuelosInner() {
     <div className="space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-black text-white play-display flex items-center gap-3">
-            <Swords className="text-rose-400" /> Duelos por Turno & Tiers
+          <h1 className="text-2xl sm:text-3xl font-black text-white play-display flex items-center gap-2.5 sm:gap-3">
+            <Swords className="text-rose-400 shrink-0" /> Duelos por Turno & Tiers
           </h1>
-          <p className="text-sm text-slate-300 mt-1">
+          <p className="text-xs sm:text-sm text-slate-300 mt-1">
             Desafie colegas ativos a qualquer hora e suba até Grão-Mestre!
           </p>
         </div>
 
         {!isReadOnly && (
           playConfigSummary?.rules?.duelsEnabled === false ? (
-            <span className="px-4 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs font-black">
+            <span className="px-4 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs font-black text-center">
               Novos desafios pausados pela escola
             </span>
           ) : (
@@ -286,7 +351,7 @@ function DuelosInner() {
               ref={createTriggerRef}
               type="button"
               onClick={handleOpenCreateModal}
-              className="px-5 py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-500 text-white font-black text-xs flex items-center gap-2 shadow-lg cursor-pointer hover:brightness-110 transition-all"
+              className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-lg cursor-pointer hover:brightness-110 transition-all"
             >
               <Plus size={16} /> Desafiar Colega
             </button>
@@ -345,38 +410,69 @@ function DuelosInner() {
         onClose={() => setShowTiersModal(false)}
       />
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2">
+      {/* Filter Tabs — Segmented Control */}
+      <div
+        role="tablist"
+        aria-label="Filtrar duelos"
+        style={{ scrollSnapType: 'inline proximity' }}
+        className="flex sm:inline-flex w-full sm:w-auto max-w-full items-center gap-1 p-1 rounded-2xl bg-slate-950/80 border border-white/10 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] overflow-x-auto no-scrollbar"
+      >
         {[
-          { id: 'active', label: 'Em Andamento', count: activeDuels.length, icon: <Swords size={14} /> },
-          { id: 'pending', label: 'Convites Recebidos', count: pendingInvites.length, icon: <Clock size={14} /> },
-          { id: 'history', label: 'Histórico', count: historyDuels.length, icon: <History size={14} /> },
-        ].map(t => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id as any)}
-            className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border transition-all cursor-pointer ${
-              tab === t.id
-                ? 'bg-violet-600 border-violet-400/50 text-white shadow-md shadow-violet-900/30'
-                : 'bg-slate-900/80 border-white/12 text-slate-300 hover:text-white hover:border-white/25'
-            }`}
-          >
-            {t.icon}
-            <span>{t.label}</span>
-            {t.count > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-                  t.id === 'pending' ? 'bg-rose-500 text-white' : 'bg-white/15 text-white'
-                }`}
-              >
-                {t.count}
-              </span>
-            )}
-          </button>
-        ))}
+          { id: 'all' as DuelTab, label: 'Todos', count: allDuels.length },
+          { id: 'active' as DuelTab, label: 'Em andamento', count: activeDuels.length },
+          { id: 'pending' as DuelTab, label: 'Convites', count: pendingInvites.length },
+          { id: 'history' as DuelTab, label: 'Histórico', count: historyDuels.length },
+        ].map(t => {
+          const selected = tab === t.id
+          const hasPendingAlert = t.id === 'pending' && t.count > 0
+          return (
+            <button
+              key={t.id}
+              ref={el => {
+                tabRefs.current[t.id] = el
+              }}
+              type="button"
+              role="tab"
+              id={`duels-tab-${t.id}`}
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              onKeyDown={handleTabKeyDown}
+              onClick={() => selectTab(t.id)}
+              style={{ scrollSnapAlign: 'start' }}
+              className={`play-arena-tab relative flex-auto sm:flex-initial shrink-0 px-3 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                selected ? 'text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {selected && !reducedMotion && (
+                <motion.span
+                  layoutId="duelos-filter-tab-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-xl bg-gradient-to-r from-violet-600/90 via-indigo-600/90 to-violet-500/85 border border-white/20 shadow-[0_6px_18px_-6px_rgba(124,58,237,0.7)]"
+                />
+              )}
+              {selected && reducedMotion && (
+                <span className="absolute inset-0 rounded-xl bg-gradient-to-r from-violet-600/90 to-indigo-600/90 border border-white/20" />
+              )}
+              <span className="relative z-10">{t.label}</span>
+              {t.count > 0 && (
+                <span
+                  className={`relative z-10 min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-black tabular-nums inline-flex items-center justify-center leading-none ${
+                    hasPendingAlert
+                      ? 'bg-rose-500 text-white shadow-sm shadow-rose-500/40'
+                      : selected
+                        ? 'bg-white/20 text-white'
+                        : 'bg-white/10 text-slate-200'
+                  }`}
+                >
+                  {t.count}
+                </span>
+              )}
+            </button>
+          )
+        })}
       </div>
 
+      <div role="tabpanel" aria-labelledby={`duels-tab-${tab}`}>
       {loading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="animate-spin text-violet-400" size={32} />
@@ -385,11 +481,13 @@ function DuelosInner() {
         <div className="play-card rounded-3xl p-12 text-center space-y-2.5">
           <div className="text-3xl">{tab === 'pending' ? '📬' : tab === 'history' ? '📜' : '⚔️'}</div>
           <p className="text-sm font-bold text-slate-200">
-            {tab === 'pending'
-              ? 'Nenhum convite recebido no momento.'
-              : tab === 'history'
-                ? 'Nenhum duelo finalizado ainda.'
-                : 'Nenhum duelo em andamento.'}
+            {tab === 'all'
+              ? 'Nenhum duelo encontrado.'
+              : tab === 'pending'
+                ? 'Nenhum convite recebido no momento.'
+                : tab === 'history'
+                  ? 'Nenhum duelo finalizado ainda.'
+                  : 'Nenhum duelo em andamento.'}
           </p>
           <p className="text-xs text-slate-300">
             {isReadOnly
@@ -415,10 +513,14 @@ function DuelosInner() {
 
             const isCompleted = d.status === 'completed'
             const isDeclined = d.status === 'declined'
+            const isExpired = d.status === 'expired'
+            const isLiveDuel = !isCompleted && !isDeclined && !isExpired
+            const isMyTurn = isLiveDuel && !myTurnDone
+            const isWaitingRival = isLiveDuel && myTurnDone
             const won = isCompleted && d.winner_id === myPlayerId
             const draw = isCompleted && d.winner_id === 'draw'
             const oppWon = isCompleted && !won && !draw
-            const duelHref = `/impacto-play/duelos/${d.id}${alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''}`
+            const duelHref = withPlayContext(`/impacto-play/duelos/${d.id}`, alunoId)
 
             const themeObj = PLAY_THEMES.find(t => t.id === d.theme) || PLAY_THEMES[0]
             const diffLabel =
@@ -429,17 +531,19 @@ function DuelosInner() {
 
             const statusBadge = isDeclined
               ? { label: '🚫 Recusado', cls: 'bg-slate-800/90 border-white/15 text-slate-300', pulse: false }
-              : isCompleted
-                ? won
-                  ? { label: '🏆 Vitória!', cls: 'bg-amber-500/20 border-amber-400/50 text-amber-200', pulse: false }
-                  : draw
-                    ? { label: '🤝 Empate', cls: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200', pulse: false }
-                    : { label: '⚔️ Finalizado', cls: 'bg-violet-500/20 border-violet-400/45 text-violet-200', pulse: false }
-                : myTurnDone
-                  ? { label: 'Aguardando Rival', cls: 'bg-amber-500/15 border-amber-400/40 text-amber-200', pulse: true }
-                  : d.status === 'pending' && !isChallenger
-                    ? { label: 'Novo Desafio!', cls: 'bg-rose-500/20 border-rose-400/50 text-rose-200', pulse: true }
-                    : { label: 'Sua Vez!', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200', pulse: true }
+              : isExpired
+                ? { label: '⌛ Expirado', cls: 'bg-slate-800/90 border-white/15 text-slate-300', pulse: false }
+                : isCompleted
+                  ? won
+                    ? { label: '🏆 Vitória!', cls: 'bg-amber-500/20 border-amber-400/50 text-amber-200', pulse: false }
+                    : draw
+                      ? { label: '🤝 Empate', cls: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200', pulse: false }
+                      : { label: '⚔️ Finalizado', cls: 'bg-violet-500/20 border-violet-400/45 text-violet-200', pulse: false }
+                  : myTurnDone
+                    ? { label: 'Aguardando Rival', cls: 'bg-amber-500/15 border-amber-400/40 text-amber-200', pulse: true }
+                    : d.status === 'pending' && !isChallenger
+                      ? { label: 'Novo Desafio!', cls: 'bg-rose-500/20 border-rose-400/50 text-rose-200', pulse: true }
+                      : { label: 'Sua Vez!', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200', pulse: true }
 
             return (
               <motion.div
@@ -447,23 +551,86 @@ function DuelosInner() {
                 initial={reducedMotion ? false : { opacity: 0, y: 18, scale: 0.985 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ duration: 0.35, delay: Math.min(cardIdx * 0.05, 0.3), ease: 'easeOut' }}
-                whileHover={reducedMotion ? undefined : { y: -4 }}
+                whileHover={reducedMotion ? undefined : { y: -5, scale: isLiveDuel ? 1.012 : 1 }}
                 className={`group play-card relative rounded-2xl sm:rounded-[1.85rem] p-3.5 sm:p-5 border overflow-hidden flex flex-col justify-between gap-3 sm:gap-4 transition-all ${
                   won
                     ? 'border-amber-400/50 shadow-[0_14px_45px_-12px_rgba(251,191,36,0.28)]'
-                    : !myTurnDone && !isCompleted && !isDeclined
-                      ? 'border-cyan-400/40 hover:border-cyan-300/70 shadow-[0_14px_45px_-12px_rgba(34,211,238,0.22)]'
-                      : 'border-white/15 hover:border-violet-400/55 shadow-[0_18px_45px_-18px_rgba(0,0,0,0.75)]'
+                    : isMyTurn
+                      ? 'border-cyan-400/35 hover:border-cyan-300/75 shadow-[0_18px_50px_-14px_rgba(34,211,238,0.34),0_0_32px_-16px_rgba(16,185,129,0.32)]'
+                      : isWaitingRival
+                        ? 'border-violet-400/35 hover:border-amber-300/60 shadow-[0_18px_48px_-16px_rgba(168,85,247,0.32)]'
+                        : 'border-white/15 hover:border-violet-400/55 shadow-[0_18px_45px_-18px_rgba(0,0,0,0.75)]'
                 }`}
               >
+                {/* Live Duel Cinematic Layers: Orbiting Neon Border, Arena Grid, Top Beam & Foil Sheen */}
+                {isLiveDuel && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className={`play-duel-live-border z-20 ${
+                        isMyTurn ? 'play-duel-live-border--turn' : 'play-duel-live-border--wait'
+                      }`}
+                    >
+                      <div className="play-duel-live-border-spinner" />
+                    </div>
+
+                    <div
+                      aria-hidden="true"
+                      className="play-arena-grid-bg pointer-events-none absolute inset-0 opacity-20 group-hover:opacity-35 transition-opacity"
+                    />
+
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-0 inset-x-0 h-[2px] z-20 ${
+                        isMyTurn
+                          ? 'bg-gradient-to-r from-emerald-400/80 via-cyan-300/95 to-violet-400/80'
+                          : 'bg-gradient-to-r from-violet-400/70 via-amber-400/85 to-fuchsia-400/70'
+                      }`}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="play-duel-header-beam pointer-events-none absolute top-0 left-0 h-[2px] w-1/3 z-20 bg-gradient-to-r from-transparent via-white to-transparent"
+                    />
+
+                    <div
+                      aria-hidden="true"
+                      className="play-duel-card-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 z-10 bg-gradient-to-r from-transparent via-white/20 to-transparent"
+                    />
+                  </>
+                )}
+
                 {/* Dual Volumetric Spotlights inside Card */}
                 <div
-                  className="pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full blur-3xl opacity-25 group-hover:opacity-45 transition-opacity"
-                  style={{ background: won ? 'rgba(250,204,21,0.55)' : 'rgba(34,211,238,0.48)' }}
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -top-16 -left-16 w-48 h-48 rounded-full blur-3xl transition-opacity ${
+                    isLiveDuel
+                      ? 'play-aurora-orb opacity-35 group-hover:opacity-60'
+                      : 'opacity-25 group-hover:opacity-45'
+                  }`}
+                  style={{
+                    background: won
+                      ? 'rgba(250,204,21,0.55)'
+                      : isMyTurn
+                        ? 'rgba(34,211,238,0.55)'
+                        : themeObj.color
+                          ? `${themeObj.color}88`
+                          : 'rgba(34,211,238,0.48)',
+                  }}
                 />
                 <div
-                  className="pointer-events-none absolute -bottom-16 -right-16 w-48 h-48 rounded-full blur-3xl opacity-25 group-hover:opacity-45 transition-opacity"
-                  style={{ background: oppWon ? 'rgba(250,204,21,0.55)' : 'rgba(236,72,153,0.45)' }}
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -bottom-16 -right-16 w-48 h-48 rounded-full blur-3xl transition-opacity ${
+                    isLiveDuel
+                      ? 'play-aurora-orb-delayed opacity-35 group-hover:opacity-60'
+                      : 'opacity-25 group-hover:opacity-45'
+                  }`}
+                  style={{
+                    background: oppWon
+                      ? 'rgba(250,204,21,0.55)'
+                      : isMyTurn
+                        ? 'rgba(168,85,247,0.5)'
+                        : 'rgba(236,72,153,0.48)',
+                  }}
                 />
 
                 {/* Card Header: Theme + Difficulty + Status Pill */}
@@ -496,7 +663,12 @@ function DuelosInner() {
                   <span
                     className={`px-2.5 py-1 rounded-full border text-[10px] font-black flex items-center gap-1.5 ${statusBadge.cls}`}
                   >
-                    {statusBadge.pulse && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
+                    {statusBadge.pulse && (
+                      <span
+                        aria-hidden="true"
+                        className="play-arena-beacon w-2 h-2 rounded-full bg-current"
+                      />
+                    )}
                     {statusBadge.label}
                   </span>
                 </div>
@@ -504,7 +676,19 @@ function DuelosInner() {
                 {/* VS Dual Avatar Showcase */}
                 <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-3 py-0.5 sm:py-1">
                   {/* Left Fighter: You */}
-                  <div className="play-subcard rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border border-cyan-400/20 bg-slate-950/55 min-w-0">
+                  <div
+                    className={`play-subcard relative overflow-hidden rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border min-w-0 transition-colors ${
+                      isMyTurn
+                        ? 'border-cyan-400/45 bg-gradient-to-b from-cyan-500/12 via-slate-950/65 to-slate-950/80 shadow-[inset_0_0_24px_rgba(34,211,238,0.12)]'
+                        : 'border-cyan-400/20 bg-slate-950/55'
+                    }`}
+                  >
+                    {isMyTurn && (
+                      <div
+                        aria-hidden="true"
+                        className="play-duel-pod-aura pointer-events-none absolute -top-6 inset-x-4 h-12 rounded-full bg-cyan-400/25 blur-xl"
+                      />
+                    )}
                     <div className="relative">
                       {won && (
                         <span className="absolute -top-2 -right-2 z-20 w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-md">
@@ -517,8 +701,9 @@ function DuelosInner() {
                         borderUrl={myCardProf?.selected_border_url}
                         stickerUrls={myCardProf?.equipped_sticker_urls}
                         size="md"
-                        isFloating={won || (!isCompleted && myTurnDone)}
-                        animate={false}
+                        isFloating={won || isMyTurn}
+                        animate={!reducedMotion && (won || isLiveDuel)}
+                        interactiveGlow={isLiveDuel}
                       />
                     </div>
                     <div className="w-full min-w-0 space-y-1">
@@ -534,7 +719,10 @@ function DuelosInner() {
                           {myScore} pts <span className="text-emerald-300">({myCorrect}/{d.question_count})</span>
                         </div>
                       ) : (
-                        <div className="text-[10px] font-bold text-emerald-300">🎯 Sua vez</div>
+                        <div className="text-[10px] font-black text-emerald-300 inline-flex items-center justify-center gap-1">
+                          <span>🎯</span>
+                          <span>Sua vez</span>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -542,16 +730,62 @@ function DuelosInner() {
                   {/* Center Kinetic VS Emblem */}
                   <div className="flex flex-col items-center justify-center gap-1">
                     <div className="relative flex items-center justify-center">
-                      <div className="play-spin-slow absolute w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-dashed border-violet-400/45" />
-                      <div className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-rose-500 border border-white/25 flex items-center justify-center shadow-[0_0_20px_rgba(168,85,247,0.5)] group-hover:scale-110 transition-transform">
+                      {isLiveDuel && (
+                        <>
+                          <div
+                            aria-hidden="true"
+                            className="play-duel-vs-ring pointer-events-none absolute w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-cyan-300/60"
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="play-spin-reverse pointer-events-none absolute w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-dotted border-fuchsia-400/50"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="play-duel-spark-1 pointer-events-none absolute -top-1 left-1 w-1.5 h-1.5 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.9)]"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="play-duel-spark-2 pointer-events-none absolute -top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)]"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="play-duel-spark-3 pointer-events-none absolute top-0 w-1 h-1 rounded-full bg-fuchsia-300 shadow-[0_0_8px_rgba(240,171,252,0.9)]"
+                          />
+                        </>
+                      )}
+                      <div className="play-spin-slow absolute w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-dashed border-violet-400/55" />
+                      <div
+                        className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-violet-600 via-fuchsia-600 to-rose-500 border border-white/30 flex items-center justify-center shadow-[0_0_22px_rgba(168,85,247,0.6)] group-hover:scale-110 transition-transform ${
+                          isLiveDuel ? 'play-duel-vs-clash' : ''
+                        }`}
+                      >
                         <Swords size={14} className="text-white sm:w-4 sm:h-4" />
                       </div>
                     </div>
-                    <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-[0.2em] text-slate-400">VS</span>
+                    <span
+                      className={`text-[8px] sm:text-[9px] font-black uppercase tracking-[0.2em] ${
+                        isLiveDuel ? 'play-text-gradient-animated' : 'text-slate-400'
+                      }`}
+                    >
+                      VS
+                    </span>
                   </div>
 
                   {/* Right Fighter: Opponent */}
-                  <div className="play-subcard rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border border-pink-400/20 bg-slate-950/55 min-w-0">
+                  <div
+                    className={`play-subcard relative overflow-hidden rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border min-w-0 transition-colors ${
+                      isWaitingRival && !oppTurnDone
+                        ? 'border-fuchsia-400/40 bg-gradient-to-b from-fuchsia-500/10 via-slate-950/65 to-slate-950/80'
+                        : 'border-pink-400/20 bg-slate-950/55'
+                    }`}
+                  >
+                    {isWaitingRival && !oppTurnDone && (
+                      <div
+                        aria-hidden="true"
+                        className="play-duel-pod-aura pointer-events-none absolute -top-6 inset-x-4 h-12 rounded-full bg-fuchsia-400/20 blur-xl"
+                      />
+                    )}
                     <div className="relative">
                       {oppWon && (
                         <span className="absolute -top-2 -right-2 z-20 w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-md">
@@ -564,8 +798,9 @@ function DuelosInner() {
                         borderUrl={oppCardProf?.selected_border_url}
                         stickerUrls={oppCardProf?.equipped_sticker_urls}
                         size="md"
-                        isFloating={oppWon}
-                        animate={false}
+                        isFloating={oppWon || (isWaitingRival && !oppTurnDone)}
+                        animate={!reducedMotion && (oppWon || isLiveDuel)}
+                        interactiveGlow={isLiveDuel}
                       />
                     </div>
                     <div className="w-full min-w-0 space-y-1">
@@ -615,11 +850,11 @@ function DuelosInner() {
 
                     <Link
                       href={duelHref}
-                      className={`play-power-sheen flex-1 py-2.5 px-4 rounded-xl text-white text-xs font-black flex items-center justify-center gap-2 transition-all ${
+                      className={`play-power-sheen flex-1 py-2.5 px-4 rounded-xl text-white text-xs font-black flex items-center justify-center gap-2 transition-all active:scale-[0.98] ${
                         isCompleted
                           ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 shadow-lg shadow-violet-950/50'
                           : !isReadOnly && !myTurnDone
-                            ? 'bg-gradient-to-r from-emerald-500 via-cyan-500 to-blue-600 hover:brightness-110 shadow-lg shadow-cyan-950/50'
+                            ? 'bg-gradient-to-r from-emerald-500 via-cyan-500 to-blue-600 hover:brightness-110 shadow-[0_10px_28px_-8px_rgba(34,211,238,0.65)]'
                             : 'bg-gradient-to-r from-violet-600/85 to-fuchsia-600/85 hover:brightness-110'
                       }`}
                     >
@@ -629,7 +864,7 @@ function DuelosInner() {
                         </>
                       ) : !isReadOnly && !myTurnDone ? (
                         <>
-                          <Zap size={14} /> Jogar Meu Turno
+                          <Zap size={14} className="play-duel-zap-wiggle" /> Jogar Meu Turno
                         </>
                       ) : (
                         <>
@@ -644,6 +879,7 @@ function DuelosInner() {
           })}
         </div>
       )}
+      </div>
 
       {showCreate && (
         <div
@@ -665,7 +901,7 @@ function DuelosInner() {
                   Novo Desafio 1v1 por Turno
                 </h2>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Busque qualquer colega ativo pelo nome ou sobrenome.
+                  Escolha um colega da sua turma ou busque qualquer colega ativo pelo nome.
                 </p>
               </div>
               <button
@@ -680,13 +916,18 @@ function DuelosInner() {
 
             {/* Explicit Form Search */}
             <form onSubmit={handleSearchClassmates} className="space-y-2.5">
-              <label className="text-[11px] font-black uppercase tracking-wider text-slate-200 block">
+              <label
+                htmlFor={searchInputId}
+                className="text-[11px] font-black uppercase tracking-wider text-slate-200 block"
+              >
                 Buscar Colega (nome ou sobrenome)
               </label>
 
               <div className="flex gap-2">
                 <div className="relative flex-1">
                   <input
+                    id={searchInputId}
+                    name="classmateSearch"
                     type="text"
                     value={oppSearch}
                     onChange={e => {
@@ -700,8 +941,12 @@ function DuelosInner() {
                       }
                     }}
                     placeholder="Ex: Silva, Marinho Fonseca, João..."
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     autoFocus
-                    className="w-full rounded-xl bg-slate-900/95 border border-white/20 pl-3.5 pr-8 py-2.5 text-sm text-white placeholder:text-slate-400"
+                    className="w-full rounded-xl bg-slate-900/95 border border-white/20 pl-3.5 pr-8 py-2.5 text-sm text-white placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-1"
                   />
                   {oppSearch && (
                     <button
@@ -725,25 +970,20 @@ function DuelosInner() {
                 </button>
               </div>
 
-              {/* Search Results Area */}
-              <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-2.5 min-h-[140px] max-h-60 overflow-y-auto no-scrollbar">
+              {/* Class Roster (before search) / Search Results Area */}
+              <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-2.5 min-h-[160px] max-h-64 overflow-y-auto no-scrollbar">
                 {searching ? (
-                  <div className="h-32 flex flex-col items-center justify-center gap-2 text-slate-300 text-xs">
+                  <div className="h-36 flex flex-col items-center justify-center gap-2 text-slate-300 text-xs" role="status">
                     <Loader2 size={22} className="animate-spin text-violet-400" />
                     <span>Procurando alunos ativos...</span>
                   </div>
-                ) : !hasSearched ? (
-                  <div className="h-32 flex flex-col items-center justify-center text-center px-4 gap-1.5">
-                    <Search size={22} className="text-violet-400/80" />
-                    <p className="text-xs font-bold text-slate-200">
-                      Nenhum aluno listado antes da busca
-                    </p>
-                    <p className="text-[11px] text-slate-300 leading-snug">
-                      Digite o primeiro nome, sobrenome ou nome completo e clique em <strong>Buscar</strong>.
-                    </p>
+                ) : !hasSearched && loading && turmaClassmates.length === 0 ? (
+                  <div className="h-36 flex flex-col items-center justify-center gap-2 text-slate-300 text-xs" role="status">
+                    <Loader2 size={22} className="animate-spin text-violet-400" />
+                    <span>Carregando colegas da sua turma...</span>
                   </div>
-                ) : searchResults.length === 0 ? (
-                  <div className="h-32 flex flex-col items-center justify-center text-center px-4 gap-1">
+                ) : hasSearched && searchResults.length === 0 ? (
+                  <div className="h-36 flex flex-col items-center justify-center text-center px-4 gap-1">
                     <p className="text-xs font-bold text-slate-200">
                       Nenhum aluno ativo encontrado para "{oppSearch.trim()}"
                     </p>
@@ -751,30 +991,62 @@ function DuelosInner() {
                       Tente buscar apenas por um sobrenome ou verifique a grafia.
                     </p>
                   </div>
+                ) : !hasSearched && turmaClassmates.length === 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-slate-900/75 border border-white/10">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-emerald-200">
+                        <Users size={13} className="text-emerald-300 shrink-0" aria-hidden="true" />
+                        <span>Turma: {myTurma || 'Não informada'}</span>
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-400">0 colegas</span>
+                    </div>
+                    <div className="h-24 flex flex-col items-center justify-center text-center px-4 gap-1">
+                      <p className="text-xs font-bold text-slate-200">
+                        Nenhum outro colega ativo nesta turma
+                      </p>
+                      <p className="text-[11px] text-slate-300 leading-snug">
+                        Digite o primeiro nome, sobrenome ou nome completo e clique em <strong>Buscar</strong>.
+                      </p>
+                    </div>
+                  </div>
                 ) : (
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between px-1 pb-1 text-[11px] font-bold text-slate-300">
-                      <span>
-                        {totalMatched === 1
-                          ? '1 aluno ativo encontrado'
-                          : `${totalMatched} alunos ativos encontrados`}
-                      </span>
-                      {totalMatched > searchResults.length && (
-                        <span className="text-amber-300">Mostrando top {searchResults.length} — refine com sobrenome</span>
-                      )}
-                    </div>
+                    {!hasSearched ? (
+                      <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-400/25">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-emerald-200 min-w-0">
+                          <Users size={13} className="text-emerald-300 shrink-0" aria-hidden="true" />
+                          <span className="truncate">Turma: {myTurma || 'Sua turma'}</span>
+                        </span>
+                        <span className="text-[11px] font-bold text-emerald-100/90 shrink-0">
+                          {turmaClassmates.length}{' '}
+                          {turmaClassmates.length === 1 ? 'colega ativo' : 'colegas ativos'}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between px-1 pb-1 text-[11px] font-bold text-slate-300" role="status">
+                        <span>
+                          {totalMatched === 1
+                            ? '1 aluno ativo encontrado'
+                            : `${totalMatched} alunos ativos encontrados`}
+                        </span>
+                        {totalMatched > searchResults.length && (
+                          <span className="text-amber-300">Mostrando top {searchResults.length} — refine com sobrenome</span>
+                        )}
+                      </div>
+                    )}
 
-                    {searchResults.map(c => {
+                    {(hasSearched ? searchResults : turmaClassmates).map(c => {
                       const selected = oppId === c.id
                       return (
                         <button
                           key={c.id}
                           type="button"
+                          aria-pressed={selected}
                           onClick={() => {
                             playSfx.click()
                             setOppId(c.id)
                           }}
-                          className={`w-full text-left p-2.5 rounded-xl border flex items-center gap-3 transition-all cursor-pointer ${
+                          className={`w-full text-left p-2.5 rounded-xl border flex items-center gap-3 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-1 ${
                             selected
                               ? 'bg-violet-600/35 border-violet-400 ring-1 ring-violet-400/50 text-white'
                               : 'bg-slate-900/80 border-white/10 hover:border-white/25 text-slate-200'

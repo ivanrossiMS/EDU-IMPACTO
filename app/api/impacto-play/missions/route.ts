@@ -10,6 +10,13 @@ export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível resgatar missões pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
+
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem resgatar recompensas pelo aluno.' }, { status: 403 })
   }
@@ -47,16 +54,23 @@ export async function POST(request: Request) {
       .eq('period_key', periodKey)
       .maybeSingle()
 
-    if (!prog || !prog.completed_at) {
+    const isCompleted =
+      Boolean(prog?.completed_at) ||
+      Number(prog?.current_count || 0) >= Math.max(1, Number(mission.target_count || 1))
+    if (!prog || !isCompleted) {
       return NextResponse.json({ error: 'Missão ainda não concluída.' }, { status: 400 })
     }
     if (prog.claimed_at) {
       return NextResponse.json({ error: 'Recompensa já resgatada.' }, { status: 400 })
     }
 
+    const nowIso = new Date().toISOString()
     await sb
       .from('play_student_missions')
-      .update({ claimed_at: new Date().toISOString() })
+      .update({
+        completed_at: prog.completed_at || nowIso,
+        claimed_at: nowIso,
+      })
       .eq('id', prog.id)
 
     const cfg = await getImpactoPlayConfig()

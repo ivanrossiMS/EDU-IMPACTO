@@ -34,6 +34,7 @@ import {
   setCachedPerfis
 } from '@/lib/auth/moduleRouting'
 import { notificationService } from '@/lib/notifications/notificationService'
+import { clearPlayFamilyContextCookie } from '@/lib/impacto-play/guardianModeClient'
 
 type Step = 'login' | 'first_access_verify' | 'first_access_otp' | 'first_access_create' | 'setup_master' | 'choose_system' | 'choose_agenda_role'
 const FEATURES = [
@@ -1993,9 +1994,10 @@ export default function LoginPage() {
       onClick: () => {
         clearLogoutBarrierSync()
         markExplicitLogin()
+        clearPlayFamilyContextCookie()
         setLoadingSystem('impacto-play')
         setTimeout(() => {
-          window.location.href = '/impacto-play'
+          window.location.href = '/impacto-play?origem=modulo'
         }, 100)
       }
     },

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
-import { awardPlayProgress, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
+import { awardPlayProgress, getPeriodKey, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { calcQuestionScore } from '@/lib/impacto-play/scoring'
 import { calcScaledSoloRewards } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
@@ -20,6 +20,13 @@ export async function POST(request: Request) {
   const requestedAlunoId = searchParams.get('alunoId')
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
   if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível enviar respostas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Modo somente leitura para responsável.' }, { status: 403 })
@@ -204,7 +211,7 @@ export async function POST(request: Request) {
           .maybeSingle(),
       ])
 
-      const today = new Date().toISOString().slice(0, 10)
+      const today = getPeriodKey('daily')
       const todayCount = prof?.solo_duels_date === today ? (prof?.solo_duels_today || 0) : 0
       const withinDailyCap = cfg.soloDailyLimit === 0 || todayCount < cfg.soloDailyLimit
 

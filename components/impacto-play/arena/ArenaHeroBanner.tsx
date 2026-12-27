@@ -2,6 +2,7 @@
 
 import React, { useRef } from 'react'
 import Link from 'next/link'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
   Eye,
@@ -46,6 +47,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
   alunoId,
 }) => {
   const reducedMotion = useReducedMotion()
+  const { withPlayContext } = usePlayContextParams()
   const tabRefs = useRef<Record<ArenaTab, HTMLButtonElement | null>>({
     abertas: null,
     historico: null,
@@ -79,7 +81,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
     }
   }
 
-  const soloHref = alunoId ? `/impacto-play/solo?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/solo'
+  const soloHref = withPlayContext('/impacto-play/solo', alunoId)
 
   return (
     <header className="play-card rounded-2xl sm:rounded-[2rem] p-4 sm:p-7 lg:p-8 relative overflow-hidden border border-white/15">
@@ -206,7 +208,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
               </div>
 
               <div className="min-w-0">
-                <h1 className="text-3xl sm:text-4xl font-black text-white play-display leading-tight">
+                <h1 className="text-2xl sm:text-4xl font-black text-white play-display leading-tight">
                   Arena <span className="play-text-gradient">Ao Vivo</span>
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl leading-relaxed">
@@ -257,133 +259,122 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
             </div>
           </div>
 
-          {/* Right: Player Badge + Action Command Panel */}
-          <div className="w-full xl:w-[350px] shrink-0 rounded-3xl bg-slate-950/75 border border-violet-400/35 p-4 sm:p-5 space-y-4 shadow-[0_14px_40px_-16px_rgba(139,92,246,0.45)]">
-            {isStaff ? (
-              <div className="space-y-1">
-                <div className="text-xs font-black uppercase tracking-wider text-violet-300">
-                  Visualização Docente
-                </div>
-                <p className="text-xs text-slate-300">
-                  {me?.actor?.displayName || 'Docente'} • Use o portal de PIN para entrar ou clique em uma sala abaixo para acompanhar.
-                </p>
-              </div>
-            ) : profile ? (
-              <div className="flex items-center gap-3">
-                <AvatarComposer
-                  avatarUrl={profile.selected_avatar_url}
-                  backgroundUrl={profile.selected_background_url}
-                  borderUrl={profile.selected_border_url}
-                  stickerUrls={profile.equipped_sticker_urls}
-                  size="xs"
-                  animate={false}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-black text-white truncate">{profile.display_name}</div>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                    <TierBadge wins={profile.duel_wins || 0} size="xs" />
-                    <span className="px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 text-[10px] font-black tabular-nums">
-                      Nív. {profile.level || 1}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-lg bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[10px] font-black inline-flex items-center gap-0.5 tabular-nums">
-                      <Flame size={10} className="text-orange-400" aria-hidden="true" />
-                      {profile.streak || 0}d
-                    </span>
+          {/* Right: Player Badge + Action Command Panel (hidden for staff view) */}
+          {!isStaff && (
+            <div className="w-full xl:w-[350px] shrink-0 rounded-3xl bg-slate-950/75 border border-violet-400/35 p-4 sm:p-5 space-y-4 shadow-[0_14px_40px_-16px_rgba(139,92,246,0.45)]">
+              {profile ? (
+                <div className="flex items-center gap-3">
+                  <AvatarComposer
+                    avatarUrl={profile.selected_avatar_url}
+                    backgroundUrl={profile.selected_background_url}
+                    borderUrl={profile.selected_border_url}
+                    stickerUrls={profile.equipped_sticker_urls}
+                    size="xs"
+                    animate={false}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-white truncate">{profile.display_name}</div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                      <TierBadge wins={profile.duel_wins || 0} size="xs" />
+                      <span className="px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 text-[10px] font-black tabular-nums">
+                        Nív. {profile.level || 1}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[10px] font-black inline-flex items-center gap-0.5 tabular-nums">
+                        <Flame size={10} className="text-orange-400" aria-hidden="true" />
+                        {profile.streak || 0}d
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <div className="text-xs font-black uppercase tracking-wider text-violet-300">
-                  Pronto para competir?
+              ) : (
+                <div className="space-y-1">
+                  <div className="text-xs font-black uppercase tracking-wider text-violet-300">
+                    Pronto para competir?
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    Crie uma sala pública ou privada e chame seus colegas em segundos.
+                  </p>
                 </div>
-                <p className="text-xs text-slate-300">
-                  Crie uma sala pública ou privada e chame seus colegas em segundos.
-                </p>
-              </div>
-            )}
+              )}
 
-            {arenaTab === 'abertas' ? (
-              <div className="space-y-2">
-                {isStaff ? (
-                  <div className="rounded-2xl bg-violet-500/10 border border-violet-400/30 px-3.5 py-2.5 text-xs font-semibold text-violet-100 leading-snug">
-                    Modo docente: entre por PIN ou visualize as salas em andamento.
-                  </div>
-                ) : !isGuardian ? (
-                  <motion.button
-                    type="button"
-                    whileHover={reducedMotion ? undefined : { scale: 1.015 }}
-                    whileTap={reducedMotion ? undefined : { scale: 0.985 }}
-                    onClick={() => {
-                      playSfx.click()
-                      onOpenCreate()
-                    }}
-                    className="play-power-sheen w-full min-h-[48px] px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:brightness-110 text-white text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-10px_rgba(217,70,239,0.75)] cursor-pointer transition-all"
-                  >
-                    <Plus size={18} strokeWidth={2.75} aria-hidden="true" />
-                    <span>Criar Sala 1v1 / 2v2</span>
-                  </motion.button>
-                ) : (
-                  <div className="rounded-2xl bg-cyan-500/10 border border-cyan-400/30 px-3.5 py-2.5 text-xs font-semibold text-cyan-100 leading-snug">
-                    Modo família ativo: você pode visualizar as salas e consultar o histórico completo.
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSfx.click()
-                      onRefresh()
-                    }}
-                    disabled={refreshing}
-                    className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/12 text-xs font-bold text-slate-100 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
-                  >
-                    <RefreshCw
-                      size={14}
-                      className={cn(refreshing && !reducedMotion && 'animate-spin text-cyan-300')}
-                      aria-hidden="true"
-                    />
-                    <span>{refreshing ? 'Atualizando...' : 'Atualizar'}</span>
-                  </button>
-
-                  {isStaff ? null : canHostClassroom ? (
-                    <Link
-                      href="/impacto-play/professor"
-                      onClick={() => playSfx.click()}
-                      className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/40 text-cyan-100 text-xs font-black inline-flex items-center justify-center gap-1.5 transition-colors"
+              {arenaTab === 'abertas' ? (
+                <div className="space-y-2">
+                  {!isGuardian ? (
+                    <motion.button
+                      type="button"
+                      whileHover={reducedMotion ? undefined : { scale: 1.015 }}
+                      whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+                      onClick={() => {
+                        playSfx.click()
+                        onOpenCreate()
+                      }}
+                      className="play-power-sheen w-full min-h-[48px] px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 hover:brightness-110 text-white text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-10px_rgba(217,70,239,0.75)] cursor-pointer transition-all"
                     >
-                      <Tv size={14} aria-hidden="true" />
-                      <span>Estúdio Kahoot</span>
-                    </Link>
+                      <Plus size={18} strokeWidth={2.75} aria-hidden="true" />
+                      <span>Criar Sala 1v1 / 2v2</span>
+                    </motion.button>
                   ) : (
-                    !isGuardian && (
-                      <Link
-                        href={soloHref}
-                        onClick={() => playSfx.click()}
-                        className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/12 text-slate-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <Sparkles size={13} className="text-amber-300" aria-hidden="true" />
-                        <span>Treino Solo</span>
-                      </Link>
-                    )
+                    <div className="rounded-2xl bg-cyan-500/10 border border-cyan-400/30 px-3.5 py-2.5 text-xs font-semibold text-cyan-100 leading-snug">
+                      Modo família ativo: você pode visualizar as salas e consultar o histórico completo.
+                    </div>
                   )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSfx.click()
+                        onRefresh()
+                      }}
+                      disabled={refreshing}
+                      className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/12 text-xs font-bold text-slate-100 inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
+                    >
+                      <RefreshCw
+                        size={14}
+                        className={cn(refreshing && !reducedMotion && 'animate-spin text-cyan-300')}
+                        aria-hidden="true"
+                      />
+                      <span>{refreshing ? 'Atualizando...' : 'Atualizar'}</span>
+                    </button>
+
+                    {canHostClassroom ? (
+                      <Link
+                        href="/impacto-play/professor"
+                        onClick={() => playSfx.click()}
+                        className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/40 text-cyan-100 text-xs font-black inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Tv size={14} aria-hidden="true" />
+                        <span>Estúdio Kahoot</span>
+                      </Link>
+                    ) : (
+                      !isGuardian && (
+                        <Link
+                          href={soloHref}
+                          onClick={() => playSfx.click()}
+                          className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-white/6 hover:bg-white/12 border border-white/12 text-slate-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <Sparkles size={13} className="text-amber-300" aria-hidden="true" />
+                          <span>Treino Solo</span>
+                        </Link>
+                      )
+                    )}
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  playSfx.click()
-                  onTabChange('abertas')
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Gamepad2 size={15} aria-hidden="true" />
-                <span>Voltar para Salas Abertas ({totalRooms})</span>
-              </button>
-            )}
-          </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSfx.click()
+                    onTabChange('abertas')
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-violet-600 to-cyan-600 text-white text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Gamepad2 size={15} aria-hidden="true" />
+                  <span>Voltar para Salas Abertas ({totalRooms})</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </header>

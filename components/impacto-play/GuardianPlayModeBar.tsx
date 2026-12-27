@@ -6,10 +6,10 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowRight, Eye, Gamepad2, Loader2, Sparkles, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
-import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
 import {
   GUARDIAN_MODE_CHANGE_EVENT,
   fetchGuardianPlayMode,
+  resolveClientPlayFamilyContext,
   setGuardianPlayMode,
   type GuardianModeChangeDetail,
   type GuardianModeStatus,
@@ -24,14 +24,10 @@ export function GuardianPlayModeBar() {
   const searchParams = useSearchParams()
   const reducedMotion = useReducedMotion()
 
-  const isStudent =
-    currentUser?.cargo === 'Aluno' ||
-    currentUser?.perfil === 'Aluno' ||
-    Boolean(currentUser?.aluno_id && currentUser?.cargo !== 'Responsável')
-  const isFamily = isFamilyOrStudent(currentUser)
-  const isResponsible = isFamily && !isStudent
+  const playCtx = resolveClientPlayFamilyContext(currentUser, searchParams)
+  const isResponsible = playCtx.isResponsible
 
-  const requestedAlunoId = searchParams?.get('alunoId') || ''
+  const requestedAlunoId = searchParams?.get('alunoId') || playCtx.activeAlunoId || ''
 
   const [status, setStatus] = useState<GuardianModeStatus | null>(null)
   const [switching, setSwitching] = useState(false)
@@ -41,9 +37,12 @@ export function GuardianPlayModeBar() {
       setStatus(null)
       return
     }
-    const next = await fetchGuardianPlayMode(requestedAlunoId || undefined).catch(() => null)
+    const next = await fetchGuardianPlayMode(requestedAlunoId || undefined, {
+      mirrorMode: playCtx.mirrorMode,
+      espelharResponsavelId: playCtx.mirrorResponsavelId,
+    }).catch(() => null)
     if (next) setStatus(next)
-  }, [isResponsible, requestedAlunoId])
+  }, [isResponsible, requestedAlunoId, playCtx.mirrorMode, playCtx.mirrorResponsavelId])
 
   useEffect(() => {
     void syncStatus()
@@ -93,6 +92,7 @@ export function GuardianPlayModeBar() {
       await setGuardianPlayMode({
         enabled: enable,
         alunoId: activeStudentId,
+        espelharResponsavelId: playCtx.mirrorResponsavelId || undefined,
       })
       if (enable) {
         playSfx.power()
@@ -114,7 +114,11 @@ export function GuardianPlayModeBar() {
     setSwitching(true)
     try {
       if (status.isGuardianPlayMode) {
-        await setGuardianPlayMode({ enabled: true, alunoId: nextId })
+        await setGuardianPlayMode({
+          enabled: true,
+          alunoId: nextId,
+          espelharResponsavelId: playCtx.mirrorResponsavelId || undefined,
+        })
       }
       playSfx.click()
       const params = new URLSearchParams(searchParams?.toString() || '')

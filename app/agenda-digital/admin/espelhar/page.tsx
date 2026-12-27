@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation'
 import { Search, Filter, MonitorSmartphone, ChevronRight, UserCog, AlertCircle, Building, Users, X } from 'lucide-react'
 import { UserAvatar } from '@/components/UserAvatar'
 import { supabase } from '@/lib/supabase'
+import { clearPlayFamilyContextCookie, clearPlayFamilyContextOnServer } from '@/lib/impacto-play/guardianModeClient'
 
 
 export default function EspelharAgendaPage() {
@@ -27,6 +28,10 @@ export default function EspelharAgendaPage() {
   const [loadingResps, setLoadingResps] = useState(false)
 
   const uniqueTurmas = Array.from(new Set((turmas || []).map((t: any) => t.id || t.codigo || t.nome).filter(Boolean)))
+
+  useEffect(() => {
+    void clearPlayFamilyContextOnServer()
+  }, [])
 
   useEffect(() => {
     const q = search.trim()
@@ -114,6 +119,7 @@ export default function EspelharAgendaPage() {
   }
 
   const confirmMirror = (alunoId: string, responsavelId?: string) => {
+    clearPlayFamilyContextCookie()
     let url = `/agenda-digital/${alunoId}/comunicados?espelhar_aluno=true`
     if (responsavelId) {
       url = `/agenda-digital/${alunoId}/comunicados?espelhar_responsavel=${responsavelId}`

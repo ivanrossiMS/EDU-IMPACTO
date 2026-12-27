@@ -2,6 +2,7 @@
 
 import React from 'react'
 import Link from 'next/link'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
   Check,
@@ -62,6 +63,7 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
   onApplyOrUnlockCombo,
 }) => {
   const reducedMotion = useReducedMotion()
+  const { withPlayContext } = usePlayContextParams()
   const activeVibe = STAGE_VIBES[0]
 
   const itemByUrl = new Map(catalog.map(c => [c.asset_url, c]))
@@ -80,7 +82,7 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
 
   const canAffordCombo = (profile.coins || 0) >= comboPlan.totalCost
   const missingCoins = Math.max(0, comboPlan.totalCost - (profile.coins || 0))
-  const soloHref = alunoId ? `/impacto-play/solo?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/solo'
+  const soloHref = withPlayContext('/impacto-play/solo', alunoId)
 
   return (
     <aside className="xl:sticky xl:top-6 space-y-4">

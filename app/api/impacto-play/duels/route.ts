@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
-import { resolveActiveClassForStudent, searchActiveClassmates } from '@/lib/impacto-play/classmatesSearch'
+import {
+  listActiveTurmaClassmates,
+  resolveActiveClassForStudent,
+  searchActiveClassmates,
+  type SearchableClassmateResult,
+} from '@/lib/impacto-play/classmatesSearch'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getQuestionsForMatch } from '@/lib/impacto-play/questionEngine'
 import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
@@ -12,6 +17,7 @@ import {
 } from '@/lib/impacto-play/powerConfig'
 import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { notifyDuelCreated } from '@/lib/impacto-play/pushEngine'
 import { getTierByWins, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -104,6 +110,41 @@ async function attachProfilesToDuels(sb: any, duels: any[]) {
   })
 }
 
+async function enrichClassmatesWithProfiles(
+  sb: any,
+  matches: SearchableClassmateResult[]
+) {
+  const profileById = new Map<string, any>()
+  if (matches.length > 0) {
+    const { data: profs } = await sb
+      .from('play_profiles')
+      .select('player_id, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url')
+      .in(
+        'player_id',
+        matches.map(m => m.id)
+      )
+    for (const p of profs || []) {
+      profileById.set(String(p.player_id), p)
+    }
+  }
+
+  return matches.map(m => {
+    const p = profileById.get(m.id)
+    const wins = p?.duel_wins || 0
+    const tier = getTierByWins(wins).tier
+    return {
+      ...m,
+      hasPlayProfile: Boolean(p),
+      level: p?.level || 1,
+      tierName: tier.name,
+      tierEmoji: tier.emoji,
+      avatarUrl: p?.selected_avatar_url || null,
+      backgroundUrl: p?.selected_background_url || null,
+      borderUrl: p?.selected_border_url || null,
+    }
+  })
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const requestedAlunoId = searchParams.get('alunoId')
@@ -129,20 +170,60 @@ export async function GET(request: Request) {
       .order('created_at', { ascending: false })
       .limit(40)
 
-    // Não retorna nenhum colega antes de digitar (mín. 2 caracteres) e clicar em buscar
+    // Antes da busca: retorna a turma do aluno e os colegas ativos da mesma turma para seleção direta
     if (search.length < 2) {
-      const [{ data: duels }, { data: myProfile }] = await Promise.all([
+      if (actor.isGuardianReadOnly) {
+        const [{ data: duels }, { data: myProfile }] = await Promise.all([
+          duelsPromise,
+          sb.from('play_profiles').select(PROFILE_LIST_SELECT).eq('player_id', actor.playerId).maybeSingle(),
+        ])
+        const enrichedDuels = await attachProfilesToDuels(sb, duels || [])
+        return NextResponse.json({
+          duels: enrichedDuels,
+          myProfile: myProfile || null,
+          myTurma: actor.turma || '',
+          mySerie: actor.serie || '',
+          turmaClassmates: [],
+          classmates: [],
+          totalMatched: 0,
+          myPlayerId: actor.playerId,
+          isReadOnly: actor.isGuardianReadOnly,
+          isMirrorSession: Boolean(actor.isMirrorSession),
+        })
+      }
+
+      const [{ data: duels }, { data: myProfile }, activeAlunos, { allTurmas }] = await Promise.all([
         duelsPromise,
         sb.from('play_profiles').select(PROFILE_LIST_SELECT).eq('player_id', actor.playerId).maybeSingle(),
+        getAllActiveStudentsDirectory(sb),
+        getCachedTurmasAndGrupos(),
       ])
-      const enrichedDuels = await attachProfilesToDuels(sb, duels || [])
+
+      const turmaResult = listActiveTurmaClassmates({
+        students: activeAlunos,
+        turmasList: allTurmas,
+        myPlayerId: actor.playerId,
+        myTurma: actor.turma,
+        mySerie: actor.serie,
+        anoVigente: '',
+      })
+
+      const [enrichedDuels, enrichedTurmaClassmates] = await Promise.all([
+        attachProfilesToDuels(sb, duels || []),
+        enrichClassmatesWithProfiles(sb, turmaResult.classmates),
+      ])
+
       return NextResponse.json({
         duels: enrichedDuels,
         myProfile: myProfile || null,
+        myTurma: turmaResult.turmaLabel || actor.turma || '',
+        mySerie: turmaResult.serieLabel || actor.serie || '',
+        turmaClassmates: enrichedTurmaClassmates,
         classmates: [],
         totalMatched: 0,
         myPlayerId: actor.playerId,
         isReadOnly: actor.isGuardianReadOnly,
+        isMirrorSession: Boolean(actor.isMirrorSession),
       })
     }
 
@@ -173,43 +254,18 @@ export async function GET(request: Request) {
     const totalMatched =
       !actor.isStaff && cfg.rules.restrictDuelsToSameGrade ? matches.length : rawTotalMatched
 
-    let profileById = new Map<string, any>()
-    if (matches.length > 0) {
-      const { data: profs } = await sb
-        .from('play_profiles')
-        .select('player_id, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url')
-        .in(
-          'player_id',
-          matches.map(m => m.id)
-        )
-      for (const p of profs || []) {
-        profileById.set(String(p.player_id), p)
-      }
-    }
-
-    const enrichedClassmates = matches.map(m => {
-      const p = profileById.get(m.id)
-      const wins = p?.duel_wins || 0
-      const tier = getTierByWins(wins).tier
-      return {
-        ...m,
-        hasPlayProfile: Boolean(p),
-        level: p?.level || 1,
-        tierName: tier.name,
-        tierEmoji: tier.emoji,
-        avatarUrl: p?.selected_avatar_url || null,
-        backgroundUrl: p?.selected_background_url || null,
-        borderUrl: p?.selected_border_url || null,
-      }
-    })
+    const enrichedClassmates = await enrichClassmatesWithProfiles(sb, matches)
 
     return NextResponse.json({
       duels: enrichedDuels,
       myProfile: myProfile || null,
+      myTurma: actor.turma || '',
+      mySerie: actor.serie || '',
       classmates: enrichedClassmates,
       totalMatched,
       myPlayerId: actor.playerId,
       isReadOnly: actor.isGuardianReadOnly,
+      isMirrorSession: Boolean(actor.isMirrorSession),
     })
   } catch (err: any) {
     console.error('[impacto-play/duels GET]', err)
@@ -220,6 +276,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível criar desafios pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem criar desafios.' }, { status: 403 })
@@ -338,6 +401,8 @@ export async function POST(request: Request) {
     )
 
     await saveMatchPowerConfig(sb, 'play_duels', duel.id, powerConfig, 'challenge')
+
+    void notifyDuelCreated({ duel })
 
     return NextResponse.json({
       duel: {

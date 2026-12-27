@@ -14,6 +14,8 @@ import {
 } from '@/lib/impacto-play/powerConfig'
 import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { notifyClassroomRoomOpened } from '@/lib/impacto-play/pushEngine'
+import { getVisibleLiveRoomsForActor, triggerStaleWaitingRoomCleanup } from '@/lib/impacto-play/sidebarBadges'
 import type { PlayDifficulty, PlayRoomMode, PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -30,29 +32,23 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url)
     const onlyMine = searchParams.get('mine') === '1'
     const sb = getAdminClient()
-    const thirtyMinAgo = new Date(Date.now() - 45 * 60 * 1000).toISOString()
 
-    // Clean up abandoned waiting rooms older than 45 min
-    void sb
-      .from('play_live_rooms')
-      .delete()
-      .eq('status', 'waiting')
-      .lt('created_at', thirtyMinAgo)
-
-    let roomsQuery = sb.from('play_live_rooms').select('*')
-    if (onlyMine) {
-      roomsQuery = roomsQuery
-        .eq('host_player_id', actor.playerId)
-        .neq('status', 'finished')
-        .order('created_at', { ascending: false })
-        .limit(15)
-    } else {
-      roomsQuery = roomsQuery
-        .eq('status', 'waiting')
-        .gte('created_at', thirtyMinAgo)
-        .order('created_at', { ascending: false })
-        .limit(25)
+    if (!onlyMine) {
+      const visibleRooms = await getVisibleLiveRoomsForActor(sb, actor, {
+        includePowerConfig: true,
+        limit: 25,
+      })
+      return NextResponse.json({ rooms: visibleRooms })
     }
+
+    triggerStaleWaitingRoomCleanup(sb)
+    const roomsQuery = sb
+      .from('play_live_rooms')
+      .select('*')
+      .eq('host_player_id', actor.playerId)
+      .neq('status', 'finished')
+      .order('created_at', { ascending: false })
+      .limit(15)
 
     const { data: rooms } = await roomsQuery
 
@@ -93,6 +89,13 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível criar salas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem criar salas.' }, { status: 403 })
@@ -405,6 +408,10 @@ export async function POST(request: Request) {
 
     // Persiste configuração de poderes da partida (colunas nativas ou fallback sem downtime)
     await saveMatchPowerConfig(sb, 'play_live_rooms', room.id, powerConfig, mode)
+
+    if (mode === 'classroom' && !isPrivate) {
+      void notifyClassroomRoomOpened({ room, hostName: actor.displayName })
+    }
 
     return NextResponse.json({
       room: sanitizeRoomForClient({

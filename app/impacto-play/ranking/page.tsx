@@ -20,7 +20,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
-import { GUARDIAN_MODE_CHANGE_EVENT } from '@/lib/impacto-play/guardianModeClient'
+import { GUARDIAN_MODE_CHANGE_EVENT, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { RankingHeroBanner } from '@/components/impacto-play/ranking/RankingHeroBanner'
@@ -56,7 +56,8 @@ function normalizeSearch(val: string): string {
 function RankingInner() {
   const searchParams = useSearchParams()
   const reducedMotion = useReducedMotion()
-  const alunoId = searchParams?.get('alunoId') || ''
+  const { alunoId: ctxAlunoId, withPlayContext } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
 
   const [viewMode, setViewMode] = useState<RankingViewMode>('players')
   const [scope, setScope] = useState<RankingScope>('escola')
@@ -97,8 +98,7 @@ function RankingInner() {
 
       try {
         const qs = new URLSearchParams({ scope, sort: sortBy })
-        if (alunoId) qs.set('alunoId', alunoId)
-        const res = await apiFetch(`/api/impacto-play/ranking?${qs.toString()}`, { cache: 'no-store' })
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/ranking?${qs.toString()}`, alunoId), { cache: 'no-store' })
         if (!res.ok) {
           const errJson = await res.json().catch(() => ({}))
           throw new Error(errJson?.error || 'Não foi possível carregar o ranking.')
@@ -115,7 +115,7 @@ function RankingInner() {
         setRefreshing(false)
       }
     },
-    [scope, sortBy, alunoId, announce]
+    [scope, sortBy, alunoId, withPlayContext, announce]
   )
 
   useEffect(() => {
@@ -199,8 +199,8 @@ function RankingInner() {
     })
   }
 
-  const soloHref = alunoId ? `/impacto-play/solo?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/solo'
-  const arenaHref = alunoId ? `/impacto-play/arena?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/arena'
+  const soloHref = withPlayContext('/impacto-play/solo', alunoId)
+  const arenaHref = withPlayContext('/impacto-play/arena', alunoId)
 
   return (
     <div className="space-y-6">
@@ -240,7 +240,7 @@ function RankingInner() {
             </p>
           </div>
           <Link
-            href={alunoId ? `/impacto-play?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play'}
+            href={withPlayContext('/impacto-play', alunoId)}
             className="inline-flex px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-pink-600 text-white text-xs font-black"
           >
             ← Voltar à Arena

@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { useRouter } from 'next/navigation'
-import Link from 'next/link'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
   ChevronRight,
@@ -12,7 +12,6 @@ import {
   Sparkles,
   Swords,
   Trophy,
-  Tv,
   Users,
   Zap,
 } from 'lucide-react'
@@ -79,6 +78,7 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
 }) => {
   const router = useRouter()
   const reducedMotion = useReducedMotion()
+  const { withPlayContext } = usePlayContextParams()
   const linkedStudents = actor.linkedStudents || []
   const isGuardian = actor.isGuardianReadOnly
   const isStaff = actor.isStaff
@@ -141,7 +141,7 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
               )}
             </div>
             <div className="min-w-0">
-              <h1 className="text-3xl sm:text-4xl font-black text-white play-display leading-tight">
+              <h1 className="text-2xl sm:text-4xl font-black text-white play-display leading-tight">
                 Ranking <span className="play-text-gradient">Escolar</span>
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
@@ -218,7 +218,7 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
                 <select
                   id="ranking-student-select"
                   value={actor.playerId}
-                  onChange={e => router.push(`/impacto-play/ranking?alunoId=${encodeURIComponent(e.target.value)}`)}
+                  onChange={e => router.push(withPlayContext('/impacto-play/ranking', e.target.value))}
                   className="w-full rounded-xl px-3 py-2 text-xs font-bold text-white cursor-pointer focus:outline-none focus:border-violet-400"
                 >
                   {linkedStudents.map(s => (
@@ -292,30 +292,6 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
             {/* Rival Gap Motivational Callout */}
             <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3 py-2 text-[11px] font-semibold text-slate-200 leading-snug">
               {getRivalGapText(myEntry, rivalAbove, sortBy)}
-            </div>
-          </div>
-        ) : isStaff ? (
-          <div className="w-full xl:w-[360px] shrink-0 rounded-3xl bg-slate-950/70 border border-violet-400/35 p-5 space-y-3.5">
-            <div className="text-[10px] font-black uppercase tracking-[0.18em] text-violet-300">
-              Painel Docente • Arena
-            </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Acompanhe o engajamento de suas turmas em tempo real ou lance uma Arena Kahoot para multiplicar o XP da sala!
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Link
-                href="/impacto-play/professor"
-                className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-violet-600 to-pink-600 text-white text-xs font-black inline-flex items-center justify-center gap-2 hover:brightness-110 transition-all"
-              >
-                <Tv size={14} aria-hidden="true" /> Abrir Arena Docente
-              </Link>
-              <button
-                type="button"
-                onClick={onOpenTiersModal}
-                className="py-2.5 px-3.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 text-xs font-black cursor-pointer transition-colors"
-              >
-                Tiers & Níveis
-              </button>
             </div>
           </div>
         ) : null}

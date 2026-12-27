@@ -8,28 +8,22 @@ import {
   ArrowRight,
   BarChart3,
   Calendar,
-  CheckCircle2,
   Clock,
   Crown,
-  Filter,
   Flame,
   Globe,
   History,
   Loader2,
   Lock,
   RefreshCw,
-  Search,
   Shield,
   Sparkles,
-  Swords,
   Target,
   Trophy,
-  Tv,
   Users,
-  X,
-  Zap,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { HistoryStatsDashboard } from '@/components/impacto-play/history/HistoryStatsDashboard'
 import type {
@@ -53,14 +47,6 @@ const MODE_FILTERS: Array<{ id: 'all' | UnifiedHistoryMode; label: string; emoji
   { id: '1v1', label: 'Sala 1v1', emoji: '🎮' },
   { id: '2v2', label: 'Sala 2v2', emoji: '🛡️' },
   { id: 'classroom', label: 'Arena Turma', emoji: '📺' },
-]
-
-const OUTCOME_FILTERS = [
-  { id: 'all', label: 'Todos os resultados' },
-  { id: 'wins', label: '🏆 Vitórias' },
-  { id: 'completed', label: '✅ Concluídas' },
-  { id: 'in_progress', label: '⏳ Em Andamento' },
-  { id: 'defeat', label: '⚔️ Derrotas' },
 ]
 
 const DIFF_LABELS: Record<string, { label: string; cls: string }> = {
@@ -198,6 +184,7 @@ function getOutcomeBadge(item: UnifiedHistoryListItem, isGuardian: boolean) {
 export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) {
   const router = useRouter()
   const reducedMotion = useReducedMotion()
+  const { withPlayContext } = usePlayContextParams()
 
   const [items, setItems] = useState<UnifiedHistoryListItem[]>([])
   const [stats, setStats] = useState<UnifiedHistoryStats>(EMPTY_STATS)
@@ -212,10 +199,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
 
   const [activeTab, setActiveTab] = useState<HistoryTopTab>('matches')
   const [modeFilter, setModeFilter] = useState<'all' | UnifiedHistoryMode>('all')
-  const [themeFilter, setThemeFilter] = useState('all')
-  const [outcomeFilter, setOutcomeFilter] = useState('all')
-  const [staffScope, setStaffScope] = useState<'all' | 'mine'>('all')
-  const [searchInput, setSearchInput] = useState('')
+  const [staffScope, setStaffScope] = useState<'all' | 'mine'>('mine')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -233,16 +217,13 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
 
       try {
         const params = new URLSearchParams()
-        if (alunoId) params.set('alunoId', alunoId)
         if (modeFilter !== 'all') params.set('mode', modeFilter)
-        if (themeFilter !== 'all') params.set('theme', themeFilter)
-        if (outcomeFilter !== 'all') params.set('outcome', outcomeFilter)
         if (staffScope === 'mine') params.set('scope', 'mine')
-        if (searchInput.trim()) params.set('search', searchInput.trim())
 
-        const res = await apiFetch(`/api/impacto-play/history?${params.toString()}`, {
-          cache: 'no-store',
-        })
+        const res = await apiFetch(
+          withPlayContext(`/api/impacto-play/history?${params.toString()}`, alunoId),
+          { cache: 'no-store' }
+        )
         const json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao carregar histórico.')
 
@@ -256,14 +237,11 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
         setRefreshing(false)
       }
     },
-    [alunoId, modeFilter, themeFilter, outcomeFilter, staffScope, searchInput]
+    [alunoId, modeFilter, staffScope, withPlayContext]
   )
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      void loadHistory()
-    }, 120)
-    return () => clearTimeout(t)
+    void loadHistory()
   }, [loadHistory])
 
   const isStaff = Boolean(actorInfo?.isStaff)
@@ -276,13 +254,6 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
             f => (f.id === 'all' ? { ...f, label: 'Todas as Salas' } : f)
           )
         : MODE_FILTERS,
-    [isStaff]
-  )
-  const visibleOutcomeFilters = useMemo(
-    () =>
-      isStaff
-        ? OUTCOME_FILTERS.filter(f => f.id === 'all' || f.id === 'completed')
-        : OUTCOME_FILTERS,
     [isStaff]
   )
 
@@ -305,35 +276,27 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   const buildItemHref = (item: UnifiedHistoryListItem): string => {
     const qs = new URLSearchParams()
     qs.set('from', 'historico')
-    if (alunoId) qs.set('alunoId', alunoId)
 
     if (item.hasDetailsAvailable) {
       if (item.sourceType === 'duel') qs.set('kind', 'duel')
-      return `/impacto-play/historico/${item.id}?${qs.toString()}`
+      return withPlayContext(`/impacto-play/historico/${item.id}?${qs.toString()}`, alunoId)
     }
 
     if (item.sourceType === 'duel') {
       if (item.mode === 'solo') {
-        return `/impacto-play/solo${alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''}`
+        return withPlayContext('/impacto-play/solo', alunoId)
       }
-      return `/impacto-play/duelos/${item.id}${alunoId ? `?alunoId=${encodeURIComponent(alunoId)}` : ''}`
+      return withPlayContext(`/impacto-play/duelos/${item.id}`, alunoId)
     }
 
-    return `/impacto-play/historico/${item.id}?${qs.toString()}`
+    return withPlayContext(`/impacto-play/historico/${item.id}?${qs.toString()}`, alunoId)
   }
 
-  const hasActiveFilters =
-    modeFilter !== 'all' ||
-    themeFilter !== 'all' ||
-    outcomeFilter !== 'all' ||
-    Boolean(searchInput.trim())
+  const hasActiveFilters = modeFilter !== 'all'
 
   const clearFilters = () => {
     playSfx.click()
     setModeFilter('all')
-    setThemeFilter('all')
-    setOutcomeFilter('all')
-    setSearchInput('')
   }
 
   const modeCounts = useMemo(
@@ -347,6 +310,49 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
     }),
     [stats]
   )
+
+  const staffSummary = useMemo(() => {
+    const roomsWithStudents = items.filter(i => Number(i.participantCount || 0) > 0)
+    const totalParticipants = items.reduce((sum, i) => sum + Number(i.participantCount || 0), 0)
+    const weightedAccSum = roomsWithStudents.reduce(
+      (sum, i) => sum + Number(i.avgRoomAccuracy ?? 0) * Number(i.participantCount || 0),
+      0
+    )
+    const avgAccuracyPct =
+      totalParticipants > 0 ? Math.round(weightedAccSum / totalParticipants) : 0
+    const avgParticipantsPerRoom =
+      roomsWithStudents.length > 0
+        ? Number((totalParticipants / roomsWithStudents.length).toFixed(1))
+        : 0
+
+    let topScore = 0
+    let topWinnerName = ''
+    let topRoomTitle = ''
+    for (const item of roomsWithStudents) {
+      const w = item.winners[0]
+      const sc = Number(w?.detailedScore ?? item.detailedScore ?? 0)
+      if (sc > topScore) {
+        topScore = sc
+        topWinnerName = w?.playerName || ''
+        topRoomTitle = item.title
+      }
+    }
+
+    return {
+      totalRooms: items.length,
+      classroomCount: items.filter(i => i.mode === 'classroom').length,
+      duelsCount: items.filter(i => i.mode === '1v1' || i.mode === '2v2').length,
+      roomsWithStudentsCount: roomsWithStudents.length,
+      totalParticipants,
+      avgParticipantsPerRoom,
+      avgAccuracyPct,
+      topScore,
+      topWinnerName,
+      topRoomTitle,
+    }
+  }, [items])
+
+  const effectiveTab: HistoryTopTab = isStaff ? 'matches' : activeTab
 
   return (
     <div className="space-y-6">
@@ -379,7 +385,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                 value={actorInfo?.playerId || ''}
                 onChange={e => {
                   const nextId = e.target.value
-                  router.push(`/impacto-play/historico?alunoId=${encodeURIComponent(nextId)}`)
+                  router.push(withPlayContext('/impacto-play/historico', nextId))
                 }}
                 className="rounded-xl px-3 py-2 text-xs font-bold"
               >
@@ -424,11 +430,11 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
             {isStaff ? 'Salas Encerradas' : 'Partidas Totais'}
           </div>
           <div className="text-xl sm:text-2xl font-black text-white play-display mt-1 tabular-nums">
-            {stats.totalMatches}
+            {isStaff ? staffSummary.totalRooms : stats.totalMatches}
           </div>
           <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums">
             {isStaff
-              ? `${stats.modeBreakdown.classroom.count} Arenas • ${stats.modeBreakdown['1v1'].count + stats.modeBreakdown['2v2'].count} 1v1/2v2`
+              ? `${staffSummary.classroomCount} Arenas • ${staffSummary.duelsCount} 1v1/2v2`
               : `${stats.completedMatches} concluídas${stats.inProgressMatches > 0 ? ` • ${stats.inProgressMatches} em aberto` : ''}`}
           </div>
         </motion.div>
@@ -441,13 +447,17 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
         >
           <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
             <Target size={13} className="text-emerald-300 shrink-0" aria-hidden="true" />{' '}
-            {isStaff ? 'Média de Acerto' : 'Taxa de Acerto'}
+            {isStaff ? 'Média da Turma' : 'Taxa de Acerto'}
           </div>
           <div className="text-xl sm:text-2xl font-black text-emerald-300 play-display mt-1 tabular-nums">
-            {stats.overallAccuracyPct}%
+            {isStaff ? staffSummary.avgAccuracyPct : stats.overallAccuracyPct}%
           </div>
-          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums">
-            {stats.totalCorrect}/{stats.totalQuestionsAnswered} questões certas
+          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums truncate">
+            {isStaff
+              ? staffSummary.roomsWithStudentsCount > 0
+                ? `Em ${staffSummary.roomsWithStudentsCount} ${staffSummary.roomsWithStudentsCount === 1 ? 'sala com alunos' : 'salas com alunos'}`
+                : 'Sem respostas registradas'
+              : `${stats.totalCorrect}/${stats.totalQuestionsAnswered} questões certas`}
           </div>
         </motion.div>
 
@@ -469,13 +479,13 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
             )}
           </div>
           <div className="text-xl sm:text-2xl font-black text-amber-300 play-display mt-1 tabular-nums">
-            {isStaff
-              ? items.reduce((sum, item) => sum + Number(item.participantCount || 0), 0)
-              : stats.winsCount}
+            {isStaff ? staffSummary.totalParticipants : stats.winsCount}
           </div>
-          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums">
+          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums truncate">
             {isStaff
-              ? 'Total de alunos nas salas'
+              ? staffSummary.roomsWithStudentsCount > 0
+                ? `Média de ${staffSummary.avgParticipantsPerRoom} por sala`
+                : 'Nenhum aluno nas salas'
               : stats.winRatePct > 0
                 ? `${stats.winRatePct}% aproveitamento`
                 : `${stats.drawsCount} empates`}
@@ -490,115 +500,131 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
         >
           <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
             <Sparkles size={13} className="text-violet-300 shrink-0" aria-hidden="true" />{' '}
-            {isStaff ? 'Maior Pontuação' : 'Recorde & Combo'}
+            {isStaff ? 'Recorde em Sala' : 'Recorde & Combo'}
           </div>
           <div className="text-xl sm:text-2xl font-black text-violet-200 play-display mt-1 tabular-nums">
-            {stats.bestScore.toLocaleString('pt-BR')} <span className="text-xs font-bold text-slate-400">pts</span>
+            {(isStaff ? staffSummary.topScore : stats.bestScore).toLocaleString('pt-BR')}{' '}
+            <span className="text-xs font-bold text-slate-400">pts</span>
           </div>
-          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums">
+          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums truncate">
             {isStaff
-              ? `⏱️ ${stats.avgTimeUsed > 0 ? `${stats.avgTimeUsed}s tempo médio` : 'Sem registros'}`
+              ? staffSummary.topWinnerName
+                ? `🏆 ${staffSummary.topWinnerName.split(' ')[0]} • ${staffSummary.topRoomTitle}`
+                : 'Sem pontuações ainda'
               : `🔥 ${stats.bestStreak}x combo • ⏱️ ${stats.avgTimeUsed > 0 ? `${stats.avgTimeUsed}s` : '—'}`}
           </div>
         </motion.div>
       </section>
 
-      {/* Clean Top-Level View Tabs */}
-      <div
-        role="tablist"
-        aria-label="Visualização do Histórico"
-        onKeyDown={handleTabKeyDown}
-        className="grid grid-cols-2 sm:inline-flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 gap-1 w-full sm:w-fit"
-      >
-        <button
-          ref={el => {
-            tabRefs.current.matches = el
-          }}
-          type="button"
-          role="tab"
-          id="history-tab-matches"
-          aria-selected={activeTab === 'matches'}
-          tabIndex={activeTab === 'matches' ? 0 : -1}
-          onClick={() => {
-            playSfx.click()
-            setActiveTab('matches')
-          }}
-          className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-            activeTab === 'matches'
-              ? 'bg-violet-600/35 text-white'
-              : 'text-slate-300 hover:text-white'
-          }`}
+      {/* Clean Top-Level View Tabs (Students & Guardians only; teachers get per-room stats on each card) */}
+      {!isStaff && (
+        <div
+          role="tablist"
+          aria-label="Visualização do Histórico"
+          onKeyDown={handleTabKeyDown}
+          className="grid grid-cols-2 sm:inline-flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 gap-1 w-full sm:w-fit"
         >
-          <History size={15} aria-hidden="true" />
-          <span>Partidas &amp; Resultados ({items.length})</span>
-        </button>
+          <button
+            ref={el => {
+              tabRefs.current.matches = el
+            }}
+            type="button"
+            role="tab"
+            id="history-tab-matches"
+            aria-selected={activeTab === 'matches'}
+            tabIndex={activeTab === 'matches' ? 0 : -1}
+            onClick={() => {
+              playSfx.click()
+              setActiveTab('matches')
+            }}
+            className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'matches'
+                ? 'bg-violet-600/35 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <History size={15} aria-hidden="true" />
+            <span>Partidas &amp; Resultados ({items.length})</span>
+          </button>
 
-        <button
-          ref={el => {
-            tabRefs.current.stats = el
-          }}
-          type="button"
-          role="tab"
-          id="history-tab-stats"
-          aria-selected={activeTab === 'stats'}
-          tabIndex={activeTab === 'stats' ? 0 : -1}
-          onClick={() => {
-            playSfx.click()
-            setActiveTab('stats')
-          }}
-          className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-            activeTab === 'stats'
-              ? 'bg-cyan-600/35 text-white'
-              : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <BarChart3 size={15} aria-hidden="true" />
-          <span>Estatísticas Completas</span>
-        </button>
-      </div>
+          <button
+            ref={el => {
+              tabRefs.current.stats = el
+            }}
+            type="button"
+            role="tab"
+            id="history-tab-stats"
+            aria-selected={activeTab === 'stats'}
+            tabIndex={activeTab === 'stats' ? 0 : -1}
+            onClick={() => {
+              playSfx.click()
+              setActiveTab('stats')
+            }}
+            className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'stats'
+                ? 'bg-cyan-600/35 text-white'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <BarChart3 size={15} aria-hidden="true" />
+            <span>Estatísticas Completas</span>
+          </button>
+        </div>
+      )}
 
       {/* TAB 1: MATCHES LIST */}
-      <div role="tabpanel" aria-labelledby="history-tab-matches" hidden={activeTab !== 'matches'}>
-        {activeTab === 'matches' && (
+      <div role="tabpanel" aria-labelledby="history-tab-matches" hidden={effectiveTab !== 'matches'}>
+        {effectiveTab === 'matches' && (
           <div className="space-y-4">
-            {/* Compact Filters Toolbar */}
-            <div className="play-card rounded-3xl p-4 border border-white/12 space-y-3">
-              {/* Mode Filter Row (single scrollable row on small screens, wrapping cleanly on desktop) */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mr-1 inline-flex items-center gap-1">
-                  <Filter size={12} aria-hidden="true" /> Modo:
-                </span>
-                {visibleModeFilters.map(opt => {
-                  const active = modeFilter === opt.id
-                  const cnt = modeCounts[opt.id]
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => {
-                        playSfx.click()
-                        setModeFilter(opt.id)
-                      }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-black border cursor-pointer transition-all inline-flex items-center gap-1.5 ${
-                        active
-                          ? 'bg-violet-600 border-violet-400 text-white shadow'
-                          : 'bg-slate-900/80 border-white/12 text-slate-300 hover:text-white hover:border-white/25'
-                      }`}
-                    >
-                      <span>{opt.emoji}</span>
-                      <span>{opt.label}</span>
-                      {cnt > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] tabular-nums">
-                          {cnt}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
+            {/* Sleek Mode Filter Card */}
+            <div className="play-card rounded-2xl p-1.5 sm:p-2 border border-white/12">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div
+                  role="group"
+                  aria-label="Filtrar partidas por modo"
+                  className="play-scroll-fade flex items-center gap-1 overflow-x-auto no-scrollbar snap-x snap-proximity flex-1 min-w-0"
+                >
+                  {visibleModeFilters.map(opt => {
+                    const active = modeFilter === opt.id
+                    const cnt = modeCounts[opt.id]
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={e => {
+                          playSfx.click()
+                          setModeFilter(opt.id)
+                          e.currentTarget.scrollIntoView({
+                            block: 'nearest',
+                            inline: 'nearest',
+                            behavior: reducedMotion ? 'auto' : 'smooth',
+                          })
+                        }}
+                        className={`relative shrink-0 snap-start px-3 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border cursor-pointer transition-all inline-flex items-center gap-1.5 ${
+                          active
+                            ? 'bg-gradient-to-r from-violet-600/90 to-indigo-600/90 border-violet-400/55 text-white shadow-[0_6px_18px_-6px_rgba(139,92,246,0.75)] after:content-[\'\'] after:absolute after:inset-x-3 after:bottom-0.5 after:h-[2px] after:rounded-full after:bg-cyan-300'
+                            : 'bg-transparent border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <span aria-hidden="true">{opt.emoji}</span>
+                        <span>{opt.label}</span>
+                        {cnt > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                              active ? 'bg-white/20 text-white' : 'bg-white/8 text-slate-300'
+                            }`}
+                          >
+                            {cnt}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
 
                 {isStaff && (
-                  <div className="inline-flex bg-slate-950/80 p-1 rounded-xl border border-white/12 ml-auto">
+                  <div className="inline-flex bg-slate-950/80 p-1 rounded-xl border border-white/10 shrink-0 self-end sm:self-auto">
                     <button
                       type="button"
                       aria-pressed={staffScope === 'all'}
@@ -606,7 +632,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         playSfx.click()
                         setStaffScope('all')
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
                         staffScope === 'all' ? 'bg-cyan-600 text-white' : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -619,7 +645,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         playSfx.click()
                         setStaffScope('mine')
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
                         staffScope === 'mine' ? 'bg-cyan-600 text-white' : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -627,79 +653,6 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                     </button>
                   </div>
                 )}
-              </div>
-
-              {/* Secondary Filters: Outcome + Theme + Search */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-white/8">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap">
-                  {!isStaff && (
-                    <select
-                      aria-label="Filtrar por resultado"
-                      value={outcomeFilter}
-                      onChange={e => setOutcomeFilter(e.target.value)}
-                      className="rounded-xl px-3 py-2 text-xs font-bold"
-                    >
-                      {visibleOutcomeFilters.map(o => (
-                        <option key={o.id} value={o.id}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  <select
-                    aria-label="Filtrar por tema"
-                    value={themeFilter}
-                    onChange={e => setThemeFilter(e.target.value)}
-                    className="rounded-xl px-3 py-2 text-xs font-bold"
-                  >
-                    <option value="all">Todos os temas</option>
-                    {PLAY_THEMES.map(t => (
-                      <option key={t.id} value={t.id}>
-                        {t.emoji} {t.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {hasActiveFilters && (
-                    <button
-                      type="button"
-                      onClick={clearFilters}
-                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/12 text-xs font-bold text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer w-fit"
-                    >
-                      <X size={13} aria-hidden="true" /> Limpar filtros
-                    </button>
-                  )}
-                </div>
-
-                <div className="relative w-full sm:w-72">
-                  <label htmlFor="unified-history-search" className="sr-only">
-                    Buscar no histórico
-                  </label>
-                  <Search
-                    size={14}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="unified-history-search"
-                    type="search"
-                    value={searchInput}
-                    onChange={e => setSearchInput(e.target.value)}
-                    placeholder="Buscar tema, rival, turma ou PIN..."
-                    className="w-full rounded-xl pl-9 pr-8 py-2 text-xs text-white"
-                  />
-                  {searchInput && (
-                    <button
-                      type="button"
-                      aria-label="Limpar busca"
-                      onClick={() => setSearchInput('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
               </div>
             </div>
 
@@ -728,7 +681,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
                   {hasActiveFilters
-                    ? 'Nenhuma partida corresponde aos filtros selecionados. Experimente limpar os filtros.'
+                    ? 'Nenhuma partida encontrada neste modo. Experimente voltar para Todos os Modos.'
                     : isStaff
                       ? 'As arenas Kahoot e salas encerradas aparecerão aqui com placar, estatísticas e gabarito completo.'
                       : 'Jogue um Treino Solo, desafie colegas em Duelos 1v1 ou participe de uma Sala Ao Vivo para construir seu histórico!'}
@@ -739,7 +692,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                     onClick={clearFilters}
                     className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-black cursor-pointer"
                   >
-                    Limpar Filtros
+                    Ver Todos os Modos
                   </button>
                 )}
               </div>
@@ -978,7 +931,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                       </div>
 
                       {/* Footer CTA */}
-                      <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                      <div className="pt-2.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <span className="text-[11px] text-slate-400 truncate">
                           {item.hasDetailsAvailable
                             ? 'Gabarito, pontuação e respostas disponíveis'
@@ -988,24 +941,37 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         </span>
 
                         {item.outcome !== 'declined' && (
-                          <Link
-                            href={detailHref}
-                            onClick={() => playSfx.click()}
-                            className={`px-3.5 py-2 rounded-xl text-xs font-black inline-flex items-center gap-1.5 transition-all shrink-0 ${
-                              item.hasDetailsAvailable
-                                ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white shadow-md'
-                                : 'bg-slate-900 hover:bg-slate-800 border border-white/15 text-cyan-200'
-                            }`}
-                          >
-                            <span>
-                              {item.hasDetailsAvailable
-                                ? 'Ver Resultados & Q&A'
-                                : item.mode === 'solo'
-                                  ? 'Treino Solo'
-                                  : 'Acompanhar'}
-                            </span>
-                            <ArrowRight size={13} aria-hidden="true" />
-                          </Link>
+                          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                            {isStaff && item.sourceType === 'room' && item.hasDetailsAvailable && (
+                              <Link
+                                href={`${detailHref}&tab=stats`}
+                                onClick={() => playSfx.click()}
+                                className="flex-1 sm:flex-initial min-h-[38px] px-3 py-2 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/40 text-emerald-100 text-xs font-black inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap"
+                              >
+                                <BarChart3 size={13} aria-hidden="true" />
+                                <span>Estatísticas Completas</span>
+                              </Link>
+                            )}
+
+                            <Link
+                              href={detailHref}
+                              onClick={() => playSfx.click()}
+                              className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                                item.hasDetailsAvailable
+                                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white shadow-md'
+                                  : 'bg-slate-900 hover:bg-slate-800 border border-white/15 text-cyan-200'
+                              }`}
+                            >
+                              <span>
+                                {item.hasDetailsAvailable
+                                  ? 'Resultados & Q&A'
+                                  : item.mode === 'solo'
+                                    ? 'Treino Solo'
+                                    : 'Acompanhar'}
+                              </span>
+                              <ArrowRight size={13} aria-hidden="true" />
+                            </Link>
+                          </div>
                         )}
                       </div>
                     </motion.article>
@@ -1017,20 +983,22 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
         )}
       </div>
 
-      {/* TAB 2: COMPLETE STATISTICS */}
-      <div role="tabpanel" aria-labelledby="history-tab-stats" hidden={activeTab !== 'stats'}>
-        {activeTab === 'stats' && (
-          <HistoryStatsDashboard
-            stats={stats}
-            isStaff={isStaff}
-            onFilterMode={mode => {
-              playSfx.click()
-              setModeFilter(mode)
-              setActiveTab('matches')
-            }}
-          />
-        )}
-      </div>
+      {/* TAB 2: COMPLETE STATISTICS (Students & Guardians) */}
+      {!isStaff && (
+        <div role="tabpanel" aria-labelledby="history-tab-stats" hidden={effectiveTab !== 'stats'}>
+          {effectiveTab === 'stats' && (
+            <HistoryStatsDashboard
+              stats={stats}
+              isStaff={isStaff}
+              onFilterMode={mode => {
+                playSfx.click()
+                setModeFilter(mode)
+                setActiveTab('matches')
+              }}
+            />
+          )}
+        </div>
+      )}
     </div>
   )
 }

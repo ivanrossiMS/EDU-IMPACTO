@@ -137,6 +137,119 @@ export interface SearchableClassmateResult {
   sameSerie: boolean
 }
 
+function resolveTargetTurmaContext(params: {
+  students: any[]
+  turmasList: any[]
+  myPlayerId: string
+  myTurma?: string
+  mySerie?: string
+  anoVigente: string
+}): { turmaLabel: string; serieLabel: string; turmaObjId: string } {
+  const { students, turmasList, myPlayerId, myTurma = '', mySerie = '', anoVigente } = params
+  const myRow = (students || []).find(a => a && String(a.id) === String(myPlayerId))
+  if (myRow) {
+    const resolved = resolveActiveClassForStudent(myRow, anoVigente, turmasList)
+    if (resolved.active) {
+      return {
+        turmaLabel: resolved.turmaLabel || myTurma,
+        serieLabel: resolved.serieLabel || mySerie,
+        turmaObjId: resolved.turmaObj?.id ? String(resolved.turmaObj.id).trim() : '',
+      }
+    }
+  }
+  return {
+    turmaLabel: myTurma,
+    serieLabel: mySerie,
+    turmaObjId: '',
+  }
+}
+
+function isSameTurmaMatch(
+  resolved: ReturnType<typeof resolveActiveClassForStudent>,
+  target: { turmaLabel: string; turmaObjId: string }
+): boolean {
+  const targetObjId = target.turmaObjId
+  const candObjId = resolved.turmaObj?.id ? String(resolved.turmaObj.id).trim() : ''
+  if (targetObjId && candObjId) {
+    return targetObjId === candObjId
+  }
+  const normTarget = normalizeSearchText(target.turmaLabel)
+  if (!normTarget || normTarget === 'turma nao informada') {
+    return false
+  }
+  const normCand = normalizeSearchText(resolved.turmaLabel)
+  return Boolean(normCand && normCand === normTarget)
+}
+
+/**
+ * Lists all active classmates enrolled in the same class (turma) as the current student.
+ */
+export function listActiveTurmaClassmates(params: {
+  students: any[]
+  turmasList: any[]
+  myPlayerId: string
+  myTurma?: string
+  mySerie?: string
+  anoVigente: string
+}): { turmaLabel: string; serieLabel: string; classmates: SearchableClassmateResult[] } {
+  const { students, turmasList, myPlayerId, myTurma = '', mySerie = '', anoVigente } = params
+  const target = resolveTargetTurmaContext({
+    students,
+    turmasList,
+    myPlayerId,
+    myTurma,
+    mySerie,
+    anoVigente,
+  })
+
+  const normTarget = normalizeSearchText(target.turmaLabel)
+  if (!target.turmaObjId && (!normTarget || normTarget === 'turma nao informada')) {
+    return {
+      turmaLabel: target.turmaLabel || 'Turma não informada',
+      serieLabel: target.serieLabel,
+      classmates: [],
+    }
+  }
+
+  const normMySerie = normalizeSearchText(target.serieLabel)
+  const items: Array<{ normName: string; item: SearchableClassmateResult }> = []
+
+  for (const a of students || []) {
+    if (!a || String(a.id) === String(myPlayerId)) continue
+
+    const nome = String(a.nome || '').trim()
+    const normName = normalizeSearchText(nome)
+    if (!normName) continue
+
+    const resolved = resolveActiveClassForStudent(a, anoVigente, turmasList)
+    if (!resolved.active) continue
+    if (!isSameTurmaMatch(resolved, target)) continue
+
+    const normS = normalizeSearchText(resolved.serieLabel)
+    const sameSerie = Boolean(normMySerie && normS && normS === normMySerie)
+
+    items.push({
+      normName,
+      item: {
+        id: String(a.id),
+        nome,
+        turma: resolved.turmaLabel,
+        serie: resolved.serieLabel,
+        sameTurma: true,
+        sameSerie,
+      },
+    })
+  }
+
+  items.sort((a, b) => a.normName.localeCompare(b.normName, 'pt-BR'))
+
+  return {
+    turmaLabel: target.turmaLabel,
+    serieLabel: target.serieLabel,
+    classmates: items.map(entry => entry.item),
+  }
+}
+
 export function searchActiveClassmates(params: {
   students: any[]
   turmasList: any[]
@@ -168,8 +281,15 @@ export function searchActiveClassmates(params: {
     return { matches: [], totalMatched: 0 }
   }
 
-  const normMyTurma = normalizeSearchText(myTurma)
-  const normMySerie = normalizeSearchText(mySerie)
+  const target = resolveTargetTurmaContext({
+    students,
+    turmasList,
+    myPlayerId,
+    myTurma,
+    mySerie,
+    anoVigente,
+  })
+  const normMySerie = normalizeSearchText(target.serieLabel)
 
   const scored: Array<{ score: number; normName: string; item: SearchableClassmateResult }> = []
 
@@ -193,9 +313,8 @@ export function searchActiveClassmates(params: {
     if (tokens.every(tok => words.some(w => w.startsWith(tok)))) score += 100
     if (words.some(w => tokens.includes(w))) score += 40
 
-    const normT = normalizeSearchText(resolved.turmaLabel)
     const normS = normalizeSearchText(resolved.serieLabel)
-    const sameTurma = Boolean(normMyTurma && normT && normT === normMyTurma)
+    const sameTurma = isSameTurmaMatch(resolved, target)
     const sameSerie = Boolean(normMySerie && normS && normS === normMySerie)
 
     if (sameTurma) score += 25

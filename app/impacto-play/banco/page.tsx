@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Archive,
   BookOpen,
@@ -30,7 +30,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
-import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
+import { resolveClientPlayFamilyContext } from '@/lib/impacto-play/guardianModeClient'
 import { apiFetch } from '@/lib/api/apiClient'
 import { PlaySelect } from '@/components/impacto-play/PlayFormControls'
 import {
@@ -60,8 +60,9 @@ const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E']
 
 function TeacherQuestionBankInner() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { currentUser } = useApp()
-  const isStaff = !isFamilyOrStudent(currentUser)
+  const isStaff = resolveClientPlayFamilyContext(currentUser, searchParams).isStaff
 
   const [questions, setQuestions] = useState<BankQuestionItem[]>([])
   const [total, setTotal] = useState(0)

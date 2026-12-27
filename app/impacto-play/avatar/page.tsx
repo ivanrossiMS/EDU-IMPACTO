@@ -14,7 +14,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
-import { GUARDIAN_MODE_CHANGE_EVENT } from '@/lib/impacto-play/guardianModeClient'
+import { GUARDIAN_MODE_CHANGE_EVENT, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
+import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { ShopItemCard } from '@/components/impacto-play/avatar-studio/ShopItemCard'
 import { StudioHeroStage } from '@/components/impacto-play/avatar-studio/StudioHeroStage'
@@ -45,6 +46,8 @@ import {
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
+type StoreSortKey = 'rarity_asc' | 'rarity_desc' | 'price_asc' | 'price_desc' | 'sort_order'
+
 const RARITY_FILTER_OPTIONS: Array<{ id: 'all' | AvatarRarity; label: string; dotClass: string }> = [
   { id: 'all', label: 'Todas', dotClass: 'bg-white/60' },
   { id: 'common', label: 'Comum', dotClass: 'bg-slate-400' },
@@ -56,17 +59,20 @@ const RARITY_FILTER_OPTIONS: Array<{ id: 'all' | AvatarRarity; label: string; do
 function AvatarStoreInner() {
   const searchParams = useSearchParams()
   const reducedMotion = useReducedMotion()
-  const alunoId = searchParams?.get('alunoId') || ''
+  const { alunoId: ctxAlunoId, withPlayContext } = usePlayContextParams()
+  const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
 
   const [profile, setProfile] = useState<AvatarProfile | null>(null)
   const [catalog, setCatalog] = useState<AvatarCatalogItem[]>([])
   const [ownedIds, setOwnedIds] = useState<string[]>([])
   const [isReadOnly, setIsReadOnly] = useState(false)
+  const [isMirrorSession, setIsMirrorSession] = useState(false)
   const [shopEnabled, setShopEnabled] = useState(true)
   const [shopPriceAdjustPct, setShopPriceAdjustPct] = useState(0)
 
   const [category, setCategory] = useState<'all' | AvatarItemType>('all')
   const [rarityFilter, setRarityFilter] = useState<'all' | AvatarRarity>('all')
+  const [sortBy, setSortBy] = useState<StoreSortKey>('rarity_asc')
 
   const [draft, setDraft] = useState<AvatarStageDraft>({
     avatarUrl: '/play/avatars/default-impacto.png',
@@ -94,9 +100,7 @@ function AvatarStoreInner() {
   const load = useCallback(
     async (syncDraft = true) => {
       try {
-        const url = alunoId
-          ? `/api/impacto-play/avatar?alunoId=${encodeURIComponent(alunoId)}`
-          : '/api/impacto-play/avatar'
+        const url = withPlayContext('/api/impacto-play/avatar', alunoId)
         const res = await apiFetch(url, { cache: 'no-store' })
         if (!res.ok) throw new Error('Falha ao carregar loja de avatares')
         const json = await res.json()
@@ -104,6 +108,7 @@ function AvatarStoreInner() {
         setCatalog(json.catalog || [])
         setOwnedIds(json.ownedItemIds || [])
         setIsReadOnly(Boolean(json.isReadOnly))
+        setIsMirrorSession(Boolean(json.isMirrorSession))
         setShopEnabled(json.shopEnabled !== false)
         setShopPriceAdjustPct(Number(json.shopPriceAdjustPct || 0))
         if (syncDraft && json.profile) {
@@ -115,7 +120,7 @@ function AvatarStoreInner() {
         setLoading(false)
       }
     },
-    [alunoId]
+    [alunoId, withPlayContext]
   )
 
   useEffect(() => {
@@ -162,12 +167,27 @@ function AvatarStoreInner() {
   const collectionPct = catalog.length > 0 ? Math.round((ownedByType.all / catalog.length) * 100) : 0
 
   const filteredCatalog = useMemo(() => {
-    return catalog.filter(item => {
+    const list = catalog.filter(item => {
       if (category !== 'all' && item.type !== category) return false
       if (rarityFilter !== 'all' && normalizeRarity(item.rarity) !== rarityFilter) return false
       return true
     })
-  }, [catalog, category, rarityFilter])
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'rarity_asc' || sortBy === 'rarity_desc') {
+        const diff = RARITY_META[normalizeRarity(a.rarity)].rank - RARITY_META[normalizeRarity(b.rarity)].rank
+        if (diff !== 0) return sortBy === 'rarity_asc' ? diff : -diff
+      } else if (sortBy === 'price_asc') {
+        const diff = Number(a.price_coins || 0) - Number(b.price_coins || 0)
+        if (diff !== 0) return diff
+      } else if (sortBy === 'price_desc') {
+        const diff = Number(b.price_coins || 0) - Number(a.price_coins || 0)
+        if (diff !== 0) return diff
+      }
+      const orderDiff = Number(a.sort_order || 0) - Number(b.sort_order || 0)
+      return orderDiff !== 0 ? orderDiff : a.name.localeCompare(b.name, 'pt-BR')
+    })
+  }, [catalog, category, rarityFilter, sortBy])
 
   const comboPlan = useMemo(() => {
     if (!profile) {
@@ -234,6 +254,10 @@ function AvatarStoreInner() {
   }
 
   const handleEquipSingle = async (item: AvatarCatalogItem) => {
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível alterar o avatar pela conta do aluno.')
+      return
+    }
     setBusyId(item.id)
     try {
       const res = await apiFetch('/api/impacto-play/avatar', {
@@ -255,6 +279,7 @@ function AvatarStoreInner() {
       } else {
         await load(true)
       }
+      notifyPlayHudRefresh()
       const achDetails: CelebratedAchievement[] = Array.isArray(json.newlyUnlockedAchievementDetails)
         ? json.newlyUnlockedAchievementDetails
         : []
@@ -275,6 +300,10 @@ function AvatarStoreInner() {
 
   const handleUnequipSingle = async (item: AvatarCatalogItem) => {
     if (item.type === 'avatar') return
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): não é possível alterar o avatar pela conta do aluno.')
+      return
+    }
     setBusyId(item.id)
     try {
       const res = await apiFetch('/api/impacto-play/avatar', {
@@ -296,6 +325,7 @@ function AvatarStoreInner() {
       } else {
         await load(true)
       }
+      notifyPlayHudRefresh()
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao remover.')
     } finally {
@@ -305,12 +335,20 @@ function AvatarStoreInner() {
 
   const handleRequestBuySingle = (item: AvatarCatalogItem) => {
     handlePreviewItem(item)
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): você pode pré-visualizar itens, mas compras estão bloqueadas.')
+      return
+    }
     setConfirmComboMode(false)
     setConfirmItems([item])
   }
 
   const handleConfirmPurchase = async (autoEquip: boolean) => {
     if (confirmItems.length === 0) return
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): compras estão bloqueadas.')
+      return
+    }
     if (confirmComboMode) {
       setBusyCombo(true)
       try {
@@ -337,6 +375,7 @@ function AvatarStoreInner() {
         setConfirmItems([])
         setConfirmComboMode(false)
         await load(true)
+        notifyPlayHudRefresh()
         setCelebrationState({ items: unlocked, newAchievements: achCount, achievementDetails: achDetails })
       } catch (err: any) {
         toast.error(err?.message || 'Erro ao comprar combinação.')
@@ -363,6 +402,7 @@ function AvatarStoreInner() {
       const achCount = achDetails.length || (Array.isArray(json.newlyUnlockedAchievements) ? json.newlyUnlockedAchievements.length : 0)
       setConfirmItems([])
       await load(autoEquip)
+      notifyPlayHudRefresh()
       setCelebrationState({ items: [item], newAchievements: achCount, achievementDetails: achDetails })
     } catch (err: any) {
       toast.error(err?.message || 'Erro na compra.')
@@ -373,6 +413,10 @@ function AvatarStoreInner() {
 
   const handleApplyOrUnlockCombo = async () => {
     if (!profile || !comboPlan.hasChanges) return
+    if (isMirrorSession) {
+      toast.info('Modo Espelhar (somente leitura): a pré-visualização funciona, mas salvar alterações está bloqueado.')
+      return
+    }
     if (comboPlan.paidItems.length > 0) {
       setConfirmComboMode(true)
       setConfirmItems(comboPlan.paidItems)
@@ -403,6 +447,7 @@ function AvatarStoreInner() {
       } else {
         await load(true)
       }
+      notifyPlayHudRefresh()
       const achDetails: CelebratedAchievement[] = Array.isArray(json.newlyUnlockedAchievementDetails)
         ? json.newlyUnlockedAchievementDetails
         : []
@@ -484,7 +529,7 @@ function AvatarStoreInner() {
     )
   }
 
-  const missionsHref = alunoId ? `/impacto-play/missoes?alunoId=${encodeURIComponent(alunoId)}` : '/impacto-play/missoes'
+  const missionsHref = withPlayContext('/impacto-play/missoes', alunoId)
 
   return (
     <div className="space-y-5 pb-8">
@@ -664,15 +709,38 @@ function AvatarStoreInner() {
               ))}
             </div>
 
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="text-xs font-bold text-cyan-300 hover:text-cyan-200 cursor-pointer"
-              >
-                Limpar filtro ×
-              </button>
-            )}
+            <div className="flex items-center gap-2.5 ml-auto">
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="text-xs font-bold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                >
+                  Limpar filtro ×
+                </button>
+              )}
+
+              <div>
+                <label htmlFor="store-sort-by" className="sr-only">
+                  Ordenar itens da loja
+                </label>
+                <select
+                  id="store-sort-by"
+                  value={sortBy}
+                  onChange={e => {
+                    playSfx.click()
+                    setSortBy(e.target.value as StoreSortKey)
+                  }}
+                  className="rounded-xl bg-slate-950/80 border border-white/15 text-slate-200 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer focus:outline-none focus:border-violet-400"
+                >
+                  <option value="rarity_asc">Raridade: Comum → Lendário</option>
+                  <option value="rarity_desc">Raridade: Lendário → Comum</option>
+                  <option value="price_asc">Menor preço</option>
+                  <option value="price_desc">Maior preço</option>
+                  <option value="sort_order">Ordem do catálogo</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           {/* CATALOG CONTENT */}
