@@ -1,0 +1,274 @@
+import { NextResponse } from 'next/server'
+import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import { awardPlayProgress, ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
+import { ensurePlayAvatarCatalogSeeded } from '@/lib/impacto-play/avatarCatalogSeed'
+import {
+  buildRouletteStrip,
+  CRATE_TIER_META,
+  evaluateCrateTier,
+  rollCrateReward,
+  type CrateMatchOutcome,
+  type CrateSourceMode,
+} from '@/lib/impacto-play/rewardCrate'
+import type { PlayAnswerData } from '@/lib/impacto-play/types'
+
+export const dynamic = 'force-dynamic'
+
+function makeClaimKey(playerId: string, source: CrateSourceMode, matchId: string) {
+  return `play_crate:${playerId}:${source}:${matchId}`
+}
+
+export async function POST(request: Request) {
+  const { actor, errorResponse } = await resolvePlayActor(request)
+  if (errorResponse || !actor) return errorResponse!
+
+  if (actor.isMirrorSession) {
+    return NextResponse.json(
+      { error: 'Modo Visualização (Espelhar): não é possível abrir caixas pela conta do aluno.' },
+      { status: 403 }
+    )
+  }
+  if (actor.isGuardianReadOnly) {
+    return NextResponse.json({ error: 'Responsáveis não podem abrir caixas de recompensa.' }, { status: 403 })
+  }
+  if (actor.isStaff) {
+    return NextResponse.json({ error: 'Perfis docentes/administrativos não recebem caixas de jogador.' }, { status: 403 })
+  }
+
+  try {
+    const body = await request.json().catch(() => ({}))
+    const source = body?.source as CrateSourceMode
+    const matchId = typeof body?.matchId === 'string' ? body.matchId.trim() : ''
+
+    if (!['solo', 'duel', 'arena'].includes(source) || !matchId) {
+      return NextResponse.json({ error: 'Parâmetros inválidos (source/matchId).' }, { status: 400 })
+    }
+
+    const sb = getAdminClient()
+    const claimKey = makeClaimKey(actor.playerId, source, matchId)
+
+    // Idempotência: se a caixa desta partida já foi aberta/gerada, retorna o mesmo resultado
+    const { data: existingClaim } = await sb
+      .from('configuracoes')
+      .select('valor')
+      .eq('chave', claimKey)
+      .maybeSingle()
+
+    if (existingClaim?.valor && typeof existingClaim.valor === 'object') {
+      return NextResponse.json({
+        ...(existingClaim.valor as Record<string, any>),
+        alreadyClaimed: true,
+      })
+    }
+
+    const [profile] = await Promise.all([
+      ensurePlayProfile(actor),
+      ensurePlayAvatarCatalogSeeded(sb),
+    ])
+
+    let outcome: CrateMatchOutcome = source === 'solo' ? 'solo' : 'defeat'
+    let correctCount = 0
+    let totalQuestions = 5
+    let detailedScore = 0
+    let difficulty = 'medium'
+
+    if (source === 'solo' || source === 'duel') {
+      const { data: duel } = await sb.from('play_duels').select('*').eq('id', matchId).maybeSingle()
+      if (!duel) {
+        return NextResponse.json({ error: 'Partida não encontrada.' }, { status: 404 })
+      }
+      if (duel.status !== 'completed') {
+        return NextResponse.json({ error: 'A partida ainda não foi concluída.' }, { status: 409 })
+      }
+      const isChallenger = duel.challenger_id === actor.playerId
+      const isChallenged = duel.challenged_id === actor.playerId
+      if (!isChallenger && !isChallenged) {
+        return NextResponse.json({ error: 'Você não participou desta partida.' }, { status: 403 })
+      }
+
+      totalQuestions = Math.max(1, Number(duel.question_count || 5))
+      difficulty = String(duel.difficulty || 'medium')
+      correctCount = Number(isChallenger ? duel.challenger_score || 0 : duel.challenged_score || 0)
+      detailedScore = Number(
+        isChallenger ? duel.challenger_detailed_score || 0 : duel.challenged_detailed_score || 0
+      )
+
+      if (source === 'solo') {
+        outcome = 'solo'
+      } else {
+        outcome =
+          duel.winner_id === actor.playerId
+            ? 'victory'
+            : duel.winner_id === 'draw'
+              ? 'draw'
+              : 'defeat'
+      }
+    } else {
+      // arena (1v1, 2v2, classroom)
+      const [{ data: room }, { data: players }] = await Promise.all([
+        sb.from('play_live_rooms').select('*').eq('id', matchId).maybeSingle(),
+        sb
+          .from('play_live_players')
+          .select('*')
+          .eq('room_id', matchId)
+          .order('detailed_score', { ascending: false }),
+      ])
+
+      if (!room) {
+        return NextResponse.json({ error: 'Sala da Arena não encontrada.' }, { status: 404 })
+      }
+      if (room.status !== 'finished') {
+        return NextResponse.json({ error: 'A partida da Arena ainda não foi finalizada.' }, { status: 409 })
+      }
+
+      const sorted = players || []
+      const idx = sorted.findIndex((p: any) => p.player_id === actor.playerId)
+      if (idx === -1) {
+        return NextResponse.json({ error: 'Você não participou desta sala.' }, { status: 403 })
+      }
+
+      const meRow = sorted[idx]
+      if (meRow.has_forfeit) {
+        return NextResponse.json(
+          { error: 'Jogadores que abandonaram a partida não recebem caixa de recompensa.' },
+          { status: 403 }
+        )
+      }
+
+      const ansArr: PlayAnswerData[] = Array.isArray(meRow.answer_data) ? meRow.answer_data : []
+      correctCount = ansArr.filter(a => a.isCorrect).length
+      totalQuestions = Math.max(1, Number(room.total_questions || ansArr.length || 5))
+      detailedScore = Number(meRow.detailed_score || 0)
+      difficulty = String(room.difficulty || 'medium')
+
+      const topScore = Number(sorted[0]?.detailed_score || 0)
+      const topPlayers = sorted.filter((p: any) => Number(p.detailed_score || 0) === topScore)
+      const isDraw = sorted.length > 1 && topPlayers.length > 1 && topScore > 0
+
+      if (isDraw && Number(meRow.detailed_score || 0) === topScore) {
+        outcome = 'draw'
+      } else if (idx === 0 && sorted.length > 1) {
+        outcome = 'victory'
+      } else if (idx <= 2 && sorted.length >= 3) {
+        outcome = 'podium'
+      } else {
+        outcome = 'defeat'
+      }
+    }
+
+    const [{ data: catalog }, { data: ownedRows }] = await Promise.all([
+      sb
+        .from('play_avatar_catalog')
+        .select('id, name, type, rarity, asset_url, is_active')
+        .eq('is_active', true),
+      sb.from('play_student_avatars').select('catalog_item_id').eq('player_id', actor.playerId),
+    ])
+
+    const ownedSet = new Set<string>((ownedRows || []).map((r: any) => String(r.catalog_item_id)))
+    const evaluation = evaluateCrateTier({
+      source,
+      outcome,
+      correctCount,
+      totalQuestions,
+      detailedScore,
+      playerLevel: Number(profile.level || 1),
+      difficulty,
+    })
+
+    const winner = rollCrateReward({
+      evaluation,
+      source,
+      catalog: (catalog || []) as any[],
+      ownedItemIds: ownedSet,
+    })
+
+    const { items: rouletteItems, winnerIndex } = buildRouletteStrip({
+      winner,
+      evaluation,
+      catalog: (catalog || []) as any[],
+    })
+
+    // Persiste o claim antes de entregar os prêmios para evitar duplicidade concorrente
+    const payloadToSave = {
+      source,
+      matchId,
+      outcome,
+      tier: evaluation.tier,
+      tierMeta: CRATE_TIER_META[evaluation.tier],
+      evaluation,
+      winner,
+      rouletteItems,
+      winnerIndex,
+      claimedAt: new Date().toISOString(),
+    }
+
+    const { error: claimSaveErr } = await sb.from('configuracoes').insert({
+      chave: claimKey,
+      valor: payloadToSave,
+      updated_at: new Date().toISOString(),
+    })
+
+    if (claimSaveErr) {
+      // Se houve corrida, tenta ler o registro vencedor
+      const { data: raced } = await sb
+        .from('configuracoes')
+        .select('valor')
+        .eq('chave', claimKey)
+        .maybeSingle()
+      if (raced?.valor && typeof raced.valor === 'object') {
+        return NextResponse.json({
+          ...(raced.valor as Record<string, any>),
+          alreadyClaimed: true,
+        })
+      }
+    }
+
+    // Entrega a recompensa no perfil do jogador
+    let levelUpInfo: { leveledUp: boolean; oldLevel: number; newLevel: number; totalXp?: number } | null = null
+
+    if (winner.kind === 'xp' && winner.amount) {
+      const prog = await awardPlayProgress(actor.playerId, {
+        xpToAdd: winner.amount,
+      })
+      if (prog?.leveledUp) {
+        levelUpInfo = {
+          leveledUp: true,
+          oldLevel: prog.oldLevel,
+          newLevel: prog.newLevel,
+          totalXp: prog.profile?.xp,
+        }
+      }
+    } else if (winner.kind === 'coins' && winner.amount) {
+      const prog = await awardPlayProgress(actor.playerId, {
+        coinsToAdd: winner.amount,
+        xpToAdd: winner.duplicateFallback?.xp || 0,
+      })
+      if (prog?.leveledUp) {
+        levelUpInfo = {
+          leveledUp: true,
+          oldLevel: prog.oldLevel,
+          newLevel: prog.newLevel,
+          totalXp: prog.profile?.xp,
+        }
+      }
+    } else if (winner.catalogItemId) {
+      await sb.from('play_student_avatars').upsert(
+        {
+          player_id: actor.playerId,
+          catalog_item_id: winner.catalogItemId,
+          acquisition_type: 'reward_crate',
+        },
+        { onConflict: 'player_id,catalog_item_id', ignoreDuplicates: true }
+      )
+    }
+
+    return NextResponse.json({
+      ...payloadToSave,
+      alreadyClaimed: false,
+      levelUpInfo,
+    })
+  } catch (err: any) {
+    console.error('[impacto-play/reward-crate]', err)
+    return NextResponse.json({ error: err?.message || 'Erro ao gerar caixa de recompensa.' }, { status: 500 })
+  }
+}

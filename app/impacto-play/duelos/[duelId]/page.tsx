@@ -12,6 +12,7 @@ import {
   Coins,
   Crown,
   Flame,
+  Gift,
   Hourglass,
   Loader2,
   Shield,
@@ -33,6 +34,7 @@ import {
   DuelResultCinematic,
   type DuelResultOutcome,
 } from '@/components/impacto-play/DuelResultCinematic'
+import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -140,6 +142,8 @@ function TurnDuelGameInner() {
   } | null>(null)
   const [achievementCelebration, setAchievementCelebration] = useState<RewardCelebrationPayload | null>(null)
   const achievementsShownRef = useRef(false)
+  const [showCrateModal, setShowCrateModal] = useState(false)
+  const crateAutoOpenedRef = useRef(false)
 
   // Live Cockpit Match States
   const [qIdx, setQIdx] = useState(0)
@@ -1088,8 +1092,20 @@ function TurnDuelGameInner() {
             } else {
               showAchievementsIfAny()
             }
+            if (isCompleted && !isReadOnly && !crateAutoOpenedRef.current) {
+              crateAutoOpenedRef.current = true
+              setShowCrateModal(true)
+            }
           }}
         />
+        {isCompleted && !isReadOnly && (
+          <RewardCrateModal
+            open={showCrateModal}
+            source="duel"
+            matchId={duel.id}
+            onClose={() => setShowCrateModal(false)}
+          />
+        )}
         <RewardAchievementCinematic
           payload={achievementCelebration}
           onDismiss={() => setAchievementCelebration(null)}
@@ -1130,6 +1146,15 @@ function TurnDuelGameInner() {
             </div>
 
             <div className="flex items-center gap-2">
+              {isCompleted && !isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => setShowCrateModal(true)}
+                  className="play-power-sheen px-2.5 py-1 rounded-[10px] bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[11px] font-black text-amber-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Gift size={12} className="text-amber-300" /> Caixa do Duelo
+                </button>
+              )}
               <span
                 className={`px-2.5 py-1 rounded-[10px] border text-[11px] font-black flex items-center gap-1.5 ${
                   isCompleted

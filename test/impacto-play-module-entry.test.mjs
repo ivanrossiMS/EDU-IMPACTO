@@ -11,6 +11,7 @@ const ROOT = process.cwd()
 const {
   resolveClientPlayFamilyContext,
   clearPlayFamilyContextOnServer,
+  readClientCookie,
   GUARDIAN_CONTEXT_COOKIE,
   GUARDIAN_PLAY_COOKIE,
   MIRROR_MODE_COOKIE,
@@ -118,4 +119,18 @@ test('layout e clientes do Impacto Play não bloqueiam a tela em isModuleEntry n
   assert.equal(layoutSrc.includes('useLayoutEffect'), true)
   assert.equal(hubSrc.includes("origem=modulo"), true)
   assert.equal(sidebarSrc.includes("origem=modulo"), true)
+})
+
+test('readClientCookie ignora valores sentinela (off, false, null, undefined, 0)', () => {
+  const previousDoc = globalThis.document
+  globalThis.document = {
+    cookie: `${GUARDIAN_CONTEXT_COOKIE}=off; ${MIRROR_MODE_COOKIE}=null; ${GUARDIAN_PLAY_COOKIE}=aluno-123`,
+  }
+  try {
+    assert.equal(readClientCookie(GUARDIAN_CONTEXT_COOKIE), '')
+    assert.equal(readClientCookie(MIRROR_MODE_COOKIE), '')
+    assert.equal(readClientCookie(GUARDIAN_PLAY_COOKIE), 'aluno-123')
+  } finally {
+    globalThis.document = previousDoc
+  }
 })

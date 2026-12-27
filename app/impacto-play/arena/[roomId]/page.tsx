@@ -12,6 +12,7 @@ import {
   Clock,
   Crown,
   Flame,
+  Gift,
   Loader2,
   Play,
   SkipForward,
@@ -23,6 +24,7 @@ import { apiFetch } from '@/lib/api/apiClient'
 import { supabase } from '@/lib/supabase'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber, DuelResultCinematic } from '@/components/impacto-play/DuelResultCinematic'
+import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
 import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-play/AnswerFeedbackOverlay'
 import {
   ArenaAmbientBackdrop,
@@ -155,6 +157,8 @@ export default function LiveRoomPage() {
   } = usePowerVfx(powerAnimationDurationMs)
   const [showRoomCinematic, setShowRoomCinematic] = useState(false)
   const roomCinematicPlayedRef = useRef(false)
+  const [showCrateModal, setShowCrateModal] = useState(false)
+  const crateAutoOpenedRef = useRef(false)
   const initialMyLevelRef = useRef<number | null>(null)
   const myLatestTelemetryRef = useRef<{ level: number; xp: number; coins: number; duelWins: number } | null>(null)
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
@@ -999,8 +1003,20 @@ export default function LiveRoomPage() {
                 source: 'arena',
               })
             }
+            if (!isHost && !isStaffViewer && !meRow?.has_forfeit && !crateAutoOpenedRef.current) {
+              crateAutoOpenedRef.current = true
+              setShowCrateModal(true)
+            }
           }}
         />
+        {!isHost && !isStaffViewer && !me?.has_forfeit && (
+          <RewardCrateModal
+            open={showCrateModal}
+            source="arena"
+            matchId={room.id}
+            onClose={() => setShowCrateModal(false)}
+          />
+        )}
         <motion.div
           initial={{ opacity: 0, y: 16, scale: 0.985 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1011,13 +1027,24 @@ export default function LiveRoomPage() {
             <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-[11px] font-black text-amber-200">
               🏆 Arena Finalizada
             </span>
-            <button
-              type="button"
-              onClick={() => setShowRoomCinematic(true)}
-              className="play-power-sheen px-3 py-1 rounded-full bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] font-black text-violet-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <Sparkles size={12} className="text-amber-300" /> Rever Animação
-            </button>
+            <div className="flex items-center gap-2">
+              {!isHost && !isStaffViewer && !me?.has_forfeit && (
+                <button
+                  type="button"
+                  onClick={() => setShowCrateModal(true)}
+                  className="play-power-sheen px-3 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[11px] font-black text-amber-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Gift size={12} className="text-amber-300" /> Caixa da Arena
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowRoomCinematic(true)}
+                className="play-power-sheen px-3 py-1 rounded-full bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] font-black text-violet-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Sparkles size={12} className="text-amber-300" /> Rever Animação
+              </button>
+            </div>
           </div>
 
           <div className="space-y-1.5">

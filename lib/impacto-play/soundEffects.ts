@@ -259,4 +259,48 @@ export const playSfx = {
     tone(220, 0.32, 'sine', 0.1, 0.3)
     void triggerHaptic('warning')
   },
+  crateAppear() {
+    sweepTone(140, 480, 0.32, 'triangle', 0.1, 0)
+    tone(523.25, 0.14, 'sine', 0.08, 0.08)
+    tone(783.99, 0.18, 'sine', 0.09, 0.16)
+    void triggerHaptic('impactMedium')
+  },
+  crateTick(progress = 0) {
+    // Crisp CS-style roulette peg tick; pitches slightly lower as wheel slows down
+    const pitch = 980 - Math.min(1, Math.max(0, progress)) * 280
+    tone(pitch, 0.032, 'triangle', 0.08, 0)
+    tone(pitch * 1.5, 0.02, 'sine', 0.035, 0)
+    void triggerHaptic('selection')
+  },
+  crateReveal(rarity: 'common' | 'rare' | 'epic' | 'legendary' = 'common') {
+    if (rarity === 'legendary') {
+      sweepTone(120, 44, 0.25, 'sine', 0.2, 0)
+      const notes = [440, 554.37, 659.25, 880, 1108.73, 1318.51, 1760]
+      notes.forEach((f, idx) => {
+        tone(f, 0.26, 'triangle', 0.13, idx * 0.055)
+        tone(f * 1.005, 0.28, 'sine', 0.07, idx * 0.055 + 0.01)
+      })
+      void triggerHaptic('impactHeavy')
+      setTimeout(() => void triggerHaptic('success'), 320)
+      return
+    }
+    if (rarity === 'epic') {
+      sweepTone(150, 58, 0.18, 'sine', 0.14, 0)
+      ;[392, 493.88, 587.33, 783.99, 1174.66].forEach((f, idx) => {
+        tone(f, 0.2, 'triangle', 0.12, idx * 0.06)
+      })
+      void triggerHaptic('impactHeavy')
+      return
+    }
+    if (rarity === 'rare') {
+      tone(523.25, 0.11, 'triangle', 0.12, 0)
+      tone(659.25, 0.13, 'triangle', 0.13, 0.07)
+      tone(1046.5, 0.26, 'sine', 0.13, 0.14)
+      void triggerHaptic('success')
+      return
+    }
+    tone(523.25, 0.1, 'triangle', 0.1, 0)
+    tone(659.25, 0.18, 'sine', 0.11, 0.08)
+    void triggerHaptic('success')
+  },
 }

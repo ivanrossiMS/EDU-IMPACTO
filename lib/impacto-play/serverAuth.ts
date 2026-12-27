@@ -318,26 +318,21 @@ export async function resolvePlayActor(req: Request, requestedAlunoId?: string |
     ? ''
     : String(requestedAlunoId || urlObj?.searchParams.get('alunoId') || '').trim()
 
-  const cookieMirrorMode = forceStaffEntry
-    ? ''
-    : String(parseCookieValue(cookieHeader, MIRROR_MODE_COOKIE) || '').trim()
-  const cookieMirrorAluno = forceStaffEntry
-    ? ''
-    : String(parseCookieValue(cookieHeader, MIRROR_ALUNO_COOKIE) || '').trim()
-  const cookieMirrorResp = forceStaffEntry
-    ? ''
-    : String(parseCookieValue(cookieHeader, MIRROR_RESP_COOKIE) || '').trim()
+  const cleanPlayCookieVal = (name: string): string => {
+    if (forceStaffEntry) return ''
+    const raw = String(parseCookieValue(cookieHeader, name) || '').trim()
+    if (!raw || ['0', 'false', 'off', 'null', 'undefined'].includes(raw.toLowerCase())) {
+      return ''
+    }
+    return raw
+  }
 
-  const familyContextCookie = forceStaffEntry
-    ? ''
-    : String(parseCookieValue(cookieHeader, GUARDIAN_CONTEXT_COOKIE) || '').trim()
-  const rawPlayCookie = forceStaffEntry
-    ? ''
-    : String(parseCookieValue(cookieHeader, GUARDIAN_PLAY_COOKIE) || '').trim()
-  const cookieAlunoId =
-    rawPlayCookie && !['0', 'false', 'off', 'null', 'undefined'].includes(rawPlayCookie.toLowerCase())
-      ? rawPlayCookie
-      : ''
+  const cookieMirrorMode = cleanPlayCookieVal(MIRROR_MODE_COOKIE)
+  const cookieMirrorAluno = cleanPlayCookieVal(MIRROR_ALUNO_COOKIE)
+  const cookieMirrorResp = cleanPlayCookieVal(MIRROR_RESP_COOKIE)
+
+  const familyContextCookie = cleanPlayCookieVal(GUARDIAN_CONTEXT_COOKIE)
+  const cookieAlunoId = cleanPlayCookieVal(GUARDIAN_PLAY_COOKIE)
   const cleanReq = forceStaffEntry ? '' : urlAlunoParam
   const effectiveFamilyRef = cleanReq || familyContextCookie || cookieAlunoId
 

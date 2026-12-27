@@ -131,7 +131,13 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
         }
         if (res.status === 401 || res.status === 403) {
           const loginNext = encodeURIComponent(pathname || '/impacto-play')
-          router.replace(`/login?next=${loginNext}`)
+          const loginUrl = `/login?next=${loginNext}`
+          router.replace(loginUrl)
+          setTimeout(() => {
+            if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+              window.location.replace(loginUrl)
+            }
+          }, 1500)
         }
       })
       .catch(() => {})

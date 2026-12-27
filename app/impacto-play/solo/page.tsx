@@ -3,7 +3,7 @@
 import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, Check, Flame, Gamepad2, Loader2, LogOut, Sparkles, Trophy, Users, Zap } from 'lucide-react'
+import { ArrowLeft, Check, Flame, Gamepad2, Gift, Loader2, LogOut, Sparkles, Trophy, Users, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
@@ -30,6 +30,7 @@ import {
 } from '@/components/impacto-play/QuestionMediaContent'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber, DuelResultCinematic } from '@/components/impacto-play/DuelResultCinematic'
+import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -160,6 +161,8 @@ function SoloPlayPageInner() {
     newlyUnlockedAchievementDetails?: CelebratedAchievement[]
   } | null>(null)
   const [showSoloCinematic, setShowSoloCinematic] = useState(false)
+  const [showCrateModal, setShowCrateModal] = useState(false)
+  const crateAutoOpenedRef = useRef(false)
   const [achievementCelebration, setAchievementCelebration] = useState<RewardCelebrationPayload | null>(null)
   const achievementsShownRef = useRef(false)
 
@@ -1036,8 +1039,20 @@ function SoloPlayPageInner() {
             } else {
               showAchievementsIfAny()
             }
+            if (duelId && !crateAutoOpenedRef.current) {
+              crateAutoOpenedRef.current = true
+              setShowCrateModal(true)
+            }
           }}
         />
+        {duelId && (
+          <RewardCrateModal
+            open={showCrateModal}
+            source="solo"
+            matchId={duelId}
+            onClose={() => setShowCrateModal(false)}
+          />
+        )}
         <RewardAchievementCinematic
           payload={achievementCelebration}
           onDismiss={() => setAchievementCelebration(null)}
@@ -1052,13 +1067,24 @@ function SoloPlayPageInner() {
             <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[11px] font-black text-emerald-200">
               {accuracy >= 70 ? '🏆 Alta Performance' : '⚡ Treino Finalizado'}
             </span>
-            <button
-              type="button"
-              onClick={() => setShowSoloCinematic(true)}
-              className="play-power-sheen px-3 py-1 rounded-full bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] font-black text-violet-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <Sparkles size={12} className="text-amber-300" /> Rever Animação
-            </button>
+            <div className="flex items-center gap-2">
+              {duelId && (
+                <button
+                  type="button"
+                  onClick={() => setShowCrateModal(true)}
+                  className="play-power-sheen px-3 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[11px] font-black text-amber-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Gift size={12} className="text-amber-300" /> Caixa da Partida
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowSoloCinematic(true)}
+                className="play-power-sheen px-3 py-1 rounded-full bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-[11px] font-black text-violet-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Sparkles size={12} className="text-amber-300" /> Rever Animação
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-col items-center gap-3">

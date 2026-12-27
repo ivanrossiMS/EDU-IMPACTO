@@ -62,6 +62,8 @@ export interface ClientPlayContext {
   mirrorResponsavelId: string
 }
 
+const INACTIVE_COOKIE_SENTINELS = new Set(['0', 'false', 'off', 'null', 'undefined'])
+
 export function readClientCookie(name: string): string {
   if (typeof document === 'undefined') return ''
   const prefix = `${name}=`
@@ -69,11 +71,13 @@ export function readClientCookie(name: string): string {
     const trimmed = part.trim()
     if (trimmed.startsWith(prefix)) {
       const raw = trimmed.slice(prefix.length)
+      let decoded = raw.trim()
       try {
-        return decodeURIComponent(raw).trim()
+        decoded = decodeURIComponent(raw).trim()
       } catch {
-        return raw.trim()
+        decoded = raw.trim()
       }
+      return INACTIVE_COOKIE_SENTINELS.has(decoded.toLowerCase()) ? '' : decoded
     }
   }
   return ''
