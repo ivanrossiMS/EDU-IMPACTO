@@ -77,7 +77,7 @@ export interface ArenaCreateRoomPayload {
   theme: PlayTheme
   difficulty: PlayDifficulty
   questionCount: 5 | 8 | 10 | 12
-  timePerQuestion: 20 | 30 | 45
+  timePerQuestion: 15 | 20 | 30 | 45 | 60
   isPrivate: boolean
   autoBalance: boolean
   powersEnabled: boolean

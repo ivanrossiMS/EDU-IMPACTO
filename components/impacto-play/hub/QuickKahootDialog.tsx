@@ -12,7 +12,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
-import { CLASSROOM_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { CLASSROOM_POWER_IDS, DEFAULT_ENABLED_CLASSROOM_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import {
   PLAY_THEMES,
   type PlayDifficulty,
@@ -477,7 +477,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                         setPowersExpanded(false)
                       } else {
                         setPowersEnabled(true)
-                        setAllowedPowers(CLASSROOM_POWER_IDS)
+                        setAllowedPowers(DEFAULT_ENABLED_CLASSROOM_POWER_IDS)
                       }
                     }}
                     className={cn(

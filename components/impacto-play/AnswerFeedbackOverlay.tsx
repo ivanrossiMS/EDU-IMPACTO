@@ -10,6 +10,10 @@ export type FeedbackType = 'correct' | 'wrong' | 'timeout'
 interface AnswerFeedbackOverlayProps {
   feedback: FeedbackType | null
   shieldAbsorbed?: boolean
+  maxBetActive?: boolean
+  maxBetLost?: boolean
+  lightningReflexActive?: boolean
+  fenixRestoredFrom?: number
   correctAnswerText?: string
   correctAnswerImageUrl?: string
   explanation?: string
@@ -96,6 +100,10 @@ const CONFIGS = {
 export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
   feedback,
   shieldAbsorbed = false,
+  maxBetActive = false,
+  maxBetLost = false,
+  lightningReflexActive = false,
+  fenixRestoredFrom = 0,
   correctAnswerText,
   correctAnswerImageUrl,
   explanation,
@@ -133,9 +141,20 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
           sub: 'Seu Escudo absorveu o erro e salvou sua sequência 💪',
           btnBg: 'linear-gradient(135deg, #06b6d4, #2563eb)',
         }
-      : feedback
-        ? CONFIGS[feedback]
-        : CONFIGS.correct
+      : maxBetLost && (feedback === 'wrong' || feedback === 'timeout')
+        ? {
+            backdrop: 'radial-gradient(ellipse at 50% 40%, rgba(245,158,11,0.32) 0%, rgba(4,7,18,0.96) 70%)',
+            accent: '#f59e0b',
+            secondary: '#ef4444',
+            emoji: '🎯',
+            badge: '💥 APOSTA PERDIDA',
+            headline: 'Dobro ou Nada!',
+            sub: 'A aposta máxima falhou: combo zerado e energia drenada!',
+            btnBg: 'linear-gradient(135deg, #f59e0b, #dc2626)',
+          }
+        : feedback
+          ? CONFIGS[feedback]
+          : CONFIGS.correct
 
   const showCelebration = (feedback === 'correct' || (feedback === 'wrong' && shieldAbsorbed)) && !reducedMotion
 
@@ -276,12 +295,20 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
                   </span>
                 </div>
 
+                {fenixRestoredFrom >= 2 && (
+                  <div className="px-3 py-1 rounded-full bg-rose-500/20 border border-rose-400/50 text-[11px] font-black text-rose-200">
+                    🐦‍🔥 Fênix resgatou seu combo {fenixRestoredFrom}×!
+                  </div>
+                )}
+
                 <ScoreCalculationBreakdown
                   pointsEarned={points}
                   speedBonus={speedBonus}
                   streakBonus={streakBonus}
                   comboMultiplier={comboMultiplier}
                   burnBonusPct={burnBonusPct}
+                  maxBetActive={maxBetActive}
+                  lightningReflexActive={lightningReflexActive}
                   streakCount={streakCount}
                   compact
                 />

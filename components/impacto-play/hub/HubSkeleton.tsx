@@ -80,18 +80,16 @@ export function HubSkeleton() {
               <div className="play-skeleton-block play-hub-hero-avatar w-52 h-52 sm:w-60 sm:h-60 rounded-[2.75rem]" />
               <div className="play-skeleton-block h-7 w-28 rounded-full" />
             </div>
-            <div className="play-hub-hero-center space-y-3.5 flex-1 w-full">
+            <div className="play-hub-hero-center space-y-3 flex-1 w-full">
               <div className="flex flex-wrap gap-2">
                 <div className="play-skeleton-block h-6 w-24 rounded-xl" />
                 <div className="play-skeleton-block h-6 w-32 rounded-xl" />
                 <div className="play-skeleton-block h-6 w-24 rounded-xl" />
               </div>
               <div className="play-skeleton-block h-9 w-72 max-w-full rounded-2xl" />
-              <div className="play-skeleton-block h-14 w-full max-w-xl rounded-2xl" />
-              <div className="play-hub-hero-telemetry max-w-xl">
-                {[1, 2, 3, 4].map(i => (
-                  <div key={i} className="play-skeleton-block h-14 rounded-2xl" />
-                ))}
+              <div className="space-y-2 max-w-xl">
+                <div className="play-skeleton-block h-8 w-full rounded-xl" />
+                <div className="play-skeleton-block h-14 w-full rounded-2xl" />
               </div>
             </div>
           </div>

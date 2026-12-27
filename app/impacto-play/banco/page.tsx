@@ -26,6 +26,7 @@ import {
   Sparkles,
   Trash2,
   Tv,
+  Wand2,
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -53,6 +54,7 @@ import {
   QuickAiGeneratorDialog,
   type BankQuestionItem,
 } from '@/components/impacto-play/QuestionBankModalDialogs'
+import { QuestionBankAuditDialog } from '@/components/impacto-play/QuestionBankAuditDialog'
 import { PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
@@ -96,6 +98,7 @@ function TeacherQuestionBankInner() {
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<BankQuestionItem | null>(null)
   const [aiDialogOpen, setAiDialogOpen] = useState(false)
+  const [auditDialogOpen, setAuditDialogOpen] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
@@ -338,6 +341,17 @@ function TeacherQuestionBankInner() {
             className="px-3 py-2.5 sm:px-4 rounded-xl sm:rounded-2xl bg-gradient-to-r from-amber-500/90 to-pink-500/90 hover:brightness-110 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-lg cursor-pointer"
           >
             <Sparkles size={15} /> Gerar Lote IA
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSfx.click()
+              setAuditDialogOpen(true)
+            }}
+            className="px-3 py-2.5 sm:px-4 rounded-xl sm:rounded-2xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-200 text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Wand2 size={15} /> Auditar & Otimizar IA
           </button>
 
           <Link
@@ -983,6 +997,12 @@ function TeacherQuestionBankInner() {
         open={aiDialogOpen}
         onClose={() => setAiDialogOpen(false)}
         onGenerated={() => void loadBank(1)}
+      />
+
+      <QuestionBankAuditDialog
+        open={auditDialogOpen}
+        onClose={() => setAuditDialogOpen(false)}
+        onApplied={() => void loadBank(page)}
       />
     </div>
   )

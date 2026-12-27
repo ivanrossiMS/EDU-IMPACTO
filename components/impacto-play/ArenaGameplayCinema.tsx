@@ -802,6 +802,7 @@ interface KineticOptionTileProps {
   shape?: string
   disabled?: boolean
   isEliminated?: boolean
+  isTrapDetected?: boolean
   isSelected?: boolean
   isCorrect?: boolean
   showResult?: boolean
@@ -818,6 +819,7 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
   shape,
   disabled = false,
   isEliminated = false,
+  isTrapDetected = false,
   isSelected = false,
   isCorrect = false,
   showResult = false,
@@ -826,10 +828,14 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
 }) => {
   const reducedMotion = useReducedMotion()
   const glyph = shape || SHAPES[idx % SHAPES.length]
+  const blocked = isEliminated || isTrapDetected
 
   let stateOverlay = ''
   if (isEliminated) {
     stateOverlay = 'opacity-20 scale-[0.97] grayscale line-through cursor-not-allowed'
+  } else if (isTrapDetected) {
+    stateOverlay =
+      'opacity-45 saturate-50 ring-2 ring-amber-400/75 border-dashed border-amber-300/80 cursor-not-allowed'
   } else if (showResult) {
     if (isCorrect) {
       stateOverlay = 'ring-4 ring-emerald-300 brightness-110 scale-[1.015] shadow-[0_0_32px_rgba(52,211,153,0.45)]'
@@ -850,7 +856,7 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
   return (
     <motion.button
       type="button"
-      disabled={disabled || isEliminated}
+      disabled={disabled || blocked}
       onClick={() => onSelect(opt.id)}
       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.94 }}
       animate={
@@ -868,10 +874,10 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
               damping: 24,
             }
       }
-      whileHover={!disabled && !isEliminated && !reducedMotion ? { y: -3, scale: 1.015 } : undefined}
-      whileTap={!disabled && !isEliminated && !reducedMotion ? { scale: 0.96, y: 2 } : undefined}
+      whileHover={!disabled && !blocked && !reducedMotion ? { y: -3, scale: 1.015 } : undefined}
+      whileTap={!disabled && !blocked && !reducedMotion ? { scale: 0.96, y: 2 } : undefined}
       className={`play-opt-${idx % 5} play-opt-tile ${
-        !disabled && !isEliminated && !showResult ? 'play-power-sheen' : ''
+        !disabled && !blocked && !showResult ? 'play-power-sheen' : ''
       } ${spanOdd ? 'sm:col-span-2' : ''} ${stateOverlay} rounded-2xl p-4 sm:p-5 text-left text-white font-bold flex items-center gap-3.5`}
     >
       {/* Expanding shockwave burst when selected */}
@@ -886,7 +892,7 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
       )}
 
       <span className="play-opt-shape relative z-10 w-10 h-10 rounded-xl bg-black/25 border border-white/20 flex items-center justify-center font-black text-base shrink-0 shadow-inner">
-        {isEliminated ? '✕' : glyph}
+        {isEliminated ? '✕' : isTrapDetected ? '🧲' : glyph}
       </span>
 
       <div className="relative z-10 flex-1 min-w-0">
@@ -910,6 +916,12 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
       {isEliminated && (
         <span className="relative z-10 text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-black/45 text-rose-200 shrink-0">
           Eliminada
+        </span>
+      )}
+
+      {isTrapDetected && !isEliminated && (
+        <span className="relative z-10 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-amber-950/85 border border-amber-400/60 text-amber-200 shrink-0">
+          ⚠️ Pegadinha
         </span>
       )}
     </motion.button>

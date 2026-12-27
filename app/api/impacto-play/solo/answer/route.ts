@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { awardPlayProgress, getPeriodKey, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
-import { calcQuestionScore } from '@/lib/impacto-play/scoring'
+import { calcQuestionScore, computeRestorableFenixStreak } from '@/lib/impacto-play/scoring'
 import { calcScaledSoloRewards } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
+import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
 import { computeSafeEliminateOptionIds } from '@/lib/impacto-play/simuladosImporter'
+import { detectQuestionTrap } from '@/lib/impacto-play/trapDetector'
 import {
   isPowerAllowedInMatch,
   loadMatchPowerConfig,
@@ -40,7 +42,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     const {
       duelId,
-      action = 'answer', // 'answer' | 'power_hint' | 'power_eliminate' | 'power_swap'
+      action = 'answer', // 'answer' | 'power_hint' | 'power_eliminate' | 'power_swap' | 'power_trap'
       questionId,
       selectedOptionId,
       timeUsed = 10,
@@ -48,6 +50,9 @@ export async function POST(request: Request) {
       shieldActive = false,
       secondChanceArmed = false,
       burnBonusPct = 0,
+      maxBetActive = false,
+      lightningReflexActive = false,
+      fenixActive = false,
       excludeOptionIds = [],
       powerUsed,
     } = body
@@ -97,6 +102,29 @@ export async function POST(request: Request) {
       return NextResponse.json({ eliminatedOptionIds: wrongs })
     }
 
+    if (action === 'power_trap') {
+      if (!isPowerAllowedInMatch(powerConfig, 'detector_pegadinha')) {
+        return NextResponse.json(
+          { error: 'O poder Detector de Pegadinha está desativado nesta partida.' },
+          { status: 403 }
+        )
+      }
+      if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
+      const trap = await detectQuestionTrap({
+        questionText: q.question_text,
+        options: q.options || [],
+        explanation: q.explanation,
+        excludeOptionIds,
+      })
+      if (!trap) {
+        return NextResponse.json(
+          { error: 'Nenhuma alternativa incorreta restante para analisar.' },
+          { status: 400 }
+        )
+      }
+      return NextResponse.json(trap)
+    }
+
     if (action === 'power_swap') {
       if (!isPowerAllowedInMatch(powerConfig, 'swap')) {
         return NextResponse.json({ error: 'O poder Trocar está desativado nesta partida.' }, { status: 403 })
@@ -122,9 +150,21 @@ export async function POST(request: Request) {
     }
 
     const safeMod = sanitizeModifiersByPowerConfig(
-      { shieldActive, secondChanceArmed, burnBonusPct, powerUsed },
+      {
+        shieldActive,
+        secondChanceArmed,
+        burnBonusPct,
+        maxBetActive,
+        lightningReflexActive,
+        fenixActive,
+        powerUsed,
+      },
       powerConfig
     )
+
+    const existingAnswers: PlayAnswerData[] = Array.isArray(duel.challenger_answer_data)
+      ? duel.challenger_answer_data
+      : []
 
     const wasSkipped = selectedOptionId === 'timeout_skip'
     const chosenOpt = (q.options || []).find((o: any) => o.id === selectedOptionId)
@@ -139,14 +179,26 @@ export async function POST(request: Request) {
     }
 
     const shieldAbsorbed = !isCorrect && !wasSkipped && Boolean(safeMod.shieldActive)
+    const restorableFenixStreak = safeMod.fenixActive
+      ? computeRestorableFenixStreak(existingAnswers, Number(streakBefore || 0))
+      : 0
+    const effectiveStreakBefore =
+      restorableFenixStreak > Number(streakBefore || 0)
+        ? restorableFenixStreak
+        : Number(streakBefore || 0)
+
+    const cfg = await getImpactoPlayConfig()
+    const timeMax = Math.max(10, Math.min(60, Number(cfg.rules.defaultTimePerQuestion || 30)))
 
     const scored = calcQuestionScore({
       isCorrect,
-      timeUsed: Math.max(1, Math.min(60, Number(timeUsed || 10))),
-      streakBefore: Number(streakBefore || 0),
+      timeUsed: Math.max(1, Math.min(timeMax, Number(timeUsed || 10))),
+      streakBefore: effectiveStreakBefore,
       shieldAbsorbed,
       wasSkipped,
       burnBonusPct: Number(safeMod.burnBonusPct || 0),
+      maxBetActive: Boolean(safeMod.maxBetActive),
+      lightningReflexActive: Boolean(safeMod.lightningReflexActive),
     })
 
     const entry: PlayAnswerData = {
@@ -154,20 +206,19 @@ export async function POST(request: Request) {
       selectedOptionId: String(selectedOptionId || 'timeout_skip'),
       isCorrect,
       timeUsed: Number(timeUsed || 10),
-      timeMax: 30,
+      timeMax,
       pointsEarned: scored.points,
       speedBonus: scored.speedBonus,
       streakBonus: scored.streakBonus,
       comboMultiplier: scored.comboMultiplier,
-      streakAtAnswer: Number(streakBefore || 0),
+      streakAtAnswer: effectiveStreakBefore,
       powerUsed: safeMod.powerUsed as PlayPowerType | undefined,
       shieldActivated: shieldAbsorbed || undefined,
       energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? safeMod.burnBonusPct : undefined,
+      maxBetActive: safeMod.maxBetActive || undefined,
+      lightningReflexActive: safeMod.lightningReflexActive || undefined,
+      fenixRestoredFrom: restorableFenixStreak > 0 ? restorableFenixStreak : undefined,
     }
-
-    const existingAnswers: PlayAnswerData[] = Array.isArray(duel.challenger_answer_data)
-      ? duel.challenger_answer_data
-      : []
 
     const alreadyAnswered = existingAnswers.some(a => a.questionId === q.id)
     const nextAnswers = alreadyAnswered ? existingAnswers : [...existingAnswers, entry]
@@ -175,20 +226,26 @@ export async function POST(request: Request) {
     const totalDetailed = nextAnswers.reduce((s, a) => s + (a.pointsEarned || 0), 0)
     const isCompleted = nextAnswers.length >= duel.question_count
 
-    // Record seen question in bank history for anti-repetition + adaptive difficulty
+    const wasAssisted = Boolean(
+      shieldAbsorbed ||
+        safeMod.powerUsed === 'dica' ||
+        safeMod.powerUsed === 'eliminate' ||
+        safeMod.powerUsed === 'segunda_chance' ||
+        safeMod.powerUsed === 'detector_pegadinha'
+    )
+
+    // Record seen question in bank history for spaced repetition + difficulty calibration
     const historyUpsertPromise =
       q.bank_question_id && !alreadyAnswered
-        ? sb.from('play_student_question_history').upsert(
-            {
-              player_id: actor.playerId,
-              question_id: q.bank_question_id,
-              theme: duel.theme,
-              match_id: duel.id,
-              was_correct: isCorrect,
-              seen_at: new Date().toISOString(),
-            },
-            { onConflict: 'player_id,question_id' }
-          )
+        ? recordQuestionOutcome(sb, {
+            playerId: actor.playerId,
+            questionId: q.bank_question_id,
+            theme: duel.theme,
+            matchId: duel.id,
+            wasCorrect: wasSkipped ? null : isCorrect,
+            timeUsedMs: Math.round(Number(timeUsed || 10) * 1000),
+            assisted: wasAssisted,
+          })
         : Promise.resolve(null)
 
     let rewardSummary: {
@@ -292,6 +349,10 @@ export async function POST(request: Request) {
       streakBonus: scored.streakBonus,
       comboMultiplier: scored.comboMultiplier,
       energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? Number(safeMod.burnBonusPct) : 0,
+      maxBetActive: Boolean(safeMod.maxBetActive),
+      maxBetLost: Boolean(safeMod.maxBetActive && !isCorrect),
+      lightningReflexActive: Boolean(safeMod.lightningReflexActive),
+      fenixRestoredFrom: restorableFenixStreak,
       newStreak: scored.newStreak,
       isCompleted,
       totalCorrect,

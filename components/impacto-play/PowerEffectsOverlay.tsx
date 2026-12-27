@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-import { Flame, Hourglass, Shield, Snowflake, Sparkles, Zap } from 'lucide-react'
+import { Flame, Hourglass, Magnet, Shield, Snowflake, Sparkles, Target, Timer, Zap } from 'lucide-react'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 
 export function usePowerVfx() {
@@ -149,6 +149,50 @@ const POWER_STYLES: Record<PlayPowerType, PowerStyleMeta> = {
     secondaryHex: '#fde047',
     glowRgba: 'rgba(249, 115, 22, 0.75)',
     badgeText: 'Explosão solar — +25% de pontos bônus garantidos ao acertar!',
+  },
+  aposta_maxima: {
+    kicker: 'DOBRO OU NADA • 4⚡',
+    heroTitle: 'APOSTA MÁXIMA 2×',
+    bgGradient: 'from-amber-950/95 via-rose-950/95 to-yellow-950/95',
+    borderClass: 'border-amber-300/95',
+    textClass: 'text-amber-100',
+    accentHex: '#f59e0b',
+    secondaryHex: '#f43f5e',
+    glowRgba: 'rgba(245, 158, 11, 0.82)',
+    badgeText: 'Risco total! Acerte para DOBRAR (+100%) os pontos — errar zera combo e energia!',
+  },
+  reflexo_relampago: {
+    kicker: 'BULLET TIME ATIVADO',
+    heroTitle: 'REFLEXO RELÂMPAGO',
+    bgGradient: 'from-indigo-950/95 via-slate-950/95 to-cyan-950/95',
+    borderClass: 'border-indigo-300/90',
+    textClass: 'text-cyan-100',
+    accentHex: '#818cf8',
+    secondaryHex: '#22d3ee',
+    glowRgba: 'rgba(129, 140, 248, 0.78)',
+    badgeText: 'Tempo dilatado! Bônus máximo de rapidez (+45 pts) travado para esta questão!',
+  },
+  fenix: {
+    kicker: 'RENASCIMENTO DE COMBO',
+    heroTitle: 'CHAMA DA FÊNIX',
+    bgGradient: 'from-rose-950/95 via-orange-950/95 to-amber-950/95',
+    borderClass: 'border-rose-300/90',
+    textClass: 'text-rose-100',
+    accentHex: '#fb7185',
+    secondaryHex: '#fbbf24',
+    glowRgba: 'rgba(251, 113, 133, 0.8)',
+    badgeText: 'Das cinzas ao topo — seu maior combo perdido será restaurado ao acertar!',
+  },
+  detector_pegadinha: {
+    kicker: 'RADAR NEURAL DE ARMADILHAS',
+    heroTitle: 'PEGADINHA ISOLADA',
+    bgGradient: 'from-emerald-950/95 via-slate-950/95 to-teal-950/95',
+    borderClass: 'border-emerald-400/90',
+    textClass: 'text-emerald-100',
+    accentHex: '#10b981',
+    secondaryHex: '#fde047',
+    glowRgba: 'rgba(16, 185, 129, 0.75)',
+    badgeText: 'Campo magnético travado — 1 alternativa armadilha marcada e explicada!',
   },
 }
 
@@ -573,6 +617,202 @@ const SignatureFullViewportVfx: React.FC<{ power: PlayPowerType; meta: PowerStyl
           ))}
         </>
       )
+
+    case 'aposta_maxima':
+      return (
+        <>
+          {/* Rotating gold & crimson casino spotlight beams */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.65, rotate: -25 }}
+            animate={{ opacity: [0, 0.85, 0], scale: 1.35, rotate: 45 }}
+            transition={{ duration: 1.75, ease: 'easeOut' }}
+            className="absolute w-[140vmax] h-[140vmax]"
+            style={{
+              background:
+                'repeating-conic-gradient(from 0deg, rgba(245,158,11,0.34) 0deg 7deg, rgba(244,63,94,0.16) 7deg 13deg, transparent 13deg 26deg)',
+              maskImage: 'radial-gradient(circle, black 12%, transparent 64%)',
+              WebkitMaskImage: 'radial-gradient(circle, black 12%, transparent 64%)',
+            }}
+          />
+
+          {/* Giant crosshair target reticle snapping into lock */}
+          <motion.svg
+            viewBox="0 0 400 400"
+            initial={{ scale: 2.1, rotate: -45, opacity: 0 }}
+            animate={{ scale: 1.05, rotate: 0, opacity: [0, 0.92, 0] }}
+            transition={{ duration: 1.45, ease: 'easeOut' }}
+            className="absolute w-[74vmin] h-[74vmin]"
+          >
+            <circle cx="200" cy="200" r="175" fill="none" stroke="#fbbf24" strokeWidth="3.5" strokeDasharray="18 10" />
+            <circle cx="200" cy="200" r="115" fill="none" stroke="#f43f5e" strokeWidth="2.8" />
+            <line x1="200" y1="8" x2="200" y2="75" stroke="#fde047" strokeWidth="4.5" strokeLinecap="round" />
+            <line x1="200" y1="325" x2="200" y2="392" stroke="#fde047" strokeWidth="4.5" strokeLinecap="round" />
+            <line x1="8" y1="200" x2="75" y2="200" stroke="#fde047" strokeWidth="4.5" strokeLinecap="round" />
+            <line x1="325" y1="200" x2="392" y2="200" stroke="#fde047" strokeWidth="4.5" strokeLinecap="round" />
+          </motion.svg>
+
+          {/* Radial gold diamond burst */}
+          {RADIAL_RAYS.map((r, i) => (
+            <motion.div
+              key={r.id}
+              initial={{ x: 0, y: 0, scale: 0.4, opacity: 0, rotate: 0 }}
+              animate={{
+                x: `${r.dx}vw`,
+                y: `${r.dy}vh`,
+                scale: 1.45,
+                opacity: [0, 1, 0],
+                rotate: r.deg + 140,
+              }}
+              transition={{ duration: 1.35, delay: (i % 4) * 0.05, ease: 'easeOut' }}
+              className="absolute text-2xl sm:text-3xl select-none"
+              style={{ textShadow: `0 0 18px ${meta.glowRgba}` }}
+            >
+              {i % 2 === 0 ? '🎯' : '💎'}
+            </motion.div>
+          ))}
+        </>
+      )
+
+    case 'reflexo_relampago':
+      return (
+        <>
+          {/* Bullet-time concentric time-dilation shock ripples */}
+          {[0, 0.14, 0.28].map((delay, i) => (
+            <motion.div
+              key={i}
+              initial={{ scale: 0.2, opacity: 0 }}
+              animate={{ scale: 3.1, opacity: [0, 0.85, 0] }}
+              transition={{ duration: 1.35, delay, ease: 'easeOut' }}
+              className="absolute w-64 h-64 rounded-full border-2 border-indigo-300"
+              style={{ boxShadow: '0 0 42px rgba(129,140,248,0.75)' }}
+            />
+          ))}
+
+          {/* Giant precision chrono dial decelerating into Bullet Time */}
+          <motion.svg
+            viewBox="0 0 400 400"
+            initial={{ rotate: -90, scale: 0.7, opacity: 0 }}
+            animate={{ rotate: 18, scale: 1.25, opacity: [0, 0.8, 0] }}
+            transition={{ duration: 1.65, ease: [0.16, 1, 0.3, 1] }}
+            className="absolute w-[76vmin] h-[76vmin]"
+          >
+            <circle cx="200" cy="200" r="180" fill="none" stroke="#818cf8" strokeWidth="3.5" strokeDasharray="6 14" />
+            <circle cx="200" cy="200" r="142" fill="none" stroke="#22d3ee" strokeWidth="2.5" strokeDasharray="28 12" />
+            <polygon
+              points="214,96 168,205 204,205 186,304 232,195 196,195"
+              fill="rgba(103,232,249,0.22)"
+              stroke="#67e8f9"
+              strokeWidth="3"
+              strokeLinejoin="round"
+            />
+          </motion.svg>
+
+          {/* Warp speed streaks across viewport */}
+          {[20, 38, 62, 80].map((topPct, i) => (
+            <motion.div
+              key={i}
+              initial={{ x: i % 2 === 0 ? '-50vw' : '120vw', opacity: 0 }}
+              animate={{ x: i % 2 === 0 ? '120vw' : '-50vw', opacity: [0, 0.95, 0] }}
+              transition={{ duration: 0.85, delay: i * 0.08, ease: 'easeOut' }}
+              className="absolute h-1 w-80 rounded-full bg-gradient-to-r from-transparent via-cyan-300 to-indigo-400"
+              style={{ top: `${topPct}vh`, boxShadow: '0 0 24px rgba(103,232,249,0.85)' }}
+            />
+          ))}
+        </>
+      )
+
+    case 'fenix':
+      return (
+        <>
+          {/* Soaring Phoenix Wing Plumes */}
+          <motion.svg
+            viewBox="0 0 1000 600"
+            initial={{ y: 120, scale: 0.65, opacity: 0 }}
+            animate={{ y: -40, scale: 1.15, opacity: [0, 0.88, 0] }}
+            transition={{ duration: 1.65, ease: 'easeOut' }}
+            className="absolute w-[95vw] max-w-5xl"
+          >
+            <path
+              d="M500,360 C410,310 250,240 80,100 C130,220 220,305 340,350 C250,390 190,450 160,520 C275,470 385,435 500,400 C615,435 725,470 840,520 C810,450 750,390 660,350 C780,305 870,220 920,100 C750,240 590,310 500,360 Z"
+              fill="rgba(251,113,133,0.22)"
+              stroke="#fb7185"
+              strokeWidth="4"
+              style={{ filter: 'drop-shadow(0 0 28px rgba(251,113,133,0.85))' }}
+            />
+            <path
+              d="M500,110 C545,195 545,275 500,360 C455,275 455,195 500,110 Z"
+              fill="rgba(251,191,36,0.34)"
+              stroke="#fde047"
+              strokeWidth="3.5"
+            />
+          </motion.svg>
+
+          {/* Ascending rebirth embers */}
+          {FROST_SNOW_POSITIONS.map((leftPct, i) => (
+            <motion.div
+              key={i}
+              initial={{ y: '108vh', opacity: 0, scale: 0.6 }}
+              animate={{
+                y: '-12vh',
+                opacity: [0, 1, 0],
+                scale: 1.4,
+              }}
+              transition={{ duration: 1.35 + (i % 3) * 0.18, delay: i * 0.04, ease: 'easeOut' }}
+              className="absolute text-xl sm:text-2xl select-none"
+              style={{ left: `${leftPct}%`, textShadow: `0 0 18px ${meta.glowRgba}` }}
+            >
+              {i % 2 === 0 ? '🔥' : '✨'}
+            </motion.div>
+          ))}
+        </>
+      )
+
+    case 'detector_pegadinha':
+      return (
+        <>
+          {/* Full-screen rotating 360-degree emerald sonar beam */}
+          <motion.div
+            initial={{ opacity: 0, rotate: 0, scale: 0.85 }}
+            animate={{ opacity: [0, 0.85, 0], rotate: 360, scale: 1.15 }}
+            transition={{ duration: 1.6, ease: 'easeInOut' }}
+            className="absolute w-[125vmax] h-[125vmax] rounded-full"
+            style={{
+              background:
+                'conic-gradient(from 0deg, rgba(16,185,129,0.52) 0deg 38deg, rgba(52,211,153,0.12) 38deg 70deg, transparent 70deg 360deg)',
+              maskImage: 'radial-gradient(circle, transparent 8%, black 30%, transparent 72%)',
+              WebkitMaskImage: 'radial-gradient(circle, transparent 8%, black 30%, transparent 72%)',
+            }}
+          />
+
+          {/* Concentric sonar range rings */}
+          {[0.32, 0.52, 0.72].map((sc, i) => (
+            <motion.div
+              key={i}
+              initial={{ scale: sc * 0.5, opacity: 0 }}
+              animate={{ scale: sc * 1.4, opacity: [0, 0.72, 0] }}
+              transition={{ duration: 1.4, delay: i * 0.12, ease: 'easeOut' }}
+              className="absolute w-[82vmin] h-[82vmin] rounded-full border-2 border-dashed border-emerald-300/75"
+            />
+          ))}
+
+          {/* Snapping magnetic lock-on brackets */}
+          {[
+            { pos: 'top-8 left-8 border-t-4 border-l-4 rounded-tl-2xl', ix: -60, iy: -60 },
+            { pos: 'top-8 right-8 border-t-4 border-r-4 rounded-tr-2xl', ix: 60, iy: -60 },
+            { pos: 'bottom-8 left-8 border-b-4 border-l-4 rounded-bl-2xl', ix: -60, iy: 60 },
+            { pos: 'bottom-8 right-8 border-b-4 border-r-4 rounded-br-2xl', ix: 60, iy: 60 },
+          ].map((b, idx) => (
+            <motion.div
+              key={idx}
+              initial={{ x: b.ix, y: b.iy, opacity: 0 }}
+              animate={{ x: 0, y: 0, opacity: [0, 1, 0] }}
+              transition={{ duration: 1.45, ease: 'easeOut' }}
+              className={`absolute w-16 h-16 sm:w-24 sm:h-24 ${b.pos} border-emerald-300`}
+              style={{ boxShadow: '0 0 28px rgba(16,185,129,0.7)' }}
+            />
+          ))}
+        </>
+      )
   }
 }
 
@@ -612,6 +852,9 @@ interface PowerEffectsOverlayProps {
   turboRemaining?: number
   burnBonusPct?: number
   secondChanceArmed?: boolean
+  maxBetActive?: boolean
+  lightningReflexActive?: boolean
+  fenixActive?: boolean
 }
 
 export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
@@ -624,6 +867,9 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
   turboRemaining = 0,
   burnBonusPct = 0,
   secondChanceArmed = false,
+  maxBetActive = false,
+  lightningReflexActive = false,
+  fenixActive = false,
 }) => {
   const reducedMotion = useReducedMotion()
   const burstInfo = burstPower ? PLAY_POWERS[burstPower] : null
@@ -787,6 +1033,54 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
               transition={{ duration: 0.35 }}
               className="absolute inset-0"
               style={{ boxShadow: 'inset 0 0 75px rgba(251, 146, 60, 0.2)' }}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Max Bet 2x Gold-Crimson Halo */}
+        <AnimatePresence>
+          {maxBetActive && (
+            <motion.div
+              key="ambient-max-bet"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{
+                boxShadow:
+                  'inset 0 0 95px rgba(245, 158, 11, 0.26), inset 0 0 36px rgba(244, 63, 94, 0.2)',
+              }}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Bullet Time Reflex Halo */}
+        <AnimatePresence>
+          {lightningReflexActive && (
+            <motion.div
+              key="ambient-lightning-reflex"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{ boxShadow: 'inset 0 0 85px rgba(129, 140, 248, 0.24)' }}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Phoenix Rebirth Halo */}
+        <AnimatePresence>
+          {fenixActive && (
+            <motion.div
+              key="ambient-fenix"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{ boxShadow: 'inset 0 -75px 110px -30px rgba(251, 113, 133, 0.26)' }}
             />
           )}
         </AnimatePresence>
@@ -960,6 +1254,10 @@ interface QuestionAuraLayerProps {
   burnBonusPct?: number
   turboRemaining?: number
   secondChanceAvailable?: boolean
+  maxBetActive?: boolean
+  lightningReflexActive?: boolean
+  fenixActive?: boolean
+  fenixRestoreStreak?: number
 }
 
 export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
@@ -968,6 +1266,9 @@ export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
   burnBonusPct = 0,
   turboRemaining = 0,
   secondChanceAvailable = false,
+  maxBetActive = false,
+  lightningReflexActive = false,
+  fenixActive = false,
 }) => {
   const reducedMotion = useReducedMotion()
   return (
@@ -1079,6 +1380,35 @@ export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
           className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-orange-400/65"
         />
       )}
+
+      {maxBetActive && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.45, 0.9, 0.45] }}
+          transition={{ duration: 1.3, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-amber-300/80"
+          style={{
+            boxShadow: 'inset 0 0 42px rgba(245, 158, 11, 0.22), 0 0 32px rgba(244, 63, 94, 0.22)',
+          }}
+        />
+      )}
+
+      {lightningReflexActive && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.38, 0.8, 0.38] }}
+          transition={{ duration: 1.6, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-indigo-400/75"
+          style={{ boxShadow: 'inset 0 0 36px rgba(129, 140, 248, 0.22)' }}
+        />
+      )}
+
+      {fenixActive && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.35, 0.8, 0.35] }}
+          transition={{ duration: 1.5, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-rose-400/75"
+          style={{ boxShadow: 'inset 0 0 38px rgba(251, 113, 133, 0.22)' }}
+        />
+      )}
     </>
   )
 }
@@ -1089,8 +1419,21 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
   burnBonusPct = 0,
   turboRemaining = 0,
   secondChanceAvailable = false,
+  maxBetActive = false,
+  lightningReflexActive = false,
+  fenixActive = false,
+  fenixRestoreStreak = 0,
 }) => {
-  if (!freezeActive && !shieldActive && burnBonusPct <= 0 && turboRemaining <= 0 && !secondChanceAvailable) {
+  if (
+    !freezeActive &&
+    !shieldActive &&
+    burnBonusPct <= 0 &&
+    turboRemaining <= 0 &&
+    !secondChanceAvailable &&
+    !maxBetActive &&
+    !lightningReflexActive &&
+    !fenixActive
+  ) {
     return null
   }
 
@@ -1140,6 +1483,33 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-yellow-500/20 border border-yellow-400/60 text-yellow-200 text-xs font-black shadow-[0_0_16px_rgba(250,204,21,0.28)]"
         >
           <Zap size={13} /> Turbo 2x ({turboRemaining}/3)
+        </motion.span>
+      )}
+      {maxBetActive && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/70 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.36)]"
+        >
+          <Target size={13} /> Aposta Máxima 2× (Dobro ou Nada)
+        </motion.span>
+      )}
+      {lightningReflexActive && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/25 border border-indigo-300/65 text-indigo-100 text-xs font-black shadow-[0_0_16px_rgba(129,140,248,0.32)]"
+        >
+          <Timer size={13} /> Reflexo +45 Travado
+        </motion.span>
+      )}
+      {fenixActive && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/25 border border-rose-300/65 text-rose-100 text-xs font-black shadow-[0_0_16px_rgba(251,113,133,0.32)]"
+        >
+          <span>🐦‍🔥</span> Fênix{fenixRestoreStreak >= 2 ? ` (Restaura ${fenixRestoreStreak}×)` : ' Ativa'}
         </motion.span>
       )}
     </div>
@@ -1358,6 +1728,7 @@ interface HeroTimerBarProps {
   timeLeft: number
   maxTime: number
   freezeActive?: boolean
+  lightningReflexActive?: boolean
   isRevealed?: boolean
 }
 
@@ -1365,6 +1736,7 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
   timeLeft,
   maxTime,
   freezeActive = false,
+  lightningReflexActive = false,
   isRevealed = false,
 }) => {
   const reducedMotion = useReducedMotion()
@@ -1397,8 +1769,13 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
       ? { label: '❄️ Tempo Congelado', cls: 'bg-sky-500/25 border-sky-300/60 text-sky-100' }
       : isExpired
         ? { label: '⏱️ Tempo Esgotado', cls: 'bg-rose-500/30 border-rose-400/70 text-rose-100' }
-        : isCritical
-          ? { label: '🚨 ÚLTIMOS SEGUNDOS!', cls: 'bg-rose-500/35 border-rose-300/75 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.45)]' }
+        : lightningReflexActive
+          ? {
+              label: '🌩️ +45 Bônus Travado',
+              cls: 'bg-indigo-500/30 border-indigo-300/70 text-indigo-100 shadow-[0_0_16px_rgba(129,140,248,0.45)]',
+            }
+          : isCritical
+            ? { label: '🚨 ÚLTIMOS SEGUNDOS!', cls: 'bg-rose-500/35 border-rose-300/75 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.45)]' }
           : isUrgent
             ? { label: '🔥 Reta Final! Acelere!', cls: 'bg-amber-500/25 border-rose-400/65 text-amber-100 shadow-[0_0_14px_rgba(249,115,22,0.35)]' }
             : elapsed <= 4
@@ -1642,6 +2019,24 @@ export const HintCallout: React.FC<{ hintText: string }> = ({ hintText }) => (
         Dica Estratégica IA
       </span>
       <p className="text-xs sm:text-sm text-amber-100 font-semibold leading-relaxed">{hintText}</p>
+    </div>
+  </motion.div>
+)
+
+export const TrapCallout: React.FC<{ trapReason: string }> = ({ trapReason }) => (
+  <motion.div
+    initial={{ opacity: 0, y: -8, scale: 0.98 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    className="p-4 rounded-2xl bg-gradient-to-r from-emerald-500/20 via-teal-500/12 to-amber-500/10 border border-emerald-400/55 shadow-[0_0_28px_rgba(16,185,129,0.24)] flex items-start gap-3"
+  >
+    <div className="w-8 h-8 rounded-xl bg-emerald-400/25 text-emerald-200 flex items-center justify-center shrink-0 mt-0.5">
+      <Magnet size={16} />
+    </div>
+    <div>
+      <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 block mb-0.5">
+        Radar IA • Pegadinha Detectada
+      </span>
+      <p className="text-xs sm:text-sm text-emerald-100 font-semibold leading-relaxed">{trapReason}</p>
     </div>
   </motion.div>
 )

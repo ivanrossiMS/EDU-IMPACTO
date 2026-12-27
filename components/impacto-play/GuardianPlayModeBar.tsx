@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowRight, Eye, Gamepad2, Loader2, Sparkles, Users } from 'lucide-react'
@@ -8,13 +8,17 @@ import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
 import {
   GUARDIAN_MODE_CHANGE_EVENT,
+  buildPlayRouteWithContext,
   fetchGuardianPlayMode,
+  isStudentOnlyPlayRoute,
   resolveClientPlayFamilyContext,
   setGuardianPlayMode,
+  writePlayFamilyContextCookie,
   type GuardianModeChangeDetail,
   type GuardianModeStatus,
 } from '@/lib/impacto-play/guardianModeClient'
 import { UserAvatar } from '@/components/UserAvatar'
+import { PlaySelect, type PlaySelectOption } from '@/components/impacto-play/PlayFormControls'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
 export function GuardianPlayModeBar() {
@@ -31,8 +35,10 @@ export function GuardianPlayModeBar() {
 
   const [status, setStatus] = useState<GuardianModeStatus | null>(null)
   const [switching, setSwitching] = useState(false)
+  const syncSeqRef = useRef(0)
 
   const syncStatus = useCallback(async () => {
+    const seq = ++syncSeqRef.current
     if (!isResponsible) {
       setStatus(null)
       return
@@ -41,6 +47,7 @@ export function GuardianPlayModeBar() {
       mirrorMode: playCtx.mirrorMode,
       espelharResponsavelId: playCtx.mirrorResponsavelId,
     }).catch(() => null)
+    if (seq !== syncSeqRef.current) return
     if (next) setStatus(next)
   }, [isResponsible, requestedAlunoId, playCtx.mirrorMode, playCtx.mirrorResponsavelId])
 
@@ -52,6 +59,7 @@ export function GuardianPlayModeBar() {
     if (!isResponsible || typeof window === 'undefined') return
     const handler = (ev: Event) => {
       const detail = (ev as CustomEvent<GuardianModeChangeDetail>).detail
+      syncSeqRef.current += 1
       setStatus(prev =>
         prev
           ? {
@@ -67,6 +75,16 @@ export function GuardianPlayModeBar() {
     window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, handler)
     return () => window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, handler)
   }, [isResponsible, syncStatus])
+
+  const studentOptions: PlaySelectOption[] = useMemo(
+    () =>
+      (status?.linkedStudents || []).map(s => ({
+        value: s.id,
+        label: s.nome,
+        description: s.turma || s.serie || undefined,
+      })),
+    [status?.linkedStudents]
+  )
 
   if (!isResponsible || !status || !status.isGuardianUser || !status.guardianAccessEnabled) {
     return null
@@ -97,11 +115,22 @@ export function GuardianPlayModeBar() {
       if (enable) {
         playSfx.power()
         toast.success(`Visão de aluno ativada! Agora você está jogando com ${firstName}.`)
+        router.refresh()
       } else {
         playSfx.click()
         toast.info('Visão Família restaurada.')
+        if (isStudentOnlyPlayRoute(pathname)) {
+          router.replace(
+            buildPlayRouteWithContext('/impacto-play', {
+              alunoId: activeStudentId,
+              mirrorMode: playCtx.mirrorMode,
+              espelharResponsavelId: playCtx.mirrorResponsavelId,
+            })
+          )
+        } else {
+          router.refresh()
+        }
       }
-      router.refresh()
     } catch (err: any) {
       toast.error(err?.message || 'Não foi possível alternar o modo.')
     } finally {
@@ -110,9 +139,10 @@ export function GuardianPlayModeBar() {
   }
 
   const handleStudentSwitch = async (nextId: string) => {
-    if (!nextId || switching) return
+    if (!nextId || nextId === activeStudentId || switching) return
     setSwitching(true)
     try {
+      writePlayFamilyContextCookie(nextId)
       if (status.isGuardianPlayMode) {
         await setGuardianPlayMode({
           enabled: true,
@@ -132,76 +162,77 @@ export function GuardianPlayModeBar() {
   }
 
   if (status.isGuardianPlayMode) {
+    const hasMultipleStudents = status.linkedStudents.length > 1
+
     return (
       <motion.div
-        initial={reducedMotion ? false : { opacity: 0, y: -8 }}
+        initial={reducedMotion ? false : { opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22 }}
+        transition={{ duration: 0.18 }}
         role="region"
         aria-label="Controle de jogo com o aluno"
-        className="mb-4 sm:mb-6 rounded-2xl border border-emerald-400/40 bg-gradient-to-r from-emerald-500/14 via-violet-500/14 to-cyan-500/14 px-3.5 py-2.5 sm:px-5 sm:py-3 shadow-[0_14px_34px_-18px_rgba(16,185,129,0.55)] backdrop-blur-xl"
+        className="mb-3 sm:mb-4 rounded-xl sm:rounded-2xl border border-white/10 bg-slate-900/70 px-2.5 py-2 sm:px-3.5 sm:py-2 shadow-[0_8px_24px_-16px_rgba(0,0,0,0.75)] backdrop-blur-md"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div className="relative shrink-0">
               <UserAvatar
                 userId={activeStudentId}
                 name={activeStudentName}
                 fotoUrl={activeStudent?.foto || undefined}
-                size={36}
-                style={{ borderRadius: 12 }}
+                size={30}
+                style={{ borderRadius: 10 }}
               />
               <span
                 aria-hidden="true"
-                className="play-arena-beacon absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 text-emerald-400 ring-2 ring-[#070b1a]"
+                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-900"
               />
             </div>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[10px] font-black uppercase tracking-wider">
-                  <Gamepad2 size={11} aria-hidden="true" />
-                  Jogando com {firstName}
-                </span>
-                <span className="text-[11px] font-semibold text-slate-300 hidden md:inline">
-                  Visão do aluno ativa • Todos os jogos, salas e loja liberados
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-300/90 leading-none mb-0.5">
+                <Gamepad2 size={10} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  Modo Aluno
+                  <span className="hidden md:inline text-slate-400 font-medium">
+                    {' '}• Jogando com {firstName}
+                  </span>
                 </span>
               </div>
-              <p className="text-xs font-bold text-white truncate mt-0.5">{activeStudentName}</p>
+
+              {hasMultipleStudents ? (
+                <PlaySelect
+                  ariaLabel="Selecionar estudante para jogar junto"
+                  size="xs"
+                  value={activeStudentId}
+                  disabled={switching}
+                  onValueChange={val => void handleStudentSwitch(val)}
+                  options={studentOptions}
+                  className="h-7 px-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-xs max-w-[210px] sm:max-w-[260px]"
+                />
+              ) : (
+                <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                  {activeStudentName}
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {status.linkedStudents.length > 1 && (
-              <select
-                aria-label="Selecionar estudante para jogar junto"
-                value={activeStudentId}
-                disabled={switching}
-                onChange={e => handleStudentSwitch(e.target.value)}
-                className="rounded-xl px-3 py-2 text-xs font-bold text-white bg-slate-950/85 border border-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-400"
-              >
-                {status.linkedStudents.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.nome}
-                  </option>
-                ))}
-              </select>
+          <button
+            type="button"
+            disabled={switching}
+            onClick={() => void handleToggle(false)}
+            title="Voltar à Visão Família"
+            className="min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 hover:border-cyan-400/35 text-slate-200 hover:text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 active:scale-[0.98] shrink-0 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-400 focus-visible:outline-offset-2"
+          >
+            {switching ? (
+              <Loader2 size={13} className="animate-spin shrink-0" aria-hidden="true" />
+            ) : (
+              <Eye size={13} className="text-cyan-300 shrink-0" aria-hidden="true" />
             )}
-
-            <button
-              type="button"
-              disabled={switching}
-              onClick={() => handleToggle(false)}
-              className="min-h-[38px] px-3.5 py-2 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/20 hover:border-cyan-400/50 text-slate-100 hover:text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-cyan-400 focus-visible:outline-offset-2"
-            >
-              {switching ? (
-                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Eye size={14} className="text-cyan-300" aria-hidden="true" />
-              )}
-              <span>Voltar à Visão Família</span>
-            </button>
-          </div>
+            <span className="sm:hidden">Visão Família</span>
+            <span className="hidden sm:inline">Voltar à Visão Família</span>
+          </button>
         </div>
       </motion.div>
     )
@@ -212,18 +243,18 @@ export function GuardianPlayModeBar() {
     <div
       role="region"
       aria-label="Acompanhamento familiar com opção de jogar com o aluno"
-      className="mb-4 sm:mb-6 rounded-2xl border border-cyan-400/30 bg-gradient-to-r from-cyan-500/12 via-slate-900/90 to-violet-500/14 px-3.5 py-2.5 sm:px-5 sm:py-3 backdrop-blur-xl"
+      className="mb-3 sm:mb-4 rounded-xl sm:rounded-2xl border border-cyan-400/25 bg-slate-900/75 px-3 py-2 sm:px-4 sm:py-2.5 backdrop-blur-md"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shrink-0">
-            <Users size={15} aria-hidden="true" />
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 flex items-center justify-center shrink-0">
+            <Users size={14} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-black text-white truncate">
-              Visão Família • Acompanhando {firstName}
+            <div className="text-xs font-bold text-white truncate">
+              Visão Família • {firstName}
             </div>
-            <p className="text-[11px] text-slate-300 truncate">
+            <p className="hidden sm:block text-[11px] text-slate-400 truncate">
               Ative a visão do aluno para jogar partidas, entrar em salas ao vivo e personalizar juntos.
             </p>
           </div>
@@ -232,17 +263,18 @@ export function GuardianPlayModeBar() {
         <button
           type="button"
           disabled={switching}
-          onClick={() => handleToggle(true)}
-          className="play-power-sheen min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-500 hover:brightness-110 text-white text-xs font-black inline-flex items-center justify-center gap-2 shadow-lg shadow-violet-900/40 transition-all cursor-pointer disabled:opacity-60 active:scale-[0.98] shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+          onClick={() => void handleToggle(true)}
+          className="play-power-sheen min-h-[34px] sm:min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-lg sm:rounded-xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-500 hover:brightness-110 text-white text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md shadow-violet-900/35 transition-all cursor-pointer disabled:opacity-60 active:scale-[0.98] shrink-0 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
         >
           {switching ? (
-            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            <Loader2 size={13} className="animate-spin" aria-hidden="true" />
           ) : (
-            <Gamepad2 size={15} aria-hidden="true" />
+            <Gamepad2 size={14} aria-hidden="true" />
           )}
-          <span>Jogar com o aluno</span>
-          <Sparkles size={13} className="text-amber-200" aria-hidden="true" />
-          <ArrowRight size={14} aria-hidden="true" />
+          <span className="sm:hidden">Jogar junto</span>
+          <span className="hidden sm:inline">Jogar com o aluno</span>
+          <Sparkles size={12} className="hidden sm:inline text-amber-200" aria-hidden="true" />
+          <ArrowRight size={13} className="hidden sm:inline" aria-hidden="true" />
         </button>
       </div>
     </div>

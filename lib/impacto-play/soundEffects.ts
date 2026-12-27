@@ -113,6 +113,41 @@ export const playSfx = {
     tone(990, 0.16, 'triangle', 0.13, 0.12)
     void triggerHaptic('impactMedium')
   },
+  powerMaxBet() {
+    tone(392, 0.08, 'triangle', 0.12, 0)
+    tone(523.25, 0.09, 'triangle', 0.13, 0.06)
+    tone(783.99, 0.11, 'triangle', 0.14, 0.12)
+    tone(1174.66, 0.24, 'sine', 0.15, 0.18)
+    void triggerHaptic('impactHeavy')
+  },
+  maxBetLost() {
+    tone(310, 0.14, 'sawtooth', 0.09, 0)
+    tone(220, 0.18, 'sawtooth', 0.09, 0.1)
+    tone(130, 0.3, 'triangle', 0.1, 0.22)
+    void triggerHaptic('error')
+  },
+  powerBulletTime() {
+    tone(980, 0.07, 'sine', 0.09, 0)
+    tone(660, 0.11, 'sine', 0.1, 0.05)
+    tone(440, 0.18, 'triangle', 0.11, 0.11)
+    tone(880, 0.16, 'sine', 0.11, 0.21)
+    void triggerHaptic('impactMedium')
+  },
+  powerPhoenix() {
+    tone(349.23, 0.1, 'triangle', 0.11, 0)
+    tone(440, 0.11, 'triangle', 0.12, 0.06)
+    tone(587.33, 0.13, 'triangle', 0.13, 0.12)
+    tone(880, 0.22, 'sine', 0.15, 0.18)
+    tone(1174.66, 0.26, 'sine', 0.12, 0.24)
+    void triggerHaptic('impactHeavy')
+  },
+  powerTrapRadar() {
+    tone(740, 0.06, 'sine', 0.1, 0)
+    tone(987.77, 0.07, 'sine', 0.1, 0.07)
+    tone(740, 0.06, 'sine', 0.09, 0.14)
+    tone(1174.66, 0.18, 'triangle', 0.12, 0.2)
+    void triggerHaptic('impactLight')
+  },
   countdown(finalGo = false) {
     tone(finalGo ? 880 : 440, finalGo ? 0.28 : 0.12, 'triangle', 0.14)
     if (finalGo) void triggerHaptic('impactHeavy')

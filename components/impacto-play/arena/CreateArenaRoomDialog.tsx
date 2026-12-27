@@ -15,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
-import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS, getDefaultEnabledPowersFromPool } from '@/lib/impacto-play/powerConfig'
 import {
   PLAY_THEMES,
   type PlayDifficulty,
@@ -30,6 +30,8 @@ interface CreateArenaRoomDialogProps {
   open: boolean
   creating: boolean
   initialConfig?: Partial<ArenaCreateRoomPayload> | null
+  defaultQuestionCount?: number
+  defaultTimePerQuestion?: number
   allowPowers?: boolean
   availablePowers?: PlayPowerType[]
   onClose: () => void
@@ -56,11 +58,23 @@ const QUESTION_OPTIONS: Array<{ value: 5 | 8 | 10 | 12; label: string }> = [
   { value: 12, label: '12' },
 ]
 
-const TIMER_OPTIONS: Array<{ value: 20 | 30 | 45; label: string }> = [
+const TIMER_OPTIONS: Array<{ value: 15 | 20 | 30 | 45 | 60; label: string }> = [
+  { value: 15, label: '15s' },
   { value: 20, label: '20s' },
   { value: 30, label: '30s' },
   { value: 45, label: '45s' },
+  { value: 60, label: '60s' },
 ]
+
+function normalizeQuestionCount(val?: number): 5 | 8 | 10 | 12 {
+  if (val === 5 || val === 8 || val === 10 || val === 12) return val
+  return 8
+}
+
+function normalizeTimer(val?: number): 15 | 20 | 30 | 45 | 60 {
+  if (val === 15 || val === 20 || val === 30 || val === 45 || val === 60) return val
+  return 30
+}
 
 interface SegmentedRadioGroupProps<T extends string | number> {
   label: string
@@ -189,6 +203,8 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
   open,
   creating,
   initialConfig,
+  defaultQuestionCount,
+  defaultTimePerQuestion,
   allowPowers = true,
   availablePowers = ALL_PLAY_POWER_IDS,
   onClose,
@@ -209,12 +225,18 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
   const [title, setTitle] = useState('')
   const [theme, setTheme] = useState<PlayTheme>('aleatorio')
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
-  const [questionCount, setQuestionCount] = useState<5 | 8 | 10 | 12>(8)
-  const [timePerQuestion, setTimePerQuestion] = useState<20 | 30 | 45>(30)
+  const [questionCount, setQuestionCount] = useState<5 | 8 | 10 | 12>(() =>
+    normalizeQuestionCount(defaultQuestionCount)
+  )
+  const [timePerQuestion, setTimePerQuestion] = useState<15 | 20 | 30 | 45 | 60>(() =>
+    normalizeTimer(defaultTimePerQuestion)
+  )
   const [isPrivate, setIsPrivate] = useState(false)
   const [autoBalance, setAutoBalance] = useState(true)
   const [powersEnabled, setPowersEnabled] = useState(allowPowers)
-  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(allowPowers ? availablePowers : [])
+  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() =>
+    allowPowers ? getDefaultEnabledPowersFromPool(availablePowers) : []
+  )
 
   useEffect(() => {
     if (!open) return
@@ -222,8 +244,8 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
     setTitle(initialConfig?.title || '')
     setTheme(initialConfig?.theme || 'aleatorio')
     setDifficulty(initialConfig?.difficulty || 'medium')
-    setQuestionCount(initialConfig?.questionCount || 8)
-    setTimePerQuestion(initialConfig?.timePerQuestion || 30)
+    setQuestionCount(normalizeQuestionCount(initialConfig?.questionCount ?? defaultQuestionCount))
+    setTimePerQuestion(normalizeTimer(initialConfig?.timePerQuestion ?? defaultTimePerQuestion))
     setIsPrivate(Boolean(initialConfig?.isPrivate))
     setAutoBalance(initialConfig?.autoBalance ?? true)
     const nextPowersEnabled = allowPowers ? (initialConfig?.powersEnabled ?? true) : false
@@ -232,11 +254,11 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
       nextPowersEnabled
         ? Array.isArray(initialConfig?.allowedPowers) && initialConfig.allowedPowers.length > 0
           ? initialConfig.allowedPowers.filter(p => availablePowers.includes(p))
-          : availablePowers
+          : getDefaultEnabledPowersFromPool(availablePowers)
         : []
     )
     setPowersExpanded(false)
-  }, [open, initialConfig, allowPowers, availablePowers])
+  }, [open, initialConfig, defaultQuestionCount, defaultTimePerQuestion, allowPowers, availablePowers])
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -479,7 +501,7 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
                 name={`${groupPrefix}-timer`}
                 value={timePerQuestion}
                 options={TIMER_OPTIONS}
-                columnsClass="grid-cols-3"
+                columnsClass="grid-cols-5"
                 onChange={setTimePerQuestion}
               />
             </div>

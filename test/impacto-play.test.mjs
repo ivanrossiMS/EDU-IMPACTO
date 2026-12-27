@@ -7,10 +7,16 @@ import {
   buildQuestionScoreBreakdown,
   calcQuestionScore,
   calcTotalDetailed,
+  computeRestorableFenixStreak,
 } from '../lib/impacto-play/scoring.ts'
 import { calculateLevel, getLevelProgress, getXPForLevel } from '../lib/impacto-play/rewards.ts'
 import { PLAY_POWERS, PLAY_THEMES, getTierByWins } from '../lib/impacto-play/types.ts'
-import { sanitizeRoomForClient, resolveLowestGradeFromSeries } from '../lib/impacto-play/roomBalancing.ts'
+import {
+  loadDuelBalanceConfigsBatch,
+  resolveDuelQuestionBalancing,
+  resolveLowestGradeFromSeries,
+  sanitizeRoomForClient,
+} from '../lib/impacto-play/roomBalancing.ts'
 import { sanitizeQuestionForClient } from '../lib/impacto-play/questionEngine.ts'
 import {
   cleanQuestionImageUrl,
@@ -48,10 +54,14 @@ import {
 import {
   ALL_PLAY_POWER_IDS,
   CLASSROOM_POWER_IDS,
+  DEFAULT_ENABLED_CLASSROOM_POWER_IDS,
+  DEFAULT_ENABLED_POWER_IDS,
+  DISABLED_BY_DEFAULT_POWER_IDS,
   isPowerAllowedInMatch,
   normalizeMatchPowerConfig,
   sanitizeModifiersByPowerConfig,
 } from '../lib/impacto-play/powerConfig.ts'
+import { pickMostPlausibleTrapOption } from '../lib/impacto-play/trapDetector.ts'
 import {
   buildRoomHistoryDetail,
   buildRoomHistoryListItem,
@@ -621,15 +631,45 @@ test('Questões Manuais: valida enunciado, 2-5 alternativas, duplicidade e lote 
   }
 })
 
-test('Configuração de Poderes: ativar/desativar, selecionar específicos e proteção no servidor', () => {
+test('Configuração de Poderes: ativar/desativar, selecionar específicos, novos desativados por padrão e proteção no servidor', () => {
   const defClassroom = normalizeMatchPowerConfig({ mode: 'classroom' })
   assert.equal(defClassroom.powersEnabled, true)
-  assert.deepEqual(defClassroom.allowedPowers, CLASSROOM_POWER_IDS)
+  assert.deepEqual(defClassroom.allowedPowers, DEFAULT_ENABLED_CLASSROOM_POWER_IDS)
   assert.equal(isPowerAllowedInMatch(defClassroom, 'swap'), false)
 
   const defSolo = normalizeMatchPowerConfig({ mode: 'solo' })
   assert.equal(defSolo.powersEnabled, true)
-  assert.deepEqual(defSolo.allowedPowers, ALL_PLAY_POWER_IDS)
+  assert.deepEqual(defSolo.allowedPowers, DEFAULT_ENABLED_POWER_IDS)
+
+  // Os 4 novos poderes ficam desativados por padrão tanto em partidas quanto na config global
+  const globalDef = createDefaultImpactoPlayConfig()
+  for (const pid of DISABLED_BY_DEFAULT_POWER_IDS) {
+    assert.equal(isPowerAllowedInMatch(defSolo, pid), false)
+    assert.equal(isPowerAllowedInMatch(defClassroom, pid), false)
+    assert.equal(globalDef.rules.allowedPowers.includes(pid), false)
+    assert.equal(PLAY_POWERS[pid].disabledByDefault, true)
+  }
+
+  // Quando explicitamente habilitados, todos os 12 poderes funcionam normalmente
+  const explicitAll = normalizeMatchPowerConfig({
+    powersEnabled: true,
+    allowedPowers: ALL_PLAY_POWER_IDS,
+    mode: 'solo',
+  })
+  assert.equal(explicitAll.allowedPowers.length, 12)
+  assert.equal(isPowerAllowedInMatch(explicitAll, 'aposta_maxima'), true)
+  assert.equal(isPowerAllowedInMatch(explicitAll, 'reflexo_relampago'), true)
+  assert.equal(isPowerAllowedInMatch(explicitAll, 'fenix'), true)
+  assert.equal(isPowerAllowedInMatch(explicitAll, 'detector_pegadinha'), true)
+
+  const explicitClassroomAll = normalizeMatchPowerConfig({
+    powersEnabled: true,
+    allowedPowers: CLASSROOM_POWER_IDS,
+    mode: 'classroom',
+  })
+  assert.equal(explicitClassroomAll.allowedPowers.length, 11)
+  assert.equal(isPowerAllowedInMatch(explicitClassroomAll, 'swap'), false)
+  assert.equal(isPowerAllowedInMatch(explicitClassroomAll, 'detector_pegadinha'), true)
 
   const disabled = normalizeMatchPowerConfig({
     powersEnabled: false,
@@ -658,22 +698,121 @@ test('Configuração de Poderes: ativar/desativar, selecionar específicos e pro
   })
   assert.equal(emptyList.powersEnabled, false)
 
-  // Sanitização no servidor remove bônus de poderes não liberados
+  // Sanitização no servidor remove bônus de poderes não liberados e impede defesa com Aposta Máxima
   const safeMods = sanitizeModifiersByPowerConfig(
-    { shieldActive: true, secondChanceArmed: true, turboActive: true, burnBonusPct: 25, powerUsed: 'queima' },
+    {
+      shieldActive: true,
+      secondChanceArmed: true,
+      turboActive: true,
+      burnBonusPct: 25,
+      maxBetActive: true,
+      lightningReflexActive: true,
+      fenixActive: true,
+      powerUsed: 'queima',
+    },
     selective
   )
   assert.equal(safeMods.shieldActive, true)
   assert.equal(safeMods.secondChanceArmed, false)
   assert.equal(safeMods.turboActive, false)
   assert.equal(safeMods.burnBonusPct, 0)
+  assert.equal(safeMods.maxBetActive, false)
+  assert.equal(safeMods.lightningReflexActive, false)
+  assert.equal(safeMods.fenixActive, false)
   assert.equal(safeMods.powerUsed, undefined)
 
-  // Todos os poderes possuem resumo curto legível para exibição nos cards
+  const maxBetStripMods = sanitizeModifiersByPowerConfig(
+    {
+      shieldActive: true,
+      secondChanceArmed: true,
+      maxBetActive: true,
+      powerUsed: 'aposta_maxima',
+    },
+    explicitAll
+  )
+  assert.equal(maxBetStripMods.maxBetActive, true)
+  assert.equal(maxBetStripMods.shieldActive, false)
+  assert.equal(maxBetStripMods.secondChanceArmed, false)
+
+  // Todos os 12 poderes possuem resumo curto legível para exibição nos cards
   for (const pid of ALL_PLAY_POWER_IDS) {
     const info = PLAY_POWERS[pid]
     assert.ok(info.shortDesc && info.shortDesc.trim().length >= 8 && info.shortDesc.trim().length <= 42)
   }
+})
+
+test('Novos Poderes: pontuação Aposta Máxima (2×), Reflexo Relâmpago (+45), Fênix e Detector de Pegadinha', () => {
+  // 1. Aposta Máxima: dobra pontos ao acertar; ignora escudo e zera combo ao errar
+  const maxBetWin = calcQuestionScore({
+    isCorrect: true,
+    timeUsed: 20, // sem speedBonus
+    streakBefore: 2, // newStreak = 3 -> 1.1x + 20 seq = 130
+    maxBetActive: true,
+  })
+  assert.equal(maxBetWin.points, 260)
+  const maxBetBreakdown = buildQuestionScoreBreakdown({
+    pointsEarned: maxBetWin.points,
+    speedBonus: maxBetWin.speedBonus,
+    streakBonus: maxBetWin.streakBonus,
+    comboMultiplier: maxBetWin.comboMultiplier,
+    maxBetActive: true,
+  })
+  assert.equal(maxBetBreakdown?.maxBetActive, true)
+  assert.equal(maxBetBreakdown?.burnBonusPoints, 130)
+  assert.match(maxBetBreakdown?.formulaText || '', /Aposta Máxima \(2×\)/)
+
+  const maxBetLossWithShield = calcQuestionScore({
+    isCorrect: false,
+    timeUsed: 5,
+    streakBefore: 4,
+    shieldAbsorbed: true,
+    maxBetActive: true,
+  })
+  assert.equal(maxBetLossWithShield.points, 0)
+  assert.equal(maxBetLossWithShield.newStreak, 0)
+
+  // 2. Reflexo Relâmpago: garante +45 pts mesmo respondendo aos 28s
+  const reflexScore = calcQuestionScore({
+    isCorrect: true,
+    timeUsed: 28,
+    streakBefore: 0,
+    lightningReflexActive: true,
+  })
+  assert.equal(reflexScore.speedBonus, 45)
+  assert.equal(reflexScore.points, 145)
+
+  // 3. Fênix: restaura maior sequência >= 2 perdida apenas quando combo atual é menor
+  const mkAns = (isCorrect, shieldActivated = false) => ({
+    questionId: 'q',
+    selectedOptionId: 'a',
+    isCorrect,
+    timeUsed: 5,
+    timeMax: 30,
+    pointsEarned: isCorrect ? 100 : 0,
+    speedBonus: 0,
+    streakBonus: 0,
+    comboMultiplier: 1,
+    streakAtAnswer: 0,
+    shieldActivated,
+  })
+  const historyWithLost4 = [mkAns(true), mkAns(true), mkAns(true), mkAns(true), mkAns(false)]
+  assert.equal(computeRestorableFenixStreak(historyWithLost4, 0), 4)
+  assert.equal(computeRestorableFenixStreak(historyWithLost4, 1), 4)
+  assert.equal(computeRestorableFenixStreak(historyWithLost4, 4), 0)
+  assert.equal(computeRestorableFenixStreak([mkAns(true), mkAns(false)], 0), 0)
+
+  // 4. Detector de Pegadinha: nunca escolhe a alternativa correta nem opções excluídas
+  const trap = pickMostPlausibleTrapOption({
+    questionText: 'Qual organela realiza a fotossíntese nas células vegetais?',
+    options: [
+      { id: 'a', text: 'Mitocôndria', isCorrect: false },
+      { id: 'b', text: 'Cloroplasto', isCorrect: true },
+      { id: 'c', text: 'Ribossomo vegetal', isCorrect: false },
+      { id: 'd', text: 'Núcleo', isCorrect: false },
+    ],
+    excludeOptionIds: ['c', 'd'],
+  })
+  assert.equal(trap?.id, 'a')
 })
 
 test('Imagens em Simulados/Provas e na Sala: extração, empacotamento seguro sem migração SQL, parser inline e anti-cheat', () => {
@@ -1930,4 +2069,59 @@ test('Estúdio do Professor: agrupa turmas por ano letivo e ordena séries sem c
     profPage.includes('groupTurmasByAnoLetivo'),
     'Estúdio do Professor deve agrupar turmas por ano letivo no seletor'
   )
+})
+
+test('Duelos 1v1: opção de equilibrar perguntas pela turma dos alunos ajusta nível quando ativo e preserva turma do desafiante quando desativado', () => {
+  // 1. Equilibrar ativado entre séries diferentes (8º Ano desafia 6º Ano -> equilibra para 6º Ano)
+  const balancedCrossGrade = resolveDuelQuestionBalancing({
+    autoBalance: true,
+    challenger: { serie: '8º Ano', turma: '8º ANO A - MATUTINO' },
+    challenged: { serie: '6º Ano', turma: '6º ANO A - MATUTINO' },
+  })
+  assert.equal(balancedCrossGrade.autoBalance, true)
+  assert.equal(balancedCrossGrade.resolvedGrade, '6º Ano')
+  assert.equal(balancedCrossGrade.resolvedTurma, '6º ANO A - MATUTINO')
+  assert.equal(balancedCrossGrade.balancedGradeLabel, '6º Ano')
+  assert.equal(balancedCrossGrade.hasGradeDifference, true)
+
+  // 2. Equilibrar ativado entre Ensino Médio e Fundamental (2ª Série EM vs 9º Ano -> equilibra para 9º Ano)
+  const balancedEmVsEf = resolveDuelQuestionBalancing({
+    autoBalance: true,
+    challenger: { serie: '2ª Série', turma: '2ª SÉRIE EM - MATUTINO' },
+    challenged: { serie: '9º Ano', turma: '9º ANO B - VESPERTINO' },
+  })
+  assert.equal(balancedEmVsEf.resolvedGrade, '9º Ano')
+  assert.equal(balancedEmVsEf.balancedGradeLabel, '9º Ano')
+  assert.equal(balancedEmVsEf.hasGradeDifference, true)
+
+  // 3. Equilibrar desativado (8º Ano desafia 6º Ano -> mantém nível do desafiante 8º Ano)
+  const unBalanced = resolveDuelQuestionBalancing({
+    autoBalance: false,
+    challenger: { serie: '8º Ano', turma: '8º ANO A - MATUTINO' },
+    challenged: { serie: '6º Ano', turma: '6º ANO A - MATUTINO' },
+  })
+  assert.equal(unBalanced.autoBalance, false)
+  assert.equal(unBalanced.resolvedGrade, '8º Ano')
+  assert.equal(unBalanced.resolvedTurma, '8º ANO A - MATUTINO')
+  assert.equal(unBalanced.balancedGradeLabel, null)
+  assert.equal(unBalanced.hasGradeDifference, true)
+
+  // 4. Mesma série em turmas diferentes
+  const sameGradeDiffTurma = resolveDuelQuestionBalancing({
+    autoBalance: true,
+    challenger: { serie: '6º Ano', turma: '6º ANO A - MATUTINO' },
+    challenged: { serie: '6º Ano', turma: '6º ANO B - VESPERTINO' },
+  })
+  assert.equal(sameGradeDiffTurma.resolvedGrade, '6º Ano')
+  assert.equal(sameGradeDiffTurma.hasGradeDifference, false)
+
+  // 5. UI e API conectados
+  const duelsPage = readRepo('app/impacto-play/duelos/page.tsx')
+  assert.ok(duelsPage.includes('Equilibrar pela turma'), 'Modal de duelo deve exibir opção de equilibrar pela turma')
+  assert.ok(duelsPage.includes('autoBalance'), 'Modal de duelo deve enviar autoBalance ao criar desafio')
+
+  const duelsApi = readRepo('app/api/impacto-play/duels/route.ts')
+  assert.ok(duelsApi.includes('resolveDuelQuestionBalancing'), 'API de duelos deve resolver balanceamento por turma')
+  assert.ok(duelsApi.includes('saveDuelBalanceConfig'), 'API de duelos deve persistir configuração de balanceamento')
+  assert.ok(duelsApi.includes('loadDuelBalanceConfigsBatch'), 'API de duelos deve carregar status de balanceamento')
 })

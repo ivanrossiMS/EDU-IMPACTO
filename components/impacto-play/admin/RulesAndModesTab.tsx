@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { Bell, Clock, Eye, Lock, Moon, ShieldCheck, Sliders, Sparkles, Swords, Trophy, Tv, Users, Zap } from 'lucide-react'
-import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import type { ImpactoPlayConfig } from '@/lib/impacto-play/playConfig'
 import { cn } from '@/lib/utils'
@@ -181,6 +181,13 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            onClick={() => updateRule('allowedPowers', [...DEFAULT_ENABLED_POWER_IDS])}
+            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+          >
+            Padrão Ativo ({DEFAULT_ENABLED_POWER_IDS.length})
+          </button>
+          <button
+            type="button"
             onClick={() => updateRule('allowedPowers', [...ALL_PLAY_POWER_IDS])}
             className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
           >
@@ -223,7 +230,14 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                   <span className="text-xs font-black text-white">
                     {p.emoji} {p.label}
                   </span>
-                  <span className="text-[10px] font-black text-amber-300">{p.cost}⚡</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {p.disabledByDefault && !selected && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-white/10 text-[9px] font-bold text-slate-300">
+                        Desativado
+                      </span>
+                    )}
+                    <span className="text-[10px] font-black text-amber-300">{p.cost}⚡</span>
+                  </div>
                 </div>
                 <p className="text-[11px] text-slate-300 mt-1 leading-snug">{p.shortDesc}</p>
               </button>

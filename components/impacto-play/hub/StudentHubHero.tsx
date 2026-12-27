@@ -139,7 +139,7 @@ export const StudentHubHero: React.FC<StudentHubHeroProps> = ({
           </div>
 
           {/* Center Identity & Progression */}
-          <div className="play-hub-hero-center flex-1 min-w-0 w-full space-y-3.5 text-center md:text-left">
+          <div className="play-hub-hero-center flex-1 min-w-0 w-full space-y-3 text-center md:text-left">
             {/* Status Chips */}
             <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
               <button
@@ -170,108 +170,121 @@ export const StudentHubHero: React.FC<StudentHubHeroProps> = ({
             </div>
 
             {/* Greeting */}
-            <div className="space-y-1">
-              <h1 className="text-2xl sm:text-3xl xl:text-[2.1rem] font-black text-white play-display leading-tight tracking-tight sm:whitespace-nowrap">
-                Bora jogar, <span className="play-text-gradient-animated">{firstName}</span>!
-              </h1>
-              <p className="text-xs sm:text-[13px] text-slate-300 font-medium leading-snug">
-                Cada acerto em treinos, duelos e arenas ao vivo dá XP, moedas e novos troféus.
-              </p>
-            </div>
+            <h1 className="text-2xl sm:text-3xl xl:text-[2.1rem] font-black text-white play-display leading-tight tracking-tight sm:whitespace-nowrap">
+              Bora jogar, <span className="play-text-gradient-animated">{firstName}</span>!
+            </h1>
 
-            {/* XP Progress Track */}
-            <div className="rounded-2xl bg-slate-950/65 border border-white/12 px-3.5 py-3 space-y-2 max-w-xl mx-auto md:mx-0">
-              <div className="flex flex-wrap min-[420px]:flex-nowrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 min-w-0 whitespace-nowrap">
-                  <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-violet-600 to-cyan-500 text-white font-black tabular-nums shadow shrink-0">
-                    Nível {levelProgress.level}
-                  </span>
-                  <span className="font-bold text-slate-200 tabular-nums whitespace-nowrap">
-                    {levelProgress.xpInLevel.toLocaleString('pt-BR')} / {levelProgress.xpNextLevel.toLocaleString('pt-BR')} XP
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSfx.click()
-                    onOpenTiersModal()
-                  }}
-                  className="text-[11px] font-black text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+            {/* Telemetry Ribbon + XP Progress Track */}
+            <div className="space-y-2 max-w-xl mx-auto md:mx-0">
+              <div className="play-hub-hero-telemetry rounded-xl bg-slate-950/45 border border-white/[0.08] px-2.5 sm:px-3.5 py-1.5 backdrop-blur-sm">
+                <div
+                  className="inline-flex items-center gap-1 min-w-0 whitespace-nowrap"
+                  title={`XP Total: ${Number(profile.xp || 0).toLocaleString('pt-BR')}`}
                 >
-                  <span>Faltam {xpRemaining.toLocaleString('pt-BR')} XP p/ Nív. {levelProgress.level + 1}</span>
-                  <ChevronRight size={13} aria-hidden="true" className="shrink-0" />
-                </button>
-              </div>
+                  <Zap size={12} className="text-cyan-400/85 shrink-0" aria-hidden="true" />
+                  <span className="font-bold text-slate-100 tabular-nums">
+                    <FormattedCounter value={profile.xp || 0} />
+                  </span>
+                  <span className="text-slate-400 font-medium">XP</span>
+                </div>
 
-              <div className="h-3 w-full rounded-full bg-white/10 overflow-hidden p-0.5">
-                <motion.div
-                  initial={reducedMotion ? false : { width: 0 }}
-                  animate={{ width: `${xpPct}%` }}
-                  transition={{ duration: 0.75, ease: 'easeOut' }}
-                  className="relative h-full rounded-full bg-gradient-to-r from-violet-500 via-cyan-400 to-pink-500 shadow-[0_0_14px_rgba(34,211,238,0.6)] overflow-hidden"
+                <span aria-hidden="true" className="h-3 w-px bg-white/10 shrink-0" />
+
+                <Link
+                  href={withAlunoParam('/impacto-play/duelos')}
+                  onClick={() => playSfx.click()}
+                  title={`Vitórias: ${Number(profile.duel_wins || 0).toLocaleString('pt-BR')}`}
+                  aria-label={`Vitórias: ${Number(profile.duel_wins || 0).toLocaleString('pt-BR')}`}
+                  className="group inline-flex items-center gap-1 min-w-0 whitespace-nowrap rounded-lg px-1.5 py-0.5 -mx-1.5 -my-0.5 hover:bg-white/[0.06] transition-colors focus-visible:outline-2 focus-visible:outline-rose-400"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="play-timer-beam pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
-                  />
-                </motion.div>
+                  <Swords size={12} className="text-rose-400/85 shrink-0" aria-hidden="true" />
+                  <span className="font-bold text-slate-100 group-hover:text-white tabular-nums transition-colors">
+                    <FormattedCounter value={profile.duel_wins || 0} />
+                  </span>
+                  <span className="text-slate-400 group-hover:text-slate-300 font-medium transition-colors">
+                    <span className="play-hub-telemetry-label-short">vit.</span>
+                    <span className="play-hub-telemetry-label-full">vitórias</span>
+                  </span>
+                </Link>
+
+                <span aria-hidden="true" className="h-3 w-px bg-white/10 shrink-0" />
+
+                <Link
+                  href={withAlunoParam('/impacto-play/missoes')}
+                  onClick={() => playSfx.click()}
+                  title={`Troféus: ${unlockedAchievementsCount} de ${totalAchievementsCount}`}
+                  aria-label={`Troféus: ${unlockedAchievementsCount} de ${totalAchievementsCount}`}
+                  className="group inline-flex items-center gap-1 min-w-0 whitespace-nowrap rounded-lg px-1.5 py-0.5 -mx-1.5 -my-0.5 hover:bg-white/[0.06] transition-colors focus-visible:outline-2 focus-visible:outline-amber-400"
+                >
+                  <Trophy size={12} className="text-amber-400/85 shrink-0" aria-hidden="true" />
+                  <span className="font-bold text-slate-100 group-hover:text-white tabular-nums transition-colors">
+                    {unlockedAchievementsCount}
+                    <span className="text-slate-500 font-semibold">/{totalAchievementsCount}</span>
+                  </span>
+                  <span className="text-slate-400 group-hover:text-slate-300 font-medium transition-colors">
+                    <span className="play-hub-telemetry-label-short">trof.</span>
+                    <span className="play-hub-telemetry-label-full">troféus</span>
+                  </span>
+                </Link>
+
+                <span aria-hidden="true" className="h-3 w-px bg-white/10 shrink-0" />
+
+                <Link
+                  href={withAlunoParam('/impacto-play/ranking')}
+                  onClick={() => playSfx.click()}
+                  title={`Melhor sequência: ${Math.max(profile.best_streak || 0, profile.streak || 0)} dias`}
+                  aria-label={`Melhor sequência: ${Math.max(profile.best_streak || 0, profile.streak || 0)} dias`}
+                  className="group inline-flex items-center gap-1 min-w-0 whitespace-nowrap rounded-lg px-1.5 py-0.5 -mx-1.5 -my-0.5 hover:bg-white/[0.06] transition-colors focus-visible:outline-2 focus-visible:outline-violet-400"
+                >
+                  <Sparkles size={12} className="text-violet-400/85 shrink-0" aria-hidden="true" />
+                  <span className="font-bold text-slate-100 group-hover:text-white tabular-nums transition-colors">
+                    <FormattedCounter value={Math.max(profile.best_streak || 0, profile.streak || 0)} suffix="d" />
+                  </span>
+                  <span className="text-slate-400 group-hover:text-slate-300 font-medium transition-colors">
+                    <span className="play-hub-telemetry-label-short">seq.</span>
+                    <span className="play-hub-telemetry-label-full">melhor seq.</span>
+                  </span>
+                </Link>
               </div>
-            </div>
 
-            {/* Quick Telemetry Strip */}
-            <div className="play-hub-hero-telemetry max-w-xl mx-auto md:mx-0">
-              <div className="play-subcard rounded-2xl px-3 py-2.5 border border-cyan-400/20 hover:border-cyan-400/45 hover:-translate-y-0.5 text-left transition-all">
-                <div className="text-[10px] font-black uppercase tracking-[0.04em] text-slate-400 flex items-center gap-1 whitespace-nowrap">
-                  <Zap size={11} className="text-cyan-300 shrink-0" aria-hidden="true" />
-                  <span>XP Total</span>
+              {/* XP Progress Track */}
+              <div className="rounded-2xl bg-slate-950/65 border border-white/12 px-3.5 py-3 space-y-2">
+                <div className="flex flex-wrap min-[420px]:flex-nowrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0 whitespace-nowrap">
+                    <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-violet-600 to-cyan-500 text-white font-black tabular-nums shadow shrink-0">
+                      Nível {levelProgress.level}
+                    </span>
+                    <span className="font-bold text-slate-200 tabular-nums whitespace-nowrap">
+                      {levelProgress.xpInLevel.toLocaleString('pt-BR')} / {levelProgress.xpNextLevel.toLocaleString('pt-BR')} XP
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSfx.click()
+                      onOpenTiersModal()
+                    }}
+                    className="text-[11px] font-black text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>Faltam {xpRemaining.toLocaleString('pt-BR')} XP p/ Nív. {levelProgress.level + 1}</span>
+                    <ChevronRight size={13} aria-hidden="true" className="shrink-0" />
+                  </button>
                 </div>
-                <div className="text-base sm:text-lg font-black text-cyan-300 mt-0.5 whitespace-nowrap tabular-nums">
-                  <FormattedCounter value={profile.xp || 0} />
+
+                <div className="h-3 w-full rounded-full bg-white/10 overflow-hidden p-0.5">
+                  <motion.div
+                    initial={reducedMotion ? false : { width: 0 }}
+                    animate={{ width: `${xpPct}%` }}
+                    transition={{ duration: 0.75, ease: 'easeOut' }}
+                    className="relative h-full rounded-full bg-gradient-to-r from-violet-500 via-cyan-400 to-pink-500 shadow-[0_0_14px_rgba(34,211,238,0.6)] overflow-hidden"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="play-timer-beam pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+                    />
+                  </motion.div>
                 </div>
               </div>
-
-              <Link
-                href={withAlunoParam('/impacto-play/duelos')}
-                onClick={() => playSfx.click()}
-                className="play-subcard rounded-2xl px-3 py-2.5 border border-rose-400/20 hover:border-rose-400/50 hover:-translate-y-0.5 text-left transition-all"
-              >
-                <div className="text-[10px] font-black uppercase tracking-[0.04em] text-slate-400 flex items-center gap-1 whitespace-nowrap">
-                  <Swords size={11} className="text-rose-300 shrink-0" aria-hidden="true" />
-                  <span>Vitórias</span>
-                </div>
-                <div className="text-base sm:text-lg font-black text-rose-300 mt-0.5 whitespace-nowrap tabular-nums">
-                  <FormattedCounter value={profile.duel_wins || 0} />
-                </div>
-              </Link>
-
-              <Link
-                href={withAlunoParam('/impacto-play/missoes')}
-                onClick={() => playSfx.click()}
-                className="play-subcard rounded-2xl px-3 py-2.5 border border-amber-400/20 hover:border-amber-400/50 hover:-translate-y-0.5 text-left transition-all"
-              >
-                <div className="text-[10px] font-black uppercase tracking-[0.04em] text-slate-400 flex items-center gap-1 whitespace-nowrap">
-                  <Trophy size={11} className="text-amber-300 shrink-0" aria-hidden="true" />
-                  <span>Troféus</span>
-                </div>
-                <div className="text-base sm:text-lg font-black text-amber-300 mt-0.5 whitespace-nowrap tabular-nums">
-                  {unlockedAchievementsCount}
-                  <span className="text-xs font-bold text-slate-400">/{totalAchievementsCount}</span>
-                </div>
-              </Link>
-
-              <Link
-                href={withAlunoParam('/impacto-play/ranking')}
-                onClick={() => playSfx.click()}
-                className="play-subcard rounded-2xl px-3 py-2.5 border border-violet-400/20 hover:border-violet-400/50 hover:-translate-y-0.5 text-left transition-all"
-              >
-                <div className="text-[10px] font-black uppercase tracking-[0.04em] text-slate-400 flex items-center gap-1 whitespace-nowrap">
-                  <Sparkles size={11} className="text-violet-300 shrink-0" aria-hidden="true" />
-                  <span>Melhor Seq.</span>
-                </div>
-                <div className="text-base sm:text-lg font-black text-violet-200 mt-0.5 whitespace-nowrap tabular-nums">
-                  <FormattedCounter value={Math.max(profile.best_streak || 0, profile.streak || 0)} suffix="d" />
-                </div>
-              </Link>
             </div>
           </div>
         </div>

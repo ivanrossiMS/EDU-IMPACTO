@@ -276,6 +276,31 @@ function ArenaLobbyInner() {
   const myPlayerId = me?.actor?.playerId || ''
   const isGuardianReadOnly = Boolean(me?.actor?.isGuardianReadOnly)
   const isStaff = Boolean(me?.actor?.isStaff)
+  const defaultQuestionCount = Number(playConfigSummary?.rules?.defaultQuestionCount || 8) as 5 | 8 | 10
+  const defaultTimePerQuestion = Number(playConfigSummary?.rules?.defaultTimePerQuestion || 30) as
+    | 15
+    | 20
+    | 30
+    | 45
+    | 60
+
+  const quickPresets = useMemo(() => {
+    return ROOM_QUICK_PRESETS.map(preset => {
+      if (preset.id === 'blitz-1v1') return preset
+      return {
+        ...preset,
+        subtitle:
+          preset.id === 'squad-2v2'
+            ? `${defaultQuestionCount} questões • ${defaultTimePerQuestion}s • Com Poderes`
+            : `${defaultQuestionCount} questões • ${defaultTimePerQuestion}s • Desafio Rápido`,
+        config: {
+          ...preset.config,
+          questionCount: defaultQuestionCount,
+          timePerQuestion: defaultTimePerQuestion,
+        },
+      }
+    })
+  }, [defaultQuestionCount, defaultTimePerQuestion])
 
   const modeCounts = useMemo(() => {
     return {
@@ -538,7 +563,7 @@ function ArenaLobbyInner() {
                     ) : !isGuardianReadOnly ? (
                       <>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
-                          {ROOM_QUICK_PRESETS.map(preset => (
+                          {quickPresets.map(preset => (
                             <button
                               key={preset.id}
                               type="button"
@@ -656,6 +681,8 @@ function ArenaLobbyInner() {
         open={showCreate}
         creating={creating}
         initialConfig={presetConfig}
+        defaultQuestionCount={defaultQuestionCount}
+        defaultTimePerQuestion={defaultTimePerQuestion}
         allowPowers={Boolean(me?.actor?.isStaff) || playConfigSummary?.rules?.allowStudentPowers !== false}
         availablePowers={
           !me?.actor?.isStaff && Array.isArray(playConfigSummary?.rules?.allowedPowers)

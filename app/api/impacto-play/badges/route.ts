@@ -8,6 +8,11 @@ import { getPlaySidebarBadgeCounts } from '@/lib/impacto-play/sidebarBadges'
 
 export const dynamic = 'force-dynamic'
 
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+  Pragma: 'no-cache',
+}
+
 const BADGE_RECONCILE_TTL_MS = 60 * 1000
 const gBadgeRoute = globalThis as unknown as {
   __impactoPlayBadgeReconcileAt?: Map<string, number>
@@ -55,17 +60,20 @@ export async function GET(request: Request) {
     })
 
     if (counts.guardianDisabledByAdmin) {
-      return NextResponse.json({
-        isStaff: actor.isStaff,
-        isGuardianReadOnly: actor.isGuardianReadOnly,
-        isMirrorSession: Boolean(actor.isMirrorSession),
-        mirrorTarget: actor.mirrorTarget || null,
-        mirrorGuardianName: actor.mirrorGuardianName || null,
-        displayName: actor.displayName,
-        alunoId: actor.alunoId || actor.playerId,
-        ...counts,
-        ...(includeHud ? { profile: null, levelProgress: null } : {}),
-      })
+      return NextResponse.json(
+        {
+          isStaff: actor.isStaff,
+          isGuardianReadOnly: actor.isGuardianReadOnly,
+          isMirrorSession: Boolean(actor.isMirrorSession),
+          mirrorTarget: actor.mirrorTarget || null,
+          mirrorGuardianName: actor.mirrorGuardianName || null,
+          displayName: actor.displayName,
+          alunoId: actor.alunoId || actor.playerId,
+          ...counts,
+          ...(includeHud ? { profile: null, levelProgress: null } : {}),
+        },
+        { headers: NO_CACHE_HEADERS }
+      )
     }
 
     let profile: any = null
@@ -82,17 +90,20 @@ export async function GET(request: Request) {
       levelProgress = getLevelProgress(profile?.xp || 0)
     }
 
-    return NextResponse.json({
-      isStaff: actor.isStaff,
-      isGuardianReadOnly: actor.isGuardianReadOnly,
-      isMirrorSession: Boolean(actor.isMirrorSession),
-      mirrorTarget: actor.mirrorTarget || null,
-      mirrorGuardianName: actor.mirrorGuardianName || null,
-      displayName: actor.displayName,
-      alunoId: actor.alunoId || actor.playerId,
-      ...counts,
-      ...(includeHud ? { profile, levelProgress } : {}),
-    })
+    return NextResponse.json(
+      {
+        isStaff: actor.isStaff,
+        isGuardianReadOnly: actor.isGuardianReadOnly,
+        isMirrorSession: Boolean(actor.isMirrorSession),
+        mirrorTarget: actor.mirrorTarget || null,
+        mirrorGuardianName: actor.mirrorGuardianName || null,
+        displayName: actor.displayName,
+        alunoId: actor.alunoId || actor.playerId,
+        ...counts,
+        ...(includeHud ? { profile, levelProgress } : {}),
+      },
+      { headers: NO_CACHE_HEADERS }
+    )
   } catch (err: any) {
     console.error('[impacto-play/badges]', err)
     return NextResponse.json({ error: err?.message || 'Erro ao carregar notificações do Impacto Play.' }, { status: 500 })

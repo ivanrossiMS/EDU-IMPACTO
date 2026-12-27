@@ -2,7 +2,7 @@
 
 import React, { useId, useState } from 'react'
 import { Ban, Check, ChevronDown, Sparkles, Zap } from 'lucide-react'
-import { ALL_PLAY_POWER_IDS, POWER_PRESETS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS, POWER_PRESETS, getDefaultEnabledPowersFromPool } from '@/lib/impacto-play/powerConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import { cn } from '@/lib/utils'
 
@@ -39,7 +39,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
     } else {
       onChange({
         powersEnabled: true,
-        allowedPowers: selectedInPool.length > 0 ? selectedInPool : [...availablePowers],
+        allowedPowers: selectedInPool.length > 0 ? selectedInPool : getDefaultEnabledPowersFromPool(availablePowers),
       })
     }
   }
@@ -154,6 +154,11 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                       <span className="text-[10px] font-semibold text-amber-300/90 tabular-nums">
                         {info.cost}⚡
                       </span>
+                      {info.disabledByDefault && !active && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-bold text-slate-300">
+                          Desativado
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
                       {info.shortDesc}
@@ -227,8 +232,13 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                     {info.emoji}
                   </span>
                   <div className="min-w-0">
-                    <div className="text-xs font-black leading-tight text-white truncate">
-                      {info.label}
+                    <div className="text-xs font-black leading-tight text-white truncate flex items-center gap-1.5">
+                      <span className="truncate">{info.label}</span>
+                      {info.disabledByDefault && !active && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-white/10 text-[9px] font-bold text-slate-300 shrink-0">
+                          Desativado
+                        </span>
+                      )}
                     </div>
                     <span
                       className={`inline-flex items-center gap-0.5 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-black border ${

@@ -1,3 +1,4 @@
+import { parseGradeContext } from './gradeResolution'
 import type { PlayDifficulty, PlayOptionFull, PlayTheme } from './types'
 import {
   cleanQuestionImageUrl,
@@ -199,13 +200,8 @@ export function inferGradeRangeFromSeries(seriesInput: unknown): {
 
   const years: number[] = []
   for (const label of list) {
-    const low = normalizeTextKey(label)
-    const isEM = low.includes(' em') || low.includes('medio') || low.includes('serie em')
-    const m = low.match(/(\d+)/)
-    if (!m) continue
-    const num = parseInt(m[1], 10)
-    if (isEM) years.push(Math.min(12, Math.max(10, num + 9)))
-    else years.push(Math.min(9, Math.max(1, num)))
+    const parsed = parseGradeContext(label)
+    if (parsed.isExplicit) years.push(parsed.year)
   }
 
   if (years.length === 0) {

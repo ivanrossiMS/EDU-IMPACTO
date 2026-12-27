@@ -1,4 +1,4 @@
-import { ALL_PLAY_POWER_IDS } from './powerConfig'
+import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from './powerConfig'
 import { PLAY_REWARDS, calcDuelRewards, getStreakBonus } from './rewards'
 import { PLAY_POWERS, type PlayPowerType } from './types'
 
@@ -144,7 +144,7 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       showCoinsInRanking: true,
       guardianAccessEnabled: true,
       allowStudentPowers: true,
-      allowedPowers: [...ALL_PLAY_POWER_IDS],
+      allowedPowers: [...DEFAULT_ENABLED_POWER_IDS],
       defaultQuestionCount: 8,
       defaultTimePerQuestion: 30,
       restrictDuelsToSameGrade: false,
@@ -263,7 +263,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
             .filter((p: PlayPowerType) => ALL_PLAY_POWER_IDS.includes(p) && Boolean(PLAY_POWERS[p]))
         )
       )
-    : [...ALL_PLAY_POWER_IDS]
+    : [...DEFAULT_ENABLED_POWER_IDS]
 
   const rawQCount = Number(rawRules.defaultQuestionCount)
   const defaultQuestionCount: 5 | 8 | 10 = rawQCount === 5 || rawQCount === 10 ? rawQCount : 8

@@ -109,6 +109,8 @@ function TeacherArenaStudioInner() {
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState(8)
   const [timePerQuestion, setTimePerQuestion] = useState(30)
+  const userEditedQuestionCountRef = useRef(false)
+  const userEditedTimeRef = useRef(false)
   const [powersEnabled, setPowersEnabled] = useState(false)
   const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>([])
   const [creatingRoom, setCreatingRoom] = useState(false)
@@ -244,6 +246,21 @@ function TeacherArenaStudioInner() {
   useEffect(() => {
     void loadMeta(simFilters, 0, false)
     void loadMyActiveRooms()
+    apiFetch('/api/impacto-play/config', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        const rules = json?.summary?.rules
+        if (!rules) return
+        const qDef = Number(rules.defaultQuestionCount)
+        if (!userEditedQuestionCountRef.current && [5, 8, 10, 12, 15].includes(qDef)) {
+          setQuestionCount(qDef)
+        }
+        const tDef = Number(rules.defaultTimePerQuestion)
+        if (!userEditedTimeRef.current && [15, 20, 30, 45, 60].includes(tDef)) {
+          setTimePerQuestion(tDef)
+        }
+      })
+      .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -668,7 +685,10 @@ function TeacherArenaStudioInner() {
               label="Tempo / Questão"
               name="arena-tempo"
               value={timePerQuestion}
-              onChange={setTimePerQuestion}
+              onChange={val => {
+                userEditedTimeRef.current = true
+                setTimePerQuestion(val)
+              }}
               options={ARENA_TIMER_PILLS}
             />
           </div>
@@ -717,7 +737,10 @@ function TeacherArenaStudioInner() {
                   label="Questões na Arena"
                   name="arena-qtd"
                   value={questionCount}
-                  onChange={setQuestionCount}
+                  onChange={val => {
+                    userEditedQuestionCountRef.current = true
+                    setQuestionCount(val)
+                  }}
                   options={ARENA_COUNT_PILLS}
                 />
               </div>

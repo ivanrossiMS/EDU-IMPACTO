@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
-import { calcEnergyGain, calcQuestionScore, MAX_ENERGY } from '@/lib/impacto-play/scoring'
+import { calcEnergyGain, calcQuestionScore, computeRestorableFenixStreak, MAX_ENERGY } from '@/lib/impacto-play/scoring'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
+import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
 import { computeSafeEliminateOptionIds } from '@/lib/impacto-play/simuladosImporter'
+import { detectQuestionTrap } from '@/lib/impacto-play/trapDetector'
 import {
   isPowerAllowedInMatch,
   loadMatchPowerConfig,
@@ -102,7 +104,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     const { roomId } = await ctx.params
     const body = await request.json()
     const {
-      action = 'answer', // 'answer' | 'power_activate' | 'power_hint' | 'power_eliminate' | 'power_swap'
+      action = 'answer', // 'answer' | 'power_activate' | 'power_hint' | 'power_eliminate' | 'power_swap' | 'power_trap'
       powerId,
       questionId,
       selectedOptionId,
@@ -111,6 +113,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       secondChanceArmed = false,
       turboActive = false,
       burnBonusPct = 0,
+      maxBetActive = false,
+      lightningReflexActive = false,
+      fenixActive = false,
       excludeOptionIds = [],
       powerUsed,
     } = body
@@ -146,6 +151,16 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       const gate = await assertRoomQuestionAcceptsInput({ sb, room, player, powerConfig })
       if (!gate.ok) {
         return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
+      }
+      if (pid === 'fenix') {
+        const existingAnswers: PlayAnswerData[] = Array.isArray(player.answer_data) ? player.answer_data : []
+        const restorable = computeRestorableFenixStreak(existingAnswers, player.streak || 0)
+        if (restorable < 2) {
+          return NextResponse.json(
+            { error: 'Fênix disponível apenas após perder um combo de 2 ou mais acertos.' },
+            { status: 400 }
+          )
+        }
       }
       const spent = await consumeRoomPowerEnergy(sb, player, pid)
       if (!spent.ok) {
@@ -209,6 +224,40 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       return NextResponse.json({ eliminatedOptionIds: wrongs, remainingEnergy: spent.remainingEnergy })
     }
 
+    if (action === 'power_trap') {
+      if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
+      if (!isPowerAllowedInMatch(powerConfig, 'detector_pegadinha')) {
+        return NextResponse.json(
+          { error: 'O poder Detector de Pegadinha está desativado nesta sala.' },
+          { status: 403 }
+        )
+      }
+      const gate = await assertRoomQuestionAcceptsInput({ sb, room, player, powerConfig })
+      if (!gate.ok) {
+        return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
+      }
+      const trap = await detectQuestionTrap({
+        questionText: q.question_text,
+        options: q.options || [],
+        explanation: q.explanation,
+        excludeOptionIds,
+      })
+      if (!trap) {
+        return NextResponse.json(
+          { error: 'Nenhuma alternativa incorreta restante para analisar.' },
+          { status: 400 }
+        )
+      }
+      const spent = await consumeRoomPowerEnergy(sb, player, 'detector_pegadinha')
+      if (!spent.ok) {
+        return NextResponse.json(
+          { error: `Energia insuficiente (${spent.cost}⚡ necessários).` },
+          { status: 400 }
+        )
+      }
+      return NextResponse.json({ ...trap, remainingEnergy: spent.remainingEnergy })
+    }
+
     if (action === 'power_swap') {
       if (!isPowerAllowedInMatch(powerConfig, 'swap')) {
         return NextResponse.json({ error: 'O poder Trocar está desativado nesta sala.' }, { status: 403 })
@@ -262,7 +311,16 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     }
 
     const safeMod = sanitizeModifiersByPowerConfig(
-      { shieldActive, secondChanceArmed, turboActive, burnBonusPct, powerUsed },
+      {
+        shieldActive,
+        secondChanceArmed,
+        turboActive,
+        burnBonusPct,
+        maxBetActive,
+        lightningReflexActive,
+        fenixActive,
+        powerUsed,
+      },
       powerConfig
     )
 
@@ -278,20 +336,29 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     }
 
     const shieldAbsorbed = !isCorrect && !wasSkipped && Boolean(safeMod.shieldActive)
+    const restorableFenixStreak = safeMod.fenixActive
+      ? computeRestorableFenixStreak(existingAnswers, player.streak || 0)
+      : 0
+    const effectiveStreakBefore =
+      restorableFenixStreak > (player.streak || 0) ? restorableFenixStreak : player.streak || 0
 
     const scored = calcQuestionScore({
       isCorrect,
       timeUsed: Math.max(1, Math.min(60, Number(timeUsed || 10))),
-      streakBefore: player.streak || 0,
+      streakBefore: effectiveStreakBefore,
       shieldAbsorbed,
       wasSkipped,
       burnBonusPct: Number(safeMod.burnBonusPct || 0),
+      maxBetActive: Boolean(safeMod.maxBetActive),
+      lightningReflexActive: Boolean(safeMod.lightningReflexActive),
     })
 
     const nextEnergy =
-      powerConfig.powersEnabled && (isCorrect || shieldAbsorbed)
-        ? Math.min(MAX_ENERGY, (player.energy || 0) + calcEnergyGain(scored.newStreak, Boolean(safeMod.turboActive)))
-        : player.energy || 0
+      safeMod.maxBetActive && !isCorrect
+        ? 0
+        : powerConfig.powersEnabled && (isCorrect || shieldAbsorbed)
+          ? Math.min(MAX_ENERGY, (player.energy || 0) + calcEnergyGain(scored.newStreak, Boolean(safeMod.turboActive)))
+          : player.energy || 0
 
     const entry: PlayAnswerData = {
       questionId: q.id,
@@ -303,11 +370,22 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       speedBonus: scored.speedBonus,
       streakBonus: scored.streakBonus,
       comboMultiplier: scored.comboMultiplier,
-      streakAtAnswer: player.streak || 0,
+      streakAtAnswer: effectiveStreakBefore,
       powerUsed: safeMod.powerUsed as PlayPowerType | undefined,
       shieldActivated: shieldAbsorbed || undefined,
       energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? safeMod.burnBonusPct : undefined,
+      maxBetActive: safeMod.maxBetActive || undefined,
+      lightningReflexActive: safeMod.lightningReflexActive || undefined,
+      fenixRestoredFrom: restorableFenixStreak > 0 ? restorableFenixStreak : undefined,
     }
+
+    const wasAssisted = Boolean(
+      shieldAbsorbed ||
+        safeMod.powerUsed === 'dica' ||
+        safeMod.powerUsed === 'eliminate' ||
+        safeMod.powerUsed === 'segunda_chance' ||
+        safeMod.powerUsed === 'detector_pegadinha'
+    )
 
     await Promise.all([
       sb
@@ -322,17 +400,15 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         })
         .eq('id', player.id),
       q.bank_question_id
-        ? sb.from('play_student_question_history').upsert(
-            {
-              player_id: actor.playerId,
-              question_id: q.bank_question_id,
-              theme: room.theme,
-              match_id: room.id,
-              was_correct: isCorrect,
-              seen_at: new Date().toISOString(),
-            },
-            { onConflict: 'player_id,question_id' }
-          )
+        ? recordQuestionOutcome(sb, {
+            playerId: actor.playerId,
+            questionId: q.bank_question_id,
+            theme: room.theme,
+            matchId: room.id,
+            wasCorrect: wasSkipped ? null : isCorrect,
+            timeUsedMs: Math.round(Number(timeUsed || 10) * 1000),
+            assisted: wasAssisted,
+          })
         : Promise.resolve(null),
     ])
 
@@ -384,6 +460,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       streakBonus: scored.streakBonus,
       comboMultiplier: scored.comboMultiplier,
       energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? Number(safeMod.burnBonusPct) : 0,
+      maxBetActive: Boolean(safeMod.maxBetActive),
+      maxBetLost: Boolean(safeMod.maxBetActive && !isCorrect),
+      lightningReflexActive: Boolean(safeMod.lightningReflexActive),
+      fenixRestoredFrom: restorableFenixStreak,
       newStreak: scored.newStreak,
       energy: nextEnergy,
       autoAdvanced,

@@ -4,10 +4,10 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
-  ArrowRight,
   Award,
   CheckCircle2,
   ChevronRight,
+  Coins,
   Flame,
   Gamepad2,
   Gift,
@@ -26,6 +26,7 @@ import { useApp } from '@/lib/context'
 import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
 import { apiFetch } from '@/lib/api/apiClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import { PlaySelect, type PlaySelectOption } from '@/components/impacto-play/PlayFormControls'
 import { TierBadge } from '@/components/impacto-play/TierBadge'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCounter'
@@ -37,7 +38,13 @@ import { TeacherDashboardHub } from '@/components/impacto-play/hub/TeacherDashbo
 import { PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
-import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
+import {
+  GUARDIAN_MODE_CHANGE_EVENT,
+  setGuardianPlayMode,
+  usePlayContextParams,
+  writePlayFamilyContextCookie,
+  type GuardianModeChangeDetail,
+} from '@/lib/impacto-play/guardianModeClient'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -77,6 +84,7 @@ function ImpactoPlayHubInner() {
   const [activatingPlayMode, setActivatingPlayMode] = useState(false)
   const [celebration, setCelebration] = useState<RewardCelebrationPayload | null>(null)
   const shownAchievementIdsRef = useRef<Set<string>>(new Set())
+  const loadSeqRef = useRef(0)
 
   const withAlunoParam = useCallback(
     (href: string) => withPlayContext(href, requestedAlunoId),
@@ -85,6 +93,7 @@ function ImpactoPlayHubInner() {
 
   const loadData = useCallback(
     async (opts?: { alunoOverride?: string; silent?: boolean; skipAchievementCinematic?: boolean }) => {
+      const seq = ++loadSeqRef.current
       if (!opts?.silent) setLoading(true)
       try {
         const targetId = opts?.alunoOverride ?? requestedAlunoId
@@ -92,6 +101,7 @@ function ImpactoPlayHubInner() {
         const res = await apiFetch(url, { cache: 'no-store' })
         if (!res.ok) throw new Error('Falha ao carregar dados do Impacto Play')
         const json = await res.json()
+        if (seq !== loadSeqRef.current) return
         setData(json)
 
         const newlyIds: string[] = Array.isArray(json.newlyUnlockedAchievementIds)
@@ -113,7 +123,9 @@ function ImpactoPlayHubInner() {
       } catch (err: any) {
         toast.error(err?.message || 'Erro ao carregar Impacto Play.')
       } finally {
-        setLoading(false)
+        if (seq === loadSeqRef.current) {
+          setLoading(false)
+        }
       }
     },
     [requestedAlunoId, withPlayContext]
@@ -125,7 +137,23 @@ function ImpactoPlayHubInner() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const handleGuardianModeChange = () => {
+    const handleGuardianModeChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<GuardianModeChangeDetail>).detail
+      if (detail) {
+        setData((prev: any) =>
+          prev?.actor
+            ? {
+                ...prev,
+                actor: {
+                  ...prev.actor,
+                  isGuardianPlayMode: Boolean(detail.enabled),
+                  isGuardianReadOnly: !detail.enabled,
+                  actorRole: detail.enabled ? 'student' : 'guardian',
+                },
+              }
+            : prev
+        )
+      }
       void loadData({ silent: true })
     }
     window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, handleGuardianModeChange)
@@ -270,8 +298,21 @@ function ImpactoPlayHubInner() {
   if (isGuardian) {
     const linkedStudents = actor.linkedStudents || []
     const xpRemaining = Math.max(0, (levelProgress.xpNextLevel || 0) - (levelProgress.xpInLevel || 0))
+    const xpPct = Math.min(100, Math.max(4, Number(levelProgress.percentage || 0)))
     const turmaDisplay = formatTurmaSerie(actor.turma || profile.turma, actor.serie || profile.serie)
     const firstName = String(profile.display_name || 'Estudante').split(' ')[0]
+
+    const studentSelectOptions: PlaySelectOption[] = linkedStudents.map((s: any) => ({
+      value: String(s.id),
+      label: String(s.nome || 'Estudante'),
+      description: String(s.turma || s.serie || '').trim() || undefined,
+    }))
+
+    const handleSwitchGuardianStudent = (nextId: string) => {
+      if (!nextId || nextId === String(actor.playerId)) return
+      writePlayFamilyContextCookie(nextId)
+      router.push(withPlayContext('/impacto-play', nextId))
+    }
 
     const handleEnterStudentPlayMode = async () => {
       if (activatingPlayMode) return
@@ -286,7 +327,6 @@ function ImpactoPlayHubInner() {
         })
         playSfx.power()
         toast.success(`Visão de aluno ativada! Agora você pode jogar com ${firstName}.`)
-        await loadData({ alunoOverride: targetId, silent: true })
       } catch (err: any) {
         toast.error(err?.message || 'Não foi possível entrar no modo de jogo.')
       } finally {
@@ -295,33 +335,105 @@ function ImpactoPlayHubInner() {
     }
 
     return (
-      <div className="space-y-4 sm:space-y-6">
-        {/* Hero Card Familiar */}
-        <header className="play-card rounded-2xl sm:rounded-[2rem] p-4 sm:p-8 relative overflow-hidden border border-white/15">
-          <div aria-hidden="true" className="play-arena-grid-bg pointer-events-none absolute inset-0 opacity-30" />
-          <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-cyan-500/15 blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-violet-600/18 blur-3xl pointer-events-none" />
+      <div className="space-y-4 sm:space-y-5">
+        {/* Barra Superior Discreta: Seleção do Estudante + Jogar com o aluno */}
+        <div
+          role="region"
+          aria-label="Seleção do estudante e acesso ao modo de jogo"
+          className="rounded-xl sm:rounded-2xl border border-white/10 bg-slate-900/72 px-2.5 py-2 sm:px-3.5 sm:py-2 shadow-[0_8px_24px_-16px_rgba(0,0,0,0.75)] backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+                <Users size={14} aria-hidden="true" />
+              </div>
 
-          <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-6">
-            <div className="w-full lg:w-auto flex flex-col sm:flex-row items-center sm:items-start gap-5 text-center sm:text-left flex-1 min-w-0">
-              <AvatarComposer
-                avatarUrl={profile.selected_avatar_url}
-                backgroundUrl={profile.selected_background_url}
-                borderUrl={profile.selected_border_url}
-                stickerUrls={profile.equipped_sticker_urls || []}
-                size="lg"
-                isFloating
-                interactiveGlow
-              />
-              <div className="space-y-2.5 w-full sm:w-auto min-w-0 flex flex-col items-center sm:items-start">
-                <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-xs font-extrabold">
-                  <Users size={13} aria-hidden="true" /> Acompanhamento Familiar
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold text-cyan-300/85 leading-none mb-0.5 truncate">
+                  Visão Família
                 </div>
-                <h1 className="text-2xl sm:text-3xl font-black text-white play-display leading-tight play-card-title">
+
+                {linkedStudents.length > 1 ? (
+                  <PlaySelect
+                    ariaLabel="Selecionar estudante"
+                    size="xs"
+                    value={String(actor.playerId)}
+                    onValueChange={handleSwitchGuardianStudent}
+                    options={studentSelectOptions}
+                    className="h-7 px-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-xs max-w-[195px] sm:max-w-[260px]"
+                  />
+                ) : (
+                  <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                    {profile.display_name}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={activatingPlayMode}
+              onClick={handleEnterStudentPlayMode}
+              className="play-power-sheen min-h-[34px] px-3 sm:px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-500 hover:brightness-110 active:scale-[0.98] text-white font-extrabold text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shadow-md shadow-violet-900/40 border border-white/20 transition-all cursor-pointer disabled:opacity-65 shrink-0 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+            >
+              {activatingPlayMode ? (
+                <Loader2 size={13} className="animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <Gamepad2 size={14} className="shrink-0" aria-hidden="true" />
+              )}
+              <span className="min-[380px]:hidden">{activatingPlayMode ? 'Abrindo...' : 'Jogar c/ aluno'}</span>
+              <span className="hidden min-[380px]:inline">
+                {activatingPlayMode ? 'Abrindo Arena...' : 'Jogar com o aluno'}
+              </span>
+              {!activatingPlayMode && (
+                <Sparkles size={12} className="hidden sm:inline text-amber-200 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Hero Card Familiar Unificado (Avatar + Identidade + Estatísticas de Luxo) */}
+        <header className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 relative overflow-hidden border border-white/12">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent"
+          />
+          <div aria-hidden="true" className="play-arena-grid-bg pointer-events-none absolute inset-0 opacity-20" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full bg-cyan-500/12 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 -left-24 w-64 h-64 rounded-full bg-violet-600/14 blur-3xl"
+          />
+
+          <div className="relative z-10 space-y-4">
+            {/* Identidade + Avatar */}
+            <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5 text-center sm:text-left">
+              <div className="shrink-0">
+                <AvatarComposer
+                  avatarUrl={profile.selected_avatar_url}
+                  backgroundUrl={profile.selected_background_url}
+                  borderUrl={profile.selected_border_url}
+                  stickerUrls={profile.equipped_sticker_urls || []}
+                  size="lg"
+                  isFloating
+                  interactiveGlow
+                />
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-1.5 flex flex-col items-center sm:items-start">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-cyan-300/85">
+                  <Sparkles size={11} className="text-amber-300" aria-hidden="true" />
+                  Acompanhamento Familiar
+                </span>
+                <h1 className="text-xl sm:text-2xl font-black text-white play-display leading-tight">
                   {profile.display_name}
                 </h1>
-                <p className="text-sm text-slate-300 font-semibold">{turmaDisplay}</p>
-                <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                <p className="text-xs sm:text-sm text-slate-300/90 font-medium">{turmaDisplay}</p>
+
+                <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -332,165 +444,111 @@ function ImpactoPlayHubInner() {
                   >
                     <TierBadge wins={profile.duel_wins || 0} size="sm" />
                   </button>
-                  <span className="px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs font-black inline-flex items-center gap-1.5">
-                    <Flame size={13} className="text-amber-400" aria-hidden="true" />
+                  <span className="px-2.5 py-1 rounded-xl bg-amber-500/12 border border-amber-400/25 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1.5">
+                    <Flame size={12} className="text-amber-400 shrink-0" aria-hidden="true" />
                     {formatStreakLabel(profile.streak || 0)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {linkedStudents.length > 0 && (
-              <div className="w-full lg:w-80 rounded-2xl play-subcard p-4 space-y-2">
-                <label htmlFor="hub-guardian-student" className="text-[11px] font-black uppercase tracking-widest text-slate-300 block">
-                  Estudante Selecionado
-                </label>
-                {linkedStudents.length > 1 ? (
-                  <select
-                    id="hub-guardian-student"
-                    value={actor.playerId}
-                    onChange={e => router.push(withPlayContext('/impacto-play', e.target.value))}
-                    className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold text-white cursor-pointer focus:outline-none focus:border-violet-400"
-                  >
-                    {linkedStudents.map((s: any) => (
-                      <option key={s.id} value={s.id}>
-                        {s.nome}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="rounded-xl bg-slate-900/80 border border-white/15 px-3.5 py-2.5 text-sm font-bold text-white">
-                    {profile.display_name}
+            {/* Estatísticas Compactas Integradas ao Card */}
+            <div className="rounded-2xl bg-slate-950/55 border border-white/[0.08] p-2.5 sm:p-3.5 space-y-2.5 backdrop-blur-sm">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+                {/* Nível */}
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-400/25 text-violet-300 flex items-center justify-center shrink-0">
+                    <TrendingUp size={15} aria-hidden="true" />
                   </div>
-                )}
-                <p className="text-[11px] text-slate-400 leading-snug">
-                  Modo família: acompanhe evolução, conquistas e posição no ranking em tempo real.
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Launch Dock: Jogar com o aluno */}
-          <div className="relative z-10 mt-6 pt-5 border-t border-white/12">
-            <div className="rounded-2xl border border-violet-400/35 bg-gradient-to-r from-violet-600/18 via-fuchsia-600/12 to-cyan-500/16 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-[0_14px_38px_-18px_rgba(139,92,246,0.55)]">
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-violet-600/40 shrink-0">
-                  <Gamepad2 size={24} aria-hidden="true" />
-                </div>
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-black text-white play-display leading-tight">
-                      Jogar junto com {firstName}
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black uppercase tracking-wider">
-                      Visão Completa do Aluno
-                    </span>
-                  </div>
-                  <p className="text-xs sm:text-[13px] text-slate-200/90 leading-relaxed max-w-2xl">
-                    Entre na arena como {firstName} para jogar todos os modos juntos, participar de salas ao vivo por PIN, desafiar colegas e personalizar a Capivara.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-bold text-slate-200">
-                    <span className="px-2.5 py-0.5 rounded-lg bg-slate-950/60 border border-white/10">⚡ Treino Solo</span>
-                    <span className="px-2.5 py-0.5 rounded-lg bg-slate-950/60 border border-white/10">📺 Salas Ao Vivo &amp; PIN</span>
-                    <span className="px-2.5 py-0.5 rounded-lg bg-slate-950/60 border border-white/10">⚔️ Duelos 1v1</span>
-                    <span className="px-2.5 py-0.5 rounded-lg bg-slate-950/60 border border-white/10">🎭 Capivara &amp; Loja</span>
-                    <span className="px-2.5 py-0.5 rounded-lg bg-slate-950/60 border border-white/10">🎯 Missões</span>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
+                      Nível
+                    </div>
+                    <div className="text-sm sm:text-base font-black text-white play-display tabular-nums leading-tight mt-0.5">
+                      Nv. <span className="text-violet-300">{levelProgress.level}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate tabular-nums">
+                      -{xpRemaining.toLocaleString('pt-BR')} XP
+                    </div>
                   </div>
                 </div>
+
+                {/* XP & Moedas */}
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+                    <Zap size={15} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
+                      XP Total
+                    </div>
+                    <div className="text-sm sm:text-base font-black text-cyan-300 play-display tabular-nums leading-tight mt-0.5">
+                      <FormattedCounter value={profile.xp || 0} />
+                    </div>
+                    <div className="text-[10px] text-amber-300/90 font-semibold inline-flex items-center gap-1 truncate tabular-nums">
+                      <Coins size={10} className="shrink-0" aria-hidden="true" />
+                      <span>{(profile.coins || 0).toLocaleString('pt-BR')} moedas</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Vitórias */}
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 flex items-center justify-center shrink-0">
+                    <Swords size={15} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
+                      Vitórias
+                    </div>
+                    <div className="text-sm sm:text-base font-black text-emerald-300 play-display tabular-nums leading-tight mt-0.5">
+                      <FormattedCounter value={profile.duel_wins || 0} />
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate tabular-nums">
+                      {profile.duels_played || 0} {profile.duels_played === 1 ? 'partida' : 'partidas'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Conquistas */}
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-400/25 text-amber-300 flex items-center justify-center shrink-0">
+                    <Award size={15} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
+                      Conquistas
+                    </div>
+                    <div className="text-sm sm:text-base font-black text-amber-300 play-display tabular-nums leading-tight mt-0.5">
+                      {unlockedCount}
+                      <span className="text-xs text-slate-400 font-bold">/{achievements.length}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">Troféus</div>
+                  </div>
+                </div>
               </div>
 
-              <button
-                type="button"
-                disabled={activatingPlayMode}
-                onClick={handleEnterStudentPlayMode}
-                className="play-power-sheen min-h-[52px] px-6 sm:px-7 py-3.5 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-cyan-500 hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-black text-sm sm:text-[15px] inline-flex items-center justify-center gap-2.5 shadow-[0_14px_34px_-10px_rgba(139,92,246,0.7)] hover:shadow-[0_18px_40px_-8px_rgba(34,211,238,0.55)] border border-white/25 transition-all cursor-pointer disabled:opacity-65 shrink-0 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-3"
-              >
-                {activatingPlayMode ? (
-                  <Loader2 size={19} className="animate-spin" aria-hidden="true" />
-                ) : (
-                  <Gamepad2 size={20} aria-hidden="true" />
-                )}
-                <span>{activatingPlayMode ? 'Abrindo Arena...' : 'Jogar com o aluno'}</span>
-                {!activatingPlayMode && (
-                  <>
-                    <Sparkles size={16} className="text-amber-200" aria-hidden="true" />
-                    <ArrowRight size={17} aria-hidden="true" />
-                  </>
-                )}
-              </button>
+              {/* Barra fina de evolução do nível */}
+              <div className="pt-0.5 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-400 tabular-nums">
+                  <span>
+                    Progresso p/ Nível <strong className="text-slate-200">{levelProgress.level + 1}</strong>
+                  </span>
+                  <span>
+                    {(levelProgress.xpInLevel || 0).toLocaleString('pt-BR')} /{' '}
+                    {(levelProgress.xpNextLevel || 0).toLocaleString('pt-BR')} XP
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-violet-500 via-cyan-400 to-amber-300 transition-all duration-500"
+                    style={{ width: `${xpPct}%` }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
         </header>
-
-        {/* KPIs Familiares */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-          <div className="play-card rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border-t-2 border-t-violet-400/60 space-y-1.5 sm:space-y-3">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-300 leading-tight">Nível Atual</span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-violet-500/20 text-violet-300 flex items-center justify-center shrink-0">
-                <TrendingUp size={14} className="sm:w-4 sm:h-4" aria-hidden="true" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-3xl font-black text-white play-display">
-              Nível <span className="text-violet-300">{levelProgress.level}</span>
-            </div>
-            <div className="space-y-1">
-              <div className="w-full h-1.5 sm:h-2 bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-violet-500 to-pink-500 rounded-full transition-all"
-                  style={{ width: `${Math.max(4, levelProgress.percentage)}%` }}
-                />
-              </div>
-              <p className="text-[10px] sm:text-[11px] text-slate-300 font-medium leading-snug">
-                Faltam {xpRemaining.toLocaleString('pt-BR')} XP p/ Nív. {levelProgress.level + 1}
-              </p>
-            </div>
-          </div>
-
-          <div className="play-card rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border-t-2 border-t-cyan-400/60 space-y-1.5 sm:space-y-3">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-300 leading-tight">XP Acumulado</span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center shrink-0">
-                <Zap size={14} className="sm:w-4 sm:h-4" aria-hidden="true" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-3xl font-black text-cyan-300 play-display">
-              <FormattedCounter value={profile.xp || 0} />
-            </div>
-            <p className="text-[10px] sm:text-[11px] text-slate-300 font-medium leading-snug">
-              Saldo: <strong className="text-amber-300">{(profile.coins || 0).toLocaleString('pt-BR')} moedas</strong>
-            </p>
-          </div>
-
-          <div className="play-card rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border-t-2 border-t-emerald-400/60 space-y-1.5 sm:space-y-3">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-300 leading-tight">Vitórias</span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
-                <Swords size={14} className="sm:w-4 sm:h-4" aria-hidden="true" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-3xl font-black text-emerald-300 play-display">
-              <FormattedCounter value={profile.duel_wins || 0} />
-            </div>
-            <p className="text-[10px] sm:text-[11px] text-slate-300 font-medium leading-snug">
-              {profile.duels_played || 0} {profile.duels_played === 1 ? 'partida' : 'partidas'}
-            </p>
-          </div>
-
-          <div className="play-card rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border-t-2 border-t-amber-400/60 space-y-1.5 sm:space-y-3">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-slate-300 leading-tight">Conquistas</span>
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
-                <Award size={14} className="sm:w-4 sm:h-4" aria-hidden="true" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-3xl font-black text-amber-300 play-display tabular-nums">
-              {unlockedCount}
-              <span className="text-sm sm:text-lg text-slate-400 font-bold">/{achievements.length}</span>
-            </div>
-            <p className="text-[10px] sm:text-[11px] text-slate-300 font-medium leading-snug">Troféus desbloqueados</p>
-          </div>
-        </div>
 
         {/* Atividade Recente e Conquistas */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">

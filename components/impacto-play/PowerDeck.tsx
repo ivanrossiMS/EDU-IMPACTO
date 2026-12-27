@@ -12,6 +12,8 @@ interface PowerDeckProps {
   activePowers?: PlayPowerType[]
   disabledAll?: boolean
   hasReserve?: boolean
+  fenixEligible?: boolean
+  fenixRestoreStreak?: number
   allowedPowerIds?: PlayPowerType[]
   variant?: 'rail' | 'bar'
   onActivate: (powerId: PlayPowerType) => void
@@ -26,12 +28,20 @@ const DEFAULT_ORDER: PlayPowerType[] = [
   'eliminate',
   'segunda_chance',
   'queima',
+  'aposta_maxima',
+  'reflexo_relampago',
+  'fenix',
+  'detector_pegadinha',
 ]
 
 const POWER_CATEGORIES: Array<{ id: string; label: string; ids: PlayPowerType[] }> = [
-  { id: 'question', label: 'Ajuda na Questão', ids: ['eliminate', 'dica', 'swap'] },
-  { id: 'defense', label: 'Defesa & Tempo', ids: ['shield', 'freeze', 'segunda_chance'] },
-  { id: 'bonus', label: 'Multiplicadores', ids: ['turbo', 'queima'] },
+  { id: 'question', label: 'Ajuda na Questão', ids: ['eliminate', 'dica', 'detector_pegadinha', 'swap'] },
+  {
+    id: 'defense',
+    label: 'Defesa & Tempo',
+    ids: ['shield', 'freeze', 'reflexo_relampago', 'segunda_chance', 'fenix'],
+  },
+  { id: 'bonus', label: 'Multiplicadores', ids: ['turbo', 'queima', 'aposta_maxima'] },
 ]
 
 const SHORT_LABELS: Partial<Record<PlayPowerType, string>> = {
@@ -43,6 +53,10 @@ const SHORT_LABELS: Partial<Record<PlayPowerType, string>> = {
   eliminate: '50 / 50',
   segunda_chance: '2ª Chance',
   queima: 'Supernova',
+  aposta_maxima: 'Aposta 2×',
+  reflexo_relampago: 'Reflexo',
+  fenix: 'Fênix',
+  detector_pegadinha: 'Radar IA',
 }
 
 interface PowerArtworkProps {
@@ -252,6 +266,77 @@ const PowerArtwork: React.FC<PowerArtworkProps> = ({
           <circle cx="18.2" cy="5.5" r="1.1" fill={strokeColor} opacity={disabled ? 0.35 : 0.9} />
         </svg>
       )}
+
+      {id === 'aposta_maxima' && (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.8" fill={fillTint} stroke={strokeColor} strokeWidth="1.75" />
+          <circle cx="12" cy="12" r="5.1" stroke={strokeColor} strokeWidth="1.5" strokeDasharray="2.5 2" />
+          <path
+            d="M12 1.8V5.2M12 18.8V22.2M1.8 12H5.2M18.8 12H22.2"
+            stroke={strokeColor}
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+          <polygon points="12,9.2 14.8,12 12,14.8 9.2,12" fill="#fde047" opacity={disabled ? 0.45 : 0.95} />
+        </svg>
+      )}
+
+      {id === 'reflexo_relampago' && (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="13" r="8.2" fill={fillTint} stroke={strokeColor} strokeWidth="1.8" />
+          <path
+            d="M9.5 2.8H14.5M12 2.8V4.8M18 6.5L19.6 4.9"
+            stroke={strokeColor}
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <path
+            d="M12.9 8.2L9.4 13.3H12.2L11.1 17.8L14.6 12.7H11.8L12.9 8.2Z"
+            fill="#67e8f9"
+            stroke={strokeColor}
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+
+      {id === 'fenix' && (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M12 3.2C13.6 5.6 13.8 8.1 12 10.2C10.2 8.1 10.4 5.6 12 3.2Z"
+            fill="#fde047"
+            stroke={strokeColor}
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M12 10.2C8.5 8.5 4.8 6.2 3 4.2C3.6 8.4 5.6 11.8 9.2 13.8C7.2 15.2 6.8 18 8.6 20.6C10.1 18.8 11.2 17.6 12 16.6C12.8 17.6 13.9 18.8 15.4 20.6C17.2 18 16.8 15.2 14.8 13.8C18.4 11.8 20.4 8.4 21 4.2C19.2 6.2 15.5 8.5 12 10.2Z"
+            fill={fillTint}
+            stroke={strokeColor}
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+
+      {id === 'detector_pegadinha' && (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M6.5 6V12.2C6.5 15.5 9 18 12 18C15 18 17.5 15.5 17.5 12.2V6"
+            stroke={strokeColor}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+          <path d="M5.2 6H8.2M15.8 6H18.8" stroke="#fde047" strokeWidth="2.1" strokeLinecap="round" />
+          <path
+            d="M9.6 3.5C11 2.4 13 2.4 14.4 3.5M10.4 6.2C11.3 5.5 12.7 5.5 13.6 6.2"
+            stroke={strokeColor}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <circle cx="12" cy="11.5" r="2.1" fill={fillTint} stroke={strokeColor} strokeWidth="1.4" />
+        </svg>
+      )}
     </motion.div>
   )
 }
@@ -262,6 +347,8 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
   activePowers = [],
   disabledAll = false,
   hasReserve = true,
+  fenixEligible = true,
+  fenixRestoreStreak = 0,
   allowedPowerIds = DEFAULT_ORDER,
   variant = 'bar',
   onActivate,
@@ -346,11 +433,32 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
       const isUsed = usedPowers.includes(pid)
       const isActive = activePowers.includes(pid)
       const noReserveForSwap = pid === 'swap' && !hasReserve
+      const fenixNotReady = pid === 'fenix' && !fenixEligible
+      const maxBetArmed = activePowers.includes('aposta_maxima')
+      const defenseArmed = activePowers.includes('shield') || activePowers.includes('segunda_chance')
+      const conflictWithMaxBet =
+        (pid === 'aposta_maxima' && defenseArmed) ||
+        ((pid === 'shield' || pid === 'segunda_chance') && maxBetArmed)
       const enoughEnergy = energy >= p.cost
-      const isDisabled = disabledAll || isUsed || limitReached || !enoughEnergy || noReserveForSwap
-      return { p, isUsed, isActive, enoughEnergy, isDisabled }
+      const isDisabled =
+        disabledAll ||
+        isUsed ||
+        limitReached ||
+        !enoughEnergy ||
+        noReserveForSwap ||
+        fenixNotReady ||
+        conflictWithMaxBet
+      return {
+        p,
+        isUsed,
+        isActive,
+        enoughEnergy,
+        isDisabled,
+        fenixNotReady,
+        conflictWithMaxBet,
+      }
     },
-    [activePowers, disabledAll, energy, hasReserve, limitReached, usedPowers]
+    [activePowers, disabledAll, energy, fenixEligible, hasReserve, limitReached, usedPowers]
   )
 
   if (allowedPowerIds.length === 0) {
@@ -368,7 +476,9 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
         ? 'grid-cols-3'
         : allowedPowerIds.length === 4
           ? 'grid-cols-4'
-          : 'grid-cols-4 sm:grid-cols-8'
+          : allowedPowerIds.length <= 8
+            ? 'grid-cols-4 sm:grid-cols-8'
+            : 'grid-cols-4 sm:grid-cols-6'
 
   return (
     <>
@@ -441,8 +551,16 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
           <div className={`grid ${barGridCols} gap-1.5`} role="group" aria-label="Barra de poderes">
             {allowedPowerIds.map(pid => {
               if (!PLAY_POWERS[pid]) return null
-              const { p, isUsed, isActive, enoughEnergy, isDisabled } = getPowerState(pid)
+              const { p, isUsed, isActive, enoughEnergy, isDisabled, fenixNotReady, conflictWithMaxBet } =
+                getPowerState(pid)
               const shortLabel = SHORT_LABELS[pid] ?? p.label
+              const hintSuffix = fenixNotReady
+                ? ' (disponível após perder combo ≥ 2)'
+                : conflictWithMaxBet
+                  ? ' (incompatível com Aposta Máxima/Defesa ativa)'
+                  : pid === 'fenix' && fenixRestoreStreak >= 2
+                    ? ` (restaura combo ${fenixRestoreStreak}×)`
+                    : ''
 
               return (
                 <motion.button
@@ -452,8 +570,8 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                   whileHover={!isDisabled && !reducedMotion ? { y: -2, scale: 1.03 } : undefined}
                   whileTap={!isDisabled && !reducedMotion ? { scale: 0.93 } : undefined}
                   onClick={() => onActivate(pid)}
-                  title={`${p.label} (${p.cost}⚡) — ${p.shortDesc}`}
-                  aria-label={`${p.label}, custo ${p.cost} de energia. ${p.shortDesc}`}
+                  title={`${p.label} (${p.cost}⚡) — ${p.shortDesc}${hintSuffix}`}
+                  aria-label={`${p.label}, custo ${p.cost} de energia. ${p.shortDesc}${hintSuffix}`}
                   className={`group relative h-[58px] rounded-[14px] border px-1.5 pt-2 pb-1.5 flex flex-col items-center justify-between transition-all overflow-hidden ${
                     isActive
                       ? 'bg-gradient-to-b from-cyan-500/25 to-slate-900/95 border-cyan-300/85 shadow-[0_0_20px_rgba(34,211,238,0.35)]'
@@ -548,7 +666,15 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {group.items.map(pid => {
-                    const { p, isUsed, isActive, enoughEnergy, isDisabled } = getPowerState(pid)
+                    const { p, isUsed, isActive, enoughEnergy, isDisabled, fenixNotReady, conflictWithMaxBet } =
+                      getPowerState(pid)
+                    const extraDesc = fenixNotReady
+                      ? 'Requer perda de combo ≥ 2'
+                      : conflictWithMaxBet
+                        ? 'Bloqueado pela Aposta Máxima'
+                        : pid === 'fenix' && fenixRestoreStreak >= 2
+                          ? `Restaura combo ${fenixRestoreStreak}×!`
+                          : p.shortDesc
 
                     return (
                       <motion.button
@@ -621,7 +747,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                           {p.label}
                         </div>
                         <div className="relative z-10 text-[10px] text-slate-400 leading-tight truncate mt-0.5">
-                          {p.shortDesc}
+                          {extraDesc}
                         </div>
                       </motion.button>
                     )

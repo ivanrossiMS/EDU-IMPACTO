@@ -11,6 +11,11 @@ import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAu
 import { getQuestionsForMatch } from '@/lib/impacto-play/questionEngine'
 import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
 import {
+  loadDuelBalanceConfigsBatch,
+  resolveDuelQuestionBalancing,
+  saveDuelBalanceConfig,
+} from '@/lib/impacto-play/roomBalancing'
+import {
   loadMatchPowerConfigsBatch,
   normalizeMatchPowerConfig,
   saveMatchPowerConfig,
@@ -96,14 +101,20 @@ async function attachProfilesToDuels(sb: any, duels: any[]) {
     equipped_sticker_urls: [],
   })
 
-  const powerConfigs = await loadMatchPowerConfigsBatch(sb, duels, 'challenge')
+  const [powerConfigs, balanceConfigs] = await Promise.all([
+    loadMatchPowerConfigsBatch(sb, duels, 'challenge'),
+    loadDuelBalanceConfigsBatch(sb, duels),
+  ])
 
   return duels.map((d: any) => {
     const pCfg = powerConfigs.get(String(d.id))
+    const bCfg = balanceConfigs.get(String(d.id))
     return {
       ...d,
       powers_enabled: pCfg?.powersEnabled ?? true,
       allowed_powers: pCfg?.allowedPowers,
+      auto_balance: bCfg?.autoBalance ?? true,
+      auto_balance_grade: bCfg?.autoBalanceGrade ?? null,
       challengerProfile: profMap.get(String(d.challenger_id)) || buildFallback(d.challenger_id, d.challenger_name),
       challengedProfile: profMap.get(String(d.challenged_id)) || buildFallback(d.challenged_id, d.challenged_name),
     }
@@ -310,6 +321,7 @@ export async function POST(request: Request) {
       theme = 'aleatorio',
       difficulty = 'medium',
       questionCount = 5,
+      autoBalance = true,
       powersEnabled,
       allowedPowers,
     } = body as {
@@ -317,6 +329,7 @@ export async function POST(request: Request) {
       theme?: PlayTheme
       difficulty?: PlayDifficulty
       questionCount?: 5 | 8 | 10
+      autoBalance?: boolean
       powersEnabled?: boolean
       allowedPowers?: string[]
     }
@@ -349,13 +362,18 @@ export async function POST(request: Request) {
     }
 
     const count = Math.min(10, Math.max(5, Number(questionCount || 5))) as 5 | 8 | 10
-    const isGradeString = (val?: string | null) =>
-      Boolean(val && /\b([1-9]º?\s*ano|em|[1-3]ª?\s*s[eé]rie|m[eé]dio)\b/i.test(val))
-    const resolvedGrade =
-      (isGradeString(oppResolved.serieLabel) ? oppResolved.serieLabel : '') ||
-      (isGradeString(actor.serie) ? actor.serie : '') ||
-      (isGradeString(profile.serie) ? profile.serie : '') ||
-      '6º Ano'
+    const balancing = resolveDuelQuestionBalancing({
+      autoBalance: autoBalance !== false,
+      challenger: {
+        serie: actor.serie,
+        turma: actor.turma,
+        profileSerie: profile.serie,
+      },
+      challenged: {
+        serie: oppResolved.serieLabel,
+        turma: oppResolved.turmaLabel,
+      },
+    })
 
     const questions = await getQuestionsForMatch({
       theme,
@@ -363,7 +381,8 @@ export async function POST(request: Request) {
       count: count + 1,
       playerId: actor.playerId,
       playerIds: [actor.playerId, challengedId],
-      grade: resolvedGrade,
+      grade: balancing.resolvedGrade,
+      turmaNome: balancing.resolvedTurma,
       includeSimulados: theme === 'simulados',
       mode: 'challenge',
     })
@@ -378,6 +397,7 @@ export async function POST(request: Request) {
         challenger_name: actor.displayName,
         challenged_id: challengedId,
         challenged_name: oppAluno?.nome || 'Colega',
+        turma_nome: balancing.resolvedTurma || '',
         theme,
         difficulty,
         question_count: mainCount,
@@ -400,7 +420,13 @@ export async function POST(request: Request) {
       }))
     )
 
-    await saveMatchPowerConfig(sb, 'play_duels', duel.id, powerConfig, 'challenge')
+    await Promise.all([
+      saveMatchPowerConfig(sb, 'play_duels', duel.id, powerConfig, 'challenge'),
+      saveDuelBalanceConfig(sb, duel.id, {
+        autoBalance: balancing.autoBalance,
+        autoBalanceGrade: balancing.balancedGradeLabel,
+      }),
+    ])
 
     void notifyDuelCreated({ duel })
 
@@ -409,6 +435,8 @@ export async function POST(request: Request) {
         ...duel,
         powers_enabled: powerConfig.powersEnabled,
         allowed_powers: powerConfig.allowedPowers,
+        auto_balance: balancing.autoBalance,
+        auto_balance_grade: balancing.balancedGradeLabel,
       },
     })
   } catch (err: any) {

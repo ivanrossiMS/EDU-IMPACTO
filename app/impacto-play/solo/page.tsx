@@ -10,13 +10,14 @@ import { GUARDIAN_MODE_CHANGE_EVENT, setGuardianPlayMode, usePlayContextParams }
 import {
   PLAY_POWERS,
   PLAY_THEMES,
+  type PlayAnswerData,
   type PlayDifficulty,
   type PlayPowerType,
   type PlayProfile,
   type PlayQuestionClient,
   type PlayTheme,
 } from '@/lib/impacto-play/types'
-import { MAX_ENERGY, TIME_PER_QUESTION } from '@/lib/impacto-play/scoring'
+import { MAX_ENERGY, TIME_PER_QUESTION, computeRestorableFenixStreak } from '@/lib/impacto-play/scoring'
 import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-play/AnswerFeedbackOverlay'
 import {
   ArenaAmbientBackdrop,
@@ -41,12 +42,13 @@ import {
   HintCallout,
   PowerEffectsOverlay,
   QuestionAuraLayer,
+  TrapCallout,
   usePowerVfx,
 } from '@/components/impacto-play/PowerEffectsOverlay'
 import { PowerDeck } from '@/components/impacto-play/PowerDeck'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
 import { PlayThemeSelect } from '@/components/impacto-play/PlayThemeSelect'
-import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
 type Phase = 'setup' | 'loading' | 'game' | 'result'
@@ -70,9 +72,9 @@ function SoloPlayPageInner() {
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(8)
   const [powersEnabled, setPowersEnabled] = useState(true)
-  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...ALL_PLAY_POWER_IDS])
-  const [matchAllowedPowers, setMatchAllowedPowers] = useState<PlayPowerType[]>(ALL_PLAY_POWER_IDS)
-  const [availablePowerPool, setAvailablePowerPool] = useState<PlayPowerType[]>(ALL_PLAY_POWER_IDS)
+  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...DEFAULT_ENABLED_POWER_IDS])
+  const [matchAllowedPowers, setMatchAllowedPowers] = useState<PlayPowerType[]>(DEFAULT_ENABLED_POWER_IDS)
+  const [availablePowerPool, setAvailablePowerPool] = useState<PlayPowerType[]>(DEFAULT_ENABLED_POWER_IDS)
   const [studentPowersAllowed, setStudentPowersAllowed] = useState(true)
   const [soloDisabledByAdmin, setSoloDisabledByAdmin] = useState(false)
   const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(false)
@@ -84,6 +86,7 @@ function SoloPlayPageInner() {
   const [duelId, setDuelId] = useState('')
   const [questions, setQuestions] = useState<PlayQuestionClient[]>([])
   const [qIdx, setQIdx] = useState(0)
+  const [questionDuration, setQuestionDuration] = useState(TIME_PER_QUESTION)
   const [timeLeft, setTimeLeft] = useState(TIME_PER_QUESTION)
   const [maxTimerDisplay, setMaxTimerDisplay] = useState(TIME_PER_QUESTION)
   const [answered, setAnswered] = useState(false)
@@ -104,7 +107,13 @@ function SoloPlayPageInner() {
   const [turboRemaining, setTurboRemaining] = useState(0)
   const [secondChanceAvailable, setSecondChanceAvailable] = useState(false)
   const [burnBonusPct, setBurnBonusPct] = useState(0)
+  const [maxBetActive, setMaxBetActive] = useState(false)
+  const [lightningReflexActive, setLightningReflexActive] = useState(false)
+  const [fenixActive, setFenixActive] = useState(false)
+  const [answerHistory, setAnswerHistory] = useState<PlayAnswerData[]>([])
   const [eliminatedIds, setEliminatedIds] = useState<string[]>([])
+  const [trapOptionId, setTrapOptionId] = useState<string | null>(null)
+  const [trapReason, setTrapReason] = useState<string | null>(null)
   const [hintText, setHintText] = useState<string | null>(null)
   const [hasReserve, setHasReserve] = useState(false)
 
@@ -114,6 +123,10 @@ function SoloPlayPageInner() {
   const [feedback, setFeedback] = useState<{
     type: FeedbackType
     shieldAbsorbed?: boolean
+    maxBetActive?: boolean
+    maxBetLost?: boolean
+    lightningReflexActive?: boolean
+    fenixRestoredFrom?: number
     correctText?: string
     correctImageUrl?: string
     explanation?: string
@@ -190,6 +203,12 @@ function SoloPlayPageInner() {
         }
         const qDef = cfgSum.rules?.defaultQuestionCount
         if (qDef === 5 || qDef === 8 || qDef === 10) setQuestionCount(qDef)
+        const tDef = Number(cfgSum.rules?.defaultTimePerQuestion)
+        if (tDef === 15 || tDef === 20 || tDef === 30 || tDef === 45 || tDef === 60) {
+          setQuestionDuration(tDef)
+          setTimeLeft(tDef)
+          setMaxTimerDisplay(tDef)
+        }
         if (!isStaffUser && cfgSum.rules?.allowStudentPowers === false) {
           setStudentPowersAllowed(false)
           setPowersEnabled(false)
@@ -220,7 +239,15 @@ function SoloPlayPageInner() {
 
   useEffect(() => {
     void loadMe()
-    const onModeChange = () => {
+    const onModeChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ enabled?: boolean }>).detail
+      if (detail && detail.enabled === false) {
+        clearTimer()
+        clearFreezeTimer()
+        clearTimeoutSubmitDelay()
+        setPhase('setup')
+        setIsGuardianReadOnly(true)
+      }
       void loadMe()
     }
     if (typeof window !== 'undefined') {
@@ -263,7 +290,7 @@ function SoloPlayPageInner() {
           ? []
           : Array.isArray(json.allowedPowers)
             ? json.allowedPowers
-            : ALL_PLAY_POWER_IDS
+            : DEFAULT_ENABLED_POWER_IDS
       )
       setQIdx(0)
       setEnergy(0)
@@ -277,11 +304,18 @@ function SoloPlayPageInner() {
       setTurboRemaining(0)
       setSecondChanceAvailable(false)
       setBurnBonusPct(0)
+      setMaxBetActive(false)
+      setLightningReflexActive(false)
+      setFenixActive(false)
+      setAnswerHistory([])
       setEliminatedIds([])
+      setTrapOptionId(null)
+      setTrapReason(null)
       setHintText(null)
       setAnswered(false)
       setPendingOptionId(null)
-      const tPerQ = Math.max(10, Math.min(60, Number(json.timePerQuestion || TIME_PER_QUESTION)))
+      const tPerQ = Math.max(10, Math.min(60, Number(json.timePerQuestion || questionDuration || TIME_PER_QUESTION)))
+      setQuestionDuration(tPerQ)
       setTimeLeft(tPerQ)
       setMaxTimerDisplay(tPerQ)
       setFinalSummary(null)
@@ -310,7 +344,9 @@ function SoloPlayPageInner() {
         setPendingOptionId(selectedOptionId)
         playSfx.lockIn()
       }
-      const timeUsed = Math.max(1, TIME_PER_QUESTION - Math.min(TIME_PER_QUESTION, timeLeft))
+      const timeUsed = isTimeoutSkip
+        ? questionDuration
+        : Math.max(1, Math.min(questionDuration, maxTimerDisplay - timeLeft))
 
       try {
         const res = await apiFetch(withPlayContext('/api/impacto-play/solo/answer', alunoId), {
@@ -326,6 +362,9 @@ function SoloPlayPageInner() {
             shieldActive,
             secondChanceArmed: secondChanceAvailable,
             burnBonusPct,
+            maxBetActive,
+            lightningReflexActive,
+            fenixActive,
             powerUsed: activePower,
           }),
         })
@@ -348,13 +387,35 @@ function SoloPlayPageInner() {
         setShieldActive(false)
         setSecondChanceAvailable(false)
         setBurnBonusPct(0)
+        setMaxBetActive(false)
+        setLightningReflexActive(false)
+        setFenixActive(false)
         setActivePower(undefined)
         setStreak(json.newStreak)
         setMaxStreak(m => Math.max(m, json.newStreak))
         setTotalPoints(json.totalDetailed || 0)
         setTotalCorrect(json.totalCorrect || 0)
+        setAnswerHistory(prev => [
+          ...prev,
+          {
+            questionId: q.id,
+            selectedOptionId,
+            isCorrect: Boolean(json.isCorrect),
+            timeUsed,
+            timeMax: questionDuration,
+            pointsEarned: json.pointsEarned || 0,
+            speedBonus: json.speedBonus || 0,
+            streakBonus: json.streakBonus || 0,
+            comboMultiplier: json.comboMultiplier || 1,
+            streakAtAnswer: streak,
+            shieldActivated: Boolean(json.shieldAbsorbed),
+          },
+        ])
 
-        if (json.isCorrect || json.shieldAbsorbed) {
+        if (json.maxBetLost) {
+          setEnergy(0)
+          playSfx.maxBetLost()
+        } else if (json.isCorrect || json.shieldAbsorbed) {
           const gain = turboRemaining > 0 ? 2 : json.newStreak >= 2 ? 2 : 1
           setEnergy(e => Math.min(MAX_ENERGY, e + gain))
           if (turboRemaining > 0) setTurboRemaining(t => t - 1)
@@ -364,7 +425,7 @@ function SoloPlayPageInner() {
           playSfx.correct(json.newStreak)
         } else if (json.shieldAbsorbed) {
           playSfx.power()
-        } else if (!isTimeoutSkip) {
+        } else if (!isTimeoutSkip && !json.maxBetLost) {
           playSfx.wrong()
         }
 
@@ -375,6 +436,10 @@ function SoloPlayPageInner() {
         setFeedback({
           type: selectedOptionId === 'timeout_skip' ? 'timeout' : json.isCorrect ? 'correct' : 'wrong',
           shieldAbsorbed: Boolean(json.shieldAbsorbed),
+          maxBetActive: Boolean(json.maxBetActive),
+          maxBetLost: Boolean(json.maxBetLost),
+          lightningReflexActive: Boolean(json.lightningReflexActive),
+          fenixRestoredFrom: Number(json.fenixRestoredFrom || 0),
           correctText: json.correctOptionText,
           correctImageUrl: json.correctOptionImageUrl,
           explanation: json.explanation,
@@ -407,10 +472,15 @@ function SoloPlayPageInner() {
       shieldActive,
       secondChanceAvailable,
       burnBonusPct,
+      maxBetActive,
+      lightningReflexActive,
+      fenixActive,
       activePower,
       turboRemaining,
       clearTimer,
       clearFreezeTimer,
+      maxTimerDisplay,
+      questionDuration,
       triggerPowerVfx,
     ]
   )
@@ -465,6 +535,20 @@ function SoloPlayPageInner() {
     const q = questions[qIdx]
     if (!q) return
 
+    const restorableStreak = computeRestorableFenixStreak(answerHistory, streak)
+    if (powerId === 'fenix' && restorableStreak < 2) {
+      showBanner('🐦‍🔥 Fênix disponível apenas após perder um combo ≥ 2')
+      return
+    }
+    if (powerId === 'aposta_maxima' && (shieldActive || secondChanceAvailable)) {
+      showBanner('🎯 Aposta Máxima não pode ser combinada com Escudo ou 2ª Chance!')
+      return
+    }
+    if ((powerId === 'shield' || powerId === 'segunda_chance') && maxBetActive) {
+      showBanner('🎯 Aposta Máxima ativa: defesas bloqueadas nesta questão!')
+      return
+    }
+
     setPowerBusy(true)
     try {
       if (powerId === 'dica') {
@@ -476,6 +560,21 @@ function SoloPlayPageInner() {
         const json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao obter dica.')
         setHintText(json.hint || 'Observe os termos principais do enunciado.')
+      } else if (powerId === 'detector_pegadinha') {
+        const res = await apiFetch(withPlayContext('/api/impacto-play/solo/answer', alunoId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            duelId,
+            action: 'power_trap',
+            questionId: q.id,
+            excludeOptionIds: eliminatedIds,
+          }),
+        })
+        const json = await res.json()
+        if (!res.ok || !json.trapOptionId) throw new Error(json.error || 'Erro ao analisar pegadinha.')
+        setTrapOptionId(json.trapOptionId)
+        setTrapReason(json.trapReason || 'Cuidado: essa alternativa é uma pegadinha comum.')
       } else if (powerId === 'eliminate') {
         const res = await apiFetch(withPlayContext('/api/impacto-play/solo/answer', alunoId), {
           method: 'POST',
@@ -484,7 +583,7 @@ function SoloPlayPageInner() {
             duelId,
             action: 'power_eliminate',
             questionId: q.id,
-            excludeOptionIds: eliminatedIds,
+            excludeOptionIds: Array.from(new Set([...eliminatedIds, ...(trapOptionId ? [trapOptionId] : [])])),
           }),
         })
         const json = await res.json()
@@ -508,9 +607,11 @@ function SoloPlayPageInner() {
         setQuestions(prev => prev.map((item, idx) => (idx === qIdx ? json.replacementQuestion : item)))
         setHasReserve(false)
         setEliminatedIds([])
+        setTrapOptionId(null)
+        setTrapReason(null)
         setHintText(null)
-        setTimeLeft(TIME_PER_QUESTION)
-        setMaxTimerDisplay(TIME_PER_QUESTION)
+        setTimeLeft(questionDuration)
+        setMaxTimerDisplay(questionDuration)
       } else if (powerId === 'shield') {
         setShieldActive(true)
       } else if (powerId === 'freeze') {
@@ -530,9 +631,20 @@ function SoloPlayPageInner() {
         setSecondChanceAvailable(true)
       } else if (powerId === 'queima') {
         setBurnBonusPct(25)
+      } else if (powerId === 'aposta_maxima') {
+        setMaxBetActive(true)
+      } else if (powerId === 'reflexo_relampago') {
+        setLightningReflexActive(true)
+      } else if (powerId === 'fenix') {
+        setFenixActive(true)
       }
 
-      playSfx.power()
+      if (powerId === 'aposta_maxima') playSfx.powerMaxBet()
+      else if (powerId === 'reflexo_relampago') playSfx.powerBulletTime()
+      else if (powerId === 'fenix') playSfx.powerPhoenix()
+      else if (powerId === 'detector_pegadinha') playSfx.powerTrapRadar()
+      else playSfx.power()
+
       setEnergy(e => Math.max(0, e - info.cost))
       setUsedPowers(prev => [...prev, powerId])
       setActivePower(powerId)
@@ -559,11 +671,16 @@ function SoloPlayPageInner() {
     setAnswered(false)
     setPendingOptionId(null)
     setEliminatedIds([])
+    setTrapOptionId(null)
+    setTrapReason(null)
     setHintText(null)
     setSecondChanceAvailable(false)
     setBurnBonusPct(0)
-    setTimeLeft(TIME_PER_QUESTION)
-    setMaxTimerDisplay(TIME_PER_QUESTION)
+    setMaxBetActive(false)
+    setLightningReflexActive(false)
+    setFenixActive(false)
+    setTimeLeft(questionDuration)
+    setMaxTimerDisplay(questionDuration)
   }
 
   // ── SETUP PHASE ─────────────────────────────────────────────────────────────
@@ -994,12 +1111,16 @@ function SoloPlayPageInner() {
   const q = questions[qIdx]
   if (!q) return null
 
+  const fenixRestoreStreak = computeRestorableFenixStreak(answerHistory, streak)
   const activePowerList: PlayPowerType[] = [
     ...(shieldActive ? (['shield'] as PlayPowerType[]) : []),
     ...(freezeActive ? (['freeze'] as PlayPowerType[]) : []),
     ...(turboRemaining > 0 ? (['turbo'] as PlayPowerType[]) : []),
     ...(secondChanceAvailable ? (['segunda_chance'] as PlayPowerType[]) : []),
     ...(burnBonusPct > 0 ? (['queima'] as PlayPowerType[]) : []),
+    ...(maxBetActive ? (['aposta_maxima'] as PlayPowerType[]) : []),
+    ...(lightningReflexActive ? (['reflexo_relampago'] as PlayPowerType[]) : []),
+    ...(fenixActive ? (['fenix'] as PlayPowerType[]) : []),
   ]
   const themeObj = PLAY_THEMES.find(t => t.id === theme)
   const progressPct = Math.round(((qIdx + 1) / Math.max(1, questions.length)) * 100)
@@ -1038,6 +1159,9 @@ function SoloPlayPageInner() {
         turboRemaining={turboRemaining}
         burnBonusPct={burnBonusPct}
         secondChanceArmed={secondChanceAvailable}
+        maxBetActive={maxBetActive}
+        lightningReflexActive={lightningReflexActive}
+        fenixActive={fenixActive}
       />
 
       <ArenaKineticStage impactKey={burstKey} className="flex flex-col gap-4">
@@ -1153,6 +1277,8 @@ function SoloPlayPageInner() {
             activePowers={activePowerList}
             disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerBusy || isTimeExpired}
             hasReserve={hasReserve}
+            fenixEligible={fenixRestoreStreak >= 2}
+            fenixRestoreStreak={fenixRestoreStreak}
             allowedPowerIds={matchAllowedPowers}
             variant="rail"
             onActivate={handlePower}
@@ -1165,6 +1291,7 @@ function SoloPlayPageInner() {
             timeLeft={timeLeft}
             maxTime={maxTimerDisplay}
             freezeActive={freezeActive}
+            lightningReflexActive={lightningReflexActive}
           />
 
           {/* Mobile Power Bar */}
@@ -1175,6 +1302,8 @@ function SoloPlayPageInner() {
               activePowers={activePowerList}
               disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerBusy || isTimeExpired}
               hasReserve={hasReserve}
+              fenixEligible={fenixRestoreStreak >= 2}
+              fenixRestoreStreak={fenixRestoreStreak}
               allowedPowerIds={matchAllowedPowers}
               variant="bar"
               onActivate={handlePower}
@@ -1197,6 +1326,9 @@ function SoloPlayPageInner() {
                 burnBonusPct={burnBonusPct}
                 turboRemaining={turboRemaining}
                 secondChanceAvailable={secondChanceAvailable}
+                maxBetActive={maxBetActive}
+                lightningReflexActive={lightningReflexActive}
+                fenixActive={fenixActive}
               />
 
               {/* Subtle Watermark Number */}
@@ -1216,6 +1348,10 @@ function SoloPlayPageInner() {
                     burnBonusPct={burnBonusPct}
                     turboRemaining={turboRemaining}
                     secondChanceAvailable={secondChanceAvailable}
+                    maxBetActive={maxBetActive}
+                    lightningReflexActive={lightningReflexActive}
+                    fenixActive={fenixActive}
+                    fenixRestoreStreak={fenixRestoreStreak}
                   />
                 </div>
 
@@ -1227,6 +1363,7 @@ function SoloPlayPageInner() {
                 />
 
                 {hintText && <HintCallout hintText={hintText} />}
+                {trapReason && <TrapCallout trapReason={trapReason} />}
               </div>
 
               <TimedOutOptionsStage
@@ -1261,6 +1398,7 @@ function SoloPlayPageInner() {
                         shape={SHAPE_ICONS[idx % 5]}
                         disabled={introActive || answered || submitting || Boolean(pendingOptionId) || isTimeExpired}
                         isEliminated={isEliminated}
+                        isTrapDetected={trapOptionId === opt.id}
                         isSelected={pendingOptionId === opt.id}
                         spanOdd={Boolean(spanOdd)}
                         onSelect={submitAnswer}
@@ -1278,6 +1416,10 @@ function SoloPlayPageInner() {
       <AnswerFeedbackOverlay
         feedback={feedback?.type || null}
         shieldAbsorbed={feedback?.shieldAbsorbed}
+        maxBetActive={feedback?.maxBetActive}
+        maxBetLost={feedback?.maxBetLost}
+        lightningReflexActive={feedback?.lightningReflexActive}
+        fenixRestoredFrom={feedback?.fenixRestoredFrom}
         correctAnswerText={feedback?.correctText}
         correctAnswerImageUrl={feedback?.correctImageUrl}
         explanation={feedback?.explanation}

@@ -45,11 +45,18 @@ import {
   HintCallout,
   PowerEffectsOverlay,
   QuestionAuraLayer,
+  TrapCallout,
   usePowerVfx,
 } from '@/components/impacto-play/PowerEffectsOverlay'
 import { PowerDeck } from '@/components/impacto-play/PowerDeck'
 import { PLAY_POWERS, PLAY_THEMES, type PlayAnswerData, type PlayPowerType } from '@/lib/impacto-play/types'
-import { MAX_POWERS_PER_MATCH } from '@/lib/impacto-play/scoring'
+import { MAX_POWERS_PER_MATCH, computeRestorableFenixStreak } from '@/lib/impacto-play/scoring'
+import {
+  ALL_PLAY_POWER_IDS,
+  CLASSROOM_POWER_IDS as FULL_CLASSROOM_POWER_IDS,
+  DEFAULT_ENABLED_CLASSROOM_POWER_IDS,
+  DEFAULT_ENABLED_POWER_IDS,
+} from '@/lib/impacto-play/powerConfig'
 import { computeRoomRemainingSeconds } from '@/lib/impacto-play/roomTiming'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
@@ -62,25 +69,6 @@ import {
 } from '@/lib/impacto-play/guardianModeClient'
 
 const SHAPES = ['▲', '◆', '●', '■', '★']
-const CLASSROOM_POWER_IDS: PlayPowerType[] = [
-  'shield',
-  'dica',
-  'freeze',
-  'turbo',
-  'eliminate',
-  'segunda_chance',
-  'queima',
-]
-const DUEL_ROOM_POWER_IDS: PlayPowerType[] = [
-  'shield',
-  'dica',
-  'freeze',
-  'turbo',
-  'swap',
-  'eliminate',
-  'segunda_chance',
-  'queima',
-]
 
 export default function LiveRoomPage() {
   const { roomId } = useParams<{ roomId: string }>()
@@ -130,11 +118,20 @@ export default function LiveRoomPage() {
   const [turboRemaining, setTurboRemaining] = useState(0)
   const [secondChanceAvailable, setSecondChanceAvailable] = useState(false)
   const [burnBonusPct, setBurnBonusPct] = useState(0)
+  const [maxBetActive, setMaxBetActive] = useState(false)
+  const [lightningReflexActive, setLightningReflexActive] = useState(false)
+  const [fenixActive, setFenixActive] = useState(false)
   const [eliminatedIds, setEliminatedIds] = useState<string[]>([])
+  const [trapOptionId, setTrapOptionId] = useState<string | null>(null)
+  const [trapReason, setTrapReason] = useState<string | null>(null)
   const [hintText, setHintText] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{
     type: FeedbackType
     shieldAbsorbed?: boolean
+    maxBetActive?: boolean
+    maxBetLost?: boolean
+    lightningReflexActive?: boolean
+    fenixRestoredFrom?: number
     correctText?: string
     correctImageUrl?: string
     explanation?: string
@@ -231,8 +228,13 @@ export default function LiveRoomPage() {
         setShieldActive(false)
         setSecondChanceAvailable(false)
         setEliminatedIds([])
+        setTrapOptionId(null)
+        setTrapReason(null)
         setHintText(null)
         setBurnBonusPct(0)
+        setMaxBetActive(false)
+        setLightningReflexActive(false)
+        setFenixActive(false)
         setActivePower(undefined)
         setLocalEnergyOverride(null)
         setPendingOptionId(null)
@@ -451,13 +453,19 @@ export default function LiveRoomPage() {
     }
   }, [room, isHost, myAnswered, freezeActive, introActive, timeLeft])
   const effectiveEnergy = localEnergyOverride !== null ? localEnergyOverride : Number(me?.energy || 0)
-  const defaultPowerPool = room?.mode === 'classroom' ? CLASSROOM_POWER_IDS : DUEL_ROOM_POWER_IDS
+  const fullPowerPool = room?.mode === 'classroom' ? FULL_CLASSROOM_POWER_IDS : ALL_PLAY_POWER_IDS
+  const defaultPowerPool =
+    room?.mode === 'classroom' ? DEFAULT_ENABLED_CLASSROOM_POWER_IDS : DEFAULT_ENABLED_POWER_IDS
   const roomAllowedPowers: PlayPowerType[] =
     room?.powers_enabled === false
       ? []
       : Array.isArray(room?.allowed_powers)
-        ? room.allowed_powers.filter((p: any) => defaultPowerPool.includes(p))
+        ? room.allowed_powers.filter((p: any) => fullPowerPool.includes(p))
         : defaultPowerPool
+  const fenixRestoreStreak = computeRestorableFenixStreak(
+    Array.isArray(me?.answer_data) ? me.answer_data : [],
+    Number(me?.streak || 0)
+  )
 
   const handleReadyOrStart = async () => {
     if (readyBusy) return
@@ -502,6 +510,9 @@ export default function LiveRoomPage() {
             secondChanceArmed: isTimeoutSkip ? false : secondChanceAvailable,
             turboActive: isTimeoutSkip ? false : turboRemaining > 0,
             burnBonusPct: isTimeoutSkip ? 0 : burnBonusPct,
+            maxBetActive: isTimeoutSkip ? false : maxBetActive,
+            lightningReflexActive: isTimeoutSkip ? false : lightningReflexActive,
+            fenixActive: isTimeoutSkip ? false : fenixActive,
             powerUsed: isTimeoutSkip ? undefined : activePower,
           }),
         })
@@ -541,13 +552,17 @@ export default function LiveRoomPage() {
         setShieldActive(false)
         setSecondChanceAvailable(false)
         setBurnBonusPct(0)
+        setMaxBetActive(false)
+        setLightningReflexActive(false)
+        setFenixActive(false)
         setLocalEnergyOverride(typeof json.energy === 'number' ? json.energy : null)
         if ((json.isCorrect || json.shieldAbsorbed) && turboRemaining > 0) {
           setTurboRemaining(t => Math.max(0, t - 1))
         }
 
         if (room?.mode !== 'classroom') {
-          if (isTimeoutSkip) playSfx.wrong()
+          if (json.maxBetLost) playSfx.maxBetLost()
+          else if (isTimeoutSkip) playSfx.wrong()
           else if (json.isCorrect) playSfx.correct(json.newStreak)
           else if (json.shieldAbsorbed) playSfx.power()
           else playSfx.wrong()
@@ -555,6 +570,10 @@ export default function LiveRoomPage() {
           const nextFeedbackPayload = {
             type: (isTimeoutSkip ? 'timeout' : json.isCorrect ? 'correct' : 'wrong') as FeedbackType,
             shieldAbsorbed: Boolean(json.shieldAbsorbed),
+            maxBetActive: Boolean(json.maxBetActive),
+            maxBetLost: Boolean(json.maxBetLost),
+            lightningReflexActive: Boolean(json.lightningReflexActive),
+            fenixRestoredFrom: Number(json.fenixRestoredFrom || 0),
             correctText: json.correctOptionText,
             correctImageUrl: json.correctOptionImageUrl,
             explanation: json.explanation,
@@ -613,6 +632,9 @@ export default function LiveRoomPage() {
       secondChanceAvailable,
       turboRemaining,
       burnBonusPct,
+      maxBetActive,
+      lightningReflexActive,
+      fenixActive,
       activePower,
       triggerPowerVfx,
       showBanner,
@@ -690,6 +712,18 @@ export default function LiveRoomPage() {
       showBanner('Sem questão reserva disponível nesta sala.')
       return
     }
+    if (pid === 'fenix' && fenixRestoreStreak < 2) {
+      showBanner('🐦‍🔥 Fênix disponível apenas após perder um combo ≥ 2')
+      return
+    }
+    if (pid === 'aposta_maxima' && (shieldActive || secondChanceAvailable)) {
+      showBanner('🎯 Aposta Máxima não pode ser combinada com Escudo ou 2ª Chance!')
+      return
+    }
+    if ((pid === 'shield' || pid === 'segunda_chance') && maxBetActive) {
+      showBanner('🎯 Aposta Máxima ativa: defesas bloqueadas nesta questão!')
+      return
+    }
 
     setPowerBusy(true)
     try {
@@ -703,6 +737,20 @@ export default function LiveRoomPage() {
         json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao ativar dica.')
         setHintText(json.hint || 'Observe os termos principais do enunciado.')
+      } else if (pid === 'detector_pegadinha') {
+        const res = await apiFetch(`/api/impacto-play/rooms/${roomId}/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'power_trap',
+            questionId: currentQ.id,
+            excludeOptionIds: eliminatedIds,
+          }),
+        })
+        json = await res.json()
+        if (!res.ok || !json.trapOptionId) throw new Error(json.error || 'Erro ao detectar pegadinha.')
+        setTrapOptionId(json.trapOptionId)
+        setTrapReason(json.trapReason || 'Cuidado: essa alternativa é uma pegadinha comum.')
       } else if (pid === 'eliminate') {
         const res = await apiFetch(`/api/impacto-play/rooms/${roomId}/answer`, {
           method: 'POST',
@@ -710,7 +758,7 @@ export default function LiveRoomPage() {
           body: JSON.stringify({
             action: 'power_eliminate',
             questionId: currentQ.id,
-            excludeOptionIds: eliminatedIds,
+            excludeOptionIds: Array.from(new Set([...eliminatedIds, ...(trapOptionId ? [trapOptionId] : [])])),
           }),
         })
         json = await res.json()
@@ -730,6 +778,8 @@ export default function LiveRoomPage() {
         setSwappedQByIdx(prev => ({ ...prev, [currentQIdx]: json.replacementQuestion }))
         setHasReserve(false)
         setEliminatedIds([])
+        setTrapOptionId(null)
+        setTrapReason(null)
         setHintText(null)
       } else {
         const res = await apiFetch(`/api/impacto-play/rooms/${roomId}/answer`, {
@@ -748,6 +798,12 @@ export default function LiveRoomPage() {
           setSecondChanceAvailable(true)
         } else if (pid === 'queima') {
           setBurnBonusPct(25)
+        } else if (pid === 'aposta_maxima') {
+          setMaxBetActive(true)
+        } else if (pid === 'reflexo_relampago') {
+          setLightningReflexActive(true)
+        } else if (pid === 'fenix') {
+          setFenixActive(true)
         } else if (pid === 'freeze') {
           if (freezeTimeoutRef.current) clearTimeout(freezeTimeoutRef.current)
           const syncedNow = Date.now() + serverClockOffsetMsRef.current
@@ -771,7 +827,12 @@ export default function LiveRoomPage() {
         }
       }
 
-      playSfx.power()
+      if (pid === 'aposta_maxima') playSfx.powerMaxBet()
+      else if (pid === 'reflexo_relampago') playSfx.powerBulletTime()
+      else if (pid === 'fenix') playSfx.powerPhoenix()
+      else if (pid === 'detector_pegadinha') playSfx.powerTrapRadar()
+      else playSfx.power()
+
       if (typeof json?.remainingEnergy === 'number') {
         setLocalEnergyOverride(json.remainingEnergy)
       }
@@ -1571,6 +1632,9 @@ export default function LiveRoomPage() {
     ...(turboRemaining > 0 ? (['turbo'] as PlayPowerType[]) : []),
     ...(secondChanceAvailable ? (['segunda_chance'] as PlayPowerType[]) : []),
     ...(burnBonusPct > 0 ? (['queima'] as PlayPowerType[]) : []),
+    ...(maxBetActive ? (['aposta_maxima'] as PlayPowerType[]) : []),
+    ...(lightningReflexActive ? (['reflexo_relampago'] as PlayPowerType[]) : []),
+    ...(fenixActive ? (['fenix'] as PlayPowerType[]) : []),
   ]
   const effectiveTimeLeft = serverTimedOut ? 0 : timeLeft
   const isTimedOutView = Boolean(
@@ -1619,6 +1683,9 @@ export default function LiveRoomPage() {
         turboRemaining={turboRemaining}
         burnBonusPct={burnBonusPct}
         secondChanceArmed={secondChanceAvailable}
+        maxBetActive={maxBetActive}
+        lightningReflexActive={lightningReflexActive}
+        fenixActive={fenixActive}
       />
 
       <ArenaKineticStage impactKey={burstKey} className="flex flex-col gap-4">
@@ -1677,6 +1744,7 @@ export default function LiveRoomPage() {
         timeLeft={effectiveTimeLeft}
         maxTime={maxTimerDisplay}
         freezeActive={freezeActive}
+        lightningReflexActive={lightningReflexActive}
         isRevealed={isClassroomReveal}
       />
 
@@ -1688,6 +1756,8 @@ export default function LiveRoomPage() {
           activePowers={activePowerList}
           disabledAll={introActive || myAnswered || isClassroomReveal || Boolean(pendingOptionId) || powerBusy || isTimedOutView}
           hasReserve={hasReserve}
+          fenixEligible={fenixRestoreStreak >= 2}
+          fenixRestoreStreak={fenixRestoreStreak}
           allowedPowerIds={roomAllowedPowers}
           variant="bar"
           onActivate={handlePower}
@@ -1718,6 +1788,9 @@ export default function LiveRoomPage() {
             burnBonusPct={burnBonusPct}
             turboRemaining={turboRemaining}
             secondChanceAvailable={secondChanceAvailable}
+            maxBetActive={maxBetActive}
+            lightningReflexActive={lightningReflexActive}
+            fenixActive={fenixActive}
           />
 
           <div className="absolute top-3 right-6 text-7xl font-black text-white/[0.045] play-display select-none pointer-events-none">
@@ -1737,6 +1810,10 @@ export default function LiveRoomPage() {
                 burnBonusPct={burnBonusPct}
                 turboRemaining={turboRemaining}
                 secondChanceAvailable={secondChanceAvailable}
+                maxBetActive={maxBetActive}
+                lightningReflexActive={lightningReflexActive}
+                fenixActive={fenixActive}
+                fenixRestoreStreak={fenixRestoreStreak}
               />
             </div>
 
@@ -1748,6 +1825,7 @@ export default function LiveRoomPage() {
             />
 
             {hintText && !isClassroomReveal && <HintCallout hintText={hintText} />}
+            {trapReason && !isClassroomReveal && <TrapCallout trapReason={trapReason} />}
           </div>
 
           {isClassroomReveal ? (
@@ -1847,6 +1925,7 @@ export default function LiveRoomPage() {
                       shape={SHAPES[idx % 5]}
                       disabled={introActive || submitting || Boolean(pendingOptionId) || isTimedOutView}
                       isEliminated={isElim}
+                      isTrapDetected={trapOptionId === opt.id}
                       isSelected={pendingOptionId === opt.id}
                       spanOdd={Boolean(spanOdd)}
                       onSelect={handleAnswer}
@@ -1864,6 +1943,10 @@ export default function LiveRoomPage() {
       <AnswerFeedbackOverlay
         feedback={feedback?.type || null}
         shieldAbsorbed={feedback?.shieldAbsorbed}
+        maxBetActive={feedback?.maxBetActive}
+        maxBetLost={feedback?.maxBetLost}
+        lightningReflexActive={feedback?.lightningReflexActive}
+        fenixRestoredFrom={feedback?.fenixRestoredFrom}
         correctAnswerText={feedback?.correctText}
         correctAnswerImageUrl={feedback?.correctImageUrl}
         explanation={feedback?.explanation}

@@ -58,11 +58,12 @@ import {
   HintCallout,
   PowerEffectsOverlay,
   QuestionAuraLayer,
+  TrapCallout,
   usePowerVfx,
 } from '@/components/impacto-play/PowerEffectsOverlay'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import {
   MAX_ENERGY,
   MAX_POWERS_PER_MATCH,
@@ -70,8 +71,9 @@ import {
   calcComboMultiplier,
   calcEnergyGain,
   calcTotalDetailed,
+  computeRestorableFenixStreak,
 } from '@/lib/impacto-play/scoring'
-import { PLAY_THEMES, type PlayAnswerData, type PlayPowerType } from '@/lib/impacto-play/types'
+import { PLAY_POWERS, PLAY_THEMES, type PlayAnswerData, type PlayPowerType } from '@/lib/impacto-play/types'
 
 const SHAPES = ['▲', '◆', '●', '■', '★']
 const DIFFICULTY_LABELS: Record<string, { label: string; cls: string }> = {
@@ -138,6 +140,7 @@ function TurnDuelGameInner() {
 
   // Live Cockpit Match States
   const [qIdx, setQIdx] = useState(0)
+  const [questionDuration, setQuestionDuration] = useState(TIME_PER_QUESTION)
   const [timeLeft, setTimeLeft] = useState(TIME_PER_QUESTION)
   const [maxTimeForQ, setMaxTimeForQ] = useState(TIME_PER_QUESTION)
   const [locked, setLocked] = useState(false)
@@ -159,7 +162,12 @@ function TurnDuelGameInner() {
   const [turboRemaining, setTurboRemaining] = useState(0)
   const [secondChanceArmed, setSecondChanceArmed] = useState(false)
   const [burnBonusPct, setBurnBonusPct] = useState(0)
+  const [maxBetActive, setMaxBetActive] = useState(false)
+  const [lightningReflexActive, setLightningReflexActive] = useState(false)
+  const [fenixActive, setFenixActive] = useState(false)
   const [eliminatedIds, setEliminatedIds] = useState<string[]>([])
+  const [trapOptionId, setTrapOptionId] = useState<string | null>(null)
+  const [trapReason, setTrapReason] = useState<string | null>(null)
   const [hintText, setHintText] = useState<string | null>(null)
   const [reserveUsed, setReserveUsed] = useState(false)
 
@@ -167,6 +175,10 @@ function TurnDuelGameInner() {
   const [feedbackState, setFeedbackState] = useState<{
     type: FeedbackType
     shieldAbsorbed: boolean
+    maxBetActive?: boolean
+    maxBetLost?: boolean
+    lightningReflexActive?: boolean
+    fenixRestoredFrom?: number
     correctAnswerText: string
     correctAnswerImageUrl?: string
     explanation: string
@@ -224,8 +236,12 @@ function TurnDuelGameInner() {
     setChallengerProfile(json.challengerProfile || null)
     setChallengedProfile(json.challengedProfile || null)
     setRewardsConfig(json.rewards || null)
+    const tPerQ = Math.max(10, Math.min(60, Number(json.timePerQuestion || TIME_PER_QUESTION)))
+    setQuestionDuration(tPerQ)
 
     if (!preserveActiveMatch && d && qs.length > 0) {
+      setTimeLeft(tPerQ)
+      setMaxTimeForQ(tPerQ)
       const amChallenger = d.challenger_id === pid
       const myAns: PlayAnswerData[] = (amChallenger ? d.challenger_answer_data : d.challenged_answer_data) || []
       const doneCount = myAns.length
@@ -388,17 +404,22 @@ function TurnDuelGameInner() {
     duelTimeoutSentKeyRef.current = ''
     setHintText(null)
     setEliminatedIds([])
+    setTrapOptionId(null)
+    setTrapReason(null)
     setShieldActive(false)
     setSecondChanceArmed(false)
     setBurnBonusPct(0)
+    setMaxBetActive(false)
+    setLightningReflexActive(false)
+    setFenixActive(false)
     setFreezePaused(false)
     setSelectedId(null)
     setRevealedCorrectId(null)
     setFeedbackState(null)
     setLastUsedPower(undefined)
-    setTimeLeft(TIME_PER_QUESTION)
-    setMaxTimeForQ(TIME_PER_QUESTION)
-  }, [clearFreezeTimer, clearTimeoutSubmitDelay])
+    setTimeLeft(questionDuration)
+    setMaxTimeForQ(questionDuration)
+  }, [clearFreezeTimer, clearTimeoutSubmitDelay, questionDuration])
 
   const handleAnswer = useCallback(
     async (optionId: string) => {
@@ -417,8 +438,8 @@ function TurnDuelGameInner() {
 
       const timeUsed =
         optionId === 'timeout_skip'
-          ? TIME_PER_QUESTION
-          : Math.max(1, Math.min(TIME_PER_QUESTION, maxTimeForQ - timeLeft))
+          ? questionDuration
+          : Math.max(1, Math.min(questionDuration, maxTimeForQ - timeLeft))
 
       try {
         const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
@@ -433,6 +454,9 @@ function TurnDuelGameInner() {
             shieldActive,
             secondChanceArmed,
             burnBonusPct,
+            maxBetActive,
+            lightningReflexActive,
+            fenixActive,
             powerUsed: lastUsedPower,
           }),
         })
@@ -452,7 +476,10 @@ function TurnDuelGameInner() {
           return
         }
 
-        if (json.isCorrect) {
+        if (json.maxBetLost) {
+          setEnergy(0)
+          playSfx.maxBetLost()
+        } else if (json.isCorrect) {
           playSfx.correct(json.newStreak || 1)
           const gain = calcEnergyGain(json.newStreak, turboRemaining > 0)
           setEnergy(e => Math.min(MAX_ENERGY, e + gain))
@@ -479,6 +506,10 @@ function TurnDuelGameInner() {
         setFeedbackState({
           type: optionId === 'timeout_skip' ? 'timeout' : json.isCorrect ? 'correct' : 'wrong',
           shieldAbsorbed: Boolean(json.shieldAbsorbed),
+          maxBetActive: Boolean(json.maxBetActive),
+          maxBetLost: Boolean(json.maxBetLost),
+          lightningReflexActive: Boolean(json.lightningReflexActive),
+          fenixRestoredFrom: Number(json.fenixRestoredFrom || 0),
           correctAnswerText: json.correctOptionText || '',
           correctAnswerImageUrl: json.correctOptionImageUrl,
           explanation: json.explanation || '',
@@ -496,6 +527,9 @@ function TurnDuelGameInner() {
     },
     [
       burnBonusPct,
+      maxBetActive,
+      lightningReflexActive,
+      fenixActive,
       duelId,
       eliminatedIds,
       introActive,
@@ -506,6 +540,7 @@ function TurnDuelGameInner() {
       maxTimeForQ,
       myTurnDone,
       qIdx,
+      questionDuration,
       alunoId,
       withPlayContext,
       questions,
@@ -584,25 +619,38 @@ function TurnDuelGameInner() {
     if (Array.isArray(duel?.allowed_powers)) {
       return duel.allowed_powers.filter((p: any) => ALL_PLAY_POWER_IDS.includes(p))
     }
-    return ALL_PLAY_POWER_IDS
+    return DEFAULT_ENABLED_POWER_IDS
   }, [duel])
+
+  const myRecordedAnswers: PlayAnswerData[] = useMemo(() => {
+    const raw = isChallenger ? duel?.challenger_answer_data : duel?.challenged_answer_data
+    return Array.isArray(raw) ? raw : []
+  }, [duel?.challenged_answer_data, duel?.challenger_answer_data, isChallenger])
+
+  const fenixRestoreStreak = useMemo(
+    () => computeRestorableFenixStreak(myRecordedAnswers, streak),
+    [myRecordedAnswers, streak]
+  )
 
   const activatePower = async (powerId: PlayPowerType) => {
     const q = questions[qIdx]
     if (!q || !duelAllowedPowers.includes(powerId) || introActive || locked || feedbackState || myTurnDone || isReadOnly || isTimeExpired) return
     if (usedPowers.includes(powerId) || usedPowers.length >= MAX_POWERS_PER_MATCH) return
 
-    const powerCosts: Record<PlayPowerType, number> = {
-      shield: 1,
-      dica: 2,
-      freeze: 2,
-      turbo: 1,
-      swap: 3,
-      eliminate: 3,
-      segunda_chance: 3,
-      queima: 2,
+    if (powerId === 'fenix' && fenixRestoreStreak < 2) {
+      toast.info('🐦‍🔥 Fênix disponível apenas após perder um combo ≥ 2.')
+      return
     }
-    const cost = powerCosts[powerId] ?? 1
+    if (powerId === 'aposta_maxima' && (shieldActive || secondChanceArmed)) {
+      toast.info('🎯 Aposta Máxima não pode ser combinada com Escudo ou 2ª Chance!')
+      return
+    }
+    if ((powerId === 'shield' || powerId === 'segunda_chance') && maxBetActive) {
+      toast.info('🎯 Aposta Máxima ativa: defesas bloqueadas nesta questão!')
+      return
+    }
+
+    const cost = PLAY_POWERS[powerId]?.cost ?? 1
     if (energy < cost) {
       toast.error(`Energia insuficiente (${energy}/${cost} ⚡)`)
       return
@@ -666,6 +714,58 @@ function TurnDuelGameInner() {
         return
       }
 
+      if (powerId === 'aposta_maxima') {
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setMaxBetActive(true)
+        playSfx.powerMaxBet()
+        triggerPowerVfx('aposta_maxima')
+        return
+      }
+
+      if (powerId === 'reflexo_relampago') {
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setLightningReflexActive(true)
+        playSfx.powerBulletTime()
+        triggerPowerVfx('reflexo_relampago')
+        return
+      }
+
+      if (powerId === 'fenix') {
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setFenixActive(true)
+        playSfx.powerPhoenix()
+        triggerPowerVfx('fenix')
+        return
+      }
+
+      if (powerId === 'detector_pegadinha') {
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'power_trap',
+            questionId: q.id,
+            excludeOptionIds: eliminatedIds,
+          }),
+        })
+        const json = await res.json()
+        if (!res.ok || !json.trapOptionId) throw new Error(json.error || 'Erro ao analisar pegadinha')
+        setEnergy(e => Math.max(0, e - cost))
+        setUsedPowers(p => [...p, powerId])
+        setLastUsedPower(powerId)
+        setTrapOptionId(json.trapOptionId)
+        setTrapReason(json.trapReason || 'Cuidado: essa alternativa é uma pegadinha comum.')
+        playSfx.powerTrapRadar()
+        triggerPowerVfx('detector_pegadinha')
+        return
+      }
+
       if (powerId === 'dica') {
         const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
@@ -690,7 +790,7 @@ function TurnDuelGameInner() {
           body: JSON.stringify({
             action: 'power_eliminate',
             questionId: q.id,
-            excludeOptionIds: eliminatedIds,
+            excludeOptionIds: Array.from(new Set([...eliminatedIds, ...(trapOptionId ? [trapOptionId] : [])])),
           }),
         })
         const json = await res.json()
@@ -723,8 +823,10 @@ function TurnDuelGameInner() {
         setQuestions(prev => prev.map((item, idx) => (idx === qIdx ? json.replacementQuestion : item)))
         setHintText(null)
         setEliminatedIds([])
-        setTimeLeft(TIME_PER_QUESTION)
-        setMaxTimeForQ(TIME_PER_QUESTION)
+        setTrapOptionId(null)
+        setTrapReason(null)
+        setTimeLeft(questionDuration)
+        setMaxTimeForQ(questionDuration)
         setFreezePaused(false)
         playSfx.power()
         triggerPowerVfx('swap')
@@ -741,8 +843,20 @@ function TurnDuelGameInner() {
     if (turboRemaining > 0) list.push('turbo')
     if (secondChanceArmed) list.push('segunda_chance')
     if (burnBonusPct > 0) list.push('queima')
+    if (maxBetActive) list.push('aposta_maxima')
+    if (lightningReflexActive) list.push('reflexo_relampago')
+    if (fenixActive) list.push('fenix')
     return list
-  }, [burnBonusPct, freezePaused, secondChanceArmed, shieldActive, turboRemaining])
+  }, [
+    burnBonusPct,
+    fenixActive,
+    freezePaused,
+    lightningReflexActive,
+    maxBetActive,
+    secondChanceArmed,
+    shieldActive,
+    turboRemaining,
+  ])
 
   const themeObj = PLAY_THEMES.find(t => t.id === duel?.theme) || PLAY_THEMES[0]
   const diffMeta = DIFFICULTY_LABELS[duel?.difficulty || 'medium'] || DIFFICULTY_LABELS.medium
@@ -964,6 +1078,12 @@ function TurnDuelGameInner() {
                 <span className="text-slate-300">{diffMeta.label}</span>
                 <span className="opacity-35">•</span>
                 <span className="text-cyan-300 font-black">{duel.question_count} questões</span>
+                {duel.auto_balance === true && duel.auto_balance_grade && (
+                  <>
+                    <span className="opacity-35">•</span>
+                    <span className="text-cyan-200 font-bold">⚖️ {duel.auto_balance_grade}</span>
+                  </>
+                )}
               </span>
             </div>
 
@@ -1003,6 +1123,12 @@ function TurnDuelGameInner() {
               <span className="text-slate-300">{diffMeta.label}</span>
               <span className="opacity-35">•</span>
               <span className="text-cyan-300 font-black">{duel.question_count} questões</span>
+              {duel.auto_balance === true && duel.auto_balance_grade && (
+                <>
+                  <span className="opacity-35">•</span>
+                  <span className="text-cyan-200 font-bold">⚖️ {duel.auto_balance_grade}</span>
+                </>
+              )}
             </span>
 
             <button
@@ -1512,11 +1638,18 @@ function TurnDuelGameInner() {
         turboRemaining={turboRemaining}
         burnBonusPct={burnBonusPct}
         secondChanceArmed={secondChanceArmed}
+        maxBetActive={maxBetActive}
+        lightningReflexActive={lightningReflexActive}
+        fenixActive={fenixActive}
       />
 
       <AnswerFeedbackOverlay
         feedback={feedbackState?.type || null}
         shieldAbsorbed={feedbackState?.shieldAbsorbed}
+        maxBetActive={feedbackState?.maxBetActive}
+        maxBetLost={feedbackState?.maxBetLost}
+        lightningReflexActive={feedbackState?.lightningReflexActive}
+        fenixRestoredFrom={feedbackState?.fenixRestoredFrom}
         correctAnswerText={feedbackState?.correctAnswerText}
         correctAnswerImageUrl={feedbackState?.correctAnswerImageUrl}
         explanation={feedbackState?.explanation}
@@ -1647,6 +1780,8 @@ function TurnDuelGameInner() {
               activePowers={activePowersList}
               disabledAll={introActive || locked || Boolean(feedbackState) || isTimeExpired}
               hasReserve={hasReserve && !reserveUsed}
+              fenixEligible={fenixRestoreStreak >= 2}
+              fenixRestoreStreak={fenixRestoreStreak}
               allowedPowerIds={duelAllowedPowers}
               variant="rail"
               onActivate={activatePower}
@@ -1656,7 +1791,12 @@ function TurnDuelGameInner() {
 
         {/* Right Battle Stage */}
         <main className="flex flex-col gap-4">
-          <HeroTimerBar timeLeft={timeLeft} maxTime={maxTimeForQ} freezeActive={freezePaused} />
+          <HeroTimerBar
+            timeLeft={timeLeft}
+            maxTime={maxTimeForQ}
+            freezeActive={freezePaused}
+            lightningReflexActive={lightningReflexActive}
+          />
 
           {/* Mobile Power Bar */}
           <div className="lg:hidden play-card rounded-2xl p-3.5 border border-white/12">
@@ -1677,6 +1817,8 @@ function TurnDuelGameInner() {
               activePowers={activePowersList}
               disabledAll={introActive || locked || Boolean(feedbackState) || isTimeExpired}
               hasReserve={hasReserve && !reserveUsed}
+              fenixEligible={fenixRestoreStreak >= 2}
+              fenixRestoreStreak={fenixRestoreStreak}
               allowedPowerIds={duelAllowedPowers}
               variant="bar"
               onActivate={activatePower}
@@ -1699,6 +1841,9 @@ function TurnDuelGameInner() {
                 burnBonusPct={burnBonusPct}
                 turboRemaining={turboRemaining}
                 secondChanceAvailable={secondChanceArmed}
+                maxBetActive={maxBetActive}
+                lightningReflexActive={lightningReflexActive}
+                fenixActive={fenixActive}
               />
 
               {/* Watermark Index */}
@@ -1732,6 +1877,10 @@ function TurnDuelGameInner() {
                   burnBonusPct={burnBonusPct}
                   turboRemaining={turboRemaining}
                   secondChanceAvailable={secondChanceArmed}
+                  maxBetActive={maxBetActive}
+                  lightningReflexActive={lightningReflexActive}
+                  fenixActive={fenixActive}
+                  fenixRestoreStreak={fenixRestoreStreak}
                 />
 
                 <QuestionStemWithImages
@@ -1746,6 +1895,13 @@ function TurnDuelGameInner() {
               {hintText && (
                 <div className="relative z-20">
                   <HintCallout hintText={hintText} />
+                </div>
+              )}
+
+              {/* Trap Detector Callout if activated */}
+              {trapReason && (
+                <div className="relative z-20">
+                  <TrapCallout trapReason={trapReason} />
                 </div>
               )}
 
@@ -1785,6 +1941,7 @@ function TurnDuelGameInner() {
                         shape={SHAPES[idx % 5]}
                         disabled={introActive || locked || isTimeExpired}
                         isEliminated={isEliminated}
+                        isTrapDetected={trapOptionId === opt.id}
                         isSelected={isSelected}
                         isCorrect={isCorrectOpt}
                         showResult={showResult}

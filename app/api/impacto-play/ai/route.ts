@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { generateQuestionsWithGeminiDetailed, gradeToYear } from '@/lib/impacto-play/questionEngine'
-import { isNearDuplicateQuestion, normalizeQuestionFingerprint } from '@/lib/impacto-play/questionSelection'
+import { getSafeGradeCycleBounds, isNearDuplicateQuestion, normalizeQuestionFingerprint } from '@/lib/impacto-play/questionSelection'
+import { evaluateQuestionReadability, normalizeTargetAnswer } from '@/lib/impacto-play/questionReadability'
 import { PLAY_THEMES, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -83,6 +84,9 @@ export async function POST(request: Request) {
 
     if (saveToBank && aiRes.questions.length > 0) {
       const gradeYear = gradeToYear(grade)
+      const bounds = getSafeGradeCycleBounds(gradeYear)
+      const gMin = Math.max(bounds.min, gradeYear - 1)
+      const gMax = Math.min(bounds.max, gradeYear + 1)
       for (const gq of aiRes.questions) {
         if (isNearDuplicateQuestion(gq.questionText, existingFingerprints, existingTokenSets)) {
           continue
@@ -90,29 +94,54 @@ export async function POST(request: Request) {
         const fp = normalizeQuestionFingerprint(gq.questionText)
         existingFingerprints.add(fp)
 
-        const { data: saved } = await sb
+        const audit = evaluateQuestionReadability({
+          questionText: gq.questionText,
+          options: gq.options,
+          gradeMin: gMin,
+          gradeMax: gMax,
+        })
+        const basePayload = {
+          theme,
+          subtopic: gq.subtopic || (topic ? String(topic).trim().slice(0, 120) : null),
+          disciplina_nome: resolvedDisciplina,
+          grade_min: gMin,
+          grade_max: gMax,
+          difficulty,
+          question_text: gq.questionText,
+          options: gq.options,
+          hint: gq.hint,
+          explanation: gq.explanation,
+          tags: topic ? [String(topic).trim()] : [],
+          origin: 'ai',
+          created_by: dbUser?.id || null,
+          is_active: true,
+        }
+
+        let saveRes = await sb
           .from('play_question_bank')
           .upsert(
             {
-              theme,
-              subtopic: topic ? String(topic).trim().slice(0, 120) : null,
-              disciplina_nome: resolvedDisciplina,
-              grade_min: Math.max(1, gradeYear - 1),
-              grade_max: Math.min(12, gradeYear + 1),
-              difficulty,
-              question_text: gq.questionText,
-              options: gq.options,
-              hint: gq.hint,
-              explanation: gq.explanation,
-              tags: topic ? [String(topic).trim()] : [],
-              origin: 'ai',
-              created_by: dbUser?.id || null,
-              is_active: true,
+              ...basePayload,
+              concept_tag: gq.conceptTag || null,
+              target_answer_norm: normalizeTargetAnswer(gq.options) || null,
+              bloom_level: gq.bloomLevel || 'understand',
+              grade_verified: true,
+              is_concise: audit.isConcise,
             },
             { onConflict: 'question_text' }
           )
           .select('*')
           .single()
+
+        if (saveRes.error) {
+          saveRes = await sb
+            .from('play_question_bank')
+            .upsert(basePayload, { onConflict: 'question_text' })
+            .select('*')
+            .single()
+        }
+
+        const saved = saveRes.data
         if (saved?.id) {
           savedIds.push(saved.id)
           savedQuestions.push(saved)

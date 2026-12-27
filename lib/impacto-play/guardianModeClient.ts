@@ -7,6 +7,8 @@ import { apiFetch } from '@/lib/api/apiClient'
 import { getAgendaDigitalDestination, isFamilyOrStudent } from '@/lib/auth/moduleRouting'
 
 export const GUARDIAN_MODE_CHANGE_EVENT = 'impacto-play:guardian-mode-change'
+export const GUARDIAN_PLAY_COOKIE = 'impacto_play_guardian_play_v2'
+export const LEGACY_GUARDIAN_PLAY_COOKIE = 'impacto_play_guardian_play_aluno'
 export const GUARDIAN_CONTEXT_COOKIE = 'impacto_play_guardian_context_aluno'
 export const MIRROR_MODE_COOKIE = 'impacto_play_mirror_mode'
 export const MIRROR_ALUNO_COOKIE = 'impacto_play_mirror_aluno'
@@ -84,12 +86,18 @@ function writeClientCookie(name: string, value: string, maxAgeSeconds = 60 * 60 
     deleteClientCookie(name)
     return
   }
-  document.cookie = `${name}=${encodeURIComponent(clean)}; path=/; max-age=${maxAgeSeconds}; SameSite=Lax`
+  const securePart = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : ''
+  document.cookie = `${name}=${encodeURIComponent(clean)}; path=/; max-age=${maxAgeSeconds}; SameSite=Lax${securePart}`
 }
 
 function deleteClientCookie(name: string): void {
   if (typeof document === 'undefined') return
+  const securePart = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : ''
+  document.cookie = `${name}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${securePart}`
   document.cookie = `${name}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax`
+  if (readClientCookie(name)) {
+    document.cookie = `${name}=off; path=/; max-age=${60 * 60 * 12}; SameSite=Lax${securePart}`
+  }
 }
 
 export function readPlayFamilyContextCookie(): string {
@@ -128,7 +136,22 @@ export function writePlayMirrorCookies(params: {
 
 export function clearPlayFamilyContextCookie(): void {
   deleteClientCookie(GUARDIAN_CONTEXT_COOKIE)
+  deleteClientCookie(GUARDIAN_PLAY_COOKIE)
+  deleteClientCookie(LEGACY_GUARDIAN_PLAY_COOKIE)
   clearPlayMirrorCookies()
+}
+
+export function isStudentOnlyPlayRoute(pathname?: string | null): boolean {
+  if (!pathname) return false
+  return (
+    pathname === '/impacto-play/solo' ||
+    pathname.startsWith('/impacto-play/solo/') ||
+    pathname === '/impacto-play/avatar' ||
+    pathname.startsWith('/impacto-play/avatar/') ||
+    pathname === '/impacto-play/arena' ||
+    pathname.startsWith('/impacto-play/arena/') ||
+    pathname.startsWith('/impacto-play/duelos/')
+  )
 }
 
 export function resolvePlayMirrorState(
@@ -433,6 +456,17 @@ export async function setGuardianPlayMode(params: {
   const detail: GuardianModeChangeDetail = {
     enabled: Boolean(json.enabled),
     alunoId: json.alunoId ? String(json.alunoId) : null,
+  }
+
+  if (detail.enabled && detail.alunoId) {
+    writeClientCookie(GUARDIAN_PLAY_COOKIE, detail.alunoId)
+    writeClientCookie(GUARDIAN_CONTEXT_COOKIE, detail.alunoId)
+  } else {
+    deleteClientCookie(GUARDIAN_PLAY_COOKIE)
+    deleteClientCookie(LEGACY_GUARDIAN_PLAY_COOKIE)
+    if (params.alunoId) {
+      writeClientCookie(GUARDIAN_CONTEXT_COOKIE, params.alunoId)
+    }
   }
 
   if (typeof window !== 'undefined') {

@@ -23,6 +23,10 @@ export type PlayPowerType =
   | 'eliminate'
   | 'segunda_chance'
   | 'queima'
+  | 'aposta_maxima'
+  | 'reflexo_relampago'
+  | 'fenix'
+  | 'detector_pegadinha'
 
 export type PlayRoomMode = '1v1' | '2v2' | 'classroom'
 
@@ -78,6 +82,9 @@ export interface PlayAnswerData {
   powerUsed?: PlayPowerType
   shieldActivated?: boolean
   energyBurnBonus?: number
+  maxBetActive?: boolean
+  lightningReflexActive?: boolean
+  fenixRestoredFrom?: number
 }
 
 export interface PlayAvatarCompose {
@@ -198,6 +205,7 @@ export const PLAY_POWERS: Record<
     color: string
     glow: string
     cost: number
+    disabledByDefault?: boolean
   }
 > = {
   shield: {
@@ -279,6 +287,50 @@ export const PLAY_POWERS: Record<
     color: '#f97316',
     glow: 'rgba(249,115,22,0.5)',
     cost: 2,
+  },
+  aposta_maxima: {
+    id: 'aposta_maxima',
+    emoji: '🎯',
+    label: 'Aposta Máxima',
+    shortDesc: '2× pontos; errar zera combo e ⚡',
+    desc: 'Dobro ou Nada: +100% de pontos se acertar; se errar, zera o combo e drena toda a energia. Incompatível com defesas.',
+    color: '#f59e0b',
+    glow: 'rgba(245,158,11,0.55)',
+    cost: 4,
+    disabledByDefault: true,
+  },
+  reflexo_relampago: {
+    id: 'reflexo_relampago',
+    emoji: '🌩️',
+    label: 'Reflexo Relâmpago',
+    shortDesc: 'Garante +45 pts de rapidez',
+    desc: 'Bullet Time: trava o bônus máximo de rapidez (+45 pts) na questão, mesmo lendo com calma.',
+    color: '#818cf8',
+    glow: 'rgba(129,140,248,0.52)',
+    cost: 2,
+    disabledByDefault: true,
+  },
+  fenix: {
+    id: 'fenix',
+    emoji: '🐦‍🔥',
+    label: 'Fênix',
+    shortDesc: 'Restaura seu último combo perdido',
+    desc: 'Ressurge das cinzas restaurando a maior sequência (≥ 2) perdida nesta partida ao acertar.',
+    color: '#fb7185',
+    glow: 'rgba(251,113,133,0.55)',
+    cost: 3,
+    disabledByDefault: true,
+  },
+  detector_pegadinha: {
+    id: 'detector_pegadinha',
+    emoji: '🧲',
+    label: 'Detector de Pegadinha',
+    shortDesc: 'Aponta 1 pegadinha e explica o erro',
+    desc: 'Radar IA marca 1 alternativa armadilha específica e explica em 1 frase curta por que ela está errada.',
+    color: '#10b981',
+    glow: 'rgba(16,185,129,0.5)',
+    cost: 2,
+    disabledByDefault: true,
   },
 }
 

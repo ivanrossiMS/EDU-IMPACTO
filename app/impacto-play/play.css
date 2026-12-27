@@ -835,15 +835,35 @@ dialog.play-dialog.play-dialog-xl {
 }
 
 .play-hub-hero-telemetry {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+  font-size: 0.6875rem;
+  line-height: 1.1;
 }
 
-@container hub-center (min-width: 390px) {
+.play-hub-telemetry-label-full {
+  display: none;
+}
+
+.play-hub-telemetry-label-short {
+  display: inline;
+}
+
+@container hub-center (min-width: 430px) {
   .play-hub-hero-telemetry {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.55rem;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+  }
+
+  .play-hub-telemetry-label-full {
+    display: inline;
+  }
+
+  .play-hub-telemetry-label-short {
+    display: none;
   }
 }
 

@@ -10,6 +10,8 @@ export interface ScoreCalculationProps {
   streakBonus?: number
   comboMultiplier?: number
   burnBonusPct?: number
+  maxBetActive?: boolean
+  lightningReflexActive?: boolean
   streakCount?: number
   showFormula?: boolean
   compact?: boolean
@@ -24,6 +26,7 @@ export const ScoreFormulaNote: React.FC<{
   streakBonus?: number
   comboMultiplier?: number
   burnBonusPct?: number
+  maxBetActive?: boolean
   compact?: boolean
 }> = ({
   pointsEarned,
@@ -31,6 +34,7 @@ export const ScoreFormulaNote: React.FC<{
   streakBonus,
   comboMultiplier,
   burnBonusPct,
+  maxBetActive = false,
   compact = false,
 }) => {
   const breakdown = buildQuestionScoreBreakdown({
@@ -39,6 +43,7 @@ export const ScoreFormulaNote: React.FC<{
     streakBonus,
     comboMultiplier,
     burnBonusPct,
+    maxBetActive,
   })
 
   if (!breakdown) return null
@@ -74,6 +79,8 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
   streakBonus,
   comboMultiplier,
   burnBonusPct,
+  maxBetActive = false,
+  lightningReflexActive = false,
   streakCount = 0,
   showFormula = true,
   compact = false,
@@ -84,6 +91,7 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
     streakBonus,
     comboMultiplier,
     burnBonusPct,
+    maxBetActive,
   })
 
   if (!breakdown) return null
@@ -105,9 +113,14 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
 
         {breakdown.speedBonus > 0 && (
           <li
-            className={`${chipPadding} rounded-xl bg-cyan-500/20 border border-cyan-400/45 font-black text-cyan-200 inline-flex items-center gap-1 tabular-nums`}
+            className={`${chipPadding} rounded-xl ${
+              lightningReflexActive
+                ? 'bg-indigo-500/22 border-indigo-400/50 text-indigo-200'
+                : 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200'
+            } border font-black inline-flex items-center gap-1 tabular-nums`}
           >
-            <Zap size={12} aria-hidden="true" /> Rapidez +{breakdown.speedBonus}
+            <Zap size={12} aria-hidden="true" />{' '}
+            {lightningReflexActive ? 'Reflexo Relâmpago' : 'Rapidez'} +{breakdown.speedBonus}
           </li>
         )}
 
@@ -132,11 +145,17 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
 
         {breakdown.burnBonusPoints > 0 && (
           <li
-            className={`${chipPadding} rounded-xl bg-rose-500/20 border border-rose-400/45 font-black text-rose-200 inline-flex items-center gap-1 tabular-nums`}
+            className={`${chipPadding} rounded-xl ${
+              breakdown.maxBetActive
+                ? 'bg-amber-500/25 border-amber-300/60 text-amber-100'
+                : 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+            } border font-black inline-flex items-center gap-1 tabular-nums`}
           >
             <Sparkles size={12} aria-hidden="true" />
-            Supernova{breakdown.burnBonusPct > 0 ? ` +${breakdown.burnBonusPct}%` : ''} (+
-            {breakdown.burnBonusPoints})
+            {breakdown.maxBetActive
+              ? 'Aposta Máxima 2×'
+              : `Supernova${breakdown.burnBonusPct > 0 ? ` +${breakdown.burnBonusPct}%` : ''}`}{' '}
+            (+{breakdown.burnBonusPoints})
           </li>
         )}
       </ul>
@@ -148,6 +167,7 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
           streakBonus={streakBonus}
           comboMultiplier={comboMultiplier}
           burnBonusPct={burnBonusPct}
+          maxBetActive={maxBetActive}
           compact={compact}
         />
       )}

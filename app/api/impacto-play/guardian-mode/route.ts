@@ -6,6 +6,7 @@ import {
   canStaffMirrorAgenda,
   GUARDIAN_CONTEXT_COOKIE,
   GUARDIAN_PLAY_COOKIE,
+  LEGACY_GUARDIAN_PLAY_COOKIE,
   MIRROR_ALUNO_COOKIE,
   MIRROR_MODE_COOKIE,
   MIRROR_RESP_COOKIE,
@@ -15,6 +16,11 @@ import {
 } from '@/lib/impacto-play/serverAuth'
 
 export const dynamic = 'force-dynamic'
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+  Pragma: 'no-cache',
+}
 
 function clearMirrorCookies(res: NextResponse) {
   for (const name of [MIRROR_MODE_COOKIE, MIRROR_ALUNO_COOKIE, MIRROR_RESP_COOKIE]) {
@@ -30,6 +36,13 @@ function clearMirrorCookies(res: NextResponse) {
 
 function clearGuardianCookies(res: NextResponse, opts?: { keepFamilyContext?: boolean; keepMirror?: boolean }) {
   res.cookies.set(GUARDIAN_PLAY_COOKIE, '', {
+    httpOnly: false,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
+  })
+  res.cookies.set(LEGACY_GUARDIAN_PLAY_COOKIE, '', {
     httpOnly: true,
     sameSite: 'lax',
     path: '/',
@@ -60,19 +73,32 @@ export async function GET(request: Request) {
   const cfg = await getImpactoPlayConfig()
   const guardianAccessEnabled = Boolean(cfg.rules.guardianAccessEnabled)
 
-  const res = NextResponse.json({
-    isGuardianUser: Boolean(actor.isGuardianUser),
-    isGuardianPlayMode: Boolean(actor.isGuardianPlayMode),
-    isGuardianReadOnly: Boolean(actor.isGuardianReadOnly),
-    guardianAccessEnabled,
-    activeAlunoId: actor.alunoId || actor.playerId,
-    displayName: actor.displayName,
-    linkedStudents: actor.linkedStudents || [],
-    isMirrorSession: Boolean(actor.isMirrorSession),
-    mirrorTarget: actor.mirrorTarget || null,
-    mirrorGuardianId: actor.mirrorGuardianId || null,
-    mirrorGuardianName: actor.mirrorGuardianName || null,
-  })
+  const res = NextResponse.json(
+    {
+      isGuardianUser: Boolean(actor.isGuardianUser),
+      isGuardianPlayMode: Boolean(actor.isGuardianPlayMode),
+      isGuardianReadOnly: Boolean(actor.isGuardianReadOnly),
+      guardianAccessEnabled,
+      activeAlunoId: actor.alunoId || actor.playerId,
+      displayName: actor.displayName,
+      linkedStudents: actor.linkedStudents || [],
+      isMirrorSession: Boolean(actor.isMirrorSession),
+      mirrorTarget: actor.mirrorTarget || null,
+      mirrorGuardianId: actor.mirrorGuardianId || null,
+      mirrorGuardianName: actor.mirrorGuardianName || null,
+    },
+    { headers: NO_CACHE_HEADERS }
+  )
+
+  if (!actor.isGuardianPlayMode && parseCookieValue(request.headers.get('cookie'), LEGACY_GUARDIAN_PLAY_COOKIE)) {
+    res.cookies.set(LEGACY_GUARDIAN_PLAY_COOKIE, '', {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 0,
+      expires: new Date(0),
+    })
+  }
 
   if (forceStaffEntry && actor.isStaff) {
     clearGuardianCookies(res)
@@ -133,7 +159,7 @@ export async function POST(request: Request) {
 
   // Limpeza explícita do contexto familiar/espelho ao sair ou entrar como colaborador pela seleção de módulo
   if (body?.clearContext || body?.clearMirror) {
-    const res = NextResponse.json({ success: true, cleared: true })
+    const res = NextResponse.json({ success: true, cleared: true }, { headers: NO_CACHE_HEADERS })
     clearGuardianCookies(res)
     return res
   }
@@ -167,26 +193,25 @@ export async function POST(request: Request) {
       familyScope.responsavelIds.size > 0 && (isStaff || String(cargo).toLowerCase() !== 'aluno')
   }
 
-  if (!isGuardian || allowedAlunoIds.length === 0) {
-    return NextResponse.json({ error: 'Perfil de responsável não identificado.' }, { status: 403 })
-  }
-
   const enabled = Boolean(body?.enabled)
   const requestedAlunoId = String(body?.alunoId || '').trim()
-  const targetAlunoId =
-    requestedAlunoId && allowedAlunoIds.includes(requestedAlunoId)
-      ? requestedAlunoId
-      : allowedAlunoIds[0]
 
   if (!enabled) {
-    const res = NextResponse.json({
-      success: true,
-      enabled: false,
-      alunoId: requestedAlunoId && allowedAlunoIds.includes(requestedAlunoId) ? requestedAlunoId : null,
-    })
+    const validAlunoId =
+      requestedAlunoId && allowedAlunoIds.includes(requestedAlunoId)
+        ? requestedAlunoId
+        : allowedAlunoIds[0] || null
+    const res = NextResponse.json(
+      {
+        success: true,
+        enabled: false,
+        alunoId: validAlunoId,
+      },
+      { headers: NO_CACHE_HEADERS }
+    )
     clearGuardianCookies(res, { keepFamilyContext: true, keepMirror: isMirroredGuardian })
-    if (requestedAlunoId && allowedAlunoIds.includes(requestedAlunoId)) {
-      res.cookies.set(GUARDIAN_CONTEXT_COOKIE, requestedAlunoId, {
+    if (validAlunoId) {
+      res.cookies.set(GUARDIAN_CONTEXT_COOKIE, validAlunoId, {
         httpOnly: false,
         sameSite: 'lax',
         path: '/',
@@ -196,24 +221,43 @@ export async function POST(request: Request) {
     return res
   }
 
+  if (!isGuardian || allowedAlunoIds.length === 0) {
+    return NextResponse.json({ error: 'Perfil de responsável não identificado.' }, { status: 403, headers: NO_CACHE_HEADERS })
+  }
+
+  const targetAlunoId =
+    requestedAlunoId && allowedAlunoIds.includes(requestedAlunoId)
+      ? requestedAlunoId
+      : allowedAlunoIds[0]
+
   const cfg = await getImpactoPlayConfig()
   if (!cfg.rules.guardianAccessEnabled) {
     return NextResponse.json(
       { error: 'O acesso da família ao Impacto Play está temporariamente pausado pela coordenação.' },
-      { status: 403 }
+      { status: 403, headers: NO_CACHE_HEADERS }
     )
   }
 
-  const res = NextResponse.json({
-    success: true,
-    enabled: true,
-    alunoId: targetAlunoId,
-  })
+  const res = NextResponse.json(
+    {
+      success: true,
+      enabled: true,
+      alunoId: targetAlunoId,
+    },
+    { headers: NO_CACHE_HEADERS }
+  )
   res.cookies.set(GUARDIAN_PLAY_COOKIE, targetAlunoId, {
-    httpOnly: true,
+    httpOnly: false,
     sameSite: 'lax',
     path: '/',
     maxAge: 60 * 60 * 12,
+  })
+  res.cookies.set(LEGACY_GUARDIAN_PLAY_COOKIE, '', {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
   })
   res.cookies.set(GUARDIAN_CONTEXT_COOKIE, targetAlunoId, {
     httpOnly: false,

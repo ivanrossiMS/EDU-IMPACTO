@@ -46,6 +46,7 @@ import {
   buildPlayRouteWithContext,
   clearPlayFamilyContextCookie,
   fetchGuardianPlayMode,
+  isStudentOnlyPlayRoute,
   resolveClientPlayFamilyContext,
   setGuardianPlayMode,
   writePlayFamilyContextCookie,
@@ -124,6 +125,7 @@ export function SidebarImpactoPlay() {
 
   const lastTelemetryFetchRef = useRef<{ at: number; key: string }>({ at: 0, key: '' })
   const inflightTelemetryRef = useRef<Promise<void> | null>(null)
+  const guardianSyncSeqRef = useRef(0)
   const prevPathnameRef = useRef<string>(pathname)
   const realtimeSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const activeMobileLinkRef = useRef<HTMLAnchorElement | null>(null)
@@ -169,6 +171,7 @@ export function SidebarImpactoPlay() {
   )
 
   const syncGuardianStatus = useCallback(async () => {
+    const seq = ++guardianSyncSeqRef.current
     if (!isResponsible) {
       setGuardianStatus(null)
       return
@@ -177,6 +180,7 @@ export function SidebarImpactoPlay() {
       mirrorMode: playCtx.mirrorMode,
       espelharResponsavelId: playCtx.mirrorResponsavelId,
     }).catch(() => null)
+    if (seq !== guardianSyncSeqRef.current) return
     if (status) {
       if (!status.isGuardianUser && !isFamilyOrStudent(currentUser)) {
         clearPlayFamilyContextCookie()
@@ -303,6 +307,7 @@ export function SidebarImpactoPlay() {
     if (!isResponsible || typeof window === 'undefined') return
     const onModeChange = (ev: Event) => {
       const detail = (ev as CustomEvent<GuardianModeChangeDetail>).detail
+      guardianSyncSeqRef.current += 1
       setGuardianStatus(prev =>
         prev
           ? {
@@ -401,11 +406,16 @@ export function SidebarImpactoPlay() {
       if (nextEnable) {
         playSfx.power()
         toast.success(`Visão de aluno ativada! Bora jogar com ${activeStudentFirstName}!`)
+        router.refresh()
       } else {
         playSfx.click()
         toast.info('Visão Família restaurada.')
+        if (isStudentOnlyPlayRoute(pathname)) {
+          router.replace(withAlunoParam('/impacto-play'))
+        } else {
+          router.refresh()
+        }
       }
-      router.refresh()
     } catch (err: any) {
       toast.error(err?.message || 'Não foi possível alternar o modo.')
     } finally {

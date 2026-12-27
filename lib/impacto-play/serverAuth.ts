@@ -11,7 +11,8 @@ import { applyRewardMultiplier, getEffectiveRewardMultipliers, isPlayAdminRole }
 import { getImpactoPlayConfig } from './playConfigServer'
 import type { PlayProfile } from './types'
 
-export const GUARDIAN_PLAY_COOKIE = 'impacto_play_guardian_play_aluno'
+export const GUARDIAN_PLAY_COOKIE = 'impacto_play_guardian_play_v2'
+export const LEGACY_GUARDIAN_PLAY_COOKIE = 'impacto_play_guardian_play_aluno'
 export const GUARDIAN_CONTEXT_COOKIE = 'impacto_play_guardian_context_aluno'
 export const MIRROR_MODE_COOKIE = 'impacto_play_mirror_mode'
 export const MIRROR_ALUNO_COOKIE = 'impacto_play_mirror_aluno'
@@ -330,9 +331,13 @@ export async function resolvePlayActor(req: Request, requestedAlunoId?: string |
   const familyContextCookie = forceStaffEntry
     ? ''
     : String(parseCookieValue(cookieHeader, GUARDIAN_CONTEXT_COOKIE) || '').trim()
-  const cookieAlunoId = forceStaffEntry
+  const rawPlayCookie = forceStaffEntry
     ? ''
     : String(parseCookieValue(cookieHeader, GUARDIAN_PLAY_COOKIE) || '').trim()
+  const cookieAlunoId =
+    rawPlayCookie && !['0', 'false', 'off', 'null', 'undefined'].includes(rawPlayCookie.toLowerCase())
+      ? rawPlayCookie
+      : ''
   const cleanReq = forceStaffEntry ? '' : urlAlunoParam
   const effectiveFamilyRef = cleanReq || familyContextCookie || cookieAlunoId
 

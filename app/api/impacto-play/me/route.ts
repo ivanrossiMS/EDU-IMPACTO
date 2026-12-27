@@ -6,6 +6,7 @@ import {
   getPeriodKey,
   GUARDIAN_CONTEXT_COOKIE,
   GUARDIAN_PLAY_COOKIE,
+  LEGACY_GUARDIAN_PLAY_COOKIE,
   MIRROR_ALUNO_COOKIE,
   MIRROR_MODE_COOKIE,
   MIRROR_RESP_COOKIE,
@@ -23,6 +24,11 @@ import { getTierByWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+  Pragma: 'no-cache',
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const requestedAlunoId = searchParams.get('alunoId')
@@ -37,11 +43,14 @@ export async function GET(request: Request) {
     const playConfigSummary = buildPublicPlayConfigSummary(cfg, isAdmin)
 
     if ((actor.isGuardianUser || actor.isGuardianReadOnly) && !cfg.rules.guardianAccessEnabled) {
-      const res = NextResponse.json({
-        actor,
-        guardianDisabledByAdmin: true,
-        playConfigSummary,
-      })
+      const res = NextResponse.json(
+        {
+          actor,
+          guardianDisabledByAdmin: true,
+          playConfigSummary,
+        },
+        { headers: NO_CACHE_HEADERS }
+      )
       if (actor.alunoId) {
         res.cookies.set(GUARDIAN_CONTEXT_COOKIE, String(actor.alunoId), {
           httpOnly: false,
@@ -67,31 +76,34 @@ export async function GET(request: Request) {
         visibleRooms: enrichedOpenRooms,
       })
 
-      const res = NextResponse.json({
-        actor,
-        profile: null,
-        levelProgress: null,
-        tierInfo: null,
-        playConfigSummary,
-        staffStats: {
-          activeQuestionsCount: Number(activeQuestionsCount || 0),
+      const res = NextResponse.json(
+        {
+          actor,
+          profile: null,
+          levelProgress: null,
+          tierInfo: null,
+          playConfigSummary,
+          staffStats: {
+            activeQuestionsCount: Number(activeQuestionsCount || 0),
+          },
+          missions: [],
+          achievements: [],
+          newlyUnlockedAchievementIds: [],
+          recentDuels: [],
+          openRooms: enrichedOpenRooms,
+          sidebarCounts,
         },
-        missions: [],
-        achievements: [],
-        newlyUnlockedAchievementIds: [],
-        recentDuels: [],
-        openRooms: enrichedOpenRooms,
-        sidebarCounts,
-      })
+        { headers: NO_CACHE_HEADERS }
+      )
       if (forceStaffEntry) {
-        res.cookies.set(GUARDIAN_PLAY_COOKIE, '', {
+        res.cookies.set(LEGACY_GUARDIAN_PLAY_COOKIE, '', {
           httpOnly: true,
           sameSite: 'lax',
           path: '/',
           maxAge: 0,
           expires: new Date(0),
         })
-        for (const cName of [GUARDIAN_CONTEXT_COOKIE, MIRROR_MODE_COOKIE, MIRROR_ALUNO_COOKIE, MIRROR_RESP_COOKIE]) {
+        for (const cName of [GUARDIAN_PLAY_COOKIE, GUARDIAN_CONTEXT_COOKIE, MIRROR_MODE_COOKIE, MIRROR_ALUNO_COOKIE, MIRROR_RESP_COOKIE]) {
           res.cookies.set(cName, '', {
             httpOnly: false,
             sameSite: 'lax',
@@ -161,19 +173,22 @@ export async function GET(request: Request) {
     const levelProgress = getLevelProgress(profile.xp || 0)
     const tierInfo = getTierByWins(profile.duel_wins || 0)
 
-    const res = NextResponse.json({
-      actor,
-      profile,
-      levelProgress,
-      tierInfo,
-      playConfigSummary,
-      missions: activeMissions,
-      achievements: achResult.achievements,
-      newlyUnlockedAchievementIds: achResult.newlyUnlockedIds,
-      recentDuels: recentDuels || [],
-      openRooms,
-      sidebarCounts,
-    })
+    const res = NextResponse.json(
+      {
+        actor,
+        profile,
+        levelProgress,
+        tierInfo,
+        playConfigSummary,
+        missions: activeMissions,
+        achievements: achResult.achievements,
+        newlyUnlockedAchievementIds: achResult.newlyUnlockedIds,
+        recentDuels: recentDuels || [],
+        openRooms,
+        sidebarCounts,
+      },
+      { headers: NO_CACHE_HEADERS }
+    )
 
     if (actor.isGuardianUser && actor.alunoId) {
       res.cookies.set(GUARDIAN_CONTEXT_COOKIE, String(actor.alunoId), {

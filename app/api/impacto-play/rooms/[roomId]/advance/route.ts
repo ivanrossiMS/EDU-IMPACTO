@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { finalizeLiveRoomRewards } from '@/lib/impacto-play/liveRoomRewards'
+import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,16 +54,34 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         .eq('room_id', roomId)
 
       const absent = (players || []).filter((p: any) => !p.has_answered_current && !p.has_forfeit)
+      const { data: currentLiveQ } = await sb
+        .from('play_live_questions')
+        .select('bank_question_id')
+        .eq('room_id', roomId)
+        .eq('sort_order', room.current_question || 0)
+        .maybeSingle()
+
       for (const p of absent) {
         const prev = Array.isArray(p.answer_data) ? p.answer_data : []
-        await sb
-          .from('play_live_players')
-          .update({
-            has_answered_current: true,
-            has_forfeit: true,
-            answer_data: [...prev, { isCorrect: false, pointsEarned: 0, timeout: true, forfeit: true }],
-          })
-          .eq('id', p.id)
+        await Promise.all([
+          sb
+            .from('play_live_players')
+            .update({
+              has_answered_current: true,
+              has_forfeit: true,
+              answer_data: [...prev, { isCorrect: false, pointsEarned: 0, timeout: true, forfeit: true }],
+            })
+            .eq('id', p.id),
+          currentLiveQ?.bank_question_id && p.player_id
+            ? recordQuestionOutcome(sb, {
+                playerId: String(p.player_id),
+                questionId: String(currentLiveQ.bank_question_id),
+                theme: room.theme || 'aleatorio',
+                matchId: room.id,
+                wasCorrect: null,
+              })
+            : Promise.resolve(null),
+        ])
       }
     }
 

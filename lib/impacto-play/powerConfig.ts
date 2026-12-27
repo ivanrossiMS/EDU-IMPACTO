@@ -1,6 +1,6 @@
 import { PLAY_POWERS, type PlayPowerType } from './types'
 
-export const ALL_PLAY_POWER_IDS: PlayPowerType[] = [
+export const DEFAULT_ENABLED_POWER_IDS: PlayPowerType[] = [
   'shield',
   'dica',
   'freeze',
@@ -11,7 +11,7 @@ export const ALL_PLAY_POWER_IDS: PlayPowerType[] = [
   'queima',
 ]
 
-export const CLASSROOM_POWER_IDS: PlayPowerType[] = [
+export const DEFAULT_ENABLED_CLASSROOM_POWER_IDS: PlayPowerType[] = [
   'shield',
   'dica',
   'freeze',
@@ -21,14 +21,40 @@ export const CLASSROOM_POWER_IDS: PlayPowerType[] = [
   'queima',
 ]
 
+export const DISABLED_BY_DEFAULT_POWER_IDS: PlayPowerType[] = [
+  'aposta_maxima',
+  'reflexo_relampago',
+  'fenix',
+  'detector_pegadinha',
+]
+
+export const ALL_PLAY_POWER_IDS: PlayPowerType[] = [
+  ...DEFAULT_ENABLED_POWER_IDS,
+  ...DISABLED_BY_DEFAULT_POWER_IDS,
+]
+
+export const CLASSROOM_POWER_IDS: PlayPowerType[] = [
+  ...DEFAULT_ENABLED_CLASSROOM_POWER_IDS,
+  ...DISABLED_BY_DEFAULT_POWER_IDS,
+]
+
 export const POWER_PRESETS: Array<{
-  id: 'all' | 'defense' | 'score'
+  id: 'default' | 'all' | 'defense' | 'score'
   label: string
   powers: PlayPowerType[]
 }> = [
+  { id: 'default', label: 'Padrão (8)', powers: DEFAULT_ENABLED_POWER_IDS },
   { id: 'all', label: 'Todos', powers: ALL_PLAY_POWER_IDS },
-  { id: 'defense', label: 'Ajuda & Defesa', powers: ['shield', 'dica', 'freeze', 'eliminate'] },
-  { id: 'score', label: 'Combo & Pontos', powers: ['turbo', 'queima', 'segunda_chance'] },
+  {
+    id: 'defense',
+    label: 'Ajuda & Defesa',
+    powers: ['shield', 'dica', 'freeze', 'eliminate', 'reflexo_relampago', 'detector_pegadinha'],
+  },
+  {
+    id: 'score',
+    label: 'Combo & Pontos',
+    powers: ['turbo', 'queima', 'segunda_chance', 'fenix', 'aposta_maxima'],
+  },
 ]
 
 export type MatchPowerMode = 'classroom' | '1v1' | '2v2' | 'solo' | 'challenge'
@@ -40,6 +66,16 @@ export interface MatchPowerConfig {
 
 export function getPowerPoolForMode(mode?: MatchPowerMode | string): PlayPowerType[] {
   return mode === 'classroom' ? CLASSROOM_POWER_IDS : ALL_PLAY_POWER_IDS
+}
+
+export function getDefaultEnabledPowerPoolForMode(mode?: MatchPowerMode | string): PlayPowerType[] {
+  return mode === 'classroom' ? DEFAULT_ENABLED_CLASSROOM_POWER_IDS : DEFAULT_ENABLED_POWER_IDS
+}
+
+export function getDefaultEnabledPowersFromPool(pool: PlayPowerType[]): PlayPowerType[] {
+  const disabledSet = new Set<PlayPowerType>(DISABLED_BY_DEFAULT_POWER_IDS)
+  const filtered = pool.filter(pid => !disabledSet.has(pid))
+  return filtered.length > 0 ? filtered : [...pool]
 }
 
 export function normalizeMatchPowerConfig(input?: {
@@ -68,7 +104,7 @@ export function normalizeMatchPowerConfig(input?: {
     return { powersEnabled: true, allowedPowers: filtered }
   }
 
-  return { powersEnabled: true, allowedPowers: [...pool] }
+  return { powersEnabled: true, allowedPowers: [...getDefaultEnabledPowerPoolForMode(input?.mode)] }
 }
 
 export function isPowerAllowedInMatch(config: MatchPowerConfig, powerId: PlayPowerType): boolean {
@@ -81,14 +117,24 @@ export function sanitizeModifiersByPowerConfig<T extends {
   secondChanceArmed?: boolean
   turboActive?: boolean
   burnBonusPct?: number
+  maxBetActive?: boolean
+  lightningReflexActive?: boolean
+  fenixActive?: boolean
   powerUsed?: PlayPowerType
 }>(payload: T, config: MatchPowerConfig): T {
+  const maxBetActive = Boolean(payload.maxBetActive) && isPowerAllowedInMatch(config, 'aposta_maxima')
   return {
     ...payload,
-    shieldActive: payload.shieldActive && isPowerAllowedInMatch(config, 'shield'),
-    secondChanceArmed: payload.secondChanceArmed && isPowerAllowedInMatch(config, 'segunda_chance'),
-    turboActive: payload.turboActive && isPowerAllowedInMatch(config, 'turbo'),
+    // Aposta Máxima é "Dobro ou Nada": anula proteções na mesma questão
+    shieldActive: !maxBetActive && Boolean(payload.shieldActive) && isPowerAllowedInMatch(config, 'shield'),
+    secondChanceArmed:
+      !maxBetActive && Boolean(payload.secondChanceArmed) && isPowerAllowedInMatch(config, 'segunda_chance'),
+    turboActive: Boolean(payload.turboActive) && isPowerAllowedInMatch(config, 'turbo'),
     burnBonusPct: isPowerAllowedInMatch(config, 'queima') ? Number(payload.burnBonusPct || 0) : 0,
+    maxBetActive,
+    lightningReflexActive:
+      Boolean(payload.lightningReflexActive) && isPowerAllowedInMatch(config, 'reflexo_relampago'),
+    fenixActive: Boolean(payload.fenixActive) && isPowerAllowedInMatch(config, 'fenix'),
     powerUsed:
       payload.powerUsed && isPowerAllowedInMatch(config, payload.powerUsed) ? payload.powerUsed : undefined,
   }

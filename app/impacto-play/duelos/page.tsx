@@ -17,6 +17,7 @@ import {
   Trophy,
   Zap,
   Users,
+  Sparkles,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
@@ -26,7 +27,8 @@ import { TierBadge } from '@/components/impacto-play/TierBadge'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { DuelConfigFields } from '@/components/impacto-play/DuelConfigFields'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
-import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS, DEFAULT_ENABLED_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { resolveDuelQuestionBalancing } from '@/lib/impacto-play/roomBalancing'
 import { PLAY_THEMES, getTierByWins, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
@@ -82,18 +84,22 @@ function DuelosInner() {
   const [oppId, setOppId] = useState('')
   const [oppSearch, setOppSearch] = useState('')
   const [myTurma, setMyTurma] = useState('')
+  const [mySerie, setMySerie] = useState('')
   const [turmaClassmates, setTurmaClassmates] = useState<ClassmateResult[]>([])
   const [searchResults, setSearchResults] = useState<ClassmateResult[]>([])
   const [totalMatched, setTotalMatched] = useState(0)
   const [hasSearched, setHasSearched] = useState(false)
   const [searching, setSearching] = useState(false)
   const searchInputId = useId()
+  const balanceLabelId = useId()
+  const balanceDescId = useId()
 
   const [theme, setTheme] = useState<PlayTheme>('aleatorio')
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState<5 | 8 | 10>(5)
+  const [autoBalance, setAutoBalance] = useState(true)
   const [powersEnabled, setPowersEnabled] = useState(true)
-  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...ALL_PLAY_POWER_IDS])
+  const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>(() => [...DEFAULT_ENABLED_POWER_IDS])
   const [playConfigSummary, setPlayConfigSummary] = useState<any>(null)
   const [creating, setCreating] = useState(false)
   const [themeSelectOpen, setThemeSelectOpen] = useState(false)
@@ -119,6 +125,7 @@ function DuelosInner() {
         setDuels(json.duels || [])
         setMyProfile(json.myProfile || null)
         setMyTurma(json.myTurma || json.myProfile?.turma || '')
+        setMySerie(json.mySerie || json.myProfile?.serie || '')
         setTurmaClassmates(Array.isArray(json.turmaClassmates) ? json.turmaClassmates : [])
         setMyPlayerId(json.myPlayerId || '')
         setIsReadOnly(Boolean(json.isReadOnly))
@@ -126,7 +133,13 @@ function DuelosInner() {
       }
       if (cfgRes && cfgRes.ok) {
         const cfgJson = await cfgRes.json()
-        if (cfgJson?.summary) setPlayConfigSummary(cfgJson.summary)
+        if (cfgJson?.summary) {
+          setPlayConfigSummary(cfgJson.summary)
+          const qDef = cfgJson.summary.rules?.defaultQuestionCount
+          if (qDef === 5 || qDef === 8 || qDef === 10) {
+            setQuestionCount(qDef)
+          }
+        }
       }
     } finally {
       setLoading(false)
@@ -221,13 +234,46 @@ function DuelosInner() {
 
   const availableDuelPowers: PlayPowerType[] = Array.isArray(playConfigSummary?.rules?.allowedPowers)
     ? playConfigSummary.rules.allowedPowers
-    : ALL_PLAY_POWER_IDS
+    : DEFAULT_ENABLED_POWER_IDS
   const duelPowersAllowedByConfig =
     playConfigSummary?.rules?.allowStudentPowers !== false && availableDuelPowers.length > 0
+
+  const selectedOpponent =
+    turmaClassmates.find(c => c.id === oppId) ||
+    searchResults.find(c => c.id === oppId) ||
+    null
+
+  const balancePreview = resolveDuelQuestionBalancing({
+    autoBalance,
+    challenger: {
+      serie: mySerie || myProfile?.serie,
+      turma: myTurma,
+      profileSerie: myProfile?.serie,
+    },
+    challenged: selectedOpponent
+      ? {
+          serie: selectedOpponent.serie,
+          turma: selectedOpponent.turma,
+        }
+      : null,
+  })
+
+  const balanceDescription = !autoBalance
+    ? `Mantém apenas o nível da sua turma (${balancePreview.challengerGradeLabel}), sem ajustar ao colega.`
+    : !selectedOpponent
+      ? 'Adapta automaticamente as perguntas considerando a turma/série dos dois alunos.'
+      : balancePreview.hasGradeDifference
+        ? `Equilibrado para ${balancePreview.balancedGradeLabel} (nível justo entre ${balancePreview.challengerGradeLabel} e ${balancePreview.challengedGradeLabel}).`
+        : `Mesmo nível de turma (${balancePreview.resolvedGrade}): perguntas calibradas para os dois alunos.`
 
   const handleOpenCreateModal = () => {
     playSfx.click()
     resetSearchModalState()
+    const qDef = playConfigSummary?.rules?.defaultQuestionCount
+    if (qDef === 5 || qDef === 8 || qDef === 10) {
+      setQuestionCount(qDef)
+    }
+    setAutoBalance(true)
     setPowersEnabled(duelPowersAllowedByConfig)
     setAllowedPowers(duelPowersAllowedByConfig ? [...availableDuelPowers] : [])
     setShowCreate(true)
@@ -287,6 +333,7 @@ function DuelosInner() {
           theme,
           difficulty,
           questionCount,
+          autoBalance,
           powersEnabled,
           allowedPowers,
         }),
@@ -646,6 +693,15 @@ function DuelosInner() {
                     <span className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold text-slate-300">
                       {diffLabel} • {d.question_count}Q
                     </span>
+                    {d.auto_balance === true && d.auto_balance_grade ? (
+                      <span className="px-2 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-bold text-cyan-200">
+                        ⚖️ {d.auto_balance_grade}
+                      </span>
+                    ) : d.auto_balance === false ? (
+                      <span className="px-2 py-1 rounded-lg bg-slate-800/80 border border-white/15 text-[10px] font-bold text-slate-300">
+                        🎯 Nível fixo
+                      </span>
+                    ) : null}
                     {d.powers_enabled === false ? (
                       <span className="px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30 text-[10px] font-bold text-rose-200">
                         🚫 Sem Poderes
@@ -1110,6 +1166,69 @@ function DuelosInner() {
               portalContainer={dialogContainer}
               onThemeOpenChange={setThemeSelectOpen}
             />
+
+            <section
+              aria-label="Equilibrar perguntas de acordo com a turma dos alunos"
+              className="rounded-2xl bg-slate-900/80 border border-white/15 p-3.5 sm:p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    aria-hidden="true"
+                    className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                      autoBalance
+                        ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.18)]'
+                        : 'bg-slate-800 border-white/10 text-slate-400'
+                    }`}
+                  >
+                    <Sparkles size={18} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-black text-white flex items-center gap-2 flex-wrap">
+                      <span id={balanceLabelId}>Equilibrar pela turma</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                          autoBalance
+                            ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-200'
+                            : 'bg-slate-800 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {autoBalance
+                          ? selectedOpponent && balancePreview.balancedGradeLabel
+                            ? `Nível ${balancePreview.balancedGradeLabel}`
+                            : 'Ativado'
+                          : 'Desativado'}
+                      </span>
+                    </div>
+                    <p id={balanceDescId} className="text-[11px] text-slate-300 leading-snug mt-0.5">
+                      {balanceDescription}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoBalance}
+                  aria-labelledby={balanceLabelId}
+                  aria-describedby={balanceDescId}
+                  onClick={() => {
+                    playSfx.click()
+                    setAutoBalance(prev => !prev)
+                  }}
+                  className={`w-12 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2 ${
+                    autoBalance ? 'bg-cyan-500' : 'bg-slate-700'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      autoBalance ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </section>
 
             {playConfigSummary?.rules?.allowStudentPowers === false ? (
               <div className="play-subcard rounded-2xl p-3 text-xs font-bold text-slate-300 border border-white/10">

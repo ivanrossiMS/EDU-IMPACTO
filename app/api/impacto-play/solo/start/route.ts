@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getQuestionsForMatch, sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
+import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
 import { normalizeMatchPowerConfig, saveMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
@@ -62,13 +63,20 @@ export async function POST(request: Request) {
     const profile = await ensurePlayProfile(actor)
     const sb = getAdminClient()
 
+    const gradeInfo = resolveStudentGradeInfo({
+      serie: actor.serie,
+      turma: actor.turma,
+      profileSerie: profile.serie,
+    })
+
     // Fetch questionCount + 1 reserve for Swap power
     const fullQuestions = await getQuestionsForMatch({
       theme,
       difficulty,
       count: questionCount + 1,
       playerId: actor.playerId,
-      grade: actor.serie || profile.serie || '6º Ano',
+      grade: gradeInfo.label,
+      turmaNome: actor.turma || undefined,
       includeSimulados: theme === 'simulados',
       mode: 'solo',
     })

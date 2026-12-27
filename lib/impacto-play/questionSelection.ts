@@ -1,3 +1,5 @@
+import { getStrictAdjacentGradeBounds, parseGradeContext } from './gradeResolution'
+import { evaluateQuestionReadability, normalizeTargetAnswer } from './questionReadability'
 import type { PlayDifficulty, PlayOptionFull, PlayTheme } from './types'
 
 export interface BankQuestionCandidate {
@@ -8,6 +10,7 @@ export interface BankQuestionCandidate {
   grade_min: number
   grade_max: number
   difficulty: PlayDifficulty
+  calibrated_difficulty?: PlayDifficulty | null
   question_text: string
   question_images?: string[]
   options: PlayOptionFull[]
@@ -16,6 +19,14 @@ export interface BankQuestionCandidate {
   tags?: unknown
   bncc?: string | null
   origin?: string | null
+  concept_tag?: string | null
+  target_answer_norm?: string | null
+  bloom_level?: string | null
+  attempts_count?: number | null
+  correct_count?: number | null
+  grade_verified?: boolean | null
+  is_concise?: boolean | null
+  embedding?: number[] | null
   quality_score?: number | null
   usage_count?: number | null
   is_active?: boolean
@@ -26,6 +37,12 @@ export interface StudentSeenRecord {
   lastSeenMs: number
   anyIncorrect: boolean
   seenCount: number
+  consecutiveCorrect?: number
+  wrongCount?: number
+  correctCount?: number
+  nextReviewMs?: number | null
+  mastered?: boolean
+  conceptTag?: string | null
 }
 
 export interface SelectQuestionsParams {
@@ -43,6 +60,7 @@ export interface SelectQuestionsParams {
   minHealthyPoolSize?: number
   allowRecentFallback?: boolean
   randomizeSeed?: number
+  maxReviewRatio?: number
 }
 
 export interface SelectQuestionsResult {
@@ -96,12 +114,7 @@ const PORTUGUESE_STOPWORDS = new Set([
 ])
 
 export function gradeToYear(grade?: string | null): number {
-  const g = String(grade || '').toLowerCase()
-  const isEM = g.includes('em') || g.includes('médio') || g.includes('medio')
-  const match = g.match(/(\d+)/)
-  const y = match ? parseInt(match[1], 10) : 6
-  if (isEM) return Math.min(12, Math.max(10, y + 9))
-  return Math.min(12, Math.max(1, y))
+  return parseGradeContext(grade).year
 }
 
 export function getSafeGradeCycleBounds(gradeYear: number): { min: number; max: number } {
@@ -123,6 +136,39 @@ export function normalizeQuestionFingerprint(text: string): string {
     .replace(/\[imagem\s*\d+\]/gi, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
+}
+
+export function computeCosineSimilarity(a?: number[] | null, b?: number[] | null): number {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length === 0 || a.length !== b.length) {
+    return 0
+  }
+  let dot = 0
+  let normA = 0
+  let normB = 0
+  for (let i = 0; i < a.length; i++) {
+    const va = Number(a[i]) || 0
+    const vb = Number(b[i]) || 0
+    dot += va * vb
+    normA += va * va
+    normB += vb * vb
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB)
+  return denom > 0 ? dot / denom : 0
+}
+
+export function isSemanticEmbeddingDuplicate(
+  candidateEmbedding: number[] | null | undefined,
+  existingEmbeddings: Array<number[] | null | undefined>,
+  threshold = 0.85
+): boolean {
+  if (!Array.isArray(candidateEmbedding) || candidateEmbedding.length === 0) return false
+  for (const prev of existingEmbeddings) {
+    if (!Array.isArray(prev) || prev.length === 0) continue
+    if (computeCosineSimilarity(candidateEmbedding, prev) >= threshold) {
+      return true
+    }
+  }
+  return false
 }
 
 export function isNearDuplicateQuestion(
@@ -164,7 +210,10 @@ export function tokenizeTopic(topic?: string | null): string[] {
   )
 }
 
-export function matchesTopicFilter(row: Pick<BankQuestionCandidate, 'subtopic' | 'disciplina_nome' | 'tags' | 'question_text' | 'bncc'>, topic?: string | null): boolean {
+export function matchesTopicFilter(
+  row: Pick<BankQuestionCandidate, 'subtopic' | 'disciplina_nome' | 'tags' | 'question_text' | 'bncc'>,
+  topic?: string | null
+): boolean {
   const tokens = tokenizeTopic(topic)
   if (tokens.length === 0) return true
 
@@ -189,6 +238,30 @@ export function matchesTopicFilter(row: Pick<BankQuestionCandidate, 'subtopic' |
   return matched >= Math.ceil(tokens.length * 0.7)
 }
 
+export function computeNextReviewPlan(params: {
+  wasCorrect: boolean | null
+  assisted?: boolean
+  previousConsecutiveCorrect?: number
+  nowMs?: number
+}): { consecutiveCorrect: number; nextReviewMs: number; mastered: boolean } {
+  const nowMs = params.nowMs ?? Date.now()
+  const dayMs = 86_400_000
+  if (params.wasCorrect === null) {
+    return { consecutiveCorrect: 0, nextReviewMs: nowMs + 2 * dayMs, mastered: false }
+  }
+  if (!params.wasCorrect || params.assisted) {
+    return { consecutiveCorrect: 0, nextReviewMs: nowMs + 3 * dayMs, mastered: false }
+  }
+  const streak = Math.max(0, Number(params.previousConsecutiveCorrect || 0)) + 1
+  if (streak >= 3) {
+    return { consecutiveCorrect: streak, nextReviewMs: nowMs + 180 * dayMs, mastered: true }
+  }
+  if (streak === 2) {
+    return { consecutiveCorrect: streak, nextReviewMs: nowMs + 60 * dayMs, mastered: false }
+  }
+  return { consecutiveCorrect: streak, nextReviewMs: nowMs + 21 * dayMs, mastered: false }
+}
+
 function difficultyDistance(target: PlayDifficulty, actual: PlayDifficulty | string): number {
   const order: Record<string, number> = { easy: 0, medium: 1, hard: 2 }
   const a = order[target] ?? 1
@@ -209,6 +282,19 @@ function matchesRequestedTheme(row: BankQuestionCandidate, requestedTheme: strin
   return row.theme === requestedTheme
 }
 
+function getEffectiveRowDifficulty(row: BankQuestionCandidate): PlayDifficulty {
+  if (row.calibrated_difficulty === 'easy' || row.calibrated_difficulty === 'medium' || row.calibrated_difficulty === 'hard') {
+    return row.calibrated_difficulty
+  }
+  if (Number(row.attempts_count || 0) >= 15 && row.correct_count !== null && row.correct_count !== undefined) {
+    const acc = Number(row.correct_count) / Math.max(1, Number(row.attempts_count))
+    if (acc > 0.85) return 'easy'
+    if (acc < 0.45) return 'hard'
+    return 'medium'
+  }
+  return row.difficulty
+}
+
 function getCandidateFitTier(
   row: BankQuestionCandidate,
   gradeYear: number,
@@ -217,18 +303,24 @@ function getCandidateFitTier(
   const gMin = Number(row.grade_min || 1)
   const gMax = Number(row.grade_max || 12)
   const exactGrade = gMin <= gradeYear && gMax >= gradeYear
+  const adjacent = getStrictAdjacentGradeBounds(gradeYear)
+  const adjacentGrade = gMax >= adjacent.min && gMin <= adjacent.max
   const bounds = getSafeGradeCycleBounds(gradeYear)
   const cycleGrade = gMax >= bounds.min && gMin <= bounds.max
 
   if (!exactGrade && !cycleGrade) return null
 
-  const diffDist = difficultyDistance(effectiveDifficulty, row.difficulty)
+  const isCatchAllBroad = gMin <= 1 && gMax >= 12 && !row.grade_verified
+  const diffDist = difficultyDistance(effectiveDifficulty, getEffectiveRowDifficulty(row))
+
+  if (isCatchAllBroad) return 7 + diffDist
   if (exactGrade && diffDist === 0) return 0
   if (exactGrade && diffDist === 1) return 1
-  if (exactGrade) return 2
-  if (cycleGrade && diffDist === 0) return 3
-  if (cycleGrade && diffDist === 1) return 4
-  return 5
+  if (adjacentGrade && diffDist === 0) return 2
+  if (adjacentGrade && diffDist === 1) return 3
+  if (exactGrade) return 4
+  if (cycleGrade && diffDist === 0) return 5
+  return 6
 }
 
 function seededUnitHash(str: string, seed: number): number {
@@ -238,6 +330,16 @@ function seededUnitHash(str: string, seed: number): number {
     h = Math.imul(h, 16777619) >>> 0
   }
   return (h >>> 0) / 4294967296
+}
+
+function resolveRowConciseFlag(row: BankQuestionCandidate): boolean {
+  if (typeof row.is_concise === 'boolean') return row.is_concise
+  return evaluateQuestionReadability({
+    questionText: row.question_text,
+    options: row.options || [],
+    gradeMin: row.grade_min,
+    gradeMax: row.grade_max,
+  }).isConcise
 }
 
 function pickDiverseFromSortedPool(
@@ -251,6 +353,14 @@ function pickDiverseFromSortedPool(
 
   const picked: BankQuestionCandidate[] = []
   const usedIds = new Set(alreadyPicked.map(p => p.id))
+  const usedConcepts = new Set(
+    alreadyPicked.map(p => String(p.concept_tag || '').trim().toLowerCase()).filter(Boolean)
+  )
+  const usedAnswers = new Set(
+    alreadyPicked
+      .map(p => String(p.target_answer_norm || normalizeTargetAnswer(p.options || [])).trim())
+      .filter(Boolean)
+  )
   const categoryCounts = new Map<string, number>()
 
   for (const prev of alreadyPicked) {
@@ -262,12 +372,20 @@ function pickDiverseFromSortedPool(
     ? Math.max(2, Math.ceil((alreadyPicked.length + limit) / 4))
     : limit
 
-  // Pass 1: respect theme/discipline diversity cap
+  // Pass 1: enforce discipline diversity AND unique concept/answer per match
   for (const item of sorted) {
     if (picked.length >= limit) break
     if (usedIds.has(item.row.id)) continue
     const fp = normalizeQuestionFingerprint(item.row.question_text)
     if (alreadyTexts.has(fp)) continue
+
+    const conceptKey = String(item.row.concept_tag || '').trim().toLowerCase()
+    if (conceptKey && usedConcepts.has(conceptKey)) continue
+
+    const ansKey = String(
+      item.row.target_answer_norm || normalizeTargetAnswer(item.row.options || [])
+    ).trim()
+    if (ansKey && usedAnswers.has(ansKey)) continue
 
     const cat = item.row.disciplina_nome || item.row.theme || 'geral'
     const currentCatCount = categoryCounts.get(cat) || 0
@@ -275,11 +393,13 @@ function pickDiverseFromSortedPool(
 
     usedIds.add(item.row.id)
     alreadyTexts.add(fp)
+    if (conceptKey) usedConcepts.add(conceptKey)
+    if (ansKey) usedAnswers.add(ansKey)
     categoryCounts.set(cat, currentCatCount + 1)
     picked.push(item.row)
   }
 
-  // Pass 2: fill any remaining slots ignoring diversity cap so we still maximize DB reuse
+  // Pass 2: relax diversity/concept constraints only if needed to avoid starving DB reuse
   if (picked.length < limit) {
     for (const item of sorted) {
       if (picked.length >= limit) break
@@ -297,8 +417,11 @@ function pickDiverseFromSortedPool(
 }
 
 /**
- * Ranks and selects match questions DB-first with per-student anti-repetition,
- * spaced cooldown windows, cycle-safe grade/difficulty fallbacks, and AI deficit sizing.
+ * Ranks and selects match questions DB-first with:
+ * - per-student spaced repetition (mastered items excluded, wrong answers prioritized in reviews)
+ * - strict repetition budget per match (<= 20-25% review when healthy, triggering AI for fresh items)
+ * - within-match concept/answer deduplication and conciseness preference
+ * - stage-safe grade/difficulty tiers
  */
 export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQuestionsResult {
   const {
@@ -316,16 +439,29 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     minHealthyPoolSize = 36,
     allowRecentFallback = false,
     randomizeSeed = nowMs,
+    maxReviewRatio = 0.25,
   } = params
 
   const cooldownMs = cooldownDays * 86_400_000
   const reviewCooldownMs = reviewCooldownDays * 86_400_000
+  const conceptFatigueMs = 3 * 86_400_000
   const hasTopic = tokenizeTopic(topic).length > 0
   const diversifyCategories = theme === 'aleatorio' || theme === 'simulados'
+
+  // Collect concepts seen by this student in the last 3 days so even unseen questions avoid repeating the exact concept immediately
+  const recentConceptSet = new Set<string>()
+  for (const rec of historyByQuestionId.values()) {
+    if (rec.conceptTag && rec.lastSeenMs > 0 && nowMs - rec.lastSeenMs < conceptFatigueMs) {
+      recentConceptSet.add(rec.conceptTag.trim().toLowerCase())
+    }
+  }
 
   interface RankedCandidate {
     row: BankQuestionCandidate
     fitTier: number
+    conciseRank: number
+    conceptFatigue: number
+    needsReviewPriority: number
     usageBucket: number
     lastSeenMs: number
     rand: number
@@ -334,6 +470,7 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   const freshList: RankedCandidate[] = []
   const cooledList: RankedCandidate[] = []
   const recentList: RankedCandidate[] = []
+  const masteredList: RankedCandidate[] = []
 
   let eligiblePoolSize = 0
 
@@ -348,78 +485,165 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     eligiblePoolSize++
     const seenRec = historyByQuestionId.get(row.id)
     const inRecentRoom = recentRoomQuestionIds.has(row.id)
-    const usageBucket = Math.floor(Math.max(0, Number(row.usage_count || 0)) / 2)
+    const conciseRank = resolveRowConciseFlag(row) ? 0 : 1
+    const conceptKey = String(row.concept_tag || '').trim().toLowerCase()
+    const conceptFatigue = conceptKey && recentConceptSet.has(conceptKey) ? 1 : 0
+    const usageBucket = Math.floor(Math.max(0, Number(row.usage_count || 0)) / 3)
     const rand = seededUnitHash(row.id, randomizeSeed)
 
     if (!seenRec && !inRecentRoom) {
-      freshList.push({ row, fitTier, usageBucket, lastSeenMs: 0, rand })
+      freshList.push({
+        row,
+        fitTier,
+        conciseRank,
+        conceptFatigue,
+        needsReviewPriority: 0,
+        usageBucket,
+        lastSeenMs: 0,
+        rand,
+      })
       continue
     }
 
     const lastSeenMs = seenRec?.lastSeenMs ?? (inRecentRoom ? nowMs : 0)
+    const needsReviewPriority = seenRec?.anyIncorrect || (seenRec?.wrongCount ?? 0) > 0 ? 0 : 1
+
+    if (seenRec?.mastered && !inRecentRoom) {
+      masteredList.push({
+        row,
+        fitTier,
+        conciseRank,
+        conceptFatigue,
+        needsReviewPriority: 2,
+        usageBucket,
+        lastSeenMs,
+        rand,
+      })
+      continue
+    }
+
+    const isDueBySpacedRepetition =
+      !inRecentRoom &&
+      typeof seenRec?.nextReviewMs === 'number' &&
+      Number.isFinite(seenRec.nextReviewMs)
+        ? nowMs >= seenRec.nextReviewMs
+        : null
+
     const ageMs = Math.max(0, nowMs - lastSeenMs)
     const reqCooldown = seenRec?.anyIncorrect && !inRecentRoom ? reviewCooldownMs : cooldownMs
+    const isCooled =
+      isDueBySpacedRepetition !== null ? isDueBySpacedRepetition : !inRecentRoom && ageMs >= reqCooldown
 
-    if (!inRecentRoom && ageMs >= reqCooldown) {
-      cooledList.push({ row, fitTier, usageBucket, lastSeenMs, rand })
+    if (isCooled) {
+      cooledList.push({
+        row,
+        fitTier,
+        conciseRank,
+        conceptFatigue,
+        needsReviewPriority,
+        usageBucket,
+        lastSeenMs,
+        rand,
+      })
     } else {
-      recentList.push({ row, fitTier, usageBucket, lastSeenMs, rand })
+      recentList.push({
+        row,
+        fitTier,
+        conciseRank,
+        conceptFatigue,
+        needsReviewPriority,
+        usageBucket,
+        lastSeenMs,
+        rand,
+      })
     }
   }
 
   const sortFresh = (a: RankedCandidate, b: RankedCandidate) => {
     if (a.fitTier !== b.fitTier) return a.fitTier - b.fitTier
+    if (a.conceptFatigue !== b.conceptFatigue) return a.conceptFatigue - b.conceptFatigue
+    if (a.conciseRank !== b.conciseRank) return a.conciseRank - b.conciseRank
     if (a.usageBucket !== b.usageBucket) return a.usageBucket - b.usageBucket
     return a.rand - b.rand
   }
 
-  const sortByOldestSeen = (a: RankedCandidate, b: RankedCandidate) => {
+  const sortReview = (a: RankedCandidate, b: RankedCandidate) => {
+    if (a.needsReviewPriority !== b.needsReviewPriority) {
+      return a.needsReviewPriority - b.needsReviewPriority
+    }
+    if (a.conciseRank !== b.conciseRank) return a.conciseRank - b.conciseRank
     if (a.lastSeenMs !== b.lastSeenMs) return a.lastSeenMs - b.lastSeenMs
     if (a.fitTier !== b.fitTier) return a.fitTier - b.fitTier
     return a.rand - b.rand
   }
 
   freshList.sort(sortFresh)
-  cooledList.sort(sortByOldestSeen)
-  recentList.sort(sortByOldestSeen)
+  cooledList.sort(sortReview)
+  recentList.sort(sortReview)
+  masteredList.sort(sortReview)
 
   const selected: BankQuestionCandidate[] = []
   const alreadyTexts = new Set<string>()
 
+  // Reserve up to maxReviewForMatch slots for spaced review of mistakes/cooled items ONLY if fresh can fill the rest (or cap recycled items strictly so we still expand via AI)
+  const maxReviewPerMatch = Math.max(2, Math.floor(count * maxReviewRatio))
+  const dueMistakesAvailable = cooledList.filter(c => c.needsReviewPriority === 0).length
+  const reservedMistakeSlots =
+    dueMistakesAvailable > 0 && freshList.length >= count - 1
+      ? Math.min(1, dueMistakesAvailable, maxReviewPerMatch)
+      : 0
+
+  const freshTarget = Math.max(0, count - reservedMistakeSlots)
   const freshPicked = pickDiverseFromSortedPool(
     freshList,
-    count,
+    freshTarget,
     selected,
     alreadyTexts,
     diversifyCategories
   )
   selected.push(...freshPicked)
 
+  // If still room (e.g. fewer than freshTarget or reservedMistakeSlots > 0), try remaining fresh items first before review if needed
   let cooledUsed = 0
   let recentUsed = 0
 
-  // Use cooled questions (past cooldown window) only when pool is already healthy
   const canRecycleCooled = hasTopic
     ? eligiblePoolSize >= Math.max(count * 2, 16)
     : eligiblePoolSize >= minHealthyPoolSize
 
   if (selected.length < count && canRecycleCooled && cooledList.length > 0) {
-    const cooledPicked = pickDiverseFromSortedPool(
-      cooledList,
+    const reviewBudgetLeft = Math.max(0, maxReviewPerMatch - cooledUsed)
+    const cooledLimit = Math.min(count - selected.length, reviewBudgetLeft)
+    if (cooledLimit > 0) {
+      const cooledPicked = pickDiverseFromSortedPool(
+        cooledList,
+        cooledLimit,
+        selected,
+        alreadyTexts,
+        diversifyCategories
+      )
+      cooledUsed += cooledPicked.length
+      selected.push(...cooledPicked)
+    }
+  }
+
+  // If we reserved a slot for a mistake review that didn't qualify (e.g. pool < minHealthyPoolSize), fill with fresh!
+  if (selected.length < count && freshPicked.length < freshList.length) {
+    const extraFresh = pickDiverseFromSortedPool(
+      freshList,
       count - selected.length,
       selected,
       alreadyTexts,
       diversifyCategories
     )
-    cooledUsed = cooledPicked.length
-    selected.push(...cooledPicked)
+    selected.push(...extraFresh)
   }
 
   const missingAfterFreshAndCooled = Math.max(0, count - selected.length)
   const shouldCallAi = missingAfterFreshAndCooled > 0
 
   if (allowRecentFallback && selected.length < count) {
-    if (cooledList.length > 0 && !canRecycleCooled) {
+    if (cooledList.length > 0) {
       const cooledEmergency = pickDiverseFromSortedPool(
         cooledList,
         count - selected.length,
@@ -438,8 +662,19 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
         alreadyTexts,
         false
       )
-      recentUsed = recentEmergency.length
+      recentUsed += recentEmergency.length
       selected.push(...recentEmergency)
+    }
+    if (selected.length < count && masteredList.length > 0) {
+      const masteredEmergency = pickDiverseFromSortedPool(
+        masteredList,
+        count - selected.length,
+        selected,
+        alreadyTexts,
+        false
+      )
+      recentUsed += masteredEmergency.length
+      selected.push(...masteredEmergency)
     }
   }
 
@@ -456,7 +691,7 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
 
   return {
     selected: selected.slice(0, count),
-    freshUsed: freshPicked.length,
+    freshUsed: selected.filter(s => !historyByQuestionId.has(s.id) && !recentRoomQuestionIds.has(s.id)).length,
     cooledUsed,
     recentUsed,
     eligiblePoolSize,
