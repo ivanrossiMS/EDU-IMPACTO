@@ -60,6 +60,7 @@ import {
   DEFAULT_ENABLED_CLASSROOM_POWER_IDS,
   DEFAULT_ENABLED_POWER_IDS,
   DISABLED_BY_DEFAULT_POWER_IDS,
+  getConfiguredPowerPoolForMode,
   getDefaultEnabledPowersFromPool,
   isPowerAllowedInMatch,
   normalizeMatchPowerConfig,
@@ -2192,4 +2193,45 @@ test('Duelos 1v1: opção de equilibrar perguntas pela turma dos alunos ajusta n
   assert.ok(duelsApi.includes('resolveDuelQuestionBalancing'), 'API de duelos deve resolver balanceamento por turma')
   assert.ok(duelsApi.includes('saveDuelBalanceConfig'), 'API de duelos deve persistir configuração de balanceamento')
   assert.ok(duelsApi.includes('loadDuelBalanceConfigsBatch'), 'API de duelos deve carregar status de balanceamento')
+})
+
+test('Arena Kahoot: exibe e permite apenas poderes ativos nas configurações', () => {
+  // 1. Pool da Arena Kahoot respeita exatamente os poderes ativos (ignorando swap, exclusivo de 1v1/2v2/solo)
+  assert.deepEqual(
+    getConfiguredPowerPoolForMode(['shield', 'dica', 'swap', 'freeze'], 'classroom'),
+    ['shield', 'dica', 'freeze']
+  )
+  assert.deepEqual(getConfiguredPowerPoolForMode([], 'classroom'), [])
+  assert.deepEqual(getConfiguredPowerPoolForMode(null, 'classroom'), CLASSROOM_POWER_IDS)
+
+  // 2. applyRulesToPowerSelection filtra poderes desativados nas configurações mesmo para staff
+  const cfg = createDefaultImpactoPlayConfig()
+  cfg.rules.allowedPowers = ['shield', 'dica']
+  const filteredForStaff = applyRulesToPowerSelection(
+    { powersEnabled: true, allowedPowers: ['shield', 'turbo', 'dica'] },
+    cfg,
+    true
+  )
+  assert.equal(filteredForStaff.powersEnabled, true)
+  assert.deepEqual(filteredForStaff.allowedPowers, ['shield', 'dica'])
+
+  cfg.rules.allowedPowers = []
+  const emptyForStaff = applyRulesToPowerSelection(
+    { powersEnabled: true, allowedPowers: ['shield'] },
+    cfg,
+    true
+  )
+  assert.equal(emptyForStaff.powersEnabled, false)
+  assert.deepEqual(emptyForStaff.allowedPowers, [])
+
+  // 3. Estúdio do Professor e Arena Kahoot Rápida filtram poderes pelas configurações
+  const profPage = readRepo('app/impacto-play/professor/page.tsx')
+  assert.ok(profPage.includes('getConfiguredPowerPoolForMode'), 'Estúdio do Professor deve filtrar poderes pelas configurações')
+  assert.ok(profPage.includes('availablePowers={availableClassroomPowers}'), 'PowerConfigSelector do Estúdio deve usar pool filtrado')
+
+  const hubTeacher = readRepo('components/impacto-play/hub/TeacherDashboardHub.tsx')
+  assert.ok(hubTeacher.includes('getConfiguredPowerPoolForMode'), 'Hub Docente deve filtrar poderes para Sala Rápida')
+
+  const quickDialog = readRepo('components/impacto-play/hub/QuickKahootDialog.tsx')
+  assert.ok(quickDialog.includes('effectiveAvailablePowers'), 'QuickKahootDialog deve usar poderes ativos das configurações')
 })

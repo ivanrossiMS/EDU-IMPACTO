@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Coins, Crown, Sparkles, Swords, Target } from 'lucide-react'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { AvatarComposer } from './AvatarComposer'
 
 export type DuelResultOutcome = 'victory' | 'draw' | 'defeat' | 'turn_done' | 'podium' | 'solo'
@@ -12,6 +13,7 @@ export interface DuelCinematicAvatar {
   backgroundUrl?: string | null
   borderUrl?: string | null
   stickerUrls?: string[]
+  passivePowers?: PassivePowerId[]
 }
 
 export const AnimatedNumber: React.FC<{
@@ -346,6 +348,7 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
                       backgroundUrl={primaryAvatar?.backgroundUrl}
                       borderUrl={primaryAvatar?.borderUrl}
                       stickerUrls={primaryAvatar?.stickerUrls}
+                      passivePowerIds={primaryAvatar?.passivePowers || []}
                       size="lg"
                       isFloating={!reducedMotion}
                     />
@@ -374,6 +377,7 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
                     backgroundUrl={secondaryAvatar?.backgroundUrl}
                     borderUrl={secondaryAvatar?.borderUrl}
                     stickerUrls={secondaryAvatar?.stickerUrls}
+                    passivePowerIds={secondaryAvatar?.passivePowers || []}
                     size="lg"
                   />
                   <div className="text-xs font-black text-white max-w-[130px] truncate">{secondaryName}</div>
@@ -404,6 +408,7 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
                     backgroundUrl={primaryAvatar?.backgroundUrl}
                     borderUrl={primaryAvatar?.borderUrl}
                     stickerUrls={primaryAvatar?.stickerUrls}
+                    passivePowerIds={primaryAvatar?.passivePowers || []}
                     size="lg"
                     isFloating={!reducedMotion}
                   />

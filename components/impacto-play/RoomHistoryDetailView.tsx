@@ -456,6 +456,7 @@ export function RoomHistoryDetailView({
                     backgroundUrl={p.avatarCompose?.backgroundUrl}
                     borderUrl={p.avatarCompose?.borderUrl}
                     stickerUrls={p.avatarCompose?.stickerUrls}
+                    passivePowerIds={p.avatarCompose?.passivePowers || []}
                     size={idx === 0 ? 'lg' : 'md'}
                     isFloating={idx === 0}
                     animate={false}
@@ -732,6 +733,7 @@ export function RoomHistoryDetailView({
                                 avatarUrl={p.avatarCompose?.avatarUrl}
                                 backgroundUrl={p.avatarCompose?.backgroundUrl}
                                 borderUrl={p.avatarCompose?.borderUrl}
+                                passivePowerIds={p.avatarCompose?.passivePowers || []}
                                 size="xs"
                                 animate={false}
                               />
@@ -1106,6 +1108,9 @@ export function RoomHistoryDetailView({
                                   streakBonus={focusedAnswer.streakBonus}
                                   comboMultiplier={focusedAnswer.comboMultiplier}
                                   burnBonusPct={focusedAnswer.energyBurnBonus}
+                                  maxBetActive={focusedAnswer.maxBetActive}
+                                  doubleChoiceActive={focusedAnswer.doubleChoiceActive}
+                                  bombaRelogioBonusPoints={focusedAnswer.bombaRelogioBonusPoints}
                                 />
                               </div>
                             )}

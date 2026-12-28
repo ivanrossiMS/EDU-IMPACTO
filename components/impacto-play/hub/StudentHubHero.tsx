@@ -126,6 +126,7 @@ export const StudentHubHero: React.FC<StudentHubHeroProps> = ({
                 backgroundUrl={profile.selected_background_url}
                 borderUrl={profile.selected_border_url}
                 stickerUrls={profile.equipped_sticker_urls || []}
+                passivePowerIds={profile.equipped_passive_powers || []}
                 size="2xl"
                 className="play-hub-hero-avatar"
                 isFloating

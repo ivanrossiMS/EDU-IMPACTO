@@ -503,6 +503,7 @@ export function RoomHistoryPanel({
                             avatarUrl={mainWinner?.avatarCompose?.avatarUrl}
                             backgroundUrl={mainWinner?.avatarCompose?.backgroundUrl}
                             borderUrl={mainWinner?.avatarCompose?.borderUrl}
+                            passivePowerIds={mainWinner?.avatarCompose?.passivePowers || []}
                             size="xs"
                             animate={false}
                           />

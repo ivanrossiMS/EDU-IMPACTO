@@ -125,6 +125,7 @@ export const RankingList: React.FC<RankingListProps> = ({
                         backgroundUrl={p.selected_background_url}
                         borderUrl={p.selected_border_url}
                         stickerUrls={p.equipped_sticker_urls}
+                        passivePowerIds={p.equipped_passive_powers || []}
                         size="xs"
                         animate={false}
                       />

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import * as Select from '@radix-ui/react-select'
 import {
   Check,
@@ -12,7 +12,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
-import { CLASSROOM_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { CLASSROOM_POWER_IDS, getConfiguredPowerPoolForMode } from '@/lib/impacto-play/powerConfig'
 import {
   PLAY_THEMES,
   type PlayDifficulty,
@@ -38,6 +38,8 @@ interface QuickKahootDialogProps {
   creating: boolean
   defaultQuestionCount?: number
   defaultTimePerQuestion?: number
+  availablePowers?: PlayPowerType[]
+  powerCosts?: Partial<Record<PlayPowerType, number>>
   onClose: () => void
   onSubmit: (payload: QuickKahootPayload) => Promise<void> | void
 }
@@ -80,9 +82,15 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
   creating,
   defaultQuestionCount,
   defaultTimePerQuestion,
+  availablePowers = CLASSROOM_POWER_IDS,
+  powerCosts,
   onClose,
   onSubmit,
 }) => {
+  const effectiveAvailablePowers = useMemo(
+    () => getConfiguredPowerPoolForMode(availablePowers, 'classroom'),
+    [availablePowers]
+  )
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const pointerDownOutside = useRef(false)
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
@@ -473,15 +481,17 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                       Poderes na arena
                     </div>
                     <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                      {powersEnabled
-                        ? `${allowedPowers.length} poderes ativos na turma`
-                        : 'Desativado por padrão para foco na aula'}
+                      {effectiveAvailablePowers.length === 0
+                        ? 'Nenhum poder ativo nas configurações'
+                        : powersEnabled
+                          ? `${allowedPowers.length} poderes ativos na turma`
+                          : 'Desativado por padrão para foco na aula'}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2.5 shrink-0">
-                  {powersEnabled && (
+                  {powersEnabled && effectiveAvailablePowers.length > 0 && (
                     <button
                       type="button"
                       aria-expanded={powersExpanded}
@@ -505,7 +515,9 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                     role="switch"
                     aria-checked={powersEnabled}
                     aria-labelledby={powersLabelId}
+                    disabled={effectiveAvailablePowers.length === 0}
                     onClick={() => {
+                      if (effectiveAvailablePowers.length === 0) return
                       playSfx.click()
                       if (powersEnabled) {
                         setPowersEnabled(false)
@@ -513,11 +525,11 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                         setPowersExpanded(false)
                       } else {
                         setPowersEnabled(true)
-                        setAllowedPowers([...CLASSROOM_POWER_IDS])
+                        setAllowedPowers([...effectiveAvailablePowers])
                       }
                     }}
                     className={cn(
-                      'w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2',
+                      'w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2',
                       powersEnabled ? 'bg-amber-500' : 'bg-slate-700'
                     )}
                   >
@@ -532,13 +544,14 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                 </div>
               </div>
 
-              {powersEnabled && powersExpanded && (
+              {powersEnabled && powersExpanded && effectiveAvailablePowers.length > 0 && (
                 <div className="px-4 pb-3.5 pt-2.5 border-t border-white/8 bg-slate-950/45">
                   <PowerConfigSelector
                     variant="inline"
                     powersEnabled={powersEnabled}
                     allowedPowers={allowedPowers}
-                    availablePowers={CLASSROOM_POWER_IDS}
+                    availablePowers={effectiveAvailablePowers}
+                    powerCosts={powerCosts}
                     onChange={next => {
                       setPowersEnabled(next.powersEnabled)
                       setAllowedPowers(next.allowedPowers)

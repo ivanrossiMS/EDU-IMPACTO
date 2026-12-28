@@ -162,7 +162,6 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
 
   // Telas imersivas de partida ativa ocultam a sidebar para foco total
   const isImmersiveMatch =
-    pathname?.startsWith('/impacto-play/solo') ||
     /^\/impacto-play\/arena\/[^/]+$/.test(pathname || '') ||
     /^\/impacto-play\/duelos\/[^/]+$/.test(pathname || '')
 

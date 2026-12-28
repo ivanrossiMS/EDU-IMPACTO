@@ -2,31 +2,35 @@ import { PLAY_POWERS, type PlayPowerType } from './types'
 
 export const ALL_PLAY_POWER_IDS: PlayPowerType[] = [
   'shield',
+  'turbo',
   'dica',
   'freeze',
-  'turbo',
+  'queima',
+  'reflexo_relampago',
+  'detector_pegadinha',
   'swap',
   'eliminate',
   'segunda_chance',
-  'queima',
-  'aposta_maxima',
-  'reflexo_relampago',
   'fenix',
-  'detector_pegadinha',
+  'dupla_escolha',
+  'bomba_relogio',
+  'aposta_maxima',
 ]
 
 export const CLASSROOM_POWER_IDS: PlayPowerType[] = [
   'shield',
+  'turbo',
   'dica',
   'freeze',
-  'turbo',
+  'queima',
+  'reflexo_relampago',
+  'detector_pegadinha',
   'eliminate',
   'segunda_chance',
-  'queima',
-  'aposta_maxima',
-  'reflexo_relampago',
   'fenix',
-  'detector_pegadinha',
+  'dupla_escolha',
+  'bomba_relogio',
+  'aposta_maxima',
 ]
 
 export const DISABLED_BY_DEFAULT_POWER_IDS: PlayPowerType[] = []
@@ -34,6 +38,31 @@ export const DISABLED_BY_DEFAULT_POWER_IDS: PlayPowerType[] = []
 export const DEFAULT_ENABLED_POWER_IDS: PlayPowerType[] = [...ALL_PLAY_POWER_IDS]
 
 export const DEFAULT_ENABLED_CLASSROOM_POWER_IDS: PlayPowerType[] = [...CLASSROOM_POWER_IDS]
+
+export function getConfiguredPowerCost(
+  powerId: PlayPowerType,
+  powerCosts?: Partial<Record<PlayPowerType, number>>
+): number {
+  const custom = powerCosts?.[powerId]
+  if (typeof custom === 'number' && Number.isFinite(custom)) {
+    return Math.max(0, Math.round(custom))
+  }
+  return PLAY_POWERS[powerId]?.cost ?? 0
+}
+
+export function sortPowersByEnergy(
+  powerIds: readonly PlayPowerType[],
+  powerCosts?: Partial<Record<PlayPowerType, number>>
+): PlayPowerType[] {
+  const unique = Array.from(new Set(powerIds)).filter(pid => Boolean(PLAY_POWERS[pid]))
+  return unique.sort((a, b) => {
+    const costDiff = getConfiguredPowerCost(a, powerCosts) - getConfiguredPowerCost(b, powerCosts)
+    if (costDiff !== 0) return costDiff
+    const idxA = ALL_PLAY_POWER_IDS.indexOf(a)
+    const idxB = ALL_PLAY_POWER_IDS.indexOf(b)
+    return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB)
+  })
+}
 
 export const POWER_PRESETS: Array<{
   id: 'all' | 'defense' | 'score'
@@ -44,12 +73,12 @@ export const POWER_PRESETS: Array<{
   {
     id: 'defense',
     label: 'Ajuda & Defesa',
-    powers: ['shield', 'dica', 'freeze', 'eliminate', 'reflexo_relampago', 'detector_pegadinha'],
+    powers: ['shield', 'dica', 'freeze', 'reflexo_relampago', 'detector_pegadinha', 'eliminate', 'dupla_escolha'],
   },
   {
     id: 'score',
     label: 'Combo & Pontos',
-    powers: ['turbo', 'queima', 'segunda_chance', 'fenix', 'aposta_maxima'],
+    powers: ['turbo', 'queima', 'segunda_chance', 'fenix', 'bomba_relogio', 'aposta_maxima'],
   },
 ]
 
@@ -62,6 +91,16 @@ export interface MatchPowerConfig {
 
 export function getPowerPoolForMode(mode?: MatchPowerMode | string): PlayPowerType[] {
   return mode === 'classroom' ? CLASSROOM_POWER_IDS : ALL_PLAY_POWER_IDS
+}
+
+export function getConfiguredPowerPoolForMode(
+  configuredAllowedPowers?: readonly PlayPowerType[] | null,
+  mode?: MatchPowerMode | string
+): PlayPowerType[] {
+  const modePool = getPowerPoolForMode(mode)
+  if (!Array.isArray(configuredAllowedPowers)) return [...modePool]
+  const allowedSet = new Set<PlayPowerType>(configuredAllowedPowers)
+  return modePool.filter(pid => allowedSet.has(pid))
 }
 
 export function getDefaultEnabledPowerPoolForMode(mode?: MatchPowerMode | string): PlayPowerType[] {
@@ -112,20 +151,27 @@ export function sanitizeModifiersByPowerConfig<T extends {
   turboActive?: boolean
   burnBonusPct?: number
   maxBetActive?: boolean
+  doubleChoiceActive?: boolean
   lightningReflexActive?: boolean
   fenixActive?: boolean
   powerUsed?: PlayPowerType
 }>(payload: T, config: MatchPowerConfig): T {
   const maxBetActive = Boolean(payload.maxBetActive) && isPowerAllowedInMatch(config, 'aposta_maxima')
+  const doubleChoiceActive =
+    !maxBetActive && Boolean(payload.doubleChoiceActive) && isPowerAllowedInMatch(config, 'dupla_escolha')
   return {
     ...payload,
     // Aposta Máxima é "Dobro ou Nada": anula proteções na mesma questão
     shieldActive: !maxBetActive && Boolean(payload.shieldActive) && isPowerAllowedInMatch(config, 'shield'),
     secondChanceArmed:
-      !maxBetActive && Boolean(payload.secondChanceArmed) && isPowerAllowedInMatch(config, 'segunda_chance'),
+      !maxBetActive &&
+      !doubleChoiceActive &&
+      Boolean(payload.secondChanceArmed) &&
+      isPowerAllowedInMatch(config, 'segunda_chance'),
     turboActive: Boolean(payload.turboActive) && isPowerAllowedInMatch(config, 'turbo'),
     burnBonusPct: isPowerAllowedInMatch(config, 'queima') ? Number(payload.burnBonusPct || 0) : 0,
     maxBetActive,
+    doubleChoiceActive,
     lightningReflexActive:
       Boolean(payload.lightningReflexActive) && isPowerAllowedInMatch(config, 'reflexo_relampago'),
     fenixActive: Boolean(payload.fenixActive) && isPowerAllowedInMatch(config, 'fenix'),
@@ -178,7 +224,7 @@ export async function saveMatchPowerConfig(
   // Fallback sem downtime caso as colunas ainda não existam no Supabase: salva apenas se customizado/desativado
   if (!isCustom) return
   try {
-    await sb.from('play_ai_logs').insert({
+    const { error: logErr } = await sb.from('play_ai_logs').insert({
       feature: 'match_power_config',
       model: String(matchId),
       success: config.powersEnabled,
@@ -188,6 +234,9 @@ export async function saveMatchPowerConfig(
       }),
       player_id: null,
     })
+    if (logErr) {
+      console.warn('[impacto-play] saveMatchPowerConfig fallback warning:', logErr)
+    }
   } catch (err) {
     console.warn('[impacto-play] saveMatchPowerConfig fallback warning:', err)
   }
@@ -281,4 +330,113 @@ export async function loadMatchPowerConfig(
   }
   const map = await loadMatchPowerConfigsBatch(sb, [row], fallbackMode)
   return map.get(String(row.id)) || normalizeMatchPowerConfig({ powersEnabled: true, mode: row.mode || fallbackMode })
+}
+
+const MATCH_USED_POWERS_TTL_MS = 600_000
+
+const gUsedPowerCache = globalThis as unknown as {
+  __impactoPlayMatchUsedPowersCache?: Map<string, { used: PlayPowerType[]; expiresAt: number }>
+}
+
+function getMatchUsedPowersCache() {
+  if (!gUsedPowerCache.__impactoPlayMatchUsedPowersCache) {
+    gUsedPowerCache.__impactoPlayMatchUsedPowersCache = new Map()
+  }
+  return gUsedPowerCache.__impactoPlayMatchUsedPowersCache
+}
+
+function makeUsedPowerKey(matchId: string, playerId: string) {
+  return `${matchId}:${playerId}`
+}
+
+export async function loadMatchNormalPowersUsed(
+  sb: any,
+  matchId: string,
+  playerId: string
+): Promise<PlayPowerType[]> {
+  const key = makeUsedPowerKey(matchId, playerId)
+  const cache = getMatchUsedPowersCache()
+  const hit = cache.get(key)
+  if (hit && hit.expiresAt > Date.now()) {
+    return [...hit.used]
+  }
+
+  const usedSet = new Set<PlayPowerType>()
+  try {
+    const { data: logs } = await sb
+      .from('play_ai_logs')
+      .select('error_msg')
+      .eq('feature', 'match_used_power')
+      .eq('model', key)
+      .order('created_at', { ascending: true })
+
+    for (const lg of logs || []) {
+      const pid = String(lg?.error_msg || '').trim() as PlayPowerType
+      if (pid && PLAY_POWERS[pid]) {
+        usedSet.add(pid)
+      }
+    }
+  } catch {}
+
+  const used = Array.from(usedSet)
+  if (cache.size > 800) cache.clear()
+  cache.set(key, { used, expiresAt: Date.now() + MATCH_USED_POWERS_TTL_MS })
+  return used
+}
+
+export async function assertMatchPowerSlotAvailable(
+  sb: any,
+  params: {
+    matchId: string
+    playerId: string
+    powerId: PlayPowerType
+    isFreeGrant: boolean
+    maxPowersPerMatch: number
+  }
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (params.isFreeGrant) return { ok: true }
+  const used = await loadMatchNormalPowersUsed(sb, params.matchId, params.playerId)
+  if (used.includes(params.powerId)) {
+    return { ok: false, error: 'Este poder já foi utilizado nesta partida.' }
+  }
+  const limit = Math.max(1, Math.round(Number(params.maxPowersPerMatch || 3)))
+  if (used.length >= limit) {
+    return {
+      ok: false,
+      error: `Limite de ${limit} ${limit === 1 ? 'poder ativo' : 'poderes ativos'} por partida atingido.`,
+    }
+  }
+  return { ok: true }
+}
+
+export async function recordMatchPowerSlotUsed(
+  sb: any,
+  params: {
+    matchId: string
+    playerId: string
+    powerId: PlayPowerType
+    consumesNormalSlot: boolean
+  }
+): Promise<void> {
+  if (!params.consumesNormalSlot) return
+  const key = makeUsedPowerKey(params.matchId, params.playerId)
+  const existing = await loadMatchNormalPowersUsed(sb, params.matchId, params.playerId)
+  if (!existing.includes(params.powerId)) {
+    const next = [...existing, params.powerId]
+    const cache = getMatchUsedPowersCache()
+    if (cache.size > 800) cache.clear()
+    cache.set(key, { used: next, expiresAt: Date.now() + MATCH_USED_POWERS_TTL_MS })
+  }
+
+  try {
+    await sb.from('play_ai_logs').insert({
+      feature: 'match_used_power',
+      model: key,
+      success: true,
+      error_msg: params.powerId,
+      player_id: params.playerId,
+    })
+  } catch (err) {
+    console.warn('[impacto-play] recordMatchPowerSlotUsed warning:', err)
+  }
 }

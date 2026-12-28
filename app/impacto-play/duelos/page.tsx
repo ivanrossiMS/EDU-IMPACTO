@@ -30,6 +30,7 @@ import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelect
 import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { resolveDuelQuestionBalancing } from '@/lib/impacto-play/roomBalancing'
 import { PLAY_THEMES, getTierByWins, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 
@@ -47,6 +48,7 @@ interface ClassmateResult {
   avatarUrl?: string | null
   backgroundUrl?: string | null
   borderUrl?: string | null
+  passivePowers?: PassivePowerId[]
 }
 
 function getInitials(name: string): string {
@@ -743,17 +745,19 @@ function DuelosInner() {
                 <div className="relative z-10 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-3 py-0.5 sm:py-1">
                   {/* Left Fighter: You */}
                   <div
-                    className={`play-subcard relative overflow-hidden rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border min-w-0 transition-colors ${
+                    className={`play-subcard relative rounded-xl sm:rounded-2xl pt-3.5 pb-2 px-2 sm:pt-4 sm:pb-3 sm:px-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border min-w-0 transition-colors ${
                       isMyTurn
                         ? 'border-cyan-400/45 bg-gradient-to-b from-cyan-500/12 via-slate-950/65 to-slate-950/80 shadow-[inset_0_0_24px_rgba(34,211,238,0.12)]'
                         : 'border-cyan-400/20 bg-slate-950/55'
                     }`}
                   >
                     {isMyTurn && (
-                      <div
-                        aria-hidden="true"
-                        className="play-duel-pod-aura pointer-events-none absolute -top-6 inset-x-4 h-12 rounded-full bg-cyan-400/25 blur-xl"
-                      />
+                      <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+                        <div
+                          aria-hidden="true"
+                          className="play-duel-pod-aura pointer-events-none absolute -top-6 inset-x-4 h-12 rounded-full bg-cyan-400/25 blur-xl"
+                        />
+                      </div>
                     )}
                     <div className="relative">
                       {won && (
@@ -766,6 +770,7 @@ function DuelosInner() {
                         backgroundUrl={myCardProf?.selected_background_url}
                         borderUrl={myCardProf?.selected_border_url}
                         stickerUrls={myCardProf?.equipped_sticker_urls}
+                        passivePowerIds={myCardProf?.equipped_passive_powers || []}
                         size="md"
                         isFloating={won || isMyTurn}
                         animate={!reducedMotion && (won || isLiveDuel)}
@@ -840,17 +845,19 @@ function DuelosInner() {
 
                   {/* Right Fighter: Opponent */}
                   <div
-                    className={`play-subcard relative overflow-hidden rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border min-w-0 transition-colors ${
+                    className={`play-subcard relative rounded-xl sm:rounded-2xl pt-3.5 pb-2 px-2 sm:pt-4 sm:pb-3 sm:px-3 flex flex-col items-center text-center gap-1.5 sm:gap-2 border min-w-0 transition-colors ${
                       isWaitingRival && !oppTurnDone
                         ? 'border-fuchsia-400/40 bg-gradient-to-b from-fuchsia-500/10 via-slate-950/65 to-slate-950/80'
                         : 'border-pink-400/20 bg-slate-950/55'
                     }`}
                   >
                     {isWaitingRival && !oppTurnDone && (
-                      <div
-                        aria-hidden="true"
-                        className="play-duel-pod-aura pointer-events-none absolute -top-6 inset-x-4 h-12 rounded-full bg-fuchsia-400/20 blur-xl"
-                      />
+                      <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+                        <div
+                          aria-hidden="true"
+                          className="play-duel-pod-aura pointer-events-none absolute -top-6 inset-x-4 h-12 rounded-full bg-fuchsia-400/20 blur-xl"
+                        />
+                      </div>
                     )}
                     <div className="relative">
                       {oppWon && (
@@ -863,6 +870,7 @@ function DuelosInner() {
                         backgroundUrl={oppCardProf?.selected_background_url}
                         borderUrl={oppCardProf?.selected_border_url}
                         stickerUrls={oppCardProf?.equipped_sticker_urls}
+                        passivePowerIds={oppCardProf?.equipped_passive_powers || []}
                         size="md"
                         isFloating={oppWon || (isWaitingRival && !oppTurnDone)}
                         animate={!reducedMotion && (oppWon || isLiveDuel)}
@@ -1123,6 +1131,7 @@ function DuelosInner() {
                               avatarUrl={c.avatarUrl || undefined}
                               backgroundUrl={c.backgroundUrl || undefined}
                               borderUrl={c.borderUrl || undefined}
+                              passivePowerIds={c.passivePowers || []}
                               size="sm"
                             />
                           ) : (
@@ -1254,6 +1263,8 @@ function DuelosInner() {
                 powersEnabled={powersEnabled}
                 allowedPowers={allowedPowers}
                 availablePowers={availableDuelPowers}
+                maxPowersPerMatch={playConfigSummary?.rules?.maxPowersPerMatch}
+                powerCosts={playConfigSummary?.rules?.powerCosts}
                 compact
                 onChange={next => {
                   setPowersEnabled(next.powersEnabled)

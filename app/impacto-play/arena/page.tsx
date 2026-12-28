@@ -685,10 +685,11 @@ function ArenaLobbyInner() {
         defaultTimePerQuestion={defaultTimePerQuestion}
         allowPowers={Boolean(me?.actor?.isStaff) || playConfigSummary?.rules?.allowStudentPowers !== false}
         availablePowers={
-          !me?.actor?.isStaff && Array.isArray(playConfigSummary?.rules?.allowedPowers)
+          Array.isArray(playConfigSummary?.rules?.allowedPowers)
             ? playConfigSummary.rules.allowedPowers
             : undefined
         }
+        powerCosts={playConfigSummary?.rules?.powerCosts}
         onClose={() => setShowCreate(false)}
         onSubmit={handleCreateRoom}
       />

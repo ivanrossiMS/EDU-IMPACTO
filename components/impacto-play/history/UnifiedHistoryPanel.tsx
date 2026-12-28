@@ -804,6 +804,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                                 avatarUrl={item.myAvatar?.avatarUrl}
                                 backgroundUrl={item.myAvatar?.backgroundUrl}
                                 borderUrl={item.myAvatar?.borderUrl}
+                                passivePowerIds={item.myAvatar?.passivePowers || []}
                                 size="xs"
                                 animate={false}
                               />
@@ -838,6 +839,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                                 avatarUrl={item.opponentAvatar?.avatarUrl}
                                 backgroundUrl={item.opponentAvatar?.backgroundUrl}
                                 borderUrl={item.opponentAvatar?.borderUrl}
+                                passivePowerIds={item.opponentAvatar?.passivePowers || []}
                                 size="xs"
                                 animate={false}
                               />
@@ -865,6 +867,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                                       avatarUrl={mainWinner.avatarCompose?.avatarUrl}
                                       backgroundUrl={mainWinner.avatarCompose?.backgroundUrl}
                                       borderUrl={mainWinner.avatarCompose?.borderUrl}
+                                      passivePowerIds={mainWinner.avatarCompose?.passivePowers || []}
                                       size="xs"
                                       animate={false}
                                     />

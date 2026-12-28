@@ -1,3 +1,4 @@
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import type { PlayDifficulty, PlayPowerType, PlayRoomMode, PlayTheme } from '@/lib/impacto-play/types'
 
 export type ArenaTab = 'abertas' | 'historico'
@@ -15,6 +16,7 @@ export interface ArenaRoomPlayer {
     backgroundUrl?: string | null
     borderUrl?: string | null
     stickerUrls?: string[]
+    passivePowers?: PassivePowerId[]
     serie?: string
   } | null
 }
@@ -68,6 +70,7 @@ export interface ArenaMeSnapshot {
     selected_background_url?: string | null
     selected_border_url?: string | null
     equipped_sticker_urls?: string[]
+    equipped_passive_powers?: PassivePowerId[]
   } | null
 }
 

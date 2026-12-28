@@ -4,6 +4,7 @@ import React from 'react'
 import Link from 'next/link'
 import { Coins, Flame, Radio, ShieldCheck, Sparkles, Trophy, Zap } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { getTierByWins } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,7 @@ export interface SidebarTelemetryData {
     selected_background_url?: string | null
     selected_border_url?: string | null
     equipped_sticker_urls?: string[]
+    equipped_passive_powers?: PassivePowerId[]
   } | null
   levelProgress: {
     level: number
@@ -145,6 +147,7 @@ export const PlaySidebarHud: React.FC<PlaySidebarHudProps> = ({
               backgroundUrl={profile?.selected_background_url}
               borderUrl={profile?.selected_border_url}
               stickerUrls={profile?.equipped_sticker_urls || []}
+              passivePowerIds={profile?.equipped_passive_powers || []}
               size="xs"
               animate={false}
             />
@@ -193,6 +196,7 @@ export const PlaySidebarHud: React.FC<PlaySidebarHudProps> = ({
               backgroundUrl={profile?.selected_background_url}
               borderUrl={profile?.selected_border_url}
               stickerUrls={profile?.equipped_sticker_urls || []}
+              passivePowerIds={profile?.equipped_passive_powers || []}
               size="xs"
               animate={false}
             />

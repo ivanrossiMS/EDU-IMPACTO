@@ -2,6 +2,9 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
+import { capEquippedStickers } from '@/lib/impacto-play/playConfig'
+import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import {
   buildRoomHistoryDetail,
   type RoomParticipantProfileMeta,
@@ -63,13 +66,23 @@ export async function GET(
     )
     const profileMap = new Map<string, RoomParticipantProfileMeta>()
 
+    const cfg = await getImpactoPlayConfig()
+
     if (playerIds.length > 0) {
-      const { data: profs } = await sb
-        .from('play_profiles')
-        .select(
-          'player_id, turma, serie, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url, equipped_sticker_urls'
-        )
-        .in('player_id', playerIds)
+      const [{ data: profs }, passivesMap] = await Promise.all([
+        sb
+          .from('play_profiles')
+          .select(
+            'player_id, turma, serie, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url, equipped_sticker_urls'
+          )
+          .in('player_id', playerIds),
+        room.mode === 'classroom'
+          ? Promise.resolve(new Map())
+          : loadPlayerPassivesBatch(sb, playerIds, {
+              passivePowersEnabled: cfg.rules.passivePowersEnabled,
+              maxActive: cfg.rules.maxActivePassivePowers,
+            }),
+      ])
 
       for (const pr of profs || []) {
         profileMap.set(String(pr.player_id), {
@@ -81,7 +94,8 @@ export async function GET(
             avatarUrl: pr.selected_avatar_url || '/play/avatars/default-impacto.png',
             backgroundUrl: pr.selected_background_url || undefined,
             borderUrl: pr.selected_border_url || undefined,
-            stickerUrls: Array.isArray(pr.equipped_sticker_urls) ? pr.equipped_sticker_urls : [],
+            stickerUrls: capEquippedStickers(pr.equipped_sticker_urls, cfg.rules.maxEquippedStickers),
+            passivePowers: passivesMap.get(String(pr.player_id)) || [],
           },
         })
       }

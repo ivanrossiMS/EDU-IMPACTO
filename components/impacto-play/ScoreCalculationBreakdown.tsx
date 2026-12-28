@@ -11,6 +11,8 @@ export interface ScoreCalculationProps {
   comboMultiplier?: number
   burnBonusPct?: number
   maxBetActive?: boolean
+  doubleChoiceActive?: boolean
+  bombaRelogioBonusPoints?: number
   lightningReflexActive?: boolean
   streakCount?: number
   showFormula?: boolean
@@ -27,6 +29,8 @@ export const ScoreFormulaNote: React.FC<{
   comboMultiplier?: number
   burnBonusPct?: number
   maxBetActive?: boolean
+  doubleChoiceActive?: boolean
+  bombaRelogioBonusPoints?: number
   compact?: boolean
 }> = ({
   pointsEarned,
@@ -35,6 +39,8 @@ export const ScoreFormulaNote: React.FC<{
   comboMultiplier,
   burnBonusPct,
   maxBetActive = false,
+  doubleChoiceActive = false,
+  bombaRelogioBonusPoints = 0,
   compact = false,
 }) => {
   const breakdown = buildQuestionScoreBreakdown({
@@ -44,6 +50,8 @@ export const ScoreFormulaNote: React.FC<{
     comboMultiplier,
     burnBonusPct,
     maxBetActive,
+    doubleChoiceActive,
+    bombaRelogioBonusPoints,
   })
 
   if (!breakdown) return null
@@ -80,6 +88,8 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
   comboMultiplier,
   burnBonusPct,
   maxBetActive = false,
+  doubleChoiceActive = false,
+  bombaRelogioBonusPoints = 0,
   lightningReflexActive = false,
   streakCount = 0,
   showFormula = true,
@@ -92,6 +102,8 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
     comboMultiplier,
     burnBonusPct,
     maxBetActive,
+    doubleChoiceActive,
+    bombaRelogioBonusPoints,
   })
 
   if (!breakdown) return null
@@ -158,6 +170,22 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
             (+{breakdown.burnBonusPoints})
           </li>
         )}
+
+        {breakdown.doubleChoiceActive && (
+          <li
+            className={`${chipPadding} rounded-xl bg-purple-500/22 border border-purple-300/55 font-black text-purple-100 inline-flex items-center gap-1 tabular-nums`}
+          >
+            <span aria-hidden="true">🎯</span> Dupla Escolha (60%)
+          </li>
+        )}
+
+        {breakdown.bombaRelogioBonusPoints > 0 && (
+          <li
+            className={`${chipPadding} rounded-xl bg-rose-500/25 border border-rose-300/65 font-black text-amber-100 inline-flex items-center gap-1 tabular-nums`}
+          >
+            <span aria-hidden="true">💣</span> Bomba Relógio (+{breakdown.bombaRelogioBonusPoints})
+          </li>
+        )}
       </ul>
 
       {showFormula && (
@@ -168,6 +196,8 @@ export const ScoreCalculationBreakdown: React.FC<ScoreCalculationProps> = ({
           comboMultiplier={comboMultiplier}
           burnBonusPct={burnBonusPct}
           maxBetActive={maxBetActive}
+          doubleChoiceActive={doubleChoiceActive}
+          bombaRelogioBonusPoints={bombaRelogioBonusPoints}
           compact={compact}
         />
       )}

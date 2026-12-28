@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { loadMatchPowerConfigsBatch } from '@/lib/impacto-play/powerConfig'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { buildRoomHistoryListItem } from '@/lib/impacto-play/roomHistory'
 import { normalizeTextKey } from '@/lib/impacto-play/simuladosImporter'
 
@@ -102,10 +103,37 @@ export async function GET(request: Request) {
         )
         .in('room_id', roomIds)
 
+      const missingIds: string[] = []
+      const roomModeById = new Map<string, string>(roomsList.map(r => [String(r.id), String(r.mode || '1v1')]))
+
       for (const p of allPlayers || []) {
         const rid = String(p.room_id)
         if (!playersByRoom.has(rid)) playersByRoom.set(rid, [])
         playersByRoom.get(rid)!.push(p)
+        if (
+          roomModeById.get(rid) !== 'classroom' &&
+          p.player_id &&
+          p.avatar_compose?.passivePowers === undefined
+        ) {
+          missingIds.push(String(p.player_id))
+        }
+      }
+
+      const passivesMap = missingIds.length > 0 ? await loadPlayerPassivesBatch(sb, missingIds) : new Map()
+      for (const [rid, rPlayers] of playersByRoom.entries()) {
+        const isClassroom = roomModeById.get(rid) === 'classroom'
+        for (const p of rPlayers) {
+          if (p.avatar_compose && typeof p.avatar_compose === 'object') {
+            if (isClassroom) {
+              p.avatar_compose = { ...p.avatar_compose, passivePowers: [] }
+            } else if (p.avatar_compose.passivePowers === undefined) {
+              p.avatar_compose = {
+                ...p.avatar_compose,
+                passivePowers: passivesMap.get(String(p.player_id)) || [],
+              }
+            }
+          }
+        }
       }
     }
 

@@ -1,5 +1,6 @@
 import { getCachedMissionsCatalog } from './achievementsEngine'
-import type { ImpactoPlayConfig } from './playConfig'
+import { loadPlayerPassivesBatch } from './passivePowersServer'
+import { capEquippedStickers, type ImpactoPlayConfig } from './playConfig'
 import { getImpactoPlayConfig } from './playConfigServer'
 import { loadMatchPowerConfigsBatch } from './powerConfig'
 import { sanitizeRoomForClient } from './roomBalancing'
@@ -78,7 +79,7 @@ export async function getVisibleLiveRoomsForActor(
   if (privacyFiltered.length === 0) return []
 
   const roomIds = privacyFiltered.map((r: any) => r.id)
-  const [{ data: players }, powerConfigs] = await Promise.all([
+  const [{ data: players }, powerConfigs, cfg] = await Promise.all([
     sb
       .from('play_live_players')
       .select('room_id, player_id, player_name, level, avatar_compose, is_ready, has_forfeit')
@@ -86,12 +87,53 @@ export async function getVisibleLiveRoomsForActor(
     options?.includePowerConfig
       ? loadMatchPowerConfigsBatch(sb, privacyFiltered)
       : Promise.resolve(new Map()),
+    getImpactoPlayConfig(),
   ])
+
+  const nonClassroomPlayerIds: string[] = Array.from(
+    new Set(
+      (players || [])
+        .filter((p: any) => {
+          const rm = privacyFiltered.find((r: any) => r.id === p.room_id)
+          return rm && rm.mode !== 'classroom' && p.avatar_compose?.passivePowers === undefined && p.player_id
+        })
+        .map((p: any) => String(p.player_id))
+    )
+  )
+  const fallbackPassivesMap =
+    nonClassroomPlayerIds.length > 0
+      ? await loadPlayerPassivesBatch(sb, nonClassroomPlayerIds, {
+          passivePowersEnabled: cfg.rules.passivePowersEnabled,
+          maxActive: cfg.rules.maxActivePassivePowers,
+        })
+      : new Map()
+
+  const roomModeById = new Map<string, string>(privacyFiltered.map((r: any) => [String(r.id), String(r.mode || '1v1')]))
 
   const playerMap: Record<string, any[]> = {}
   for (const p of players || []) {
     if (!playerMap[p.room_id]) playerMap[p.room_id] = []
-    playerMap[p.room_id].push(p)
+    const rmMode = roomModeById.get(String(p.room_id)) || '1v1'
+    const normalizedPlayer =
+      p.avatar_compose && typeof p.avatar_compose === 'object'
+        ? {
+            ...p,
+            avatar_compose: {
+              ...p.avatar_compose,
+              stickerUrls: capEquippedStickers(
+                p.avatar_compose.stickerUrls,
+                cfg.rules.maxEquippedStickers
+              ),
+              passivePowers:
+                rmMode === 'classroom'
+                  ? []
+                  : Array.isArray(p.avatar_compose.passivePowers)
+                    ? p.avatar_compose.passivePowers
+                    : fallbackPassivesMap.get(String(p.player_id)) || [],
+            },
+          }
+        : p
+    playerMap[p.room_id].push(normalizedPlayer)
   }
 
   const visible: any[] = []

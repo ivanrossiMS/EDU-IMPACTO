@@ -2,16 +2,39 @@ import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { awardPlayProgress, ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { ensurePlayAvatarCatalogSeeded } from '@/lib/impacto-play/avatarCatalogSeed'
-import { applyShopPriceMultiplier } from '@/lib/impacto-play/playConfig'
+import { applyShopPriceMultiplier, capEquippedStickers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import {
+  PASSIVE_POWERS_CATALOG,
+  PASSIVE_POWERS_LIST,
+  isValidPassivePowerId,
+  normalizePassivePowerIds,
+  type PassivePowerId,
+} from '@/lib/impacto-play/passivePowers'
+import {
+  equipPlayerPassivePower,
+  getPlayerPassiveData,
+  grantPlayerPassivePower,
+  unequipPlayerPassivePower,
+} from '@/lib/impacto-play/passivePowersServer'
 
 export const dynamic = 'force-dynamic'
 
-type AvatarAction = 'buy' | 'equip' | 'unequip' | 'apply_combo'
+type AvatarAction =
+  | 'buy'
+  | 'equip'
+  | 'unequip'
+  | 'apply_combo'
+  | 'buy_passive'
+  | 'equip_passive'
+  | 'unequip_passive'
+  | 'set_passives'
 
 interface AvatarPostBody {
   action?: AvatarAction
   itemId?: string
+  passiveId?: string
+  passiveIds?: string[]
   autoEquip?: boolean
   layerType?: 'background' | 'border' | 'sticker'
   itemIds?: string[]
@@ -36,10 +59,11 @@ export async function GET(request: Request) {
 
   try {
     const sb = getAdminClient()
-    const [profile, cfg] = await Promise.all([
+    const [profile, cfg, , passiveData] = await Promise.all([
       ensurePlayProfile(actor),
       getImpactoPlayConfig(),
       ensurePlayAvatarCatalogSeeded(sb),
+      getPlayerPassiveData(sb, actor.playerId),
     ])
 
     const [{ data: catalog }, { data: owned }] = await Promise.all([
@@ -57,10 +81,40 @@ export async function GET(request: Request) {
       }
     })
 
+    const adjustedPassiveCatalog = PASSIVE_POWERS_LIST.map(p => {
+      const configuredBase = cfg.rules.passivePowerPrices?.[p.id]
+      const basePrice =
+        typeof configuredBase === 'number' && Number.isFinite(configuredBase)
+          ? Math.max(0, Math.round(configuredBase))
+          : p.priceCoins
+      return {
+        ...p,
+        priceCoins: basePrice,
+        base_price_coins: basePrice,
+        price_coins: basePrice <= 0 ? 0 : applyShopPriceMultiplier(basePrice, cfg.shopPriceAdjustPct),
+      }
+    })
+
+    const maxActivePassives = cfg.rules.passivePowersEnabled ? cfg.rules.maxActivePassivePowers : 0
+    const effectiveEquippedPassives = passiveData.equippedPassiveIds.slice(0, maxActivePassives)
+    const maxEquippedStickers = cfg.rules.maxEquippedStickers
+    const effectiveEquippedStickers = capEquippedStickers(profile.equipped_sticker_urls, maxEquippedStickers)
+
     return NextResponse.json({
-      profile,
+      profile: {
+        ...profile,
+        equipped_sticker_urls: effectiveEquippedStickers,
+        equipped_passive_powers: effectiveEquippedPassives,
+      },
       catalog: adjustedCatalog,
       ownedItemIds: (owned || []).map((o: any) => o.catalog_item_id),
+      passiveCatalog: adjustedPassiveCatalog,
+      ownedPassiveIds: passiveData.ownedPassiveIds,
+      equippedPassiveIds: effectiveEquippedPassives,
+      passivePowersEnabled: cfg.rules.passivePowersEnabled,
+      maxActivePassivePowers: cfg.rules.maxActivePassivePowers,
+      passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+      maxEquippedStickers,
       isReadOnly: actor.isGuardianReadOnly,
       isMirrorSession: Boolean(actor.isMirrorSession),
       shopEnabled: cfg.rules.avatarShopEnabled,
@@ -103,6 +157,155 @@ export async function POST(request: Request) {
       getImpactoPlayConfig(),
       ensurePlayAvatarCatalogSeeded(sb),
     ])
+
+    // Poderes Passivos Lendários (comprar, equipar, desequipar)
+    if (action === 'buy_passive') {
+      const pid = String(body.passiveId || '').trim()
+      if (!isValidPassivePowerId(pid)) {
+        return NextResponse.json({ error: 'Poder passivo não encontrado.' }, { status: 404 })
+      }
+      if (!actor.isStaff && !cfg.rules.avatarShopEnabled) {
+        return NextResponse.json(
+          { error: 'As compras na Loja de Capivaras estão temporariamente pausadas pela coordenação.' },
+          { status: 403 }
+        )
+      }
+
+      const passiveDef = PASSIVE_POWERS_CATALOG[pid]
+      const curPassives = await getPlayerPassiveData(sb, actor.playerId, { bypassCache: true })
+      if (curPassives.ownedPassiveIds.includes(pid)) {
+        return NextResponse.json({ error: 'Você já possui este poder passivo!' }, { status: 400 })
+      }
+
+      const configuredBase = cfg.rules.passivePowerPrices?.[pid]
+      const basePrice =
+        typeof configuredBase === 'number' && Number.isFinite(configuredBase)
+          ? Math.max(0, Math.round(configuredBase))
+          : passiveDef.priceCoins
+      const price = basePrice <= 0 ? 0 : applyShopPriceMultiplier(basePrice, cfg.shopPriceAdjustPct)
+      if ((profile.coins || 0) < price) {
+        return NextResponse.json(
+          { error: 'Moedas insuficientes! Jogue mais partidas para ganhar moedas.' },
+          { status: 400 }
+        )
+      }
+
+      let latestProfile = profile
+      if (price > 0) {
+        const { data: coinUpdated, error: coinErr } = await sb
+          .from('play_profiles')
+          .update({ coins: (profile.coins || 0) - price, updated_at: new Date().toISOString() })
+          .eq('player_id', actor.playerId)
+          .gte('coins', price)
+          .select('*')
+          .maybeSingle()
+
+        if (coinErr || !coinUpdated) {
+          return NextResponse.json({ error: 'Moedas insuficientes para concluir a compra.' }, { status: 409 })
+        }
+        latestProfile = coinUpdated
+      }
+
+      const autoEquip = Boolean(body.autoEquip) && cfg.rules.passivePowersEnabled
+      const granted = await grantPlayerPassivePower(sb, actor.playerId, pid, {
+        autoEquipIfRoom: autoEquip,
+        maxActive: cfg.rules.maxActivePassivePowers,
+      })
+
+      let finalEquipped = granted.record.equippedPassiveIds
+      if (autoEquip && !finalEquipped.includes(pid) && cfg.rules.passivePowersEnabled) {
+        const eqRec = await equipPlayerPassivePower(sb, actor.playerId, pid, cfg.rules.maxActivePassivePowers)
+        finalEquipped = eqRec.equippedPassiveIds
+      }
+
+      const effectiveEquipped = cfg.rules.passivePowersEnabled
+        ? finalEquipped.slice(0, cfg.rules.maxActivePassivePowers)
+        : []
+
+      return NextResponse.json({
+        success: true,
+        profile: { ...latestProfile, equipped_passive_powers: effectiveEquipped },
+        boughtPassiveId: pid,
+        ownedPassiveIds: granted.record.ownedPassiveIds,
+        equippedPassiveIds: effectiveEquipped,
+      })
+    }
+
+    if (action === 'equip_passive') {
+      const pid = String(body.passiveId || '').trim()
+      if (!isValidPassivePowerId(pid)) {
+        return NextResponse.json({ error: 'Poder passivo inválido.' }, { status: 400 })
+      }
+      if (!cfg.rules.passivePowersEnabled) {
+        return NextResponse.json(
+          { error: 'Os poderes passivos estão desativados pela coordenação no momento.' },
+          { status: 403 }
+        )
+      }
+      const updatedRec = await equipPlayerPassivePower(
+        sb,
+        actor.playerId,
+        pid as PassivePowerId,
+        cfg.rules.maxActivePassivePowers
+      )
+      const effectiveEquipped = updatedRec.equippedPassiveIds.slice(0, cfg.rules.maxActivePassivePowers)
+      return NextResponse.json({
+        success: true,
+        profile: { ...profile, equipped_passive_powers: effectiveEquipped },
+        ownedPassiveIds: updatedRec.ownedPassiveIds,
+        equippedPassiveIds: effectiveEquipped,
+      })
+    }
+
+    if (action === 'unequip_passive') {
+      const pid = String(body.passiveId || '').trim()
+      if (!isValidPassivePowerId(pid)) {
+        return NextResponse.json({ error: 'Poder passivo inválido.' }, { status: 400 })
+      }
+      const updatedRec = await unequipPlayerPassivePower(sb, actor.playerId, pid as PassivePowerId)
+      const effectiveEquipped = cfg.rules.passivePowersEnabled
+        ? updatedRec.equippedPassiveIds.slice(0, cfg.rules.maxActivePassivePowers)
+        : []
+      return NextResponse.json({
+        success: true,
+        profile: { ...profile, equipped_passive_powers: effectiveEquipped },
+        ownedPassiveIds: updatedRec.ownedPassiveIds,
+        equippedPassiveIds: effectiveEquipped,
+      })
+    }
+
+    if (action === 'set_passives') {
+      if (!cfg.rules.passivePowersEnabled) {
+        return NextResponse.json(
+          { error: 'Os poderes passivos estão desativados pela coordenação no momento.' },
+          { status: 403 }
+        )
+      }
+      const cur = await getPlayerPassiveData(sb, actor.playerId, { bypassCache: true })
+      const ownedSet = new Set(cur.ownedPassiveIds)
+      const desired = normalizePassivePowerIds(body.passiveIds, cfg.rules.maxActivePassivePowers).filter(id =>
+        ownedSet.has(id)
+      )
+      // Re-equip cleanly via unequip + equip or direct record update
+      let latest = cur
+      for (const oldId of cur.equippedPassiveIds) {
+        if (!desired.includes(oldId)) {
+          latest = await unequipPlayerPassivePower(sb, actor.playerId, oldId)
+        }
+      }
+      for (const newId of desired) {
+        if (!latest.equippedPassiveIds.includes(newId)) {
+          latest = await equipPlayerPassivePower(sb, actor.playerId, newId, cfg.rules.maxActivePassivePowers)
+        }
+      }
+      const effectiveEquipped = latest.equippedPassiveIds.slice(0, cfg.rules.maxActivePassivePowers)
+      return NextResponse.json({
+        success: true,
+        profile: { ...profile, equipped_passive_powers: effectiveEquipped },
+        ownedPassiveIds: latest.ownedPassiveIds,
+        equippedPassiveIds: effectiveEquipped,
+      })
+    }
 
     // Desequipar camada específica (fundo, borda ou sticker)
     if (action === 'unequip') {
@@ -232,20 +435,27 @@ export async function POST(request: Request) {
         }
       }
 
+      const maxStickers = cfg.rules.maxEquippedStickers
       if (body.clearBackground) patch.selected_background_url = null
       if (body.clearBorder) patch.selected_border_url = null
-      if (body.clearStickers) {
+      if (body.clearStickers || maxStickers <= 0) {
         patch.equipped_sticker_urls = []
       } else if (hasStickerInPayload) {
-        patch.equipped_sticker_urls = stickerUrls.slice(-3)
+        patch.equipped_sticker_urls = stickerUrls.slice(-maxStickers)
       }
 
       await sb.from('play_profiles').update(patch).eq('player_id', actor.playerId)
       const prog = await awardPlayProgress(actor.playerId, { avatarCustomized: true })
+      const finalProfile = prog?.profile
+        ? {
+            ...prog.profile,
+            equipped_sticker_urls: capEquippedStickers(prog.profile.equipped_sticker_urls, maxStickers),
+          }
+        : prog?.profile
 
       return NextResponse.json({
         success: true,
-        profile: prog?.profile,
+        profile: finalProfile,
         boughtItemIds: paidItems.map(i => i.id),
         newlyUnlockedAchievements: prog?.newlyUnlockedAchievements || [],
         newlyUnlockedAchievementDetails: prog?.newlyUnlockedAchievementDetails || [],
@@ -309,16 +519,19 @@ export async function POST(request: Request) {
         acquisition_type: item.is_free ? 'free' : 'purchase',
       })
 
+      const maxStickers = cfg.rules.maxEquippedStickers
       if (body.autoEquip) {
         const patch: Record<string, any> = { updated_at: new Date().toISOString() }
         if (item.type === 'avatar') patch.selected_avatar_url = item.asset_url
         if (item.type === 'background') patch.selected_background_url = item.asset_url
         if (item.type === 'border') patch.selected_border_url = item.asset_url
-        if (item.type === 'sticker') {
-          const cur: string[] = Array.isArray(profile.equipped_sticker_urls) ? profile.equipped_sticker_urls : []
+        if (item.type === 'sticker' && maxStickers > 0) {
+          const cur: string[] = capEquippedStickers(profile.equipped_sticker_urls, maxStickers)
           patch.equipped_sticker_urls = cur.includes(item.asset_url)
             ? cur
-            : [...cur.slice(-2), item.asset_url]
+            : maxStickers === 1
+              ? [item.asset_url]
+              : [...cur.slice(-(maxStickers - 1)), item.asset_url]
         }
         await sb.from('play_profiles').update(patch).eq('player_id', actor.playerId)
       }
@@ -326,10 +539,15 @@ export async function POST(request: Request) {
       const prog = await awardPlayProgress(actor.playerId, {
         avatarCustomized: Boolean(body.autoEquip),
       })
+      const baseProgProfile = prog?.profile || profile
+      const finalProfile = {
+        ...baseProgProfile,
+        equipped_sticker_urls: capEquippedStickers(baseProgProfile.equipped_sticker_urls, maxStickers),
+      }
 
       return NextResponse.json({
         success: true,
-        profile: prog?.profile || profile,
+        profile: finalProfile,
         boughtItemId: itemId,
         equipped: Boolean(body.autoEquip),
         newlyUnlockedAchievements: prog?.newlyUnlockedAchievements || [],
@@ -348,23 +566,39 @@ export async function POST(request: Request) {
         )
       }
 
+      const maxStickers = cfg.rules.maxEquippedStickers
+      if (item.type === 'sticker' && maxStickers <= 0) {
+        return NextResponse.json(
+          { error: 'O uso de stickers na Capivara está desativado pela coordenação no momento.' },
+          { status: 403 }
+        )
+      }
+
       const patch: Record<string, any> = { updated_at: new Date().toISOString() }
       if (item.type === 'avatar') patch.selected_avatar_url = item.asset_url
       if (item.type === 'background') patch.selected_background_url = item.asset_url
       if (item.type === 'border') patch.selected_border_url = item.asset_url
       if (item.type === 'sticker') {
-        const cur: string[] = Array.isArray(profile.equipped_sticker_urls) ? profile.equipped_sticker_urls : []
+        const cur: string[] = capEquippedStickers(profile.equipped_sticker_urls, maxStickers)
         patch.equipped_sticker_urls = cur.includes(item.asset_url)
           ? cur.filter(u => u !== item.asset_url)
-          : [...cur.slice(-2), item.asset_url]
+          : maxStickers === 1
+            ? [item.asset_url]
+            : [...cur.slice(-(maxStickers - 1)), item.asset_url]
       }
 
       await sb.from('play_profiles').update(patch).eq('player_id', actor.playerId)
       const prog = await awardPlayProgress(actor.playerId, { avatarCustomized: true })
+      const finalProfile = prog?.profile
+        ? {
+            ...prog.profile,
+            equipped_sticker_urls: capEquippedStickers(prog.profile.equipped_sticker_urls, maxStickers),
+          }
+        : prog?.profile
 
       return NextResponse.json({
         success: true,
-        profile: prog?.profile,
+        profile: finalProfile,
         newlyUnlockedAchievements: prog?.newlyUnlockedAchievements || [],
         newlyUnlockedAchievementDetails: prog?.newlyUnlockedAchievementDetails || [],
       })

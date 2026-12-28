@@ -24,6 +24,7 @@ import { supabase } from '@/lib/supabase'
 import { ArenaRoomCard } from '@/components/impacto-play/arena/ArenaRoomCard'
 import type { ArenaRoom } from '@/components/impacto-play/arena/types'
 import { QuickKahootDialog, type QuickKahootPayload } from '@/components/impacto-play/hub/QuickKahootDialog'
+import { getConfiguredPowerPoolForMode } from '@/lib/impacto-play/powerConfig'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
 import { cn } from '@/lib/utils'
@@ -123,6 +124,16 @@ export const TeacherDashboardHub: React.FC<TeacherDashboardHubProps> = ({
   const activeQuestionsCount = Number(staffStats?.activeQuestionsCount || 0)
   const defaultQ = Number(playConfigSummary?.rules?.defaultQuestionCount || 8)
   const defaultTime = Number(playConfigSummary?.rules?.defaultTimePerQuestion || 30)
+  const availableClassroomPowers = useMemo(
+    () =>
+      getConfiguredPowerPoolForMode(
+        Array.isArray(playConfigSummary?.rules?.allowedPowers)
+          ? playConfigSummary.rules.allowedPowers
+          : null,
+        'classroom'
+      ),
+    [playConfigSummary?.rules?.allowedPowers]
+  )
 
   const cleanPin = pinInput.replace(/\D/g, '').slice(0, 6)
 
@@ -686,6 +697,8 @@ export const TeacherDashboardHub: React.FC<TeacherDashboardHubProps> = ({
         creating={creatingQuick}
         defaultQuestionCount={defaultQ}
         defaultTimePerQuestion={defaultTime}
+        availablePowers={availableClassroomPowers}
+        powerCosts={playConfigSummary?.rules?.powerCosts}
         onClose={() => setQuickDialogOpen(false)}
         onSubmit={handleCreateQuickKahoot}
       />

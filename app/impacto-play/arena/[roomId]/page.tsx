@@ -29,6 +29,7 @@ import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-p
 import {
   ArenaAmbientBackdrop,
   ClassroomRevealStage,
+  DoubleChoiceStatusBanner,
   KineticOptionTile,
   QUESTION_INTRO_DURATION_MS,
   QuestionIntroSplash,
@@ -51,8 +52,28 @@ import {
   usePowerVfx,
 } from '@/components/impacto-play/PowerEffectsOverlay'
 import { PowerDeck } from '@/components/impacto-play/PowerDeck'
+import {
+  PassivePowerCinematicOverlay,
+  usePassivePowerVfx,
+} from '@/components/impacto-play/PassivePowerCinematicOverlay'
+import { PassiveHudBar } from '@/components/impacto-play/PassivePowerBadges'
+import {
+  createInitialPassiveMatchState,
+  getCronosExtraMs,
+  getCronosTimePerQuestion,
+  getEffectiveActivePowerCost,
+  getZeroAbsolutoFreezeSeconds,
+  shouldTriggerHorusOnQuestion,
+  type PassiveMatchRuntimeState,
+  type PassivePowerId,
+  type PassiveTriggeredEvent,
+} from '@/lib/impacto-play/passivePowers'
+import {
+  createInitialTimeBombState,
+  type TimeBombState,
+} from '@/lib/impacto-play/timeBomb'
 import { PLAY_POWERS, PLAY_THEMES, type PlayAnswerData, type PlayPowerType } from '@/lib/impacto-play/types'
-import { MAX_POWERS_PER_MATCH, computeRestorableFenixStreak } from '@/lib/impacto-play/scoring'
+import { MAX_ENERGY, MAX_POWERS_PER_MATCH, computeRestorableFenixStreak } from '@/lib/impacto-play/scoring'
 import {
   ALL_PLAY_POWER_IDS,
   CLASSROOM_POWER_IDS as FULL_CLASSROOM_POWER_IDS,
@@ -120,6 +141,8 @@ export default function LiveRoomPage() {
   const [secondChanceAvailable, setSecondChanceAvailable] = useState(false)
   const [burnBonusPct, setBurnBonusPct] = useState(0)
   const [maxBetActive, setMaxBetActive] = useState(false)
+  const [doubleChoiceActive, setDoubleChoiceActive] = useState(false)
+  const [doubleChoicePicks, setDoubleChoicePicks] = useState<string[]>([])
   const [lightningReflexActive, setLightningReflexActive] = useState(false)
   const [fenixActive, setFenixActive] = useState(false)
   const [eliminatedIds, setEliminatedIds] = useState<string[]>([])
@@ -131,8 +154,13 @@ export default function LiveRoomPage() {
     shieldAbsorbed?: boolean
     maxBetActive?: boolean
     maxBetLost?: boolean
+    doubleChoiceActive?: boolean
+    bombaRelogioBonusPoints?: number
     lightningReflexActive?: boolean
     fenixRestoredFrom?: number
+    passivePctBonusTotal?: number
+    quantumDuplicated?: boolean
+    bigBangBonusPoints?: number
     correctText?: string
     correctImageUrl?: string
     explanation?: string
@@ -144,7 +172,29 @@ export default function LiveRoomPage() {
     streakCount?: number
   } | null>(null)
 
+  const [activePassives, setActivePassives] = useState<PassivePowerId[]>([])
+  const [passiveState, setPassiveState] = useState<PassiveMatchRuntimeState>(() =>
+    createInitialPassiveMatchState()
+  )
+  const [zeroAbsolutoSecondsLeft, setZeroAbsolutoSecondsLeft] = useState(0)
+  const zeroAbsolutoTriggeredKeyRef = useRef('')
+  const horusTriggeredKeyRef = useRef('')
+  const startMatchPassiveVfxRef = useRef(false)
+  const dragaoVfxShownRef = useRef(false)
+
   const [powerAnimationDurationMs, setPowerAnimationDurationMs] = useState<number>(3000)
+  const [passiveAnimationDurationMs, setPassiveAnimationDurationMs] = useState<number>(2500)
+  const [maxPowersPerMatch, setMaxPowersPerMatch] = useState<number>(MAX_POWERS_PER_MATCH)
+  const [powerCosts, setPowerCosts] = useState<Partial<Record<PlayPowerType, number>>>({})
+  const [showPirateCrateModal, setShowPirateCrateModal] = useState(false)
+  const [pirateCrateClaimed, setPirateCrateClaimed] = useState(false)
+  const handleCloseCrate = useCallback(() => setShowCrateModal(false), [])
+  const handleClosePirateCrate = useCallback(() => setShowPirateCrateModal(false), [])
+  const handlePirateCrateClaimed = useCallback(() => setPirateCrateClaimed(true), [])
+  const [timeBombState, setTimeBombState] = useState<TimeBombState>(() =>
+    createInitialTimeBombState()
+  )
+  const [timeBombDetonateBurstKey, setTimeBombDetonateBurstKey] = useState(0)
   const {
     burstPower,
     burstKey,
@@ -155,6 +205,13 @@ export default function LiveRoomPage() {
     showBanner,
     resetPowerVfx,
   } = usePowerVfx(powerAnimationDurationMs)
+  const {
+    activePassiveBurst,
+    passiveBurstDurationMs,
+    triggerPassiveVfx,
+    resetPassiveVfx,
+  } = usePassivePowerVfx(passiveAnimationDurationMs)
+  const powerAnimationPaused = Boolean(burstPower || activePassiveBurst)
   const [showRoomCinematic, setShowRoomCinematic] = useState(false)
   const roomCinematicPlayedRef = useRef(false)
   const [showCrateModal, setShowCrateModal] = useState(false)
@@ -168,7 +225,7 @@ export default function LiveRoomPage() {
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const freezeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const freezeStartedAtRef = useRef<number | null>(null)
+  const pauseStartedAtRef = useRef<number | null>(null)
   const pausedMsRef = useRef(0)
   const bonusMsRef = useRef(0)
   const introOffsetByKeyRef = useRef<Record<string, number>>({})
@@ -215,9 +272,33 @@ export default function LiveRoomPage() {
       setQuestions(json.questions || [])
       setHasReserve(Boolean(json.hasReserve))
       setDistribution(json.answerDistribution || {})
+      const isClassroomMode = json.room?.mode === 'classroom'
+      const nextActivePassives: PassivePowerId[] =
+        !isClassroomMode && Array.isArray(json.myActivePassives) ? json.myActivePassives : []
+      setActivePassives(nextActivePassives)
+      if (!isClassroomMode && json.myPassiveState) {
+        setPassiveState(json.myPassiveState)
+      } else if (isClassroomMode) {
+        setPassiveState(createInitialPassiveMatchState())
+      }
+      if (json.myTimeBombState) {
+        setTimeBombState(json.myTimeBombState)
+      }
+
       const animMs = Number(json.powerAnimationDurationMs)
       if (Number.isFinite(animMs) && animMs > 0) {
         setPowerAnimationDurationMs(animMs)
+      }
+      const passiveAnimMs = Number(json.passiveAnimationDurationMs)
+      if (Number.isFinite(passiveAnimMs) && passiveAnimMs > 0) {
+        setPassiveAnimationDurationMs(passiveAnimMs)
+      }
+      if (json.powerCosts && typeof json.powerCosts === 'object') {
+        setPowerCosts(json.powerCosts)
+      }
+      const maxPowersCfg = Number(json.maxPowersPerMatch)
+      if (Number.isFinite(maxPowersCfg) && maxPowersCfg >= 1) {
+        setMaxPowersPerMatch(Math.round(maxPowersCfg))
       }
       if (json.myProfileTelemetry) {
         const lvl = Number(json.myProfileTelemetry.level || 1)
@@ -250,9 +331,10 @@ export default function LiveRoomPage() {
           clearTimeout(freezeTimeoutRef.current)
           freezeTimeoutRef.current = null
         }
-        freezeStartedAtRef.current = null
+        pauseStartedAtRef.current = null
         pausedMsRef.current = 0
         bonusMsRef.current = 0
+        setZeroAbsolutoSecondsLeft(0)
         setServerTimedOut(false)
         setFreezeActive(false)
         setShieldActive(false)
@@ -263,20 +345,26 @@ export default function LiveRoomPage() {
         setHintText(null)
         setBurnBonusPct(0)
         setMaxBetActive(false)
+        setDoubleChoiceActive(false)
+        setDoubleChoicePicks([])
         setLightningReflexActive(false)
         setFenixActive(false)
         setActivePower(undefined)
         setLocalEnergyOverride(null)
         setPendingOptionId(null)
-        setMaxTimerDisplay(json.room?.time_per_question || 30)
+        const baseT = json.room?.time_per_question || 30
+        const cronosT = isClassroomMode ? baseT : getCronosTimePerQuestion(baseT, nextActivePassives)
+        const cronosExtraMs = isClassroomMode ? 0 : getCronosExtraMs(baseT, nextActivePassives)
+        setMaxTimerDisplay(cronosT)
         setTimeLeft(
           isActiveStatus
             ? computeRoomRemainingSeconds({
                 questionStartedAt: json.room?.question_started_at,
-                timePerQuestion: json.room?.time_per_question,
+                timePerQuestion: baseT,
                 nowMs: Date.now() + serverClockOffsetMsRef.current,
+                bonusMs: cronosExtraMs,
               })
-            : json.room?.time_per_question || 30
+            : cronosT
         )
         setFeedback(null)
       }
@@ -336,6 +424,16 @@ export default function LiveRoomPage() {
   const currentQ = swappedQByIdx[currentQIdx] || questions[currentQIdx]
   const isStaffObserver = Boolean(isStaffViewer && !isHost)
   const isClassroomHostScreen = Boolean(room?.mode === 'classroom' && (isHost || isStaffObserver) && currentQ)
+  const isClassroomRoom = room?.mode === 'classroom'
+  const effectivePassives = isClassroomRoom ? [] : activePassives
+  const baseRoomTime = room?.time_per_question || 30
+  const effectiveBaseDuration = isClassroomRoom
+    ? baseRoomTime
+    : getCronosTimePerQuestion(baseRoomTime, effectivePassives)
+  const cronosBonusMs = isClassroomRoom ? 0 : getCronosExtraMs(baseRoomTime, effectivePassives)
+  const zeroAbsolutoTotalMs = isClassroomRoom
+    ? 0
+    : getZeroAbsolutoFreezeSeconds(effectivePassives) * 1000
   const isActiveQuestionPhase = Boolean(
     room && ['playing', 'question_open'].includes(room.status) && currentQ
   )
@@ -348,7 +446,8 @@ export default function LiveRoomPage() {
   const expiredBeforeIntro =
     !isClassroomHostScreen &&
     Number.isFinite(startedAtMs) &&
-    serverElapsedSinceStartMs >= (room?.time_per_question || 30) * 1000 + QUESTION_INTRO_DURATION_MS
+    serverElapsedSinceStartMs >=
+      baseRoomTime * 1000 + cronosBonusMs + zeroAbsolutoTotalMs + QUESTION_INTRO_DURATION_MS
   const shouldShowIntro = Boolean(
     isActiveQuestionPhase && (isClassroomHostScreen || (!myAnswered && (alreadyCompletedIntro || !expiredBeforeIntro)))
   )
@@ -366,47 +465,166 @@ export default function LiveRoomPage() {
 
   const computeRemainingAt = useCallback(
     (now: number) => {
-      const maxT = room?.time_per_question || 30
-      if (!room?.question_started_at) return maxT
+      const maxT = baseRoomTime
+      if (!room?.question_started_at) return effectiveBaseDuration
       const defaultIntroOffset = expiredBeforeIntro ? QUESTION_INTRO_DURATION_MS : 0
       const introOffsetMs = currentIntroKey
         ? (introOffsetByKeyRef.current[currentIntroKey] ?? defaultIntroOffset)
         : 0
       return computeRoomRemainingSeconds({
         questionStartedAt: room.question_started_at,
-        timePerQuestion: maxT,
+        timePerQuestion: effectiveBaseDuration,
         nowMs: now,
         introOffsetMs,
         pausedMs: pausedMsRef.current,
         bonusMs: bonusMsRef.current,
       })
     },
-    [currentIntroKey, expiredBeforeIntro, room?.question_started_at, room?.time_per_question]
+    [baseRoomTime, currentIntroKey, effectiveBaseDuration, expiredBeforeIntro, room?.question_started_at]
   )
 
   const isTimeExpired = Boolean(
-    isActiveQuestionPhase && !introActive && !freezeActive && (timeLeft <= 0 || serverTimedOut)
+    isActiveQuestionPhase &&
+      !introActive &&
+      !freezeActive &&
+      zeroAbsolutoSecondsLeft <= 0 &&
+      !powerAnimationPaused &&
+      (timeLeft <= 0 || serverTimedOut)
+  )
+  const isClockPaused = Boolean(
+    !isClassroomHostScreen &&
+      isActiveQuestionPhase &&
+      !introActive &&
+      !myAnswered &&
+      (freezeActive || zeroAbsolutoSecondsLeft > 0 || powerAnimationPaused)
   )
   const currentRoundActionKey =
     room && currentQ
       ? `${room.id}:${room.current_question}:${currentQ.id}:${room.question_started_at || ''}`
       : ''
 
-  // Sync countdown from room.question_started_at (paused during 5s fullscreen intro)
+  // Zero Absoluto (5s initial freeze in non-classroom modes) + Q1 passive intro cinematics + Hórus every 3rd question
+  useEffect(() => {
+    if (
+      !isActiveQuestionPhase ||
+      introActive ||
+      isClassroomHostScreen ||
+      isClassroomRoom ||
+      !currentQ?.id
+    ) {
+      return
+    }
+
+    if (!startMatchPassiveVfxRef.current && currentQIdx === 0 && effectivePassives.length > 0) {
+      startMatchPassiveVfxRef.current = true
+      const introOrder: PassivePowerId[] = ['cronos', 'zero_absoluto', 'midas', 'aquiles']
+      for (const pid of introOrder) {
+        if (effectivePassives.includes(pid)) {
+          triggerPassiveVfx(pid)
+        }
+      }
+    }
+
+    if (effectivePassives.includes('zero_absoluto') && !myAnswered) {
+      if (zeroAbsolutoTriggeredKeyRef.current !== currentRoundActionKey) {
+        zeroAbsolutoTriggeredKeyRef.current = currentRoundActionKey
+        if (pauseStartedAtRef.current === null) {
+          pauseStartedAtRef.current = Date.now() + serverClockOffsetMsRef.current
+        }
+        setZeroAbsolutoSecondsLeft(5)
+      }
+    } else if (!effectivePassives.includes('zero_absoluto') && zeroAbsolutoSecondsLeft > 0) {
+      setZeroAbsolutoSecondsLeft(0)
+    }
+
+    const qNum = currentQIdx + 1
+    if (
+      shouldTriggerHorusOnQuestion(qNum, effectivePassives) &&
+      !myAnswered &&
+      horusTriggeredKeyRef.current !== currentRoundActionKey
+    ) {
+      horusTriggeredKeyRef.current = currentRoundActionKey
+      void apiFetch(`/api/impacto-play/rooms/${roomId}/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'passive_horus',
+          questionId: currentQ.id,
+          excludeOptionIds: eliminatedIds,
+        }),
+      })
+        .then(r => r.json())
+        .then(json => {
+          if (json?.triggered && json.eliminatedOptionId) {
+            setEliminatedIds(prev =>
+              prev.includes(json.eliminatedOptionId) ? prev : [...prev, json.eliminatedOptionId]
+            )
+            if (json.passiveState) setPassiveState(json.passiveState)
+            triggerPassiveVfx('horus')
+          }
+        })
+        .catch(() => {})
+    }
+  }, [
+    isActiveQuestionPhase,
+    introActive,
+    isClassroomHostScreen,
+    isClassroomRoom,
+    currentQ?.id,
+    currentQIdx,
+    effectivePassives,
+    myAnswered,
+    currentRoundActionKey,
+    roomId,
+    eliminatedIds,
+    triggerPassiveVfx,
+    zeroAbsolutoSecondsLeft,
+  ])
+
+  useEffect(() => {
+    if (!isActiveQuestionPhase || introActive || myAnswered || powerAnimationPaused || zeroAbsolutoSecondsLeft <= 0) {
+      return
+    }
+    const t = setTimeout(() => {
+      setZeroAbsolutoSecondsLeft(prev => Math.max(0, prev - 1))
+    }, 1000)
+    return () => clearTimeout(t)
+  }, [isActiveQuestionPhase, introActive, myAnswered, powerAnimationPaused, zeroAbsolutoSecondsLeft])
+
+  // Keep pauseStartedAtRef & pausedMsRef synchronized across Freeze, Zero Absoluto, and ALL power animations
+  useEffect(() => {
+    if (!isActiveQuestionPhase || introActive || isClassroomHostScreen || myAnswered) {
+      return
+    }
+    const nowSynced = Date.now() + serverClockOffsetMsRef.current
+    if (isClockPaused) {
+      if (pauseStartedAtRef.current === null) {
+        pauseStartedAtRef.current = nowSynced
+      }
+      setTimeLeft(computeRemainingAt(pauseStartedAtRef.current))
+    } else if (pauseStartedAtRef.current !== null) {
+      pausedMsRef.current += Math.max(0, nowSynced - pauseStartedAtRef.current)
+      pauseStartedAtRef.current = null
+      setTimeLeft(computeRemainingAt(nowSynced))
+    }
+  }, [isActiveQuestionPhase, introActive, isClassroomHostScreen, myAnswered, isClockPaused, computeRemainingAt])
+
+  // Sync countdown from room.question_started_at (paused during intro, Freeze, Zero Absoluto, and power animations)
   useEffect(() => {
     if (timerRef.current) clearInterval(timerRef.current)
     if (!room || !['playing', 'question_open'].includes(room.status)) return
 
-    const maxT = room.time_per_question || 30
     if (introActive) {
-      setTimeLeft(maxT)
+      setTimeLeft(effectiveBaseDuration)
       return
     }
 
     const computeNowRemaining = () =>
-      computeRemainingAt(freezeStartedAtRef.current ?? Date.now() + serverClockOffsetMsRef.current)
+      computeRemainingAt(pauseStartedAtRef.current ?? Date.now() + serverClockOffsetMsRef.current)
 
     setTimeLeft(computeNowRemaining())
+    if (isClockPaused) return
+
     timerRef.current = setInterval(() => {
       setTimeLeft(computeNowRemaining())
     }, 400)
@@ -414,15 +632,26 @@ export default function LiveRoomPage() {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
     }
-  }, [computeRemainingAt, introActive, room?.status, room?.current_question, room?.question_started_at, room?.time_per_question])
+  }, [
+    computeRemainingAt,
+    effectiveBaseDuration,
+    introActive,
+    isClockPaused,
+    room?.status,
+    room?.current_question,
+    room?.question_started_at,
+    room?.time_per_question,
+  ])
 
   useEffect(() => {
     return () => {
       if (freezeTimeoutRef.current) clearTimeout(freezeTimeoutRef.current)
       if (timeoutFeedbackDelayRef.current) clearTimeout(timeoutFeedbackDelayRef.current)
+      pauseStartedAtRef.current = null
       resetPowerVfx()
+      resetPassiveVfx()
     }
-  }, [resetPowerVfx])
+  }, [resetPowerVfx, resetPassiveVfx])
 
   useEffect(() => {
     const dlg = cancelDialogRef.current
@@ -472,6 +701,8 @@ export default function LiveRoomPage() {
       isHost ||
       myAnswered ||
       freezeActive ||
+      zeroAbsolutoSecondsLeft > 0 ||
+      powerAnimationPaused ||
       introActive ||
       !['playing', 'question_open'].includes(room.status)
     ) {
@@ -481,7 +712,7 @@ export default function LiveRoomPage() {
       prevTickSecRef.current = timeLeft
       playSfx.tick(timeLeft <= 5)
     }
-  }, [room, isHost, myAnswered, freezeActive, introActive, timeLeft])
+  }, [room, isHost, myAnswered, freezeActive, zeroAbsolutoSecondsLeft, powerAnimationPaused, introActive, timeLeft])
   const effectiveEnergy = localEnergyOverride !== null ? localEnergyOverride : Number(me?.energy || 0)
   const fullPowerPool = room?.mode === 'classroom' ? FULL_CLASSROOM_POWER_IDS : ALL_PLAY_POWER_IDS
   const roomAllowedPowers: PlayPowerType[] =
@@ -513,7 +744,7 @@ export default function LiveRoomPage() {
   }
 
   const handleAnswer = useCallback(
-    async (selectedOptionId: string) => {
+    async (selectedOptionId: string, overrideOptionIds?: string[]) => {
       const isTimeoutSkip = selectedOptionId === 'timeout_skip'
       if (!currentQ || introActive || myAnswered || submitting) return
       if (!isTimeoutSkip && isTimeExpired) return
@@ -523,8 +754,12 @@ export default function LiveRoomPage() {
         setPendingOptionId(selectedOptionId)
         playSfx.lockIn()
       }
-      const maxT = room?.time_per_question || 30
+      const maxT = effectiveBaseDuration
       const timeUsed = isTimeoutSkip ? maxT : Math.max(1, maxT - Math.min(maxT, timeLeft))
+      const effectiveDoubleChoice = !isTimeoutSkip && doubleChoiceActive
+      const effectiveOptionIds = effectiveDoubleChoice
+        ? (overrideOptionIds && overrideOptionIds.length > 0 ? overrideOptionIds : doubleChoicePicks)
+        : undefined
       try {
         const res = await apiFetch(`/api/impacto-play/rooms/${roomId}/answer`, {
           method: 'POST',
@@ -533,14 +768,17 @@ export default function LiveRoomPage() {
             action: 'answer',
             questionId: currentQ.id,
             selectedOptionId,
+            selectedOptionIds: effectiveOptionIds,
             timeUsed,
             shieldActive: isTimeoutSkip ? false : shieldActive,
             secondChanceArmed: isTimeoutSkip ? false : secondChanceAvailable,
             turboActive: isTimeoutSkip ? false : turboRemaining > 0,
             burnBonusPct: isTimeoutSkip ? 0 : burnBonusPct,
             maxBetActive: isTimeoutSkip ? false : maxBetActive,
+            doubleChoiceActive: effectiveDoubleChoice,
             lightningReflexActive: isTimeoutSkip ? false : lightningReflexActive,
             fenixActive: isTimeoutSkip ? false : fenixActive,
+            excludeOptionIds: eliminatedIds,
             powerUsed: isTimeoutSkip ? undefined : activePower,
           }),
         })
@@ -551,7 +789,8 @@ export default function LiveRoomPage() {
               clearTimeout(freezeTimeoutRef.current)
               freezeTimeoutRef.current = null
             }
-            freezeStartedAtRef.current = null
+            pauseStartedAtRef.current = null
+            setZeroAbsolutoSecondsLeft(0)
             setFreezeActive(false)
             setServerTimedOut(true)
             setTimeLeft(0)
@@ -561,12 +800,35 @@ export default function LiveRoomPage() {
           throw err
         }
 
+        if (!isClassroomRoom) {
+          if (json.passiveState) setPassiveState(json.passiveState)
+          if (Array.isArray(json.passiveEvents)) {
+            for (const ev of json.passiveEvents as PassiveTriggeredEvent[]) {
+              triggerPassiveVfx(ev.passiveId, { headline: ev.headline, detail: ev.detail })
+            }
+          }
+        }
+
         if (json.retryWithSecondChance) {
           setPendingOptionId(null)
-          setSecondChanceAvailable(false)
-          setEliminatedIds(prev => (prev.includes(selectedOptionId) ? prev : [...prev, selectedOptionId]))
+          if (json.retrySource === 'segunda_chance') {
+            setSecondChanceAvailable(false)
+          }
+          const elId = json.eliminatedOptionId || selectedOptionId
+          if (elId) {
+            setEliminatedIds(prev => (prev.includes(elId) ? prev : [...prev, elId]))
+          }
           playSfx.power()
-          triggerPowerVfx('segunda_chance', '⏳ REBOBINAR! 2ª Chance salvou sua jogada — escolha outra!')
+          if (json.retrySource === 'milagre') {
+            showBanner('🦄 MILAGRE! 2ª tentativa automática liberada!')
+          } else if (json.retrySource === 'fenix_passiva') {
+            showBanner('🐦‍🔥 FÊNIX! Você renasceu das cinzas — tente outra alternativa!')
+          } else {
+            if (pauseStartedAtRef.current === null) {
+              pauseStartedAtRef.current = Date.now() + serverClockOffsetMsRef.current
+            }
+            triggerPowerVfx('segunda_chance', '⏳ REBOBINAR! 2ª Chance salvou sua jogada — escolha outra!')
+          }
           setSubmitting(false)
           return
         }
@@ -575,17 +837,55 @@ export default function LiveRoomPage() {
           clearTimeout(freezeTimeoutRef.current)
           freezeTimeoutRef.current = null
         }
-        freezeStartedAtRef.current = null
+        pauseStartedAtRef.current = null
+        setZeroAbsolutoSecondsLeft(0)
         setFreezeActive(false)
         setShieldActive(false)
         setSecondChanceAvailable(false)
         setBurnBonusPct(0)
         setMaxBetActive(false)
+        setDoubleChoiceActive(false)
+        setDoubleChoicePicks([])
         setLightningReflexActive(false)
         setFenixActive(false)
         setLocalEnergyOverride(typeof json.energy === 'number' ? json.energy : null)
+        if (
+          !isClassroomRoom &&
+          typeof json.energy === 'number' &&
+          json.energy >= MAX_ENERGY &&
+          effectivePassives.includes('dragao_ancestral') &&
+          !dragaoVfxShownRef.current
+        ) {
+          dragaoVfxShownRef.current = true
+          triggerPassiveVfx('dragao_ancestral')
+        }
         if ((json.isCorrect || json.shieldAbsorbed) && turboRemaining > 0) {
           setTurboRemaining(t => Math.max(0, t - 1))
+        }
+
+        if (json.pirateProgress?.unlocked) {
+          showBanner('🏴‍☠️ 3/3 ACERTOS! Baú do Tesouro Pirata desbloqueado!')
+        } else if (typeof json.pirateProgress?.hits === 'number' && json.pirateProgress.hits > 0) {
+          playSfx.pirateTreasureStep(json.pirateProgress.hits)
+          showBanner(`🏴‍☠️ Tesouro Pirata: ${json.pirateProgress.hits}/3 acertos!`)
+        } else if (json.pirateProgress?.failed) {
+          playSfx.pirateTreasureFailed()
+          showBanner('🏴‍☠️ Mapa perdido! Tesouro Pirata encerrado nesta partida.')
+        }
+
+        if (json.timeBomb?.nextState) {
+          setTimeBombState(json.timeBomb.nextState)
+          if (json.timeBomb.justDetonated) {
+            playSfx.timeBombDetonate()
+            setTimeBombDetonateBurstKey(k => k + 1)
+            showBanner('💣💥 3 ACERTOS CONSECUTIVOS! Bomba Relógio detonada: +300 pontos extras!')
+          } else if (json.timeBomb.justProgressed) {
+            playSfx.timeBombTick(json.timeBomb.nextState.hits)
+            showBanner(`💣 Bomba Relógio: ${json.timeBomb.nextState.hits}/3 acertos seguidos!`)
+          } else if (json.timeBomb.justFailed) {
+            playSfx.timeBombFailed()
+            showBanner('💣 Bomba desarmada! A sequência consecutiva foi interrompida.')
+          }
         }
 
         if (room?.mode !== 'classroom') {
@@ -600,8 +900,13 @@ export default function LiveRoomPage() {
             shieldAbsorbed: Boolean(json.shieldAbsorbed),
             maxBetActive: Boolean(json.maxBetActive),
             maxBetLost: Boolean(json.maxBetLost),
+            doubleChoiceActive: Boolean(json.doubleChoiceActive),
+            bombaRelogioBonusPoints: Number(json.bombaRelogioBonusPoints || 0),
             lightningReflexActive: Boolean(json.lightningReflexActive),
             fenixRestoredFrom: Number(json.fenixRestoredFrom || 0),
+            passivePctBonusTotal: Number(json.passivePctBonusTotal || 0),
+            quantumDuplicated: Boolean(json.quantumDuplicated),
+            bigBangBonusPoints: Number(json.bigBangBonusPoints || 0),
             correctText: json.correctOptionText,
             correctImageUrl: json.correctOptionImageUrl,
             explanation: json.explanation,
@@ -652,6 +957,10 @@ export default function LiveRoomPage() {
       myAnswered,
       submitting,
       isTimeExpired,
+      effectiveBaseDuration,
+      isClassroomRoom,
+      effectivePassives,
+      eliminatedIds,
       room?.time_per_question,
       room?.mode,
       timeLeft,
@@ -661,10 +970,13 @@ export default function LiveRoomPage() {
       turboRemaining,
       burnBonusPct,
       maxBetActive,
+      doubleChoiceActive,
+      doubleChoicePicks,
       lightningReflexActive,
       fenixActive,
       activePower,
       triggerPowerVfx,
+      triggerPassiveVfx,
       showBanner,
       fetchRoomState,
     ]
@@ -720,6 +1032,14 @@ export default function LiveRoomPage() {
 
   const handlePower = async (pid: PlayPowerType) => {
     const info = PLAY_POWERS[pid]
+    const configuredCost =
+      typeof powerCosts?.[pid] === 'number' && Number.isFinite(powerCosts[pid])
+        ? Math.max(0, Math.round(powerCosts[pid]!))
+        : info.cost
+    const pricing = isClassroomRoom
+      ? { cost: configuredCost, source: 'normal' as const }
+      : getEffectiveActivePowerCost({ powerId: pid, state: passiveState, powerCosts })
+    const isFreeGrant = pricing.source === 'free_grant'
     if (
       !currentQ ||
       introActive ||
@@ -727,13 +1047,12 @@ export default function LiveRoomPage() {
       myAnswered ||
       isTimeExpired ||
       powerBusy ||
-      usedPowers.includes(pid) ||
-      usedPowers.length >= MAX_POWERS_PER_MATCH
+      (!isFreeGrant && (usedPowers.includes(pid) || usedPowers.length >= maxPowersPerMatch))
     ) {
       return
     }
-    if (effectiveEnergy < info.cost) {
-      showBanner(`⚡ Energia insuficiente (${info.cost}⚡ necessários)`)
+    if (effectiveEnergy < pricing.cost) {
+      showBanner(`⚡ Energia insuficiente (${pricing.cost}⚡ necessários)`)
       return
     }
     if (pid === 'swap' && !hasReserve) {
@@ -744,12 +1063,27 @@ export default function LiveRoomPage() {
       showBanner('🐦‍🔥 Fênix disponível apenas após perder um combo ≥ 2')
       return
     }
-    if (pid === 'aposta_maxima' && (shieldActive || secondChanceAvailable)) {
-      showBanner('🎯 Aposta Máxima não pode ser combinada com Escudo ou 2ª Chance!')
+    if (pid === 'aposta_maxima' && (shieldActive || secondChanceAvailable || doubleChoiceActive)) {
+      showBanner('🎯 Aposta Máxima não pode ser combinada com Escudo, 2ª Chance ou Dupla Escolha!')
       return
     }
-    if ((pid === 'shield' || pid === 'segunda_chance') && maxBetActive) {
+    if ((pid === 'shield' || pid === 'segunda_chance' || pid === 'dupla_escolha') && maxBetActive) {
       showBanner('🎯 Aposta Máxima ativa: defesas bloqueadas nesta questão!')
+      return
+    }
+    if (pid === 'dupla_escolha' && secondChanceAvailable) {
+      showBanner('🎯 Dupla Escolha não pode ser combinada com 2ª Chance na mesma questão!')
+      return
+    }
+    if (pid === 'segunda_chance' && doubleChoiceActive) {
+      showBanner('⏳ 2ª Chance não pode ser combinada com Dupla Escolha na mesma questão!')
+      return
+    }
+    const availableOptsForDouble = (currentQ.options || []).filter(
+      (o: any) => !eliminatedIds.includes(o.id) && trapOptionId !== o.id
+    ).length
+    if (pid === 'dupla_escolha' && availableOptsForDouble < 2) {
+      showBanner('🎯 São necessárias pelo menos 2 alternativas livres para Dupla Escolha!')
       return
     }
 
@@ -809,6 +1143,7 @@ export default function LiveRoomPage() {
         setTrapOptionId(null)
         setTrapReason(null)
         setHintText(null)
+        setDoubleChoicePicks([])
       } else {
         const res = await apiFetch(`/api/impacto-play/rooms/${roomId}/answer`, {
           method: 'POST',
@@ -828,6 +1163,9 @@ export default function LiveRoomPage() {
           setBurnBonusPct(25)
         } else if (pid === 'aposta_maxima') {
           setMaxBetActive(true)
+        } else if (pid === 'dupla_escolha') {
+          setDoubleChoiceActive(true)
+          setDoubleChoicePicks([])
         } else if (pid === 'reflexo_relampago') {
           setLightningReflexActive(true)
         } else if (pid === 'fenix') {
@@ -835,21 +1173,16 @@ export default function LiveRoomPage() {
         } else if (pid === 'freeze') {
           if (freezeTimeoutRef.current) clearTimeout(freezeTimeoutRef.current)
           const syncedNow = Date.now() + serverClockOffsetMsRef.current
-          if (freezeStartedAtRef.current !== null) {
-            pausedMsRef.current += syncedNow - freezeStartedAtRef.current
+          if (pauseStartedAtRef.current === null) {
+            pauseStartedAtRef.current = syncedNow
           }
           bonusMsRef.current += 10000
-          freezeStartedAtRef.current = syncedNow
           setFreezeActive(true)
-          const nextRem = computeRemainingAt(syncedNow)
+          const nextRem = computeRemainingAt(pauseStartedAtRef.current)
           setTimeLeft(nextRem)
           setMaxTimerDisplay(m => Math.max(m, nextRem))
 
           freezeTimeoutRef.current = setTimeout(() => {
-            if (freezeStartedAtRef.current !== null) {
-              pausedMsRef.current += Date.now() + serverClockOffsetMsRef.current - freezeStartedAtRef.current
-              freezeStartedAtRef.current = null
-            }
             setFreezeActive(false)
           }, 10000)
         }
@@ -859,13 +1192,30 @@ export default function LiveRoomPage() {
       else if (pid === 'reflexo_relampago') playSfx.powerBulletTime()
       else if (pid === 'fenix') playSfx.powerPhoenix()
       else if (pid === 'detector_pegadinha') playSfx.powerTrapRadar()
+      else if (pid === 'dupla_escolha') playSfx.doubleChoiceActivate()
+      else if (pid === 'bomba_relogio') playSfx.timeBombActivate()
       else playSfx.power()
+
+      if (json?.timeBombState) setTimeBombState(json.timeBombState)
+      if (!isClassroomRoom) {
+        if (json?.passiveState) setPassiveState(json.passiveState)
+        if (Array.isArray(json?.passiveEvents)) {
+          for (const ev of json.passiveEvents as PassiveTriggeredEvent[]) {
+            triggerPassiveVfx(ev.passiveId, { headline: ev.headline, detail: ev.detail })
+          }
+        }
+      }
 
       if (typeof json?.remainingEnergy === 'number') {
         setLocalEnergyOverride(json.remainingEnergy)
       }
-      setUsedPowers(prev => [...prev, pid])
+      if (json?.consumesNormalSlot !== false) {
+        setUsedPowers(prev => [...prev, pid])
+      }
       setActivePower(pid)
+      if (pauseStartedAtRef.current === null) {
+        pauseStartedAtRef.current = Date.now() + serverClockOffsetMsRef.current
+      }
       triggerPowerVfx(pid)
     } catch (err: any) {
       toast.error(err?.message || 'Não foi possível ativar o poder.')
@@ -1014,9 +1364,22 @@ export default function LiveRoomPage() {
             open={showCrateModal}
             source="arena"
             matchId={room.id}
-            onClose={() => setShowCrateModal(false)}
+            onClose={handleCloseCrate}
           />
         )}
+        {!isHost &&
+          !isStaffViewer &&
+          !isClassroomRoom &&
+          passiveState.pirateTreasureStatus === 'unlocked' &&
+          room?.id && (
+            <RewardCrateModal
+              open={showPirateCrateModal}
+              source="pirate"
+              matchId={`match:${room.id}`}
+              onClose={handleClosePirateCrate}
+              onRewardClaimed={handlePirateCrateClaimed}
+            />
+          )}
         <motion.div
           initial={{ opacity: 0, y: 16, scale: 0.985 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1027,7 +1390,21 @@ export default function LiveRoomPage() {
             <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-[11px] font-black text-amber-200">
               🏆 Arena Finalizada
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              {!isHost &&
+                !isStaffViewer &&
+                !isClassroomRoom &&
+                passiveState.pirateTreasureStatus === 'unlocked' &&
+                room?.id &&
+                !pirateCrateClaimed && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPirateCrateModal(true)}
+                    className="play-power-sheen px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow-lg hover:brightness-110 transition-all"
+                  >
+                    🏴‍☠️ Abrir Baú Pirata
+                  </button>
+                )}
               {!isHost && !isStaffViewer && !me?.has_forfeit && (
                 <button
                   type="button"
@@ -1078,6 +1455,8 @@ export default function LiveRoomPage() {
                   avatarUrl={p.avatar_compose?.avatarUrl}
                   backgroundUrl={p.avatar_compose?.backgroundUrl}
                   borderUrl={p.avatar_compose?.borderUrl}
+                  stickerUrls={p.avatar_compose?.stickerUrls}
+                  passivePowerIds={room.mode === 'classroom' ? [] : (p.avatar_compose?.passivePowers || [])}
                   size={idx === 0 ? 'lg' : 'md'}
                   isFloating={idx === 0}
                 />
@@ -1261,6 +1640,8 @@ export default function LiveRoomPage() {
                       avatarUrl={p.avatar_compose?.avatarUrl}
                       backgroundUrl={p.avatar_compose?.backgroundUrl}
                       borderUrl={p.avatar_compose?.borderUrl}
+                      stickerUrls={p.avatar_compose?.stickerUrls}
+                      passivePowerIds={room.mode === 'classroom' ? [] : (p.avatar_compose?.passivePowers || [])}
                       size="sm"
                     />
                     <div className="text-xs font-black text-white truncate max-w-[110px]">{p.player_name}</div>
@@ -1702,9 +2083,46 @@ export default function LiveRoomPage() {
     ...(secondChanceAvailable ? (['segunda_chance'] as PlayPowerType[]) : []),
     ...(burnBonusPct > 0 ? (['queima'] as PlayPowerType[]) : []),
     ...(maxBetActive ? (['aposta_maxima'] as PlayPowerType[]) : []),
+    ...(doubleChoiceActive ? (['dupla_escolha'] as PlayPowerType[]) : []),
     ...(lightningReflexActive ? (['reflexo_relampago'] as PlayPowerType[]) : []),
     ...(fenixActive ? (['fenix'] as PlayPowerType[]) : []),
+    ...(timeBombState.status === 'active' ? (['bomba_relogio'] as PlayPowerType[]) : []),
   ]
+  const mySelectedOptionIds: string[] = Array.isArray(myAnswerEntry?.selectedOptionIds)
+    ? myAnswerEntry.selectedOptionIds
+    : selectedOptionId
+      ? [selectedOptionId]
+      : []
+  const mySelectedOptionsForStage = mySelectedOptionIds
+    .map(oid => {
+      const idx = currentQ.options.findIndex((o: any) => o.id === oid)
+      return idx >= 0 ? { opt: currentQ.options[idx], idx } : null
+    })
+    .filter((item): item is { opt: any; idx: number } => Boolean(item))
+  const currentAvailableOptionsCount = (currentQ.options || []).filter(
+    (o: any) => !eliminatedIds.includes(o.id) && trapOptionId !== o.id
+  ).length
+  const handleOptionSelect = (optionId: string) => {
+    if (introActive || submitting || Boolean(pendingOptionId) || isTimedOutView) return
+    if (!doubleChoiceActive) {
+      void handleAnswer(optionId)
+      return
+    }
+    if (doubleChoicePicks.includes(optionId)) {
+      playSfx.click()
+      setDoubleChoicePicks(prev => prev.filter(id => id !== optionId))
+      return
+    }
+    if (doubleChoicePicks.length === 0) {
+      playSfx.doubleChoicePick(1)
+      setDoubleChoicePicks([optionId])
+      return
+    }
+    const pair = [doubleChoicePicks[0], optionId]
+    playSfx.doubleChoicePick(2)
+    setDoubleChoicePicks(pair)
+    void handleAnswer(pair[0], pair)
+  }
   const effectiveTimeLeft = serverTimedOut ? 0 : timeLeft
   const isTimedOutView = Boolean(
     isTimeExpired || myAnswerEntry?.selectedOptionId === 'timeout_skip'
@@ -1713,6 +2131,8 @@ export default function LiveRoomPage() {
     !myAnswered &&
     !isClassroomReveal &&
     !freezeActive &&
+    !powerAnimationPaused &&
+    zeroAbsolutoSecondsLeft <= 0 &&
     !introActive &&
     !isTimedOutView &&
     effectiveTimeLeft > 0 &&
@@ -1727,7 +2147,7 @@ export default function LiveRoomPage() {
         urgentTimeLeft={playerUrgentTime}
         revealed={isClassroomReveal}
         correctReveal={Boolean(myAnswerEntry?.isCorrect || myAnswerEntry?.shieldActivated)}
-        frozen={freezeActive}
+        frozen={freezeActive || zeroAbsolutoSecondsLeft > 0}
       />
 
       {!isClassroomReveal && !myAnswered && shouldShowIntro && currentIntroKey && (
@@ -1748,15 +2168,36 @@ export default function LiveRoomPage() {
         burstDurationMs={burstDurationMs}
         flashPower={flashPower}
         bannerMessage={bannerMessage}
-        freezeActive={freezeActive}
+        freezeActive={freezeActive || zeroAbsolutoSecondsLeft > 0}
         shieldActive={shieldActive}
         turboRemaining={turboRemaining}
         burnBonusPct={burnBonusPct}
         secondChanceArmed={secondChanceAvailable}
         maxBetActive={maxBetActive}
+        doubleChoiceActive={doubleChoiceActive}
         lightningReflexActive={lightningReflexActive}
         fenixActive={fenixActive}
+        pirateHuntActive={!isClassroomRoom && effectivePassives.includes('tesouro_pirata') && passiveState.pirateTreasureStatus === 'active'}
+        timeBombState={timeBombState}
+        timeBombDetonateBurstKey={timeBombDetonateBurstKey}
       />
+
+      {!isClassroomRoom && passiveState.pirateTreasureStatus === 'unlocked' && room?.id && (
+        <RewardCrateModal
+          open={showPirateCrateModal}
+          source="pirate"
+          matchId={`match:${room.id}`}
+          onClose={handleClosePirateCrate}
+          onRewardClaimed={handlePirateCrateClaimed}
+        />
+      )}
+
+      {!isClassroomRoom && (
+        <PassivePowerCinematicOverlay
+          burst={activePassiveBurst}
+          durationMs={passiveBurstDurationMs}
+        />
+      )}
 
       <ArenaKineticStage impactKey={burstKey} className="flex flex-col gap-4">
       {/* Top Scoreboard */}
@@ -1813,11 +2254,41 @@ export default function LiveRoomPage() {
       <HeroTimerBar
         timeLeft={effectiveTimeLeft}
         maxTime={maxTimerDisplay}
-        bonusMaxTime={room?.time_per_question || 30}
-        freezeActive={freezeActive}
+        bonusMaxTime={effectiveBaseDuration}
+        freezeActive={freezeActive || zeroAbsolutoSecondsLeft > 0}
+        powerAnimationPaused={powerAnimationPaused}
         lightningReflexActive={lightningReflexActive}
         isRevealed={isClassroomReveal}
       />
+
+      {(isClassroomRoom ||
+        effectivePassives.length > 0 ||
+        (!isClassroomRoom && passiveState.pirateTreasureStatus === 'unlocked' && room?.id && !pirateCrateClaimed)) &&
+        !isHost &&
+        !isStaffObserver && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <PassiveHudBar
+              activePassives={effectivePassives}
+              state={passiveState}
+              energy={effectiveEnergy}
+              maxEnergy={MAX_ENERGY}
+              zeroAbsolutoSecondsLeft={zeroAbsolutoSecondsLeft}
+              disabledInKahoot={isClassroomRoom}
+            />
+            {!isClassroomRoom &&
+              passiveState.pirateTreasureStatus === 'unlocked' &&
+              room?.id &&
+              !pirateCrateClaimed && (
+                <button
+                  type="button"
+                  onClick={() => setShowPirateCrateModal(true)}
+                  className="play-power-sheen px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-[0_0_24px_rgba(250,204,21,0.5)] hover:brightness-110 transition-all"
+                >
+                  🏴‍☠️ Abrir Baú Pirata Extra!
+                </button>
+              )}
+          </div>
+        )}
 
       {/* Energy & Animated Powers */}
       <div className="play-card rounded-2xl p-3.5">
@@ -1825,11 +2296,16 @@ export default function LiveRoomPage() {
           energy={effectiveEnergy}
           usedPowers={usedPowers}
           activePowers={activePowerList}
+          passiveState={isClassroomRoom ? null : passiveState}
           disabledAll={introActive || myAnswered || isClassroomReveal || Boolean(pendingOptionId) || powerBusy || isTimedOutView}
           hasReserve={hasReserve}
+          remainingQuestions={Math.max(0, Number(room.total_questions || questions.length || 0) - currentQIdx)}
+          availableOptionsCount={currentAvailableOptionsCount}
           fenixEligible={fenixRestoreStreak >= 2}
           fenixRestoreStreak={fenixRestoreStreak}
           allowedPowerIds={roomAllowedPowers}
+          maxPowersPerMatch={maxPowersPerMatch}
+          powerCosts={powerCosts}
           variant="bar"
           onActivate={handlePower}
         />
@@ -1860,8 +2336,11 @@ export default function LiveRoomPage() {
             turboRemaining={turboRemaining}
             secondChanceAvailable={secondChanceAvailable}
             maxBetActive={maxBetActive}
+            doubleChoiceActive={doubleChoiceActive}
             lightningReflexActive={lightningReflexActive}
             fenixActive={fenixActive}
+            pirateHuntActive={!isClassroomRoom && effectivePassives.includes('tesouro_pirata') && passiveState.pirateTreasureStatus === 'active'}
+            timeBombState={timeBombState}
           />
 
           <div className="absolute top-3 right-6 text-7xl font-black text-white/[0.045] play-display select-none pointer-events-none">
@@ -1882,9 +2361,12 @@ export default function LiveRoomPage() {
                 turboRemaining={turboRemaining}
                 secondChanceAvailable={secondChanceAvailable}
                 maxBetActive={maxBetActive}
+                doubleChoiceActive={doubleChoiceActive}
+                doubleChoicePickedCount={doubleChoicePicks.length}
                 lightningReflexActive={lightningReflexActive}
                 fenixActive={fenixActive}
                 fenixRestoreStreak={fenixRestoreStreak}
+                timeBombState={timeBombState}
               />
             </div>
 
@@ -1916,6 +2398,7 @@ export default function LiveRoomPage() {
             <StudentLockedInStage
               selectedOption={selectedOpt}
               selectedOptionIndex={selectedOptIdx}
+              selectedOptions={mySelectedOptionsForStage}
               answeredCount={answeredCount}
               totalPlayers={players.length}
               timeLeft={effectiveTimeLeft}
@@ -1981,6 +2464,9 @@ export default function LiveRoomPage() {
                 ) : null
               }
             >
+              {doubleChoiceActive && !isTimedOutView && (
+                <DoubleChoiceStatusBanner pickedCount={doubleChoicePicks.length} />
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {currentQ.options.map((opt: any, idx: number) => {
                   const isElim = eliminatedIds.includes(opt.id)
@@ -1988,6 +2474,8 @@ export default function LiveRoomPage() {
                     currentQ.options.length % 2 === 1 && idx === currentQ.options.length - 1
                       ? 'sm:col-span-2'
                       : ''
+                  const pickIdx = doubleChoiceActive ? doubleChoicePicks.indexOf(opt.id) : -1
+                  const doublePickOrder: 1 | 2 | null = pickIdx === 0 ? 1 : pickIdx === 1 ? 2 : null
                   return (
                     <KineticOptionTile
                       key={opt.id}
@@ -1997,9 +2485,10 @@ export default function LiveRoomPage() {
                       disabled={introActive || submitting || Boolean(pendingOptionId) || isTimedOutView}
                       isEliminated={isElim}
                       isTrapDetected={trapOptionId === opt.id}
-                      isSelected={pendingOptionId === opt.id}
+                      isSelected={pendingOptionId === opt.id || doublePickOrder === 2}
+                      doublePickOrder={doublePickOrder}
                       spanOdd={Boolean(spanOdd)}
-                      onSelect={handleAnswer}
+                      onSelect={handleOptionSelect}
                     />
                   )
                 })}
@@ -2016,8 +2505,13 @@ export default function LiveRoomPage() {
         shieldAbsorbed={feedback?.shieldAbsorbed}
         maxBetActive={feedback?.maxBetActive}
         maxBetLost={feedback?.maxBetLost}
+        doubleChoiceActive={feedback?.doubleChoiceActive}
+        bombaRelogioBonusPoints={feedback?.bombaRelogioBonusPoints}
         lightningReflexActive={feedback?.lightningReflexActive}
         fenixRestoredFrom={feedback?.fenixRestoredFrom}
+        passivePctBonusTotal={feedback?.passivePctBonusTotal}
+        quantumDuplicated={feedback?.quantumDuplicated}
+        bigBangBonusPoints={feedback?.bigBangBonusPoints}
         correctAnswerText={feedback?.correctText}
         correctAnswerImageUrl={feedback?.correctImageUrl}
         explanation={feedback?.explanation}

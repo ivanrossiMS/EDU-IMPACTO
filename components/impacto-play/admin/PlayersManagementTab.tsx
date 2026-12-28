@@ -5,6 +5,7 @@ import { AlertTriangle, Coins, Flame, Gift, Loader2, RotateCcw, Search, SlidersH
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import type { PlayAdminAuditEntry } from '@/lib/impacto-play/playConfig'
 
 export interface AdminPlayerRow {
@@ -23,6 +24,7 @@ export interface AdminPlayerRow {
   selected_avatar_url: string
   selected_background_url?: string | null
   selected_border_url?: string | null
+  equipped_passive_powers?: PassivePowerId[]
 }
 
 interface PlayersManagementTabProps {
@@ -373,6 +375,7 @@ export const PlayersManagementTab: React.FC<PlayersManagementTabProps> = ({
                     avatarUrl={p.selected_avatar_url}
                     backgroundUrl={p.selected_background_url}
                     borderUrl={p.selected_border_url}
+                    passivePowerIds={p.equipped_passive_powers || []}
                     size="sm"
                   />
                   <div className="min-w-0">

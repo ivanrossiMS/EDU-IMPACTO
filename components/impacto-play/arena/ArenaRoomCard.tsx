@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
-import { ALL_PLAY_POWER_IDS, CLASSROOM_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS, CLASSROOM_POWER_IDS, sortPowersByEnergy } from '@/lib/impacto-play/powerConfig'
 import { PLAY_POWERS, PLAY_THEMES, type PlayPowerType } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
@@ -80,6 +80,7 @@ function PlayerSlotChip({
         backgroundUrl={player.avatar_compose?.backgroundUrl}
         borderUrl={player.avatar_compose?.borderUrl}
         stickerUrls={player.avatar_compose?.stickerUrls}
+        passivePowerIds={player.avatar_compose?.passivePowers || []}
         size="xs"
         animate={false}
         className="w-8 h-8 rounded-xl"
@@ -126,9 +127,11 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
   const enabledPowers: PlayPowerType[] =
     room.powers_enabled === false
       ? []
-      : Array.isArray(room.allowed_powers) && room.allowed_powers.length > 0
-        ? room.allowed_powers
-        : poolForMode
+      : sortPowersByEnergy(
+          Array.isArray(room.allowed_powers) && room.allowed_powers.length > 0
+            ? room.allowed_powers
+            : poolForMode
+        )
 
   const totalQuestions = Number(room.total_questions || 8)
   const timePerQ = Number(room.time_per_question || 30)
@@ -402,6 +405,7 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
                             avatarUrl={p.avatar_compose?.avatarUrl}
                             backgroundUrl={p.avatar_compose?.backgroundUrl}
                             borderUrl={p.avatar_compose?.borderUrl}
+                            passivePowerIds={p.avatar_compose?.passivePowers || []}
                             size="xs"
                             animate={false}
                             className="w-7 h-7 rounded-lg ring-2 ring-slate-950"

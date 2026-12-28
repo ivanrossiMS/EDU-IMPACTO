@@ -252,6 +252,7 @@ export function SidebarImpactoPlay() {
                   backgroundUrl: json.profile.selected_background_url,
                   borderUrl: json.profile.selected_border_url,
                   stickerUrls: json.profile.equipped_sticker_urls,
+                  passivePowers: json.profile.equipped_passive_powers || [],
                 },
                 source: 'sync',
               })
@@ -761,12 +762,13 @@ export function SidebarImpactoPlay() {
               >
                 <span className="relative z-10 flex items-center justify-center">
                   {telemetry?.profile && !isStaff ? (
-                    <span className="w-[22px] h-[22px] rounded-lg overflow-hidden ring-1 ring-white/35 bg-slate-900 flex items-center justify-center">
+                    <span className="w-[22px] h-[22px] rounded-lg ring-1 ring-white/35 bg-slate-900 flex items-center justify-center relative">
                       <AvatarComposer
                         avatarUrl={telemetry.profile.selected_avatar_url}
                         backgroundUrl={telemetry.profile.selected_background_url}
                         borderUrl={telemetry.profile.selected_border_url}
                         stickerUrls={[]}
+                        passivePowerIds={telemetry.profile.equipped_passive_powers || []}
                         size="xs"
                         animate={false}
                         className="!w-full !h-full !rounded-lg !shadow-none !ring-0"

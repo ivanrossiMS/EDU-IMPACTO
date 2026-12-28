@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "tsc --noEmit",
     "type-check": "tsc --noEmit",
+    "test:impacto-play": "npx tsx --test test/impacto-play-selection.test.mjs",
     "test:auth": "node --experimental-strip-types --test test/auth-resilience.test.mjs",
     "test:notifications": "node --test test/notification-module-guard.test.mjs",
     "test:startup": "node --experimental-strip-types --test test/startup-resilience.test.mjs",

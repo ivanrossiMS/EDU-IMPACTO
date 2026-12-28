@@ -1,3 +1,5 @@
+import type { PassivePowerId } from './passivePowers'
+
 export const PLAY_HUD_REFRESH_EVENT = 'impacto-play:refresh-hud'
 export const PLAY_LEVEL_UP_EVENT = 'impacto-play:level-up'
 
@@ -8,6 +10,7 @@ export interface LevelUpAvatarSnapshot {
   backgroundUrl?: string | null
   borderUrl?: string | null
   stickerUrls?: string[]
+  passivePowers?: PassivePowerId[]
 }
 
 export interface LevelUpCelebrationPayload {

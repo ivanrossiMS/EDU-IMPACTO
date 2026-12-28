@@ -7,7 +7,9 @@ import {
 } from '@/lib/impacto-play/roomBalancing'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { capEquippedStickers } from '@/lib/impacto-play/playConfig'
 import { notifyPvpRoomOpponentJoined } from '@/lib/impacto-play/pushEngine'
+import { resolveEffectiveActivePassivesForMatch } from '@/lib/impacto-play/passivePowersServer'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 
 export const dynamic = 'force-dynamic'
@@ -115,7 +117,10 @@ export async function POST(request: Request) {
       })
     }
 
-    const profile = await ensurePlayProfile(actor)
+    const [profile, activePassives] = await Promise.all([
+      ensurePlayProfile(actor),
+      resolveEffectiveActivePassivesForMatch(sb, actor.playerId, room.mode),
+    ])
     const mySerie = actor.serie || profile.serie || ''
     const teamCountA = (currentPlayers || []).filter((p: any) => p.team === 'A').length
     const teamCountB = (currentPlayers || []).filter((p: any) => p.team === 'B').length
@@ -133,7 +138,8 @@ export async function POST(request: Request) {
           avatarUrl: profile.selected_avatar_url,
           backgroundUrl: profile.selected_background_url || undefined,
           borderUrl: profile.selected_border_url || undefined,
-          stickerUrls: profile.equipped_sticker_urls || [],
+          stickerUrls: capEquippedStickers(profile.equipped_sticker_urls, cfg.rules.maxEquippedStickers),
+          passivePowers: activePassives,
           serie: mySerie,
         },
         team,

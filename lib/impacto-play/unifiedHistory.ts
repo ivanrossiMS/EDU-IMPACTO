@@ -149,6 +149,9 @@ export interface UnifiedDuelSideAnswer {
   streakBonus: number
   comboMultiplier: number
   energyBurnBonus?: number
+  maxBetActive?: boolean
+  doubleChoiceActive?: boolean
+  bombaRelogioBonusPoints?: number
   powerUsed?: PlayPowerType
   shieldActivated?: boolean
 }
@@ -823,6 +826,9 @@ export function buildUnifiedDuelDetail(params: {
       streakBonus: Number(ans.streakBonus || 0),
       comboMultiplier: Number(ans.comboMultiplier || 1),
       energyBurnBonus: ans.energyBurnBonus ? Number(ans.energyBurnBonus) : undefined,
+      maxBetActive: Boolean(ans.maxBetActive),
+      doubleChoiceActive: Boolean(ans.doubleChoiceActive),
+      bombaRelogioBonusPoints: ans.bombaRelogioBonusPoints ? Number(ans.bombaRelogioBonusPoints) : undefined,
       powerUsed: ans.powerUsed,
       shieldActivated: Boolean(ans.shieldActivated),
     }

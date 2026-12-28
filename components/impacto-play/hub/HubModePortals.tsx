@@ -15,6 +15,7 @@ import {
   Tv,
   Zap,
 } from 'lucide-react'
+import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
@@ -72,7 +73,7 @@ export const HubModePortals: React.FC<HubModePortalsProps> = ({
       href: withAlunoParam('/impacto-play/solo'),
       eyebrow: 'Adaptativo IA',
       title: 'Treino Solo',
-      desc: 'Questões adaptadas ao seu nível com 8 poderes táticos, combos e bônus de velocidade.',
+      desc: 'Questões adaptadas ao seu nível com poderes táticos, combos e bônus de velocidade.',
       cta: 'Treinar Agora',
       icon: <Zap size={24} aria-hidden="true" />,
       iconBg: 'from-cyan-400 via-sky-500 to-blue-600 shadow-cyan-600/40',
@@ -82,7 +83,7 @@ export const HubModePortals: React.FC<HubModePortalsProps> = ({
       accentText: 'text-cyan-300',
       badge: (
         <span className="px-2.5 py-1 rounded-full bg-cyan-500/18 border border-cyan-400/35 text-cyan-200 text-[10px] font-black whitespace-nowrap shrink-0">
-          ⚡ 8 Poderes
+          ⚡ {ALL_PLAY_POWER_IDS.length} Poderes
         </span>
       ),
     },

@@ -347,6 +347,7 @@ export function DuelHistoryDetailView({
                           backgroundUrl={entry.side.avatarCompose?.backgroundUrl}
                           borderUrl={entry.side.avatarCompose?.borderUrl}
                           stickerUrls={entry.side.avatarCompose?.stickerUrls}
+                          passivePowerIds={entry.side.avatarCompose?.passivePowers || []}
                           size="md"
                           isFloating={entry.side.isWinner}
                           animate={false}
@@ -428,6 +429,7 @@ export function DuelHistoryDetailView({
                 backgroundUrl={mySide.avatarCompose?.backgroundUrl}
                 borderUrl={mySide.avatarCompose?.borderUrl}
                 stickerUrls={mySide.avatarCompose?.stickerUrls}
+                passivePowerIds={mySide.avatarCompose?.passivePowers || []}
                 size="md"
                 animate={false}
               />
@@ -769,6 +771,9 @@ export function DuelHistoryDetailView({
                             streakBonus={myAns.streakBonus}
                             comboMultiplier={myAns.comboMultiplier}
                             burnBonusPct={myAns.energyBurnBonus}
+                            maxBetActive={myAns.maxBetActive}
+                            doubleChoiceActive={myAns.doubleChoiceActive}
+                            bombaRelogioBonusPoints={myAns.bombaRelogioBonusPoints}
                           />
                         </div>
                       )}

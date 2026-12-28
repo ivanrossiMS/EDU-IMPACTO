@@ -263,6 +263,7 @@ function ImpactoPlayHubInner() {
                   backgroundUrl: prof.selected_background_url,
                   borderUrl: prof.selected_border_url,
                   stickerUrls: prof.equipped_sticker_urls,
+                  passivePowers: prof.equipped_passive_powers || [],
                 }
               : null,
             source: 'mission',
@@ -460,6 +461,7 @@ function ImpactoPlayHubInner() {
                   backgroundUrl={profile.selected_background_url}
                   borderUrl={profile.selected_border_url}
                   stickerUrls={profile.equipped_sticker_urls || []}
+                  passivePowerIds={profile.equipped_passive_powers || []}
                   size="lg"
                   isFloating
                   interactiveGlow

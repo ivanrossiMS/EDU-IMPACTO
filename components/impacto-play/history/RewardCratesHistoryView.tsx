@@ -46,12 +46,13 @@ interface RewardCratesHistoryViewProps {
   isReadOnly?: boolean
 }
 
-type KindFilter = 'all' | 'avatar' | 'sticker' | 'background' | 'border' | 'currency'
+type KindFilter = 'all' | 'passive_power' | 'avatar' | 'sticker' | 'background' | 'border' | 'currency'
 type RarityFilter = 'all' | CrateRarity
 type ModeFilter = 'all' | CrateSourceMode
 
 const KIND_FILTERS: Array<{ id: KindFilter; label: string }> = [
   { id: 'all', label: 'Todas' },
+  { id: 'passive_power', label: 'Passivos Lendários' },
   { id: 'avatar', label: 'Capivaras' },
   { id: 'sticker', label: 'Stickers' },
   { id: 'background', label: 'Fundos' },
@@ -71,6 +72,7 @@ const SOURCE_LABELS: Record<CrateSourceMode, { label: string; cls: string }> = {
   solo: { label: 'Treino Solo', cls: 'text-cyan-300 bg-cyan-500/12 border-cyan-400/25' },
   duel: { label: 'Duelo', cls: 'text-rose-300 bg-rose-500/12 border-rose-400/25' },
   arena: { label: 'Arena Ao Vivo', cls: 'text-violet-300 bg-violet-500/15 border-violet-400/30' },
+  pirate: { label: 'Tesouro Pirata', cls: 'text-amber-300 bg-amber-500/15 border-amber-400/35' },
 }
 
 function formatDateCompact(iso: string): string {
@@ -150,21 +152,26 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
   const effectiveReadOnly = isReadOnly || apiReadOnly
 
   const handleEquip = async (entry: CrateHistoryEntry) => {
-    const itemId = entry.winner.catalogItemId
-    if (!itemId || effectiveReadOnly || equippingId) return
-    setEquippingId(itemId)
+    const isPassive = entry.winner.kind === 'passive_power' && Boolean(entry.winner.passivePowerId)
+    const targetKey = isPassive ? entry.winner.passivePowerId : entry.winner.catalogItemId
+    if (!targetKey || effectiveReadOnly || equippingId) return
+    setEquippingId(targetKey)
     try {
       const res = await apiFetch('/api/impacto-play/avatar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'equip', itemId }),
+        body: JSON.stringify(
+          isPassive
+            ? { action: 'equip_passive', passiveId: targetKey }
+            : { action: 'equip', itemId: targetKey }
+        ),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json?.error || 'Não foi possível equipar o item.')
-      setEquippedIds(prev => new Set(prev).add(itemId))
+      setEquippedIds(prev => new Set(prev).add(targetKey))
       playSfx.rewardClaim()
       notifyPlayHudRefresh()
-      toast.success(`${entry.winner.name} equipado!`)
+      toast.success(`${entry.winner.name} ${isPassive ? 'ativado na Capivara!' : 'equipado!'}`)
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao equipar item.')
     } finally {
@@ -294,6 +301,7 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
               <option value="arena">Arena Ao Vivo</option>
               <option value="duel">Duelos</option>
               <option value="solo">Treino Solo</option>
+              <option value="pirate">Tesouro Pirata</option>
             </select>
           </div>
         </div>
@@ -343,10 +351,12 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
             const tMeta = CRATE_TIER_META[entry.tier] || CRATE_TIER_META.wood
             const sMeta = SOURCE_LABELS[entry.source] || SOURCE_LABELS.duel
             const isCosmetic = Boolean(
-              ['avatar', 'sticker', 'background', 'border'].includes(entry.winner.kind) &&
-                entry.winner.catalogItemId
+              (['avatar', 'sticker', 'background', 'border'].includes(entry.winner.kind) &&
+                entry.winner.catalogItemId) ||
+                (entry.winner.kind === 'passive_power' && entry.winner.passivePowerId)
             )
-            const isEquipped = Boolean(entry.winner.catalogItemId && equippedIds.has(entry.winner.catalogItemId))
+            const equipKey = entry.winner.passivePowerId || entry.winner.catalogItemId || ''
+            const isEquipped = Boolean(equipKey && equippedIds.has(equipKey))
 
             return (
               <motion.article
@@ -383,6 +393,8 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
                       <Zap size={28} className="text-cyan-300" />
                     ) : entry.winner.kind === 'coins' ? (
                       <Coins size={28} className="text-amber-300" />
+                    ) : entry.winner.kind === 'passive_power' ? (
+                      <span className="text-3xl leading-none drop-shadow">{entry.winner.passiveEmoji || '✨'}</span>
                     ) : entry.winner.assetUrl ? (
                       <img
                         src={entry.winner.assetUrl}
@@ -420,7 +432,7 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
                     {isCosmetic && (
                       <button
                         type="button"
-                        disabled={equippingId === entry.winner.catalogItemId || isEquipped}
+                        disabled={equippingId === equipKey || isEquipped}
                         onClick={() => void handleEquip(entry)}
                         className={`px-3 py-1.5 rounded-xl text-[11px] font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                           isEquipped
@@ -428,7 +440,7 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
                             : 'bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-200'
                         }`}
                       >
-                        {equippingId === entry.winner.catalogItemId ? (
+                        {equippingId === equipKey ? (
                           <Loader2 size={12} className="animate-spin" />
                         ) : isEquipped ? (
                           <Check size={12} />

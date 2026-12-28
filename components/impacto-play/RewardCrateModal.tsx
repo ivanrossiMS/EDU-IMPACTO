@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Check, Coins, FastForward, Gift, Loader2, Sparkles, X, Zap } from 'lucide-react'
 import {
@@ -12,6 +12,7 @@ import {
   type CrateSourceMode,
   type CrateTier,
 } from '@/lib/impacto-play/rewardCrate'
+import { apiFetch } from '@/lib/api/apiClient'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh, triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { toast } from 'sonner'
@@ -49,6 +50,49 @@ const CARD_WIDTH = 148
 const CARD_GAP = 12
 const STRIDE = CARD_WIDTH + CARD_GAP
 const SPIN_DURATION_MS = 4800
+
+// Dedup concurrent / StrictMode double-mounts and preserve unspun rolls in the current tab
+const inflightCrateRequests = new Map<string, Promise<CrateApiPayload>>()
+const unspunCratePayloads = new Map<string, CrateApiPayload>()
+
+function makeCrateSessionKey(source: CrateSourceMode, matchId: string): string {
+  return `${source}:${matchId}`
+}
+
+function fetchCratePayload(source: CrateSourceMode, matchId: string): Promise<CrateApiPayload> {
+  const key = makeCrateSessionKey(source, matchId)
+  const unspun = unspunCratePayloads.get(key)
+  if (unspun) {
+    return Promise.resolve(unspun)
+  }
+  const existing = inflightCrateRequests.get(key)
+  if (existing) {
+    return existing
+  }
+
+  const req = apiFetch('/api/impacto-play/reward-crate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source, matchId }),
+  })
+    .then(async res => {
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json?.error || 'Não foi possível carregar a caixa.')
+      return json as CrateApiPayload
+    })
+    .then(data => {
+      if (!data.alreadyClaimed) {
+        unspunCratePayloads.set(key, data)
+      }
+      return data
+    })
+    .finally(() => {
+      inflightCrateRequests.delete(key)
+    })
+
+  inflightCrateRequests.set(key, req)
+  return req
+}
 
 const CONFETTI_PIECES = Array.from({ length: 24 }, (_, i) => {
   const angle = ((i * 15 - 175) * Math.PI) / 180
@@ -92,6 +136,27 @@ function RewardVisual({ item, size = 'md' }: { item: CrateRewardItem; size?: 'sm
       </div>
     )
   }
+  if (item.kind === 'passive_power') {
+    const c1 = item.passiveColor || '#facc15'
+    const c2 = item.passiveSecondaryColor || '#f97316'
+    return (
+      <div className="flex flex-col items-center justify-center gap-1">
+        <div
+          className={`rounded-2xl border-2 border-amber-300/75 flex items-center justify-center relative overflow-hidden ${
+            size === 'lg' ? 'w-28 h-28' : 'w-16 h-16'
+          }`}
+          style={{
+            background: `linear-gradient(135deg, ${c1}38 0%, rgba(15,23,42,0.92) 55%, ${c2}38 100%)`,
+            boxShadow: `0 0 28px ${c1}66`,
+          }}
+        >
+          <span className={size === 'lg' ? 'text-6xl leading-none drop-shadow-xl' : 'text-3xl leading-none drop-shadow'}>
+            {item.passiveEmoji || '✨'}
+          </span>
+        </div>
+      </div>
+    )
+  }
   if (item.assetUrl) {
     return (
       <div
@@ -118,11 +183,18 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
   onRewardClaimed,
 }) => {
   const reducedMotion = useReducedMotion()
+  const titleId = useId()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const stripRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const rafRef = useRef<number | null>(null)
+  const revealTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastTickIdxRef = useRef<number>(-1)
+  const claimFiredRef = useRef(false)
+  const onRewardClaimedRef = useRef(onRewardClaimed)
+  onRewardClaimedRef.current = onRewardClaimed
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   const [phase, setPhase] = useState<CratePhase>('loading')
   const [payload, setPayload] = useState<CrateApiPayload | null>(null)
@@ -136,7 +208,9 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
     const dlg = dialogRef.current
     if (!dlg) return
     if (open && !dlg.open) {
-      dlg.showModal()
+      try {
+        dlg.showModal()
+      } catch {}
     } else if (!open && dlg.open) {
       dlg.close()
     }
@@ -147,34 +221,55 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
       cancelAnimationFrame(rafRef.current)
       rafRef.current = null
     }
+    if (revealTimeoutRef.current !== null) {
+      clearTimeout(revealTimeoutRef.current)
+      revealTimeoutRef.current = null
+    }
   }, [])
 
-  // Fetch crate payload when opened
+  const finishReveal = useCallback(
+    (data: CrateApiPayload) => {
+      stopSpin()
+      unspunCratePayloads.delete(makeCrateSessionKey(source, matchId))
+      unspunCratePayloads.delete(makeCrateSessionKey(data.source, data.matchId))
+      setPhase('revealed')
+      playSfx.crateReveal(data.winner.rarity)
+      if (!claimFiredRef.current) {
+        claimFiredRef.current = true
+        onRewardClaimedRef.current?.(data)
+      }
+      notifyPlayHudRefresh()
+    },
+    [stopSpin, source, matchId]
+  )
+
+  // Fetch crate payload once per open session (independent of callback identity)
   useEffect(() => {
     if (!open || !matchId) return
     let cancelled = false
     stopSpin()
+    claimFiredRef.current = false
     setPhase('loading')
+    setPayload(null)
     setErrorMsg('')
     setEquipped(false)
+    setEquipping(false)
 
-    fetch('/api/impacto-play/reward-crate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source, matchId }),
-    })
-      .then(async res => {
-        const json = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(json?.error || 'Não foi possível carregar a caixa.')
-        return json as CrateApiPayload
-      })
+    fetchCratePayload(source, matchId)
       .then(data => {
         if (cancelled) return
         setPayload(data)
-        onRewardClaimed?.(data)
         playSfx.crateAppear()
-        setPhase(data.alreadyClaimed ? 'revealed' : 'ready')
-        if (data.alreadyClaimed) {
+        const key = makeCrateSessionKey(source, matchId)
+        const shouldSpinFirst = !data.alreadyClaimed || unspunCratePayloads.has(key)
+        if (shouldSpinFirst) {
+          setPhase('ready')
+        } else {
+          setPhase('revealed')
+          if (!claimFiredRef.current) {
+            claimFiredRef.current = true
+            onRewardClaimedRef.current?.(data)
+          }
           notifyPlayHudRefresh()
         }
       })
@@ -188,17 +283,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
       cancelled = true
       stopSpin()
     }
-  }, [open, source, matchId, onRewardClaimed, stopSpin])
-
-  const finishReveal = useCallback(
-    (data: CrateApiPayload) => {
-      stopSpin()
-      setPhase('revealed')
-      playSfx.crateReveal(data.winner.rarity)
-      notifyPlayHudRefresh()
-    },
-    [stopSpin]
-  )
+  }, [open, source, matchId, stopSpin])
 
   const startSpin = useCallback(() => {
     if (!payload) return
@@ -206,62 +291,77 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
       finishReveal(payload)
       return
     }
-
-    setPhase('spinning')
     lastTickIdxRef.current = -1
-
-    // Wait a frame for viewportRef & stripRef to mount
-    requestAnimationFrame(() => {
-      const vp = viewportRef.current
-      const strip = stripRef.current
-      if (!vp || !strip) {
-        finishReveal(payload)
-        return
-      }
-
-      const vpWidth = vp.clientWidth || 640
-      const centerX = vpWidth / 2
-      // Random realistic sub-card offset inside the winner card (±34px)
-      const jitter = (Math.random() - 0.5) * (CARD_WIDTH * 0.46)
-      const targetCenterOfWinner = payload.winnerIndex * STRIDE + CARD_WIDTH / 2 + jitter
-      const finalTranslateX = centerX - targetCenterOfWinner
-      const startTranslateX = centerX - CARD_WIDTH / 2
-
-      const startTime = performance.now()
-
-      const tick = (now: number) => {
-        const elapsed = now - startTime
-        const t = Math.min(1, elapsed / SPIN_DURATION_MS)
-        // CS:GO-style quartic-quintic deceleration curve: fast start, long suspenseful crawl
-        const eased = 1 - Math.pow(1 - t, 4.3)
-        const currentX = startTranslateX + (finalTranslateX - startTranslateX) * eased
-
-        strip.style.transform = `translate3d(${currentX}px, 0, 0)`
-
-        // Which card index is currently under the center needle?
-        const offsetFromLeft = centerX - currentX
-        const currentCardIdx = Math.floor(offsetFromLeft / STRIDE)
-        if (currentCardIdx !== lastTickIdxRef.current && currentCardIdx >= 0) {
-          lastTickIdxRef.current = currentCardIdx
-          playSfx.crateTick(t)
-          setNeedlePulse(p => !p)
-        }
-
-        if (t < 1) {
-          rafRef.current = requestAnimationFrame(tick)
-        } else {
-          setTimeout(() => finishReveal(payload), 260)
-        }
-      }
-
-      rafRef.current = requestAnimationFrame(tick)
-    })
+    setPhase('spinning')
   }, [payload, reducedMotion, finishReveal])
 
+  // Drive the CS:GO-style roulette animation once the spinning DOM is mounted
+  useEffect(() => {
+    if (!open || phase !== 'spinning' || !payload) return
+
+    const vp = viewportRef.current
+    const strip = stripRef.current
+    if (!vp || !strip) {
+      finishReveal(payload)
+      return
+    }
+
+    let cancelled = false
+    const vpWidth = vp.clientWidth || 640
+    const centerX = vpWidth / 2
+    // Random realistic sub-card offset inside the winner card (±34px)
+    const jitter = (Math.random() - 0.5) * (CARD_WIDTH * 0.46)
+    const targetCenterOfWinner = payload.winnerIndex * STRIDE + CARD_WIDTH / 2 + jitter
+    const finalTranslateX = centerX - targetCenterOfWinner
+    const startTranslateX = centerX - CARD_WIDTH / 2
+
+    strip.style.transform = `translate3d(${startTranslateX}px, 0, 0)`
+
+    const startTime = performance.now()
+
+    const tick = (now: number) => {
+      if (cancelled) return
+      const elapsed = now - startTime
+      const t = Math.min(1, elapsed / SPIN_DURATION_MS)
+      // CS:GO-style quartic-quintic deceleration curve: fast start, long suspenseful crawl
+      const eased = 1 - Math.pow(1 - t, 4.3)
+      const currentX = startTranslateX + (finalTranslateX - startTranslateX) * eased
+
+      strip.style.transform = `translate3d(${currentX}px, 0, 0)`
+
+      // Which card index is currently under the center needle?
+      const offsetFromLeft = centerX - currentX
+      const currentCardIdx = Math.floor(offsetFromLeft / STRIDE)
+      if (currentCardIdx !== lastTickIdxRef.current && currentCardIdx >= 0) {
+        lastTickIdxRef.current = currentCardIdx
+        playSfx.crateTick(t)
+        setNeedlePulse(p => !p)
+      }
+
+      if (t < 1) {
+        rafRef.current = requestAnimationFrame(tick)
+      } else {
+        rafRef.current = null
+        revealTimeoutRef.current = setTimeout(() => {
+          revealTimeoutRef.current = null
+          if (!cancelled) finishReveal(payload)
+        }, 260)
+      }
+    }
+
+    rafRef.current = requestAnimationFrame(tick)
+
+    return () => {
+      cancelled = true
+      stopSpin()
+    }
+  }, [open, phase, payload, finishReveal, stopSpin])
+
   const handleClose = useCallback(() => {
+    if (phase === 'spinning') return
     stopSpin()
-    onClose()
-    if (payload?.levelUpInfo?.leveledUp && !payload.alreadyClaimed) {
+    onCloseRef.current()
+    if (phase === 'revealed' && payload?.levelUpInfo?.leveledUp && !payload.alreadyClaimed) {
       triggerLevelUpCinematic({
         oldLevel: payload.levelUpInfo.oldLevel,
         newLevel: payload.levelUpInfo.newLevel,
@@ -269,13 +369,38 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
         source: source === 'duel' ? 'duel' : source === 'arena' ? 'arena' : 'solo',
       })
     }
-  }, [stopSpin, onClose, payload, source])
+  }, [phase, stopSpin, payload, source])
 
   const handleEquipNow = async () => {
-    if (!payload?.winner.catalogItemId || equipping || equipped) return
+    if (equipping || equipped) return
+    if (payload?.winner.kind === 'passive_power' && payload.winner.passivePowerId) {
+      setEquipping(true)
+      try {
+        const res = await apiFetch('/api/impacto-play/avatar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'equip_passive',
+            passiveId: payload.winner.passivePowerId,
+          }),
+        })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(json?.error || 'Não foi possível ativar o poder passivo.')
+        setEquipped(true)
+        playSfx.rewardClaim()
+        notifyPlayHudRefresh()
+        toast.success(`${payload.winner.name} ativado na sua Capivara!`)
+      } catch (err: any) {
+        toast.error(err?.message || 'Erro ao ativar poder passivo.')
+      } finally {
+        setEquipping(false)
+      }
+      return
+    }
+    if (!payload?.winner.catalogItemId) return
     setEquipping(true)
     try {
-      const res = await fetch('/api/impacto-play/avatar', {
+      const res = await apiFetch('/api/impacto-play/avatar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -298,14 +423,16 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
 
   const tierMeta = payload ? CRATE_TIER_META[payload.tier] : CRATE_TIER_META.wood
   const winnerRarity = payload ? RARITY_META[payload.winner.rarity] : RARITY_META.common
-  const isCosmetic = Boolean(
-    payload?.winner && ['avatar', 'sticker', 'background', 'border'].includes(payload.winner.kind) && payload.winner.catalogItemId
+  const isEquipableWinner = Boolean(
+    payload?.winner &&
+      ((['avatar', 'sticker', 'background', 'border'].includes(payload.winner.kind) && payload.winner.catalogItemId) ||
+        (payload.winner.kind === 'passive_power' && payload.winner.passivePowerId))
   )
 
   return (
     <dialog
       ref={dialogRef}
-      aria-labelledby="play-crate-title"
+      aria-labelledby={titleId}
       onCancel={e => {
         e.preventDefault()
         if (phase !== 'spinning') handleClose()
@@ -381,13 +508,15 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
               className="py-4 space-y-6"
             >
               <div className="space-y-1.5">
-                <h1 id="play-crate-title" className="text-2xl sm:text-3xl font-black text-white play-display">
-                  Caixa de Recompensa Pronta!
+                <h1 id={titleId} className="text-2xl sm:text-3xl font-black text-white play-display">
+                  {source === 'pirate' ? '🏴‍☠️ Baú do Tesouro Pirata!' : 'Caixa de Recompensa Pronta!'}
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-300">
-                  {source === 'solo'
-                    ? 'Modo Treino concede caixas básicas. Jogue Duelos e Arena para desbloquear Caixas Ouro e Diamante!'
-                    : tierMeta.tagline}
+                  {source === 'pirate'
+                    ? 'Você acertou 3 questões seguidas com o Tesouro Pirata! Gire a roleta e descubra seu saque dos mares!'
+                    : source === 'solo'
+                      ? 'Modo Treino concede caixas básicas. Jogue Duelos e Arena para desbloquear Caixas Ouro e Diamante!'
+                      : tierMeta.tagline}
                 </p>
               </div>
 
@@ -434,10 +563,10 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
           {phase === 'spinning' && payload && (
             <div className="py-6 space-y-6">
               <div className="space-y-1">
-                <h1 id="play-crate-title" className="text-xl sm:text-2xl font-black text-white play-display">
+                <h1 id={titleId} className="text-xl sm:text-2xl font-black text-white play-display">
                   Sorteando Recompensa...
                 </h1>
-                <p className="text-xs text-slate-400">Skins de Capivara • Stickers • Fundos • Molduras • XP • Moedas</p>
+                <p className="text-xs text-slate-400">Poderes Passivos Lendários • Capivaras • Stickers • Fundos • Molduras • XP • Moedas</p>
               </div>
 
               {/* Roulette Viewport */}
@@ -539,7 +668,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                     <Sparkles size={12} /> {winnerRarity.label} • {payload.winner.subtitle}
                   </span>
                   <h1
-                    id="play-crate-title"
+                    id={titleId}
                     className="text-2xl sm:text-4xl font-black text-white play-display pt-1"
                   >
                     {payload.winner.name}
@@ -566,7 +695,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
 
                 {/* Action Buttons */}
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                  {isCosmetic && (
+                  {isEquipableWinner && (
                     <button
                       type="button"
                       disabled={equipping || equipped}
@@ -584,7 +713,11 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                       ) : (
                         <Sparkles size={16} />
                       )}
-                      {equipped ? 'Equipado no Perfil!' : 'Equipar Agora'}
+                      {equipped
+                        ? 'Ativado na Capivara!'
+                        : payload.winner.kind === 'passive_power'
+                          ? 'Ativar na Capivara'
+                          : 'Equipar Agora'}
                     </button>
                   )}
 

@@ -12,8 +12,13 @@ interface AnswerFeedbackOverlayProps {
   shieldAbsorbed?: boolean
   maxBetActive?: boolean
   maxBetLost?: boolean
+  doubleChoiceActive?: boolean
+  bombaRelogioBonusPoints?: number
   lightningReflexActive?: boolean
   fenixRestoredFrom?: number
+  passivePctBonusTotal?: number
+  quantumDuplicated?: boolean
+  bigBangBonusPoints?: number
   correctAnswerText?: string
   correctAnswerImageUrl?: string
   explanation?: string
@@ -102,8 +107,13 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
   shieldAbsorbed = false,
   maxBetActive = false,
   maxBetLost = false,
+  doubleChoiceActive = false,
+  bombaRelogioBonusPoints = 0,
   lightningReflexActive = false,
   fenixRestoredFrom = 0,
+  passivePctBonusTotal = 0,
+  quantumDuplicated = false,
+  bigBangBonusPoints = 0,
   correctAnswerText,
   correctAnswerImageUrl,
   explanation,
@@ -301,6 +311,36 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
                   </div>
                 )}
 
+                {(passivePctBonusTotal > 0 || quantumDuplicated || bigBangBonusPoints > 0 || bombaRelogioBonusPoints > 0 || doubleChoiceActive) && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {doubleChoiceActive && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-purple-500/25 border border-purple-300/65 text-[10.5px] font-black text-purple-100">
+                        🎯 Dupla Escolha • 60% dos pontos
+                      </span>
+                    )}
+                    {bombaRelogioBonusPoints > 0 && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-rose-500/25 border border-rose-300/70 text-[10.5px] font-black text-amber-100">
+                        💣 Bomba Relógio +{bombaRelogioBonusPoints} pts extras!
+                      </span>
+                    )}
+                    {passivePctBonusTotal > 0 && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-300/55 text-[10.5px] font-black text-amber-200">
+                        ✨ Passivos +{passivePctBonusTotal}%
+                      </span>
+                    )}
+                    {quantumDuplicated && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-fuchsia-500/25 border border-fuchsia-300/65 text-[10.5px] font-black text-fuchsia-100">
+                        🦋 Entidade Quântica 2×!
+                      </span>
+                    )}
+                    {bigBangBonusPoints > 0 && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-pink-500/25 border border-pink-300/65 text-[10.5px] font-black text-pink-100">
+                        🎇 Big Bang +{bigBangBonusPoints} pts
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <ScoreCalculationBreakdown
                   pointsEarned={points}
                   speedBonus={speedBonus}
@@ -308,6 +348,8 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
                   comboMultiplier={comboMultiplier}
                   burnBonusPct={burnBonusPct}
                   maxBetActive={maxBetActive}
+                  doubleChoiceActive={doubleChoiceActive}
+                  bombaRelogioBonusPoints={bombaRelogioBonusPoints}
                   lightningReflexActive={lightningReflexActive}
                   streakCount={streakCount}
                   compact

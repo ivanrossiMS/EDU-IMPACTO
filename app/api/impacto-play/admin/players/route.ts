@@ -6,6 +6,7 @@ import { syncAndEvaluateAchievements } from '@/lib/impacto-play/achievementsEngi
 import { getImpactoPlayConfig, getPlayAdminAuditLogs, recordPlayAdminAudit } from '@/lib/impacto-play/playConfigServer'
 import { notifyBatchTurmaBonus } from '@/lib/impacto-play/pushEngine'
 import { isStudentAccessBlocked } from '@/lib/server/studentStatusHelper'
+import { clearPlayerPassives, loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
 export const dynamic = 'force-dynamic'
@@ -101,8 +102,17 @@ export async function GET(request: Request) {
       else byOrigin.ai++
     }
 
+    const pagePlayers = filtered.slice(0, 60)
+    const passivesMap = await loadPlayerPassivesBatch(
+      sb,
+      pagePlayers.map(p => String(p.player_id))
+    )
+
     return NextResponse.json({
-      players: filtered.slice(0, 60),
+      players: pagePlayers.map(p => ({
+        ...p,
+        equipped_passive_powers: passivesMap.get(String(p.player_id)) || [],
+      })),
       totalMatched: filtered.length,
       turmas: turmaNames,
       auditLogs,
@@ -238,6 +248,7 @@ export async function POST(request: Request) {
 
       // 1. Limpar histórico de questões, inventário da loja, missões, conquistas e participações ao vivo
       await Promise.all([
+        clearPlayerPassives(sb, playerId),
         sb.from('play_student_question_history').delete().eq('player_id', playerId),
         sb.from('play_student_avatars').delete().eq('player_id', playerId),
         sb.from('play_student_missions').delete().eq('player_id', playerId),

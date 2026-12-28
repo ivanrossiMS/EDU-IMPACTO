@@ -1,9 +1,14 @@
 import type { PlayAvatarCatalogSeedItem } from './avatarCatalogSeed'
+import {
+  PASSIVE_POWERS_LIST,
+  type PassivePowerDefinition,
+  type PassivePowerId,
+} from './passivePowers'
 
 export type CrateTier = 'wood' | 'bronze' | 'silver' | 'gold' | 'diamond'
 export type CrateRarity = 'common' | 'rare' | 'epic' | 'legendary'
-export type CrateRewardKind = 'xp' | 'coins' | 'avatar' | 'sticker' | 'background' | 'border'
-export type CrateSourceMode = 'solo' | 'duel' | 'arena'
+export type CrateRewardKind = 'xp' | 'coins' | 'avatar' | 'sticker' | 'background' | 'border' | 'passive_power'
+export type CrateSourceMode = 'solo' | 'duel' | 'arena' | 'pirate'
 export type CrateMatchOutcome = 'victory' | 'draw' | 'defeat' | 'podium' | 'solo'
 
 export interface CrateRewardItem {
@@ -15,6 +20,10 @@ export interface CrateRewardItem {
   amount?: number
   catalogItemId?: string
   assetUrl?: string
+  passivePowerId?: PassivePowerId
+  passiveEmoji?: string
+  passiveColor?: string
+  passiveSecondaryColor?: string
   duplicateFallback?: {
     coins: number
     xp: number
@@ -138,6 +147,7 @@ export interface CrateEvaluationInput {
   detailedScore: number
   playerLevel: number
   difficulty?: string
+  pirateMatchMode?: 'solo' | 'duel' | 'arena'
 }
 
 export interface CrateEvaluationResult {
@@ -145,7 +155,41 @@ export interface CrateEvaluationResult {
   powerScore: number
   accuracyPct: number
   levelMultiplier: number
+  xpLevelMultiplier?: number
   rarityWeights: Record<CrateRarity, number>
+}
+
+export const BASE_TIER_RARITY_WEIGHTS: Record<CrateTier, Record<CrateRarity, number>> = {
+  wood: { common: 82, rare: 16, epic: 2, legendary: 0 },
+  bronze: { common: 60, rare: 30, epic: 9, legendary: 1 },
+  silver: { common: 42, rare: 40, epic: 15, legendary: 3 },
+  gold: { common: 26, rare: 44, epic: 23, legendary: 7 },
+  diamond: { common: 14, rare: 38, epic: 34, legendary: 14 },
+}
+
+function applyLevelRarityShift(
+  base: Record<CrateRarity, number>,
+  safeLevel: number
+): Record<CrateRarity, number> {
+  // Bônus sutil de raridade por nível (máx. +5 pts) sem esvaziar Comum/Raro
+  const rawShift = Math.min(5, Math.floor((safeLevel - 1) / 10))
+  const w = { ...base }
+  const maxTake = Math.max(0, w.common - Math.ceil(base.common * 0.6))
+  const takeFromCommon = Math.min(maxTake, rawShift)
+  if (takeFromCommon <= 0) return w
+
+  w.common -= takeFromCommon
+  const addRare = Math.ceil(takeFromCommon * 0.5)
+  const addEpic = Math.floor(takeFromCommon * 0.35)
+  const addLegendary = Math.max(0, takeFromCommon - addRare - addEpic)
+  w.rare += addRare
+  w.epic += addEpic
+  if (base.legendary > 0) {
+    w.legendary += addLegendary
+  } else {
+    w.epic += addLegendary
+  }
+  return w
 }
 
 export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationResult {
@@ -155,19 +199,51 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
   const accuracyPct = Math.round(accuracy * 100)
   const safeLevel = Math.max(1, Math.min(100, input.playerLevel || 1))
 
-  // Solo / Treino: intencionalmente bem fraco para incentivar Duelos e Arena
+  // Solo / Treino: limitado a caixas básicas (Madeira/Bronze) para incentivar Duelos e Arena
   if (input.source === 'solo') {
-    const soloTier: CrateTier = accuracy >= 0.8 && safeTotal >= 8 && input.detailedScore >= 1200 ? 'bronze' : 'wood'
-    const soloPower = Math.min(38, Math.round(accuracy * 24 + Math.min(8, input.detailedScore / 350)))
+    const soloTier: CrateTier = accuracy >= 0.75 && safeCorrect >= 4 ? 'bronze' : 'wood'
+    const avgPtsPerQ = Math.max(0, input.detailedScore || 0) / safeTotal
+    const soloPower = Math.min(48, Math.round(accuracy * 32 + Math.min(16, avgPtsPerQ / 14)))
     return {
       tier: soloTier,
       powerScore: soloPower,
       accuracyPct,
-      levelMultiplier: 1 + Math.min(safeLevel - 1, 30) * 0.008,
+      levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.012,
+      xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.025,
       rarityWeights:
         soloTier === 'bronze'
-          ? { common: 84, rare: 15, epic: 1, legendary: 0 }
-          : { common: 93, rare: 7, epic: 0, legendary: 0 },
+          ? { common: 76, rare: 21, epic: 3, legendary: 0 }
+          : { common: 88, rare: 12, epic: 0, legendary: 0 },
+    }
+  }
+
+  // Baú do Tesouro Pirata: calibrado por modo da partida, dificuldade, velocidade/pontos e nível
+  if (input.source === 'pirate') {
+    const pirateMode = input.pirateMatchMode ?? 'duel'
+    const modeBonus = pirateMode === 'arena' ? 18 : pirateMode === 'duel' ? 14 : 0
+    const diffBonus = input.difficulty === 'hard' ? 18 : input.difficulty === 'medium' ? 8 : 0
+    const avgScorePerQ = Math.max(0, input.detailedScore || 0) / safeTotal
+    const scorePoints = Math.min(20, Math.round(avgScorePerQ / 10))
+    const levelPoints = Math.min(8, Math.floor((safeLevel - 1) / 5))
+    const piratePowerScore = 24 + modeBonus + diffBonus + scorePoints + levelPoints
+
+    let pirateTier: CrateTier = 'bronze'
+    if (piratePowerScore >= 84) pirateTier = 'diamond'
+    else if (piratePowerScore >= 68) pirateTier = 'gold'
+    else if (piratePowerScore >= 50) pirateTier = 'silver'
+
+    // Treino Solo nunca concede Caixa Diamante no Baú Pirata (máx. Ouro em desempenho excepcional)
+    if (pirateMode === 'solo' && pirateTier === 'diamond') {
+      pirateTier = 'gold'
+    }
+
+    return {
+      tier: pirateTier,
+      powerScore: piratePowerScore,
+      accuracyPct: 100,
+      levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
+      xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
+      rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[pirateTier], safeLevel),
     }
   }
 
@@ -181,7 +257,8 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
           ? 16
           : 4
   const modeBonus = input.source === 'arena' ? 6 : 0
-  const scorePoints = Math.min(20, Math.round(Math.max(0, input.detailedScore || 0) / 250))
+  const avgScorePerQ = Math.max(0, input.detailedScore || 0) / safeTotal
+  const scorePoints = Math.min(20, Math.round(avgScorePerQ / 12))
   const accuracyPoints = Math.round(accuracy * 40)
   const levelPoints = Math.min(18, Math.floor((safeLevel - 1) * 0.6))
 
@@ -198,29 +275,13 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
     tier = 'wood'
   }
 
-  const baseWeights: Record<CrateTier, Record<CrateRarity, number>> = {
-    wood: { common: 75, rare: 22, epic: 3, legendary: 0 },
-    bronze: { common: 52, rare: 36, epic: 11, legendary: 1 },
-    silver: { common: 30, rare: 44, epic: 21, legendary: 5 },
-    gold: { common: 12, rare: 38, epic: 36, legendary: 14 },
-    diamond: { common: 4, rare: 24, epic: 42, legendary: 30 },
-  }
-
-  // Pequeno bônus de raridade proporcional ao nível do jogador
-  const lvlShift = Math.min(10, Math.floor((safeLevel - 1) / 5))
-  const w = { ...baseWeights[tier] }
-  const takeFromCommon = Math.min(w.common, lvlShift)
-  w.common -= takeFromCommon
-  w.rare += Math.ceil(takeFromCommon * 0.5)
-  w.epic += Math.floor(takeFromCommon * 0.35)
-  w.legendary += Math.max(0, takeFromCommon - Math.ceil(takeFromCommon * 0.5) - Math.floor(takeFromCommon * 0.35))
-
   return {
     tier,
     powerScore,
     accuracyPct,
-    levelMultiplier: 1 + Math.min(safeLevel - 1, 50) * 0.022,
-    rarityWeights: w,
+    levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
+    xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
+    rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[tier], safeLevel),
   }
 }
 
@@ -242,27 +303,27 @@ function randomInt(min: number, max: number): number {
   return Math.floor(Math.random() * (hi - lo + 1)) + lo
 }
 
-const XP_RANGES: Record<CrateTier, [number, number]> = {
-  wood: [16, 34],
-  bronze: [42, 78],
-  silver: [85, 145],
-  gold: [155, 245],
-  diamond: [260, 390],
+export const CRATE_XP_RANGES: Record<CrateTier, [number, number]> = {
+  wood: [55, 95],
+  bronze: [110, 175],
+  silver: [200, 310],
+  gold: [340, 510],
+  diamond: [540, 820],
 }
 
-const COIN_RANGES: Record<CrateTier, [number, number]> = {
-  wood: [8, 18],
-  bronze: [22, 42],
-  silver: [48, 85],
-  gold: [90, 150],
-  diamond: [160, 265],
+export const CRATE_COIN_RANGES: Record<CrateTier, [number, number]> = {
+  wood: [30, 55],
+  bronze: [60, 105],
+  silver: [115, 190],
+  gold: [200, 320],
+  diamond: [340, 520],
 }
 
 const RARITY_VALUE_MULT: Record<CrateRarity, number> = {
-  common: 0.9,
-  rare: 1.15,
-  epic: 1.45,
-  legendary: 1.85,
+  common: 1.0,
+  rare: 1.25,
+  epic: 1.55,
+  legendary: 2.0,
 }
 
 const KIND_SUBTITLE: Record<CrateRewardKind, string> = {
@@ -272,6 +333,38 @@ const KIND_SUBTITLE: Record<CrateRewardKind, string> = {
   sticker: 'Sticker Colecionável',
   background: 'Fundo de Perfil',
   border: 'Moldura de Avatar',
+  passive_power: 'Poder Passivo Lendário',
+}
+
+function computeCurrencyRewardMultipliers(params: {
+  evaluation: CrateEvaluationResult
+  rarity: CrateRarity
+  source?: CrateSourceMode
+  xpMultiplier?: number
+  coinsMultiplier?: number
+}): { xpMult: number; coinMult: number; safeXpConfigMult: number; safeCoinConfigMult: number } {
+  const { evaluation, rarity, source = 'duel', xpMultiplier = 1, coinsMultiplier = 1 } = params
+  const accPct = Math.max(0, Math.min(100, evaluation.accuracyPct || 0))
+  const accMult = 0.9 + (accPct / 100) * 0.35
+  const soloFactor = source === 'solo' ? 0.85 : 1
+  const rarityMult = RARITY_VALUE_MULT[rarity] ?? 1
+  const xpLvlMult = evaluation.xpLevelMultiplier ?? evaluation.levelMultiplier ?? 1
+  const coinLvlMult = evaluation.levelMultiplier ?? 1
+
+  const safeXpConfigMult = Math.max(0, Number.isFinite(xpMultiplier) ? xpMultiplier : 1)
+  const safeCoinConfigMult = Math.max(0, Number.isFinite(coinsMultiplier) ? coinsMultiplier : 1)
+
+  return {
+    xpMult: xpLvlMult * accMult * rarityMult * soloFactor * safeXpConfigMult,
+    coinMult: coinLvlMult * accMult * rarityMult * soloFactor * safeCoinConfigMult,
+    safeXpConfigMult,
+    safeCoinConfigMult,
+  }
+}
+
+function rollCurrencyAmount(range: [number, number], mult: number, minFloor: number): number {
+  if (mult <= 0) return 0
+  return Math.max(minFloor, Math.round(randomInt(range[0], range[1]) * mult))
 }
 
 export function rollCrateReward(params: {
@@ -279,8 +372,23 @@ export function rollCrateReward(params: {
   source: CrateSourceMode
   catalog: Array<Pick<PlayAvatarCatalogSeedItem, 'id' | 'name' | 'type' | 'rarity' | 'asset_url' | 'is_active'>>
   ownedItemIds: Set<string>
+  passiveCatalog?: PassivePowerDefinition[]
+  ownedPassiveIds?: Set<string>
+  passivePowersEnabled?: boolean
+  xpMultiplier?: number
+  coinsMultiplier?: number
 }): CrateRewardItem {
-  const { evaluation, source, catalog, ownedItemIds } = params
+  const {
+    evaluation,
+    source,
+    catalog,
+    ownedItemIds,
+    passiveCatalog = PASSIVE_POWERS_LIST,
+    ownedPassiveIds = new Set<string>(),
+    passivePowersEnabled = true,
+    xpMultiplier = 1,
+    coinsMultiplier = 1,
+  } = params
   const tier = evaluation.tier
 
   const rarity = pickWeighted<CrateRarity>([
@@ -290,33 +398,74 @@ export function rollCrateReward(params: {
     { value: 'legendary', weight: evaluation.rarityWeights.legendary },
   ])
 
+  const { xpMult, coinMult, safeXpConfigMult, safeCoinConfigMult } = computeCurrencyRewardMultipliers({
+    evaluation,
+    rarity,
+    source,
+    xpMultiplier,
+    coinsMultiplier,
+  })
+
+  const unownedPassives = passivePowersEnabled
+    ? passiveCatalog.filter(p => !ownedPassiveIds.has(p.id))
+    : []
+
+  // Poderes passivos são sempre Lendários: só entram na disputa quando a raridade sorteada é Lendário
+  const passiveWeight =
+    rarity !== 'legendary' || unownedPassives.length === 0
+      ? 0
+      : source === 'solo'
+        ? tier === 'wood'
+          ? 8
+          : 16
+        : tier === 'diamond'
+          ? 38
+          : tier === 'gold'
+            ? 32
+            : tier === 'silver'
+              ? 24
+              : 18
+
   const kindWeights: Array<{ value: CrateRewardKind; weight: number }> =
     source === 'solo'
       ? [
-          { value: 'xp', weight: 52 },
-          { value: 'coins', weight: 36 },
+          { value: 'xp', weight: safeXpConfigMult > 0 ? 48 : 0 },
+          { value: 'coins', weight: safeCoinConfigMult > 0 ? 36 : 0 },
           { value: 'avatar', weight: 4 },
           { value: 'sticker', weight: 4 },
           { value: 'background', weight: 2 },
           { value: 'border', weight: 2 },
+          { value: 'passive_power', weight: passiveWeight },
         ]
       : [
-          { value: 'xp', weight: 25 },
-          { value: 'coins', weight: 25 },
-          { value: 'avatar', weight: 19 },
-          { value: 'sticker', weight: 14 },
-          { value: 'background', weight: 9 },
-          { value: 'border', weight: 8 },
+          { value: 'xp', weight: safeXpConfigMult > 0 ? 27 : 0 },
+          { value: 'coins', weight: safeCoinConfigMult > 0 ? 25 : 0 },
+          { value: 'avatar', weight: 16 },
+          { value: 'sticker', weight: 13 },
+          { value: 'background', weight: 7 },
+          { value: 'border', weight: 6 },
+          { value: 'passive_power', weight: passiveWeight },
         ]
 
   const rolledKind = pickWeighted(kindWeights)
-  const accMult = 0.75 + (evaluation.accuracyPct / 100) * 0.55
-  const soloPenalty = source === 'solo' ? 0.32 : 1
-  const totalMult = evaluation.levelMultiplier * accMult * RARITY_VALUE_MULT[rarity] * soloPenalty
+
+  if (rolledKind === 'passive_power' && unownedPassives.length > 0) {
+    const picked = unownedPassives[Math.floor(Math.random() * unownedPassives.length)]
+    return {
+      id: `passive-${picked.id}`,
+      kind: 'passive_power',
+      rarity: 'legendary',
+      name: `${picked.emoji} ${picked.name}`,
+      subtitle: KIND_SUBTITLE.passive_power,
+      passivePowerId: picked.id,
+      passiveEmoji: picked.emoji,
+      passiveColor: picked.color,
+      passiveSecondaryColor: picked.secondaryColor,
+    }
+  }
 
   if (rolledKind === 'xp') {
-    const [minXp, maxXp] = XP_RANGES[tier]
-    const amount = Math.max(8, Math.round(randomInt(minXp, maxXp) * totalMult))
+    const amount = rollCurrencyAmount(CRATE_XP_RANGES[tier], xpMult, 25)
     return {
       id: `xp-${rarity}-${amount}`,
       kind: 'xp',
@@ -328,8 +477,7 @@ export function rollCrateReward(params: {
   }
 
   if (rolledKind === 'coins') {
-    const [minC, maxC] = COIN_RANGES[tier]
-    const amount = Math.max(4, Math.round(randomInt(minC, maxC) * totalMult))
+    const amount = rollCurrencyAmount(CRATE_COIN_RANGES[tier], coinMult, 15)
     return {
       id: `coins-${rarity}-${amount}`,
       kind: 'coins',
@@ -340,23 +488,63 @@ export function rollCrateReward(params: {
     }
   }
 
-  // Cosmetic item roll
+  // Cosmetic item roll: mantém estritamente a raridade sorteada (sem inflacionar Comum/Raro para Épico/Lendário)
   const activeCatalog = catalog.filter(c => c.is_active !== false)
   const unownedOfKindAndRarity = activeCatalog.filter(
     c => c.type === rolledKind && c.rarity === rarity && !ownedItemIds.has(c.id)
   )
-  const unownedOfKind = activeCatalog.filter(c => c.type === rolledKind && !ownedItemIds.has(c.id))
+  const unownedOfRarity = activeCatalog.filter(
+    c => c.rarity === rarity && !ownedItemIds.has(c.id)
+  )
   const unownedAny = activeCatalog.filter(c => !ownedItemIds.has(c.id))
 
-  const pool =
-    unownedOfKindAndRarity.length > 0
-      ? unownedOfKindAndRarity
-      : unownedOfKind.length > 0
-        ? unownedOfKind
-        : unownedAny
+  const exactRarityPool =
+    unownedOfKindAndRarity.length > 0 ? unownedOfKindAndRarity : unownedOfRarity
 
-  if (pool.length > 0) {
-    const picked = pool[Math.floor(Math.random() * pool.length)]
+  if (exactRarityPool.length > 0) {
+    const picked = exactRarityPool[Math.floor(Math.random() * exactRarityPool.length)]
+    return {
+      id: `item-${picked.id}`,
+      kind: picked.type,
+      rarity: picked.rarity,
+      name: picked.name,
+      subtitle: KIND_SUBTITLE[picked.type],
+      catalogItemId: picked.id,
+      assetUrl: picked.asset_url,
+    }
+  }
+
+  // Jogador já possui todos os cosméticos dessa raridade -> entrega XP/Moedas na própria raridade sorteada
+  if (safeXpConfigMult > 0 || safeCoinConfigMult > 0) {
+    const giveXp = safeXpConfigMult > 0 && (safeCoinConfigMult <= 0 || Math.random() < 0.5)
+    if (giveXp) {
+      const amount = rollCurrencyAmount(CRATE_XP_RANGES[tier], xpMult, 25)
+      return {
+        id: `xp-${rarity}-${amount}`,
+        kind: 'xp',
+        rarity,
+        name: `+${amount} XP`,
+        subtitle: KIND_SUBTITLE.xp,
+        amount,
+      }
+    }
+    const amount = rollCurrencyAmount(CRATE_COIN_RANGES[tier], coinMult, 15)
+    return {
+      id: `coins-${rarity}-${amount}`,
+      kind: 'coins',
+      rarity,
+      name: `+${amount} Moedas`,
+      subtitle: KIND_SUBTITLE.coins,
+      amount,
+    }
+  }
+
+  if (unownedAny.length > 0) {
+    const rarityRank: Record<CrateRarity, number> = { common: 0, rare: 1, epic: 2, legendary: 3 }
+    const sorted = [...unownedAny].sort((a, b) => rarityRank[a.rarity] - rarityRank[b.rarity])
+    const lowestRank = rarityRank[sorted[0].rarity]
+    const lowestPool = sorted.filter(c => rarityRank[c.rarity] === lowestRank)
+    const picked = lowestPool[Math.floor(Math.random() * lowestPool.length)]
     return {
       id: `item-${picked.id}`,
       kind: picked.type,
@@ -369,8 +557,8 @@ export function rollCrateReward(params: {
   }
 
   // Player owns the entire catalog -> Duplicate Jackpot!
-  const dupCoins = Math.max(15, Math.round(randomInt(COIN_RANGES[tier][0], COIN_RANGES[tier][1]) * 1.25 * soloPenalty))
-  const dupXp = Math.max(20, Math.round(randomInt(XP_RANGES[tier][0], XP_RANGES[tier][1]) * 1.15 * soloPenalty))
+  const dupCoins = rollCurrencyAmount(CRATE_COIN_RANGES[tier], coinMult * 1.25, 45)
+  const dupXp = rollCurrencyAmount(CRATE_XP_RANGES[tier], xpMult * 1.25, 75)
   return {
     id: `dup-${rarity}-${dupCoins}`,
     kind: 'coins',
@@ -385,31 +573,76 @@ export function rollCrateReward(params: {
 export function buildRouletteStrip(params: {
   winner: CrateRewardItem
   evaluation: CrateEvaluationResult
+  source?: CrateSourceMode
   catalog: Array<Pick<PlayAvatarCatalogSeedItem, 'id' | 'name' | 'type' | 'rarity' | 'asset_url' | 'is_active'>>
+  passiveCatalog?: PassivePowerDefinition[]
+  passivePowersEnabled?: boolean
+  xpMultiplier?: number
+  coinsMultiplier?: number
   stripLength?: number
   winnerIndex?: number
 }): { items: CrateRewardItem[]; winnerIndex: number } {
-  const { winner, evaluation, catalog, stripLength = 36, winnerIndex = 29 } = params
+  const {
+    winner,
+    evaluation,
+    source = 'duel',
+    catalog,
+    passiveCatalog = PASSIVE_POWERS_LIST,
+    passivePowersEnabled = true,
+    xpMultiplier = 1,
+    coinsMultiplier = 1,
+    stripLength = 36,
+    winnerIndex = 29,
+  } = params
   const active = catalog.filter(c => c.is_active !== false)
   const tier = evaluation.tier
   const items: CrateRewardItem[] = []
 
   const makeDecoy = (idx: number, forceHighRarity = false): CrateRewardItem => {
-    const decRarity: CrateRarity = forceHighRarity
-      ? Math.random() < 0.55
-        ? 'legendary'
-        : 'epic'
-      : pickWeighted<CrateRarity>([
-          { value: 'common', weight: Math.max(15, evaluation.rarityWeights.common) },
-          { value: 'rare', weight: Math.max(20, evaluation.rarityWeights.rare) },
-          { value: 'epic', weight: Math.max(12, evaluation.rarityWeights.epic) },
-          { value: 'legendary', weight: Math.max(5, evaluation.rarityWeights.legendary) },
-        ])
+    const canShowHigh = evaluation.rarityWeights.epic + evaluation.rarityWeights.legendary > 0
+    const decRarity: CrateRarity =
+      forceHighRarity && canShowHigh
+        ? evaluation.rarityWeights.legendary > 0 && Math.random() < 0.35
+          ? 'legendary'
+          : 'epic'
+        : pickWeighted<CrateRarity>([
+            { value: 'common', weight: Math.max(0, evaluation.rarityWeights.common) },
+            { value: 'rare', weight: Math.max(0, evaluation.rarityWeights.rare) },
+            { value: 'epic', weight: Math.max(0, evaluation.rarityWeights.epic) },
+            { value: 'legendary', weight: Math.max(0, evaluation.rarityWeights.legendary) },
+          ])
+
+    if (
+      passivePowersEnabled &&
+      passiveCatalog.length > 0 &&
+      decRarity === 'legendary' &&
+      Math.random() < 0.35
+    ) {
+      const pickedPassive = passiveCatalog[Math.floor(Math.random() * passiveCatalog.length)]
+      return {
+        id: `decoy-passive-${idx}-${pickedPassive.id}`,
+        kind: 'passive_power',
+        rarity: 'legendary',
+        name: `${pickedPassive.emoji} ${pickedPassive.name}`,
+        subtitle: KIND_SUBTITLE.passive_power,
+        passivePowerId: pickedPassive.id,
+        passiveEmoji: pickedPassive.emoji,
+        passiveColor: pickedPassive.color,
+        passiveSecondaryColor: pickedPassive.secondaryColor,
+      }
+    }
+
+    const { xpMult, coinMult, safeXpConfigMult, safeCoinConfigMult } = computeCurrencyRewardMultipliers({
+      evaluation,
+      rarity: decRarity,
+      source,
+      xpMultiplier,
+      coinsMultiplier,
+    })
 
     const kindRoll = Math.random()
-    if (kindRoll < 0.25) {
-      const [lo, hi] = XP_RANGES[tier]
-      const amount = Math.max(10, Math.round(randomInt(lo, hi) * RARITY_VALUE_MULT[decRarity]))
+    if (kindRoll < 0.25 && safeXpConfigMult > 0) {
+      const amount = rollCurrencyAmount(CRATE_XP_RANGES[tier], xpMult, 25)
       return {
         id: `decoy-xp-${idx}-${amount}`,
         kind: 'xp',
@@ -419,9 +652,8 @@ export function buildRouletteStrip(params: {
         amount,
       }
     }
-    if (kindRoll < 0.48) {
-      const [lo, hi] = COIN_RANGES[tier]
-      const amount = Math.max(6, Math.round(randomInt(lo, hi) * RARITY_VALUE_MULT[decRarity]))
+    if (kindRoll < 0.48 && safeCoinConfigMult > 0) {
+      const amount = rollCurrencyAmount(CRATE_COIN_RANGES[tier], coinMult, 15)
       return {
         id: `decoy-coins-${idx}-${amount}`,
         kind: 'coins',
@@ -447,13 +679,14 @@ export function buildRouletteStrip(params: {
       }
     }
 
+    const fbCoins = rollCurrencyAmount(CRATE_COIN_RANGES[tier], coinMult, 15)
     return {
       id: `decoy-fb-${idx}`,
       kind: 'coins',
       rarity: decRarity,
-      name: '+30 Moedas',
+      name: `+${fbCoins} Moedas`,
       subtitle: KIND_SUBTITLE.coins,
-      amount: 30,
+      amount: fbCoins,
     }
   }
 

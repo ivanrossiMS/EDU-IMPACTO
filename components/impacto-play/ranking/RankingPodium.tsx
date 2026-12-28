@@ -243,6 +243,7 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({
                       backgroundUrl={player.selected_background_url}
                       borderUrl={player.selected_border_url}
                       stickerUrls={player.equipped_sticker_urls}
+                      passivePowerIds={player.equipped_passive_powers || []}
                       size={slot.avatarSize}
                       isFloating={isChampion}
                       interactiveGlow

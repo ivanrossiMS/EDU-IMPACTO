@@ -9,6 +9,7 @@ import {
   MIN_POWER_ANIMATION_MS,
 } from '@/lib/impacto-play/playConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
+import { type TimeBombState } from '@/lib/impacto-play/timeBomb'
 import { getSpeedBonusTier, type SpeedBonusTierId } from '@/lib/impacto-play/scoring'
 
 export const POWER_BURST_DURATION_MS = DEFAULT_POWER_ANIMATION_MS
@@ -222,6 +223,28 @@ const POWER_STYLES: Record<PlayPowerType, PowerStyleMeta> = {
     secondaryHex: '#fde047',
     glowRgba: 'rgba(16, 185, 129, 0.75)',
     badgeText: 'Campo magnético travado — 1 alternativa armadilha marcada e explicada!',
+  },
+  dupla_escolha: {
+    kicker: 'MODO TÁTICO • 2 ALVOS',
+    heroTitle: 'DUPLA ESCOLHA',
+    bgGradient: 'from-fuchsia-950/95 via-slate-950/95 to-violet-950/95',
+    borderClass: 'border-purple-400/90',
+    textClass: 'text-purple-100',
+    accentHex: '#a855f7',
+    secondaryHex: '#22d3ee',
+    glowRgba: 'rgba(168, 85, 247, 0.82)',
+    badgeText: 'Marque duas alternativas! Se uma estiver correta, você garante 60% dos pontos!',
+  },
+  bomba_relogio: {
+    kicker: 'DETONAÇÃO • 3 SEGUIDOS',
+    heroTitle: 'BOMBA RELÓGIO ARMADA',
+    bgGradient: 'from-rose-950/95 via-slate-950/95 to-amber-950/95',
+    borderClass: 'border-rose-400/95',
+    textClass: 'text-rose-100',
+    accentHex: '#ef4444',
+    secondaryHex: '#facc15',
+    glowRgba: 'rgba(239, 68, 68, 0.84)',
+    badgeText: 'Contagem armada! Acerte 3 questões consecutivas sem errar para detonar +300 pontos extras!',
   },
 }
 
@@ -847,6 +870,135 @@ const SignatureFullViewportVfx: React.FC<{
           ))}
         </>
       )
+
+    case 'dupla_escolha':
+      return (
+        <>
+          {/* Full-screen central prism beam splitting outward to twin target horizons */}
+          <motion.div
+            initial={{ scaleX: 0, opacity: 0 }}
+            animate={{ scaleX: 1, opacity: [0, 0.85, 0] }}
+            transition={{ duration: d(2.5), ease: 'easeOut' }}
+            className="absolute inset-y-0 w-[92vw] pointer-events-none"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(34,211,238,0.28) 0%, transparent 32%, rgba(168,85,247,0.34) 50%, transparent 68%, rgba(232,121,249,0.28) 100%)',
+            }}
+          />
+
+          {/* Twin synchronized holographic target reticles flanking left & right */}
+          {[
+            { sideClass: 'left-[8vw] sm:left-[15vw]', stroke: '#22d3ee', ix: '-12vw', rot: -65 },
+            { sideClass: 'right-[8vw] sm:right-[15vw]', stroke: '#e879f9', ix: '12vw', rot: 65 },
+          ].map((reticle, idx) => (
+            <motion.svg
+              key={idx}
+              viewBox="0 0 220 220"
+              initial={{ x: reticle.ix, scale: 0.45, rotate: reticle.rot, opacity: 0 }}
+              animate={{ x: 0, scale: 1.15, rotate: 0, opacity: [0, 0.92, 0.25, 0] }}
+              transition={{ duration: d(2.45), ease: 'easeOut' }}
+              className={`absolute w-40 h-40 sm:w-56 sm:h-56 ${reticle.sideClass}`}
+            >
+              <circle cx="110" cy="110" r="92" fill="none" stroke={reticle.stroke} strokeWidth="3.2" strokeDasharray="16 10" />
+              <circle cx="110" cy="110" r="56" fill="none" stroke="#fde047" strokeWidth="2.5" />
+              <line x1="110" y1="6" x2="110" y2="42" stroke={reticle.stroke} strokeWidth="3.5" strokeLinecap="round" />
+              <line x1="110" y1="178" x2="110" y2="214" stroke={reticle.stroke} strokeWidth="3.5" strokeLinecap="round" />
+              <line x1="6" y1="110" x2="42" y2="110" stroke={reticle.stroke} strokeWidth="3.5" strokeLinecap="round" />
+              <line x1="178" y1="110" x2="214" y2="110" stroke={reticle.stroke} strokeWidth="3.5" strokeLinecap="round" />
+              <circle cx="110" cy="110" r="10" fill={reticle.stroke} />
+            </motion.svg>
+          ))}
+
+          {/* Radial neon dual-target sparks */}
+          {RADIAL_RAYS.map((r, i) => (
+            <motion.div
+              key={r.id}
+              initial={{ x: 0, y: 0, scale: 0.4, opacity: 0, rotate: 0 }}
+              animate={{
+                x: `${r.dx}vw`,
+                y: `${r.dy}vh`,
+                scale: 1.4,
+                opacity: [0, 1, 0],
+                rotate: r.deg + 110,
+              }}
+              transition={{ duration: d(2.15), delay: d((i % 4) * 0.06), ease: 'easeOut' }}
+              className="absolute text-2xl sm:text-3xl select-none"
+              style={{ textShadow: `0 0 18px ${meta.glowRgba}` }}
+            >
+              {i % 3 === 0 ? '🎯' : i % 3 === 1 ? '✌️' : '✨'}
+            </motion.div>
+          ))}
+        </>
+      )
+
+    case 'bomba_relogio':
+      return (
+        <>
+          {/* Rotating crimson-amber tactical hazard sweep */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.6, rotate: -30 }}
+            animate={{ opacity: [0, 0.85, 0], scale: 1.35, rotate: 60 }}
+            transition={{ duration: d(2.65), ease: 'easeOut' }}
+            className="absolute w-[140vmax] h-[140vmax]"
+            style={{
+              background:
+                'repeating-conic-gradient(from 0deg, rgba(239,68,68,0.34) 0deg 8deg, rgba(250,204,21,0.16) 8deg 14deg, transparent 14deg 28deg)',
+              maskImage: 'radial-gradient(circle, black 12%, transparent 65%)',
+              WebkitMaskImage: 'radial-gradient(circle, black 12%, transparent 65%)',
+            }}
+          />
+
+          {/* Giant precision detonator chrono dial */}
+          <motion.svg
+            viewBox="0 0 420 420"
+            initial={{ scale: 1.85, rotate: -70, opacity: 0 }}
+            animate={{ scale: 1.05, rotate: 15, opacity: [0, 0.9, 0] }}
+            transition={{ duration: d(2.5), ease: 'easeOut' }}
+            className="absolute w-[78vmin] h-[78vmin]"
+          >
+            <circle cx="210" cy="210" r="186" fill="none" stroke="#ef4444" strokeWidth="4" strokeDasharray="12 10" />
+            <circle cx="210" cy="210" r="142" fill="none" stroke="#facc15" strokeWidth="3" strokeDasharray="26 12" />
+            <line x1="210" y1="210" x2="210" y2="76" stroke="#fde047" strokeWidth="6" strokeLinecap="round" />
+            <line x1="210" y1="210" x2="305" y2="210" stroke="#fb7185" strokeWidth="5" strokeLinecap="round" />
+            <circle cx="210" cy="210" r="14" fill="#fde047" />
+          </motion.svg>
+
+          {/* Converging fuse streaks from screen edges toward the bomb core */}
+          {[
+            { ix: '-55vw', top: '26vh', bg: 'from-transparent via-amber-300 to-rose-500' },
+            { ix: '55vw', top: '74vh', bg: 'from-rose-500 via-amber-300 to-transparent' },
+          ].map((streak, i) => (
+            <motion.div
+              key={i}
+              initial={{ x: streak.ix, opacity: 0 }}
+              animate={{ x: 0, opacity: [0, 0.95, 0] }}
+              transition={{ duration: d(1.15), delay: d(i * 0.1), ease: 'easeInOut' }}
+              className={`absolute h-1.5 w-72 rounded-full bg-gradient-to-r ${streak.bg}`}
+              style={{ top: streak.top, boxShadow: '0 0 24px rgba(239,68,68,0.85)' }}
+            />
+          ))}
+
+          {/* Radial explosive sparks */}
+          {RADIAL_RAYS.map((r, i) => (
+            <motion.div
+              key={r.id}
+              initial={{ x: 0, y: 0, scale: 0.4, opacity: 0, rotate: 0 }}
+              animate={{
+                x: `${r.dx}vw`,
+                y: `${r.dy}vh`,
+                scale: 1.5,
+                opacity: [0, 1, 0],
+                rotate: r.deg + 130,
+              }}
+              transition={{ duration: d(2.15), delay: d((i % 4) * 0.06), ease: 'easeOut' }}
+              className="absolute text-2xl sm:text-3xl select-none"
+              style={{ textShadow: `0 0 20px ${meta.glowRgba}` }}
+            >
+              {i % 3 === 0 ? '💣' : i % 3 === 1 ? '🔥' : '⚡'}
+            </motion.div>
+          ))}
+        </>
+      )
   }
 }
 
@@ -888,8 +1040,12 @@ interface PowerEffectsOverlayProps {
   burnBonusPct?: number
   secondChanceArmed?: boolean
   maxBetActive?: boolean
+  doubleChoiceActive?: boolean
   lightningReflexActive?: boolean
   fenixActive?: boolean
+  pirateHuntActive?: boolean
+  timeBombState?: TimeBombState | null
+  timeBombDetonateBurstKey?: number
 }
 
 export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
@@ -904,9 +1060,22 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
   burnBonusPct = 0,
   secondChanceArmed = false,
   maxBetActive = false,
+  doubleChoiceActive = false,
   lightningReflexActive = false,
   fenixActive = false,
+  pirateHuntActive = false,
+  timeBombState = null,
+  timeBombDetonateBurstKey = 0,
 }) => {
+  const timeBombQuestActive = timeBombState?.status === 'active'
+  const [showTimeBombDetonate, setShowTimeBombDetonate] = useState(false)
+
+  useEffect(() => {
+    if (!timeBombDetonateBurstKey) return
+    setShowTimeBombDetonate(true)
+    const t = setTimeout(() => setShowTimeBombDetonate(false), 3300)
+    return () => clearTimeout(t)
+  }, [timeBombDetonateBurstKey])
   const reducedMotion = useReducedMotion()
   const effectiveBurstMs = clampPowerBurstDurationMs(burstDurationMs)
   const durationScale = effectiveBurstMs / DEFAULT_POWER_ANIMATION_MS
@@ -1125,7 +1294,141 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
             />
           )}
         </AnimatePresence>
+
+        {/* Full-screen Active Pirate Treasure Compass Edge Glow */}
+        <AnimatePresence>
+          {pirateHuntActive && (
+            <motion.div
+              key="ambient-pirate-quest"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{
+                boxShadow:
+                  'inset 0 0 85px rgba(250, 204, 21, 0.22), inset 0 0 28px rgba(52, 211, 153, 0.16)',
+              }}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Double Choice Neon Prism Edge Glow */}
+        <AnimatePresence>
+          {doubleChoiceActive && (
+            <motion.div
+              key="ambient-double-choice"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{
+                boxShadow:
+                  'inset 0 0 90px rgba(168, 85, 247, 0.28), inset 0 0 32px rgba(34, 211, 238, 0.18)',
+              }}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Full-screen Active Time Bomb Crimson-Amber Edge Glow */}
+        <AnimatePresence>
+          {timeBombQuestActive && (
+            <motion.div
+              key="ambient-time-bomb"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="absolute inset-0"
+              style={{
+                boxShadow:
+                  'inset 0 0 90px rgba(239, 68, 68, 0.26), inset 0 0 30px rgba(250, 204, 21, 0.18)',
+              }}
+            />
+          )}
+        </AnimatePresence>
       </div>
+
+      {/* FULLSCREEN BOMBA RELÓGIO 3/3 DETONATION CELEBRATION */}
+      <AnimatePresence>
+        {showTimeBombDetonate && (
+          <motion.div
+            key={`time-bomb-detonate-${timeBombDetonateBurstKey}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.28 }}
+            className="fixed inset-0 z-[98] flex items-center justify-center pointer-events-none overflow-hidden p-4 bg-slate-950/65 backdrop-blur-[3px]"
+          >
+            {!reducedMotion &&
+              RADIAL_RAYS.map(ray => (
+                <motion.div
+                  key={ray.id}
+                  initial={{ scaleX: 0, opacity: 0.9 }}
+                  animate={{ scaleX: [0.2, 2.3, 0], opacity: [0.95, 0.85, 0] }}
+                  transition={{ duration: 1.75, ease: 'easeOut' }}
+                  className="absolute w-[78vmax] h-2 origin-left rounded-full"
+                  style={{
+                    left: '50%',
+                    top: '50%',
+                    transform: `rotate(${ray.deg}deg)`,
+                    background: 'linear-gradient(90deg, rgba(239,68,68,0.95), rgba(250,204,21,0.75), transparent)',
+                  }}
+                />
+              ))}
+
+            {!reducedMotion &&
+              FROST_SNOW_POSITIONS.map((leftPct, i) => (
+                <motion.div
+                  key={i}
+                  initial={{ y: '50vh', x: '0px', opacity: 0, scale: 0.4 }}
+                  animate={{
+                    y: `${10 + ((i * 17) % 85)}vh`,
+                    x: `${(i % 2 === 0 ? 1 : -1) * (70 + (i % 5) * 45)}px`,
+                    opacity: [0, 1, 1, 0],
+                    scale: [0.5, 1.55, 1.1],
+                    rotate: i % 2 === 0 ? 320 : -320,
+                  }}
+                  transition={{ duration: 2.25, delay: i * 0.04, ease: 'easeOut' }}
+                  className="absolute text-3xl sm:text-4xl select-none"
+                  style={{ left: `${leftPct}%`, textShadow: '0 0 24px rgba(239,68,68,0.95)' }}
+                >
+                  {i % 4 === 0 ? '💥' : i % 4 === 1 ? '🔥' : i % 4 === 2 ? '⚡' : '🏆'}
+                </motion.div>
+              ))}
+
+            <motion.div
+              initial={{ scale: reducedMotion ? 0.95 : 0.4, y: 40, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.88, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 18 }}
+              className="relative flex flex-col items-center gap-3 px-8 py-7 sm:px-12 sm:py-9 rounded-[2.25rem] border-2 border-rose-300/95 bg-gradient-to-br from-rose-950/95 via-slate-950/95 to-amber-950/95 backdrop-blur-2xl max-w-md w-full text-center shadow-[0_0_120px_28px_rgba(239,68,68,0.72)]"
+            >
+              <span className="px-4 py-1 rounded-full bg-rose-500/25 border border-rose-300/80 text-amber-200 text-[11px] font-black uppercase tracking-[0.26em]">
+                💣 3/3 ACERTOS CONSECUTIVOS!
+              </span>
+              <motion.div
+                animate={
+                  reducedMotion
+                    ? undefined
+                    : { scale: [1, 1.28, 0.95, 1.14, 1], rotate: [0, -10, 10, -4, 0] }
+                }
+                transition={{ duration: 1.1, ease: 'easeInOut' }}
+                className="text-7xl sm:text-8xl leading-none drop-shadow-[0_10px_28px_rgba(239,68,68,0.85)] select-none"
+              >
+                💥
+              </motion.div>
+              <div className="text-2xl sm:text-3xl font-black uppercase tracking-wider text-amber-100 play-display">
+                DETONAÇÃO +300 PTS!
+              </div>
+              <p className="text-xs sm:text-sm font-bold text-rose-100 leading-snug max-w-xs">
+                Você cravou 3 acertos consecutivos! +300 pontos extras somados ao seu placar!
+              </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 2. FULL-SCREEN RADIAL COLOR WASH ON TRIGGER (SINGLE SMOOTH PULSE - WCAG SAFE) */}
       <AnimatePresence>
@@ -1302,9 +1605,13 @@ interface QuestionAuraLayerProps {
   turboRemaining?: number
   secondChanceAvailable?: boolean
   maxBetActive?: boolean
+  doubleChoiceActive?: boolean
+  doubleChoicePickedCount?: number
   lightningReflexActive?: boolean
   fenixActive?: boolean
   fenixRestoreStreak?: number
+  pirateHuntActive?: boolean
+  timeBombState?: TimeBombState | null
 }
 
 export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
@@ -1314,8 +1621,11 @@ export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
   turboRemaining = 0,
   secondChanceAvailable = false,
   maxBetActive = false,
+  doubleChoiceActive = false,
   lightningReflexActive = false,
   fenixActive = false,
+  pirateHuntActive = false,
+  timeBombState = null,
 }) => {
   const reducedMotion = useReducedMotion()
   return (
@@ -1456,6 +1766,35 @@ export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
           style={{ boxShadow: 'inset 0 0 38px rgba(251, 113, 133, 0.22)' }}
         />
       )}
+
+      {pirateHuntActive && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.42, 0.88, 0.42] }}
+          transition={{ duration: 1.7, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-amber-300/75"
+          style={{ boxShadow: 'inset 0 0 38px rgba(250, 204, 21, 0.2)' }}
+        />
+      )}
+
+      {doubleChoiceActive && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.45, 0.9, 0.45] }}
+          transition={{ duration: 1.4, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-purple-400/80"
+          style={{
+            boxShadow: 'inset 0 0 42px rgba(168, 85, 247, 0.24), 0 0 32px rgba(34, 211, 238, 0.2)',
+          }}
+        />
+      )}
+
+      {timeBombState?.status === 'active' && (
+        <motion.div
+          animate={reducedMotion ? undefined : { opacity: [0.42, 0.9, 0.42] }}
+          transition={{ duration: 1.5, repeat: Infinity }}
+          className="absolute inset-0 rounded-[inherit] pointer-events-none z-10 border-2 border-rose-400/80"
+          style={{ boxShadow: 'inset 0 0 42px rgba(239, 68, 68, 0.22)' }}
+        />
+      )}
     </>
   )
 }
@@ -1467,10 +1806,15 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
   turboRemaining = 0,
   secondChanceAvailable = false,
   maxBetActive = false,
+  doubleChoiceActive = false,
+  doubleChoicePickedCount = 0,
   lightningReflexActive = false,
   fenixActive = false,
   fenixRestoreStreak = 0,
+  timeBombState = null,
 }) => {
+  const showTimeBombChip =
+    timeBombState?.status === 'active' || timeBombState?.status === 'detonated'
   if (
     !freezeActive &&
     !shieldActive &&
@@ -1478,8 +1822,10 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
     turboRemaining <= 0 &&
     !secondChanceAvailable &&
     !maxBetActive &&
+    !doubleChoiceActive &&
     !lightningReflexActive &&
-    !fenixActive
+    !fenixActive &&
+    !showTimeBombChip
   ) {
     return null
   }
@@ -1557,6 +1903,34 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/25 border border-rose-300/65 text-rose-100 text-xs font-black shadow-[0_0_16px_rgba(251,113,133,0.32)]"
         >
           <span>🐦‍🔥</span> Fênix{fenixRestoreStreak >= 2 ? ` (Restaura ${fenixRestoreStreak}×)` : ' Ativa'}
+        </motion.span>
+      )}
+      {doubleChoiceActive && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/25 border border-purple-300/75 text-purple-100 text-xs font-black shadow-[0_0_18px_rgba(168,85,247,0.42)]"
+        >
+          <span>🎯</span>
+          <span>Dupla Escolha ({Math.min(2, doubleChoicePickedCount)}/2 • 60% pts)</span>
+        </motion.span>
+      )}
+      {showTimeBombChip && timeBombState && (
+        <motion.span
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-black ${
+            timeBombState.status === 'detonated'
+              ? 'bg-amber-500/25 border-amber-300/75 text-amber-100 shadow-[0_0_18px_rgba(250,204,21,0.42)]'
+              : 'bg-rose-500/25 border-rose-300/75 text-rose-100 shadow-[0_0_18px_rgba(239,68,68,0.42)]'
+          }`}
+        >
+          <span>{timeBombState.status === 'detonated' ? '💥' : '💣'}</span>
+          <span>
+            {timeBombState.status === 'detonated'
+              ? 'Bomba Detonada! (+300 pts)'
+              : `Bomba Relógio ${timeBombState.hits}/3 seguidos (+300 pts)`}
+          </span>
         </motion.span>
       )}
     </div>
@@ -1783,6 +2157,7 @@ interface HeroTimerBarProps {
   maxTime: number
   bonusMaxTime?: number
   freezeActive?: boolean
+  powerAnimationPaused?: boolean
   lightningReflexActive?: boolean
   isRevealed?: boolean
 }
@@ -1792,6 +2167,7 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
   maxTime,
   bonusMaxTime,
   freezeActive = false,
+  powerAnimationPaused = false,
   lightningReflexActive = false,
   isRevealed = false,
 }) => {
@@ -1800,17 +2176,19 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
   const bonusSafeMax = Math.max(1, bonusMaxTime ?? safeMax)
   const ratio = isRevealed ? 0 : Math.min(1, Math.max(0, timeLeft / safeMax))
   const pct = Math.round(ratio * 100)
-  const isExpired = !isRevealed && !freezeActive && timeLeft <= 0
-  const isUrgent = !isRevealed && !freezeActive && !isExpired && timeLeft <= 10
+  const isAnimPaused = !isRevealed && !freezeActive && powerAnimationPaused
+  const isClockPaused = freezeActive || isAnimPaused
+  const isExpired = !isRevealed && !isClockPaused && timeLeft <= 0
+  const isUrgent = !isRevealed && !isClockPaused && !isExpired && timeLeft <= 10
   const isCritical = isUrgent && timeLeft <= 5
-  const isWarn = !isRevealed && !freezeActive && timeLeft <= 15 && timeLeft > 10
+  const isWarn = !isRevealed && !isClockPaused && timeLeft <= 15 && timeLeft > 10
   const elapsedForBonus = Math.max(0, bonusSafeMax - timeLeft)
   const speedTier = getSpeedBonusTier(elapsedForBonus, bonusSafeMax)
   const speedBadge = SPEED_TIER_BADGE_MAP[speedTier.tier]
 
   const hourglassMode: HourglassMode = isRevealed
     ? 'revealed'
-    : freezeActive
+    : isClockPaused
       ? 'frozen'
       : isExpired
         ? 'expired'
@@ -1826,21 +2204,23 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
     ? { label: 'Resultado Revelado', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' }
     : freezeActive
       ? { label: '❄️ Tempo Congelado', cls: 'bg-sky-500/25 border-sky-300/60 text-sky-100' }
-      : isExpired
-        ? { label: '⏱️ Tempo Esgotado', cls: 'bg-rose-500/30 border-rose-400/70 text-rose-100' }
-        : lightningReflexActive
-          ? {
-              label: '🌩️ +45 Bônus Travado',
-              cls: 'bg-indigo-500/30 border-indigo-300/70 text-indigo-100 shadow-[0_0_16px_rgba(129,140,248,0.45)]',
-            }
-          : isCritical
-            ? { label: '🚨 ÚLTIMOS SEGUNDOS!', cls: 'bg-rose-500/35 border-rose-300/75 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.45)]' }
-            : isUrgent
-              ? { label: '🔥 Reta Final! Acelere!', cls: 'bg-amber-500/25 border-rose-400/65 text-amber-100 shadow-[0_0_14px_rgba(249,115,22,0.35)]' }
-              : speedBadge
+      : isAnimPaused
+        ? { label: '⏸️ Relógio Pausado', cls: 'bg-violet-500/25 border-violet-300/60 text-violet-100' }
+        : isExpired
+          ? { label: '⏱️ Tempo Esgotado', cls: 'bg-rose-500/30 border-rose-400/70 text-rose-100' }
+          : lightningReflexActive
+            ? {
+                label: '🌩️ +45 Bônus Travado',
+                cls: 'bg-indigo-500/30 border-indigo-300/70 text-indigo-100 shadow-[0_0_16px_rgba(129,140,248,0.45)]',
+              }
+            : isCritical
+              ? { label: '🚨 ÚLTIMOS SEGUNDOS!', cls: 'bg-rose-500/35 border-rose-300/75 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.45)]' }
+              : isUrgent
+                ? { label: '🔥 Reta Final! Acelere!', cls: 'bg-amber-500/25 border-rose-400/65 text-amber-100 shadow-[0_0_14px_rgba(249,115,22,0.35)]' }
+                : speedBadge
 
   const showSecondarySpeedBadge =
-    !isRevealed && !freezeActive && !isExpired && !lightningReflexActive && isUrgent && speedTier.bonus > 0
+    !isRevealed && !isClockPaused && !isExpired && !lightningReflexActive && isUrgent && speedTier.bonus > 0
 
   return (
     <motion.div
@@ -1857,15 +2237,17 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
           ? 'border-emerald-400/45 shadow-[0_0_24px_rgba(16,185,129,0.2)]'
           : freezeActive
             ? 'border-sky-400/70 shadow-[0_0_32px_rgba(56,189,248,0.36)]'
-            : isExpired
-              ? 'border-rose-500/80 shadow-[0_0_34px_rgba(244,63,94,0.4)]'
-              : isCritical
-                ? 'border-rose-400/90 shadow-[0_0_46px_rgba(244,63,94,0.52)]'
-                : isUrgent
-                  ? 'border-rose-500/80 shadow-[0_0_36px_rgba(249,115,22,0.42)]'
-                  : isWarn
-                    ? 'border-amber-400/55 shadow-[0_0_22px_rgba(245,158,11,0.2)]'
-                    : 'border-white/15'
+            : isAnimPaused
+              ? 'border-violet-400/70 shadow-[0_0_32px_rgba(167,139,250,0.36)]'
+              : isExpired
+                ? 'border-rose-500/80 shadow-[0_0_34px_rgba(244,63,94,0.4)]'
+                : isCritical
+                  ? 'border-rose-400/90 shadow-[0_0_46px_rgba(244,63,94,0.52)]'
+                  : isUrgent
+                    ? 'border-rose-500/80 shadow-[0_0_36px_rgba(249,115,22,0.42)]'
+                    : isWarn
+                      ? 'border-amber-400/55 shadow-[0_0_22px_rgba(245,158,11,0.2)]'
+                      : 'border-white/15'
       }`}
     >
       {isExpired && (
@@ -1897,11 +2279,13 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
                   ? 'w-11 h-11 sm:w-12 sm:h-12 bg-rose-500/25 border-rose-400/60 shadow-[0_0_20px_rgba(244,63,94,0.35)]'
                   : freezeActive
                     ? 'w-10 h-10 bg-sky-500/25 border-sky-300/50'
-                    : isRevealed
-                      ? 'w-10 h-10 bg-emerald-500/20 border-emerald-400/45'
-                      : isWarn
-                        ? 'w-10 h-10 bg-amber-500/20 border-amber-400/45'
-                        : 'w-10 h-10 bg-emerald-500/20 border-emerald-400/45'
+                    : isAnimPaused
+                      ? 'w-10 h-10 bg-violet-500/25 border-violet-300/55'
+                      : isRevealed
+                        ? 'w-10 h-10 bg-emerald-500/20 border-emerald-400/45'
+                        : isWarn
+                          ? 'w-10 h-10 bg-amber-500/20 border-amber-400/45'
+                          : 'w-10 h-10 bg-emerald-500/20 border-emerald-400/45'
             }`}
           >
             {isUrgent && !reducedMotion && (
@@ -1942,11 +2326,13 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
                   ? 'Cronômetro Encerrado'
                   : freezeActive
                     ? 'Cronômetro Congelado'
-                    : isExpired
-                      ? 'Tempo Esgotado'
-                      : isUrgent
-                        ? 'Contagem Regressiva'
-                        : 'Tempo Restante'}
+                    : isAnimPaused
+                      ? 'Animação em Curso'
+                      : isExpired
+                        ? 'Tempo Esgotado'
+                        : isUrgent
+                          ? 'Contagem Regressiva'
+                          : 'Tempo Restante'}
               </span>
               <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap ${momentumBadge.cls}`}>
                 {momentumBadge.label}
@@ -1962,13 +2348,15 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
                 ? 'Confira o gráfico de acertos e a explicação abaixo'
                 : freezeActive
                   ? 'Pausa criogênica ativa (+10s extras)'
-                  : isExpired
-                    ? 'O tempo acabou — não é mais possível responder'
-                    : isCritical
-                      ? 'Corra! Últimos instantes antes de travar!'
-                      : isUrgent
-                        ? 'Reta final! Responda antes que a areia acabe!'
-                        : 'Responda rápido para multiplicar sua pontuação'}
+                  : isAnimPaused
+                    ? 'Poder em animação — relógio pausado'
+                    : isExpired
+                      ? 'O tempo acabou — não é mais possível responder'
+                      : isCritical
+                        ? 'Corra! Últimos instantes antes de travar!'
+                        : isUrgent
+                          ? 'Reta final! Responda antes que a areia acabe!'
+                          : 'Responda rápido para multiplicar sua pontuação'}
             </span>
           </div>
         </div>
@@ -2008,13 +2396,15 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
                 ? 'text-emerald-300'
                 : freezeActive
                   ? 'text-sky-300'
-                  : isExpired
-                    ? 'text-rose-400'
-                    : isUrgent
-                      ? 'text-white'
-                      : isWarn
-                        ? 'text-amber-300'
-                        : 'text-emerald-300'
+                  : isAnimPaused
+                    ? 'text-violet-200'
+                    : isExpired
+                      ? 'text-rose-400'
+                      : isUrgent
+                        ? 'text-white'
+                        : isWarn
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
             }`}
             style={
               isUrgent
@@ -2050,11 +2440,13 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
           className={`relative h-full w-full origin-left rounded-full overflow-hidden ${
             freezeActive
               ? 'bg-gradient-to-r from-sky-400 via-cyan-300 to-blue-400 shadow-[0_0_16px_rgba(56,189,248,0.8)]'
-              : isExpired || isUrgent
-                ? 'bg-gradient-to-r from-rose-600 via-amber-400 to-pink-500 shadow-[0_0_18px_rgba(244,63,94,0.9)]'
-                : isWarn
-                  ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-400 shadow-[0_0_14px_rgba(251,191,36,0.65)]'
-                  : 'bg-gradient-to-r from-emerald-500 via-cyan-400 to-violet-500 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
+              : isAnimPaused
+                ? 'bg-gradient-to-r from-violet-400 via-cyan-300 to-fuchsia-400 shadow-[0_0_16px_rgba(167,139,250,0.8)]'
+                : isExpired || isUrgent
+                  ? 'bg-gradient-to-r from-rose-600 via-amber-400 to-pink-500 shadow-[0_0_18px_rgba(244,63,94,0.9)]'
+                  : isWarn
+                    ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-400 shadow-[0_0_14px_rgba(251,191,36,0.65)]'
+                    : 'bg-gradient-to-r from-emerald-500 via-cyan-400 to-violet-500 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
           }`}
         >
           {!reducedMotion && pct > 0 && (

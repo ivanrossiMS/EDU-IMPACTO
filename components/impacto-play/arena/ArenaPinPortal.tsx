@@ -74,44 +74,62 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
   return (
     <section
       aria-labelledby="pin-portal-heading"
-      className="play-card rounded-[1.75rem] p-5 sm:p-6 relative overflow-hidden border border-cyan-400/25 shadow-[0_18px_46px_-22px_rgba(34,211,238,0.45)]"
+      className="play-card rounded-2xl sm:rounded-[1.75rem] p-3.5 sm:p-6 relative overflow-hidden border border-cyan-400/25 shadow-[0_14px_36px_-20px_rgba(34,211,238,0.45)]"
     >
       {/* Subtle ticket accent stripe */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-gradient-to-b from-cyan-400 via-violet-500 to-pink-500"
+        className="pointer-events-none absolute inset-y-0 left-0 w-1 sm:w-1.5 bg-gradient-to-b from-cyan-400 via-violet-500 to-pink-500"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -right-16 -top-16 w-48 h-48 rounded-full bg-cyan-500/12 blur-3xl"
+        className="pointer-events-none absolute -right-16 -top-16 w-40 h-40 sm:w-48 sm:h-48 rounded-full bg-cyan-500/12 blur-3xl"
       />
 
       <form
         onSubmit={handleSubmit}
         noValidate
-        className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5 pl-2"
+        className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-5 pl-2 sm:pl-2.5"
       >
-        {/* Left: Description & PIN Formats */}
-        <div className="flex items-start gap-4 flex-1 min-w-0">
-          <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-cyan-500/25 to-violet-600/25 border border-cyan-400/35 text-cyan-200 flex items-center justify-center shrink-0 shadow-inner">
-            <Hash size={24} aria-hidden="true" />
+        {/* Left: Compact Header & PIN Formats */}
+        <div className="flex items-center sm:items-start gap-3 sm:gap-4 flex-1 min-w-0">
+          <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-gradient-to-br from-cyan-500/25 to-violet-600/25 border border-cyan-400/35 text-cyan-200 flex items-center justify-center shrink-0 shadow-inner">
+            <Hash size={18} className="sm:hidden" aria-hidden="true" />
+            <Hash size={22} className="hidden sm:block" aria-hidden="true" />
           </div>
 
-          <div className="min-w-0 space-y-2">
+          <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-2">
             <div>
               <label
                 htmlFor={inputId}
                 id="pin-portal-heading"
-                className="text-base sm:text-lg font-black text-white play-display block cursor-pointer"
+                className="text-[15px] sm:text-lg font-black text-white play-display block cursor-pointer leading-tight [text-wrap:balance]"
               >
                 Teletransporte por PIN
               </label>
-              <p id={helpId} className="text-xs text-slate-300 mt-0.5 leading-relaxed max-w-xl">
+
+              {/* Mobile: ultra-clean 1-line format legend */}
+              <p className="flex sm:hidden flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5 text-[11px] text-slate-300 leading-snug">
+                <span className="inline-flex items-center gap-1 font-bold text-cyan-300">
+                  <Tv size={11} aria-hidden="true" /> 6 dígitos
+                </span>
+                <span>da lousa ou</span>
+                <span className="inline-flex items-center gap-1 font-bold text-violet-300">
+                  <Lock size={11} aria-hidden="true" /> 4 dígitos
+                </span>
+                <span>de um colega.</span>
+              </p>
+
+              {/* Tablet/Desktop: full context */}
+              <p
+                id={helpId}
+                className="hidden sm:block text-xs text-slate-300 mt-0.5 leading-relaxed max-w-xl [text-wrap:pretty]"
+              >
                 Salas públicas aparecem logo abaixo para entrar com 1 clique. Use o PIN quando o professor projetar na lousa ou um colega criar uma sala privada.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="hidden sm:flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/12 border border-cyan-400/30 text-[11px] font-bold text-cyan-200">
                 <Tv size={12} aria-hidden="true" /> 6 dígitos: Lousa Kahoot
               </span>
@@ -122,10 +140,19 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
           </div>
         </div>
 
-        {/* Right: Spacious Numeric PIN Input + Visual Digit Slots + Submit */}
-        <div className="flex flex-col gap-2 w-full lg:w-auto lg:min-w-[380px]">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            <div className="relative flex-1">
+        {/* Right: Unified Modern PIN Dock + Visual Digit Slots */}
+        <div className="flex flex-col gap-1.5 w-full lg:w-auto lg:min-w-[380px]">
+          <div
+            className={cn(
+              'flex items-center gap-1.5 p-1 sm:p-1.5 rounded-2xl bg-slate-950/90 border transition-all focus-within:ring-2 focus-within:ring-cyan-400/25',
+              hasError
+                ? 'border-rose-400 shadow-[0_0_0_2px_rgba(251,113,133,0.2)]'
+                : clean.length >= 4
+                  ? 'border-cyan-400/70 shadow-[0_0_22px_-8px_rgba(34,211,238,0.55)]'
+                  : 'border-white/15 hover:border-white/30 focus-within:border-cyan-400/70'
+            )}
+          >
+            <div className="relative flex-1 min-w-0">
               <input
                 ref={inputRef}
                 id={inputId}
@@ -146,14 +173,7 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
                 aria-invalid={hasError ? 'true' : undefined}
                 aria-describedby={hasError ? `${helpId} ${errorId}` : helpId}
                 placeholder="Digite o PIN"
-                className={cn(
-                  'w-full min-h-[52px] rounded-2xl bg-slate-950/90 border px-4 pr-10 text-center font-mono text-lg sm:text-xl font-black tracking-[0.22em] text-white placeholder:font-sans placeholder:text-sm placeholder:font-bold placeholder:tracking-normal placeholder:text-slate-400 transition-all focus-visible:outline-2 focus-visible:outline-cyan-400 focus-visible:outline-offset-2 disabled:opacity-50',
-                  hasError
-                    ? 'border-rose-400 shadow-[0_0_0_2px_rgba(251,113,133,0.22)]'
-                    : clean.length >= 4
-                      ? 'border-cyan-400/70 shadow-[0_0_22px_-8px_rgba(34,211,238,0.6)]'
-                      : 'border-white/20 hover:border-white/35'
-                )}
+                className="w-full min-h-[44px] sm:min-h-[46px] bg-transparent pl-3 pr-9 text-center font-mono text-base sm:text-xl font-black tracking-[0.2em] text-white placeholder:font-sans placeholder:text-xs sm:placeholder:text-sm placeholder:font-bold placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none disabled:opacity-50"
               />
 
               {clean.length > 0 && !joining && (
@@ -165,9 +185,9 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
                     inputRef.current?.focus()
                   }}
                   aria-label="Limpar código PIN"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
                 >
-                  <X size={15} />
+                  <X size={15} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -176,18 +196,18 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
               type="submit"
               disabled={disabled || joining}
               whileHover={reducedMotion || disabled || joining ? undefined : { scale: 1.02 }}
-              whileTap={reducedMotion || disabled || joining ? undefined : { scale: 0.98 }}
-              className="min-h-[52px] px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-500 via-indigo-500 to-violet-600 hover:brightness-110 text-white font-black text-sm inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-10px_rgba(6,182,212,0.75)] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed transition-all shrink-0"
+              whileTap={reducedMotion || disabled || joining ? undefined : { scale: 0.97 }}
+              className="min-h-[44px] sm:min-h-[46px] px-4 sm:px-5 rounded-xl bg-gradient-to-r from-cyan-500 via-indigo-500 to-violet-600 hover:brightness-110 text-white font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-[0_8px_20px_-8px_rgba(6,182,212,0.8)] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed transition-all shrink-0"
             >
               {joining ? (
                 <>
-                  <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-                  <span>Entrando...</span>
+                  <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                  <span className="sr-only sm:not-sr-only">Entrando...</span>
                 </>
               ) : (
                 <>
                   <span>Entrar</span>
-                  <ArrowRight size={16} aria-hidden="true" />
+                  <ArrowRight size={15} aria-hidden="true" />
                 </>
               )}
             </motion.button>
@@ -195,12 +215,12 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
 
           {/* 6-slot visual indicator */}
           <div className="flex items-center justify-between gap-2 px-1" aria-hidden="true">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 sm:gap-1.5">
               {slots.map((digit, idx) => (
                 <span
                   key={idx}
                   className={cn(
-                    'w-6 h-1.5 rounded-full transition-all duration-150',
+                    'w-4 sm:w-6 h-1 sm:h-1.5 rounded-full transition-all duration-150',
                     digit
                       ? idx < 4
                         ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.7)]'
@@ -210,7 +230,7 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
                 />
               ))}
             </div>
-            <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 tabular-nums">
               {clean.length === 0
                 ? '4 ou 6 dígitos'
                 : clean.length === 4
@@ -227,8 +247,8 @@ export const ArenaPinPortal: React.FC<ArenaPinPortalProps> = ({
             role="status"
             aria-live="polite"
             className={cn(
-              'text-xs font-bold min-h-[1rem] px-1 transition-colors',
-              hasError ? 'text-rose-300' : 'sr-only'
+              'text-xs font-bold px-1 transition-colors',
+              hasError ? 'text-rose-300 mt-0.5' : 'sr-only'
             )}
           >
             {errorMsg || ''}

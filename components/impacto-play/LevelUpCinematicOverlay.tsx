@@ -853,6 +853,7 @@ export const LevelUpCinematicOverlay: React.FC = () => {
                             backgroundUrl={activePayload.avatar.backgroundUrl}
                             borderUrl={activePayload.avatar.borderUrl}
                             stickerUrls={activePayload.avatar.stickerUrls}
+                            passivePowerIds={activePayload.avatar.passivePowers || []}
                             size="sm"
                             isFloating={!reducedMotion}
                           />

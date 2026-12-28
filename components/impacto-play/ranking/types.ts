@@ -1,4 +1,5 @@
 import type { PlayTierInfo } from '@/lib/impacto-play/types'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 
 export type RankingScope = 'escola' | 'serie' | 'turma'
 export type RankingSort = 'xp' | 'wins' | 'streak' | 'level'
@@ -33,6 +34,7 @@ export interface RankingPlayer {
   selected_background_url: string | null
   selected_border_url: string | null
   equipped_sticker_urls: string[]
+  equipped_passive_powers?: PassivePowerId[]
   updated_at: string | null
   level_progress: RankingLevelProgress
   tier: PlayTierInfo
@@ -50,6 +52,7 @@ export interface ClassRankingMvp {
   selected_background_url: string | null
   selected_border_url: string | null
   equipped_sticker_urls: string[]
+  equipped_passive_powers?: PassivePowerId[]
 }
 
 export interface ClassRankingEntry {

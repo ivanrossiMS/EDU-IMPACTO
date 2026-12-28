@@ -20,9 +20,10 @@ import {
   normalizeMatchPowerConfig,
   saveMatchPowerConfig,
 } from '@/lib/impacto-play/powerConfig'
-import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
+import { applyRulesToPowerSelection, capEquippedStickers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { notifyDuelCreated } from '@/lib/impacto-play/pushEngine'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { getTierByWins, isValidPlayTheme, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -101,22 +102,35 @@ async function attachProfilesToDuels(sb: any, duels: any[]) {
     equipped_sticker_urls: [],
   })
 
-  const [powerConfigs, balanceConfigs] = await Promise.all([
+  const [powerConfigs, balanceConfigs, passivesMap, cfg] = await Promise.all([
     loadMatchPowerConfigsBatch(sb, duels, 'challenge'),
     loadDuelBalanceConfigsBatch(sb, duels),
+    loadPlayerPassivesBatch(sb, ids),
+    getImpactoPlayConfig(),
   ])
+
+  const capStickers = (p: any) => ({
+    ...p,
+    equipped_sticker_urls: capEquippedStickers(p.equipped_sticker_urls, cfg.rules.maxEquippedStickers),
+  })
 
   return duels.map((d: any) => {
     const pCfg = powerConfigs.get(String(d.id))
     const bCfg = balanceConfigs.get(String(d.id))
+    const cProf = capStickers(
+      profMap.get(String(d.challenger_id)) || buildFallback(d.challenger_id, d.challenger_name)
+    )
+    const dProf = capStickers(
+      profMap.get(String(d.challenged_id)) || buildFallback(d.challenged_id, d.challenged_name)
+    )
     return {
       ...d,
       powers_enabled: pCfg?.powersEnabled ?? true,
       allowed_powers: pCfg?.allowedPowers,
       auto_balance: bCfg?.autoBalance ?? true,
       auto_balance_grade: bCfg?.autoBalanceGrade ?? null,
-      challengerProfile: profMap.get(String(d.challenger_id)) || buildFallback(d.challenger_id, d.challenger_name),
-      challengedProfile: profMap.get(String(d.challenged_id)) || buildFallback(d.challenged_id, d.challenged_name),
+      challengerProfile: { ...cProf, equipped_passive_powers: passivesMap.get(String(d.challenger_id)) || [] },
+      challengedProfile: { ...dProf, equipped_passive_powers: passivesMap.get(String(d.challenged_id)) || [] },
     }
   })
 }
@@ -126,17 +140,20 @@ async function enrichClassmatesWithProfiles(
   matches: SearchableClassmateResult[]
 ) {
   const profileById = new Map<string, any>()
-  if (matches.length > 0) {
-    const { data: profs } = await sb
-      .from('play_profiles')
-      .select('player_id, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url')
-      .in(
-        'player_id',
-        matches.map(m => m.id)
-      )
+  const matchIds = matches.map(m => m.id).filter(Boolean)
+  let passivesMap = new Map<string, string[]>()
+  if (matchIds.length > 0) {
+    const [{ data: profs }, loadedPassives] = await Promise.all([
+      sb
+        .from('play_profiles')
+        .select('player_id, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url')
+        .in('player_id', matchIds),
+      loadPlayerPassivesBatch(sb, matchIds),
+    ])
     for (const p of profs || []) {
       profileById.set(String(p.player_id), p)
     }
+    passivesMap = loadedPassives
   }
 
   return matches.map(m => {
@@ -152,6 +169,7 @@ async function enrichClassmatesWithProfiles(
       avatarUrl: p?.selected_avatar_url || null,
       backgroundUrl: p?.selected_background_url || null,
       borderUrl: p?.selected_border_url || null,
+      passivePowers: passivesMap.get(m.id) || [],
     }
   })
 }
@@ -184,14 +202,17 @@ export async function GET(request: Request) {
     // Antes da busca: retorna a turma do aluno e os colegas ativos da mesma turma para seleção direta
     if (search.length < 2) {
       if (actor.isGuardianReadOnly) {
-        const [{ data: duels }, { data: myProfile }] = await Promise.all([
+        const [{ data: duels }, { data: myProfile }, myPassivesMap] = await Promise.all([
           duelsPromise,
           sb.from('play_profiles').select(PROFILE_LIST_SELECT).eq('player_id', actor.playerId).maybeSingle(),
+          loadPlayerPassivesBatch(sb, [actor.playerId]),
         ])
         const enrichedDuels = await attachProfilesToDuels(sb, duels || [])
         return NextResponse.json({
           duels: enrichedDuels,
-          myProfile: myProfile || null,
+          myProfile: myProfile
+            ? { ...myProfile, equipped_passive_powers: myPassivesMap.get(actor.playerId) || [] }
+            : null,
           myTurma: actor.turma || '',
           mySerie: actor.serie || '',
           turmaClassmates: [],
@@ -219,14 +240,17 @@ export async function GET(request: Request) {
         anoVigente: '',
       })
 
-      const [enrichedDuels, enrichedTurmaClassmates] = await Promise.all([
+      const [enrichedDuels, enrichedTurmaClassmates, myPassivesMap] = await Promise.all([
         attachProfilesToDuels(sb, duels || []),
         enrichClassmatesWithProfiles(sb, turmaResult.classmates),
+        loadPlayerPassivesBatch(sb, [actor.playerId]),
       ])
 
       return NextResponse.json({
         duels: enrichedDuels,
-        myProfile: myProfile || null,
+        myProfile: myProfile
+          ? { ...myProfile, equipped_passive_powers: myPassivesMap.get(actor.playerId) || [] }
+          : null,
         myTurma: turmaResult.turmaLabel || actor.turma || '',
         mySerie: turmaResult.serieLabel || actor.serie || '',
         turmaClassmates: enrichedTurmaClassmates,
@@ -245,8 +269,6 @@ export async function GET(request: Request) {
       getAllActiveStudentsDirectory(sb),
       getCachedTurmasAndGrupos(),
     ])
-    const enrichedDuels = await attachProfilesToDuels(sb, duels || [])
-
     const { matches: rawMatches, totalMatched: rawTotalMatched } = searchActiveClassmates({
       students: activeAlunos,
       turmasList: allTurmas,
@@ -265,11 +287,17 @@ export async function GET(request: Request) {
     const totalMatched =
       !actor.isStaff && cfg.rules.restrictDuelsToSameGrade ? matches.length : rawTotalMatched
 
-    const enrichedClassmates = await enrichClassmatesWithProfiles(sb, matches)
+    const [enrichedDuels, enrichedClassmates, myPassivesMap] = await Promise.all([
+      attachProfilesToDuels(sb, duels || []),
+      enrichClassmatesWithProfiles(sb, matches),
+      loadPlayerPassivesBatch(sb, [actor.playerId]),
+    ])
 
     return NextResponse.json({
       duels: enrichedDuels,
-      myProfile: myProfile || null,
+      myProfile: myProfile
+        ? { ...myProfile, equipped_passive_powers: myPassivesMap.get(actor.playerId) || [] }
+        : null,
       myTurma: actor.turma || '',
       mySerie: actor.serie || '',
       classmates: enrichedClassmates,

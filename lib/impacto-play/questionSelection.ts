@@ -67,6 +67,10 @@ export interface SelectQuestionsParams {
 
 export interface SelectQuestionsResult {
   selected: BankQuestionCandidate[]
+  /** Truly new questions (never seen, no concept/semantic twin already seen) still available BEFORE this pick */
+  freshPoolSize: number
+  /** Unseen ids, but conceptually duplicated with something the student already saw */
+  conceptDuplicatePoolSize: number
   freshUsed: number
   cooledUsed: number
   recentUsed: number
@@ -170,6 +174,39 @@ export function isSemanticEmbeddingDuplicate(
       return true
     }
   }
+  return false
+}
+
+const CONCEPT_STOPWORDS = new Set(['de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas', 'para', 'por', 'com', 'que', 'uma', 'uns'])
+
+export function conceptTokens(tag?: string | null): string[] {
+  return String(tag || '')
+    .toLowerCase()
+    .split(/[_\s:\-]+/)
+    .map(t => (t.length > 4 && t.endsWith('s') ? t.slice(0, -1) : t))
+    .filter(t => t.length >= 3 && !CONCEPT_STOPWORDS.has(t))
+}
+
+/**
+ * Concept-level similarity between two snake_case concept tags.
+ * Catches "eclipse_solar" vs "eclipse_solar_alinhamento" or "prensa_de_gutenberg" vs "prensa_gutenberg_invencao"
+ * which exact-match comparison misses.
+ */
+export function areConceptsSimilar(a?: string | null, b?: string | null): boolean {
+  const x = String(a || '').trim().toLowerCase()
+  const y = String(b || '').trim().toLowerCase()
+  if (!x || !y) return false
+  if (x === y) return true
+  const tx = conceptTokens(x)
+  const ty = conceptTokens(y)
+  if (tx.length === 0 || ty.length === 0) return false
+  const setY = new Set(ty)
+  let overlap = 0
+  for (const t of new Set(tx)) if (setY.has(t)) overlap++
+  const minLen = Math.min(new Set(tx).size, setY.size)
+  const maxLen = Math.max(new Set(tx).size, setY.size)
+  if (overlap >= 2 && overlap / minLen >= 0.66) return true
+  if (minLen === 1 && overlap === 1 && maxLen <= 2) return true
   return false
 }
 
@@ -367,9 +404,12 @@ function pickDiverseFromSortedPool(
 
   const picked: BankQuestionCandidate[] = []
   const usedIds = new Set(alreadyPicked.map(p => p.id))
-  const usedConcepts = new Set(
-    alreadyPicked.map(p => String(p.concept_tag || '').trim().toLowerCase()).filter(Boolean)
-  )
+  const usedConcepts: string[] = alreadyPicked
+    .map(p => String(p.concept_tag || '').trim().toLowerCase())
+    .filter(Boolean)
+  const usedEmbeddings: number[][] = alreadyPicked
+    .map(p => p.embedding)
+    .filter((e): e is number[] => Array.isArray(e) && e.length > 0)
   const usedAnswers = new Set(
     alreadyPicked
       .map(p => String(p.target_answer_norm || normalizeTargetAnswer(p.options || [])).trim())
@@ -394,7 +434,8 @@ function pickDiverseFromSortedPool(
     if (alreadyTexts.has(fp)) continue
 
     const conceptKey = String(item.row.concept_tag || '').trim().toLowerCase()
-    if (conceptKey && usedConcepts.has(conceptKey)) continue
+    if (conceptKey && usedConcepts.some(c => areConceptsSimilar(c, conceptKey))) continue
+    if (isSemanticEmbeddingDuplicate(item.row.embedding, usedEmbeddings, 0.88)) continue
 
     const ansKey = String(
       item.row.target_answer_norm || normalizeTargetAnswer(item.row.options || [])
@@ -407,7 +448,10 @@ function pickDiverseFromSortedPool(
 
     usedIds.add(item.row.id)
     alreadyTexts.add(fp)
-    if (conceptKey) usedConcepts.add(conceptKey)
+    if (conceptKey) usedConcepts.push(conceptKey)
+    if (Array.isArray(item.row.embedding) && item.row.embedding.length > 0) {
+      usedEmbeddings.push(item.row.embedding)
+    }
     if (ansKey) usedAnswers.add(ansKey)
     categoryCounts.set(cat, currentCatCount + 1)
     picked.push(item.row)
@@ -463,12 +507,55 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   const diversifyCategories =
     theme === 'aleatorio' || theme === 'conhecimentos_gerais' || theme === 'simulados'
 
-  // Collect concepts seen by this student in the last 3 days so even unseen questions avoid repeating the exact concept immediately
-  const recentConceptSet = new Set<string>()
-  for (const rec of historyByQuestionId.values()) {
-    if (rec.conceptTag && rec.lastSeenMs > 0 && nowMs - rec.lastSeenMs < conceptFatigueMs) {
-      recentConceptSet.add(rec.conceptTag.trim().toLowerCase())
+  // Student-level novelty model: concepts the student already saw (any time) and how recently,
+  // plus embeddings of seen questions to catch "same idea, different wording" twins.
+  const seenConceptLastMs = new Map<string, number>()
+  const seenEmbeddings: number[][] = []
+  const themeExposure = new Map<string, number>()
+  const exposureWindowMs = 14 * 86_400_000
+  const candidateById = new Map<string, BankQuestionCandidate>()
+  for (const row of candidates) candidateById.set(row.id, row)
+
+  for (const [qid, rec] of historyByQuestionId.entries()) {
+    const row = candidateById.get(qid)
+    const tag = String(rec.conceptTag || row?.concept_tag || '').trim().toLowerCase()
+    if (tag) {
+      seenConceptLastMs.set(tag, Math.max(seenConceptLastMs.get(tag) || 0, rec.lastSeenMs || 0))
     }
+    if (row) {
+      if (Array.isArray(row.embedding) && row.embedding.length > 0) seenEmbeddings.push(row.embedding)
+      if (rec.lastSeenMs > 0 && nowMs - rec.lastSeenMs < exposureWindowMs) {
+        const th = row.disciplina_nome || row.theme || 'geral'
+        themeExposure.set(th, (themeExposure.get(th) || 0) + 1)
+      }
+    }
+  }
+  const maxThemeExposure = Math.max(1, ...Array.from(themeExposure.values()), 1)
+
+  const recentConceptSet = new Set<string>()
+  for (const [tag, ms] of seenConceptLastMs.entries()) {
+    if (ms > 0 && nowMs - ms < conceptFatigueMs) recentConceptSet.add(tag)
+  }
+
+  /**
+   * 0 = genuinely new idea for this student.
+   * 2 = same/similar concept (or semantic twin) seen before.
+   * 3 = same/similar concept seen in the last 3 days.
+   */
+  const computeNoveltyPenalty = (row: BankQuestionCandidate): number => {
+    const tag = String(row.concept_tag || '').trim().toLowerCase()
+    let penalty = 0
+    if (tag) {
+      for (const [seenTag, ms] of seenConceptLastMs.entries()) {
+        if (!areConceptsSimilar(tag, seenTag)) continue
+        penalty = Math.max(penalty, nowMs - ms < conceptFatigueMs ? 3 : 2)
+        if (penalty === 3) break
+      }
+    }
+    if (penalty < 3 && seenEmbeddings.length > 0 && isSemanticEmbeddingDuplicate(row.embedding, seenEmbeddings, 0.86)) {
+      penalty = Math.max(penalty, 2)
+    }
+    return penalty
   }
 
   interface RankedCandidate {
@@ -479,6 +566,9 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     needsReviewPriority: number
     usageBucket: number
     lastSeenMs: number
+    seenCount: number
+    /** 0 = new idea; >0 = conceptual/semantic twin of something already seen */
+    novelty: number
     rand: number
   }
 
@@ -488,6 +578,8 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   const masteredList: RankedCandidate[] = []
 
   let eligiblePoolSize = 0
+  let trulyFreshCount = 0
+  let conceptDuplicateCount = 0
 
   for (const row of candidates) {
     if (row.is_active === false) continue
@@ -509,10 +601,14 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     const seenRec = historyByQuestionId.get(row.id)
     const inRecentRoom = recentRoomQuestionIds.has(row.id)
     const conciseRank = resolveRowConciseFlag(row) ? 0 : 1
-    const conceptKey = String(row.concept_tag || '').trim().toLowerCase()
-    const conceptFatigue = conceptKey && recentConceptSet.has(conceptKey) ? 1 : 0
+    const noveltyPenalty = seenRec || inRecentRoom ? 0 : computeNoveltyPenalty(row)
+    const exposurePenalty = diversifyCategories
+      ? Math.round(((themeExposure.get(row.disciplina_nome || row.theme || 'geral') || 0) / maxThemeExposure) * 2)
+      : 0
+    const conceptFatigue = noveltyPenalty + exposurePenalty
     const usageBucket = Math.floor(Math.max(0, Number(row.usage_count || 0)) / 3)
     const rand = seededUnitHash(row.id, randomizeSeed)
+    const seenCountForRank = seenRec?.seenCount ?? 0
 
     if (!seenRec && !inRecentRoom) {
       freshList.push({
@@ -523,8 +619,12 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
         needsReviewPriority: 0,
         usageBucket,
         lastSeenMs: 0,
+        seenCount: 0,
+        novelty: noveltyPenalty,
         rand,
       })
+      if (noveltyPenalty === 0) trulyFreshCount++
+      else conceptDuplicateCount++
       continue
     }
 
@@ -540,6 +640,8 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
         needsReviewPriority: 2,
         usageBucket,
         lastSeenMs,
+        seenCount: seenCountForRank,
+        novelty: 0,
         rand,
       })
       continue
@@ -566,6 +668,8 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
         needsReviewPriority,
         usageBucket,
         lastSeenMs,
+        seenCount: seenCountForRank,
+        novelty: 0,
         rand,
       })
     } else {
@@ -577,14 +681,20 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
         needsReviewPriority,
         usageBucket,
         lastSeenMs,
+        seenCount: seenCountForRank,
+        novelty: 0,
         rand,
       })
     }
   }
 
   const sortFresh = (a: RankedCandidate, b: RankedCandidate) => {
+    // Grade/difficulty fit and novelty/theme-exposure are blended into one score so a perfectly-fitting
+    // twin of something already seen no longer beats a slightly looser but genuinely new question.
+    const sa = a.fitTier + a.conceptFatigue
+    const sb = b.fitTier + b.conceptFatigue
+    if (sa !== sb) return sa - sb
     if (a.fitTier !== b.fitTier) return a.fitTier - b.fitTier
-    if (a.conceptFatigue !== b.conceptFatigue) return a.conceptFatigue - b.conceptFatigue
     if (a.conciseRank !== b.conciseRank) return a.conciseRank - b.conciseRank
     if (a.usageBucket !== b.usageBucket) return a.usageBucket - b.usageBucket
     return a.rand - b.rand
@@ -600,10 +710,24 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     return a.rand - b.rand
   }
 
+  // Emergency recycling: least-exposed first (seen once before seen 5x), then wrong answers (learning value), then oldest.
+  const sortEmergency = (a: RankedCandidate, b: RankedCandidate) => {
+    if (a.seenCount !== b.seenCount) return a.seenCount - b.seenCount
+    if (a.needsReviewPriority !== b.needsReviewPriority) {
+      return a.needsReviewPriority - b.needsReviewPriority
+    }
+    if (a.lastSeenMs !== b.lastSeenMs) return a.lastSeenMs - b.lastSeenMs
+    if (a.fitTier !== b.fitTier) return a.fitTier - b.fitTier
+    return a.rand - b.rand
+  }
+
   freshList.sort(sortFresh)
+  // Genuinely new ideas are served first; unseen-but-twin questions are kept as a last-resort reserve
+  const freshNovelList = freshList.filter(c => c.novelty === 0)
+  const freshTwinList = freshList.filter(c => c.novelty > 0)
   cooledList.sort(sortReview)
-  recentList.sort(sortReview)
-  masteredList.sort(sortReview)
+  recentList.sort(sortEmergency)
+  masteredList.sort(sortEmergency)
 
   const selected: BankQuestionCandidate[] = []
   const alreadyTexts = new Set<string>()
@@ -612,13 +736,13 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   const maxReviewPerMatch = Math.max(2, Math.floor(count * maxReviewRatio))
   const dueMistakesAvailable = cooledList.filter(c => c.needsReviewPriority === 0).length
   const reservedMistakeSlots =
-    dueMistakesAvailable > 0 && freshList.length >= count - 1
+    dueMistakesAvailable > 0 && freshNovelList.length >= count - 1
       ? Math.min(1, dueMistakesAvailable, maxReviewPerMatch)
       : 0
 
   const freshTarget = Math.max(0, count - reservedMistakeSlots)
   const freshPicked = pickDiverseFromSortedPool(
-    freshList,
+    freshNovelList,
     freshTarget,
     selected,
     alreadyTexts,
@@ -651,9 +775,9 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   }
 
   // If we reserved a slot for a mistake review that didn't qualify (e.g. pool < minHealthyPoolSize), fill with fresh!
-  if (selected.length < count && freshPicked.length < freshList.length) {
+  if (selected.length < count && freshPicked.length < freshNovelList.length) {
     const extraFresh = pickDiverseFromSortedPool(
-      freshList,
+      freshNovelList,
       count - selected.length,
       selected,
       alreadyTexts,
@@ -666,7 +790,18 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   const shouldCallAi = missingAfterFreshAndCooled > 0
 
   if (allowRecentFallback && selected.length < count) {
-    if (cooledList.length > 0) {
+    // 1st resort: unseen-but-twin questions (different id, similar idea) beat re-showing the exact same question
+    if (freshTwinList.length > 0) {
+      const twinEmergency = pickDiverseFromSortedPool(
+        freshTwinList,
+        count - selected.length,
+        selected,
+        alreadyTexts,
+        diversifyCategories
+      )
+      selected.push(...twinEmergency)
+    }
+    if (selected.length < count && cooledList.length > 0) {
       const cooledEmergency = pickDiverseFromSortedPool(
         cooledList,
         count - selected.length,
@@ -714,6 +849,8 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
 
   return {
     selected: selected.slice(0, count),
+    freshPoolSize: trulyFreshCount,
+    conceptDuplicatePoolSize: conceptDuplicateCount,
     freshUsed: selected.filter(s => !historyByQuestionId.has(s.id) && !recentRoomQuestionIds.has(s.id)).length,
     cooledUsed,
     recentUsed,

@@ -13,9 +13,10 @@ import {
   normalizeMatchPowerConfig,
   saveMatchPowerConfig,
 } from '@/lib/impacto-play/powerConfig'
-import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
+import { applyRulesToPowerSelection, capEquippedStickers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { notifyClassroomRoomOpened } from '@/lib/impacto-play/pushEngine'
+import { resolveEffectiveActivePassivesForMatch } from '@/lib/impacto-play/passivePowersServer'
 import { getVisibleLiveRoomsForActor, triggerStaleWaitingRoomCleanup } from '@/lib/impacto-play/sidebarBadges'
 import { isValidPlayTheme, type PlayDifficulty, type PlayRoomMode, type PlayTheme } from '@/lib/impacto-play/types'
 
@@ -419,6 +420,7 @@ export async function POST(request: Request) {
 
     // If host is a student (1v1/2v2), add host as player #1
     if (mode !== 'classroom' && profile) {
+      const activePassives = await resolveEffectiveActivePassivesForMatch(sb, actor.playerId, mode)
       await sb.from('play_live_players').insert({
         room_id: room.id,
         player_id: actor.playerId,
@@ -429,7 +431,8 @@ export async function POST(request: Request) {
           avatarUrl: profile.selected_avatar_url,
           backgroundUrl: profile.selected_background_url || undefined,
           borderUrl: profile.selected_border_url || undefined,
-          stickerUrls: profile.equipped_sticker_urls || [],
+          stickerUrls: capEquippedStickers(profile.equipped_sticker_urls, cfg.rules.maxEquippedStickers),
+          passivePowers: activePassives,
           serie: initialHostGrade,
         },
         team: 'A',

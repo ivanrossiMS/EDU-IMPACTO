@@ -45,6 +45,7 @@ import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-p
 import { ScoreFormulaNote } from '@/components/impacto-play/ScoreCalculationBreakdown'
 import {
   ArenaAmbientBackdrop,
+  DoubleChoiceStatusBanner,
   KineticOptionTile,
   QuestionIntroSplash,
   TimedOutOptionsStage,
@@ -63,10 +64,27 @@ import {
   TrapCallout,
   usePowerVfx,
 } from '@/components/impacto-play/PowerEffectsOverlay'
+import {
+  PassivePowerCinematicOverlay,
+  usePassivePowerVfx,
+} from '@/components/impacto-play/PassivePowerCinematicOverlay'
+import { PassiveHudBar } from '@/components/impacto-play/PassivePowerBadges'
+import {
+  createInitialPassiveMatchState,
+  getEffectiveActivePowerCost,
+  shouldTriggerHorusOnQuestion,
+  type PassiveMatchRuntimeState,
+  type PassivePowerId,
+  type PassiveTriggeredEvent,
+} from '@/lib/impacto-play/passivePowers'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import {
+  createInitialTimeBombState,
+  type TimeBombState,
+} from '@/lib/impacto-play/timeBomb'
 import {
   MAX_ENERGY,
   MAX_POWERS_PER_MATCH,
@@ -100,6 +118,7 @@ interface DuelPlayerProfile {
   selected_background_url?: string | null
   selected_border_url?: string | null
   equipped_sticker_urls?: string[]
+  equipped_passive_powers?: PassivePowerId[]
 }
 
 function getTrailingStreak(answers: PlayAnswerData[]): number {
@@ -170,6 +189,8 @@ function TurnDuelGameInner() {
   const [secondChanceArmed, setSecondChanceArmed] = useState(false)
   const [burnBonusPct, setBurnBonusPct] = useState(0)
   const [maxBetActive, setMaxBetActive] = useState(false)
+  const [doubleChoiceActive, setDoubleChoiceActive] = useState(false)
+  const [doubleChoicePicks, setDoubleChoicePicks] = useState<string[]>([])
   const [lightningReflexActive, setLightningReflexActive] = useState(false)
   const [fenixActive, setFenixActive] = useState(false)
   const [eliminatedIds, setEliminatedIds] = useState<string[]>([])
@@ -177,6 +198,18 @@ function TurnDuelGameInner() {
   const [trapReason, setTrapReason] = useState<string | null>(null)
   const [hintText, setHintText] = useState<string | null>(null)
   const [reserveUsed, setReserveUsed] = useState(false)
+  const [powerBusy, setPowerBusy] = useState(false)
+
+  // Passive Legendary Powers state
+  const [activePassives, setActivePassives] = useState<PassivePowerId[]>([])
+  const [passiveState, setPassiveState] = useState<PassiveMatchRuntimeState>(() =>
+    createInitialPassiveMatchState()
+  )
+  const [zeroAbsolutoSecondsLeft, setZeroAbsolutoSecondsLeft] = useState(0)
+  const zeroAbsolutoTriggeredKeyRef = useRef('')
+  const horusTriggeredKeyRef = useRef('')
+  const startMatchPassiveVfxRef = useRef(false)
+  const dragaoVfxShownRef = useRef(false)
 
   // Overlay Feedback
   const [feedbackState, setFeedbackState] = useState<{
@@ -184,8 +217,13 @@ function TurnDuelGameInner() {
     shieldAbsorbed: boolean
     maxBetActive?: boolean
     maxBetLost?: boolean
+    doubleChoiceActive?: boolean
+    bombaRelogioBonusPoints?: number
     lightningReflexActive?: boolean
     fenixRestoredFrom?: number
+    passivePctBonusTotal?: number
+    quantumDuplicated?: boolean
+    bigBangBonusPoints?: number
     correctAnswerText: string
     correctAnswerImageUrl?: string
     explanation: string
@@ -206,6 +244,18 @@ function TurnDuelGameInner() {
   const duelTimeoutSentKeyRef = useRef<string>('')
   const [completedIntroKey, setCompletedIntroKey] = useState<string | null>(null)
   const [powerAnimationDurationMs, setPowerAnimationDurationMs] = useState<number>(3000)
+  const [passiveAnimationDurationMs, setPassiveAnimationDurationMs] = useState<number>(2500)
+  const [maxPowersPerMatch, setMaxPowersPerMatch] = useState<number>(MAX_POWERS_PER_MATCH)
+  const [powerCosts, setPowerCosts] = useState<Partial<Record<PlayPowerType, number>>>({})
+  const [showPirateCrateModal, setShowPirateCrateModal] = useState(false)
+  const [pirateCrateClaimed, setPirateCrateClaimed] = useState(false)
+  const handleCloseCrate = useCallback(() => setShowCrateModal(false), [])
+  const handleClosePirateCrate = useCallback(() => setShowPirateCrateModal(false), [])
+  const handlePirateCrateClaimed = useCallback(() => setPirateCrateClaimed(true), [])
+  const [timeBombState, setTimeBombState] = useState<TimeBombState>(() =>
+    createInitialTimeBombState()
+  )
+  const [timeBombDetonateBurstKey, setTimeBombDetonateBurstKey] = useState(0)
   const {
     burstPower,
     burstKey,
@@ -213,8 +263,17 @@ function TurnDuelGameInner() {
     flashPower,
     bannerMessage,
     triggerPowerVfx,
+    showBanner,
     resetPowerVfx,
   } = usePowerVfx(powerAnimationDurationMs)
+  const {
+    activePassiveBurst,
+    passiveBurstDurationMs,
+    triggerPassiveVfx,
+    resetPassiveVfx,
+  } = usePassivePowerVfx(passiveAnimationDurationMs)
+
+  const powerAnimationPaused = Boolean(burstPower || activePassiveBurst)
 
   const clearFreezeTimer = useCallback(() => {
     if (freezeTimeoutRef.current) {
@@ -235,8 +294,9 @@ function TurnDuelGameInner() {
       clearFreezeTimer()
       clearTimeoutSubmitDelay()
       resetPowerVfx()
+      resetPassiveVfx()
     }
-  }, [clearFreezeTimer, clearTimeoutSubmitDelay, resetPowerVfx])
+  }, [clearFreezeTimer, clearTimeoutSubmitDelay, resetPowerVfx, resetPassiveVfx])
 
   const applyLoadedPayload = useCallback((json: any, preserveActiveMatch: boolean) => {
     const d = json.duel
@@ -252,11 +312,31 @@ function TurnDuelGameInner() {
     setChallengerProfile(json.challengerProfile || null)
     setChallengedProfile(json.challengedProfile || null)
     setRewardsConfig(json.rewards || null)
+    if (Array.isArray(json.activePassives)) {
+      setActivePassives(json.activePassives)
+    }
+    if (json.passiveState) {
+      setPassiveState(json.passiveState)
+    }
+    if (json.timeBombState) {
+      setTimeBombState(json.timeBombState)
+    }
     const animMs = Number(json.powerAnimationDurationMs)
     if (Number.isFinite(animMs) && animMs > 0) {
       setPowerAnimationDurationMs(animMs)
     }
-    const tPerQ = Math.max(10, Math.min(60, Number(json.timePerQuestion || TIME_PER_QUESTION)))
+    const passiveAnimMs = Number(json.passiveAnimationDurationMs)
+    if (Number.isFinite(passiveAnimMs) && passiveAnimMs > 0) {
+      setPassiveAnimationDurationMs(passiveAnimMs)
+    }
+    if (json.powerCosts && typeof json.powerCosts === 'object') {
+      setPowerCosts(json.powerCosts)
+    }
+    const maxPowersCfg = Number(json.maxPowersPerMatch)
+    if (Number.isFinite(maxPowersCfg) && maxPowersCfg >= 1) {
+      setMaxPowersPerMatch(Math.round(maxPowersCfg))
+    }
+    const tPerQ = Math.max(10, Math.min(90, Number(json.timePerQuestion || TIME_PER_QUESTION)))
     setQuestionDuration(tPerQ)
 
     if (!preserveActiveMatch && d && qs.length > 0) {
@@ -382,12 +462,118 @@ function TurnDuelGameInner() {
     !introActive &&
     !feedbackState &&
     !freezePaused &&
+    !powerAnimationPaused &&
+    !showPirateCrateModal &&
+    zeroAbsolutoSecondsLeft <= 0 &&
     timeLeft <= 0
   const handleIntroComplete = useCallback(() => {
     if (currentIntroKey) setCompletedIntroKey(currentIntroKey)
   }, [currentIntroKey])
 
-  // Question countdown timer (pauses on 5s intro, freeze, feedback overlay, or lock)
+  // Zero Absoluto: congela os 5s iniciais de cada questão após a intro
+  useEffect(() => {
+    if (loading || !duel || myTurnDone || duel.status === 'completed' || duel.status === 'declined' || isReadOnly || introActive || !activeDuelQuestion?.id) {
+      return
+    }
+    if (!activePassives.includes('zero_absoluto')) {
+      setZeroAbsolutoSecondsLeft(0)
+      return
+    }
+    const key = `${duel.id}:${qIdx}:${activeDuelQuestion.id}`
+    if (zeroAbsolutoTriggeredKeyRef.current !== key) {
+      zeroAbsolutoTriggeredKeyRef.current = key
+      setZeroAbsolutoSecondsLeft(5)
+    }
+  }, [loading, duel, myTurnDone, isReadOnly, introActive, activeDuelQuestion?.id, qIdx, activePassives])
+
+  useEffect(() => {
+    if (
+      loading ||
+      !duel ||
+      myTurnDone ||
+      isReadOnly ||
+      introActive ||
+      locked ||
+      feedbackState ||
+      powerAnimationPaused ||
+      zeroAbsolutoSecondsLeft <= 0
+    ) {
+      return
+    }
+    const t = setTimeout(() => {
+      setZeroAbsolutoSecondsLeft(prev => Math.max(0, prev - 1))
+    }, 1000)
+    return () => clearTimeout(t)
+  }, [
+    loading,
+    duel,
+    myTurnDone,
+    isReadOnly,
+    introActive,
+    locked,
+    feedbackState,
+    powerAnimationPaused,
+    zeroAbsolutoSecondsLeft,
+  ])
+
+  // Q1 intro cinematics for continuous passives + Hórus every 3rd question
+  useEffect(() => {
+    if (loading || !duel || myTurnDone || duel.status === 'completed' || duel.status === 'declined' || isReadOnly || introActive || !activeDuelQuestion?.id) {
+      return
+    }
+    if (!startMatchPassiveVfxRef.current && qIdx === 0 && activePassives.length > 0) {
+      startMatchPassiveVfxRef.current = true
+      const introOrder: PassivePowerId[] = ['cronos', 'zero_absoluto', 'midas', 'aquiles']
+      for (const pid of introOrder) {
+        if (activePassives.includes(pid)) {
+          triggerPassiveVfx(pid)
+        }
+      }
+    }
+
+    const qNum = qIdx + 1
+    const hKey = `${duel.id}:${qIdx}:${activeDuelQuestion.id}`
+    if (shouldTriggerHorusOnQuestion(qNum, activePassives) && horusTriggeredKeyRef.current !== hKey) {
+      horusTriggeredKeyRef.current = hKey
+      void apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'passive_horus',
+          questionId: activeDuelQuestion.id,
+          questionNumber: qNum,
+          excludeOptionIds: eliminatedIds,
+        }),
+      })
+        .then(r => r.json())
+        .then(json => {
+          if (json?.triggered && json.eliminatedOptionId) {
+            setEliminatedIds(prev =>
+              prev.includes(json.eliminatedOptionId) ? prev : [...prev, json.eliminatedOptionId]
+            )
+            if (json.passiveState) setPassiveState(json.passiveState)
+            triggerPassiveVfx('horus')
+          }
+        })
+        .catch(() => {})
+    }
+  }, [
+    loading,
+    duel,
+    myTurnDone,
+    isReadOnly,
+    introActive,
+    activeDuelQuestion?.id,
+    qIdx,
+    activePassives,
+    duelId,
+    alunoId,
+    withPlayContext,
+    eliminatedIds,
+    triggerPassiveVfx,
+  ])
+
+  // Question countdown timer (pauses on 5s intro, freeze, Zero Absoluto, power animations, feedback overlay, or lock)
   useEffect(() => {
     if (timerRef.current) clearInterval(timerRef.current)
     const canTick =
@@ -401,6 +587,9 @@ function TurnDuelGameInner() {
       !locked &&
       !feedbackState &&
       !freezePaused &&
+      !powerAnimationPaused &&
+      !showPirateCrateModal &&
+      zeroAbsolutoSecondsLeft <= 0 &&
       timeLeft > 0
 
     if (!canTick) return
@@ -416,7 +605,20 @@ function TurnDuelGameInner() {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
     }
-  }, [duel, feedbackState, freezePaused, introActive, isReadOnly, loading, locked, myTurnDone, timeLeft])
+  }, [
+    duel,
+    feedbackState,
+    freezePaused,
+    powerAnimationPaused,
+    showPirateCrateModal,
+    zeroAbsolutoSecondsLeft,
+    introActive,
+    isReadOnly,
+    loading,
+    locked,
+    myTurnDone,
+    timeLeft,
+  ])
 
   const resetQuestionBuffs = useCallback(() => {
     clearFreezeTimer()
@@ -430,6 +632,8 @@ function TurnDuelGameInner() {
     setSecondChanceArmed(false)
     setBurnBonusPct(0)
     setMaxBetActive(false)
+    setDoubleChoiceActive(false)
+    setDoubleChoicePicks([])
     setLightningReflexActive(false)
     setFenixActive(false)
     setFreezePaused(false)
@@ -442,7 +646,7 @@ function TurnDuelGameInner() {
   }, [clearFreezeTimer, clearTimeoutSubmitDelay, questionDuration])
 
   const handleAnswer = useCallback(
-    async (optionId: string) => {
+    async (optionId: string, overrideOptionIds?: string[]) => {
       const isTimeoutSkip = optionId === 'timeout_skip'
       const q = questions[qIdx]
       if (!q || introActive || locked || isReadOnly || myTurnDone) return
@@ -460,6 +664,10 @@ function TurnDuelGameInner() {
         optionId === 'timeout_skip'
           ? questionDuration
           : Math.max(1, Math.min(questionDuration, maxTimeForQ - timeLeft))
+      const effectiveDoubleChoice = !isTimeoutSkip && doubleChoiceActive
+      const effectiveOptionIds = effectiveDoubleChoice
+        ? (overrideOptionIds && overrideOptionIds.length > 0 ? overrideOptionIds : doubleChoicePicks)
+        : undefined
 
       try {
         const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
@@ -469,43 +677,76 @@ function TurnDuelGameInner() {
             action: 'answer_question',
             questionId: q.id,
             selectedOptionId: optionId,
+            selectedOptionIds: effectiveOptionIds,
             timeUsed,
             streakBefore: streak,
+            energyBefore: energy,
             shieldActive,
             secondChanceArmed,
+            turboActive: turboRemaining > 0,
             burnBonusPct,
             maxBetActive,
+            doubleChoiceActive: effectiveDoubleChoice,
             lightningReflexActive,
             fenixActive,
+            excludeOptionIds: eliminatedIds,
             powerUsed: lastUsedPower,
           }),
         })
         const json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao registrar resposta')
 
+        if (json.passiveState) setPassiveState(json.passiveState)
+        if (Array.isArray(json.passiveEvents)) {
+          for (const ev of json.passiveEvents as PassiveTriggeredEvent[]) {
+            triggerPassiveVfx(ev.passiveId, { headline: ev.headline, detail: ev.detail })
+          }
+        }
+
         if (json.retryWithSecondChance) {
           playSfx.power()
-          setSecondChanceArmed(false)
+          if (json.retrySource === 'segunda_chance') {
+            setSecondChanceArmed(false)
+          }
           setSelectedId(null)
           setLocked(false)
           setTimeLeft(t => Math.max(t, 6))
-          if (json.eliminatedOptionId) {
-            setEliminatedIds(prev => (prev.includes(json.eliminatedOptionId) ? prev : [...prev, json.eliminatedOptionId]))
+          const elId = json.eliminatedOptionId || optionId
+          if (elId && elId !== 'timeout_skip') {
+            setEliminatedIds(prev => (prev.includes(elId) ? prev : [...prev, elId]))
           }
-          triggerPowerVfx('segunda_chance', '⏳ REBOBINAR! 2ª Chance salvou sua jogada — escolha outra!')
+          if (json.retrySource === 'milagre') {
+            toast.success('🦄 MILAGRE! 2ª tentativa automática liberada!')
+          } else if (json.retrySource === 'fenix_passiva') {
+            toast.success('🐦‍🔥 FÊNIX PASSIVA! Você renasceu das cinzas — tente outra alternativa!')
+          } else {
+            triggerPowerVfx('segunda_chance', '⏳ REBOBINAR! 2ª Chance salvou sua jogada — escolha outra!')
+          }
           return
         }
 
+        const nextEnergyVal =
+          typeof json.energy === 'number'
+            ? json.energy
+            : json.maxBetLost
+              ? 0
+              : json.isCorrect || json.shieldAbsorbed
+                ? Math.min(MAX_ENERGY, energy + calcEnergyGain(json.newStreak, turboRemaining > 0))
+                : energy
+        setEnergy(nextEnergyVal)
+        if (nextEnergyVal >= MAX_ENERGY && activePassives.includes('dragao_ancestral') && !dragaoVfxShownRef.current) {
+          dragaoVfxShownRef.current = true
+          triggerPassiveVfx('dragao_ancestral')
+        }
+
         if (json.maxBetLost) {
-          setEnergy(0)
           playSfx.maxBetLost()
         } else if (json.isCorrect) {
           playSfx.correct(json.newStreak || 1)
-          const gain = calcEnergyGain(json.newStreak, turboRemaining > 0)
-          setEnergy(e => Math.min(MAX_ENERGY, e + gain))
           if (turboRemaining > 0) setTurboRemaining(t => Math.max(0, t - 1))
         } else if (json.shieldAbsorbed) {
           playSfx.power()
+          if (turboRemaining > 0) setTurboRemaining(t => Math.max(0, t - 1))
         } else if (!isTimeoutSkip) {
           playSfx.wrong()
         }
@@ -514,7 +755,15 @@ function TurnDuelGameInner() {
         setTotalPoints(json.totalDetailed ?? totalPoints)
         setTotalCorrect(json.totalCorrect ?? totalCorrect)
         setStreak(json.newStreak ?? 0)
-        if (json.duel) setDuel(json.duel)
+        if (json.duel) {
+          setDuel((prev: any) => ({
+            ...json.duel,
+            powers_enabled: json.duel.powers_enabled ?? prev?.powers_enabled,
+            allowed_powers: json.duel.allowed_powers ?? prev?.allowed_powers,
+            auto_balance: json.duel.auto_balance ?? prev?.auto_balance,
+            auto_balance_grade: json.duel.auto_balance_grade ?? prev?.auto_balance_grade,
+          }))
+        }
         if (json.myRewardSummary) setMyRewardSummary(json.myRewardSummary)
 
         setQuestionStatuses(prev => {
@@ -523,13 +772,42 @@ function TurnDuelGameInner() {
           return next
         })
 
+        if (json.pirateProgress?.unlocked) {
+          showBanner('🏴‍☠️ 3/3 ACERTOS! Baú do Tesouro Pirata desbloqueado!')
+        } else if (typeof json.pirateProgress?.hits === 'number' && json.pirateProgress.hits > 0) {
+          playSfx.pirateTreasureStep(json.pirateProgress.hits)
+          showBanner(`🏴‍☠️ Tesouro Pirata: ${json.pirateProgress.hits}/3 acertos!`)
+        } else if (json.pirateProgress?.failed) {
+          playSfx.pirateTreasureFailed()
+          showBanner('🏴‍☠️ Mapa perdido! Tesouro Pirata encerrado nesta partida.')
+        }
+        if (json.timeBomb?.nextState) {
+          setTimeBombState(json.timeBomb.nextState)
+          if (json.timeBomb.justDetonated) {
+            playSfx.timeBombDetonate()
+            setTimeBombDetonateBurstKey(k => k + 1)
+            showBanner('💣💥 3 ACERTOS CONSECUTIVOS! Bomba Relógio detonada: +300 pontos extras!')
+          } else if (json.timeBomb.justProgressed) {
+            playSfx.timeBombTick(json.timeBomb.nextState.hits)
+            showBanner(`💣 Bomba Relógio: ${json.timeBomb.nextState.hits}/3 acertos seguidos!`)
+          } else if (json.timeBomb.justFailed) {
+            playSfx.timeBombFailed()
+            showBanner('💣 Bomba desarmada! A sequência consecutiva foi interrompida.')
+          }
+        }
+
         setFeedbackState({
           type: optionId === 'timeout_skip' ? 'timeout' : json.isCorrect ? 'correct' : 'wrong',
           shieldAbsorbed: Boolean(json.shieldAbsorbed),
           maxBetActive: Boolean(json.maxBetActive),
           maxBetLost: Boolean(json.maxBetLost),
+          doubleChoiceActive: Boolean(json.doubleChoiceActive),
+          bombaRelogioBonusPoints: Number(json.bombaRelogioBonusPoints || 0),
           lightningReflexActive: Boolean(json.lightningReflexActive),
           fenixRestoredFrom: Number(json.fenixRestoredFrom || 0),
+          passivePctBonusTotal: Number(json.passivePctBonusTotal || 0),
+          quantumDuplicated: Boolean(json.quantumDuplicated),
+          bigBangBonusPoints: Number(json.bigBangBonusPoints || 0),
           correctAnswerText: json.correctOptionText || '',
           correctAnswerImageUrl: json.correctOptionImageUrl,
           explanation: json.explanation || '',
@@ -546,8 +824,12 @@ function TurnDuelGameInner() {
       }
     },
     [
+      activePassives,
       burnBonusPct,
+      energy,
       maxBetActive,
+      doubleChoiceActive,
+      doubleChoicePicks,
       lightningReflexActive,
       fenixActive,
       duelId,
@@ -571,6 +853,7 @@ function TurnDuelGameInner() {
       totalCorrect,
       totalPoints,
       triggerPowerVfx,
+      triggerPassiveVfx,
       turboRemaining,
     ]
   )
@@ -591,6 +874,9 @@ function TurnDuelGameInner() {
       locked ||
       feedbackState ||
       freezePaused ||
+      powerAnimationPaused ||
+      showPirateCrateModal ||
+      zeroAbsolutoSecondsLeft > 0 ||
       !timeoutKey ||
       duelTimeoutSentKeyRef.current === timeoutKey
     ) {
@@ -609,6 +895,9 @@ function TurnDuelGameInner() {
     duelId,
     feedbackState,
     freezePaused,
+    powerAnimationPaused,
+    showPirateCrateModal,
+    zeroAbsolutoSecondsLeft,
     handleAnswer,
     introActive,
     isReadOnly,
@@ -654,116 +943,59 @@ function TurnDuelGameInner() {
 
   const activatePower = async (powerId: PlayPowerType) => {
     const q = questions[qIdx]
-    if (!q || !duelAllowedPowers.includes(powerId) || introActive || locked || feedbackState || myTurnDone || isReadOnly || isTimeExpired) return
-    if (usedPowers.includes(powerId) || usedPowers.length >= MAX_POWERS_PER_MATCH) return
+    const pricing = getEffectiveActivePowerCost({ powerId, state: passiveState, powerCosts })
+    const isFreeGrant = pricing.source === 'free_grant'
+    if (
+      !q ||
+      !duelAllowedPowers.includes(powerId) ||
+      introActive ||
+      locked ||
+      powerBusy ||
+      feedbackState ||
+      myTurnDone ||
+      isReadOnly ||
+      isTimeExpired
+    ) {
+      return
+    }
+    if (!isFreeGrant && (usedPowers.includes(powerId) || usedPowers.length >= maxPowersPerMatch)) return
 
     if (powerId === 'fenix' && fenixRestoreStreak < 2) {
       toast.info('🐦‍🔥 Fênix disponível apenas após perder um combo ≥ 2.')
       return
     }
-    if (powerId === 'aposta_maxima' && (shieldActive || secondChanceArmed)) {
-      toast.info('🎯 Aposta Máxima não pode ser combinada com Escudo ou 2ª Chance!')
+    if (powerId === 'aposta_maxima' && (shieldActive || secondChanceArmed || doubleChoiceActive)) {
+      toast.info('🎯 Aposta Máxima não pode ser combinada com Escudo, 2ª Chance ou Dupla Escolha!')
       return
     }
-    if ((powerId === 'shield' || powerId === 'segunda_chance') && maxBetActive) {
+    if ((powerId === 'shield' || powerId === 'segunda_chance' || powerId === 'dupla_escolha') && maxBetActive) {
       toast.info('🎯 Aposta Máxima ativa: defesas bloqueadas nesta questão!')
       return
     }
-
-    const cost = PLAY_POWERS[powerId]?.cost ?? 1
-    if (energy < cost) {
-      toast.error(`Energia insuficiente (${energy}/${cost} ⚡)`)
+    if (powerId === 'dupla_escolha' && secondChanceArmed) {
+      toast.info('🎯 Dupla Escolha não pode ser combinada com 2ª Chance na mesma questão!')
+      return
+    }
+    if (powerId === 'segunda_chance' && doubleChoiceActive) {
+      toast.info('⏳ 2ª Chance não pode ser combinada com Dupla Escolha na mesma questão!')
+      return
+    }
+    const availableOptsForDouble = (q.options || []).filter(
+      (o: any) => !eliminatedIds.includes(o.id) && trapOptionId !== o.id
+    ).length
+    if (powerId === 'dupla_escolha' && availableOptsForDouble < 2) {
+      toast.info('🎯 São necessárias pelo menos 2 alternativas livres para Dupla Escolha!')
       return
     }
 
+    if (energy < pricing.cost) {
+      toast.error(`Energia insuficiente (${energy}/${pricing.cost} ⚡)`)
+      return
+    }
+
+    setPowerBusy(true)
     try {
-      if (powerId === 'shield') {
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setShieldActive(true)
-        playSfx.power()
-        triggerPowerVfx('shield')
-        return
-      }
-
-      if (powerId === 'freeze') {
-        clearFreezeTimer()
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setFreezePaused(true)
-        const boosted = timeLeft + 10
-        setTimeLeft(boosted)
-        setMaxTimeForQ(m => Math.max(m, boosted))
-        freezeTimeoutRef.current = setTimeout(() => {
-          setFreezePaused(false)
-        }, 10000)
-        playSfx.power()
-        triggerPowerVfx('freeze')
-        return
-      }
-
-      if (powerId === 'turbo') {
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setTurboRemaining(3)
-        playSfx.power()
-        triggerPowerVfx('turbo')
-        return
-      }
-
-      if (powerId === 'segunda_chance') {
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setSecondChanceArmed(true)
-        playSfx.power()
-        triggerPowerVfx('segunda_chance')
-        return
-      }
-
-      if (powerId === 'queima') {
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setBurnBonusPct(25)
-        playSfx.power()
-        triggerPowerVfx('queima')
-        return
-      }
-
-      if (powerId === 'aposta_maxima') {
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setMaxBetActive(true)
-        playSfx.powerMaxBet()
-        triggerPowerVfx('aposta_maxima')
-        return
-      }
-
-      if (powerId === 'reflexo_relampago') {
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setLightningReflexActive(true)
-        playSfx.powerBulletTime()
-        triggerPowerVfx('reflexo_relampago')
-        return
-      }
-
-      if (powerId === 'fenix') {
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
-        setFenixActive(true)
-        playSfx.powerPhoenix()
-        triggerPowerVfx('fenix')
-        return
-      }
-
+      let json: any = null
       if (powerId === 'detector_pegadinha') {
         const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
@@ -774,36 +1006,20 @@ function TurnDuelGameInner() {
             excludeOptionIds: eliminatedIds,
           }),
         })
-        const json = await res.json()
+        json = await res.json()
         if (!res.ok || !json.trapOptionId) throw new Error(json.error || 'Erro ao analisar pegadinha')
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
         setTrapOptionId(json.trapOptionId)
         setTrapReason(json.trapReason || 'Cuidado: essa alternativa é uma pegadinha comum.')
-        playSfx.powerTrapRadar()
-        triggerPowerVfx('detector_pegadinha')
-        return
-      }
-
-      if (powerId === 'dica') {
+      } else if (powerId === 'dica') {
         const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'power_hint', questionId: q.id }),
         })
-        const json = await res.json()
+        json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao carregar dica')
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
         setHintText(json.hint)
-        playSfx.power()
-        triggerPowerVfx('dica')
-        return
-      }
-
-      if (powerId === 'eliminate') {
+      } else if (powerId === 'eliminate') {
         const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -813,18 +1029,10 @@ function TurnDuelGameInner() {
             excludeOptionIds: Array.from(new Set([...eliminatedIds, ...(trapOptionId ? [trapOptionId] : [])])),
           }),
         })
-        const json = await res.json()
+        json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao eliminar alternativas')
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
         setEliminatedIds(prev => [...prev, ...(json.eliminatedOptionIds || [])])
-        playSfx.power()
-        triggerPowerVfx('eliminate')
-        return
-      }
-
-      if (powerId === 'swap') {
+      } else if (powerId === 'swap') {
         if (!hasReserve || reserveUsed) {
           toast.error('Sem questão reserva disponível neste duelo.')
           return
@@ -834,25 +1042,84 @@ function TurnDuelGameInner() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'power_swap' }),
         })
-        const json = await res.json()
+        json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao trocar questão')
-        setEnergy(e => Math.max(0, e - cost))
-        setUsedPowers(p => [...p, powerId])
-        setLastUsedPower(powerId)
         setReserveUsed(true)
         setQuestions(prev => prev.map((item, idx) => (idx === qIdx ? json.replacementQuestion : item)))
         setHintText(null)
         setEliminatedIds([])
         setTrapOptionId(null)
         setTrapReason(null)
+        setDoubleChoicePicks([])
         setTimeLeft(questionDuration)
         setMaxTimeForQ(questionDuration)
         setFreezePaused(false)
-        playSfx.power()
-        triggerPowerVfx('swap')
+      } else {
+        const res = await apiFetch(withPlayContext(`/api/impacto-play/duels/${duelId}`, alunoId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'power_activate', powerId, questionId: q.id }),
+        })
+        json = await res.json()
+        if (!res.ok) throw new Error(json.error || 'Erro ao ativar poder')
+
+        if (powerId === 'shield') {
+          setShieldActive(true)
+        } else if (powerId === 'freeze') {
+          clearFreezeTimer()
+          setFreezePaused(true)
+          const boosted = timeLeft + 10
+          setTimeLeft(boosted)
+          setMaxTimeForQ(m => Math.max(m, boosted))
+          freezeTimeoutRef.current = setTimeout(() => {
+            setFreezePaused(false)
+          }, 10000)
+        } else if (powerId === 'turbo') {
+          setTurboRemaining(3)
+        } else if (powerId === 'segunda_chance') {
+          setSecondChanceArmed(true)
+        } else if (powerId === 'queima') {
+          setBurnBonusPct(25)
+        } else if (powerId === 'aposta_maxima') {
+          setMaxBetActive(true)
+        } else if (powerId === 'dupla_escolha') {
+          setDoubleChoiceActive(true)
+          setDoubleChoicePicks([])
+        } else if (powerId === 'reflexo_relampago') {
+          setLightningReflexActive(true)
+        } else if (powerId === 'fenix') {
+          setFenixActive(true)
+        }
       }
+
+      if (powerId === 'aposta_maxima') playSfx.powerMaxBet()
+      else if (powerId === 'reflexo_relampago') playSfx.powerBulletTime()
+      else if (powerId === 'fenix') playSfx.powerPhoenix()
+      else if (powerId === 'detector_pegadinha') playSfx.powerTrapRadar()
+      else if (powerId === 'dupla_escolha') playSfx.doubleChoiceActivate()
+      else if (powerId === 'bomba_relogio') playSfx.timeBombActivate()
+      else playSfx.power()
+
+      if (json?.timeBombState) setTimeBombState(json.timeBombState)
+
+      if (json?.passiveState) setPassiveState(json.passiveState)
+      if (Array.isArray(json?.passiveEvents)) {
+        for (const ev of json.passiveEvents as PassiveTriggeredEvent[]) {
+          triggerPassiveVfx(ev.passiveId, { headline: ev.headline, detail: ev.detail })
+        }
+      }
+
+      const paid = typeof json?.costPaid === 'number' ? json.costPaid : pricing.cost
+      setEnergy(e => Math.max(0, e - paid))
+      if (json?.consumesNormalSlot !== false) {
+        setUsedPowers(p => [...p, powerId])
+      }
+      setLastUsedPower(powerId)
+      triggerPowerVfx(powerId)
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao ativar poder.')
+    } finally {
+      setPowerBusy(false)
     }
   }
 
@@ -864,19 +1131,50 @@ function TurnDuelGameInner() {
     if (secondChanceArmed) list.push('segunda_chance')
     if (burnBonusPct > 0) list.push('queima')
     if (maxBetActive) list.push('aposta_maxima')
+    if (doubleChoiceActive) list.push('dupla_escolha')
     if (lightningReflexActive) list.push('reflexo_relampago')
     if (fenixActive) list.push('fenix')
+    if (timeBombState.status === 'active') list.push('bomba_relogio')
     return list
   }, [
     burnBonusPct,
+    doubleChoiceActive,
     fenixActive,
     freezePaused,
     lightningReflexActive,
     maxBetActive,
     secondChanceArmed,
     shieldActive,
+    timeBombState.status,
     turboRemaining,
   ])
+
+  const handleOptionSelect = useCallback(
+    (optionId: string) => {
+      const q = questions[qIdx]
+      if (!q || introActive || locked || isReadOnly || myTurnDone || isTimeExpired) return
+      if (eliminatedIds.includes(optionId) || trapOptionId === optionId) return
+      if (!doubleChoiceActive) {
+        void handleAnswer(optionId)
+        return
+      }
+      if (doubleChoicePicks.includes(optionId)) {
+        playSfx.click()
+        setDoubleChoicePicks(prev => prev.filter(id => id !== optionId))
+        return
+      }
+      if (doubleChoicePicks.length === 0) {
+        playSfx.doubleChoicePick(1)
+        setDoubleChoicePicks([optionId])
+        return
+      }
+      const pair = [doubleChoicePicks[0], optionId]
+      playSfx.doubleChoicePick(2)
+      setDoubleChoicePicks(pair)
+      void handleAnswer(pair[0], pair)
+    },
+    [doubleChoiceActive, doubleChoicePicks, eliminatedIds, handleAnswer, introActive, isReadOnly, isTimeExpired, locked, myTurnDone, qIdx, questions, trapOptionId]
+  )
 
   const themeObj = PLAY_THEMES.find(t => t.id === duel?.theme) || PLAY_THEMES[0]
   const diffMeta = DIFFICULTY_LABELS[duel?.difficulty || 'medium'] || DIFFICULTY_LABELS.medium
@@ -1035,6 +1333,7 @@ function TurnDuelGameInner() {
                   backgroundUrl: myProfile.selected_background_url,
                   borderUrl: myProfile.selected_border_url,
                   stickerUrls: myProfile.equipped_sticker_urls,
+                  passivePowers: myProfile.equipped_passive_powers || activePassives,
                 }
               : null
           }
@@ -1049,6 +1348,7 @@ function TurnDuelGameInner() {
                   backgroundUrl: oppProfile.selected_background_url,
                   borderUrl: oppProfile.selected_border_url,
                   stickerUrls: oppProfile.equipped_sticker_urls,
+                  passivePowers: oppProfile.equipped_passive_powers || [],
                 }
               : null
           }
@@ -1084,6 +1384,7 @@ function TurnDuelGameInner() {
                       backgroundUrl: myProfile.selected_background_url,
                       borderUrl: myProfile.selected_border_url,
                       stickerUrls: myProfile.equipped_sticker_urls,
+                      passivePowers: myProfile.equipped_passive_powers || activePassives,
                     }
                   : null,
                 source: 'duel',
@@ -1103,7 +1404,16 @@ function TurnDuelGameInner() {
             open={showCrateModal}
             source="duel"
             matchId={duel.id}
-            onClose={() => setShowCrateModal(false)}
+            onClose={handleCloseCrate}
+          />
+        )}
+        {!isReadOnly && passiveState.pirateTreasureStatus === 'unlocked' && duel?.id && (
+          <RewardCrateModal
+            open={showPirateCrateModal}
+            source="pirate"
+            matchId={`match:${duel.id}`}
+            onClose={handleClosePirateCrate}
+            onRewardClaimed={handlePirateCrateClaimed}
           />
         )}
         <RewardAchievementCinematic
@@ -1145,7 +1455,19 @@ function TurnDuelGameInner() {
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              {!isReadOnly &&
+                passiveState.pirateTreasureStatus === 'unlocked' &&
+                duel?.id &&
+                !pirateCrateClaimed && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPirateCrateModal(true)}
+                    className="play-power-sheen px-2.5 py-1 rounded-[10px] bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shadow-lg hover:brightness-110 transition-all"
+                  >
+                    🏴‍☠️ Abrir Baú Pirata
+                  </button>
+                )}
               {isCompleted && !isReadOnly && (
                 <button
                   type="button"
@@ -1386,6 +1708,7 @@ function TurnDuelGameInner() {
                         backgroundUrl={side.profile?.selected_background_url}
                         borderUrl={side.profile?.selected_border_url}
                         stickerUrls={side.profile?.equipped_sticker_urls}
+                        passivePowerIds={side.profile?.equipped_passive_powers || []}
                         size="md"
                         isFloating={side.isWinner || (!isCompleted && side.turnDone)}
                       />
@@ -1634,6 +1957,9 @@ function TurnDuelGameInner() {
                           streakBonus={ans.streakBonus}
                           comboMultiplier={ans.comboMultiplier}
                           burnBonusPct={ans.energyBurnBonus}
+                          maxBetActive={ans.maxBetActive}
+                          doubleChoiceActive={ans.doubleChoiceActive}
+                          bombaRelogioBonusPoints={ans.bombaRelogioBonusPoints}
                         />
                       )}
 
@@ -1670,7 +1996,14 @@ function TurnDuelGameInner() {
 
   const comboMult = calcComboMultiplier(streak)
   const urgentTimeLeft =
-    !locked && !freezePaused && !introActive && !feedbackState && timeLeft > 0 && timeLeft <= 10
+    !locked &&
+    !freezePaused &&
+    !powerAnimationPaused &&
+    zeroAbsolutoSecondsLeft <= 0 &&
+    !introActive &&
+    !feedbackState &&
+    timeLeft > 0 &&
+    timeLeft <= 10
       ? timeLeft
       : 0
 
@@ -1679,7 +2012,7 @@ function TurnDuelGameInner() {
       <ArenaAmbientBackdrop
         danger={urgentTimeLeft > 0}
         urgentTimeLeft={urgentTimeLeft}
-        frozen={freezePaused}
+        frozen={freezePaused || zeroAbsolutoSecondsLeft > 0}
       />
 
       {currentIntroKey && (
@@ -1701,14 +2034,33 @@ function TurnDuelGameInner() {
         burstDurationMs={burstDurationMs}
         flashPower={flashPower}
         bannerMessage={bannerMessage}
-        freezeActive={freezePaused}
+        freezeActive={freezePaused || zeroAbsolutoSecondsLeft > 0}
         shieldActive={shieldActive}
         turboRemaining={turboRemaining}
         burnBonusPct={burnBonusPct}
         secondChanceArmed={secondChanceArmed}
         maxBetActive={maxBetActive}
+        doubleChoiceActive={doubleChoiceActive}
         lightningReflexActive={lightningReflexActive}
         fenixActive={fenixActive}
+        pirateHuntActive={activePassives.includes('tesouro_pirata') && passiveState.pirateTreasureStatus === 'active'}
+        timeBombState={timeBombState}
+        timeBombDetonateBurstKey={timeBombDetonateBurstKey}
+      />
+
+      {!isReadOnly && passiveState.pirateTreasureStatus === 'unlocked' && duel?.id && (
+        <RewardCrateModal
+          open={showPirateCrateModal}
+          source="pirate"
+          matchId={`match:${duel.id}`}
+          onClose={handleClosePirateCrate}
+          onRewardClaimed={handlePirateCrateClaimed}
+        />
+      )}
+
+      <PassivePowerCinematicOverlay
+        burst={activePassiveBurst}
+        durationMs={passiveBurstDurationMs}
       />
 
       <AnswerFeedbackOverlay
@@ -1716,8 +2068,13 @@ function TurnDuelGameInner() {
         shieldAbsorbed={feedbackState?.shieldAbsorbed}
         maxBetActive={feedbackState?.maxBetActive}
         maxBetLost={feedbackState?.maxBetLost}
+        doubleChoiceActive={feedbackState?.doubleChoiceActive}
+        bombaRelogioBonusPoints={feedbackState?.bombaRelogioBonusPoints}
         lightningReflexActive={feedbackState?.lightningReflexActive}
         fenixRestoredFrom={feedbackState?.fenixRestoredFrom}
+        passivePctBonusTotal={feedbackState?.passivePctBonusTotal}
+        quantumDuplicated={feedbackState?.quantumDuplicated}
+        bigBangBonusPoints={feedbackState?.bigBangBonusPoints}
         correctAnswerText={feedbackState?.correctAnswerText}
         correctAnswerImageUrl={feedbackState?.correctAnswerImageUrl}
         explanation={feedbackState?.explanation}
@@ -1763,6 +2120,7 @@ function TurnDuelGameInner() {
                 backgroundUrl={myProfile?.selected_background_url}
                 borderUrl={myProfile?.selected_border_url}
                 stickerUrls={myProfile?.equipped_sticker_urls}
+                passivePowerIds={myProfile?.equipped_passive_powers || activePassives}
                 size="md"
                 isFloating
               />
@@ -1846,11 +2204,15 @@ function TurnDuelGameInner() {
               energy={energy}
               usedPowers={usedPowers}
               activePowers={activePowersList}
-              disabledAll={introActive || locked || Boolean(feedbackState) || isTimeExpired}
+              passiveState={passiveState}
+              disabledAll={introActive || locked || powerBusy || Boolean(feedbackState) || isTimeExpired}
               hasReserve={hasReserve && !reserveUsed}
+              remainingQuestions={Math.max(0, questions.length - qIdx)}
+              availableOptionsCount={(q.options || []).filter((o: any) => !eliminatedIds.includes(o.id) && trapOptionId !== o.id).length}
               fenixEligible={fenixRestoreStreak >= 2}
               fenixRestoreStreak={fenixRestoreStreak}
               allowedPowerIds={duelAllowedPowers}
+              powerCosts={powerCosts}
               variant="rail"
               onActivate={activatePower}
             />
@@ -1863,9 +2225,32 @@ function TurnDuelGameInner() {
             timeLeft={timeLeft}
             maxTime={maxTimeForQ}
             bonusMaxTime={questionDuration}
-            freezeActive={freezePaused}
+            freezeActive={freezePaused || zeroAbsolutoSecondsLeft > 0}
+            powerAnimationPaused={powerAnimationPaused}
             lightningReflexActive={lightningReflexActive}
           />
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <PassiveHudBar
+              activePassives={activePassives}
+              state={passiveState}
+              energy={energy}
+              maxEnergy={MAX_ENERGY}
+              zeroAbsolutoSecondsLeft={zeroAbsolutoSecondsLeft}
+            />
+            {!isReadOnly &&
+              passiveState.pirateTreasureStatus === 'unlocked' &&
+              duel?.id &&
+              !pirateCrateClaimed && (
+                <button
+                  type="button"
+                  onClick={() => setShowPirateCrateModal(true)}
+                  className="play-power-sheen px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-[0_0_24px_rgba(250,204,21,0.5)] hover:brightness-110 transition-all"
+                >
+                  🏴‍☠️ Abrir Baú Pirata Extra!
+                </button>
+              )}
+          </div>
 
           {/* Mobile Power Bar */}
           <div className="lg:hidden play-card rounded-2xl p-3.5 border border-white/12">
@@ -1884,11 +2269,15 @@ function TurnDuelGameInner() {
               energy={energy}
               usedPowers={usedPowers}
               activePowers={activePowersList}
-              disabledAll={introActive || locked || Boolean(feedbackState) || isTimeExpired}
+              passiveState={passiveState}
+              disabledAll={introActive || locked || powerBusy || Boolean(feedbackState) || isTimeExpired}
               hasReserve={hasReserve && !reserveUsed}
+              remainingQuestions={Math.max(0, questions.length - qIdx)}
+              availableOptionsCount={(q.options || []).filter((o: any) => !eliminatedIds.includes(o.id) && trapOptionId !== o.id).length}
               fenixEligible={fenixRestoreStreak >= 2}
               fenixRestoreStreak={fenixRestoreStreak}
               allowedPowerIds={duelAllowedPowers}
+              powerCosts={powerCosts}
               variant="bar"
               onActivate={activatePower}
             />
@@ -1911,8 +2300,11 @@ function TurnDuelGameInner() {
                 turboRemaining={turboRemaining}
                 secondChanceAvailable={secondChanceArmed}
                 maxBetActive={maxBetActive}
+                doubleChoiceActive={doubleChoiceActive}
                 lightningReflexActive={lightningReflexActive}
                 fenixActive={fenixActive}
+                pirateHuntActive={activePassives.includes('tesouro_pirata') && passiveState.pirateTreasureStatus === 'active'}
+                timeBombState={timeBombState}
               />
 
               {/* Watermark Index */}
@@ -1947,9 +2339,12 @@ function TurnDuelGameInner() {
                   turboRemaining={turboRemaining}
                   secondChanceAvailable={secondChanceArmed}
                   maxBetActive={maxBetActive}
+                  doubleChoiceActive={doubleChoiceActive}
+                  doubleChoicePickedCount={doubleChoicePicks.length}
                   lightningReflexActive={lightningReflexActive}
                   fenixActive={fenixActive}
                   fenixRestoreStreak={fenixRestoreStreak}
+                  timeBombState={timeBombState}
                 />
 
                 <QuestionStemWithImages
@@ -1972,6 +2367,11 @@ function TurnDuelGameInner() {
                 <div className="relative z-20">
                   <TrapCallout trapReason={trapReason} />
                 </div>
+              )}
+
+              {/* Double Choice Active Status Banner */}
+              {doubleChoiceActive && !isTimeExpired && !locked && !feedbackState && (
+                <DoubleChoiceStatusBanner pickedCount={doubleChoicePicks.length} />
               )}
 
               {/* Tactile Answer Options Grid */}
@@ -2002,6 +2402,8 @@ function TurnDuelGameInner() {
                     const isCorrectOpt = revealedCorrectId === opt.id
                     const showResult = Boolean(revealedCorrectId)
                     const spanOdd = q.options.length % 2 === 1 && idx === q.options.length - 1 ? 'sm:col-span-2' : ''
+                    const pickIdx = doubleChoiceActive ? doubleChoicePicks.indexOf(opt.id) : -1
+                    const doublePickOrder: 1 | 2 | null = pickIdx === 0 ? 1 : pickIdx === 1 ? 2 : null
                     return (
                       <KineticOptionTile
                         key={opt.id}
@@ -2011,11 +2413,12 @@ function TurnDuelGameInner() {
                         disabled={introActive || locked || isTimeExpired}
                         isEliminated={isEliminated}
                         isTrapDetected={trapOptionId === opt.id}
-                        isSelected={isSelected}
+                        isSelected={isSelected || doublePickOrder === 2}
+                        doublePickOrder={doublePickOrder}
                         isCorrect={isCorrectOpt}
                         showResult={showResult}
                         spanOdd={Boolean(spanOdd)}
-                        onSelect={handleAnswer}
+                        onSelect={handleOptionSelect}
                       />
                     )
                   })}

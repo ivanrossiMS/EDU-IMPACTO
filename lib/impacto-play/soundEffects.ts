@@ -303,4 +303,121 @@ export const playSfx = {
     tone(659.25, 0.18, 'sine', 0.11, 0.08)
     void triggerHaptic('success')
   },
+  passiveLegend(passiveId?: string) {
+    if (passiveId === 'tesouro_pirata') {
+      sweepTone(110, 44, 0.22, 'sine', 0.2, 0)
+      ;[523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0].forEach((f, idx) => {
+        tone(f, 0.24, 'triangle', 0.13, 0.06 + idx * 0.055)
+      })
+      void triggerHaptic('impactHeavy')
+      setTimeout(() => void triggerHaptic('success'), 340)
+      return
+    }
+    if (passiveId === 'zeus' || passiveId === 'thor') {
+      sweepTone(190, 52, 0.24, 'sawtooth', 0.11, 0)
+      ;[523.25, 783.99, 1046.5, 1567.98].forEach((f, i) => tone(f, 0.18, 'triangle', 0.11, i * 0.05))
+      void triggerHaptic('impactHeavy')
+      return
+    }
+    if (passiveId === 'big_bang' || passiveId === 'entidade_quantica') {
+      sweepTone(130, 920, 0.3, 'sine', 0.1, 0)
+      ;[440, 659.25, 880, 1318.51, 1760].forEach((f, i) => tone(f, 0.24, 'triangle', 0.12, 0.08 + i * 0.05))
+      void triggerHaptic('impactHeavy')
+      return
+    }
+    if (passiveId === 'zero_absoluto' || passiveId === 'cronos') {
+      ;[987.77, 1318.51, 1567.98, 2093].forEach((f, i) => tone(f, 0.22, 'sine', 0.095, i * 0.06))
+      void triggerHaptic('impactMedium')
+      return
+    }
+    if (passiveId === 'fenix_passiva' || passiveId === 'milagre') {
+      ;[392, 523.25, 659.25, 987.77, 1318.51].forEach((f, i) => tone(f, 0.22, 'triangle', 0.11, i * 0.06))
+      void triggerHaptic('success')
+      return
+    }
+    ;[440, 554.37, 659.25, 880, 1108.73].forEach((f, i) => tone(f, 0.2, 'triangle', 0.11, i * 0.055))
+    void triggerHaptic('impactMedium')
+  },
+  pirateTreasureActivate() {
+    // Swashbuckling sea-shanty brass fanfare + gold doubloon shimmer
+    sweepTone(150, 52, 0.2, 'triangle', 0.14, 0)
+    tone(293.66, 0.14, 'triangle', 0.13, 0.03)
+    tone(369.99, 0.14, 'triangle', 0.13, 0.12)
+    tone(440.0, 0.16, 'triangle', 0.14, 0.21)
+    tone(587.33, 0.28, 'sine', 0.15, 0.31)
+    tone(1174.66, 0.18, 'sine', 0.09, 0.38)
+    tone(1479.98, 0.22, 'sine', 0.08, 0.44)
+    void triggerHaptic('impactHeavy')
+  },
+  pirateTreasureStep(step = 1) {
+    // Ascending coin clinks on 1/3 and 2/3
+    const base = step >= 2 ? 987.77 : 783.99
+    tone(base, 0.08, 'sine', 0.11, 0)
+    tone(base * 1.5, 0.14, 'triangle', 0.11, 0.055)
+    void triggerHaptic('impactLight')
+  },
+  pirateTreasureUnlocked() {
+    // Massive chest lock pop + triumphant golden treasure cascade
+    sweepTone(110, 44, 0.22, 'sine', 0.2, 0)
+    const triad = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0]
+    triad.forEach((f, idx) => {
+      tone(f, 0.24, 'triangle', 0.13, 0.06 + idx * 0.055)
+    })
+    void triggerHaptic('impactHeavy')
+    setTimeout(() => void triggerHaptic('success'), 340)
+  },
+  pirateTreasureFailed() {
+    // Playful wooden creak + low thud
+    tone(246.94, 0.15, 'triangle', 0.1, 0)
+    tone(196.0, 0.26, 'sine', 0.1, 0.12)
+    void triggerHaptic('warning')
+  },
+  doubleChoiceActivate() {
+    // Twin harmonic prism lock + stereo split chime
+    tone(523.25, 0.09, 'triangle', 0.11, 0)
+    tone(659.25, 0.1, 'triangle', 0.11, 0.05)
+    tone(783.99, 0.12, 'sine', 0.13, 0.1)
+    tone(1046.5, 0.22, 'sine', 0.12, 0.16)
+    void triggerHaptic('impactMedium')
+  },
+  doubleChoicePick(step = 1) {
+    if (step >= 2) {
+      tone(783.99, 0.08, 'triangle', 0.12, 0)
+      tone(1174.66, 0.16, 'sine', 0.13, 0.05)
+      void triggerHaptic('impactMedium')
+      return
+    }
+    tone(659.25, 0.08, 'triangle', 0.11, 0)
+    tone(880, 0.11, 'sine', 0.1, 0.045)
+    void triggerHaptic('selection')
+  },
+  timeBombActivate() {
+    // Mechanical arming pulse + urgent double tick-tock
+    sweepTone(140, 56, 0.18, 'triangle', 0.13, 0)
+    tone(880, 0.05, 'square', 0.07, 0.08)
+    tone(660, 0.05, 'square', 0.07, 0.22)
+    tone(987.77, 0.09, 'triangle', 0.11, 0.34)
+    void triggerHaptic('impactHeavy')
+  },
+  timeBombTick(step = 1) {
+    const base = step >= 2 ? 1046.5 : 830.61
+    tone(base, 0.06, 'square', 0.07, 0)
+    tone(base * 1.25, 0.12, 'triangle', 0.11, 0.06)
+    void triggerHaptic('impactLight')
+  },
+  timeBombDetonate() {
+    // Deep cinematic sub-bass boom + triumphant +300 explosion fanfare
+    sweepTone(190, 38, 0.34, 'sine', 0.22, 0)
+    sweepTone(260, 62, 0.24, 'sawtooth', 0.08, 0)
+    ;[523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((f, idx) => {
+      tone(f, 0.24, 'triangle', 0.13, 0.08 + idx * 0.055)
+    })
+    void triggerHaptic('impactHeavy')
+    setTimeout(() => void triggerHaptic('success'), 320)
+  },
+  timeBombFailed() {
+    // Defused hiss-down
+    sweepTone(380, 110, 0.28, 'triangle', 0.1, 0)
+    void triggerHaptic('warning')
+  },
 }

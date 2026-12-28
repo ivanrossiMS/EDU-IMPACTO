@@ -10,6 +10,14 @@ import {
   type CrateMatchOutcome,
   type CrateSourceMode,
 } from '@/lib/impacto-play/rewardCrate'
+import { PASSIVE_POWERS_LIST } from '@/lib/impacto-play/passivePowers'
+import {
+  getPlayerPassiveData,
+  grantPlayerPassivePower,
+  hasPirateTreasureUnlock,
+} from '@/lib/impacto-play/passivePowersServer'
+import { getCrateRewardMultipliers } from '@/lib/impacto-play/playConfig'
+import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import type { PlayAnswerData } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -135,7 +143,7 @@ export async function POST(request: Request) {
     const source = body?.source as CrateSourceMode
     const matchId = typeof body?.matchId === 'string' ? body.matchId.trim() : ''
 
-    if (!['solo', 'duel', 'arena'].includes(source) || !matchId) {
+    if (!['solo', 'duel', 'arena', 'pirate'].includes(source) || !matchId) {
       return NextResponse.json({ error: 'Parâmetros inválidos (source/matchId).' }, { status: 400 })
     }
 
@@ -156,8 +164,10 @@ export async function POST(request: Request) {
       })
     }
 
-    const [profile] = await Promise.all([
+    const [profile, cfg, passiveData] = await Promise.all([
       ensurePlayProfile(actor),
+      getImpactoPlayConfig(),
+      getPlayerPassiveData(sb, actor.playerId, { bypassCache: true }),
       ensurePlayAvatarCatalogSeeded(sb),
     ])
 
@@ -166,8 +176,77 @@ export async function POST(request: Request) {
     let totalQuestions = 5
     let detailedScore = 0
     let difficulty = 'medium'
+    let pirateMatchMode: 'solo' | 'duel' | 'arena' | undefined
 
-    if (source === 'solo' || source === 'duel') {
+    if (source === 'pirate') {
+      const unlocked = await hasPirateTreasureUnlock(sb, actor.playerId, matchId)
+      if (!unlocked) {
+        return NextResponse.json(
+          { error: 'Baú do Tesouro Pirata ainda não foi desbloqueado nesta partida (acerte 3 questões seguidas após ativar o poder).' },
+          { status: 403 }
+        )
+      }
+
+      const rawMatchId = matchId.startsWith('match:') ? matchId.slice(6) : matchId
+      let resolvedMode: 'solo' | 'duel' | 'arena' = 'duel'
+      let resolvedDifficulty = 'medium'
+      let resolvedScore = 420
+
+      if (rawMatchId) {
+        const [{ data: duel }, { data: room }] = await Promise.all([
+          sb
+            .from('play_duels')
+            .select('mode, difficulty, challenger_id, challenger_answer_data, challenged_answer_data')
+            .eq('id', rawMatchId)
+            .maybeSingle(),
+          sb
+            .from('play_live_rooms')
+            .select('mode, difficulty')
+            .eq('id', rawMatchId)
+            .maybeSingle(),
+        ])
+
+        if (duel) {
+          resolvedMode = duel.mode === 'solo' ? 'solo' : 'duel'
+          resolvedDifficulty = String(duel.difficulty || 'medium')
+          const ansArr: PlayAnswerData[] =
+            duel.challenger_id === actor.playerId
+              ? Array.isArray(duel.challenger_answer_data)
+                ? duel.challenger_answer_data
+                : []
+              : Array.isArray(duel.challenged_answer_data)
+                ? duel.challenged_answer_data
+                : []
+          const firstThree = ansArr.slice(0, 3)
+          if (firstThree.length > 0) {
+            resolvedScore = firstThree.reduce((sum, a) => sum + Number(a?.pointsEarned || 0), 0)
+          }
+        } else if (room) {
+          resolvedMode = 'arena'
+          resolvedDifficulty = String(room.difficulty || 'medium')
+          const { data: playerRow } = await sb
+            .from('play_live_players')
+            .select('answer_data')
+            .eq('room_id', rawMatchId)
+            .eq('player_id', actor.playerId)
+            .maybeSingle()
+          const ansArr: PlayAnswerData[] = Array.isArray(playerRow?.answer_data)
+            ? playerRow.answer_data
+            : []
+          const firstThree = ansArr.slice(0, 3)
+          if (firstThree.length > 0) {
+            resolvedScore = firstThree.reduce((sum, a) => sum + Number(a?.pointsEarned || 0), 0)
+          }
+        }
+      }
+
+      pirateMatchMode = resolvedMode
+      outcome = resolvedMode === 'solo' ? 'solo' : 'victory'
+      correctCount = 3
+      totalQuestions = 3
+      detailedScore = resolvedScore
+      difficulty = resolvedDifficulty
+    } else if (source === 'solo' || source === 'duel') {
       const { data: duel } = await sb.from('play_duels').select('*').eq('id', matchId).maybeSingle()
       if (!duel) {
         return NextResponse.json({ error: 'Partida não encontrada.' }, { status: 404 })
@@ -260,6 +339,9 @@ export async function POST(request: Request) {
     ])
 
     const ownedSet = new Set<string>((ownedRows || []).map((r: any) => String(r.catalog_item_id)))
+    const ownedPassiveSet = new Set<string>(passiveData.ownedPassiveIds)
+    const passivePowersEnabled = cfg.rules.passivePowersEnabled !== false
+    const crateMultipliers = getCrateRewardMultipliers(cfg, source)
     const evaluation = evaluateCrateTier({
       source,
       outcome,
@@ -268,6 +350,7 @@ export async function POST(request: Request) {
       detailedScore,
       playerLevel: Number(profile.level || 1),
       difficulty,
+      pirateMatchMode,
     })
 
     const winner = rollCrateReward({
@@ -275,12 +358,22 @@ export async function POST(request: Request) {
       source,
       catalog: (catalog || []) as any[],
       ownedItemIds: ownedSet,
+      passiveCatalog: PASSIVE_POWERS_LIST,
+      ownedPassiveIds: ownedPassiveSet,
+      passivePowersEnabled,
+      xpMultiplier: crateMultipliers.xpMultiplier,
+      coinsMultiplier: crateMultipliers.coinsMultiplier,
     })
 
     const { items: rouletteItems, winnerIndex } = buildRouletteStrip({
       winner,
       evaluation,
+      source,
       catalog: (catalog || []) as any[],
+      passiveCatalog: PASSIVE_POWERS_LIST,
+      passivePowersEnabled,
+      xpMultiplier: crateMultipliers.xpMultiplier,
+      coinsMultiplier: crateMultipliers.coinsMultiplier,
     })
 
     // Persiste o claim antes de entregar os prêmios para evitar duplicidade concorrente
@@ -346,6 +439,8 @@ export async function POST(request: Request) {
           totalXp: prog.profile?.xp,
         }
       }
+    } else if (winner.kind === 'passive_power' && winner.passivePowerId) {
+      await grantPlayerPassivePower(sb, actor.playerId, winner.passivePowerId)
     } else if (winner.catalogItemId) {
       await sb.from('play_student_avatars').upsert(
         {

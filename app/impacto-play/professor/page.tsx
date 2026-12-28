@@ -31,7 +31,7 @@ import {
 import { QuestionStemWithImages } from '@/components/impacto-play/QuestionMediaContent'
 import { normalizeManualQuestionsBatch } from '@/lib/impacto-play/manualQuestions'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
-import { CLASSROOM_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { CLASSROOM_POWER_IDS, getConfiguredPowerPoolForMode } from '@/lib/impacto-play/powerConfig'
 import {
   PlaySegmentedControl,
   PlaySelect,
@@ -114,6 +114,9 @@ function TeacherArenaStudioInner() {
   const userEditedTimeRef = useRef(false)
   const [powersEnabled, setPowersEnabled] = useState(false)
   const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>([])
+  const [availableClassroomPowers, setAvailableClassroomPowers] = useState<PlayPowerType[]>([])
+  const [maxPowersPerMatch, setMaxPowersPerMatch] = useState<number>(3)
+  const [powerCosts, setPowerCosts] = useState<Partial<Record<PlayPowerType, number>>>({})
   const [creatingRoom, setCreatingRoom] = useState(false)
 
   // Manual Room Builder State (persistido localmente como rascunho)
@@ -251,7 +254,10 @@ function TeacherArenaStudioInner() {
       .then(r => (r.ok ? r.json() : null))
       .then(json => {
         const rules = json?.summary?.rules
-        if (!rules) return
+        if (!rules) {
+          setAvailableClassroomPowers(CLASSROOM_POWER_IDS)
+          return
+        }
         const qDef = Number(rules.defaultQuestionCount)
         if (!userEditedQuestionCountRef.current && [5, 8, 10, 12, 15].includes(qDef)) {
           setQuestionCount(qDef)
@@ -260,8 +266,27 @@ function TeacherArenaStudioInner() {
         if (!userEditedTimeRef.current && [15, 20, 30, 45, 60].includes(tDef)) {
           setTimePerQuestion(tDef)
         }
+        if (rules.powerCosts && typeof rules.powerCosts === 'object') {
+          setPowerCosts(rules.powerCosts)
+        }
+        const maxPowersCfg = Number(rules.maxPowersPerMatch)
+        if (Number.isFinite(maxPowersCfg) && maxPowersCfg >= 1) {
+          setMaxPowersPerMatch(Math.round(maxPowersCfg))
+        }
+        const configuredPool = getConfiguredPowerPoolForMode(
+          Array.isArray(rules.allowedPowers) ? rules.allowedPowers : null,
+          'classroom'
+        )
+        setAvailableClassroomPowers(configuredPool)
+        setAllowedPowers(prev => {
+          const filtered = prev.filter(p => configuredPool.includes(p))
+          if (filtered.length === 0) setPowersEnabled(false)
+          return filtered
+        })
       })
-      .catch(() => {})
+      .catch(() => {
+        setAvailableClassroomPowers(CLASSROOM_POWER_IDS)
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -899,7 +924,9 @@ function TeacherArenaStudioInner() {
           <PowerConfigSelector
             powersEnabled={powersEnabled}
             allowedPowers={allowedPowers}
-            availablePowers={CLASSROOM_POWER_IDS}
+            availablePowers={availableClassroomPowers}
+            maxPowersPerMatch={maxPowersPerMatch}
+            powerCosts={powerCosts}
             onChange={next => {
               setPowersEnabled(next.powersEnabled)
               setAllowedPowers(next.allowedPowers)

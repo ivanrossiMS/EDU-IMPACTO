@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { awardPlayProgress, ensurePlayProfileExists, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
-import { calcQuestionScore, computeRestorableFenixStreak } from '@/lib/impacto-play/scoring'
-import { calcScaledDuelRewards } from '@/lib/impacto-play/playConfig'
+import { calcEnergyGain, calcQuestionScore, computeRestorableFenixStreak, MAX_ENERGY } from '@/lib/impacto-play/scoring'
+import { calcScaledDuelRewards, capEquippedStickers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { notifyDuelTurnOrCompleted } from '@/lib/impacto-play/pushEngine'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
@@ -10,12 +10,39 @@ import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
 import { computeSafeEliminateOptionIds } from '@/lib/impacto-play/simuladosImporter'
 import { detectQuestionTrap } from '@/lib/impacto-play/trapDetector'
 import {
+  applyMidasCoinBonus,
+  applyPowerActivationToPassiveState,
+  evaluateAnswerPassives,
+  evaluateWrongAnswerRetryPassives,
+  getCronosTimePerQuestion,
+  getEffectiveActivePowerCost,
+  getZeroAbsolutoFreezeSeconds,
+  shouldTriggerHorusOnQuestion,
+  type PassiveTriggeredEvent,
+} from '@/lib/impacto-play/passivePowers'
+import {
+  grantPirateTreasureUnlock,
+  loadMatchPassiveRuntime,
+  loadPlayerPassivesBatch,
+  saveMatchPassiveRuntime,
+} from '@/lib/impacto-play/passivePowersServer'
+import {
+  activateTimeBomb,
+  advanceTimeBombOnAnswer,
+} from '@/lib/impacto-play/timeBomb'
+import {
+  loadTimeBombRuntime,
+  saveTimeBombRuntime,
+} from '@/lib/impacto-play/timeBombServer'
+import {
+  assertMatchPowerSlotAvailable,
   isPowerAllowedInMatch,
   loadMatchPowerConfig,
+  recordMatchPowerSlotUsed,
   sanitizeModifiersByPowerConfig,
 } from '@/lib/impacto-play/powerConfig'
 import { loadDuelBalanceConfigsBatch } from '@/lib/impacto-play/roomBalancing'
-import type { PlayAnswerData, PlayPowerType } from '@/lib/impacto-play/types'
+import { PLAY_POWERS, type PlayAnswerData, type PlayPowerType } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -68,6 +95,15 @@ async function applyCompletedDuelRewards(params: {
   const winnerId = cScore > dScore ? duel.challenger_id : dScore > cScore ? duel.challenged_id : 'draw'
   const cfg = await getImpactoPlayConfig()
   const rewards = calcScaledDuelRewards(duel.difficulty, duel.question_count, cfg, 'duels')
+  const sb = getAdminClient()
+  const passivesMap = await loadPlayerPassivesBatch(
+    sb,
+    [duel.challenger_id, duel.challenged_id].filter(Boolean).map(String),
+    {
+      passivePowersEnabled: cfg.rules.passivePowersEnabled,
+      maxActive: cfg.rules.maxActivePassivePowers,
+    }
+  )
 
   const calcSideReward = (playerId: string | null | undefined, correctCount: number) => {
     if (!playerId) return { xp: 0, coins: 0 }
@@ -75,9 +111,11 @@ async function applyCompletedDuelRewards(params: {
       winnerId === playerId ? rewards.winXP : winnerId === 'draw' ? rewards.drawXP : rewards.loseXP
     const baseCoins =
       winnerId === playerId ? rewards.winCoins : winnerId === 'draw' ? rewards.drawCoins : rewards.loseCoins
+    const rawCoins = baseCoins + correctCount * rewards.coinsPerCorrect
+    const sidePassives = passivesMap.get(String(playerId)) || []
     return {
       xp: baseXp + correctCount * rewards.xpPerCorrect,
-      coins: baseCoins + correctCount * rewards.coinsPerCorrect,
+      coins: applyMidasCoinBonus(rawCoins, sidePassives).finalCoins,
     }
   }
 
@@ -166,12 +204,25 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
     const mainQs = allQs.slice(0, mainLimit)
     const reserveRow = allQs[mainLimit] || null
     const isCompleted = duel.status === 'completed'
-    const [powerConfig, balanceMap, cfg] = await Promise.all([
+    const [powerConfig, balanceMap, cfg, passivesMap, myPassiveRuntime, myTimeBombState] = await Promise.all([
       loadMatchPowerConfig(sb, duel, duel.mode || 'challenge'),
       loadDuelBalanceConfigsBatch(sb, [duel]),
       getImpactoPlayConfig(),
+      loadPlayerPassivesBatch(sb, profileIds),
+      !actor.isStaff && isParticipant
+        ? loadMatchPassiveRuntime(sb, { matchId: duel.id, playerId: actor.playerId, mode: duel.mode || 'challenge' })
+        : Promise.resolve({ activePassives: [], state: null }),
+      !actor.isStaff && isParticipant
+        ? loadTimeBombRuntime(sb, duel.id, actor.playerId)
+        : Promise.resolve(null),
     ])
     const balanceConfig = balanceMap.get(String(duel.id))
+    const activePassivesForClock = myPassiveRuntime.activePassives || []
+    const effectiveTimePerQuestion = getCronosTimePerQuestion(
+      cfg.rules.defaultTimePerQuestion,
+      activePassivesForClock
+    )
+    const zeroAbsolutoSeconds = getZeroAbsolutoFreezeSeconds(activePassivesForClock)
 
     return NextResponse.json({
       duel: {
@@ -187,10 +238,32 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       myPlayerId: actor.playerId,
       isReadOnly: actor.isGuardianReadOnly,
       isMirrorSession: Boolean(actor.isMirrorSession),
-      challengerProfile,
-      challengedProfile,
-      timePerQuestion: cfg.rules.defaultTimePerQuestion,
+      challengerProfile: {
+        ...challengerProfile,
+        equipped_sticker_urls: capEquippedStickers(
+          challengerProfile.equipped_sticker_urls,
+          cfg.rules.maxEquippedStickers
+        ),
+        equipped_passive_powers: passivesMap.get(String(duel.challenger_id)) || [],
+      },
+      challengedProfile: {
+        ...challengedProfile,
+        equipped_sticker_urls: capEquippedStickers(
+          challengedProfile.equipped_sticker_urls,
+          cfg.rules.maxEquippedStickers
+        ),
+        equipped_passive_powers: passivesMap.get(String(duel.challenged_id)) || [],
+      },
+      activePassives: activePassivesForClock,
+      passiveState: myPassiveRuntime.state,
+      timeBombState: myTimeBombState,
+      timePerQuestion: effectiveTimePerQuestion,
+      baseTimePerQuestion: cfg.rules.defaultTimePerQuestion,
+      zeroAbsolutoSeconds,
+      maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
       powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
+      passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+      powerCosts: cfg.rules.powerCosts,
       rewards: calcScaledDuelRewards(duel.difficulty, mainLimit, cfg, 'duels'),
     })
   } catch (err: any) {
@@ -227,29 +300,50 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     const body = await request.json()
     const {
       action = 'submit_turn',
+      powerId,
       questionId,
+      questionNumber = 1,
       selectedOptionId,
+      selectedOptionIds = [],
       timeUsed = 10,
       streakBefore = 0,
+      energyBefore = 1,
       shieldActive = false,
       secondChanceArmed = false,
+      turboActive = false,
       burnBonusPct = 0,
       maxBetActive = false,
+      doubleChoiceActive = false,
       lightningReflexActive = false,
       fenixActive = false,
       excludeOptionIds = [],
       powerUsed,
       answers = [],
     } = body as {
-      action?: 'answer_question' | 'power_hint' | 'power_eliminate' | 'power_swap' | 'power_trap' | 'submit_turn' | 'decline'
+      action?:
+        | 'answer_question'
+        | 'power_activate'
+        | 'power_hint'
+        | 'power_eliminate'
+        | 'power_swap'
+        | 'power_trap'
+        | 'passive_horus'
+        | 'submit_turn'
+        | 'decline'
+      powerId?: PlayPowerType
       questionId?: string
+      questionNumber?: number
       selectedOptionId?: string
+      selectedOptionIds?: string[]
       timeUsed?: number
       streakBefore?: number
+      energyBefore?: number
       shieldActive?: boolean
       secondChanceArmed?: boolean
+      turboActive?: boolean
       burnBonusPct?: number
       maxBetActive?: boolean
+      doubleChoiceActive?: boolean
       lightningReflexActive?: boolean
       fenixActive?: boolean
       excludeOptionIds?: string[]
@@ -258,9 +352,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     }
 
     const sb = getAdminClient()
-    const [{ data: duel }, { data: qs }] = await Promise.all([
+    const [{ data: duel }, { data: qs }, cfg] = await Promise.all([
       sb.from('play_duels').select('*').eq('id', duelId).maybeSingle(),
       sb.from('play_duel_questions').select('*').eq('duel_id', duelId).order('sort_order', { ascending: true }),
+      getImpactoPlayConfig(),
       ensurePlayProfileExists(actor),
     ])
 
@@ -289,6 +384,132 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
 
     const allQs = qs || []
     const powerConfig = await loadMatchPowerConfig(sb, duel, duel.mode || 'challenge')
+    const [passiveRuntime, initialTimeBombState] = await Promise.all([
+      loadMatchPassiveRuntime(sb, {
+        matchId: duelId,
+        playerId: actor.playerId,
+        mode: duel.mode || 'challenge',
+      }),
+      loadTimeBombRuntime(sb, duelId, actor.playerId),
+    ])
+    const { activePassives } = passiveRuntime
+    let passiveState = passiveRuntime.state
+    let timeBombState = initialTimeBombState
+
+    const ensurePowerSlotAvailable = async (pid: PlayPowerType) => {
+      const pricing = getEffectiveActivePowerCost({
+        powerId: pid,
+        state: passiveState,
+        powerCosts: cfg.rules.powerCosts,
+      })
+      return assertMatchPowerSlotAvailable(sb, {
+        matchId: duelId,
+        playerId: actor.playerId,
+        powerId: pid,
+        isFreeGrant: pricing.source === 'free_grant',
+        maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
+      })
+    }
+
+    const recordPowerUseInPassives = async (pid: PlayPowerType) => {
+      const actRes = applyPowerActivationToPassiveState({
+        state: passiveState,
+        powerId: pid,
+        activePassives,
+        allowedActivePowers: powerConfig.allowedPowers,
+        powerCosts: cfg.rules.powerCosts,
+      })
+      passiveState = actRes.nextState
+      await Promise.all([
+        saveMatchPassiveRuntime(sb, {
+          matchId: duelId,
+          playerId: actor.playerId,
+          activePassives,
+          state: passiveState,
+        }),
+        recordMatchPowerSlotUsed(sb, {
+          matchId: duelId,
+          playerId: actor.playerId,
+          powerId: pid,
+          consumesNormalSlot: actRes.consumesNormalSlot,
+        }),
+      ])
+      return actRes
+    }
+
+    if (action === 'passive_horus') {
+      const q = allQs.find((item: any) => item.id === questionId)
+      if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
+      const qNum = Number(questionNumber || 1)
+      if (!shouldTriggerHorusOnQuestion(qNum, activePassives)) {
+        return NextResponse.json({ eliminatedOptionId: null, triggered: false })
+      }
+      if (passiveState.horusEliminatedQuestionIds.includes(q.id)) {
+        return NextResponse.json({ eliminatedOptionId: null, triggered: false })
+      }
+      const wrongs = computeSafeEliminateOptionIds(q.options || [], excludeOptionIds, 1)
+      if (wrongs.length === 0) {
+        return NextResponse.json({ eliminatedOptionId: null, triggered: false })
+      }
+      passiveState = {
+        ...passiveState,
+        horusEliminatedQuestionIds: [...passiveState.horusEliminatedQuestionIds, q.id],
+      }
+      await saveMatchPassiveRuntime(sb, {
+        matchId: duelId,
+        playerId: actor.playerId,
+        activePassives,
+        state: passiveState,
+      })
+      return NextResponse.json({
+        eliminatedOptionId: wrongs[0],
+        triggered: true,
+        passiveState,
+      })
+    }
+
+    if (action === 'power_activate') {
+      const pid = powerId as PlayPowerType
+      if (!pid || !PLAY_POWERS[pid]) {
+        return NextResponse.json({ error: 'Poder inválido.' }, { status: 400 })
+      }
+      if (!isPowerAllowedInMatch(powerConfig, pid)) {
+        return NextResponse.json({ error: 'Este poder está desativado neste duelo.' }, { status: 403 })
+      }
+      const slotCheck = await ensurePowerSlotAvailable(pid)
+      if (!slotCheck.ok) {
+        return NextResponse.json({ error: slotCheck.error }, { status: 400 })
+      }
+      if (pid === 'bomba_relogio') {
+        const currentMyAns: PlayAnswerData[] = Array.isArray(
+          isChallenger ? duel.challenger_answer_data : duel.challenged_answer_data
+        )
+          ? (isChallenger ? duel.challenger_answer_data : duel.challenged_answer_data)
+          : []
+        const remainingQuestions = Math.max(0, Number(duel.question_count || allQs.length || 5) - currentMyAns.length)
+        const actBomb = activateTimeBomb({
+          state: timeBombState,
+          remainingQuestions,
+        })
+        if (!actBomb.ok) {
+          return NextResponse.json({ error: actBomb.error }, { status: 400 })
+        }
+        timeBombState = actBomb.nextState
+        await saveTimeBombRuntime(sb, duelId, actor.playerId, timeBombState)
+      }
+      const actRes = await recordPowerUseInPassives(pid)
+      return NextResponse.json({
+        ok: true,
+        powerId: pid,
+        costPaid: actRes.costPaid,
+        costSource: actRes.costSource,
+        consumesNormalSlot: actRes.consumesNormalSlot,
+        merlinTriggeredPower: actRes.merlinTriggeredPower,
+        passiveEvents: actRes.triggeredEvents,
+        passiveState,
+        timeBombState,
+      })
+    }
 
     // Power helpers (no answer reveal)
     if (action === 'power_hint') {
@@ -297,8 +518,19 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       }
       const q = allQs.find((item: any) => item.id === questionId)
       if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
+      const slotCheck = await ensurePowerSlotAvailable('dica')
+      if (!slotCheck.ok) {
+        return NextResponse.json({ error: slotCheck.error }, { status: 400 })
+      }
+      const actRes = await recordPowerUseInPassives('dica')
       return NextResponse.json({
         hint: q.hint || 'Releia o enunciado com atenção e elimine as alternativas improváveis.',
+        costPaid: actRes.costPaid,
+        costSource: actRes.costSource,
+        consumesNormalSlot: actRes.consumesNormalSlot,
+        merlinTriggeredPower: actRes.merlinTriggeredPower,
+        passiveEvents: actRes.triggeredEvents,
+        passiveState,
       })
     }
 
@@ -308,8 +540,21 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       }
       const q = allQs.find((item: any) => item.id === questionId)
       if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
+      const slotCheck = await ensurePowerSlotAvailable('eliminate')
+      if (!slotCheck.ok) {
+        return NextResponse.json({ error: slotCheck.error }, { status: 400 })
+      }
       const wrongs = computeSafeEliminateOptionIds(q.options || [], excludeOptionIds)
-      return NextResponse.json({ eliminatedOptionIds: wrongs })
+      const actRes = await recordPowerUseInPassives('eliminate')
+      return NextResponse.json({
+        eliminatedOptionIds: wrongs,
+        costPaid: actRes.costPaid,
+        costSource: actRes.costSource,
+        consumesNormalSlot: actRes.consumesNormalSlot,
+        merlinTriggeredPower: actRes.merlinTriggeredPower,
+        passiveEvents: actRes.triggeredEvents,
+        passiveState,
+      })
     }
 
     if (action === 'power_trap') {
@@ -321,6 +566,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       }
       const q = allQs.find((item: any) => item.id === questionId)
       if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
+      const slotCheck = await ensurePowerSlotAvailable('detector_pegadinha')
+      if (!slotCheck.ok) {
+        return NextResponse.json({ error: slotCheck.error }, { status: 400 })
+      }
       const trap = await detectQuestionTrap({
         questionText: q.question_text,
         options: q.options || [],
@@ -333,7 +582,16 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
           { status: 400 }
         )
       }
-      return NextResponse.json(trap)
+      const actRes = await recordPowerUseInPassives('detector_pegadinha')
+      return NextResponse.json({
+        ...trap,
+        costPaid: actRes.costPaid,
+        costSource: actRes.costSource,
+        consumesNormalSlot: actRes.consumesNormalSlot,
+        merlinTriggeredPower: actRes.merlinTriggeredPower,
+        passiveEvents: actRes.triggeredEvents,
+        passiveState,
+      })
     }
 
     if (action === 'power_swap') {
@@ -344,6 +602,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       if (!reserve) {
         return NextResponse.json({ error: 'Sem questão reserva disponível neste duelo.' }, { status: 400 })
       }
+      const slotCheck = await ensurePowerSlotAvailable('swap')
+      if (!slotCheck.ok) {
+        return NextResponse.json({ error: slotCheck.error }, { status: 400 })
+      }
+      const actRes = await recordPowerUseInPassives('swap')
       return NextResponse.json({
         replacementQuestion: sanitizeQuestionForClient({
           id: reserve.id,
@@ -352,6 +615,12 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
           options: reserve.options,
           sortOrder: reserve.sort_order,
         }),
+        costPaid: actRes.costPaid,
+        costSource: actRes.costSource,
+        consumesNormalSlot: actRes.consumesNormalSlot,
+        merlinTriggeredPower: actRes.merlinTriggeredPower,
+        passiveEvents: actRes.triggeredEvents,
+        passiveState,
       })
     }
 
@@ -364,8 +633,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         {
           shieldActive,
           secondChanceArmed,
+          turboActive,
           burnBonusPct,
           maxBetActive,
+          doubleChoiceActive,
           lightningReflexActive,
           fenixActive,
           powerUsed,
@@ -377,19 +648,85 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       const existingAnswers: PlayAnswerData[] = Array.isArray(rawExisting) ? rawExisting : []
 
       const wasSkipped = selectedOptionId === 'timeout_skip'
+      const rawPickedIds =
+        safeMod.doubleChoiceActive && !wasSkipped
+          ? Array.from(
+              new Set(
+                (Array.isArray(selectedOptionIds) && selectedOptionIds.length > 0
+                  ? selectedOptionIds
+                  : selectedOptionId
+                    ? [selectedOptionId]
+                    : []
+                ).map(id => String(id))
+              )
+            ).slice(0, 2)
+          : []
+      const pickedOpts =
+        safeMod.doubleChoiceActive && !wasSkipped
+          ? rawPickedIds
+              .map(id => (q.options || []).find((o: any) => o.id === id))
+              .filter(Boolean)
+          : []
       const chosenOpt = (q.options || []).find((o: any) => o.id === selectedOptionId)
       const correctOpt = (q.options || []).find((o: any) => o.isCorrect)
-      const isCorrect = !wasSkipped && Boolean(chosenOpt?.isCorrect)
+      const isCorrect = !wasSkipped && (
+        safeMod.doubleChoiceActive
+          ? pickedOpts.some((o: any) => Boolean(o.isCorrect))
+          : Boolean(chosenOpt?.isCorrect)
+      )
+      const resolvedSelectedId =
+        safeMod.doubleChoiceActive && !wasSkipped
+          ? (pickedOpts.find((o: any) => o.isCorrect)?.id || pickedOpts[0]?.id || String(selectedOptionId || 'timeout_skip'))
+          : String(selectedOptionId || 'timeout_skip')
+      const resolvedDoubleChoiceIds =
+        safeMod.doubleChoiceActive && !wasSkipped ? pickedOpts.map((o: any) => String(o.id)) : undefined
 
       if (!isCorrect && !wasSkipped && Boolean(safeMod.secondChanceArmed)) {
         return NextResponse.json({
           retryWithSecondChance: true,
+          retrySource: 'segunda_chance',
           eliminatedOptionId: selectedOptionId,
+          passiveState,
         })
       }
 
+      if (!isCorrect && !wasSkipped) {
+        const remainingWrongCount = (q.options || []).filter(
+          (o: any) =>
+            !o.isCorrect &&
+            o.id !== selectedOptionId &&
+            !(Array.isArray(excludeOptionIds) && excludeOptionIds.includes(o.id))
+        ).length
+        const passiveRetry = evaluateWrongAnswerRetryPassives({
+          state: passiveState,
+          activePassives,
+          secondChanceArmed: false,
+          wasSkipped,
+          remainingWrongOptionsCount: remainingWrongCount,
+        })
+        if (passiveRetry.shouldRetry) {
+          passiveState = passiveRetry.nextState
+          await saveMatchPassiveRuntime(sb, {
+            matchId: duelId,
+            playerId: actor.playerId,
+            activePassives,
+            state: passiveState,
+          })
+          return NextResponse.json({
+            retryWithSecondChance: true,
+            retrySource: passiveRetry.retrySource,
+            eliminatedOptionId: selectedOptionId,
+            passiveEvents: passiveRetry.triggeredEvent ? [passiveRetry.triggeredEvent] : [],
+            passiveState,
+          })
+        }
+      }
+
       const cfg = await getImpactoPlayConfig()
-      const timeMax = Math.max(10, Math.min(60, Number(cfg.rules.defaultTimePerQuestion || 30)))
+      const timeMax = getCronosTimePerQuestion(
+        Math.max(10, Math.min(60, Number(cfg.rules.defaultTimePerQuestion || 30))),
+        activePassives
+      )
       const shieldAbsorbed = !isCorrect && !wasSkipped && Boolean(safeMod.shieldActive)
       const restorableFenixStreak = safeMod.fenixActive
         ? computeRestorableFenixStreak(existingAnswers, Number(streakBefore || 0))
@@ -408,16 +745,87 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         wasSkipped,
         burnBonusPct: Number(safeMod.burnBonusPct || 0),
         maxBetActive: Boolean(safeMod.maxBetActive),
+        doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),
         lightningReflexActive: Boolean(safeMod.lightningReflexActive),
       })
 
+      const alreadyAnswered = existingAnswers.some(a => a.questionId === q.id)
+      const passiveEval = alreadyAnswered
+        ? {
+            nextState: passiveState,
+            finalPoints: scored.points,
+            passivePctBonusTotal: 0,
+            passivePctBreakdown: [],
+            quantumDuplicated: false,
+            bigBangBonusPoints: 0,
+            energyBonusFromPassives: 0,
+            forceMaxEnergy: false,
+            pirateCrateUnlocked: false,
+            pirateProgressedHits: null,
+            pirateJustFailed: false,
+            triggeredEvents: [] as PassiveTriggeredEvent[],
+          }
+        : evaluateAnswerPassives({
+            state: passiveState,
+            activePassives,
+            isCorrect,
+            wasSkipped,
+            basePoints: scored.points,
+            energyBefore: Number(energyBefore || 0),
+            maxEnergy: MAX_ENERGY,
+            totalQuestions: Number(duel.question_count || 5),
+            allowedActivePowers: powerConfig.allowedPowers,
+          })
+
+      passiveState = passiveEval.nextState
+      if (!alreadyAnswered) {
+        await saveMatchPassiveRuntime(sb, {
+          matchId: duelId,
+          playerId: actor.playerId,
+          activePassives,
+          state: passiveState,
+        })
+      }
+
+      const nextEnergy =
+        safeMod.maxBetActive && !isCorrect
+          ? 0
+          : passiveEval.forceMaxEnergy
+            ? MAX_ENERGY
+            : Math.min(
+                MAX_ENERGY,
+                Number(energyBefore || 0) +
+                  (isCorrect || shieldAbsorbed ? calcEnergyGain(scored.newStreak, Boolean(safeMod.turboActive)) : 0) +
+                  passiveEval.energyBonusFromPassives
+              )
+
+      let timeBombStep = {
+        nextState: timeBombState,
+        justProgressed: false,
+        justDetonated: false,
+        justFailed: false,
+        bonusAwarded: 0,
+      }
+      if (!alreadyAnswered && timeBombState.status === 'active') {
+        timeBombStep = advanceTimeBombOnAnswer({
+          state: timeBombState,
+          isCorrect,
+          wasSkipped,
+        })
+        timeBombState = timeBombStep.nextState
+        await saveTimeBombRuntime(sb, duelId, actor.playerId, timeBombState)
+      }
+
+      const totalQuestionPoints = passiveEval.finalPoints + timeBombStep.bonusAwarded
+
       const entry: PlayAnswerData = {
         questionId: q.id,
-        selectedOptionId: String(selectedOptionId || 'timeout_skip'),
+        selectedOptionId: resolvedSelectedId,
+        selectedOptionIds: resolvedDoubleChoiceIds,
         isCorrect,
         timeUsed: Number(timeUsed || 10),
         timeMax,
-        pointsEarned: scored.points,
+        pointsEarned: totalQuestionPoints,
         speedBonus: scored.speedBonus,
         streakBonus: scored.streakBonus,
         comboMultiplier: scored.comboMultiplier,
@@ -426,11 +834,16 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         shieldActivated: shieldAbsorbed || undefined,
         energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? safeMod.burnBonusPct : undefined,
         maxBetActive: safeMod.maxBetActive || undefined,
+        doubleChoiceActive: safeMod.doubleChoiceActive && !wasSkipped ? true : undefined,
         lightningReflexActive: safeMod.lightningReflexActive || undefined,
         fenixRestoredFrom: restorableFenixStreak > 0 ? restorableFenixStreak : undefined,
+        bombaRelogioBonusPoints: timeBombStep.bonusAwarded > 0 ? timeBombStep.bonusAwarded : undefined,
+        passivePctBonus: passiveEval.passivePctBonusTotal || undefined,
+        quantumDuplicated: passiveEval.quantumDuplicated || undefined,
+        bigBangBonusPoints: passiveEval.bigBangBonusPoints || undefined,
+        triggeredPassives: passiveEval.triggeredEvents.map(e => e.passiveId),
       }
 
-      const alreadyAnswered = existingAnswers.some(a => a.questionId === q.id)
       const nextAnswers = alreadyAnswered ? existingAnswers : [...existingAnswers, entry]
       const totalCorrect = nextAnswers.filter(a => a.isCorrect).length
       const totalDetailed = nextAnswers.reduce((s, a) => s + (a.pointsEarned || 0), 0)
@@ -438,10 +851,12 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
 
       const wasAssisted = Boolean(
         shieldAbsorbed ||
+          safeMod.doubleChoiceActive ||
           safeMod.powerUsed === 'dica' ||
           safeMod.powerUsed === 'eliminate' ||
           safeMod.powerUsed === 'segunda_chance' ||
-          safeMod.powerUsed === 'detector_pegadinha'
+          safeMod.powerUsed === 'detector_pegadinha' ||
+          safeMod.powerUsed === 'dupla_escolha'
       )
 
       const historyUpsertPromise =
@@ -504,6 +919,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         sb.from('play_duels').update(patch).eq('id', duelId).select('*').single(),
       ])
 
+      if (!alreadyAnswered && passiveEval.pirateCrateUnlocked) {
+        await grantPirateTreasureUnlock(sb, actor.playerId, `match:${duelId}`)
+      }
+
       if (shouldApplyCompletedRewards) {
         const completion = await applyCompletedDuelRewards({
           duel,
@@ -524,22 +943,42 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       }
 
       return NextResponse.json({
-        duel: updatedDuel,
+        duel: updatedDuel
+          ? {
+              ...updatedDuel,
+              powers_enabled: powerConfig.powersEnabled,
+              allowed_powers: powerConfig.allowedPowers,
+            }
+          : updatedDuel,
         isCorrect,
         shieldAbsorbed,
         correctOptionId: correctOpt?.id,
         correctOptionText: correctOpt?.text,
         correctOptionImageUrl: correctOpt?.imageUrl,
         explanation: q.explanation || '',
-        pointsEarned: scored.points,
+        pointsEarned: totalQuestionPoints,
         speedBonus: scored.speedBonus,
         streakBonus: scored.streakBonus,
         comboMultiplier: scored.comboMultiplier,
         energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? Number(safeMod.burnBonusPct) : 0,
         maxBetActive: Boolean(safeMod.maxBetActive),
         maxBetLost: Boolean(safeMod.maxBetActive && !isCorrect),
+        doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),
+        bombaRelogioBonusPoints: timeBombStep.bonusAwarded,
         lightningReflexActive: Boolean(safeMod.lightningReflexActive),
         fenixRestoredFrom: restorableFenixStreak,
+        passivePctBonusTotal: passiveEval.passivePctBonusTotal,
+        quantumDuplicated: passiveEval.quantumDuplicated,
+        bigBangBonusPoints: passiveEval.bigBangBonusPoints,
+        passiveEvents: passiveEval.triggeredEvents,
+        passiveState,
+        pirateProgress: {
+          unlocked: !alreadyAnswered && passiveEval.pirateCrateUnlocked,
+          hits: passiveEval.pirateProgressedHits,
+          failed: !alreadyAnswered && passiveEval.pirateJustFailed,
+        },
+        timeBomb: timeBombStep,
+        energy: nextEnergy,
         newStreak: scored.newStreak,
         isTurnCompleted,
         totalCorrect,
@@ -549,7 +988,6 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     }
 
     // Legacy batch submission fallback
-    const cfg = await getImpactoPlayConfig()
     const timeMax = Math.max(10, Math.min(60, Number(cfg.rules.defaultTimePerQuestion || 30)))
     let streak = 0
     let correctCount = 0
@@ -651,7 +1089,13 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     }
 
     return NextResponse.json({
-      duel: updatedDuel,
+      duel: updatedDuel
+        ? {
+            ...updatedDuel,
+            powers_enabled: powerConfig.powersEnabled,
+            allowed_powers: powerConfig.allowedPowers,
+          }
+        : updatedDuel,
       myCorrect: correctCount,
       myPoints: detailedScore,
       myRewardSummary,

@@ -1,3 +1,5 @@
+import type { PassivePowerId } from './passivePowers'
+
 export type PlayTheme =
   | 'aleatorio'
   | 'conhecimentos_gerais'
@@ -28,6 +30,8 @@ export type PlayPowerType =
   | 'reflexo_relampago'
   | 'fenix'
   | 'detector_pegadinha'
+  | 'dupla_escolha'
+  | 'bomba_relogio'
 
 export type PlayRoomMode = '1v1' | '2v2' | 'classroom'
 
@@ -72,6 +76,7 @@ export interface PlayQuestionFull {
 export interface PlayAnswerData {
   questionId: string
   selectedOptionId: string
+  selectedOptionIds?: string[]
   isCorrect: boolean
   timeUsed: number
   timeMax: number
@@ -84,8 +89,14 @@ export interface PlayAnswerData {
   shieldActivated?: boolean
   energyBurnBonus?: number
   maxBetActive?: boolean
+  doubleChoiceActive?: boolean
   lightningReflexActive?: boolean
   fenixRestoredFrom?: number
+  bombaRelogioBonusPoints?: number
+  passivePctBonus?: number
+  quantumDuplicated?: boolean
+  bigBangBonusPoints?: number
+  triggeredPassives?: PassivePowerId[]
 }
 
 export interface PlayAvatarCompose {
@@ -93,6 +104,7 @@ export interface PlayAvatarCompose {
   backgroundUrl?: string
   borderUrl?: string
   stickerUrls?: string[]
+  passivePowers?: PassivePowerId[]
 }
 
 export interface PlayProfile {
@@ -114,6 +126,7 @@ export interface PlayProfile {
   selected_background_url?: string | null
   selected_border_url?: string | null
   equipped_sticker_urls?: string[]
+  equipped_passive_powers?: PassivePowerId[]
   sound_enabled?: boolean
 }
 
@@ -334,6 +347,26 @@ export const PLAY_POWERS: Record<
     color: '#10b981',
     glow: 'rgba(16,185,129,0.5)',
     cost: 2,
+  },
+  dupla_escolha: {
+    id: 'dupla_escolha',
+    emoji: '🎯',
+    label: 'Dupla Escolha',
+    shortDesc: 'Marque 2 opções • 60% dos pontos',
+    desc: 'Marque duas alternativas. Se uma estiver correta, receba 60% dos pontos.',
+    color: '#a855f7',
+    glow: 'rgba(168,85,247,0.6)',
+    cost: 3,
+  },
+  bomba_relogio: {
+    id: 'bomba_relogio',
+    emoji: '💣',
+    label: 'Bomba Relógio',
+    shortDesc: '3 acertos seguidos = +300 pts',
+    desc: 'Acerte as próximas 3 questões consecutivas (sem errar) e ganhe 300 pontos extras.',
+    color: '#ef4444',
+    glow: 'rgba(239,68,68,0.65)',
+    cost: 3,
   },
 }
 

@@ -1,4 +1,5 @@
 import { ALL_PLAY_POWER_IDS } from './powerConfig'
+import { PASSIVE_POWER_IDS, PASSIVE_POWERS_CATALOG, type PassivePowerId } from './passivePowers'
 import { PLAY_REWARDS, calcDuelRewards, getStreakBonus } from './rewards'
 import { PLAY_POWERS, type PlayPowerType } from './types'
 
@@ -20,6 +21,44 @@ export const MAX_SHOP_ADJUST_PCT = 200
 export const MIN_POWER_ANIMATION_MS = 1000
 export const MAX_POWER_ANIMATION_MS = 6000
 export const DEFAULT_POWER_ANIMATION_MS = 3000
+export const MIN_PASSIVE_ANIMATION_MS = 1000
+export const MAX_PASSIVE_ANIMATION_MS = 6000
+export const DEFAULT_PASSIVE_ANIMATION_MS = 2500
+export const MIN_PASSIVE_SLOTS = 1
+export const MAX_PASSIVE_SLOTS = PASSIVE_POWER_IDS.length
+export const DEFAULT_PASSIVE_SLOTS = 2
+export const MIN_POWER_ENERGY_COST = 0
+export const MAX_POWER_ENERGY_COST = 5
+export const MIN_POWERS_PER_MATCH = 1
+export const MAX_POWERS_PER_MATCH_LIMIT = ALL_PLAY_POWER_IDS.length
+export const DEFAULT_POWERS_PER_MATCH = 3
+export const MIN_EQUIPPED_STICKERS = 0
+export const MAX_EQUIPPED_STICKERS = 8
+export const DEFAULT_EQUIPPED_STICKERS = 3
+export const MIN_PASSIVE_PRICE_COINS = 0
+export const MAX_PASSIVE_PRICE_COINS = 10000
+
+export function createDefaultPowerCosts(): Record<PlayPowerType, number> {
+  const costs = {} as Record<PlayPowerType, number>
+  for (const pid of ALL_PLAY_POWER_IDS) {
+    costs[pid] = PLAY_POWERS[pid].cost
+  }
+  return costs
+}
+
+export function createDefaultPassivePowerPrices(): Record<PassivePowerId, number> {
+  const prices = {} as Record<PassivePowerId, number>
+  for (const pid of PASSIVE_POWER_IDS) {
+    prices[pid] = PASSIVE_POWERS_CATALOG[pid].priceCoins
+  }
+  return prices
+}
+
+export function capEquippedStickers(urls: unknown, maxStickers: number): string[] {
+  if (!Array.isArray(urls) || maxStickers <= 0) return []
+  const cleaned = Array.from(new Set(urls.map(u => String(u || '').trim()).filter(Boolean)))
+  return cleaned.slice(-maxStickers)
+}
 
 export interface ModeRewardAdjustment {
   xpAdjustPct: number
@@ -47,9 +86,16 @@ export interface PlayGameplayRulesConfig {
   guardianAccessEnabled: boolean
   allowStudentPowers: boolean
   allowedPowers: PlayPowerType[]
+  maxPowersPerMatch: number
+  powerCosts: Record<PlayPowerType, number>
+  maxEquippedStickers: number
+  passivePowersEnabled: boolean
+  maxActivePassivePowers: number
+  passivePowerPrices: Record<PassivePowerId, number>
   defaultQuestionCount: 5 | 8 | 10
   defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60
   powerAnimationDurationMs: number
+  passiveAnimationDurationMs: number
   restrictDuelsToSameGrade: boolean
 }
 
@@ -383,9 +429,16 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       guardianAccessEnabled: true,
       allowStudentPowers: true,
       allowedPowers: [...ALL_PLAY_POWER_IDS],
+      maxPowersPerMatch: DEFAULT_POWERS_PER_MATCH,
+      powerCosts: createDefaultPowerCosts(),
+      maxEquippedStickers: DEFAULT_EQUIPPED_STICKERS,
+      passivePowersEnabled: true,
+      maxActivePassivePowers: DEFAULT_PASSIVE_SLOTS,
+      passivePowerPrices: createDefaultPassivePowerPrices(),
       defaultQuestionCount: 8,
       defaultTimePerQuestion: 30,
       powerAnimationDurationMs: DEFAULT_POWER_ANIMATION_MS,
+      passiveAnimationDurationMs: DEFAULT_PASSIVE_ANIMATION_MS,
       restrictDuelsToSameGrade: false,
     },
     push: {
@@ -512,6 +565,38 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
   const defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60 =
     rawTime === 15 || rawTime === 20 || rawTime === 45 || rawTime === 60 ? rawTime : 30
 
+  const rawPowerCosts =
+    rawRules.powerCosts && typeof rawRules.powerCosts === 'object'
+      ? (rawRules.powerCosts as Record<string, unknown>)
+      : {}
+  const powerCosts = createDefaultPowerCosts()
+  for (const pid of ALL_PLAY_POWER_IDS) {
+    if (pid in rawPowerCosts) {
+      powerCosts[pid] = clampInt(
+        rawPowerCosts[pid],
+        MIN_POWER_ENERGY_COST,
+        MAX_POWER_ENERGY_COST,
+        PLAY_POWERS[pid].cost
+      )
+    }
+  }
+
+  const rawPassivePrices =
+    rawRules.passivePowerPrices && typeof rawRules.passivePowerPrices === 'object'
+      ? (rawRules.passivePowerPrices as Record<string, unknown>)
+      : {}
+  const passivePowerPrices = createDefaultPassivePowerPrices()
+  for (const pid of PASSIVE_POWER_IDS) {
+    if (pid in rawPassivePrices) {
+      passivePowerPrices[pid] = clampInt(
+        rawPassivePrices[pid],
+        MIN_PASSIVE_PRICE_COINS,
+        MAX_PASSIVE_PRICE_COINS,
+        PASSIVE_POWERS_CATALOG[pid].priceCoins
+      )
+    }
+  }
+
   const rawPush = src.push && typeof src.push === 'object' ? src.push : {}
 
   return {
@@ -560,6 +645,27 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       guardianAccessEnabled: rawRules.guardianAccessEnabled !== false,
       allowStudentPowers: rawRules.allowStudentPowers !== false,
       allowedPowers: allowedPowersRaw,
+      maxPowersPerMatch: clampInt(
+        rawRules.maxPowersPerMatch,
+        MIN_POWERS_PER_MATCH,
+        MAX_POWERS_PER_MATCH_LIMIT,
+        def.rules.maxPowersPerMatch
+      ),
+      powerCosts,
+      maxEquippedStickers: clampInt(
+        rawRules.maxEquippedStickers,
+        MIN_EQUIPPED_STICKERS,
+        MAX_EQUIPPED_STICKERS,
+        def.rules.maxEquippedStickers
+      ),
+      passivePowersEnabled: rawRules.passivePowersEnabled !== false,
+      maxActivePassivePowers: clampInt(
+        rawRules.maxActivePassivePowers,
+        MIN_PASSIVE_SLOTS,
+        MAX_PASSIVE_SLOTS,
+        def.rules.maxActivePassivePowers
+      ),
+      passivePowerPrices,
       defaultQuestionCount,
       defaultTimePerQuestion,
       powerAnimationDurationMs: clampInt(
@@ -567,6 +673,12 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
         MIN_POWER_ANIMATION_MS,
         MAX_POWER_ANIMATION_MS,
         def.rules.powerAnimationDurationMs
+      ),
+      passiveAnimationDurationMs: clampInt(
+        rawRules.passiveAnimationDurationMs,
+        MIN_PASSIVE_ANIMATION_MS,
+        MAX_PASSIVE_ANIMATION_MS,
+        def.rules.passiveAnimationDurationMs
       ),
       restrictDuelsToSameGrade: Boolean(rawRules.restrictDuelsToSameGrade),
     },
@@ -642,6 +754,35 @@ export function getEffectiveRewardMultipliers(
 
   const xpMultiplier = Number((globalXpFactor * modeXpFactor * eventXpFactor).toFixed(4))
   const coinsMultiplier = Number((globalCoinsFactor * modeCoinsFactor * eventCoinsFactor).toFixed(4))
+
+  return {
+    xpMultiplier,
+    coinsMultiplier,
+    xpNetPct: Math.round((xpMultiplier - 1) * 100),
+    coinsNetPct: Math.round((coinsMultiplier - 1) * 100),
+    eventApplied,
+  }
+}
+
+export function getCrateRewardMultipliers(
+  config: ImpactoPlayConfig,
+  crateSource: 'solo' | 'duel' | 'arena' | 'pirate',
+  nowMs = Date.now()
+): EffectiveSourceMultiplier {
+  if (crateSource === 'solo') return getEffectiveRewardMultipliers(config, 'solo', nowMs)
+  if (crateSource === 'duel') return getEffectiveRewardMultipliers(config, 'duels', nowMs)
+  if (crateSource === 'arena') return getEffectiveRewardMultipliers(config, 'live', nowMs)
+
+  // Baú Pirata pode surgir em qualquer modo: aplica ajuste global + evento ativo (se houver)
+  const evStatus = getBoostEventStatus(config, nowMs)
+  const eventApplied = evStatus.active
+  const globalXpFactor = Math.max(0, (100 + config.xpAdjustPct) / 100)
+  const eventXpFactor = eventApplied ? Math.max(0, (100 + config.event.xpBonusPct) / 100) : 1
+  const globalCoinsFactor = Math.max(0, (100 + config.coinsAdjustPct) / 100)
+  const eventCoinsFactor = eventApplied ? Math.max(0, (100 + config.event.coinsBonusPct) / 100) : 1
+
+  const xpMultiplier = Number((globalXpFactor * eventXpFactor).toFixed(4))
+  const coinsMultiplier = Number((globalCoinsFactor * eventCoinsFactor).toFixed(4))
 
   return {
     xpMultiplier,
@@ -868,8 +1009,7 @@ export function applyRulesToPowerSelection(
   config: ImpactoPlayConfig,
   isStaff: boolean
 ): { powersEnabled?: unknown; allowedPowers?: unknown } {
-  if (isStaff) return input
-  if (!config.rules.allowStudentPowers) {
+  if (!isStaff && !config.rules.allowStudentPowers) {
     return { powersEnabled: false, allowedPowers: [] }
   }
   const globalSet = new Set(config.rules.allowedPowers)

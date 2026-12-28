@@ -2,47 +2,35 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Check, Lock, Sparkles, X, Zap } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Lock, Sparkles, X, Zap } from 'lucide-react'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
+import { ALL_PLAY_POWER_IDS, getConfiguredPowerCost, sortPowersByEnergy } from '@/lib/impacto-play/powerConfig'
 import { MAX_ENERGY, MAX_POWERS_PER_MATCH } from '@/lib/impacto-play/scoring'
+import {
+  createInitialPassiveMatchState,
+  getEffectiveActivePowerCost,
+  type PassiveMatchRuntimeState,
+} from '@/lib/impacto-play/passivePowers'
 
 interface PowerDeckProps {
   energy: number
   usedPowers: PlayPowerType[]
   activePowers?: PlayPowerType[]
+  passiveState?: PassiveMatchRuntimeState | null
   disabledAll?: boolean
   hasReserve?: boolean
+  remainingQuestions?: number
+  availableOptionsCount?: number
   fenixEligible?: boolean
   fenixRestoreStreak?: number
   allowedPowerIds?: PlayPowerType[]
+  maxPowersPerMatch?: number
+  powerCosts?: Partial<Record<PlayPowerType, number>>
   variant?: 'rail' | 'bar'
   onActivate: (powerId: PlayPowerType) => void
 }
 
-const DEFAULT_ORDER: PlayPowerType[] = [
-  'shield',
-  'dica',
-  'freeze',
-  'turbo',
-  'swap',
-  'eliminate',
-  'segunda_chance',
-  'queima',
-  'aposta_maxima',
-  'reflexo_relampago',
-  'fenix',
-  'detector_pegadinha',
-]
-
-const POWER_CATEGORIES: Array<{ id: string; label: string; ids: PlayPowerType[] }> = [
-  { id: 'question', label: 'Ajuda na Questão', ids: ['eliminate', 'dica', 'detector_pegadinha', 'swap'] },
-  {
-    id: 'defense',
-    label: 'Defesa & Tempo',
-    ids: ['shield', 'freeze', 'reflexo_relampago', 'segunda_chance', 'fenix'],
-  },
-  { id: 'bonus', label: 'Multiplicadores', ids: ['turbo', 'queima', 'aposta_maxima'] },
-]
+const DEFAULT_ORDER: PlayPowerType[] = ALL_PLAY_POWER_IDS
 
 const SHORT_LABELS: Partial<Record<PlayPowerType, string>> = {
   shield: 'Escudo',
@@ -57,6 +45,8 @@ const SHORT_LABELS: Partial<Record<PlayPowerType, string>> = {
   reflexo_relampago: 'Reflexo',
   fenix: 'Fênix',
   detector_pegadinha: 'Radar IA',
+  dupla_escolha: 'Dupla',
+  bomba_relogio: 'Bomba',
 }
 
 interface PowerArtworkProps {
@@ -337,6 +327,65 @@ const PowerArtwork: React.FC<PowerArtworkProps> = ({
           <circle cx="12" cy="11.5" r="2.1" fill={fillTint} stroke={strokeColor} strokeWidth="1.4" />
         </svg>
       )}
+
+      {id === 'dupla_escolha' && (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect
+            x="3.2"
+            y="5.2"
+            width="11"
+            height="13.6"
+            rx="3.2"
+            fill={fillTint}
+            stroke={strokeColor}
+            strokeWidth="1.75"
+          />
+          <rect
+            x="9.8"
+            y="5.2"
+            width="11"
+            height="13.6"
+            rx="3.2"
+            fill={fillTint}
+            stroke="#22d3ee"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M6.4 12.1L8.1 13.8L10.9 10.6"
+            stroke={strokeColor}
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M13.1 12.1L14.8 13.8L17.6 10.6"
+            stroke="#fde047"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+
+      {id === 'bomba_relogio' && (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="11" cy="14" r="6.8" fill={fillTint} stroke={strokeColor} strokeWidth="1.85" />
+          <path
+            d="M15.2 9.2L17.4 6.9M17.4 6.9C18.5 5.8 19.8 5.4 21 5.6"
+            stroke="#fde047"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <circle cx="20.6" cy="5.6" r="1.4" fill="#facc15" opacity={disabled ? 0.35 : 0.95} />
+          <path
+            d="M11 11.1V14L13.1 15.2"
+            stroke="#fde047"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
     </motion.div>
   )
 }
@@ -345,20 +394,117 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
   energy,
   usedPowers,
   activePowers = [],
+  passiveState = null,
   disabledAll = false,
   hasReserve = true,
+  remainingQuestions,
+  availableOptionsCount,
   fenixEligible = true,
   fenixRestoreStreak = 0,
   allowedPowerIds = DEFAULT_ORDER,
+  maxPowersPerMatch,
+  powerCosts,
   variant = 'bar',
   onActivate,
 }) => {
   const reducedMotion = Boolean(useReducedMotion())
-  const limitReached = usedPowers.length >= MAX_POWERS_PER_MATCH
+  const effectivePassiveState = passiveState || createInitialPassiveMatchState()
+  const effectiveMaxPowers =
+    typeof maxPowersPerMatch === 'number' && Number.isFinite(maxPowersPerMatch)
+      ? Math.max(1, Math.round(maxPowersPerMatch))
+      : MAX_POWERS_PER_MATCH
+  const limitReached = usedPowers.length >= effectiveMaxPowers
   const drawerRef = useRef<HTMLDialogElement>(null)
   const drawerPanelRef = useRef<HTMLDivElement>(null)
+  const barScrollerRef = useRef<HTMLDivElement>(null)
   const drawerTitleId = useId()
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false })
+  const [activeToolbarIdx, setActiveToolbarIdx] = useState(0)
+  const [hasNativeFocusGroup, setHasNativeFocusGroup] = useState(false)
+
+  useEffect(() => {
+    setHasNativeFocusGroup(typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype)
+  }, [])
+
+  const visibleBarPowers = useMemo(
+    () => sortPowersByEnergy(allowedPowerIds, powerCosts),
+    [allowedPowerIds, powerCosts]
+  )
+
+  const updateScrollEdges = useCallback(() => {
+    const el = barScrollerRef.current
+    if (!el) return
+    const maxScroll = el.scrollWidth - el.clientWidth
+    const nextLeft = el.scrollLeft > 4
+    const nextRight = maxScroll > 4 && el.scrollLeft < maxScroll - 4
+    setScrollEdges(prev =>
+      prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight }
+    )
+  }, [])
+
+  useEffect(() => {
+    if (variant !== 'bar') return
+    const el = barScrollerRef.current
+    if (!el) return
+
+    updateScrollEdges()
+    const onScroll = () => updateScrollEdges()
+    el.addEventListener('scroll', onScroll, { passive: true })
+
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => updateScrollEdges())
+      ro.observe(el)
+    }
+
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      ro?.disconnect()
+    }
+  }, [variant, visibleBarPowers.length, updateScrollEdges])
+
+  const scrollBarBy = useCallback((direction: -1 | 1) => {
+    const el = barScrollerRef.current
+    if (!el) return
+    const delta = Math.max(140, Math.round(el.clientWidth * 0.6))
+    el.scrollBy({ left: direction * delta, behavior: reducedMotion ? 'auto' : 'smooth' })
+  }, [reducedMotion])
+
+  const safeActiveToolbarIdx = Math.min(activeToolbarIdx, Math.max(0, visibleBarPowers.length - 1))
+
+  const handleToolbarKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (hasNativeFocusGroup) return
+      const el = barScrollerRef.current
+      if (!el) return
+      const items = Array.from(el.querySelectorAll<HTMLButtonElement>('[data-power-item]'))
+      if (items.length === 0) return
+
+      const currentIdx = items.findIndex(btn => btn === document.activeElement)
+      if (currentIdx === -1) return
+
+      const rtl = getComputedStyle(el).direction === 'rtl'
+      const nextStep = rtl ? -1 : 1
+      let targetIdx: number | null = null
+
+      if (event.key === 'ArrowRight') {
+        targetIdx = (currentIdx + nextStep + items.length) % items.length
+      } else if (event.key === 'ArrowLeft') {
+        targetIdx = (currentIdx - nextStep + items.length) % items.length
+      } else if (event.key === 'Home') {
+        targetIdx = 0
+      } else if (event.key === 'End') {
+        targetIdx = items.length - 1
+      }
+
+      if (targetIdx === null) return
+      event.preventDefault()
+      setActiveToolbarIdx(targetIdx)
+      items[targetIdx]?.focus()
+    },
+    [hasNativeFocusGroup]
+  )
 
   const openDrawer = useCallback(() => {
     const dialog = drawerRef.current
@@ -412,20 +558,22 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
     }
   }, [])
 
-  const groupedPowers = useMemo(() => {
-    const allowedSet = new Set(allowedPowerIds)
-    const categorized = POWER_CATEGORIES.map(cat => ({
-      ...cat,
-      items: cat.ids.filter(id => allowedSet.has(id) && Boolean(PLAY_POWERS[id])),
-    })).filter(cat => cat.items.length > 0)
-
-    const covered = new Set(categorized.flatMap(c => c.items))
-    const extras = allowedPowerIds.filter(id => !covered.has(id) && Boolean(PLAY_POWERS[id]))
-    if (extras.length > 0) {
-      categorized.push({ id: 'other', label: 'Outros', ids: extras, items: extras })
+  const groupedPowersByEnergy = useMemo(() => {
+    const byCost = new Map<number, PlayPowerType[]>()
+    for (const pid of visibleBarPowers) {
+      const cost = getConfiguredPowerCost(pid, powerCosts)
+      const list = byCost.get(cost)
+      if (list) list.push(pid)
+      else byCost.set(cost, [pid])
     }
-    return categorized
-  }, [allowedPowerIds])
+    return Array.from(byCost.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([cost, items]) => ({
+        id: `energy-${cost}`,
+        label: `Energia ${cost}⚡`,
+        items,
+      }))
+  }, [powerCosts, visibleBarPowers])
 
   const getPowerState = useCallback(
     (pid: PlayPowerType) => {
@@ -434,31 +582,60 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
       const isActive = activePowers.includes(pid)
       const noReserveForSwap = pid === 'swap' && !hasReserve
       const fenixNotReady = pid === 'fenix' && !fenixEligible
+      const bombNotEnoughQuestions =
+        pid === 'bomba_relogio' &&
+        typeof remainingQuestions === 'number' &&
+        remainingQuestions < 3
+      const duplaNotEnoughOptions =
+        pid === 'dupla_escolha' &&
+        typeof availableOptionsCount === 'number' &&
+        availableOptionsCount < 2
       const maxBetArmed = activePowers.includes('aposta_maxima')
-      const defenseArmed = activePowers.includes('shield') || activePowers.includes('segunda_chance')
+      const doubleChoiceArmed = activePowers.includes('dupla_escolha')
+      const secondChanceArmed = activePowers.includes('segunda_chance')
+      const defenseArmed = activePowers.includes('shield') || secondChanceArmed || doubleChoiceArmed
       const conflictWithMaxBet =
         (pid === 'aposta_maxima' && defenseArmed) ||
-        ((pid === 'shield' || pid === 'segunda_chance') && maxBetArmed)
-      const enoughEnergy = energy >= p.cost
+        ((pid === 'shield' || pid === 'segunda_chance' || pid === 'dupla_escolha') && maxBetArmed) ||
+        (pid === 'dupla_escolha' && secondChanceArmed) ||
+        (pid === 'segunda_chance' && doubleChoiceArmed)
+      const pricing = getEffectiveActivePowerCost({
+        powerId: pid,
+        state: effectivePassiveState,
+        powerCosts,
+      })
+      const effectiveCost = pricing.cost
+      const isFreeGrant = pricing.source === 'free_grant'
+      const isZeusFree = pricing.source === 'zeus'
+      const isKrakenDiscount = pricing.source === 'kraken' && effectiveCost < pricing.baseCost
+      const enoughEnergy = energy >= effectiveCost
+      const blockedByUses = !isFreeGrant && (isUsed || limitReached)
       const isDisabled =
         disabledAll ||
-        isUsed ||
-        limitReached ||
+        blockedByUses ||
         !enoughEnergy ||
         noReserveForSwap ||
         fenixNotReady ||
+        bombNotEnoughQuestions ||
+        duplaNotEnoughOptions ||
         conflictWithMaxBet
       return {
         p,
-        isUsed,
+        isUsed: isUsed && !isFreeGrant,
         isActive,
         enoughEnergy,
         isDisabled,
         fenixNotReady,
+        bombNotEnoughQuestions,
+        duplaNotEnoughOptions,
         conflictWithMaxBet,
+        effectiveCost,
+        isFreeGrant,
+        isZeusFree,
+        isKrakenDiscount,
       }
     },
-    [activePowers, disabledAll, energy, fenixEligible, hasReserve, limitReached, usedPowers]
+    [activePowers, availableOptionsCount, disabledAll, effectivePassiveState, energy, fenixEligible, hasReserve, limitReached, powerCosts, remainingQuestions, usedPowers]
   )
 
   if (allowedPowerIds.length === 0) {
@@ -468,17 +645,6 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
       </div>
     )
   }
-
-  const barGridCols =
-    allowedPowerIds.length <= 2
-      ? 'grid-cols-2'
-      : allowedPowerIds.length === 3
-        ? 'grid-cols-3'
-        : allowedPowerIds.length === 4
-          ? 'grid-cols-4'
-          : allowedPowerIds.length <= 8
-            ? 'grid-cols-4 sm:grid-cols-8'
-            : 'grid-cols-4 sm:grid-cols-6'
 
   const energyBadge = (
     <motion.div
@@ -526,7 +692,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
           : 'bg-violet-500/15 border-violet-400/35 text-violet-200'
       }`}
     >
-      {usedPowers.length}/{MAX_POWERS_PER_MATCH} usos
+      {usedPowers.length}/{effectiveMaxPowers} {effectiveMaxPowers === 1 ? 'uso' : 'usos'}
     </span>
   )
 
@@ -545,7 +711,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
 
   return (
     <>
-      <div className={variant === 'bar' ? 'space-y-2.5' : 'space-y-3'}>
+      <div className={variant === 'bar' ? 'space-y-2' : 'space-y-3'}>
         {/* Modern Plasma Energy Header */}
         {variant === 'rail' ? (
           <div className="space-y-2">
@@ -565,11 +731,11 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               {energyBadge}
-              {renderEnergySegments('w-3.5 sm:w-5')}
-              <span className="text-xs font-black text-amber-200 tabular-nums tracking-tight">
+              {renderEnergySegments('w-3 sm:w-5')}
+              <span className="text-xs font-black text-amber-200 tabular-nums tracking-tight shrink-0">
                 {energy}/{MAX_ENERGY}
               </span>
             </div>
@@ -581,215 +747,346 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
           </div>
         )}
 
-        {/* BAR VARIANT: 4x2 (mobile) / 8x1 (desktop) Expressive Arcade Squircle Grid */}
+        {/* BAR VARIANT: Always 1 single horizontal row, stretching cleanly or swiping smoothly */}
         {variant === 'bar' ? (
-          <div className={`grid ${barGridCols} gap-1.5`} role="group" aria-label="Barra de poderes">
-            {allowedPowerIds.map(pid => {
-              if (!PLAY_POWERS[pid]) return null
-              const { p, isUsed, isActive, enoughEnergy, isDisabled, fenixNotReady, conflictWithMaxBet } =
-                getPowerState(pid)
-              const shortLabel = SHORT_LABELS[pid] ?? p.label
-              const hintSuffix = fenixNotReady
-                ? ' (disponível após perder combo ≥ 2)'
-                : conflictWithMaxBet
-                  ? ' (incompatível com Aposta Máxima/Defesa ativa)'
-                  : pid === 'fenix' && fenixRestoreStreak >= 2
-                    ? ` (restaura combo ${fenixRestoreStreak}×)`
-                    : ''
+          <div className="relative">
+            {scrollEdges.left && (
+              <div className="pointer-events-none absolute inset-y-0 left-0 z-20 w-8 rounded-l-[14px] bg-gradient-to-r from-slate-950/95 via-slate-950/70 to-transparent flex items-center justify-start pl-0.5">
+                <button
+                  type="button"
+                  onClick={() => scrollBarBy(-1)}
+                  aria-label="Ver poderes anteriores"
+                  className="pointer-events-auto h-6 w-6 rounded-full bg-slate-900/95 hover:bg-slate-800 border border-white/20 text-slate-200 hover:text-white flex items-center justify-center shadow-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                >
+                  <ChevronLeft size={13} />
+                </button>
+              </div>
+            )}
+
+            <div
+              ref={barScrollerRef}
+              role="toolbar"
+              aria-label="Barra de poderes"
+              aria-orientation="horizontal"
+              {...({ focusgroup: 'toolbar' } as Record<string, string>)}
+              onKeyDown={handleToolbarKeyDown}
+              className="grid grid-flow-col auto-cols-[minmax(68px,1fr)] sm:auto-cols-[minmax(72px,1fr)] gap-1.5 overflow-x-auto no-scrollbar scroll-smooth snap-x snap-proximity scroll-px-6 py-1 px-0.5"
+            >
+              {visibleBarPowers.map((pid, idx) => {
+                const {
+                  p,
+                  isUsed,
+                  isActive,
+                  enoughEnergy,
+                  isDisabled,
+                  fenixNotReady,
+                  bombNotEnoughQuestions,
+                  duplaNotEnoughOptions,
+                  conflictWithMaxBet,
+                  effectiveCost,
+                  isFreeGrant,
+                  isZeusFree,
+                  isKrakenDiscount,
+                } = getPowerState(pid)
+                const shortLabel = SHORT_LABELS[pid] ?? p.label
+                const waitingForEnergy =
+                  !isUsed &&
+                  !disabledAll &&
+                  !fenixNotReady &&
+                  !bombNotEnoughQuestions &&
+                  !duplaNotEnoughOptions &&
+                  !conflictWithMaxBet &&
+                  !enoughEnergy
+                const artworkMuted =
+                  isUsed || disabledAll || fenixNotReady || bombNotEnoughQuestions || duplaNotEnoughOptions || conflictWithMaxBet
+                const hintSuffix = bombNotEnoughQuestions
+                  ? ' (requer 3+ questões restantes)'
+                  : duplaNotEnoughOptions
+                    ? ' (requer 2+ alternativas disponíveis)'
+                    : fenixNotReady
+                      ? ' (disponível após perder combo ≥ 2)'
+                      : conflictWithMaxBet
+                        ? ' (incompatível com poder ativo)'
+                        : isFreeGrant
+                          ? ' (poder gratuito concedido!)'
+                          : isZeusFree
+                            ? ' (Zeus: custo 0⚡!)'
+                            : isKrakenDiscount
+                              ? ` (Kraken: -1⚡ → ${effectiveCost}⚡)`
+                              : pid === 'fenix' && fenixRestoreStreak >= 2
+                                ? ` (restaura combo ${fenixRestoreStreak}×)`
+                                : ''
+
+                return (
+                  <motion.button
+                    key={pid}
+                    type="button"
+                    data-power-item=""
+                    aria-disabled={isDisabled}
+                    tabIndex={hasNativeFocusGroup ? undefined : idx === safeActiveToolbarIdx ? 0 : -1}
+                    onFocus={() => {
+                      if (!hasNativeFocusGroup) setActiveToolbarIdx(idx)
+                    }}
+                    whileHover={!isDisabled && !reducedMotion ? { y: -2, scale: 1.02 } : undefined}
+                    whileTap={!isDisabled && !reducedMotion ? { scale: 0.95 } : undefined}
+                    onClick={() => {
+                      if (isDisabled) return
+                      onActivate(pid)
+                    }}
+                    title={`${p.label} (${effectiveCost}⚡) — ${p.shortDesc}${hintSuffix}`}
+                    aria-label={`${p.label}, custo ${effectiveCost} de energia${isDisabled ? ', indisponível' : ''}. ${p.shortDesc}${hintSuffix}`}
+                    className={`group relative h-[54px] snap-start rounded-[13px] border px-1.5 py-1.5 flex flex-col items-center justify-between transition-all overflow-hidden focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2 ${
+                      isActive
+                        ? 'bg-gradient-to-b from-cyan-500/25 to-slate-900/95 border-cyan-300/85 shadow-[0_0_18px_rgba(34,211,238,0.35)]'
+                        : !isDisabled
+                          ? 'bg-slate-900/90 hover:bg-slate-800/95 border-white/18 hover:border-white/35 cursor-pointer'
+                          : isUsed
+                            ? 'bg-slate-950/55 border-emerald-500/20 opacity-45 cursor-not-allowed'
+                            : waitingForEnergy
+                              ? 'bg-slate-900/55 border-white/10 opacity-75 cursor-not-allowed'
+                              : 'bg-slate-950/55 border-white/8 opacity-40 saturate-50 cursor-not-allowed'
+                    }`}
+                    style={
+                      !isDisabled && !isActive
+                        ? {
+                            boxShadow: `0 6px 14px -8px ${p.glow}, inset 0 1px 0 rgba(255,255,255,0.14)`,
+                          }
+                        : waitingForEnergy
+                          ? {
+                              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)',
+                            }
+                          : undefined
+                    }
+                  >
+                    {/* Subtle ambient aura */}
+                    {(!isDisabled || waitingForEnergy) && (
+                      <div
+                        className={`absolute inset-0 transition-opacity pointer-events-none ${
+                          waitingForEnergy
+                            ? 'opacity-10'
+                            : 'opacity-20 group-hover:opacity-40'
+                        }`}
+                        style={{
+                          background: `radial-gradient(circle at 25% 20%, ${p.color}, transparent 75%)`,
+                        }}
+                      />
+                    )}
+
+                    {/* Active animated halo */}
+                    {isActive && !reducedMotion && (
+                      <motion.div
+                        animate={{ opacity: [0.35, 0.85, 0.35] }}
+                        transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+                        className="absolute inset-0 rounded-[13px] border border-cyan-300/80 pointer-events-none"
+                      />
+                    )}
+
+                    {/* Top Row: Clean Icon + Non-overlapping Cost/Status Pill */}
+                    <div className="relative z-10 w-full flex items-center justify-between gap-1">
+                      <div className="flex items-center justify-center group-hover:scale-105 transition-transform duration-200">
+                        <PowerArtwork
+                          id={pid}
+                          color={p.color}
+                          active={isActive}
+                          disabled={artworkMuted}
+                          size={18}
+                          reducedMotion={reducedMotion}
+                        />
+                      </div>
+
+                      {isActive ? (
+                        <span className="px-1.5 py-0.5 rounded-[5px] bg-cyan-400 text-slate-950 text-[8.5px] font-black uppercase leading-none shadow-sm">
+                          On
+                        </span>
+                      ) : isUsed ? (
+                        <span className="h-4 w-4 rounded-full bg-emerald-500/20 border border-emerald-400/45 flex items-center justify-center text-emerald-300">
+                          <Check size={9} strokeWidth={3} />
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] text-[9px] font-black leading-none tabular-nums border ${
+                            isFreeGrant
+                              ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-200'
+                              : isZeusFree
+                                ? 'bg-yellow-400/25 border-yellow-300/75 text-yellow-200'
+                                : isKrakenDiscount
+                                  ? 'bg-purple-500/25 border-purple-300/70 text-purple-200'
+                                  : enoughEnergy && (!limitReached || isFreeGrant)
+                                    ? 'bg-amber-400/18 border-amber-300/45 text-amber-200'
+                                    : 'bg-slate-950/75 border-white/12 text-slate-300'
+                          }`}
+                        >
+                          {!enoughEnergy && <Lock size={7.5} className="text-slate-400 shrink-0" />}
+                          {isFreeGrant ? '🎁0⚡' : `${effectiveCost}⚡`}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Bottom Row: Crisp 1-line label */}
+                    <span
+                      className={`relative z-10 w-full text-center text-[10px] font-extrabold leading-none tracking-tight truncate ${
+                        isActive
+                          ? 'text-cyan-100'
+                          : !isDisabled
+                            ? 'text-white'
+                            : waitingForEnergy
+                              ? 'text-slate-200'
+                              : 'text-slate-400'
+                      }`}
+                    >
+                      {shortLabel}
+                    </span>
+                  </motion.button>
+                )
+              })}
+            </div>
+
+            {scrollEdges.right && (
+              <div className="pointer-events-none absolute inset-y-0 right-0 z-20 w-8 rounded-r-[14px] bg-gradient-to-l from-slate-950/95 via-slate-950/70 to-transparent flex items-center justify-end pr-0.5">
+                <button
+                  type="button"
+                  onClick={() => scrollBarBy(1)}
+                  aria-label="Ver mais poderes"
+                  className="pointer-events-auto h-6 w-6 rounded-full bg-slate-900/95 hover:bg-slate-800 border border-white/20 text-slate-200 hover:text-white flex items-center justify-center shadow-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                >
+                  <ChevronRight size={13} />
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* RAIL VARIANT: Energy-Ordered 2-Column Desktop Sidebar */
+          <div className="grid grid-cols-2 gap-1.5">
+            {visibleBarPowers.map(pid => {
+              const {
+                p,
+                isUsed,
+                isActive,
+                enoughEnergy,
+                isDisabled,
+                fenixNotReady,
+                bombNotEnoughQuestions,
+                duplaNotEnoughOptions,
+                conflictWithMaxBet,
+                effectiveCost,
+                isFreeGrant,
+                isZeusFree,
+                isKrakenDiscount,
+              } = getPowerState(pid)
+              const waitingForEnergy =
+                !isUsed &&
+                !disabledAll &&
+                !fenixNotReady &&
+                !bombNotEnoughQuestions &&
+                !duplaNotEnoughOptions &&
+                !conflictWithMaxBet &&
+                !enoughEnergy
+              const artworkMuted =
+                isUsed || disabledAll || fenixNotReady || bombNotEnoughQuestions || duplaNotEnoughOptions || conflictWithMaxBet
+              const extraDesc = bombNotEnoughQuestions
+                ? 'Requer 3+ questões restantes'
+                : duplaNotEnoughOptions
+                  ? 'Requer 2+ opções livres'
+                  : fenixNotReady
+                    ? 'Requer perda de combo ≥ 2'
+                    : conflictWithMaxBet
+                      ? 'Incompatível com poder ativo'
+                      : isFreeGrant
+                        ? '🎁 Poder gratuito (0⚡)!'
+                        : isZeusFree
+                          ? '⚡ Zeus: custo 0⚡!'
+                          : isKrakenDiscount
+                            ? `🐙 Kraken: ${effectiveCost}⚡ (-1⚡)`
+                            : pid === 'fenix' && fenixRestoreStreak >= 2
+                              ? `Restaura combo ${fenixRestoreStreak}×!`
+                              : p.shortDesc
 
               return (
                 <motion.button
                   key={pid}
                   type="button"
                   disabled={isDisabled}
-                  whileHover={!isDisabled && !reducedMotion ? { y: -2, scale: 1.03 } : undefined}
-                  whileTap={!isDisabled && !reducedMotion ? { scale: 0.93 } : undefined}
+                  whileHover={!isDisabled && !reducedMotion ? { y: -2, scale: 1.02 } : undefined}
+                  whileTap={!isDisabled && !reducedMotion ? { scale: 0.96 } : undefined}
                   onClick={() => onActivate(pid)}
-                  title={`${p.label} (${p.cost}⚡) — ${p.shortDesc}${hintSuffix}`}
-                  aria-label={`${p.label}, custo ${p.cost} de energia. ${p.shortDesc}${hintSuffix}`}
-                  className={`group relative h-[58px] rounded-[14px] border px-1.5 pt-2 pb-1.5 flex flex-col items-center justify-between transition-all overflow-hidden ${
+                  title={`${p.label} (${effectiveCost}⚡): ${p.desc}`}
+                  className={`group relative rounded-[14px] border px-2.5 py-2 text-left transition-all overflow-hidden ${
                     isActive
-                      ? 'bg-gradient-to-b from-cyan-500/25 to-slate-900/95 border-cyan-300/85 shadow-[0_0_20px_rgba(34,211,238,0.35)]'
+                      ? 'bg-gradient-to-br from-cyan-500/20 to-slate-900/95 border-cyan-300/80 shadow-[0_0_18px_rgba(34,211,238,0.28)]'
                       : !isDisabled
-                        ? 'bg-slate-900/85 hover:bg-slate-800/95 border-white/15 hover:border-white/35 cursor-pointer'
+                        ? 'bg-slate-900/85 hover:bg-slate-800/95 border-white/15 hover:border-white/30 cursor-pointer'
                         : isUsed
                           ? 'bg-slate-950/55 border-emerald-500/20 opacity-45 cursor-not-allowed'
-                          : 'bg-slate-950/55 border-white/8 opacity-40 saturate-50 cursor-not-allowed'
+                          : waitingForEnergy
+                            ? 'bg-slate-900/55 border-white/10 opacity-75 cursor-not-allowed'
+                            : 'bg-slate-950/55 border-white/8 opacity-40 saturate-50 cursor-not-allowed'
                   }`}
                   style={
                     !isDisabled && !isActive
                       ? {
-                          boxShadow: `0 6px 16px -8px ${p.glow}, inset 0 1px 0 rgba(255,255,255,0.12)`,
+                          boxShadow: `0 6px 16px -8px ${p.glow}, inset 0 1px 0 rgba(255,255,255,0.1)`,
                         }
                       : undefined
                   }
                 >
-                  {/* Subtle top ambient aura */}
-                  {!isDisabled && (
+                  {(!isDisabled || waitingForEnergy) && (
                     <div
-                      className="absolute inset-0 opacity-20 group-hover:opacity-40 transition-opacity pointer-events-none"
+                      className={`absolute inset-0 transition-opacity pointer-events-none ${
+                        waitingForEnergy ? 'opacity-10' : 'opacity-15 group-hover:opacity-35'
+                      }`}
                       style={{
-                        background: `radial-gradient(circle at 50% 15%, ${p.color}, transparent 72%)`,
+                        background: `radial-gradient(circle at 20% 20%, ${p.color}, transparent 75%)`,
                       }}
                     />
                   )}
 
-                  {/* Active animated halo */}
-                  {isActive && !reducedMotion && (
-                    <motion.div
-                      animate={{ opacity: [0.35, 0.85, 0.35] }}
-                      transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
-                      className="absolute inset-0 rounded-[14px] border border-cyan-300/80 pointer-events-none"
-                    />
-                  )}
-
-                  {/* Top-right Cost / Status Micro-Pill */}
-                  <div className="absolute top-1 right-1 z-20">
-                    {isActive ? (
-                      <span className="px-1 py-0.5 rounded-[5px] bg-cyan-400 text-slate-950 text-[8px] font-black uppercase leading-none shadow-sm">
-                        On
-                      </span>
-                    ) : isUsed ? (
-                      <span className="h-3.5 w-3.5 rounded-full bg-emerald-500/20 border border-emerald-400/45 flex items-center justify-center text-emerald-300">
-                        <Check size={8} strokeWidth={3} />
-                      </span>
-                    ) : (
-                      <span
-                        className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded-[5px] text-[8.5px] font-black leading-none tabular-nums border ${
-                          enoughEnergy && !limitReached
-                            ? 'bg-amber-400/15 border-amber-300/40 text-amber-200'
-                            : 'bg-slate-900/85 border-white/10 text-slate-400'
-                        }`}
-                      >
-                        {!enoughEnergy && <Lock size={7} />}
-                        {p.cost}⚡
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Centered Expressive Icon */}
-                  <div className="relative z-10 flex items-center justify-center pt-0.5 group-hover:scale-110 transition-transform duration-200">
+                  <div className="relative z-10 flex items-center justify-between gap-1 mb-1">
                     <PowerArtwork
                       id={pid}
                       color={p.color}
                       active={isActive}
-                      disabled={isDisabled}
-                      size={22}
+                      disabled={artworkMuted}
+                      size={19}
                       reducedMotion={reducedMotion}
                     />
+
+                    {isActive ? (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] bg-cyan-400 text-slate-950 text-[9px] font-black uppercase">
+                        Ativo
+                      </span>
+                    ) : isUsed ? (
+                      <span className="h-4 w-4 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
+                        <Check size={10} strokeWidth={3} />
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] text-[10px] font-black tabular-nums border ${
+                          isFreeGrant
+                            ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-200'
+                            : isZeusFree
+                              ? 'bg-yellow-400/25 border-yellow-300/75 text-yellow-200'
+                              : isKrakenDiscount
+                                ? 'bg-purple-500/25 border-purple-300/70 text-purple-200'
+                                : enoughEnergy && !limitReached
+                                  ? 'bg-amber-400/15 border-amber-300/40 text-amber-200'
+                                  : 'bg-slate-900/80 border-white/10 text-slate-400'
+                        }`}
+                      >
+                        {!enoughEnergy && <Lock size={8} />}
+                        {isFreeGrant ? '🎁 0⚡' : `${effectiveCost}⚡`}
+                      </span>
+                    )}
                   </div>
 
-                  {/* Crisp 1-word label for instant recognition */}
-                  <span
-                    className={`relative z-10 w-full text-center text-[10px] font-extrabold leading-none tracking-tight truncate ${
-                      isActive ? 'text-cyan-100' : !isDisabled ? 'text-slate-100' : 'text-slate-400'
-                    }`}
-                  >
-                    {shortLabel}
-                  </span>
+                  <div className="relative z-10 text-[11px] font-extrabold text-slate-100 leading-tight truncate">
+                    {p.label}
+                  </div>
+                  <div className="relative z-10 text-[10px] text-slate-400 leading-tight truncate mt-0.5">
+                    {extraDesc}
+                  </div>
                 </motion.button>
               )
             })}
-          </div>
-        ) : (
-          /* RAIL VARIANT: Grouped & Animated Desktop Sidebar */
-          <div className="space-y-3">
-            {groupedPowers.map(group => (
-              <div key={group.id} className="space-y-1.5">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
-                  {group.label}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {group.items.map(pid => {
-                    const { p, isUsed, isActive, enoughEnergy, isDisabled, fenixNotReady, conflictWithMaxBet } =
-                      getPowerState(pid)
-                    const extraDesc = fenixNotReady
-                      ? 'Requer perda de combo ≥ 2'
-                      : conflictWithMaxBet
-                        ? 'Bloqueado pela Aposta Máxima'
-                        : pid === 'fenix' && fenixRestoreStreak >= 2
-                          ? `Restaura combo ${fenixRestoreStreak}×!`
-                          : p.shortDesc
-
-                    return (
-                      <motion.button
-                        key={pid}
-                        type="button"
-                        disabled={isDisabled}
-                        whileHover={!isDisabled && !reducedMotion ? { y: -2, scale: 1.02 } : undefined}
-                        whileTap={!isDisabled && !reducedMotion ? { scale: 0.96 } : undefined}
-                        onClick={() => onActivate(pid)}
-                        title={`${p.label} (${p.cost}⚡): ${p.desc}`}
-                        className={`group relative rounded-[14px] border px-2.5 py-2 text-left transition-all overflow-hidden ${
-                          isActive
-                            ? 'bg-gradient-to-br from-cyan-500/20 to-slate-900/95 border-cyan-300/80 shadow-[0_0_18px_rgba(34,211,238,0.28)]'
-                            : !isDisabled
-                              ? 'bg-slate-900/85 hover:bg-slate-800/95 border-white/15 hover:border-white/30 cursor-pointer'
-                              : isUsed
-                                ? 'bg-slate-950/55 border-emerald-500/20 opacity-45 cursor-not-allowed'
-                                : 'bg-slate-950/55 border-white/8 opacity-40 saturate-50 cursor-not-allowed'
-                        }`}
-                        style={
-                          !isDisabled && !isActive
-                            ? {
-                                boxShadow: `0 6px 16px -8px ${p.glow}, inset 0 1px 0 rgba(255,255,255,0.1)`,
-                              }
-                            : undefined
-                        }
-                      >
-                        {!isDisabled && (
-                          <div
-                            className="absolute inset-0 opacity-15 group-hover:opacity-35 transition-opacity pointer-events-none"
-                            style={{
-                              background: `radial-gradient(circle at 20% 20%, ${p.color}, transparent 75%)`,
-                            }}
-                          />
-                        )}
-
-                        <div className="relative z-10 flex items-center justify-between gap-1 mb-1">
-                          <PowerArtwork
-                            id={pid}
-                            color={p.color}
-                            active={isActive}
-                            disabled={isDisabled}
-                            size={19}
-                            reducedMotion={reducedMotion}
-                          />
-
-                          {isActive ? (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] bg-cyan-400 text-slate-950 text-[9px] font-black uppercase">
-                              Ativo
-                            </span>
-                          ) : isUsed ? (
-                            <span className="h-4 w-4 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
-                              <Check size={10} strokeWidth={3} />
-                            </span>
-                          ) : (
-                            <span
-                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[6px] text-[10px] font-black tabular-nums border ${
-                                enoughEnergy && !limitReached
-                                  ? 'bg-amber-400/15 border-amber-300/40 text-amber-200'
-                                  : 'bg-slate-900/80 border-white/10 text-slate-400'
-                              }`}
-                            >
-                              {!enoughEnergy && <Lock size={8} />}
-                              {p.cost}⚡
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="relative z-10 text-[11px] font-extrabold text-slate-100 leading-tight truncate">
-                          {p.label}
-                        </div>
-                        <div className="relative z-10 text-[10px] text-slate-400 leading-tight truncate mt-0.5">
-                          {extraDesc}
-                        </div>
-                      </motion.button>
-                    )
-                  })}
-                </div>
-              </div>
-            ))}
           </div>
         )}
       </div>
@@ -817,7 +1114,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                 <p className="text-[11px] text-slate-400">
                   Energia: <span className="text-amber-300 font-bold tabular-nums">{energy}/{MAX_ENERGY}⚡</span>
                   {' · '}
-                  Usados: <span className="text-violet-300 font-bold tabular-nums">{usedPowers.length}/{MAX_POWERS_PER_MATCH}</span>
+                  Usados: <span className="text-violet-300 font-bold tabular-nums">{usedPowers.length}/{effectiveMaxPowers}</span>
                 </p>
               </div>
               <button
@@ -831,16 +1128,38 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
             </div>
           </div>
 
-          {/* Categorized Powers List */}
+          {/* Energy-Ordered Powers List */}
           <div className="space-y-4">
-            {groupedPowers.map(group => (
+            {groupedPowersByEnergy.map(group => (
               <div key={group.id} className="space-y-2">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">
                   {group.label}
                 </div>
                 <div className="space-y-1.5">
                   {group.items.map(pid => {
-                    const { p, isUsed, isActive, enoughEnergy, isDisabled } = getPowerState(pid)
+                    const {
+                      p,
+                      isUsed,
+                      isActive,
+                      enoughEnergy,
+                      isDisabled,
+                      fenixNotReady,
+                      bombNotEnoughQuestions,
+                      duplaNotEnoughOptions,
+                      conflictWithMaxBet,
+                      effectiveCost,
+                      isFreeGrant,
+                    } = getPowerState(pid)
+                    const waitingForEnergy =
+                      !isUsed &&
+                      !disabledAll &&
+                      !fenixNotReady &&
+                      !bombNotEnoughQuestions &&
+                      !duplaNotEnoughOptions &&
+                      !conflictWithMaxBet &&
+                      !enoughEnergy
+                    const artworkMuted =
+                      isUsed || disabledAll || fenixNotReady || bombNotEnoughQuestions || duplaNotEnoughOptions || conflictWithMaxBet
 
                     return (
                       <button
@@ -856,7 +1175,9 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                             ? 'bg-cyan-500/15 border-cyan-300/75'
                             : !isDisabled
                               ? 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 hover:border-white/25 cursor-pointer'
-                              : 'bg-white/[0.02] border-white/5 opacity-45 cursor-not-allowed'
+                              : waitingForEnergy
+                                ? 'bg-white/[0.03] border-white/8 opacity-75 cursor-not-allowed'
+                                : 'bg-white/[0.02] border-white/5 opacity-45 cursor-not-allowed'
                         }`}
                       >
                         <div className="h-10 w-10 rounded-[12px] bg-slate-900/90 border border-white/12 flex items-center justify-center shrink-0">
@@ -864,7 +1185,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                             id={pid}
                             color={p.color}
                             active={isActive}
-                            disabled={isDisabled}
+                            disabled={artworkMuted}
                             size={22}
                             reducedMotion={reducedMotion}
                           />
@@ -893,13 +1214,15 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                           ) : (
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-1 rounded-[8px] text-[11px] font-black tabular-nums border ${
-                                enoughEnergy && !limitReached
-                                  ? 'bg-amber-400/15 border-amber-300/40 text-amber-200'
-                                  : 'bg-white/[0.03] border-white/10 text-slate-500'
+                                isFreeGrant
+                                  ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-200'
+                                  : enoughEnergy && !limitReached
+                                    ? 'bg-amber-400/15 border-amber-300/40 text-amber-200'
+                                    : 'bg-white/[0.03] border-white/10 text-slate-500'
                               }`}
                             >
                               {!enoughEnergy && <Lock size={10} />}
-                              {p.cost}⚡
+                              {isFreeGrant ? '🎁 0⚡' : `${effectiveCost}⚡`}
                             </span>
                           )}
                         </div>

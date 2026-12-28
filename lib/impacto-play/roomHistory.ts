@@ -84,6 +84,9 @@ export interface RoomQuestionParticipantAnswer {
   streakBonus: number
   comboMultiplier: number
   energyBurnBonus?: number
+  maxBetActive?: boolean
+  doubleChoiceActive?: boolean
+  bombaRelogioBonusPoints?: number
   powerUsed?: PlayPowerType
   shieldActivated?: boolean
 }
@@ -488,7 +491,11 @@ export function buildRoomHistoryDetail(params: {
     const p = entry.raw
     const prof = profileMap.get(entry.playerId)
     const stats = computePlayerMatchStats(p, totalQuestions)
-    const avatarCompose = entry.avatarCompose || prof?.avatarCompose || null
+    const baseCompose = entry.avatarCompose || prof?.avatarCompose || null
+    const avatarCompose =
+      baseCompose && mode !== 'classroom' && !baseCompose.passivePowers && prof?.avatarCompose?.passivePowers
+        ? { ...baseCompose, passivePowers: prof.avatarCompose.passivePowers }
+        : baseCompose
     const serie = String((avatarCompose as any)?.serie || prof?.serie || '')
     const className = formatCleanParticipantClass(p.class_name, prof?.turma, serie)
 
@@ -620,6 +627,9 @@ export function buildRoomHistoryDetail(params: {
           streakBonus: Number(ans.streakBonus || 0),
           comboMultiplier: Number(ans.comboMultiplier || 1),
           energyBurnBonus: ans.energyBurnBonus ? Number(ans.energyBurnBonus) : undefined,
+          maxBetActive: Boolean(ans.maxBetActive),
+          doubleChoiceActive: Boolean(ans.doubleChoiceActive),
+          bombaRelogioBonusPoints: ans.bombaRelogioBonusPoints ? Number(ans.bombaRelogioBonusPoints) : undefined,
           powerUsed: ans.powerUsed,
           shieldActivated: Boolean(ans.shieldActivated),
         }

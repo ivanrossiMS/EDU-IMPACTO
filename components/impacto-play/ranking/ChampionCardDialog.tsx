@@ -126,6 +126,7 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
               backgroundUrl={player.selected_background_url}
               borderUrl={player.selected_border_url}
               stickerUrls={player.equipped_sticker_urls}
+              passivePowerIds={player.equipped_passive_powers || []}
               size="xl"
               isFloating
               interactiveGlow

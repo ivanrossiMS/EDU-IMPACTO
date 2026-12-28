@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import {
   buildRoomHistoryDetail,
   type RoomParticipantProfileMeta,
@@ -15,12 +16,15 @@ async function loadProfilesMap(sb: any, playerIds: string[]) {
   const uniqueIds = Array.from(new Set(playerIds.filter(Boolean)))
   if (uniqueIds.length === 0) return profileMap
 
-  const { data: profs } = await sb
-    .from('play_profiles')
-    .select(
-      'player_id, turma, serie, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url, equipped_sticker_urls'
-    )
-    .in('player_id', uniqueIds)
+  const [{ data: profs }, passivesMap] = await Promise.all([
+    sb
+      .from('play_profiles')
+      .select(
+        'player_id, turma, serie, level, duel_wins, selected_avatar_url, selected_background_url, selected_border_url, equipped_sticker_urls'
+      )
+      .in('player_id', uniqueIds),
+    loadPlayerPassivesBatch(sb, uniqueIds),
+  ])
 
   for (const pr of profs || []) {
     profileMap.set(String(pr.player_id), {
@@ -33,6 +37,7 @@ async function loadProfilesMap(sb: any, playerIds: string[]) {
         backgroundUrl: pr.selected_background_url || undefined,
         borderUrl: pr.selected_border_url || undefined,
         stickerUrls: Array.isArray(pr.equipped_sticker_urls) ? pr.equipped_sticker_urls : [],
+        passivePowers: passivesMap.get(String(pr.player_id)) || [],
       },
     })
   }

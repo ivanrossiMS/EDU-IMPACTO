@@ -84,7 +84,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
   const soloHref = withPlayContext('/impacto-play/solo', alunoId)
 
   return (
-    <header className="play-card rounded-2xl sm:rounded-[2rem] p-4 sm:p-7 lg:p-8 relative overflow-hidden border border-white/15">
+    <header className="play-card rounded-2xl sm:rounded-[2rem] p-3 sm:p-7 lg:p-8 relative overflow-hidden border border-white/15">
       {/* Stadium Ambient Glows + Subtle Dot Matrix */}
       <div aria-hidden="true" className="play-arena-grid-bg pointer-events-none absolute inset-0 opacity-35" />
       <div
@@ -100,7 +100,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
         className="pointer-events-none absolute top-0 right-1/3 w-56 h-56 rounded-full bg-pink-500/14 blur-3xl"
       />
 
-      <div className="relative z-10 space-y-6">
+      <div className="relative z-10 space-y-3 sm:space-y-6">
         {/* Top Broadcast Bar: Live Badges + Primary Tab Switcher */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -186,21 +186,21 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
         </div>
 
         {/* Main Hero Grid */}
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-6">
           {/* Left: Emblem + Headline + Live Telemetry */}
-          <div className="space-y-4 min-w-0 flex-1">
-            <div className="flex items-start sm:items-center gap-4">
+          <div className="space-y-2.5 sm:space-y-4 min-w-0 flex-1">
+            <div className="flex items-center gap-3 sm:gap-4">
               <div className="relative shrink-0">
                 <div
                   aria-hidden="true"
-                  className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-cyan-400 flex items-center justify-center shadow-[0_0_32px_rgba(139,92,246,0.5)] border border-white/25"
+                  className="w-11 h-11 sm:w-16 sm:h-16 rounded-xl sm:rounded-2xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-cyan-400 flex items-center justify-center shadow-[0_0_32px_rgba(139,92,246,0.5)] border border-white/25"
                 >
-                  <Tv size={30} className="text-white drop-shadow" />
+                  <Tv className="w-5 h-5 sm:w-[30px] sm:h-[30px] text-white drop-shadow" />
                 </div>
                 {!reducedMotion && (
                   <span
                     aria-hidden="true"
-                    className="play-crown-float absolute -top-2 -right-2 w-6 h-6 rounded-full bg-slate-950 border border-cyan-400/60 flex items-center justify-center shadow-md"
+                    className="play-crown-float absolute -top-1.5 -right-1.5 sm:-top-2 sm:-right-2 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-slate-950 border border-cyan-400/60 flex items-center justify-center shadow-md"
                   >
                     <Sparkles size={12} className="text-cyan-300" />
                   </span>
@@ -208,10 +208,10 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
               </div>
 
               <div className="min-w-0">
-                <h1 className="text-2xl sm:text-4xl font-black text-white play-display leading-tight">
+                <h1 className="text-xl sm:text-4xl font-black text-white play-display leading-tight">
                   Arena <span className="play-text-gradient">Ao Vivo</span>
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl leading-relaxed">
+                <p className="text-[11px] sm:text-sm text-slate-300 mt-0.5 sm:mt-1 max-w-2xl leading-snug sm:leading-relaxed line-clamp-2 sm:line-clamp-none">
                   {isStaff
                     ? 'Entre em uma sala via PIN ou acompanhe as salas abertas na escola em tempo real.'
                     : 'Participe das batalhas em tempo real da escola! Entre na Arena Kahoot da turma com PIN ou desafie colegas em salas 1v1 e 2v2 com poderes táticos.'}
@@ -219,49 +219,38 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
               </div>
             </div>
 
-            {/* Live Lobby Telemetry Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 pt-1">
-              <div className="play-subcard rounded-2xl p-2.5 sm:px-3.5 sm:py-2.5 border border-violet-400/20">
-                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                  <Radio size={11} className="text-emerald-400" aria-hidden="true" /> Salas Abertas
+            {/* Live Lobby Telemetry Strip (compacta no mobile) */}
+            <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5 pt-0.5 sm:pt-1">
+              {[
+                { short: 'Salas', full: 'Salas Abertas', icon: Radio, iconCls: 'text-emerald-400', valCls: 'text-white', border: 'border-violet-400/15 sm:border-violet-400/20', value: totalRooms },
+                { short: 'Lousa', full: 'Lousa / Turma', icon: Tv, iconCls: 'text-cyan-300', valCls: 'text-cyan-300', border: 'border-cyan-400/15 sm:border-cyan-400/20', value: classroomCount },
+                { short: 'Duelos', full: 'Duelos 1v1 / 2v2', icon: Swords, iconCls: 'text-pink-300', valCls: 'text-pink-300', border: 'border-pink-400/15 sm:border-pink-400/20', value: duelRoomsCount },
+                { short: 'Lobby', full: 'No Lobby Agora', icon: Users, iconCls: 'text-emerald-300', valCls: 'text-emerald-300', border: 'border-emerald-400/15 sm:border-emerald-400/20', value: totalPlayersWaiting },
+              ].map(({ short, full, icon: Icon, iconCls, valCls, border, value }) => (
+                <div
+                  key={short}
+                  className={cn(
+                    'play-subcard rounded-xl sm:rounded-2xl px-1.5 py-1.5 sm:px-3.5 sm:py-2.5 border min-w-0 flex flex-col items-center sm:items-start text-center sm:text-left',
+                    border
+                  )}
+                >
+                  <div className={cn('text-sm sm:text-lg font-black leading-none tabular-nums order-1 sm:order-2 sm:mt-0.5 inline-flex items-center gap-1', valCls)}>
+                    <Icon size={11} className={cn('sm:hidden', iconCls)} aria-hidden="true" />
+                    <FormattedCounter value={value} />
+                  </div>
+                  <div className="order-2 sm:order-1 mt-1 sm:mt-0 max-w-full text-[9px] sm:text-[10px] font-bold sm:font-black uppercase tracking-wide sm:tracking-wider text-slate-400 flex items-center gap-1 truncate">
+                    <Icon size={11} className={cn('hidden sm:block shrink-0', iconCls)} aria-hidden="true" />
+                    <span className="truncate sm:hidden">{short}</span>
+                    <span className="truncate hidden sm:inline">{full}</span>
+                  </div>
                 </div>
-                <div className="text-lg font-black text-white mt-0.5">
-                  <FormattedCounter value={totalRooms} />
-                </div>
-              </div>
-
-              <div className="play-subcard rounded-2xl p-2.5 sm:px-3.5 sm:py-2.5 border border-cyan-400/20">
-                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                  <Tv size={11} className="text-cyan-300" aria-hidden="true" /> Lousa / Turma
-                </div>
-                <div className="text-lg font-black text-cyan-300 mt-0.5">
-                  <FormattedCounter value={classroomCount} />
-                </div>
-              </div>
-
-              <div className="play-subcard rounded-2xl p-2.5 sm:px-3.5 sm:py-2.5 border border-pink-400/20">
-                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                  <Swords size={11} className="text-pink-300" aria-hidden="true" /> Duelos 1v1 / 2v2
-                </div>
-                <div className="text-lg font-black text-pink-300 mt-0.5">
-                  <FormattedCounter value={duelRoomsCount} />
-                </div>
-              </div>
-
-              <div className="play-subcard rounded-2xl p-2.5 sm:px-3.5 sm:py-2.5 border border-emerald-400/20">
-                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                  <Users size={11} className="text-emerald-300" aria-hidden="true" /> No Lobby Agora
-                </div>
-                <div className="text-lg font-black text-emerald-300 mt-0.5">
-                  <FormattedCounter value={totalPlayersWaiting} />
-                </div>
-              </div>
+              ))}
             </div>
           </div>
 
           {/* Right: Player Badge + Action Command Panel (hidden for staff view) */}
           {!isStaff && (
-            <div className="w-full xl:w-[350px] shrink-0 rounded-3xl bg-slate-950/75 border border-violet-400/35 p-4 sm:p-5 space-y-4 shadow-[0_14px_40px_-16px_rgba(139,92,246,0.45)]">
+            <div className="hidden md:block w-full xl:w-[350px] shrink-0 rounded-3xl bg-slate-950/75 border border-violet-400/35 p-4 sm:p-5 space-y-4 shadow-[0_14px_40px_-16px_rgba(139,92,246,0.45)]">
               {profile ? (
                 <div className="flex items-center gap-3">
                   <AvatarComposer
@@ -269,6 +258,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
                     backgroundUrl={profile.selected_background_url}
                     borderUrl={profile.selected_border_url}
                     stickerUrls={profile.equipped_sticker_urls}
+                    passivePowerIds={profile.equipped_passive_powers || []}
                     size="xs"
                     animate={false}
                   />

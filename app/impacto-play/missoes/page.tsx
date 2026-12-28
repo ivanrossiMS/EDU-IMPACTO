@@ -238,6 +238,7 @@ function MissoesInner() {
                   backgroundUrl: prof.selected_background_url,
                   borderUrl: prof.selected_border_url,
                   stickerUrls: prof.equipped_sticker_urls,
+                  passivePowers: prof.equipped_passive_powers || [],
                 }
               : null,
             source: 'mission',

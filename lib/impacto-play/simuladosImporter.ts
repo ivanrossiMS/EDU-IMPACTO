@@ -667,13 +667,14 @@ export function extractNormalizedSimuladoQuestionsFromList(
 
 export function computeSafeEliminateOptionIds(
   options: Array<{ id: string; isCorrect?: boolean }>,
-  excludeOptionIds: unknown[] = []
+  excludeOptionIds: unknown[] = [],
+  desiredCount = 2
 ): string[] {
   const excluded = new Set((Array.isArray(excludeOptionIds) ? excludeOptionIds : []).map(String))
   const availableWrongs = (Array.isArray(options) ? options : []).filter(
     o => !o.isCorrect && !excluded.has(String(o.id))
   )
   // Garante que sempre reste pelo menos 1 alternativa incorreta ao lado da correta
-  const maxToRemove = Math.min(2, Math.max(0, availableWrongs.length - 1))
+  const maxToRemove = Math.min(Math.max(1, desiredCount), Math.max(0, availableWrongs.length - 1))
   return availableWrongs.slice(0, maxToRemove).map(o => String(o.id))
 }

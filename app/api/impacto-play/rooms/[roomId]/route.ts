@@ -4,7 +4,11 @@ import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { isPassiveAllowedInMode } from '@/lib/impacto-play/passivePowers'
+import { loadMatchPassiveRuntime } from '@/lib/impacto-play/passivePowersServer'
+import { loadTimeBombRuntime } from '@/lib/impacto-play/timeBombServer'
 import { resolveLowestGradeFromSeries, sanitizeRoomForClient } from '@/lib/impacto-play/roomBalancing'
+import { capEquippedStickers } from '@/lib/impacto-play/playConfig'
 
 export const dynamic = 'force-dynamic'
 
@@ -105,15 +109,40 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
         }
       }
     }
-    const enrichedPlayers = (players || []).map((p: any) => ({
-      ...p,
-      player_serie: p.avatar_compose?.serie || serieByPlayer.get(String(p.player_id)) || '',
-    }))
+    const isClassroomMode = room.mode === 'classroom'
+    const enrichedPlayers = (players || []).map((p: any) => {
+      const compose = p.avatar_compose && typeof p.avatar_compose === 'object' ? { ...p.avatar_compose } : null
+      if (compose && isClassroomMode) {
+        compose.passivePowers = []
+      }
+      return {
+        ...p,
+        avatar_compose: compose,
+        player_serie: p.avatar_compose?.serie || serieByPlayer.get(String(p.player_id)) || '',
+      }
+    })
 
-    const [powerConfig, cfg] = await Promise.all([
+    const [powerConfig, cfg, passiveRuntime, timeBombState] = await Promise.all([
       loadMatchPowerConfig(sb, room, room.mode),
       getImpactoPlayConfig(),
+      !actor.isStaff && isPassiveAllowedInMode(room.mode)
+        ? loadMatchPassiveRuntime(sb, { matchId: room.id, playerId: actor.playerId, mode: room.mode })
+        : Promise.resolve({ activePassives: [], state: null }),
+      !actor.isStaff
+        ? loadTimeBombRuntime(sb, room.id, actor.playerId)
+        : Promise.resolve(null),
     ])
+
+    const finalPlayers = enrichedPlayers.map((p: any) => {
+      if (!p.avatar_compose || typeof p.avatar_compose !== 'object') return p
+      return {
+        ...p,
+        avatar_compose: {
+          ...p.avatar_compose,
+          stickerUrls: capEquippedStickers(p.avatar_compose.stickerUrls, cfg.rules.maxEquippedStickers),
+        },
+      }
+    })
 
     return NextResponse.json({
       room: sanitizeRoomForClient({
@@ -125,11 +154,17 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       isStaff: actor.isStaff,
       myPlayerId: actor.playerId,
       myProfileTelemetry,
-      players: enrichedPlayers,
+      myActivePassives: passiveRuntime.activePassives,
+      myPassiveState: passiveRuntime.state,
+      myTimeBombState: timeBombState,
+      players: finalPlayers,
       questions: sanitizedQs,
       hasReserve: (rawQs || []).length > total,
       answerDistribution,
+      maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
       powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
+      passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+      powerCosts: cfg.rules.powerCosts,
       serverNow: new Date().toISOString(),
     })
   } catch (err: any) {
@@ -170,7 +205,7 @@ export async function DELETE(request: NextRequest, ctx: RouteContext<'/api/impac
         sb
           .from('play_ai_logs')
           .delete()
-          .in('feature', ['match_power_config', 'room_freeze_power'])
+          .in('feature', ['match_power_config', 'room_freeze_power', 'room_power_anim_pause'])
           .eq('model', String(roomId)),
       ])
       return NextResponse.json({ ok: true, cancelled: true })

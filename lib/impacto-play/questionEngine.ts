@@ -1,4 +1,5 @@
 import { GoogleGenAI, Schema, ThinkingLevel, Type } from '@google/genai'
+import { after } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { getImpactoPlayGeminiApiKey } from './playAiSecrets'
 import { createDefaultAiBehaviorConfig, type PlayAiBehaviorConfig } from './playConfig'
@@ -28,6 +29,7 @@ import {
   gradeToYear,
   isNearDuplicateQuestion,
   isSemanticEmbeddingDuplicate,
+  areConceptsSimilar,
   isSimuladoQuestionRow,
   normalizeQuestionFingerprint,
   selectQuestionsFromPool,
@@ -115,6 +117,25 @@ const THEME_LABELS: Record<string, string> = {
 }
 
 const GEMINI_QUESTION_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'] as const
+
+const DIVERSITY_ANGLES = [
+  'situações do cotidiano e da escola',
+  'curiosidades surpreendentes da natureza e dos animais',
+  'tecnologia, inventos e descobertas',
+  'personagens e fatos históricos marcantes',
+  'lugares, países e paisagens do mundo',
+  'corpo humano, saúde e esportes',
+  'arte, música, festas e cultura brasileira',
+  'espaço, clima e fenômenos naturais',
+  'sustentabilidade e meio ambiente',
+  'comparar, estimar e raciocinar com dados',
+  'alimentos, profissões e economia do dia a dia',
+  'idiomas, símbolos e curiosidades de palavras',
+]
+
+/** Hard safety rails (not the day-to-day limiter): protects cost without starving students of fresh questions. */
+const AI_BATCH_CAP_PER_PLAYER_24H = 40
+const AI_BATCH_CAP_GLOBAL_24H = 500
 
 export interface GeneratedQuestionDraft {
   questionText: string
@@ -231,9 +252,9 @@ export async function generateQuestionsWithGeminiDetailed(params: {
         })
 
   const avoidSnippets = (params.recentQuestions || [])
-    .map(q => cleanRichHtmlToText(q).slice(0, 95))
+    .map(q => cleanRichHtmlToText(q).slice(0, 80))
     .filter(Boolean)
-    .slice(-14)
+    .slice(-45)
 
   const avoidBlock =
     avoidSnippets.length > 0
@@ -244,7 +265,7 @@ export async function generateQuestionsWithGeminiDetailed(params: {
 
   const avoidConceptList = Array.from(
     new Set([...(params.avoidConcepts || []), ...subtopicSuggestion.avoidConcepts].filter(Boolean))
-  ).slice(0, 8)
+  ).slice(0, 160)
 
   const subtopicBlock =
     subtopicSuggestion.chosen.length > 0
@@ -253,8 +274,15 @@ export async function generateQuestionsWithGeminiDetailed(params: {
 
   const forbiddenConceptsBlock =
     avoidConceptList.length > 0
-      ? `\n- Evite repetir os conceitos já saturados recentemente: ${avoidConceptList.join(', ')}.`
+      ? `\n- PROIBIDO criar questões sobre estes conceitos (já existem no banco; qualquer variação de enunciado do mesmo conceito conta como repetição): ${avoidConceptList.join(', ')}.`
       : ''
+
+  const needsAngleSteering = themeKey === 'conhecimentos_gerais' || themeKey === 'aleatorio'
+  const angleBlock = needsAngleSteering
+    ? `\n- Ângulos obrigatórios para esta rodada (distribua as questões entre eles): ${shuffleArray(DIVERSITY_ANGLES)
+        .slice(0, 5)
+        .join('; ')}.`
+    : ''
 
   const schema: Schema = {
     type: Type.OBJECT,
@@ -301,7 +329,7 @@ export async function generateQuestionsWithGeminiDetailed(params: {
   const prompt = `Crie exatamente ${params.count} questões inéditas estilo quiz educacional rápido (30s por pergunta) em Português do Brasil.
 - Tema: ${themeLabel}
 - Série/Turma alvo: ${gradeLabel}${params.participantGrades ? `\n- Turma(s) dos participantes: ${params.participantGrades}` : ''}
-- Dificuldade calibrada para a série: ${diffLabel}${subtopicBlock}${forbiddenConceptsBlock}
+- Dificuldade calibrada para a série: ${diffLabel}${subtopicBlock}${forbiddenConceptsBlock}${angleBlock}
 Regras de linguagem, comportamento da IA, clareza e legibilidade:
 - ${readabilityRules}
 - Varie os assuntos e o nível cognitivo (bloomLevel: "remember" | "understand" | "apply" | "analyze"), sem duas questões sobre o mesmo conceito ou com a mesma resposta.
@@ -328,7 +356,7 @@ Regras de linguagem, comportamento da IA, clareza e legibilidade:
       const parsed = JSON.parse(raw)
       const list = Array.isArray(parsed.questions) ? parsed.questions : []
 
-      const usedConceptInBatch = new Set<string>()
+      const usedConceptInBatch: string[] = []
       const usedAnswerInBatch = new Set<string>()
 
       const normalized: GeneratedQuestionDraft[] = list
@@ -355,9 +383,9 @@ Regras de linguagem, comportamento da IA, clareza e legibilidade:
 
           const conceptTag = normalizeConceptTag(q.conceptTag || q.subtopic)
           const ansNorm = normalizeTargetAnswer(opts)
-          if (conceptTag && usedConceptInBatch.has(conceptTag)) return null
+          if (conceptTag && usedConceptInBatch.some(c => areConceptsSimilar(c, conceptTag))) return null
           if (ansNorm && usedAnswerInBatch.has(ansNorm)) return null
-          if (conceptTag) usedConceptInBatch.add(conceptTag)
+          if (conceptTag) usedConceptInBatch.push(conceptTag)
           if (ansNorm) usedAnswerInBatch.add(ansNorm)
 
           return {
@@ -978,6 +1006,440 @@ async function resolveThemedAdaptiveDifficulty(params: {
   return baseDifficulty
 }
 
+// ─── Supply-side engine: dedupe corpus, AI budget, persistence and background replenishment ───
+
+interface CorpusRow {
+  id: string
+  question_text: string
+  concept_tag?: string | null
+  target_answer_norm?: string | null
+  difficulty?: string | null
+  options?: any
+  question_images?: any
+  embedding?: number[] | null
+}
+
+interface DedupeCorpus {
+  rows: CorpusRow[]
+  fingerprints: Set<string>
+  tokenSets: Array<Set<string>>
+  embeddings: number[][]
+  concepts: string[]
+  answers: Array<{ ans: string; tokens: Set<string> }>
+  stems: string[]
+  difficultyCounts: Record<PlayDifficulty, number>
+}
+
+function stemTokenSet(text: string): Set<string> {
+  return new Set(
+    normalizeQuestionFingerprint(text)
+      .split(' ')
+      .filter(t => t.length >= 3)
+  )
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0
+  let overlap = 0
+  for (const t of a) if (b.has(t)) overlap++
+  return overlap / (a.size + b.size - overlap)
+}
+
+function emptyCorpus(): DedupeCorpus {
+  return {
+    rows: [],
+    fingerprints: new Set(),
+    tokenSets: [],
+    embeddings: [],
+    concepts: [],
+    answers: [],
+    stems: [],
+    difficultyCounts: { easy: 0, medium: 0, hard: 0 },
+  }
+}
+
+function addToCorpus(
+  corpus: DedupeCorpus,
+  entry: {
+    text: string
+    conceptTag?: string | null
+    answerNorm?: string | null
+    difficulty?: string | null
+    embedding?: number[] | null
+  }
+) {
+  const fp = normalizeQuestionFingerprint(entry.text)
+  if (fp) corpus.fingerprints.add(fp)
+  const toks = stemTokenSet(entry.text)
+  if (toks.size >= 4) corpus.tokenSets.push(toks)
+  if (Array.isArray(entry.embedding) && entry.embedding.length > 0) corpus.embeddings.push(entry.embedding)
+  const tag = String(entry.conceptTag || '').trim().toLowerCase()
+  if (tag) corpus.concepts.push(tag)
+  const ans = String(entry.answerNorm || '').trim()
+  if (ans) corpus.answers.push({ ans, tokens: toks })
+  const snippet = cleanRichHtmlToText(entry.text).slice(0, 80)
+  if (snippet) corpus.stems.push(snippet)
+  const d = entry.difficulty as PlayDifficulty
+  if (d === 'easy' || d === 'medium' || d === 'hard') corpus.difficultyCounts[d]++
+}
+
+function correctOptionText(options: any, questionImages?: any): string {
+  try {
+    const unpacked = unpackOptionsAndQuestionImages(options, questionImages)
+    return unpacked.options.find(o => o.isCorrect)?.text || ''
+  } catch {
+    return ''
+  }
+}
+
+/** Whole theme/grade-band bank (lean columns) used ONLY to prevent near-duplicates and steer the AI prompt. */
+async function fetchDedupeCorpus(sb: any, theme: string, gradeYear: number): Promise<DedupeCorpus> {
+  const corpus = emptyCorpus()
+  const bounds = getSafeGradeCycleBounds(gradeYear)
+
+  const run = async (cols: string) => {
+    let q = sb
+      .from('play_question_bank')
+      .select(cols)
+      .eq('is_active', true)
+      .lte('grade_min', bounds.max)
+      .gte('grade_max', bounds.min)
+      .order('created_at', { ascending: false })
+      .limit(2000)
+    if (theme === 'aleatorio') {
+      q = q.neq('theme', 'simulados').neq('origin', 'simulados').is('simulado_questao_id', null)
+    } else if (theme === 'simulados') {
+      q = q.or('theme.eq.simulados,origin.eq.simulados,origin.eq.manual,origin.eq.teacher')
+    } else {
+      q = q.eq('theme', theme)
+    }
+    return q
+  }
+
+  let res = await run('id, question_text, difficulty, options, question_images, concept_tag, target_answer_norm, embedding')
+  if (res.error) res = await run('id, question_text, difficulty, options, question_images')
+
+  const rows: CorpusRow[] = Array.isArray(res.data) ? res.data : []
+  corpus.rows = rows
+  // oldest → newest so that "stems.slice(-N)" keeps the most recent
+  for (const r of [...rows].reverse()) {
+    addToCorpus(corpus, {
+      text: r.question_text,
+      conceptTag: r.concept_tag,
+      answerNorm: r.target_answer_norm,
+      difficulty: r.difficulty,
+      embedding: r.embedding,
+    })
+  }
+  return corpus
+}
+
+/** Lazily embeds legacy bank rows so semantic duplicate detection becomes effective without manual backfills. */
+async function backfillCorpusEmbeddings(
+  sb: any,
+  ai: GoogleGenAI,
+  corpus: DedupeCorpus,
+  limit: number
+): Promise<number> {
+  const missing = corpus.rows.filter(r => !Array.isArray(r.embedding) || r.embedding.length === 0).slice(0, limit)
+  let done = 0
+  for (let i = 0; i < missing.length; i += 8) {
+    const chunk = missing.slice(i, i + 8)
+    await Promise.all(
+      chunk.map(async row => {
+        const vec = await generateQuestionEmbedding(
+          ai,
+          `${row.question_text} | ${correctOptionText(row.options, row.question_images)}`
+        )
+        if (!vec) return
+        const { error } = await sb.from('play_question_bank').update({ embedding: vec }).eq('id', row.id)
+        if (!error) {
+          row.embedding = vec
+          corpus.embeddings.push(vec)
+          done++
+        }
+      })
+    )
+  }
+  return done
+}
+
+function isDraftDuplicate(draft: GeneratedQuestionDraft, corpus: DedupeCorpus, vec: number[] | null): boolean {
+  if (isNearDuplicateQuestion(draft.questionText, corpus.fingerprints, corpus.tokenSets)) return true
+
+  const tag = String(draft.conceptTag || '').trim().toLowerCase()
+  if (tag && corpus.concepts.some(c => areConceptsSimilar(c, tag))) return true
+
+  const ansNorm = normalizeTargetAnswer(draft.options)
+  if (ansNorm) {
+    const toks = stemTokenSet(draft.questionText)
+    for (const a of corpus.answers) {
+      if (a.ans === ansNorm && jaccard(toks, a.tokens) >= 0.3) return true
+    }
+  }
+
+  if (vec && isSemanticEmbeddingDuplicate(vec, corpus.embeddings, 0.85)) return true
+  return false
+}
+
+async function checkAiBudget(sb: any, playerId?: string): Promise<boolean> {
+  try {
+    const since = new Date(Date.now() - 86_400_000).toISOString()
+    const base = () =>
+      sb
+        .from('play_ai_logs')
+        .select('id', { count: 'exact', head: true })
+        .eq('feature', 'generate_questions')
+        .eq('success', true)
+        .gte('created_at', since)
+    const [globalRes, mineRes] = await Promise.all([
+      base(),
+      playerId ? base().eq('player_id', playerId) : Promise.resolve({ count: 0 }),
+    ])
+    return (globalRes.count || 0) < AI_BATCH_CAP_GLOBAL_24H && (mineRes.count || 0) < AI_BATCH_CAP_PER_PLAYER_24H
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Dedupes (lexical + concept + answer + semantic) and persists AI drafts into the bank.
+ * Mutates `corpus` so consecutive batches in the same request keep deduping against each other.
+ */
+async function persistGeneratedDrafts(params: {
+  sb: any
+  drafts: GeneratedQuestionDraft[]
+  corpus: DedupeCorpus
+  theme: string
+  difficulty: PlayDifficulty
+  gradeYear: number
+  subtopicFallback?: string | null
+  createdBy?: string | null
+}): Promise<{ inserted: BankQuestionCandidate[]; rejected: number }> {
+  const { sb, drafts, corpus, theme, difficulty, gradeYear } = params
+  const bounds = getSafeGradeCycleBounds(gradeYear)
+  const gradeMin = Math.max(bounds.min, gradeYear - 1)
+  const gradeMax = Math.min(bounds.max, gradeYear + 1)
+
+  const apiKey = await getImpactoPlayGeminiApiKey()
+  const aiClient = apiKey ? new GoogleGenAI({ apiKey }) : null
+
+  // Embed every draft (cheap, parallel) so semantic dedupe works even while the bank has no embeddings yet.
+  const vectors = await Promise.all(
+    drafts.map(d =>
+      aiClient
+        ? generateQuestionEmbedding(aiClient, `${d.questionText} | ${d.options.find(o => o.isCorrect)?.text || ''}`)
+        : Promise.resolve(null)
+    )
+  )
+
+  const inserted: BankQuestionCandidate[] = []
+  let rejected = 0
+
+  for (let i = 0; i < drafts.length; i++) {
+    const gq = drafts[i]
+    const vec = vectors[i]
+    if (isDraftDuplicate(gq, corpus, vec)) {
+      rejected++
+      continue
+    }
+
+    const audit = evaluateQuestionReadability({
+      questionText: gq.questionText,
+      options: gq.options,
+      gradeMin,
+      gradeMax,
+    })
+    const targetAnswerNorm = normalizeTargetAnswer(gq.options)
+    const baseInsert = {
+      theme,
+      subtopic: gq.subtopic || params.subtopicFallback || null,
+      grade_min: gradeMin,
+      grade_max: gradeMax,
+      difficulty,
+      question_text: gq.questionText,
+      options: gq.options,
+      hint: gq.hint,
+      explanation: gq.explanation,
+      origin: 'ai',
+      created_by: params.createdBy || null,
+      is_active: true,
+    }
+
+    let insRes = await sb
+      .from('play_question_bank')
+      .upsert(
+        {
+          ...baseInsert,
+          concept_tag: gq.conceptTag || null,
+          target_answer_norm: targetAnswerNorm || null,
+          bloom_level: gq.bloomLevel || 'understand',
+          grade_verified: true,
+          is_concise: audit.isConcise,
+          ...(vec ? { embedding: vec } : {}),
+        },
+        { onConflict: 'question_text' }
+      )
+      .select(EXTENDED_BANK_SELECT)
+      .single()
+
+    if (insRes.error) {
+      insRes = await sb
+        .from('play_question_bank')
+        .upsert(baseInsert, { onConflict: 'question_text' })
+        .select(BASE_BANK_SELECT)
+        .single()
+    }
+
+    const saved = insRes.data
+    if (!saved?.id) continue
+
+    addToCorpus(corpus, {
+      text: gq.questionText,
+      conceptTag: gq.conceptTag,
+      answerNorm: targetAnswerNorm,
+      difficulty,
+      embedding: vec,
+    })
+    inserted.push({ ...saved, options: gq.options, embedding: vec ?? saved.embedding ?? null } as BankQuestionCandidate)
+  }
+
+  return { inserted, rejected }
+}
+
+const replenishState = new Map<string, { runningSince: number; lastRunMs: number }>()
+
+/**
+ * Background top-up of the shared bank for a theme + grade band.
+ * Keeps a healthy stock of NEW questions ahead of student demand, so matches rarely wait on (or run out of) AI.
+ */
+export async function replenishQuestionBank(params: {
+  theme: PlayTheme | string
+  gradeYear: number
+  gradeLabel?: string
+  batchSize?: number
+}): Promise<{ saved: number; rejected: number; embeddedBackfill: number; skipped?: string }> {
+  const key = `${params.theme}|${Math.round(params.gradeYear)}`
+  const now = Date.now()
+  const st = replenishState.get(key)
+  if (st && (now - st.runningSince < 180_000 || now - st.lastRunMs < 120_000)) {
+    return { saved: 0, rejected: 0, embeddedBackfill: 0, skipped: 'cooldown' }
+  }
+  replenishState.set(key, { runningSince: now, lastRunMs: st?.lastRunMs || 0 })
+
+  try {
+    const sb = getAdminClient()
+    if (!(await checkAiBudget(sb))) {
+      return { saved: 0, rejected: 0, embeddedBackfill: 0, skipped: 'budget' }
+    }
+
+    const corpus = await fetchDedupeCorpus(sb, String(params.theme), params.gradeYear)
+
+    const apiKey = await getImpactoPlayGeminiApiKey()
+    let embeddedBackfill = 0
+    if (apiKey) {
+      embeddedBackfill = await backfillCorpusEmbeddings(sb, new GoogleGenAI({ apiKey }), corpus, 40)
+    }
+
+    // Balance difficulty: fill the level this theme/grade band has the least of.
+    const levels: PlayDifficulty[] = ['medium', 'easy', 'hard']
+    const difficulty = levels.reduce((best, lvl) =>
+      corpus.difficultyCounts[lvl] < corpus.difficultyCounts[best] ? lvl : best
+    )
+
+    const gen = await generateQuestionsWithGeminiDetailed({
+      theme: params.theme,
+      difficulty,
+      count: Math.min(14, Math.max(6, params.batchSize || 12)),
+      grade: params.gradeLabel,
+      recentQuestions: corpus.stems.slice(-45),
+      avoidConcepts: corpus.concepts.slice(-160),
+      playerId: 'bank-replenish',
+    })
+    if (gen.usedFallback) {
+      return { saved: 0, rejected: 0, embeddedBackfill, skipped: gen.error || 'ai-unavailable' }
+    }
+
+    const { inserted, rejected } = await persistGeneratedDrafts({
+      sb,
+      drafts: gen.questions,
+      corpus,
+      theme: String(params.theme),
+      difficulty,
+      gradeYear: params.gradeYear,
+    })
+    return { saved: inserted.length, rejected, embeddedBackfill }
+  } catch (err: any) {
+    return { saved: 0, rejected: 0, embeddedBackfill: 0, skipped: String(err?.message || 'error').slice(0, 120) }
+  } finally {
+    replenishState.set(key, { runningSince: 0, lastRunMs: Date.now() })
+  }
+}
+
+function scheduleBankReplenish(params: Parameters<typeof replenishQuestionBank>[0]) {
+  const job = () =>
+    replenishQuestionBank(params).then(
+      () => {},
+      () => {}
+    )
+  try {
+    after(job)
+  } catch {
+    // Outside a request scope (scripts/tests): best-effort fire-and-forget
+    void job()
+  }
+}
+
+/**
+ * Records that these questions were SHOWN to the students (seen_count = 0 until they actually answer),
+ * so abandoned/expired matches no longer make the same questions look "new" again.
+ * Existing rows (mastery, streaks, review dates) are never touched.
+ */
+async function markQuestionsServed(params: {
+  sb: any
+  playerIds: string[]
+  rows: BankQuestionCandidate[]
+  theme: string
+}) {
+  const { sb, rows } = params
+  const playerIds = Array.from(new Set(params.playerIds.filter(Boolean)))
+  if (playerIds.length === 0 || rows.length === 0) return
+  const nowIso = new Date().toISOString()
+  const reviewIso = new Date(Date.now() + 2 * 86_400_000).toISOString()
+
+  await Promise.allSettled(
+    playerIds.map(async playerId => {
+      const full = rows.map(r => ({
+        player_id: playerId,
+        question_id: r.id,
+        theme: params.theme || r.theme || 'aleatorio',
+        was_correct: null,
+        seen_at: nowIso,
+        seen_count: 0,
+        next_review_at: reviewIso,
+        concept_tag: r.concept_tag || null,
+      }))
+      const res = await sb
+        .from('play_student_question_history')
+        .upsert(full, { onConflict: 'player_id,question_id', ignoreDuplicates: true })
+      if (res?.error) {
+        await sb
+          .from('play_student_question_history')
+          .upsert(
+            rows.map(r => ({
+              player_id: playerId,
+              question_id: r.id,
+              theme: params.theme || r.theme || 'aleatorio',
+              was_correct: null,
+              seen_at: nowIso,
+            })),
+            { onConflict: 'player_id,question_id', ignoreDuplicates: true }
+          )
+      }
+    })
+  )
+}
+
 export async function getQuestionsForMatch(params: {
   theme: PlayTheme
   difficulty: PlayDifficulty
@@ -1103,144 +1565,50 @@ export async function getQuestionsForMatch(params: {
     }
   }
 
-  // 5. Generate only the missing deficit via Gemini AI when genuinely needed
-  const missingForMatch = Math.max(0, params.count - selectedRows.length)
+  // 5. Generate the missing deficit via Gemini (up to 2 attempts). The AI budget is only a safety rail:
+  //    running out of fresh questions is worse for students than a few extra cheap flash-lite calls.
   let generatedUsedCount = 0
+  let generatedSavedCount = 0
+  let dedupeCorpus: DedupeCorpus | null = null
 
-  if (missingForMatch > 0 && selection.shouldCallAi) {
-    let allowAiCall = true
-    if (params.mode !== 'classroom' && params.playerId) {
-      const oneDayAgo = new Date(Date.now() - 86_400_000).toISOString()
-      const { count: todayAiBatches } = await sb
-        .from('play_ai_logs')
-        .select('id', { count: 'exact', head: true })
-        .eq('feature', 'generate_questions')
-        .eq('player_id', params.playerId)
-        .eq('success', true)
-        .gte('created_at', oneDayAgo)
-      if ((todayAiBatches || 0) >= 12) {
-        allowAiCall = false
-      }
-    }
+  if (selectedRows.length < params.count && selection.shouldCallAi) {
+    const allowAiCall = await checkAiBudget(sb, params.mode !== 'classroom' ? params.playerId : undefined)
 
     if (allowAiCall) {
-      const batchToGenerate = cleanTopic
-        ? Math.min(10, Math.max(missingForMatch, 4))
-        : selection.eligiblePoolSize < 20
-          ? Math.min(10, Math.max(missingForMatch, 6))
-          : Math.min(10, Math.max(missingForMatch, 4))
+      dedupeCorpus = await fetchDedupeCorpus(sb, params.theme, gradeYear).catch(() => emptyCorpus())
+      // Selected-but-not-yet-persisted-in-corpus items are already part of the bank corpus.
 
-      const recentConcepts = Array.from(
-        new Set([
-          ...selectedRows.map(r => r.concept_tag || r.subtopic || '').filter(Boolean),
-          ...Array.from(historyRes.historyByQuestionId.values())
-            .map(h => h.conceptTag || '')
-            .filter(Boolean),
-        ])
-      ).slice(0, 10)
+      for (let attempt = 0; attempt < 2 && selectedRows.length < params.count; attempt++) {
+        const missingNow = params.count - selectedRows.length
+        const batchToGenerate = Math.min(10, Math.max(missingNow + 2, cleanTopic ? 4 : 6))
 
-      const aiResult = await generateQuestionsWithGeminiDetailed({
-        theme: cleanTopic ? `${params.theme} — Tópico específico: ${cleanTopic}` : params.theme,
-        difficulty: effectiveDifficulty,
-        count: batchToGenerate,
-        grade: parsedGrade.isExplicit ? parsedGrade.label : params.grade,
-        participantGrades: params.participantGrades || params.turmaNome || undefined,
-        recentQuestions: [
-          ...selectedRows.map(r => r.question_text),
-          ...pool.slice(0, 12).map(r => r.question_text),
-        ],
-        avoidConcepts: recentConcepts,
-        playerId: params.playerId,
-      })
+        const aiResult = await generateQuestionsWithGeminiDetailed({
+          theme: cleanTopic ? `${params.theme} — Tópico específico: ${cleanTopic}` : params.theme,
+          difficulty: effectiveDifficulty,
+          count: batchToGenerate,
+          grade: parsedGrade.isExplicit ? parsedGrade.label : params.grade,
+          participantGrades: params.participantGrades || params.turmaNome || undefined,
+          recentQuestions: [...selectedRows.map(r => r.question_text), ...dedupeCorpus.stems.slice(-45)],
+          avoidConcepts: dedupeCorpus.concepts.slice(-160),
+          playerId: params.playerId,
+        })
+        if (aiResult.usedFallback) break
 
-      if (!aiResult.usedFallback) {
-        const bounds = getSafeGradeCycleBounds(gradeYear)
-        const gradeMin = Math.max(bounds.min, gradeYear - 1)
-        const gradeMax = Math.min(bounds.max, gradeYear + 1)
-        const resolvedEmbedKey = await getImpactoPlayGeminiApiKey()
-        const aiClient = resolvedEmbedKey
-          ? new GoogleGenAI({ apiKey: resolvedEmbedKey })
-          : null
+        const { inserted } = await persistGeneratedDrafts({
+          sb,
+          drafts: aiResult.questions,
+          corpus: dedupeCorpus,
+          theme: params.theme,
+          difficulty: effectiveDifficulty,
+          gradeYear,
+          subtopicFallback: cleanTopic || null,
+          createdBy: params.mode === 'classroom' ? params.playerId : null,
+        })
 
-        const toSave: Array<{ draft: GeneratedQuestionDraft; embedding: number[] | null }> = []
-
-        for (const gq of aiResult.questions) {
-          if (isNearDuplicateQuestion(gq.questionText, existingFingerprints, existingTokenSets)) {
-            continue
-          }
-
-          let vec: number[] | null = null
-          if (aiClient && existingEmbeddings.length > 0) {
-            const correctText = gq.options.find(o => o.isCorrect)?.text || ''
-            vec = await generateQuestionEmbedding(aiClient, `${gq.questionText} | ${correctText}`)
-            if (vec && isSemanticEmbeddingDuplicate(vec, existingEmbeddings, 0.85)) {
-              continue
-            }
-          }
-
-          const fp = normalizeQuestionFingerprint(gq.questionText)
-          existingFingerprints.add(fp)
-          const toks = new Set(fp.split(' ').filter(t => t.length >= 3))
-          if (toks.size >= 4) existingTokenSets.push(toks)
-          if (vec) existingEmbeddings.push(vec)
-          toSave.push({ draft: gq, embedding: vec })
-        }
-
-        for (const item of toSave) {
-          const gq = item.draft
-          const audit = evaluateQuestionReadability({
-            questionText: gq.questionText,
-            options: gq.options,
-            gradeMin,
-            gradeMax,
-          })
-          const targetAnswerNorm = normalizeTargetAnswer(gq.options)
-          const baseInsert = {
-            theme: params.theme,
-            subtopic: gq.subtopic || cleanTopic || null,
-            grade_min: gradeMin,
-            grade_max: gradeMax,
-            difficulty: effectiveDifficulty,
-            question_text: gq.questionText,
-            options: gq.options,
-            hint: gq.hint,
-            explanation: gq.explanation,
-            origin: 'ai',
-            created_by: params.mode === 'classroom' ? params.playerId : null,
-            is_active: true,
-          }
-
-          let insRes = await sb
-            .from('play_question_bank')
-            .upsert(
-              {
-                ...baseInsert,
-                concept_tag: gq.conceptTag || null,
-                target_answer_norm: targetAnswerNorm || null,
-                bloom_level: gq.bloomLevel || 'understand',
-                grade_verified: true,
-                is_concise: audit.isConcise,
-                ...(item.embedding ? { embedding: item.embedding } : {}),
-              },
-              { onConflict: 'question_text' }
-            )
-            .select(EXTENDED_BANK_SELECT)
-            .single()
-
-          if (insRes.error) {
-            insRes = await sb
-              .from('play_question_bank')
-              .upsert(baseInsert, { onConflict: 'question_text' })
-              .select(BASE_BANK_SELECT)
-              .single()
-          }
-
-          const inserted = insRes.data
-          if (inserted?.id && selectedRows.length < params.count) {
-            selectedRows.push({
-              ...inserted,
-              options: gq.options,
-            } as BankQuestionCandidate)
+        for (const row of inserted) {
+          generatedSavedCount++
+          if (selectedRows.length < params.count) {
+            selectedRows.push(row)
             generatedUsedCount++
           }
         }
@@ -1290,19 +1658,25 @@ export async function getQuestionsForMatch(params: {
     Promise.resolve(sb.rpc('increment_play_question_usage', { p_question_id: qId }))
   )
 
-  if (generatedUsedCount === 0 && usedBankIds.length > 0) {
+  if (usedBankIds.length > 0) {
     telemetryTasks.push(
       Promise.resolve(
         sb.from('play_ai_logs').insert({
           feature: 'match_questions',
           model: 'play_question_bank',
           response_ms: Date.now() - startMs,
-          cache_hit: true,
+          cache_hit: generatedUsedCount === 0,
           success: true,
           error_msg: JSON.stringify({
-            fromBank: usedBankIds.length - bridgedCount,
+            fromBank: Math.max(0, usedBankIds.length - bridgedCount - generatedUsedCount),
             fromBridge: bridgedCount,
-            fromAi: 0,
+            fromAi: generatedUsedCount,
+            freshPool: selection.freshPoolSize,
+            twinPool: selection.conceptDuplicatePoolSize,
+            recycled: Math.max(
+              0,
+              usedBankIds.length - bridgedCount - generatedUsedCount - selection.freshUsed
+            ),
             theme: params.theme,
             mode: params.mode || 'match',
           }),
@@ -1310,6 +1684,29 @@ export async function getQuestionsForMatch(params: {
         })
       )
     )
+  }
+
+  // 8b. Remember what was SHOWN (not only what was answered) so abandoned matches don't make questions look new again
+  const servedRows = selectedRows.slice(0, params.count)
+  if (targetPlayerIds.length > 0 && servedRows.length > 0) {
+    telemetryTasks.push(
+      markQuestionsServed({ sb, playerIds: targetPlayerIds, rows: servedRows, theme: String(params.theme) })
+    )
+  }
+
+  // 8c. Proactive supply: when this student's stock of genuinely new questions runs low, top up the shared
+  //     bank in the background (after the response) so the NEXT match never starves or waits on the AI.
+  const freshLeft =
+    Math.max(0, selection.freshPoolSize - selection.freshUsed) +
+    Math.max(0, generatedSavedCount - generatedUsedCount)
+  const lowWater = Math.max(params.count * 3, 30)
+  if (!cleanTopic && params.theme !== 'simulados' && freshLeft < lowWater) {
+    scheduleBankReplenish({
+      theme: params.theme,
+      gradeYear,
+      gradeLabel: parsedGrade.isExplicit ? parsedGrade.label : params.grade,
+      batchSize: freshLeft < params.count ? 14 : 10,
+    })
   }
 
   if (telemetryTasks.length > 0) {

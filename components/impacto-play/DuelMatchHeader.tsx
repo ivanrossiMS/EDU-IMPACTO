@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { CheckCircle2, Flame, Hourglass, LogOut, Swords, Zap } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { cn } from '@/lib/utils'
 
 export type DuelHeaderQuestionStatus = 'pending' | 'correct' | 'wrong' | 'shield'
@@ -15,6 +16,7 @@ export interface DuelHeaderProfile {
   selected_background_url?: string | null
   selected_border_url?: string | null
   equipped_sticker_urls?: string[]
+  equipped_passive_powers?: PassivePowerId[]
 }
 
 export interface DuelMatchHeaderProps {
@@ -183,6 +185,7 @@ export const DuelMatchHeader: React.FC<DuelMatchHeaderProps> = ({
                 backgroundUrl={myProfile?.selected_background_url}
                 borderUrl={myProfile?.selected_border_url}
                 stickerUrls={myProfile?.equipped_sticker_urls}
+                passivePowerIds={myProfile?.equipped_passive_powers || []}
                 size="md"
                 animate={!reducedMotion}
                 interactiveGlow
@@ -344,6 +347,7 @@ export const DuelMatchHeader: React.FC<DuelMatchHeaderProps> = ({
                 backgroundUrl={oppProfile?.selected_background_url}
                 borderUrl={oppProfile?.selected_border_url}
                 stickerUrls={oppProfile?.equipped_sticker_urls}
+                passivePowerIds={oppProfile?.equipped_passive_powers || []}
                 size="md"
                 animate={!reducedMotion}
                 interactiveGlow

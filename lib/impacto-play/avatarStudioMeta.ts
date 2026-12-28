@@ -1,3 +1,6 @@
+import type { PassivePowerId } from './passivePowers'
+import { DEFAULT_EQUIPPED_STICKERS } from './playConfig'
+
 export type AvatarItemType = 'avatar' | 'background' | 'border' | 'sticker'
 export type AvatarRarity = 'common' | 'rare' | 'epic' | 'legendary'
 export type StageVibeId = 'cosmic' | 'neon' | 'golden' | 'emerald'
@@ -31,6 +34,7 @@ export interface AvatarProfile {
   selected_background_url?: string | null
   selected_border_url?: string | null
   equipped_sticker_urls?: string[]
+  equipped_passive_powers?: PassivePowerId[]
 }
 
 export interface AvatarStageDraft {
@@ -101,16 +105,17 @@ export const RARITY_META: Record<
 }
 
 export const CATEGORY_TABS: Array<{
-  id: 'all' | AvatarItemType
+  id: 'all' | AvatarItemType | 'passive'
   label: string
   emoji: string
   sectionTitle: string
 }> = [
   { id: 'all', label: 'Todos', emoji: '✨', sectionTitle: 'Catálogo Completo' },
-  { id: 'avatar', label: 'Capivaras', emoji: '🐾', sectionTitle: 'Capivaras 3D' },
+  { id: 'avatar', label: 'Capivara', emoji: '🐾', sectionTitle: 'Capivaras 3D' },
+  { id: 'passive', label: 'Poderes', emoji: '⚡', sectionTitle: 'Poderes Passivos Lendários' },
   { id: 'background', label: 'Fundos', emoji: '🌌', sectionTitle: 'Fundos de Arena' },
   { id: 'border', label: 'Bordas', emoji: '🖼️', sectionTitle: 'Molduras & Bordas' },
-  { id: 'sticker', label: 'Stickers', emoji: '🌟', sectionTitle: 'Stickers & Adesivos' },
+  { id: 'sticker', label: 'Adesivos', emoji: '🌟', sectionTitle: 'Adesivos & Stickers' },
 ]
 
 export const STAGE_VIBES: Array<{
@@ -171,12 +176,19 @@ export function getHighestRarity(items: Array<AvatarCatalogItem | undefined | nu
   return best
 }
 
-export function createDraftFromProfile(profile: AvatarProfile): AvatarStageDraft {
+export function createDraftFromProfile(
+  profile: AvatarProfile,
+  maxStickers = DEFAULT_EQUIPPED_STICKERS
+): AvatarStageDraft {
+  const safeMax = Math.max(0, Math.round(maxStickers))
   return {
     avatarUrl: profile.selected_avatar_url || '/play/avatars/default-impacto.png',
     backgroundUrl: profile.selected_background_url || null,
     borderUrl: profile.selected_border_url || null,
-    stickerUrls: Array.isArray(profile.equipped_sticker_urls) ? [...profile.equipped_sticker_urls].slice(-3) : [],
+    stickerUrls:
+      safeMax > 0 && Array.isArray(profile.equipped_sticker_urls)
+        ? [...profile.equipped_sticker_urls].slice(-safeMax)
+        : [],
   }
 }
 
@@ -196,17 +208,20 @@ export function buildComboPlan(params: {
   ownedIds: string[]
   profile: AvatarProfile
   draft: AvatarStageDraft
+  maxStickers?: number
 }): ComboPlan {
-  const { catalog, ownedIds, profile, draft } = params
+  const { catalog, ownedIds, profile, draft, maxStickers = DEFAULT_EQUIPPED_STICKERS } = params
+  const safeMax = Math.max(0, Math.round(maxStickers))
   const ownedSet = new Set(ownedIds)
   const byUrl = new Map<string, AvatarCatalogItem>()
   for (const item of catalog) {
     byUrl.set(item.asset_url, item)
   }
 
-  const equippedStickers = Array.isArray(profile.equipped_sticker_urls)
-    ? profile.equipped_sticker_urls.slice(-3)
-    : []
+  const equippedStickers =
+    safeMax > 0 && Array.isArray(profile.equipped_sticker_urls)
+      ? profile.equipped_sticker_urls.slice(-safeMax)
+      : []
 
   const avatarChanged = draft.avatarUrl !== (profile.selected_avatar_url || '/play/avatars/default-impacto.png')
   const bgChanged = (draft.backgroundUrl || null) !== (profile.selected_background_url || null)
@@ -253,8 +268,10 @@ export function pickRandomOwnedLook(params: {
   catalog: AvatarCatalogItem[]
   ownedIds: string[]
   currentDraft: AvatarStageDraft
+  maxStickers?: number
 }): AvatarStageDraft {
-  const { catalog, ownedIds, currentDraft } = params
+  const { catalog, ownedIds, currentDraft, maxStickers = DEFAULT_EQUIPPED_STICKERS } = params
+  const safeMax = Math.max(0, Math.round(maxStickers))
   const ownedSet = new Set(ownedIds)
   const ownedItems = catalog.filter(it => it.is_free || ownedSet.has(it.id))
 
@@ -271,7 +288,8 @@ export function pickRandomOwnedLook(params: {
     return chosen.asset_url
   }
 
-  const shuffledStickers = [...stickers].sort(() => Math.random() - 0.5).slice(0, Math.min(2, stickers.length))
+  const stickerCount = safeMax <= 0 ? 0 : Math.min(safeMax, Math.min(3, stickers.length))
+  const shuffledStickers = [...stickers].sort(() => Math.random() - 0.5).slice(0, stickerCount)
 
   return {
     avatarUrl: pickDifferent(avatars, currentDraft.avatarUrl) || currentDraft.avatarUrl,

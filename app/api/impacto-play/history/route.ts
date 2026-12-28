@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { loadMatchPowerConfigsBatch } from '@/lib/impacto-play/powerConfig'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import {
   buildRoomHistoryListItem,
   type RoomParticipantProfileMeta,
@@ -157,6 +158,40 @@ export async function GET(request: Request) {
       )
     )
 
+    const roomPlayerIdsMissingPassives = Array.from(playersByRoom.entries())
+      .filter(([rid]) => {
+        const rm = roomsList.find(r => String(r.id) === rid)
+        return rm && rm.mode !== 'classroom'
+      })
+      .flatMap(([, rPlayers]) =>
+        rPlayers
+          .filter(p => p.player_id && p.avatar_compose?.passivePowers === undefined)
+          .map(p => String(p.player_id))
+      )
+
+    const allPassiveProfileIds = Array.from(
+      new Set([...duelProfileIds, ...roomPlayerIdsMissingPassives])
+    )
+    const passivesMap =
+      allPassiveProfileIds.length > 0 ? await loadPlayerPassivesBatch(sb, allPassiveProfileIds) : new Map()
+
+    for (const [rid, rPlayers] of playersByRoom.entries()) {
+      const rm = roomsList.find(r => String(r.id) === rid)
+      const isClassroom = rm?.mode === 'classroom'
+      for (const p of rPlayers) {
+        if (p.avatar_compose && typeof p.avatar_compose === 'object') {
+          if (isClassroom) {
+            p.avatar_compose = { ...p.avatar_compose, passivePowers: [] }
+          } else if (p.avatar_compose.passivePowers === undefined) {
+            p.avatar_compose = {
+              ...p.avatar_compose,
+              passivePowers: passivesMap.get(String(p.player_id)) || [],
+            }
+          }
+        }
+      }
+    }
+
     const profileMap = new Map<string, RoomParticipantProfileMeta>()
     if (duelProfileIds.length > 0) {
       const { data: profs } = await sb
@@ -177,6 +212,7 @@ export async function GET(request: Request) {
             backgroundUrl: pr.selected_background_url || undefined,
             borderUrl: pr.selected_border_url || undefined,
             stickerUrls: Array.isArray(pr.equipped_sticker_urls) ? pr.equipped_sticker_urls : [],
+            passivePowers: passivesMap.get(String(pr.player_id)) || [],
           },
         })
       }

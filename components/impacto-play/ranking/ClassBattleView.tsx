@@ -160,6 +160,7 @@ export const ClassBattleView: React.FC<ClassBattleViewProps> = ({ classRankings,
                       backgroundUrl={c.mvp.selected_background_url}
                       borderUrl={c.mvp.selected_border_url}
                       stickerUrls={c.mvp.equipped_sticker_urls}
+                      passivePowerIds={c.mvp.equipped_passive_powers || []}
                       size="xs"
                       animate={false}
                       className="w-7 h-7 rounded-lg"

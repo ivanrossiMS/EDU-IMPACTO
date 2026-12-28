@@ -557,6 +557,7 @@ export const RoomStatsDashboard: React.FC<RoomStatsDashboardProps> = ({
                     avatarUrl={p.avatarCompose?.avatarUrl}
                     backgroundUrl={p.avatarCompose?.backgroundUrl}
                     borderUrl={p.avatarCompose?.borderUrl}
+                    passivePowerIds={p.avatarCompose?.passivePowers || []}
                     size="xs"
                     animate={false}
                   />
@@ -602,6 +603,7 @@ export const RoomStatsDashboard: React.FC<RoomStatsDashboardProps> = ({
                       avatarUrl={p.avatarCompose?.avatarUrl}
                       backgroundUrl={p.avatarCompose?.backgroundUrl}
                       borderUrl={p.avatarCompose?.borderUrl}
+                      passivePowerIds={p.avatarCompose?.passivePowers || []}
                       size="xs"
                       animate={false}
                     />

@@ -34,6 +34,7 @@ interface CreateArenaRoomDialogProps {
   defaultTimePerQuestion?: number
   allowPowers?: boolean
   availablePowers?: PlayPowerType[]
+  powerCosts?: Partial<Record<PlayPowerType, number>>
   onClose: () => void
   onSubmit: (payload: ArenaCreateRoomPayload) => Promise<void> | void
 }
@@ -207,6 +208,7 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
   defaultTimePerQuestion,
   allowPowers = true,
   availablePowers = ALL_PLAY_POWER_IDS,
+  powerCosts,
   onClose,
   onSubmit,
 }) => {
@@ -634,6 +636,7 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
                           powersEnabled={powersEnabled}
                           allowedPowers={allowedPowers}
                           availablePowers={availablePowers}
+                          powerCosts={powerCosts}
                           onChange={next => {
                             setPowersEnabled(next.powersEnabled)
                             setAllowedPowers(next.allowedPowers)

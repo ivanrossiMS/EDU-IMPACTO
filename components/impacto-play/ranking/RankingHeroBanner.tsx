@@ -242,6 +242,7 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
                   backgroundUrl={myEntry.selected_background_url}
                   borderUrl={myEntry.selected_border_url}
                   stickerUrls={myEntry.equipped_sticker_urls}
+                  passivePowerIds={myEntry.equipped_passive_powers || []}
                   size="sm"
                   animate={false}
                 />

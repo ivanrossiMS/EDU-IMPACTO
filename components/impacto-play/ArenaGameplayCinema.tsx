@@ -804,10 +804,66 @@ interface KineticOptionTileProps {
   isEliminated?: boolean
   isTrapDetected?: boolean
   isSelected?: boolean
+  doublePickOrder?: 1 | 2 | null
   isCorrect?: boolean
   showResult?: boolean
   spanOdd?: boolean
   onSelect: (optionId: string) => void
+}
+
+/**
+ * Interactive HUD banner shown above the options grid when Dupla Escolha is active.
+ */
+export const DoubleChoiceStatusBanner: React.FC<{
+  pickedCount: number
+}> = ({ pickedCount }) => {
+  const reducedMotion = useReducedMotion()
+  const safeCount = Math.max(0, Math.min(2, pickedCount))
+  return (
+    <motion.div
+      role="status"
+      aria-live="polite"
+      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      className="relative z-20 rounded-2xl border border-purple-400/60 bg-gradient-to-r from-purple-950/90 via-fuchsia-950/85 to-cyan-950/85 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-[0_0_28px_rgba(168,85,247,0.28)]"
+    >
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span className="w-8 h-8 rounded-xl bg-purple-500/25 border border-purple-300/60 flex items-center justify-center text-base shrink-0">
+          🎯
+        </span>
+        <div className="min-w-0">
+          <div className="text-xs sm:text-sm font-black text-purple-100 leading-tight">
+            Dupla Escolha Ativa — Marque 2 alternativas!
+          </div>
+          <p className="text-[11px] font-semibold text-purple-200/90 leading-snug">
+            {safeCount === 0
+              ? 'Escolha sua 1ª alternativa. Se uma das duas estiver certa, você ganha 60% dos pontos.'
+              : safeCount === 1
+                ? '1ª alternativa marcada! Clique em outra para confirmar (ou clique nela novamente para trocar).'
+                : '2 alternativas travadas! Validando resposta...'}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {[1, 2].map(slot => {
+          const filled = safeCount >= slot
+          return (
+            <span
+              key={slot}
+              className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border transition-colors ${
+                filled
+                  ? 'bg-emerald-500/25 border-emerald-300/75 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.4)]'
+                  : 'bg-slate-950/75 border-purple-300/40 text-purple-200'
+              }`}
+            >
+              {filled ? `✓ ${slot}ª` : `${slot}ª Alvo`}
+            </span>
+          )
+        })}
+      </div>
+    </motion.div>
+  )
 }
 
 /**
@@ -821,6 +877,7 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
   isEliminated = false,
   isTrapDetected = false,
   isSelected = false,
+  doublePickOrder = null,
   isCorrect = false,
   showResult = false,
   spanOdd = false,
@@ -844,6 +901,9 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
     } else {
       stateOverlay = 'opacity-40'
     }
+  } else if (doublePickOrder === 1) {
+    stateOverlay =
+      'ring-4 ring-purple-300 brightness-115 shadow-[0_0_34px_rgba(168,85,247,0.62)] scale-[1.018] cursor-pointer'
   } else if (isSelected) {
     stateOverlay =
       'ring-4 ring-cyan-300 brightness-115 shadow-[0_0_36px_rgba(34,211,238,0.6)] scale-[1.02]'
@@ -853,19 +913,22 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
     stateOverlay = 'hover:brightness-110 cursor-pointer'
   }
 
+  const showSelectionPulse = (isSelected || doublePickOrder === 1) && !reducedMotion
+
   return (
     <motion.button
       type="button"
       disabled={disabled || blocked}
+      aria-pressed={doublePickOrder ? true : undefined}
       onClick={() => onSelect(opt.id)}
       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.94 }}
       animate={
-        isSelected && !reducedMotion
+        (isSelected || doublePickOrder === 1) && !reducedMotion
           ? { opacity: 1, y: 0, scale: [1, 1.045, 0.985, 1.015] }
           : { opacity: 1, y: 0, scale: 1 }
       }
       transition={
-        isSelected
+        isSelected || doublePickOrder === 1
           ? { duration: 0.36, ease: 'easeOut' }
           : {
               delay: reducedMotion ? 0 : idx * 0.055,
@@ -881,7 +944,7 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
       } ${spanOdd ? 'sm:col-span-2' : ''} ${stateOverlay} rounded-2xl p-4 sm:p-5 text-left text-white font-bold flex items-center gap-3.5`}
     >
       {/* Expanding shockwave burst when selected */}
-      {isSelected && !reducedMotion && (
+      {showSelectionPulse && (
         <motion.span
           aria-hidden="true"
           initial={{ scale: 0.35, opacity: 0.9 }}
@@ -903,13 +966,23 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
         />
       </div>
 
-      {isSelected && !showResult && (
+      {doublePickOrder === 1 && !showResult && (
+        <motion.span
+          initial={reducedMotion ? false : { scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="relative z-10 px-2.5 py-1 rounded-full bg-purple-950/85 border border-purple-300/80 text-[10px] font-black uppercase tracking-wider text-purple-100 inline-flex items-center gap-1 shrink-0"
+        >
+          🎯 1ª Escolha
+        </motion.span>
+      )}
+
+      {isSelected && doublePickOrder !== 1 && !showResult && (
         <motion.span
           initial={reducedMotion ? false : { scale: 0.6, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           className="relative z-10 px-2.5 py-1 rounded-full bg-slate-950/75 border border-cyan-300/70 text-[10px] font-black uppercase tracking-wider text-cyan-200 inline-flex items-center gap-1 shrink-0"
         >
-          <Lock size={10} /> Travado!
+          <Lock size={10} /> {doublePickOrder === 2 ? '2ª Travada!' : 'Travado!'}
         </motion.span>
       )}
 
@@ -1100,6 +1173,7 @@ export const TimedOutOptionsStage: React.FC<{
 export const StudentLockedInStage: React.FC<{
   selectedOption?: PlayOptionClient
   selectedOptionIndex: number
+  selectedOptions?: Array<{ opt: PlayOptionClient; idx: number }>
   answeredCount: number
   totalPlayers: number
   timeLeft: number
@@ -1108,6 +1182,7 @@ export const StudentLockedInStage: React.FC<{
 }> = ({
   selectedOption,
   selectedOptionIndex,
+  selectedOptions,
   answeredCount,
   totalPlayers,
   timeLeft,
@@ -1117,6 +1192,12 @@ export const StudentLockedInStage: React.FC<{
   const reducedMotion = useReducedMotion()
   const safeIdx = Math.max(0, selectedOptionIndex)
   const pct = Math.min(100, Math.round((answeredCount / Math.max(1, totalPlayers)) * 100))
+  const echoedOptions =
+    selectedOptions && selectedOptions.length > 0
+      ? selectedOptions
+      : selectedOption
+        ? [{ opt: selectedOption, idx: safeIdx }]
+        : []
 
   return (
     <motion.div
@@ -1168,8 +1249,8 @@ export const StudentLockedInStage: React.FC<{
         )}
       </div>
 
-      {/* Echo the exact option the student selected */}
-      {!timedOut && selectedOption && (
+      {/* Echo the exact option(s) the student selected */}
+      {!timedOut && echoedOptions.length > 0 && (
         <motion.div
           initial={reducedMotion ? false : { y: 8, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
@@ -1177,19 +1258,24 @@ export const StudentLockedInStage: React.FC<{
           className="max-w-lg mx-auto text-left space-y-1.5"
         >
           <span className="text-[10px] font-black uppercase tracking-widest text-slate-300 block px-1">
-            Sua alternativa escolhida
+            {echoedOptions.length > 1 ? 'Suas alternativas (Dupla Escolha)' : 'Sua alternativa escolhida'}
           </span>
-          <div
-            className={`play-opt-${safeIdx % 5} rounded-2xl p-4 text-white font-bold flex items-center gap-3.5 ring-2 ring-cyan-300/75 shadow-xl`}
-          >
-            <span className="w-10 h-10 rounded-xl bg-black/25 border border-white/20 flex items-center justify-center font-black shrink-0">
-              {SHAPES[safeIdx % 5]}
-            </span>
-            <QuestionOptionContent
-              opt={selectedOption}
-              textClassName="text-sm sm:text-base leading-snug"
-              imageClassName="max-h-20"
-            />
+          <div className="space-y-2">
+            {echoedOptions.map(({ opt: pickedOpt, idx: pickedIdx }) => (
+              <div
+                key={pickedOpt.id}
+                className={`play-opt-${Math.max(0, pickedIdx) % 5} rounded-2xl p-4 text-white font-bold flex items-center gap-3.5 ring-2 ring-cyan-300/75 shadow-xl`}
+              >
+                <span className="w-10 h-10 rounded-xl bg-black/25 border border-white/20 flex items-center justify-center font-black shrink-0">
+                  {SHAPES[Math.max(0, pickedIdx) % 5]}
+                </span>
+                <QuestionOptionContent
+                  opt={pickedOpt}
+                  textClassName="text-sm sm:text-base leading-snug"
+                  imageClassName="max-h-20"
+                />
+              </div>
+            ))}
           </div>
         </motion.div>
       )}
@@ -1229,8 +1315,9 @@ export const AnswerDistributionChart: React.FC<{
   distribution: Record<string, number>
   correctOptionId?: string
   mySelectedOptionId?: string
+  mySelectedOptionIds?: string[]
   variant?: 'host' | 'student'
-}> = ({ options, distribution, correctOptionId, mySelectedOptionId, variant = 'student' }) => {
+}> = ({ options, distribution, correctOptionId, mySelectedOptionId, mySelectedOptionIds, variant = 'student' }) => {
   const reducedMotion = useReducedMotion()
   const counts = options.map(o => Math.max(0, Number(distribution[o.id] || 0)))
   const totalVotes = counts.reduce((acc, n) => acc + n, 0)
@@ -1281,7 +1368,10 @@ export const AnswerDistributionChart: React.FC<{
           const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0
           const heightPct = count === 0 ? 10 : Math.max(18, Math.round((count / maxDist) * 100))
           const isCorrect = Boolean(correctOptionId && opt.id === correctOptionId)
-          const isMine = Boolean(mySelectedOptionId && opt.id === mySelectedOptionId)
+          const isMine = Boolean(
+            (mySelectedOptionId && opt.id === mySelectedOptionId) ||
+              (Array.isArray(mySelectedOptionIds) && mySelectedOptionIds.includes(opt.id))
+          )
 
           return (
             <div key={opt.id} className="flex flex-col items-center gap-2 min-w-0">
@@ -1551,6 +1641,10 @@ export const ClassroomRevealStage: React.FC<{
                   streakBonus={myAnswer.streakBonus}
                   comboMultiplier={myAnswer.comboMultiplier}
                   burnBonusPct={myAnswer.energyBurnBonus}
+                  maxBetActive={myAnswer.maxBetActive}
+                  doubleChoiceActive={myAnswer.doubleChoiceActive}
+                  bombaRelogioBonusPoints={myAnswer.bombaRelogioBonusPoints}
+                  lightningReflexActive={myAnswer.lightningReflexActive}
                   streakCount={
                     myStreak >= 2
                       ? myStreak
@@ -1568,6 +1662,9 @@ export const ClassroomRevealStage: React.FC<{
                 streakBonus={myAnswer.streakBonus}
                 comboMultiplier={myAnswer.comboMultiplier}
                 burnBonusPct={myAnswer.energyBurnBonus}
+                maxBetActive={myAnswer.maxBetActive}
+                doubleChoiceActive={myAnswer.doubleChoiceActive}
+                bombaRelogioBonusPoints={myAnswer.bombaRelogioBonusPoints}
               />
             </div>
           )}
@@ -1613,6 +1710,7 @@ export const ClassroomRevealStage: React.FC<{
         distribution={distribution}
         correctOptionId={question.correctOptionId}
         mySelectedOptionId={myAnswer?.selectedOptionId}
+        mySelectedOptionIds={myAnswer?.selectedOptionIds}
         variant={variant}
       />
 

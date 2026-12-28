@@ -2,7 +2,12 @@
 
 import React, { useId, useState } from 'react'
 import { Ban, Check, ChevronDown, Sparkles, Zap } from 'lucide-react'
-import { ALL_PLAY_POWER_IDS, POWER_PRESETS, getDefaultEnabledPowersFromPool } from '@/lib/impacto-play/powerConfig'
+import {
+  ALL_PLAY_POWER_IDS,
+  POWER_PRESETS,
+  getDefaultEnabledPowersFromPool,
+  sortPowersByEnergy,
+} from '@/lib/impacto-play/powerConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import { cn } from '@/lib/utils'
 
@@ -10,6 +15,8 @@ interface PowerConfigSelectorProps {
   powersEnabled: boolean
   allowedPowers: PlayPowerType[]
   availablePowers?: PlayPowerType[]
+  maxPowersPerMatch?: number
+  powerCosts?: Partial<Record<PlayPowerType, number>>
   compact?: boolean
   variant?: 'card' | 'inline'
   defaultExpanded?: boolean
@@ -20,6 +27,8 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
   powersEnabled,
   allowedPowers,
   availablePowers = ALL_PLAY_POWER_IDS,
+  maxPowersPerMatch = 3,
+  powerCosts,
   compact = false,
   variant = 'card',
   defaultExpanded = false,
@@ -29,17 +38,20 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
   const panelId = useId()
   const switchLabelId = useId()
 
-  const poolSet = new Set<PlayPowerType>(availablePowers)
-  const selectedInPool = availablePowers.filter(pid => allowedPowers.includes(pid))
+  const sortedAvailablePowers = sortPowersByEnergy(availablePowers, powerCosts)
+  const poolSet = new Set<PlayPowerType>(sortedAvailablePowers)
+  const selectedInPool = sortedAvailablePowers.filter(pid => allowedPowers.includes(pid))
 
   const handleToggleMaster = () => {
     if (powersEnabled) {
       setExpanded(false)
       onChange({ powersEnabled: false, allowedPowers: [] })
     } else {
+      if (sortedAvailablePowers.length === 0) return
       onChange({
         powersEnabled: true,
-        allowedPowers: selectedInPool.length > 0 ? selectedInPool : getDefaultEnabledPowersFromPool(availablePowers),
+        allowedPowers:
+          selectedInPool.length > 0 ? selectedInPool : getDefaultEnabledPowersFromPool(sortedAvailablePowers),
       })
     }
   }
@@ -82,6 +94,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
         <div className="flex flex-wrap gap-1.5">
           {POWER_PRESETS.map(pr => {
             const presetValid = pr.powers.filter(p => poolSet.has(p))
+            if (presetValid.length === 0) return null
             const isExact =
               selectedInPool.length === presetValid.length &&
               presetValid.every(p => selectedInPool.includes(p))
@@ -124,10 +137,14 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
               : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2.5'
         )}
       >
-        {availablePowers.map(pid => {
+        {sortedAvailablePowers.map(pid => {
           const info = PLAY_POWERS[pid]
           if (!info) return null
           const active = selectedInPool.includes(pid)
+          const powerCost =
+            typeof powerCosts?.[pid] === 'number' && Number.isFinite(powerCosts[pid])
+              ? Math.max(0, Math.round(powerCosts[pid]!))
+              : info.cost
 
           if (isInline) {
             return (
@@ -136,7 +153,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                 type="button"
                 aria-pressed={active}
                 onClick={() => handleTogglePower(pid)}
-                title={`${info.label} (${info.cost}⚡): ${info.desc}`}
+                title={`${info.label} (${powerCost}⚡): ${info.desc}`}
                 className={cn(
                   'flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-violet-400',
                   active
@@ -152,7 +169,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                     <div className="text-xs font-bold leading-tight truncate flex items-center gap-1.5">
                       <span>{info.label}</span>
                       <span className="text-[10px] font-semibold text-amber-300/90 tabular-nums">
-                        {info.cost}⚡
+                        {powerCost}⚡
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
@@ -182,7 +199,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
               type="button"
               aria-pressed={active}
               onClick={() => handleTogglePower(pid)}
-              title={`${info.label} (${info.cost}⚡): ${info.desc}`}
+              title={`${info.label} (${powerCost}⚡): ${info.desc}`}
               className={`group relative overflow-hidden rounded-2xl border p-3 text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                 active
                   ? 'bg-slate-800/95 text-white'
@@ -237,7 +254,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                           : 'bg-slate-900 border-white/10 text-slate-400'
                       }`}
                     >
-                      {info.cost}⚡
+                      {powerCost}⚡
                     </span>
                   </div>
                 </div>
@@ -313,32 +330,36 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
-                {powersEnabled
-                  ? expanded
-                    ? compact
-                      ? 'Selecione abaixo os poderes liberados na partida.'
-                      : 'Acertos geram energia (⚡) para usar até 3 poderes durante o jogo. Marque quais liberar:'
-                    : compact
-                      ? 'Poderes liberados. Clique para personalizar ou recolher.'
-                      : 'Acertos geram energia (⚡) para usar até 3 poderes durante o jogo. Clique para personalizar.'
-                  : expanded
-                    ? 'Nenhum poder selecionado. Marque abaixo os poderes que deseja liberar na partida:'
-                    : 'Modo clássico: disputa 100% focada em conhecimento e velocidade, sem poderes.'}
+                {sortedAvailablePowers.length === 0
+                  ? 'Nenhum poder está ativo nas configurações.'
+                  : powersEnabled
+                    ? expanded
+                      ? compact
+                        ? 'Selecione abaixo os poderes liberados na partida.'
+                        : `Acertos geram energia (⚡) para usar até ${maxPowersPerMatch} ${maxPowersPerMatch === 1 ? 'poder' : 'poderes'} durante o jogo. Marque quais liberar:`
+                      : compact
+                        ? 'Poderes liberados. Clique para personalizar ou recolher.'
+                        : `Acertos geram energia (⚡) para usar até ${maxPowersPerMatch} ${maxPowersPerMatch === 1 ? 'poder' : 'poderes'} durante o jogo. Clique para personalizar.`
+                    : expanded
+                      ? 'Nenhum poder selecionado. Marque abaixo os poderes que deseja liberar na partida:'
+                      : 'Modo clássico: disputa 100% focada em conhecimento e velocidade, sem poderes.'}
               </p>
             </div>
           </div>
 
-          <span className="px-2.5 py-1 rounded-lg bg-white/[0.06] group-hover:bg-white/12 border border-white/10 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 shrink-0 transition-colors">
-            <span>{expanded ? 'Recolher' : powersEnabled ? 'Personalizar' : 'Selecionar'}</span>
-            <ChevronDown
-              size={12}
-              className={cn(
-                'transition-transform duration-200 motion-reduce:transition-none',
-                expanded && 'rotate-180'
-              )}
-              aria-hidden="true"
-            />
-          </span>
+          {sortedAvailablePowers.length > 0 && (
+            <span className="px-2.5 py-1 rounded-lg bg-white/[0.06] group-hover:bg-white/12 border border-white/10 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 shrink-0 transition-colors">
+              <span>{expanded ? 'Recolher' : powersEnabled ? 'Personalizar' : 'Selecionar'}</span>
+              <ChevronDown
+                size={12}
+                className={cn(
+                  'transition-transform duration-200 motion-reduce:transition-none',
+                  expanded && 'rotate-180'
+                )}
+                aria-hidden="true"
+              />
+            </span>
+          )}
         </button>
 
         <button
@@ -346,9 +367,16 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
           role="switch"
           aria-checked={powersEnabled}
           aria-labelledby={switchLabelId}
-          title={powersEnabled ? 'Desativar todos os poderes' : 'Ativar todos os poderes'}
+          disabled={sortedAvailablePowers.length === 0}
+          title={
+            sortedAvailablePowers.length === 0
+              ? 'Nenhum poder ativo nas configurações'
+              : powersEnabled
+                ? 'Desativar todos os poderes'
+                : 'Ativar todos os poderes'
+          }
           onClick={handleToggleMaster}
-          className={`w-12 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2 ${
+          className={`w-12 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2 ${
             powersEnabled ? 'bg-amber-500' : 'bg-slate-700'
           }`}
         >
@@ -362,7 +390,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
       </div>
 
       {/* Seleção individual recolhível */}
-      {expanded && <div id={panelId}>{selectionControls}</div>}
+      {expanded && sortedAvailablePowers.length > 0 && <div id={panelId}>{selectionControls}</div>}
     </section>
   )
 }

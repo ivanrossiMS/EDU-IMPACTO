@@ -1,6 +1,8 @@
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { applyRewardMultiplier, calcScaledDuelRewards, getEffectiveRewardMultipliers } from './playConfig'
 import { getImpactoPlayConfig } from './playConfigServer'
+import { applyMidasCoinBonus, isPassiveAllowedInMode } from './passivePowers'
+import { loadPlayerPassivesBatch } from './passivePowersServer'
 import { awardPlayProgress } from './serverAuth'
 import type { PlayAnswerData } from './types'
 
@@ -23,6 +25,18 @@ export async function finalizeLiveRoomRewards(roomId: string) {
   const topScore = players[0]?.detailed_score || 0
   const topPlayers = players.filter((p: any) => (p.detailed_score || 0) === topScore)
   const isDraw = players.length > 1 && topPlayers.length > 1 && topScore > 0
+
+  const allowPassives = isPassiveAllowedInMode(room.mode)
+  const passivesMap = allowPassives
+    ? await loadPlayerPassivesBatch(
+        sb,
+        players.map((p: any) => String(p.player_id)),
+        {
+          passivePowersEnabled: cfg.rules.passivePowersEnabled,
+          maxActive: cfg.rules.maxActivePassivePowers,
+        }
+      )
+    : new Map()
 
   await Promise.all(
     players.map((p, i) => {
@@ -54,7 +68,9 @@ export async function finalizeLiveRoomRewards(roomId: string) {
       const xp = hasForfeit
         ? applyRewardMultiplier(cfg.forfeitXp, liveMult.xpMultiplier)
         : baseXp + correctCount * rewards.xpPerCorrect
-      const coins = hasForfeit ? 0 : baseCoins + correctCount * rewards.coinsPerCorrect
+      const rawCoins = hasForfeit ? 0 : baseCoins + correctCount * rewards.coinsPerCorrect
+      const playerPassives = allowPassives ? passivesMap.get(String(p.player_id)) || [] : []
+      const coins = rawCoins > 0 ? applyMidasCoinBonus(rawCoins, playerPassives).finalCoins : 0
 
       return awardPlayProgress(p.player_id, {
         xpToAdd: xp,

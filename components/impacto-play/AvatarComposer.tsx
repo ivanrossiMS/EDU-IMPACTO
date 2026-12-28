@@ -11,6 +11,8 @@ import {
   useTransform,
 } from 'framer-motion'
 import { cn } from '@/lib/utils'
+import { PassiveAvatarCrestDock } from '@/components/impacto-play/PassivePowerBadges'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 
 export interface AvatarPreviewTransform {
   target: 'avatar' | 'background' | 'border' | 'sticker'
@@ -24,6 +26,8 @@ interface AvatarComposerProps {
   backgroundUrl?: string | null
   borderUrl?: string | null
   stickerUrls?: string[]
+  maxStickers?: number
+  passivePowerIds?: PassivePowerId[]
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl'
   className?: string
   animate?: boolean
@@ -45,6 +49,11 @@ const STICKER_POSITIONS: Array<React.CSSProperties> = [
   { bottom: '4%', right: '4%' },
   { bottom: '4%', left: '4%' },
   { top: '4%', right: '4%' },
+  { top: '36%', right: '3%' },
+  { top: '36%', left: '3%' },
+  { bottom: '4%', left: '38%' },
+  { top: '4%', left: '38%' },
+  { top: '4%', left: '4%' },
 ]
 
 export const AvatarComposer: React.FC<AvatarComposerProps> = ({
@@ -52,6 +61,8 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
   backgroundUrl,
   borderUrl,
   stickerUrls = [],
+  maxStickers,
+  passivePowerIds = [],
   size = 'md',
   className,
   animate = true,
@@ -122,7 +133,11 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
   const bustLocalPng = (url: string) =>
     url.startsWith('/play/avatars/') && url.endsWith('.png') && !url.includes('?') ? `${url}?v=2` : url
   const resolvedAvatar = bustLocalPng(rawAvatar)
-  const visibleStickers = Array.from(new Set(stickerUrls)).slice(-3)
+  const stickerCap =
+    typeof maxStickers === 'number' && Number.isFinite(maxStickers)
+      ? Math.max(0, Math.min(STICKER_POSITIONS.length, Math.round(maxStickers)))
+      : STICKER_POSITIONS.length
+  const visibleStickers = stickerCap <= 0 ? [] : Array.from(new Set(stickerUrls)).slice(-stickerCap)
 
   return (
     <div className="relative inline-flex items-center justify-center" style={{ perspective: '950px' }}>
@@ -153,91 +168,97 @@ export const AvatarComposer: React.FC<AvatarComposerProps> = ({
           transformStyle: 'preserve-3d',
         }}
         className={cn(
-          'relative overflow-hidden shadow-xl bg-gradient-to-br from-indigo-950/90 via-slate-900 to-purple-950/90 flex items-center justify-center ring-1 ring-white/15 shrink-0',
+          'relative shadow-xl bg-gradient-to-br from-indigo-950/90 via-slate-900 to-purple-950/90 ring-1 ring-white/15 shrink-0',
           sizeClasses[size],
           className
         )}
       >
-        <AnimatePresence mode="wait" initial={false}>
-          {backgroundUrl && (
+        <div className="relative w-full h-full overflow-hidden rounded-[inherit] flex items-center justify-center">
+          <AnimatePresence mode="wait" initial={false}>
+            {backgroundUrl && (
+              <motion.img
+                key={backgroundUrl}
+                initial={canAnimate ? { opacity: 0, scale: 1.05 } : false}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={canAnimate ? { opacity: 0 } : undefined}
+                transition={{ duration: 0.28 }}
+                src={backgroundUrl}
+                alt="Fundo"
+                className="absolute inset-0 w-full h-full object-cover"
+                style={getLayerTransformStyle('background')}
+              />
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence mode="wait" initial={false}>
             <motion.img
-              key={backgroundUrl}
-              initial={canAnimate ? { opacity: 0, scale: 1.05 } : false}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={canAnimate ? { opacity: 0 } : undefined}
-              transition={{ duration: 0.28 }}
-              src={backgroundUrl}
-              alt="Fundo"
-              className="absolute inset-0 w-full h-full object-cover"
-              style={getLayerTransformStyle('background')}
+              key={resolvedAvatar}
+              initial={canAnimate ? { opacity: 0, scale: 0.92, y: 6 } : false}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={canAnimate ? { opacity: 0, scale: 0.95 } : undefined}
+              transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+              src={resolvedAvatar}
+              alt="Capivara Avatar"
+              onError={e => {
+                ;(e.target as HTMLImageElement).src = '/play/avatars/default-impacto.png'
+              }}
+              className={cn(
+                'relative z-10 object-contain pointer-events-none drop-shadow-[0_12px_18px_rgba(0,0,0,0.52)]',
+                size === 'xl' || size === '2xl' ? 'w-[90%] h-[90%]' : 'w-[86%] h-[86%]'
+              )}
+              style={getLayerTransformStyle('avatar')}
+            />
+          </AnimatePresence>
+
+          <AnimatePresence mode="wait" initial={false}>
+            {borderUrl && (
+              <motion.img
+                key={borderUrl}
+                initial={canAnimate ? { opacity: 0, scale: 1.04 } : false}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={canAnimate ? { opacity: 0 } : undefined}
+                transition={{ duration: 0.22 }}
+                src={borderUrl}
+                alt="Borda"
+                className="absolute inset-0 z-20 w-full h-full object-contain pointer-events-none"
+                style={getLayerTransformStyle('border')}
+              />
+            )}
+          </AnimatePresence>
+
+          {visibleStickers.map((url, idx) => (
+            <motion.img
+              key={url}
+              initial={canAnimate ? { scale: 0.5, opacity: 0, rotate: -14 } : false}
+              animate={{ scale: 1, opacity: 1, rotate: idx === 1 ? -8 : idx === 2 ? 10 : 6 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 20 }}
+              src={bustLocalPng(url)}
+              alt=""
+              className={cn(
+                'absolute z-30 object-contain pointer-events-none drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]',
+                STICKER_SIZE_CLASSES[size]
+              )}
+              style={{
+                ...STICKER_POSITIONS[idx % STICKER_POSITIONS.length],
+                ...getLayerTransformStyle('sticker'),
+              }}
+            />
+          ))}
+
+          {interactiveGlow && canAnimate && (
+            <motion.div
+              aria-hidden="true"
+              className="absolute inset-0 z-30 pointer-events-none transition-opacity duration-300"
+              style={{
+                background: glareBackground,
+                opacity: hovered ? 1 : 0,
+              }}
             />
           )}
-        </AnimatePresence>
+        </div>
 
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.img
-            key={resolvedAvatar}
-            initial={canAnimate ? { opacity: 0, scale: 0.92, y: 6 } : false}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={canAnimate ? { opacity: 0, scale: 0.95 } : undefined}
-            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-            src={resolvedAvatar}
-            alt="Capivara Avatar"
-            onError={e => {
-              ;(e.target as HTMLImageElement).src = '/play/avatars/default-impacto.png'
-            }}
-            className={cn(
-              'relative z-10 object-contain pointer-events-none drop-shadow-[0_12px_18px_rgba(0,0,0,0.52)]',
-              size === 'xl' || size === '2xl' ? 'w-[90%] h-[90%]' : 'w-[86%] h-[86%]'
-            )}
-            style={getLayerTransformStyle('avatar')}
-          />
-        </AnimatePresence>
-
-        <AnimatePresence mode="wait" initial={false}>
-          {borderUrl && (
-            <motion.img
-              key={borderUrl}
-              initial={canAnimate ? { opacity: 0, scale: 1.04 } : false}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={canAnimate ? { opacity: 0 } : undefined}
-              transition={{ duration: 0.22 }}
-              src={borderUrl}
-              alt="Borda"
-              className="absolute inset-0 z-20 w-full h-full object-contain pointer-events-none"
-              style={getLayerTransformStyle('border')}
-            />
-          )}
-        </AnimatePresence>
-
-        {visibleStickers.map((url, idx) => (
-          <motion.img
-            key={url}
-            initial={canAnimate ? { scale: 0.5, opacity: 0, rotate: -14 } : false}
-            animate={{ scale: 1, opacity: 1, rotate: idx === 1 ? -8 : idx === 2 ? 10 : 6 }}
-            transition={{ type: 'spring', stiffness: 380, damping: 20 }}
-            src={bustLocalPng(url)}
-            alt=""
-            className={cn(
-              'absolute z-30 object-contain pointer-events-none drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]',
-              STICKER_SIZE_CLASSES[size]
-            )}
-            style={{
-              ...STICKER_POSITIONS[idx % STICKER_POSITIONS.length],
-              ...getLayerTransformStyle('sticker'),
-            }}
-          />
-        ))}
-
-        {interactiveGlow && canAnimate && (
-          <motion.div
-            aria-hidden="true"
-            className="absolute inset-0 z-40 pointer-events-none transition-opacity duration-300"
-            style={{
-              background: glareBackground,
-              opacity: hovered ? 1 : 0,
-            }}
-          />
+        {passivePowerIds.length > 0 && (
+          <PassiveAvatarCrestDock passivePowerIds={passivePowerIds} size={size} />
         )}
       </motion.div>
     </div>

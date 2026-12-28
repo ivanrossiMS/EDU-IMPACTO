@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import { PassiveSignatureEmblem } from '@/components/impacto-play/PassivePowerBadges'
 import { TierBadge } from '@/components/impacto-play/TierBadge'
 import {
   RARITY_META,
@@ -27,6 +28,8 @@ import {
   type AvatarStageDraft,
   type ComboPlan,
 } from '@/lib/impacto-play/avatarStudioMeta'
+import { PASSIVE_POWERS_CATALOG, type PassivePowerId } from '@/lib/impacto-play/passivePowers'
+import { DEFAULT_EQUIPPED_STICKERS } from '@/lib/impacto-play/playConfig'
 import { cn } from '@/lib/utils'
 
 interface StudioHeroStageProps {
@@ -34,15 +37,20 @@ interface StudioHeroStageProps {
   catalog: AvatarCatalogItem[]
   draft: AvatarStageDraft
   comboPlan: ComboPlan
+  equippedPassiveIds?: PassivePowerId[]
+  passivePowersEnabled?: boolean
+  maxActivePassivePowers?: number
+  maxEquippedStickers?: number
   isReadOnly: boolean
   busyCombo: boolean
   alunoId?: string
   onRandomize: () => void
   onResetDraft: () => void
   onOpenShowcase: () => void
-  onSelectCategoryTab: (tab: 'avatar' | 'background' | 'border' | 'sticker') => void
+  onSelectCategoryTab: (tab: 'avatar' | 'background' | 'border' | 'sticker' | 'passive') => void
   onClearLayer: (layer: 'background' | 'border') => void
   onRemoveSticker: (stickerUrl: string) => void
+  onUnequipPassive?: (passiveId: PassivePowerId) => void
   onApplyOrUnlockCombo: () => void
 }
 
@@ -51,6 +59,10 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
   catalog,
   draft,
   comboPlan,
+  equippedPassiveIds = [],
+  passivePowersEnabled = true,
+  maxActivePassivePowers = 2,
+  maxEquippedStickers = DEFAULT_EQUIPPED_STICKERS,
   isReadOnly,
   busyCombo,
   alunoId,
@@ -60,6 +72,7 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
   onSelectCategoryTab,
   onClearLayer,
   onRemoveSticker,
+  onUnequipPassive,
   onApplyOrUnlockCombo,
 }) => {
   const reducedMotion = useReducedMotion()
@@ -148,6 +161,8 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
                 backgroundUrl={draft.backgroundUrl}
                 borderUrl={draft.borderUrl}
                 stickerUrls={draft.stickerUrls}
+                maxStickers={maxEquippedStickers}
+                passivePowerIds={passivePowersEnabled ? equippedPassiveIds : []}
                 size="2xl"
                 isFloating
                 interactiveGlow
@@ -190,7 +205,11 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-slate-300 px-0.5">
               <span>Camadas no Palco</span>
-              <span>Stickers: {draft.stickerUrls.length}/3</span>
+              <span>
+                {maxEquippedStickers > 0
+                  ? `Stickers: ${draft.stickerUrls.length}/${maxEquippedStickers}`
+                  : 'Stickers: Pausados'}
+              </span>
             </div>
 
             <div className="grid grid-cols-3 gap-2">
@@ -295,10 +314,16 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
                 onClick={() => onSelectCategoryTab('sticker')}
                 className="text-[11px] font-extrabold text-slate-300 hover:text-white cursor-pointer shrink-0"
               >
-                ✨ Stickers ({draft.stickerUrls.length}/3)
+                {maxEquippedStickers > 0
+                  ? `✨ Stickers (${draft.stickerUrls.length}/${maxEquippedStickers})`
+                  : '✨ Stickers (Pausados)'}
               </button>
               <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                {draft.stickerUrls.length === 0 ? (
+                {maxEquippedStickers <= 0 ? (
+                  <span className="text-[11px] text-slate-400 font-semibold">
+                    Desativados pela coordenação
+                  </span>
+                ) : draft.stickerUrls.length === 0 ? (
                   <button
                     type="button"
                     onClick={() => onSelectCategoryTab('sticker')}
@@ -331,6 +356,64 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
                   })
                 )}
               </div>
+            </div>
+
+            {/* Active Legendary Passive Powers Strip */}
+            <div className="rounded-2xl bg-gradient-to-br from-amber-950/35 via-slate-950/85 to-slate-950/90 border border-amber-400/30 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectCategoryTab('passive')}
+                  className="text-[11px] font-black text-amber-200 hover:text-amber-100 cursor-pointer inline-flex items-center gap-1"
+                >
+                  <span>⚡ Poderes Passivos ({passivePowersEnabled ? `${equippedPassiveIds.length}/${maxActivePassivePowers}` : 'Pausados'})</span>
+                </button>
+                <span className="text-[9.5px] font-bold text-slate-400">
+                  Off na Arena Kahoot
+                </span>
+              </div>
+
+              {!passivePowersEnabled ? (
+                <div className="text-[11px] text-slate-400 font-semibold">
+                  Poderes passivos desativados temporariamente pela coordenação.
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {equippedPassiveIds.map(pid => {
+                    const pDef = PASSIVE_POWERS_CATALOG[pid]
+                    if (!pDef) return null
+                    return (
+                      <span
+                        key={pid}
+                        title={`${pDef.emoji} ${pDef.name}: ${pDef.description}`}
+                        className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-xl bg-amber-500/18 border border-amber-300/50 text-[11px] font-black text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.2)]"
+                      >
+                        <PassiveSignatureEmblem passiveId={pid} size="micro" />
+                        <span>{pDef.name}</span>
+                        {!isReadOnly && onUnequipPassive && (
+                          <button
+                            type="button"
+                            onClick={() => onUnequipPassive(pid)}
+                            aria-label={`Desativar poder passivo ${pDef.name}`}
+                            className="text-amber-200/80 hover:text-rose-300 cursor-pointer ml-0.5"
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </span>
+                    )
+                  })}
+                  {equippedPassiveIds.length < maxActivePassivePowers && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectCategoryTab('passive')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/6 hover:bg-amber-500/20 border border-dashed border-amber-300/40 text-[11px] font-bold text-amber-200 cursor-pointer transition-colors"
+                    >
+                      + Ativar Passivo
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

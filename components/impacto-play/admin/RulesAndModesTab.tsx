@@ -2,15 +2,216 @@
 
 import React from 'react'
 import { Bell, Clock, Eye, Lock, Minus, Moon, Plus, RotateCcw, ShieldCheck, Sliders, Sparkles, Swords, Timer, Trophy, Tv, Users, Zap } from 'lucide-react'
-import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
+import { ALL_PLAY_POWER_IDS, sortPowersByEnergy } from '@/lib/impacto-play/powerConfig'
+import { PASSIVE_POWERS_LIST, type PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import {
+  DEFAULT_EQUIPPED_STICKERS,
+  DEFAULT_PASSIVE_ANIMATION_MS,
+  DEFAULT_PASSIVE_SLOTS,
+  DEFAULT_POWERS_PER_MATCH,
   DEFAULT_POWER_ANIMATION_MS,
+  MAX_EQUIPPED_STICKERS,
+  MAX_PASSIVE_ANIMATION_MS,
+  MAX_PASSIVE_PRICE_COINS,
+  MAX_PASSIVE_SLOTS,
+  MAX_POWERS_PER_MATCH_LIMIT,
   MAX_POWER_ANIMATION_MS,
+  MAX_POWER_ENERGY_COST,
+  MIN_EQUIPPED_STICKERS,
+  MIN_PASSIVE_ANIMATION_MS,
+  MIN_PASSIVE_PRICE_COINS,
+  MIN_PASSIVE_SLOTS,
+  MIN_POWERS_PER_MATCH,
   MIN_POWER_ANIMATION_MS,
+  MIN_POWER_ENERGY_COST,
+  applyShopPriceMultiplier,
+  createDefaultPassivePowerPrices,
+  createDefaultPowerCosts,
   type ImpactoPlayConfig,
 } from '@/lib/impacto-play/playConfig'
 import { cn } from '@/lib/utils'
+
+interface AnimationDurationCardProps {
+  idPrefix: string
+  title: string
+  description: string
+  valueMs: number | undefined
+  defaultMs: number
+  minMs: number
+  maxMs: number
+  presetsMs: number[]
+  accent: 'cyan' | 'amber'
+  disabled?: boolean
+  onChangeMs: (nextMs: number) => void
+}
+
+const AnimationDurationCard: React.FC<AnimationDurationCardProps> = ({
+  idPrefix,
+  title,
+  description,
+  valueMs,
+  defaultMs,
+  minMs,
+  maxMs,
+  presetsMs,
+  accent,
+  disabled = false,
+  onChangeMs,
+}) => {
+  const rawMs = Number(valueMs ?? defaultMs)
+  const animMs = Math.min(maxMs, Math.max(minMs, Number.isFinite(rawMs) ? Math.round(rawMs) : defaultMs))
+  const animSeconds = animMs / 1000
+  const formattedSeconds = `${animSeconds.toFixed(2).replace(/\.?0+$/, '').replace('.', ',')}s`
+  const defaultSecLabel = `${(defaultMs / 1000).toFixed(2).replace(/\.?0+$/, '').replace('.', ',')}s`
+  const progressPct = ((animMs - minMs) / Math.max(1, maxMs - minMs)) * 100
+  const setAnimMs = (nextMs: number) => {
+    if (!Number.isFinite(nextMs)) return
+    onChangeMs(Math.min(maxMs, Math.max(minMs, Math.round(nextMs))))
+  }
+  const fillColor = accent === 'amber' ? '#fbbf24' : '#22d3ee'
+  const pillCls =
+    accent === 'amber'
+      ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+      : 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200'
+  const activePresetCls =
+    accent === 'amber'
+      ? 'bg-amber-500/25 border-amber-400/60 text-amber-100'
+      : 'bg-cyan-500/25 border-cyan-400/60 text-cyan-100'
+  const iconCls = accent === 'amber' ? 'text-amber-300 shrink-0' : 'text-cyan-300 shrink-0'
+
+  return (
+    <div className={cn('play-subcard rounded-2xl p-4 sm:p-5 border border-white/12 space-y-3.5', disabled && 'opacity-50')}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-0.5 min-w-0">
+          <label htmlFor={`${idPrefix}-slider`} className="text-sm font-black text-white flex items-center gap-1.5">
+            <Timer size={15} className={iconCls} />
+            <span>{title}</span>
+          </label>
+          <p className="text-[11px] text-slate-300 leading-snug">{description}</p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className={cn('px-2.5 py-1 rounded-xl border text-[11px] font-black tabular-nums', pillCls)}>
+            {formattedSeconds} ({animMs} ms)
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="flex-1 min-w-0">
+          <input
+            id={`${idPrefix}-slider`}
+            type="range"
+            min={minMs}
+            max={maxMs}
+            step={250}
+            disabled={disabled}
+            value={animMs}
+            aria-valuetext={formattedSeconds}
+            onChange={e => setAnimMs(Number(e.target.value))}
+            className="play-range-slider"
+            style={
+              {
+                '--slider-fill-color': fillColor,
+                '--slider-progress': `${progressPct}%`,
+              } as React.CSSProperties
+            }
+          />
+          <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 -mt-1 tabular-nums">
+            <span>{minMs / 1000}s (Rápido)</span>
+            <span>{defaultSecLabel} (Padrão)</span>
+            <span>{maxMs / 1000}s (Longo)</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setAnimMs(animMs - 500)}
+            disabled={disabled || animMs <= minMs}
+            aria-label={`Diminuir 0,5s em ${title}`}
+            className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
+            title="-0,5s"
+          >
+            <Minus size={14} />
+          </button>
+
+          <div className="relative">
+            <label htmlFor={`${idPrefix}-seconds`} className="sr-only">
+              {title} em segundos
+            </label>
+            <input
+              id={`${idPrefix}-seconds`}
+              type="number"
+              min={minMs / 1000}
+              max={maxMs / 1000}
+              step={0.25}
+              disabled={disabled}
+              value={Number(animSeconds.toFixed(2))}
+              onChange={e => {
+                const secs = Number(e.target.value)
+                if (Number.isFinite(secs)) setAnimMs(secs * 1000)
+              }}
+              className="w-20 h-9 rounded-xl bg-slate-950/90 border border-white/15 px-2 pr-6 text-center text-xs font-black text-white tabular-nums disabled:opacity-45"
+            />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-black text-slate-400 pointer-events-none">
+              s
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setAnimMs(animMs + 500)}
+            disabled={disabled || animMs >= maxMs}
+            aria-label={`Aumentar 0,5s em ${title}`}
+            className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
+            title="+0,5s"
+          >
+            <Plus size={14} />
+          </button>
+
+          {animMs !== defaultMs && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => setAnimMs(defaultMs)}
+              aria-label={`Restaurar duração padrão de ${defaultSecLabel}`}
+              title={`Restaurar ${defaultSecLabel} (padrão)`}
+              className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-300 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-40"
+            >
+              <RotateCcw size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {presetsMs.map(preset => {
+          const active = animMs === preset
+          const label =
+            preset === defaultMs
+              ? `${defaultSecLabel} Padrão`
+              : `${(preset / 1000).toFixed(1).replace('.0', '').replace('.', ',')}s`
+          return (
+            <button
+              key={preset}
+              type="button"
+              disabled={disabled}
+              onClick={() => setAnimMs(preset)}
+              className={cn(
+                'px-2.5 py-1 rounded-lg text-[11px] font-black border transition-colors cursor-pointer tabular-nums disabled:opacity-45',
+                active ? activePresetCls : 'bg-slate-900/75 hover:bg-slate-800 border-white/10 text-slate-300'
+              )}
+            >
+              {label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 interface RulesAndModesTabProps {
   config: ImpactoPlayConfig
@@ -39,6 +240,54 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
     const next = exists ? rules.allowedPowers.filter(p => p !== pid) : [...rules.allowedPowers, pid]
     updateRule('allowedPowers', next)
   }
+
+  const getPowerCost = (pid: PlayPowerType) => {
+    const raw = rules.powerCosts?.[pid]
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : PLAY_POWERS[pid].cost
+  }
+
+  const updatePowerCost = (pid: PlayPowerType, nextCost: number) => {
+    const clamped = Math.min(
+      MAX_POWER_ENERGY_COST,
+      Math.max(MIN_POWER_ENERGY_COST, Math.round(Number.isFinite(nextCost) ? nextCost : PLAY_POWERS[pid].cost))
+    )
+    updateRule('powerCosts', {
+      ...(rules.powerCosts || createDefaultPowerCosts()),
+      [pid]: clamped,
+    })
+  }
+
+  const hasCustomPowerCosts = ALL_PLAY_POWER_IDS.some(pid => getPowerCost(pid) !== PLAY_POWERS[pid].cost)
+
+  const getPassivePrice = (pid: PassivePowerId, fallback: number) => {
+    const raw = rules.passivePowerPrices?.[pid]
+    return typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback
+  }
+
+  const updatePassivePrice = (pid: PassivePowerId, nextPrice: number, fallback: number) => {
+    const clamped = Math.min(
+      MAX_PASSIVE_PRICE_COINS,
+      Math.max(MIN_PASSIVE_PRICE_COINS, Math.round(Number.isFinite(nextPrice) ? nextPrice : fallback))
+    )
+    updateRule('passivePowerPrices', {
+      ...(rules.passivePowerPrices || createDefaultPassivePowerPrices()),
+      [pid]: clamped,
+    })
+  }
+
+  const hasCustomPassivePrices = PASSIVE_POWERS_LIST.some(
+    p => getPassivePrice(p.id, p.priceCoins) !== p.priceCoins
+  )
+
+  const maxStickers =
+    typeof rules.maxEquippedStickers === 'number' && Number.isFinite(rules.maxEquippedStickers)
+      ? Math.min(MAX_EQUIPPED_STICKERS, Math.max(MIN_EQUIPPED_STICKERS, Math.round(rules.maxEquippedStickers)))
+      : DEFAULT_EQUIPPED_STICKERS
+
+  const maxPowersPerMatch =
+    typeof rules.maxPowersPerMatch === 'number' && Number.isFinite(rules.maxPowersPerMatch)
+      ? Math.min(MAX_POWERS_PER_MATCH_LIMIT, Math.max(MIN_POWERS_PER_MATCH, Math.round(rules.maxPowersPerMatch)))
+      : DEFAULT_POWERS_PER_MATCH
 
   const modeToggles: Array<{
     key: keyof Pick<
@@ -168,7 +417,7 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
               Governança Global de Poderes (Alunos)
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              Defina se estudantes podem usar poderes especiais e quais poderes ficam disponíveis para eles nas partidas.
+              Defina se estudantes podem usar poderes especiais, quais poderes ficam disponíveis, quantos podem ser ativados por partida e o custo em energia de cada um.
             </p>
           </div>
 
@@ -183,211 +432,591 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
           </label>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => updateRule('allowedPowers', [...ALL_PLAY_POWER_IDS])}
-            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
-          >
-            Selecionar Todos ({ALL_PLAY_POWER_IDS.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => updateRule('allowedPowers', ['shield', 'dica', 'freeze', 'eliminate'])}
-            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
-          >
-            Apenas Pedagógicos / Defesa
-          </button>
-          <button
-            type="button"
-            onClick={() => updateRule('allowedPowers', [])}
-            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/15 border border-white/15 text-xs font-bold text-slate-300 cursor-pointer"
-          >
-            Desmarcar Todos
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => updateRule('allowedPowers', [...ALL_PLAY_POWER_IDS])}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+            >
+              Selecionar Todos ({ALL_PLAY_POWER_IDS.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => updateRule('allowedPowers', ['shield', 'dica', 'freeze', 'eliminate'])}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+            >
+              Apenas Pedagógicos / Defesa
+            </button>
+            <button
+              type="button"
+              onClick={() => updateRule('allowedPowers', [])}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/15 border border-white/15 text-xs font-bold text-slate-300 cursor-pointer"
+            >
+              Desmarcar Todos
+            </button>
+          </div>
+
+          {hasCustomPowerCosts && (
+            <button
+              type="button"
+              onClick={() => updateRule('powerCosts', createDefaultPowerCosts())}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-black text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw size={12} />
+              <span>Restaurar Energias Padrão</span>
+            </button>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
-          {ALL_PLAY_POWER_IDS.map(pid => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+          {sortPowersByEnergy(ALL_PLAY_POWER_IDS, rules.powerCosts).map(pid => {
             const p = PLAY_POWERS[pid]
             const selected = rules.allowedPowers.includes(pid)
+            const cost = getPowerCost(pid)
+            const isModified = cost !== p.cost
             return (
-              <button
+              <div
                 key={pid}
-                type="button"
-                disabled={!rules.allowStudentPowers}
-                onClick={() => togglePower(pid)}
                 className={cn(
-                  'rounded-2xl p-2.5 sm:p-3 border text-left transition-all cursor-pointer disabled:opacity-45',
+                  'rounded-2xl p-2.5 sm:p-3 border transition-all flex flex-col justify-between gap-2.5',
                   selected && rules.allowStudentPowers
                     ? 'bg-violet-500/20 border-violet-400/55 text-white'
                     : 'bg-slate-950/60 border-white/10 text-slate-400'
                 )}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black text-white">
-                    {p.emoji} {p.label}
-                  </span>
-                  <span className="text-[10px] font-black text-amber-300">{p.cost}⚡</span>
+                <button
+                  type="button"
+                  disabled={!rules.allowStudentPowers}
+                  aria-pressed={selected}
+                  onClick={() => togglePower(pid)}
+                  className="text-left w-full cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-violet-400 rounded-lg"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-white">
+                      {p.emoji} {p.label}
+                    </span>
+                    <span
+                      className={cn(
+                        'text-[10px] font-black px-1.5 py-0.5 rounded-md border tabular-nums',
+                        selected && rules.allowStudentPowers
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-white/5 border-white/10 text-slate-400'
+                      )}
+                    >
+                      {selected && rules.allowStudentPowers ? 'Ativo' : 'Off'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-1 leading-snug">{p.shortDesc}</p>
+                </button>
+
+                <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={`play-power-cost-${pid}`}
+                    className="text-[10px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1"
+                  >
+                    <span>Energia</span>
+                    {isModified && (
+                      <button
+                        type="button"
+                        onClick={() => updatePowerCost(pid, p.cost)}
+                        title={`Restaurar padrão (${p.cost}⚡)`}
+                        aria-label={`Restaurar energia padrão de ${p.label} para ${p.cost}`}
+                        className="text-amber-300 hover:text-amber-200 cursor-pointer"
+                      >
+                        <RotateCcw size={10} />
+                      </button>
+                    )}
+                  </label>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={cost <= MIN_POWER_ENERGY_COST}
+                      onClick={() => updatePowerCost(pid, cost - 1)}
+                      aria-label={`Diminuir energia de ${p.label}`}
+                      className="w-7 h-7 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Minus size={12} />
+                    </button>
+                    <div className="relative">
+                      <input
+                        id={`play-power-cost-${pid}`}
+                        type="number"
+                        min={MIN_POWER_ENERGY_COST}
+                        max={MAX_POWER_ENERGY_COST}
+                        value={cost}
+                        onChange={e => {
+                          const v = Number(e.target.value)
+                          if (Number.isFinite(v)) updatePowerCost(pid, v)
+                        }}
+                        className="w-14 h-7 rounded-lg bg-slate-950/95 border border-amber-400/35 px-1.5 pr-5 text-center text-xs font-black text-amber-300 tabular-nums"
+                      />
+                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-amber-300 pointer-events-none">
+                        ⚡
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={cost >= MAX_POWER_ENERGY_COST}
+                      onClick={() => updatePowerCost(pid, cost + 1)}
+                      aria-label={`Aumentar energia de ${p.label}`}
+                      className="w-7 h-7 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus size={12} />
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-300 mt-1 leading-snug">{p.shortDesc}</p>
-              </button>
+              </div>
             )
           })}
         </div>
 
-        {/* Power Animation Duration */}
-        {(() => {
-          const rawMs = Number(rules.powerAnimationDurationMs ?? DEFAULT_POWER_ANIMATION_MS)
-          const animMs = Math.min(
-            MAX_POWER_ANIMATION_MS,
-            Math.max(MIN_POWER_ANIMATION_MS, Number.isFinite(rawMs) ? Math.round(rawMs) : DEFAULT_POWER_ANIMATION_MS)
-          )
-          const animSeconds = animMs / 1000
-          const formattedSeconds = `${animSeconds.toFixed(2).replace(/\.?0+$/, '').replace('.', ',')}s`
-          const progressPct =
-            ((animMs - MIN_POWER_ANIMATION_MS) / Math.max(1, MAX_POWER_ANIMATION_MS - MIN_POWER_ANIMATION_MS)) * 100
-          const setAnimMs = (nextMs: number) => {
-            if (!Number.isFinite(nextMs)) return
-            updateRule(
-              'powerAnimationDurationMs',
-              Math.min(MAX_POWER_ANIMATION_MS, Math.max(MIN_POWER_ANIMATION_MS, Math.round(nextMs)))
-            )
-          }
-          const presetsMs = [1500, 2000, 2500, 3000, 4000, 5000, 6000]
-
-          return (
-            <div className="play-subcard rounded-2xl p-4 sm:p-5 border border-white/12 space-y-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-0.5 min-w-0">
-                  <label htmlFor="play-power-anim-slider" className="text-sm font-black text-white flex items-center gap-1.5">
-                    <Timer size={15} className="text-cyan-300 shrink-0" />
-                    <span>Duração da Animação dos Poderes</span>
-                  </label>
-                  <p className="text-[11px] text-slate-300 leading-snug">
-                    Define por quanto tempo o card cinemático e os efeitos visuais ficam na tela ao ativar um poder (Treino Solo, Duelos 1v1 e Salas Ao Vivo).
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-2.5 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/45 text-[11px] font-black text-cyan-200 tabular-nums">
-                    {formattedSeconds} ({animMs} ms)
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <div className="flex-1 min-w-0">
-                  <input
-                    id="play-power-anim-slider"
-                    type="range"
-                    min={MIN_POWER_ANIMATION_MS}
-                    max={MAX_POWER_ANIMATION_MS}
-                    step={250}
-                    value={animMs}
-                    aria-valuetext={formattedSeconds}
-                    onChange={e => setAnimMs(Number(e.target.value))}
-                    className="play-range-slider"
-                    style={
-                      {
-                        '--slider-fill-color': '#22d3ee',
-                        '--slider-progress': `${progressPct}%`,
-                      } as React.CSSProperties
-                    }
-                  />
-                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 -mt-1 tabular-nums">
-                    <span>1s (Rápido)</span>
-                    <span>3s (Padrão)</span>
-                    <span>6s (Longo)</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setAnimMs(animMs - 500)}
-                    disabled={animMs <= MIN_POWER_ANIMATION_MS}
-                    aria-label="Diminuir 0,5s na duração da animação dos poderes"
-                    className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
-                    title="-0,5s"
-                  >
-                    <Minus size={14} />
-                  </button>
-
-                  <div className="relative">
-                    <label htmlFor="play-power-anim-seconds" className="sr-only">
-                      Duração da animação dos poderes em segundos
-                    </label>
-                    <input
-                      id="play-power-anim-seconds"
-                      type="number"
-                      min={MIN_POWER_ANIMATION_MS / 1000}
-                      max={MAX_POWER_ANIMATION_MS / 1000}
-                      step={0.25}
-                      value={Number(animSeconds.toFixed(2))}
-                      onChange={e => {
-                        const secs = Number(e.target.value)
-                        if (Number.isFinite(secs)) setAnimMs(secs * 1000)
-                      }}
-                      className="w-20 h-9 rounded-xl bg-slate-950/90 border border-white/15 px-2 pr-6 text-center text-xs font-black text-white tabular-nums"
-                    />
-                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-black text-slate-400 pointer-events-none">
-                      s
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setAnimMs(animMs + 500)}
-                    disabled={animMs >= MAX_POWER_ANIMATION_MS}
-                    aria-label="Aumentar 0,5s na duração da animação dos poderes"
-                    className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
-                    title="+0,5s"
-                  >
-                    <Plus size={14} />
-                  </button>
-
-                  {animMs !== DEFAULT_POWER_ANIMATION_MS && (
-                    <button
-                      type="button"
-                      onClick={() => setAnimMs(DEFAULT_POWER_ANIMATION_MS)}
-                      aria-label="Restaurar duração padrão de 3 segundos"
-                      title="Restaurar 3s (padrão)"
-                      className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-300 flex items-center justify-center cursor-pointer transition-colors"
-                    >
-                      <RotateCcw size={13} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {presetsMs.map(preset => {
-                  const active = animMs === preset
-                  const label =
-                    preset === DEFAULT_POWER_ANIMATION_MS
-                      ? '3s Padrão'
-                      : `${(preset / 1000).toFixed(1).replace('.0', '').replace('.', ',')}s`
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setAnimMs(preset)}
-                      className={cn(
-                        'px-2.5 py-1 rounded-lg text-[11px] font-black border transition-colors cursor-pointer tabular-nums',
-                        active
-                          ? 'bg-cyan-500/25 border-cyan-400/60 text-cyan-100'
-                          : 'bg-slate-900/75 hover:bg-slate-800 border-white/10 text-slate-300'
-                      )}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
+        {/* Max active powers per match control */}
+        <div className="play-subcard rounded-2xl p-4 sm:p-5 border border-white/12 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <label htmlFor="play-max-powers-per-match-input" className="text-sm font-black text-white block">
+                Quantidade Máxima de Poderes Ativos por Partida
+              </label>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Define quantos poderes especiais cada jogador pode ativar por partida (Treino Solo, Duelos 1v1, Salas 1v1/2v2 e Arena Kahoot), entre {MIN_POWERS_PER_MATCH} e {MAX_POWERS_PER_MATCH_LIMIT}.
+              </p>
             </div>
-          )
-        })()}
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={maxPowersPerMatch <= MIN_POWERS_PER_MATCH}
+                onClick={() =>
+                  updateRule('maxPowersPerMatch', Math.max(MIN_POWERS_PER_MATCH, maxPowersPerMatch - 1))
+                }
+                aria-label="Diminuir quantidade máxima de poderes por partida"
+                className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Minus size={14} />
+              </button>
+              <input
+                id="play-max-powers-per-match-input"
+                type="number"
+                min={MIN_POWERS_PER_MATCH}
+                max={MAX_POWERS_PER_MATCH_LIMIT}
+                value={maxPowersPerMatch}
+                onChange={e => {
+                  const raw = Number(e.target.value)
+                  if (!Number.isFinite(raw)) return
+                  updateRule(
+                    'maxPowersPerMatch',
+                    Math.min(MAX_POWERS_PER_MATCH_LIMIT, Math.max(MIN_POWERS_PER_MATCH, Math.round(raw)))
+                  )
+                }}
+                className="w-16 h-9 rounded-xl bg-slate-950/90 border border-white/15 text-center text-xs font-black text-white tabular-nums"
+              />
+              <button
+                type="button"
+                disabled={maxPowersPerMatch >= MAX_POWERS_PER_MATCH_LIMIT}
+                onClick={() =>
+                  updateRule('maxPowersPerMatch', Math.min(MAX_POWERS_PER_MATCH_LIMIT, maxPowersPerMatch + 1))
+                }
+                aria-label="Aumentar quantidade máxima de poderes por partida"
+                className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[1, 2, 3, 4, 5, 8, MAX_POWERS_PER_MATCH_LIMIT].map(preset => {
+              const active = maxPowersPerMatch === preset
+              const label =
+                preset === MAX_POWERS_PER_MATCH_LIMIT
+                  ? `Todos (${MAX_POWERS_PER_MATCH_LIMIT})`
+                  : preset === DEFAULT_POWERS_PER_MATCH
+                    ? `${preset} (Padrão)`
+                    : `${preset} poder${preset > 1 ? 'es' : ''}`
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => updateRule('maxPowersPerMatch', preset)}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-black border transition-colors cursor-pointer tabular-nums',
+                    active
+                      ? 'bg-amber-500/25 border-amber-400/60 text-amber-100'
+                      : 'bg-slate-900/75 hover:bg-slate-800 border-white/10 text-slate-300'
+                  )}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Power Animation Duration */}
+        <AnimationDurationCard
+          idPrefix="play-power-anim"
+          title="Duração da Animação dos Poderes"
+          description="Define por quanto tempo o card cinemático e os efeitos visuais ficam na tela ao ativar um poder (Treino Solo, Duelos 1v1 e Salas Ao Vivo)."
+          valueMs={rules.powerAnimationDurationMs}
+          defaultMs={DEFAULT_POWER_ANIMATION_MS}
+          minMs={MIN_POWER_ANIMATION_MS}
+          maxMs={MAX_POWER_ANIMATION_MS}
+          presetsMs={[1500, 2000, 2500, 3000, 4000, 5000, 6000]}
+          accent="cyan"
+          onChangeMs={nextMs => updateRule('powerAnimationDurationMs', nextMs)}
+        />
+      </section>
+
+      {/* Stickers Governance */}
+      <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4 border border-cyan-400/20">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-white play-display flex items-center gap-2">
+              <Sparkles size={18} className="text-cyan-300" />
+              Stickers Equipáveis na Capivara (Estúdio &amp; Perfil)
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Escolha quantos stickers cada estudante pode equipar simultaneamente no avatar (entre {MIN_EQUIPPED_STICKERS} e {MAX_EQUIPPED_STICKERS}). Defina 0 para desativar stickers no palco.
+            </p>
+          </div>
+
+          <span className="px-3 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-xs font-black text-cyan-200 tabular-nums">
+            {maxStickers === 0 ? 'Desativado (0)' : `Até ${maxStickers} sticker${maxStickers > 1 ? 's' : ''}`}
+          </span>
+        </div>
+
+        <div className="play-subcard rounded-2xl p-4 sm:p-5 border border-white/12 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <label htmlFor="play-max-stickers-input" className="text-sm font-black text-white block">
+                Quantidade Máxima de Stickers Equipados
+              </label>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Aplica-se no Estúdio de Capivaras, Ranking, Hub, Duelos e Salas Ao Vivo.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={maxStickers <= MIN_EQUIPPED_STICKERS}
+                onClick={() =>
+                  updateRule('maxEquippedStickers', Math.max(MIN_EQUIPPED_STICKERS, maxStickers - 1))
+                }
+                aria-label="Diminuir quantidade máxima de stickers"
+                className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Minus size={14} />
+              </button>
+              <input
+                id="play-max-stickers-input"
+                type="number"
+                min={MIN_EQUIPPED_STICKERS}
+                max={MAX_EQUIPPED_STICKERS}
+                value={maxStickers}
+                onChange={e => {
+                  const raw = Number(e.target.value)
+                  if (!Number.isFinite(raw)) return
+                  updateRule(
+                    'maxEquippedStickers',
+                    Math.min(MAX_EQUIPPED_STICKERS, Math.max(MIN_EQUIPPED_STICKERS, Math.round(raw)))
+                  )
+                }}
+                className="w-16 h-9 rounded-xl bg-slate-950/90 border border-white/15 text-center text-xs font-black text-white tabular-nums"
+              />
+              <button
+                type="button"
+                disabled={maxStickers >= MAX_EQUIPPED_STICKERS}
+                onClick={() =>
+                  updateRule('maxEquippedStickers', Math.min(MAX_EQUIPPED_STICKERS, maxStickers + 1))
+                }
+                aria-label="Aumentar quantidade máxima de stickers"
+                className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[0, 1, 2, 3, 4, 5, 6, 8].map(preset => {
+              const active = maxStickers === preset
+              const label =
+                preset === 0
+                  ? '0 (Desativado)'
+                  : preset === DEFAULT_EQUIPPED_STICKERS
+                    ? `${preset} (Padrão)`
+                    : preset === MAX_EQUIPPED_STICKERS
+                      ? `${preset} (Máximo)`
+                      : `${preset} sticker${preset > 1 ? 's' : ''}`
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => updateRule('maxEquippedStickers', preset)}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-black border transition-colors cursor-pointer tabular-nums',
+                    active
+                      ? 'bg-cyan-500/25 border-cyan-400/60 text-cyan-100'
+                      : 'bg-slate-900/75 hover:bg-slate-800 border-white/10 text-slate-300'
+                  )}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Passive Legendary Powers Governance */}
+      <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4 border border-amber-400/25">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-white play-display flex items-center gap-2">
+              <Sparkles size={18} className="text-amber-300" />
+              Poderes Passivos Lendários (Capivara &amp; Loja)
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Ative ou desative os poderes passivos equipáveis na Capivara e defina quantos podem ficar ativos simultaneamente por jogador. Nunca ativam na Arena Kahoot da Turma.
+            </p>
+          </div>
+
+          <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900/90 border border-amber-400/35 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={rules.passivePowersEnabled}
+              onChange={e => updateRule('passivePowersEnabled', e.target.checked)}
+              className="w-4 h-4 accent-amber-400 cursor-pointer"
+            />
+            <span className="text-xs font-black text-white">Ativar Poderes Passivos</span>
+          </label>
+        </div>
+
+        {/* Max active slots control */}
+        <div className="play-subcard rounded-2xl p-4 sm:p-5 border border-white/12 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <label htmlFor="play-passive-slots-input" className="text-sm font-black text-white block">
+                Quantidade Máxima de Poderes Passivos Ativos na Capivara
+              </label>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Define quantos poderes passivos cada estudante pode equipar ao mesmo tempo (entre {MIN_PASSIVE_SLOTS} e {MAX_PASSIVE_SLOTS}).
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!rules.passivePowersEnabled || rules.maxActivePassivePowers <= MIN_PASSIVE_SLOTS}
+                onClick={() =>
+                  updateRule(
+                    'maxActivePassivePowers',
+                    Math.max(MIN_PASSIVE_SLOTS, (rules.maxActivePassivePowers || DEFAULT_PASSIVE_SLOTS) - 1)
+                  )
+                }
+                aria-label="Diminuir quantidade máxima de poderes passivos"
+                className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Minus size={14} />
+              </button>
+              <input
+                id="play-passive-slots-input"
+                type="number"
+                min={MIN_PASSIVE_SLOTS}
+                max={MAX_PASSIVE_SLOTS}
+                disabled={!rules.passivePowersEnabled}
+                value={rules.maxActivePassivePowers}
+                onChange={e => {
+                  const nextVal = Math.min(
+                    MAX_PASSIVE_SLOTS,
+                    Math.max(MIN_PASSIVE_SLOTS, Math.round(Number(e.target.value) || DEFAULT_PASSIVE_SLOTS))
+                  )
+                  updateRule('maxActivePassivePowers', nextVal)
+                }}
+                className="w-16 h-9 rounded-xl bg-slate-950/90 border border-white/15 text-center text-xs font-black text-white tabular-nums disabled:opacity-45"
+              />
+              <button
+                type="button"
+                disabled={!rules.passivePowersEnabled || rules.maxActivePassivePowers >= MAX_PASSIVE_SLOTS}
+                onClick={() =>
+                  updateRule(
+                    'maxActivePassivePowers',
+                    Math.min(MAX_PASSIVE_SLOTS, (rules.maxActivePassivePowers || DEFAULT_PASSIVE_SLOTS) + 1)
+                  )
+                }
+                aria-label="Aumentar quantidade máxima de poderes passivos"
+                className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[1, 2, 3, 4, 5, MAX_PASSIVE_SLOTS].map(preset => {
+              const active = rules.maxActivePassivePowers === preset
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  disabled={!rules.passivePowersEnabled}
+                  onClick={() => updateRule('maxActivePassivePowers', preset)}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-black border transition-colors cursor-pointer tabular-nums disabled:opacity-45',
+                    active
+                      ? 'bg-amber-500/25 border-amber-400/60 text-amber-100'
+                      : 'bg-slate-900/75 hover:bg-slate-800 border-white/10 text-slate-300'
+                  )}
+                >
+                  {preset === MAX_PASSIVE_SLOTS
+                    ? `Todos (${MAX_PASSIVE_SLOTS})`
+                    : preset === 2
+                      ? '2 (Padrão)'
+                      : `${preset} ativo${preset > 1 ? 's' : ''}`}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Passive Power Animation Duration */}
+        <AnimationDurationCard
+          idPrefix="play-passive-anim"
+          title="Duração da Animação dos Poderes Passivos"
+          description="Define por quanto tempo o card cinemático dos poderes passivos lendários fica na tela ao ativar (Treino Solo, Duelos 1v1, Salas 1v1/2v2 e Estúdio de Capivaras)."
+          valueMs={rules.passiveAnimationDurationMs}
+          defaultMs={DEFAULT_PASSIVE_ANIMATION_MS}
+          minMs={MIN_PASSIVE_ANIMATION_MS}
+          maxMs={MAX_PASSIVE_ANIMATION_MS}
+          presetsMs={[1500, 2000, 2500, 3000, 4000, 5000, 6000]}
+          accent="amber"
+          disabled={!rules.passivePowersEnabled}
+          onChangeMs={nextMs => updateRule('passiveAnimationDurationMs', nextMs)}
+        />
+
+        {/* Editable values of all Legendary Passive Powers */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-300">
+            Edite abaixo o valor base em moedas (<strong className="text-amber-300">🪙</strong>) de cada poder passivo na Loja de Capivaras.
+            {config.shopPriceAdjustPct !== 0 && (
+              <span className="text-cyan-200 ml-1">
+                (Ajuste global da loja ativo: {config.shopPriceAdjustPct > 0 ? `+${config.shopPriceAdjustPct}%` : `${config.shopPriceAdjustPct}%`})
+              </span>
+            )}
+          </p>
+          {hasCustomPassivePrices && (
+            <button
+              type="button"
+              onClick={() => updateRule('passivePowerPrices', createDefaultPassivePowerPrices())}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-black text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw size={12} />
+              <span>Restaurar Valores Padrão</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {PASSIVE_POWERS_LIST.map(p => {
+            const currentPrice = getPassivePrice(p.id, p.priceCoins)
+            const isModified = currentPrice !== p.priceCoins
+            const effectiveShopPrice =
+              currentPrice <= 0 ? 0 : applyShopPriceMultiplier(currentPrice, config.shopPriceAdjustPct)
+            return (
+              <div
+                key={p.id}
+                className={cn(
+                  'rounded-2xl p-3 border text-left transition-opacity flex flex-col justify-between gap-2.5',
+                  rules.passivePowersEnabled
+                    ? 'bg-slate-950/65 border-amber-400/25'
+                    : 'bg-slate-950/40 border-white/8 opacity-50'
+                )}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-white">
+                      {p.emoji} {p.name}
+                    </span>
+                    {isModified && (
+                      <button
+                        type="button"
+                        onClick={() => updatePassivePrice(p.id, p.priceCoins, p.priceCoins)}
+                        title={`Restaurar padrão (${p.priceCoins} 🪙)`}
+                        aria-label={`Restaurar valor padrão de ${p.name} para ${p.priceCoins} moedas`}
+                        className="text-[10px] font-bold text-amber-300 hover:text-amber-200 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw size={10} />
+                        <span>{p.priceCoins}</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-1 leading-snug">{p.description}</p>
+                </div>
+
+                <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor={`play-passive-price-${p.id}`}
+                      className="text-[10px] font-black uppercase tracking-wider text-slate-300 block"
+                    >
+                      Valor na Loja
+                    </label>
+                    {config.shopPriceAdjustPct !== 0 && currentPrice > 0 && (
+                      <span className="text-[10px] font-bold text-cyan-300 tabular-nums">
+                        Final: {effectiveShopPrice} 🪙
+                      </span>
+                    )}
+                    {currentPrice === 0 && (
+                      <span className="text-[10px] font-bold text-emerald-300">Grátis</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={currentPrice <= MIN_PASSIVE_PRICE_COINS}
+                      onClick={() => updatePassivePrice(p.id, currentPrice - 10, p.priceCoins)}
+                      aria-label={`Diminuir valor de ${p.name} em 10 moedas`}
+                      className="w-7 h-7 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Minus size={12} />
+                    </button>
+                    <div className="relative">
+                      <input
+                        id={`play-passive-price-${p.id}`}
+                        type="number"
+                        min={MIN_PASSIVE_PRICE_COINS}
+                        max={MAX_PASSIVE_PRICE_COINS}
+                        step={10}
+                        value={currentPrice}
+                        onChange={e => {
+                          const v = Number(e.target.value)
+                          if (Number.isFinite(v)) updatePassivePrice(p.id, v, p.priceCoins)
+                        }}
+                        className="w-20 h-7 rounded-lg bg-slate-950/95 border border-amber-400/35 px-1.5 pr-6 text-center text-xs font-black text-amber-300 tabular-nums"
+                      />
+                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] pointer-events-none">
+                        🪙
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={currentPrice >= MAX_PASSIVE_PRICE_COINS}
+                      onClick={() => updatePassivePrice(p.id, currentPrice + 10, p.priceCoins)}
+                      aria-label={`Aumentar valor de ${p.name} em 10 moedas`}
+                      className="w-7 h-7 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
       </section>
 
       {/* Default Match Parameters */}

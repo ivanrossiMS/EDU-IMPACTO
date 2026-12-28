@@ -68,6 +68,7 @@ interface PurchaseConfirmDialogProps {
   open: boolean
   items: AvatarCatalogItem[]
   previewDraft: AvatarStageDraft
+  passivePowerIds?: import('@/lib/impacto-play/passivePowers').PassivePowerId[]
   currentCoins: number
   busy: boolean
   onConfirm: (autoEquip: boolean) => void
@@ -78,6 +79,7 @@ export const PurchaseConfirmDialog: React.FC<PurchaseConfirmDialogProps> = ({
   open,
   items,
   previewDraft,
+  passivePowerIds = [],
   currentCoins,
   busy,
   onConfirm,
@@ -136,6 +138,7 @@ export const PurchaseConfirmDialog: React.FC<PurchaseConfirmDialogProps> = ({
               backgroundUrl={previewDraft.backgroundUrl}
               borderUrl={previewDraft.borderUrl}
               stickerUrls={previewDraft.stickerUrls}
+              passivePowerIds={passivePowerIds}
               size="lg"
               isFloating
             />
@@ -299,6 +302,7 @@ export const ShowcaseDialog: React.FC<ShowcaseDialogProps> = ({
               backgroundUrl={draft.backgroundUrl}
               borderUrl={draft.borderUrl}
               stickerUrls={draft.stickerUrls}
+              passivePowerIds={profile.equipped_passive_powers || []}
               size="2xl"
               isFloating
               interactiveGlow

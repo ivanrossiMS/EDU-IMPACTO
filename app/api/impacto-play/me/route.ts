@@ -15,11 +15,13 @@ import {
 import {
   applyRewardMultiplier,
   buildPublicPlayConfigSummary,
+  capEquippedStickers,
   getEffectiveRewardMultipliers,
 } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { getLevelProgress } from '@/lib/impacto-play/rewards'
 import { getPlaySidebarBadgeCounts, getVisibleLiveRoomsForActor } from '@/lib/impacto-play/sidebarBadges'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { getTierByWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -127,6 +129,7 @@ export async function GET(request: Request) {
       { data: missions },
       { data: recentDuels },
       openRooms,
+      passivesMap,
     ] = await Promise.all([
       syncAndEvaluateAchievements(sb, actor.playerId, {
         readOnly: actor.isGuardianReadOnly || Boolean(actor.isMirrorSession),
@@ -141,10 +144,22 @@ export async function GET(request: Request) {
         .order('created_at', { ascending: false })
         .limit(10),
       getVisibleLiveRoomsForActor(sb, actor, { includePowerConfig: true, limit: 16 }),
+      loadPlayerPassivesBatch(sb, [actor.playerId], {
+        passivePowersEnabled: cfg.rules.passivePowersEnabled,
+        maxActive: cfg.rules.maxActivePassivePowers,
+      }),
     ])
 
     const studentMissions = achResult.studentMissions || []
-    const profile = achResult.updatedProfile || baseProfile
+    const baseOrAchProfile = achResult.updatedProfile || baseProfile
+    const profile = {
+      ...baseOrAchProfile,
+      equipped_sticker_urls: capEquippedStickers(
+        baseOrAchProfile.equipped_sticker_urls,
+        cfg.rules.maxEquippedStickers
+      ),
+      equipped_passive_powers: passivesMap.get(actor.playerId) || [],
+    }
     const sidebarCounts = await getPlaySidebarBadgeCounts(sb, actor, {
       cfg,
       visibleRooms: openRooms,

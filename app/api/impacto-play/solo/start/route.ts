@@ -7,6 +7,16 @@ import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
 import { normalizeMatchPowerConfig, saveMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { applyRulesToPowerSelection } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import {
+  createInitialPassiveMatchState,
+  getCronosTimePerQuestion,
+  getZeroAbsolutoFreezeSeconds,
+} from '@/lib/impacto-play/passivePowers'
+import {
+  resolveEffectiveActivePassivesForMatch,
+  saveMatchPassiveRuntime,
+} from '@/lib/impacto-play/passivePowersServer'
+import { createInitialTimeBombState } from '@/lib/impacto-play/timeBomb'
 import { isValidPlayTheme, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -140,17 +150,41 @@ export async function POST(request: Request) {
 
     const reserveRow = reserveQuestion ? insertedQs[mainQuestions.length] : null
 
-    await saveMatchPowerConfig(sb, 'play_duels', duel.id, powerConfig, 'solo')
+    const activePassives = await resolveEffectiveActivePassivesForMatch(sb, actor.playerId, 'solo')
+    const initialPassiveState = createInitialPassiveMatchState()
+    const effectiveTimePerQuestion = getCronosTimePerQuestion(
+      cfg.rules.defaultTimePerQuestion,
+      activePassives
+    )
+    const zeroAbsolutoSeconds = getZeroAbsolutoFreezeSeconds(activePassives)
+
+    await Promise.all([
+      saveMatchPowerConfig(sb, 'play_duels', duel.id, powerConfig, 'solo'),
+      saveMatchPassiveRuntime(sb, {
+        matchId: duel.id,
+        playerId: actor.playerId,
+        activePassives,
+        state: initialPassiveState,
+      }),
+    ])
 
     return NextResponse.json({
       duelId: duel.id,
       theme,
       difficulty,
       questionCount: sanitizedMain.length,
-      timePerQuestion: cfg.rules.defaultTimePerQuestion,
+      timePerQuestion: effectiveTimePerQuestion,
+      baseTimePerQuestion: cfg.rules.defaultTimePerQuestion,
+      zeroAbsolutoSeconds,
+      activePassives,
+      passiveState: initialPassiveState,
+      timeBombState: createInitialTimeBombState(),
       hasReserve: Boolean(reserveRow),
       powersEnabled: powerConfig.powersEnabled,
       allowedPowers: powerConfig.allowedPowers,
+      maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
+      powerCosts: cfg.rules.powerCosts,
+      passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
       questions: sanitizedMain,
     })
   } catch (err: any) {

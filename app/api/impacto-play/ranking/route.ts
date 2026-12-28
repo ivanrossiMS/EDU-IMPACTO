@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
-import { buildPublicPlayConfigSummary } from '@/lib/impacto-play/playConfig'
+import { buildPublicPlayConfigSummary, capEquippedStickers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { getLevelProgress } from '@/lib/impacto-play/rewards'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { getTierByWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -99,6 +100,14 @@ export async function GET(request: Request) {
     if (error) throw error
 
     const allRows = Array.isArray(data) ? data : []
+    const passivesMap = await loadPlayerPassivesBatch(
+      sb,
+      allRows.map((r: any) => String(r.player_id)),
+      {
+        passivePowersEnabled: cfg.rules.passivePowersEnabled,
+        maxActive: cfg.rules.maxActivePassivePowers,
+      }
+    )
 
     // Enrich rows with consistent computed level, winRate & tier
     const enrichedAll = allRows.map((row: any) => {
@@ -111,7 +120,7 @@ export async function GET(request: Request) {
       const effectiveLevel = Math.max(Number(row.level || 1), levelProgress.level)
       const tierInfo = getTierByWins(duelWins)
       const winRate = duelsPlayed > 0 ? Math.round((duelWins / duelsPlayed) * 100) : 0
-      const stickers = Array.isArray(row.equipped_sticker_urls) ? row.equipped_sticker_urls : []
+      const stickers = capEquippedStickers(row.equipped_sticker_urls, cfg.rules.maxEquippedStickers)
 
       return {
         player_id: String(row.player_id),
@@ -133,6 +142,7 @@ export async function GET(request: Request) {
         selected_background_url: row.selected_background_url || null,
         selected_border_url: row.selected_border_url || null,
         equipped_sticker_urls: stickers,
+        equipped_passive_powers: passivesMap.get(String(row.player_id)) || [],
         updated_at: row.updated_at || null,
         level_progress: levelProgress,
         tier: tierInfo.tier,
