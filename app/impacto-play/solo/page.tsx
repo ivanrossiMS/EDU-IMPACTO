@@ -267,6 +267,21 @@ function SoloPlayPageInner() {
     }
   }, [])
 
+  // Oculta a sidebar/bottom-bar durante a partida solo ativa (loading, game e result)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    window.dispatchEvent(
+      new CustomEvent('impacto-play:immersive', { detail: { active: phase !== 'setup' } })
+    )
+  }, [phase])
+
+  useEffect(() => {
+    return () => {
+      if (typeof window === 'undefined') return
+      window.dispatchEvent(new CustomEvent('impacto-play:immersive', { detail: { active: false } }))
+    }
+  }, [])
+
   const loadMe = useCallback(async () => {
     const meUrl = withPlayContext('/api/impacto-play/me', alunoId)
     try {
@@ -1856,7 +1871,7 @@ function SoloPlayPageInner() {
           </div>
 
           {/* Mobile Power Bar */}
-          <div className="lg:hidden play-card rounded-2xl p-3.5">
+          <div className="lg:hidden play-card play-power-bar-neon rounded-2xl p-3.5">
             <PowerDeck
               energy={energy}
               usedPowers={usedPowers}

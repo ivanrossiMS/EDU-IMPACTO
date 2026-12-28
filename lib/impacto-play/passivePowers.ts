@@ -82,15 +82,15 @@ export const PASSIVE_POWERS_CATALOG: Record<PassivePowerId, PassivePowerDefiniti
     emoji: '🔱',
     rarity: 'legendary',
     priceCoins: 540,
-    shortDesc: '5 acertos = 1 poder aleatório grátis',
-    description: 'A cada 5 acertos NA PARTIDA, recebe um poder aleatório gratuito.',
-    triggerLabel: 'A cada 5 acertos',
+    shortDesc: '4 acertos = 1 poder aleatório grátis',
+    description: 'A cada 4 acertos NA PARTIDA, recebe um poder aleatório gratuito.',
+    triggerLabel: 'A cada 4 acertos',
     color: '#06b6d4',
     secondaryColor: '#3b82f6',
     glowRgba: 'rgba(6, 182, 212, 0.82)',
     kicker: 'MARÉ DOS OCEANOS',
     heroTitle: 'TRIDENTE DE POSEIDON',
-    badgeText: '5 acertos alcançados! Você recebeu um poder aleatório gratuito!',
+    badgeText: '4 acertos alcançados! Você recebeu um poder aleatório gratuito!',
     sortOrder: 2,
   },
   fenix_passiva: {
@@ -150,15 +150,15 @@ export const PASSIVE_POWERS_CATALOG: Record<PassivePowerId, PassivePowerDefiniti
     emoji: '👑',
     rarity: 'legendary',
     priceCoins: 600,
-    shortDesc: '+10% pontos e moedas na partida',
-    description: 'Recebe 10% de pontos extras e moedas durante toda a partida.',
+    shortDesc: '+20% pontos e moedas na partida',
+    description: 'Recebe 20% de pontos extras e moedas durante toda a partida.',
     triggerLabel: 'Toda a partida',
     color: '#fde047',
     secondaryColor: '#eab308',
     glowRgba: 'rgba(253, 224, 71, 0.85)',
     kicker: 'TOQUE DE OURO',
     heroTitle: 'FORTUNA DE MIDAS',
-    badgeText: 'Tudo vira ouro! +10% em pontos e moedas durante toda a partida!',
+    badgeText: 'Tudo vira ouro! +20% em pontos e moedas durante toda a partida!',
     sortOrder: 6,
   },
   horus: {
@@ -269,15 +269,15 @@ export const PASSIVE_POWERS_CATALOG: Record<PassivePowerId, PassivePowerDefiniti
     emoji: '🐙',
     rarity: 'legendary',
     priceCoins: 530,
-    shortDesc: '4 acertos = -1⚡ nos próximos 3 poderes',
-    description: 'A cada 4 acertos, reduz em uma energia o custo dos próximos três poderes na partida.',
-    triggerLabel: 'A cada 4 acertos',
+    shortDesc: '3 acertos = -1⚡ nos próximos 3 poderes',
+    description: 'A cada 3 acertos, reduz em uma energia o custo dos próximos três poderes na partida.',
+    triggerLabel: 'A cada 3 acertos',
     color: '#a855f7',
     secondaryColor: '#14b8a6',
     glowRgba: 'rgba(168, 85, 247, 0.84)',
     kicker: 'CHAMADO DO ABISMO',
     heroTitle: 'PODER DO KRAKEN',
-    badgeText: '4 acertos! Os próximos 3 poderes custam -1⚡ de energia!',
+    badgeText: '3 acertos! Os próximos 3 poderes custam -1⚡ de energia!',
     sortOrder: 13,
   },
   merlin: {
@@ -761,7 +761,7 @@ export function evaluateAnswerPassives(params: {
       pctContributors.push({ passiveId: 'aquiles', label: 'Aquiles', pct: 20 })
     }
     if (activePassives.includes('midas')) {
-      pctContributors.push({ passiveId: 'midas', label: 'Midas', pct: 10 })
+      pctContributors.push({ passiveId: 'midas', label: 'Midas', pct: 20 })
     }
 
     if (pctContributors.length > 0 && pointsAfterPct > 0) {
@@ -826,8 +826,8 @@ export function evaluateAnswerPassives(params: {
       })
     }
 
-    // Kraken: A cada 4 acertos, -1⚡ nos próximos 3 poderes
-    if (activePassives.includes('kraken') && next.totalCorrect > 0 && next.totalCorrect % 4 === 0) {
+    // Kraken: A cada 3 acertos, -1⚡ nos próximos 3 poderes
+    if (activePassives.includes('kraken') && next.totalCorrect > 0 && next.totalCorrect % 3 === 0) {
       next.krakenDiscountCharges += 3
       triggeredEvents.push({
         passiveId: 'kraken',
@@ -836,8 +836,8 @@ export function evaluateAnswerPassives(params: {
       })
     }
 
-    // Poseidon: A cada 5 acertos, recebe um poder aleatório gratuito
-    if (activePassives.includes('poseidon') && next.totalCorrect > 0 && next.totalCorrect % 5 === 0) {
+    // Poseidon: A cada 4 acertos, recebe um poder aleatório gratuito
+    if (activePassives.includes('poseidon') && next.totalCorrect > 0 && next.totalCorrect % 4 === 0) {
       const granted = pickRandomGrantablePower({
         allowedActivePowers,
         alreadyGranted: next.grantedFreePowers,
@@ -938,7 +938,7 @@ export function applyMidasCoinBonus(
   if (safeBase <= 0 || !activePassives.includes('midas')) {
     return { finalCoins: safeBase, midasBonusCoins: 0 }
   }
-  const midasBonusCoins = Math.max(1, Math.round(safeBase * 0.1))
+  const midasBonusCoins = Math.max(1, Math.round(safeBase * 0.2))
   return {
     finalCoins: safeBase + midasBonusCoins,
     midasBonusCoins,

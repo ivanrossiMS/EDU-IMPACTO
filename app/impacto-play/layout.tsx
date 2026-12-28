@@ -152,6 +152,22 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
     }
   }, [hydrated, currentUser, setCurrentUser, pathname, router])
 
+  const [immersiveFromPage, setImmersiveFromPage] = useState(false)
+
+  useEffect(() => {
+    setImmersiveFromPage(false)
+  }, [pathname])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onImmersive = (e: Event) => {
+      const detail = (e as CustomEvent<{ active?: boolean }>).detail
+      setImmersiveFromPage(Boolean(detail?.active))
+    }
+    window.addEventListener('impacto-play:immersive', onImmersive)
+    return () => window.removeEventListener('impacto-play:immersive', onImmersive)
+  }, [])
+
   if (!hydrated) {
     return (
       <div data-theme="dark" className="play-root play-immersive-root flex items-center justify-center min-h-[100dvh]">
@@ -162,6 +178,7 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
 
   // Telas imersivas de partida ativa ocultam a sidebar para foco total
   const isImmersiveMatch =
+    immersiveFromPage ||
     /^\/impacto-play\/arena\/[^/]+$/.test(pathname || '') ||
     /^\/impacto-play\/duelos\/[^/]+$/.test(pathname || '')
 
@@ -312,39 +329,57 @@ function ImpactoPlayLayoutInner({
     )
   }
 
-  if (hideSidebar) {
-    return (
-      <div data-theme="dark" className="play-root play-immersive-root min-h-[100dvh] w-full overflow-x-hidden">
-        <div aria-hidden="true" className="play-mobile-statusbar-shield play-mobile-statusbar-shield--fixed md:hidden" />
-        <Suspense fallback={null}>
-          <MirrorPlayModeBar compact />
-        </Suspense>
-        {children}
-        <LevelUpCinematicOverlay />
-      </div>
-    )
-  }
-
   return (
-    <div data-theme="dark" className="play-root flex h-[100dvh] w-full overflow-hidden">
-      <Suspense fallback={null}>
-        <SidebarImpactoPlay />
-      </Suspense>
+    <div
+      data-theme="dark"
+      className={
+        hideSidebar
+          ? 'play-root play-immersive-root min-h-[100dvh] w-full overflow-x-hidden'
+          : 'play-root flex h-[100dvh] w-full overflow-hidden'
+      }
+    >
+      {!hideSidebar && (
+        <Suspense fallback={null}>
+          <SidebarImpactoPlay />
+        </Suspense>
+      )}
+      {hideSidebar && (
+        <div
+          aria-hidden="true"
+          className="play-mobile-statusbar-shield play-mobile-statusbar-shield--fixed md:hidden"
+        />
+      )}
       <main
-        className="play-main-scroll flex-1 h-[100dvh] overflow-y-auto overflow-x-hidden no-scrollbar"
-        style={{
-          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 90px)',
-          scrollPaddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 90px)',
-        }}
+        className={
+          hideSidebar
+            ? 'w-full'
+            : 'play-main-scroll flex-1 h-[100dvh] overflow-y-auto overflow-x-hidden no-scrollbar'
+        }
+        style={
+          hideSidebar
+            ? undefined
+            : {
+                paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 90px)',
+                scrollPaddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 90px)',
+              }
+        }
       >
-        <div aria-hidden="true" className="play-mobile-statusbar-shield md:hidden" />
-        <div className="play-main-inner max-w-7xl mx-auto px-3 pb-4 sm:p-6 lg:p-8">
+        {!hideSidebar && <div aria-hidden="true" className="play-mobile-statusbar-shield md:hidden" />}
+        <div
+          className={
+            hideSidebar
+              ? 'w-full'
+              : 'play-main-inner max-w-7xl mx-auto px-3 pb-4 sm:p-6 lg:p-8'
+          }
+        >
           <Suspense fallback={null}>
-            <MirrorPlayModeBar />
+            <MirrorPlayModeBar compact={hideSidebar} />
           </Suspense>
-          <Suspense fallback={null}>
-            <GuardianPlayModeBar />
-          </Suspense>
+          {!hideSidebar && (
+            <Suspense fallback={null}>
+              <GuardianPlayModeBar />
+            </Suspense>
+          )}
           {children}
         </div>
       </main>

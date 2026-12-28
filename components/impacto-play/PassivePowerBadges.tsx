@@ -665,7 +665,7 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
               ? `0⚡ Pronto (${state.zeusFreeCharges}×)`
               : `${state.consecutiveCorrect % 3}/3`
         } else if (pid === 'poseidon') {
-          statusTag = `${state.totalCorrect % 5}/5`
+          statusTag = `${state.totalCorrect % 4}/4`
         } else if (pid === 'fenix_passiva') {
           statusTag = state.fenixPassiveUsed ? 'Usada' : 'Pronta'
           activeHighlight = !state.fenixPassiveUsed
@@ -676,7 +676,7 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
         } else if (pid === 'cronos') {
           statusTag = '+30% Tempo'
         } else if (pid === 'midas') {
-          statusTag = '+10% Pts/🪙'
+          statusTag = '+20% Pts/🪙'
         } else if (pid === 'horus') {
           statusTag = 'A cada 3Q'
         } else if (pid === 'thor') {
@@ -694,7 +694,7 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
           statusTag =
             state.krakenDiscountCharges > 0
               ? `-1⚡ (${state.krakenDiscountCharges}×)`
-              : `${state.totalCorrect % 4}/4`
+              : `${state.totalCorrect % 3}/3`
         } else if (pid === 'merlin') {
           statusTag = `${state.distinctPowersUsed.length % 3}/3 poderes`
         } else if (pid === 'milagre') {

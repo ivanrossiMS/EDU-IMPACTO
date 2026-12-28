@@ -2253,7 +2253,7 @@ function TurnDuelGameInner() {
           </div>
 
           {/* Mobile Power Bar */}
-          <div className="lg:hidden play-card rounded-2xl p-3.5 border border-white/12">
+          <div className="lg:hidden play-card play-power-bar-neon rounded-2xl p-3.5 border border-white/12">
             <div className="flex items-center justify-between gap-2 mb-2.5 text-xs font-bold text-slate-200">
               <span className="flex items-center gap-1.5 text-cyan-300 font-black">
                 <Trophy size={13} /> {totalPoints} pts

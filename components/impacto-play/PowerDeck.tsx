@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Check, ChevronLeft, ChevronRight, Lock, Sparkles, X, Zap } from 'lucide-react'
+import { Check, ChevronsLeft, ChevronsRight, Lock, Sparkles, X, Zap } from 'lucide-react'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import { ALL_PLAY_POWER_IDS, getConfiguredPowerCost, sortPowersByEnergy } from '@/lib/impacto-play/powerConfig'
 import { MAX_ENERGY, MAX_POWERS_PER_MATCH } from '@/lib/impacto-play/scoring'
@@ -751,15 +751,21 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
         {variant === 'bar' ? (
           <div className="relative">
             {scrollEdges.left && (
-              <div className="pointer-events-none absolute inset-y-0 left-0 z-20 w-8 rounded-l-[14px] bg-gradient-to-r from-slate-950/95 via-slate-950/70 to-transparent flex items-center justify-start pl-0.5">
-                <button
-                  type="button"
-                  onClick={() => scrollBarBy(-1)}
-                  aria-label="Ver poderes anteriores"
-                  className="pointer-events-auto h-6 w-6 rounded-full bg-slate-900/95 hover:bg-slate-800 border border-white/20 text-slate-200 hover:text-white flex items-center justify-center shadow-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
-                >
-                  <ChevronLeft size={13} />
-                </button>
+              <div className="pointer-events-none absolute inset-y-0 left-0 z-20 w-11 rounded-l-[14px] bg-gradient-to-r from-slate-950 via-slate-950/80 to-transparent flex items-center justify-start pl-1">
+                <div className="relative flex items-center justify-center">
+                  <span
+                    aria-hidden="true"
+                    className="play-scroll-arrow-ring pointer-events-none absolute inset-0 rounded-full border border-cyan-300/80"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => scrollBarBy(-1)}
+                    aria-label="Ver poderes anteriores"
+                    className="pointer-events-auto relative h-8 w-8 rounded-full bg-gradient-to-br from-cyan-500/35 via-slate-900/95 to-violet-500/35 hover:from-cyan-400/45 hover:to-violet-400/45 border border-cyan-300/80 text-cyan-100 hover:text-white flex items-center justify-center shadow-[0_0_16px_rgba(34,211,238,0.55)] cursor-pointer transition-all hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                  >
+                    <ChevronsLeft size={16} strokeWidth={2.5} className="play-scroll-arrow-nudge-left" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -942,15 +948,21 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
             </div>
 
             {scrollEdges.right && (
-              <div className="pointer-events-none absolute inset-y-0 right-0 z-20 w-8 rounded-r-[14px] bg-gradient-to-l from-slate-950/95 via-slate-950/70 to-transparent flex items-center justify-end pr-0.5">
-                <button
-                  type="button"
-                  onClick={() => scrollBarBy(1)}
-                  aria-label="Ver mais poderes"
-                  className="pointer-events-auto h-6 w-6 rounded-full bg-slate-900/95 hover:bg-slate-800 border border-white/20 text-slate-200 hover:text-white flex items-center justify-center shadow-lg cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
-                >
-                  <ChevronRight size={13} />
-                </button>
+              <div className="pointer-events-none absolute inset-y-0 right-0 z-20 w-11 rounded-r-[14px] bg-gradient-to-l from-slate-950 via-slate-950/80 to-transparent flex items-center justify-end pr-1">
+                <div className="relative flex items-center justify-center">
+                  <span
+                    aria-hidden="true"
+                    className="play-scroll-arrow-ring pointer-events-none absolute inset-0 rounded-full border border-cyan-300/80"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => scrollBarBy(1)}
+                    aria-label="Ver mais poderes"
+                    className="pointer-events-auto relative h-8 w-8 rounded-full bg-gradient-to-br from-cyan-500/35 via-slate-900/95 to-violet-500/35 hover:from-cyan-400/45 hover:to-violet-400/45 border border-cyan-300/80 text-cyan-100 hover:text-white flex items-center justify-center shadow-[0_0_16px_rgba(34,211,238,0.55)] cursor-pointer transition-all hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                  >
+                    <ChevronsRight size={16} strokeWidth={2.5} className="play-scroll-arrow-nudge-right" />
+                  </button>
+                </div>
               </div>
             )}
           </div>

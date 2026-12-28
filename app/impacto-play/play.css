@@ -1650,3 +1650,129 @@ dialog.play-crate-dialog::backdrop {
     transition-duration: 0.12s;
   }
 }
+
+/* ── Power Bar Pulsing Neon Frame & Horizontal Overflow Arrow ──────────────── */
+.play-power-bar-neon {
+  position: relative;
+  isolation: isolate;
+  border-color: rgba(34, 211, 238, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 22px -6px rgba(34, 211, 238, 0.38),
+    0 18px 44px -18px rgba(0, 0, 0, 0.75);
+}
+
+.play-power-bar-neon::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    115deg,
+    rgba(34, 211, 238, 0.92) 0%,
+    rgba(168, 85, 247, 0.85) 42%,
+    rgba(251, 191, 36, 0.82) 72%,
+    rgba(34, 211, 238, 0.92) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.72;
+}
+
+.play-power-bar-neon::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  background: linear-gradient(
+    115deg,
+    rgba(34, 211, 238, 0.42) 0%,
+    rgba(139, 92, 246, 0.38) 50%,
+    rgba(251, 191, 36, 0.3) 100%
+  );
+  filter: blur(12px);
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0.55;
+  transform: scale(0.995);
+}
+
+@keyframes playPowerNeonPulse {
+  0%, 100% {
+    opacity: 0.48;
+    transform: scale(0.992);
+  }
+  50% {
+    opacity: 0.98;
+    transform: scale(1.008);
+  }
+}
+
+@keyframes playPowerBorderPulse {
+  0%, 100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes playScrollArrowRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.8;
+  }
+  75%, 100% {
+    transform: scale(1.62);
+    opacity: 0;
+  }
+}
+
+@keyframes playScrollNudgeRight {
+  0%, 100% {
+    transform: translate3d(-1px, 0, 0);
+  }
+  50% {
+    transform: translate3d(3px, 0, 0);
+  }
+}
+
+@keyframes playScrollNudgeLeft {
+  0%, 100% {
+    transform: translate3d(1px, 0, 0);
+  }
+  50% {
+    transform: translate3d(-3px, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .play-power-bar-neon::before {
+    animation: playPowerBorderPulse 2.4s ease-in-out infinite;
+  }
+
+  .play-power-bar-neon::after {
+    animation: playPowerNeonPulse 2.4s ease-in-out infinite;
+  }
+
+  .play-scroll-arrow-ring {
+    animation: playScrollArrowRing 1.75s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  .play-scroll-arrow-nudge-right {
+    animation: playScrollNudgeRight 1.25s ease-in-out infinite;
+  }
+
+  .play-scroll-arrow-nudge-left {
+    animation: playScrollNudgeLeft 1.25s ease-in-out infinite;
+  }
+}

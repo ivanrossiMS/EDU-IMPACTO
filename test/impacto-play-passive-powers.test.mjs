@@ -156,9 +156,9 @@ test('Zeus grants 0-energy active power after 3 consecutive correct answers (and
   assert.equal(afterUse.nextState.zeusFreeCharges, 0)
 })
 
-test('Poseidon grants a free active power every 5 total correct answers (even non-consecutive)', () => {
+test('Poseidon grants a free active power every 4 total correct answers (even non-consecutive)', () => {
   let state = createInitialPassiveMatchState()
-  const seq = [true, true, false, true, true, true] // 5 total trues at the end
+  const seq = [true, true, false, true, true] // 4 total trues at the end
   let lastRes
   for (const ok of seq) {
     lastRes = evaluateAnswerPassives({
@@ -176,7 +176,7 @@ test('Poseidon grants a free active power every 5 total correct answers (even no
     state = lastRes.nextState
   }
 
-  assert.equal(state.totalCorrect, 5)
+  assert.equal(state.totalCorrect, 4)
   assert.equal(state.grantedFreePowers.length, 1)
   const granted = state.grantedFreePowers[0]
   assert.ok(lastRes.triggeredEvents.some(e => e.passiveId === 'poseidon' && e.grantedPowerId === granted))
@@ -285,10 +285,10 @@ test('Dragao Ancestral, Aquiles, Midas, and Entidade Quantica point & coin multi
     totalQuestions: 5,
     rng: () => 0.05,
   })
-  // +30% + 20% + 10% = +60% -> 160 * 2 (Quantum) = 320
-  assert.equal(fullStack.passivePctBonusTotal, 60)
+  // +30% + 20% + 20% = +70% -> 170 * 2 (Quantum) = 340
+  assert.equal(fullStack.passivePctBonusTotal, 70)
   assert.equal(fullStack.quantumDuplicated, true)
-  assert.equal(fullStack.finalPoints, 320)
+  assert.equal(fullStack.finalPoints, 340)
 
   // Below max energy -> Dragao Ancestral does not apply
   const lowEnergy = evaluateAnswerPassives({
@@ -325,8 +325,8 @@ test('Dragao Ancestral, Aquiles, Midas, and Entidade Quantica point & coin multi
     maxEnergy: 5,
     totalQuestions: 5,
   })
-  assert.equal(postErrorWin.passivePctBonusTotal, 10)
-  assert.equal(postErrorWin.finalPoints, 110)
+  assert.equal(postErrorWin.passivePctBonusTotal, 20)
+  assert.equal(postErrorWin.finalPoints, 120)
 
   // Quantum miss (rng >= 0.15) does not duplicate
   const quantumMiss = evaluateAnswerPassives({
@@ -343,15 +343,16 @@ test('Dragao Ancestral, Aquiles, Midas, and Entidade Quantica point & coin multi
   assert.equal(quantumMiss.quantumDuplicated, false)
   assert.equal(quantumMiss.finalPoints, 100)
 
-  // Midas +10% coins (min +1)
-  assert.deepEqual(applyMidasCoinBonus(100, ['midas']), { finalCoins: 110, midasBonusCoins: 10 })
+  // Midas +20% coins (min +1)
+  assert.deepEqual(applyMidasCoinBonus(100, ['midas']), { finalCoins: 120, midasBonusCoins: 20 })
   assert.deepEqual(applyMidasCoinBonus(5, ['midas']), { finalCoins: 6, midasBonusCoins: 1 })
   assert.deepEqual(applyMidasCoinBonus(100, ['zeus']), { finalCoins: 100, midasBonusCoins: 0 })
 })
 
 test('Thor, Kraken, Big Bang, Merlin, Cronos, Zero Absoluto, and Horus work as specified', () => {
-  // Thor (+5⚡ every 4 correct) + Kraken (-1⚡ next 3 powers every 4 correct) + Big Bang (halfway of 8Q = Q4, 4/4 = 100% >= 80%)
+  // Thor (+5⚡ every 4 correct) + Kraken (-1⚡ next 3 powers every 3 correct) + Big Bang (halfway of 8Q = Q4, 4/4 = 100% >= 80%)
   let state = createInitialPassiveMatchState()
+  let q3Res
   let q4Res
   for (let q = 1; q <= 4; q++) {
     q4Res = evaluateAnswerPassives({
@@ -364,9 +365,11 @@ test('Thor, Kraken, Big Bang, Merlin, Cronos, Zero Absoluto, and Horus work as s
       maxEnergy: 5,
       totalQuestions: 8,
     })
+    if (q === 3) q3Res = q4Res
     state = q4Res.nextState
   }
   assert.equal(state.totalCorrect, 4)
+  assert.ok(q3Res.triggeredEvents.some(e => e.passiveId === 'kraken'))
   assert.equal(state.krakenDiscountCharges, 3)
   assert.equal(state.bigBangUsed, true)
   assert.equal(q4Res.bigBangBonusPoints, 300)

@@ -2291,7 +2291,7 @@ export default function LiveRoomPage() {
         )}
 
       {/* Energy & Animated Powers */}
-      <div className="play-card rounded-2xl p-3.5">
+      <div className="play-card play-power-bar-neon rounded-2xl p-3.5">
         <PowerDeck
           energy={effectiveEnergy}
           usedPowers={usedPowers}
