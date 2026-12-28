@@ -11,6 +11,7 @@ import {
   normalizePassivePowerIds,
   type PassivePowerId,
 } from '@/lib/impacto-play/passivePowers'
+import { getPassivePowerDynamicCopy } from '@/lib/impacto-play/powerEffects'
 import {
   equipPlayerPassivePower,
   getPlayerPassiveData,
@@ -87,8 +88,10 @@ export async function GET(request: Request) {
         typeof configuredBase === 'number' && Number.isFinite(configuredBase)
           ? Math.max(0, Math.round(configuredBase))
           : p.priceCoins
+      const dynamicCopy = getPassivePowerDynamicCopy(p.id, cfg.rules.passivePowerEffects)
       return {
         ...p,
+        ...(dynamicCopy || {}),
         priceCoins: basePrice,
         base_price_coins: basePrice,
         price_coins: basePrice <= 0 ? 0 : applyShopPriceMultiplier(basePrice, cfg.shopPriceAdjustPct),
@@ -114,6 +117,7 @@ export async function GET(request: Request) {
       passivePowersEnabled: cfg.rules.passivePowersEnabled,
       maxActivePassivePowers: cfg.rules.maxActivePassivePowers,
       passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+      passivePowerEffects: cfg.rules.passivePowerEffects,
       maxEquippedStickers,
       isReadOnly: actor.isGuardianReadOnly,
       isMirrorSession: Boolean(actor.isMirrorSession),

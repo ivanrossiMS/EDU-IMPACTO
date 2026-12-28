@@ -1,4 +1,8 @@
 import { getStrictAdjacentGradeBounds, parseGradeContext } from './gradeResolution'
+import {
+  computeEmpiricalQuestionDifficultyScore,
+  difficultyToScore,
+} from './matchCalibration'
 import { detectUnresolvedQuestionMedia, unpackOptionsAndQuestionImages } from './questionMedia'
 import { evaluateQuestionReadability, normalizeTargetAnswer } from './questionReadability'
 import type { PlayDifficulty, PlayOptionFull, PlayTheme } from './types'
@@ -63,6 +67,12 @@ export interface SelectQuestionsParams {
   allowRecentFallback?: boolean
   randomizeSeed?: number
   maxReviewRatio?: number
+  /** Continuous target difficulty score in [0, 2] (0=easy, 1=medium, 2=hard) */
+  targetDifficultyScore?: number
+  /** When true, cross-cycle (>1 year away) and unverified 1..12 rows are held in reserve and will trigger AI instead */
+  strictGradeMatch?: boolean
+  /** When true, mismatched-difficulty rows are held in reserve and will trigger AI instead */
+  strictDifficultyMatch?: boolean
 }
 
 export interface SelectQuestionsResult {
@@ -346,11 +356,18 @@ function getEffectiveRowDifficulty(row: BankQuestionCandidate): PlayDifficulty {
   return row.difficulty
 }
 
-function getCandidateFitTier(
+function getCandidateFitDetails(
   row: BankQuestionCandidate,
   gradeYear: number,
-  effectiveDifficulty: PlayDifficulty
-): number | null {
+  effectiveDifficulty: PlayDifficulty,
+  targetDifficultyScore: number
+): {
+  fitTier: number
+  gradePenalty: number
+  diffLoss: number
+  isStrictGradeEligible: boolean
+  isDifficultyEligible: boolean
+} | null {
   const gMin = Number(row.grade_min || 1)
   const gMax = Number(row.grade_max || 12)
   const exactGrade = gMin <= gradeYear && gMax >= gradeYear
@@ -362,16 +379,47 @@ function getCandidateFitTier(
   if (!exactGrade && !cycleGrade) return null
 
   const isCatchAllBroad = gMin <= 1 && gMax >= 12 && !row.grade_verified
-  const diffDist = difficultyDistance(effectiveDifficulty, getEffectiveRowDifficulty(row))
+  const empDiff = computeEmpiricalQuestionDifficultyScore({
+    difficulty: row.difficulty,
+    calibratedDifficulty: row.calibrated_difficulty,
+    attemptsCount: row.attempts_count,
+    correctCount: row.correct_count,
+  })
+  const diffDist = difficultyDistance(effectiveDifficulty, empDiff.effectiveDifficulty)
+  const diffLoss = Math.abs(empDiff.score - targetDifficultyScore) * 2.2
+  const isDifficultyEligible =
+    empDiff.effectiveDifficulty === effectiveDifficulty ||
+    Math.abs(empDiff.score - targetDifficultyScore) <= 0.68
 
-  if (isCatchAllBroad) return 7 + diffDist
-  if (exactGrade && diffDist === 0) return 0
-  if (exactGrade && diffDist === 1) return 1
-  if (adjacentGrade && diffDist === 0) return 2
-  if (adjacentGrade && diffDist === 1) return 3
-  if (exactGrade) return 4
-  if (cycleGrade && diffDist === 0) return 5
-  return 6
+  if (isCatchAllBroad) {
+    return {
+      fitTier: 7 + diffDist,
+      gradePenalty: 15,
+      diffLoss,
+      isStrictGradeEligible: false,
+      isDifficultyEligible,
+    }
+  }
+
+  let fitTier = 6
+  let gradePenalty = 10
+  let isStrictGradeEligible = false
+
+  if (exactGrade) {
+    gradePenalty = 0
+    isStrictGradeEligible = true
+    fitTier = diffDist === 0 ? 0 : diffDist === 1 ? 1 : 4
+  } else if (adjacentGrade) {
+    gradePenalty = 6
+    isStrictGradeEligible = true
+    fitTier = diffDist === 0 ? 2 : diffDist === 1 ? 3 : 5
+  } else {
+    gradePenalty = 11
+    isStrictGradeEligible = false
+    fitTier = diffDist === 0 ? 5 : 6
+  }
+
+  return { fitTier, gradePenalty, diffLoss, isStrictGradeEligible, isDifficultyEligible }
 }
 
 function seededUnitHash(str: string, seed: number): number {
@@ -498,6 +546,9 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     allowRecentFallback = false,
     randomizeSeed = nowMs,
     maxReviewRatio = 0.25,
+    targetDifficultyScore = difficultyToScore(effectiveDifficulty),
+    strictGradeMatch = false,
+    strictDifficultyMatch = false,
   } = params
 
   const cooldownMs = cooldownDays * 86_400_000
@@ -561,6 +612,10 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   interface RankedCandidate {
     row: BankQuestionCandidate
     fitTier: number
+    gradePenalty: number
+    diffLoss: number
+    isStrictGradeEligible: boolean
+    isDifficultyEligible: boolean
     conciseRank: number
     conceptFatigue: number
     needsReviewPriority: number
@@ -594,10 +649,15 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     })
     if (mediaCheck.missingMedia) continue
 
-    const fitTier = getCandidateFitTier(row, gradeYear, effectiveDifficulty)
-    if (fitTier === null) continue
+    const fit = getCandidateFitDetails(row, gradeYear, effectiveDifficulty, targetDifficultyScore)
+    if (fit === null) continue
 
-    eligiblePoolSize++
+    if (
+      (!strictGradeMatch || fit.isStrictGradeEligible) &&
+      (!strictDifficultyMatch || fit.isDifficultyEligible)
+    ) {
+      eligiblePoolSize++
+    }
     const seenRec = historyByQuestionId.get(row.id)
     const inRecentRoom = recentRoomQuestionIds.has(row.id)
     const conciseRank = resolveRowConciseFlag(row) ? 0 : 1
@@ -613,7 +673,11 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     if (!seenRec && !inRecentRoom) {
       freshList.push({
         row,
-        fitTier,
+        fitTier: fit.fitTier,
+        gradePenalty: fit.gradePenalty,
+        diffLoss: fit.diffLoss,
+        isStrictGradeEligible: fit.isStrictGradeEligible,
+        isDifficultyEligible: fit.isDifficultyEligible,
         conciseRank,
         conceptFatigue,
         needsReviewPriority: 0,
@@ -623,8 +687,11 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
         novelty: noveltyPenalty,
         rand,
       })
-      if (noveltyPenalty === 0) trulyFreshCount++
-      else conceptDuplicateCount++
+      const strictlyMatches =
+        (!strictGradeMatch || fit.isStrictGradeEligible) &&
+        (!strictDifficultyMatch || fit.isDifficultyEligible)
+      if (noveltyPenalty === 0 && strictlyMatches) trulyFreshCount++
+      else if (noveltyPenalty > 0 && strictlyMatches) conceptDuplicateCount++
       continue
     }
 
@@ -634,7 +701,11 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     if (seenRec?.mastered && !inRecentRoom) {
       masteredList.push({
         row,
-        fitTier,
+        fitTier: fit.fitTier,
+        gradePenalty: fit.gradePenalty,
+        diffLoss: fit.diffLoss,
+        isStrictGradeEligible: fit.isStrictGradeEligible,
+        isDifficultyEligible: fit.isDifficultyEligible,
         conciseRank,
         conceptFatigue,
         needsReviewPriority: 2,
@@ -662,7 +733,11 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     if (isCooled) {
       cooledList.push({
         row,
-        fitTier,
+        fitTier: fit.fitTier,
+        gradePenalty: fit.gradePenalty,
+        diffLoss: fit.diffLoss,
+        isStrictGradeEligible: fit.isStrictGradeEligible,
+        isDifficultyEligible: fit.isDifficultyEligible,
         conciseRank,
         conceptFatigue,
         needsReviewPriority,
@@ -675,7 +750,11 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     } else {
       recentList.push({
         row,
-        fitTier,
+        fitTier: fit.fitTier,
+        gradePenalty: fit.gradePenalty,
+        diffLoss: fit.diffLoss,
+        isStrictGradeEligible: fit.isStrictGradeEligible,
+        isDifficultyEligible: fit.isDifficultyEligible,
         conciseRank,
         conceptFatigue,
         needsReviewPriority,
@@ -689,29 +768,30 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   }
 
   const sortFresh = (a: RankedCandidate, b: RankedCandidate) => {
-    // Grade/difficulty fit and novelty/theme-exposure are blended into one score so a perfectly-fitting
-    // twin of something already seen no longer beats a slightly looser but genuinely new question.
-    const sa = a.fitTier + a.conceptFatigue
-    const sb = b.fitTier + b.conceptFatigue
-    if (sa !== sb) return sa - sb
+    // Multi-objective loss: grade fit dominates cross-grade leakage, while calibrated difficulty,
+    // novelty, theme exposure, and conciseness smoothly rank items within the grade band.
+    const lossA = a.gradePenalty + a.diffLoss + a.conceptFatigue * 0.85 + a.conciseRank * 0.5
+    const lossB = b.gradePenalty + b.diffLoss + b.conceptFatigue * 0.85 + b.conciseRank * 0.5
+    if (Math.abs(lossA - lossB) > 0.001) return lossA - lossB
     if (a.fitTier !== b.fitTier) return a.fitTier - b.fitTier
-    if (a.conciseRank !== b.conciseRank) return a.conciseRank - b.conciseRank
     if (a.usageBucket !== b.usageBucket) return a.usageBucket - b.usageBucket
     return a.rand - b.rand
   }
 
   const sortReview = (a: RankedCandidate, b: RankedCandidate) => {
+    if (a.gradePenalty !== b.gradePenalty) return a.gradePenalty - b.gradePenalty
     if (a.needsReviewPriority !== b.needsReviewPriority) {
       return a.needsReviewPriority - b.needsReviewPriority
     }
     if (a.conciseRank !== b.conciseRank) return a.conciseRank - b.conciseRank
     if (a.lastSeenMs !== b.lastSeenMs) return a.lastSeenMs - b.lastSeenMs
-    if (a.fitTier !== b.fitTier) return a.fitTier - b.fitTier
+    if (Math.abs(a.diffLoss - b.diffLoss) > 0.001) return a.diffLoss - b.diffLoss
     return a.rand - b.rand
   }
 
   // Emergency recycling: least-exposed first (seen once before seen 5x), then wrong answers (learning value), then oldest.
   const sortEmergency = (a: RankedCandidate, b: RankedCandidate) => {
+    if (a.gradePenalty !== b.gradePenalty) return a.gradePenalty - b.gradePenalty
     if (a.seenCount !== b.seenCount) return a.seenCount - b.seenCount
     if (a.needsReviewPriority !== b.needsReviewPriority) {
       return a.needsReviewPriority - b.needsReviewPriority
@@ -722,10 +802,36 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   }
 
   freshList.sort(sortFresh)
-  // Genuinely new ideas are served first; unseen-but-twin questions are kept as a last-resort reserve
-  const freshNovelList = freshList.filter(c => c.novelty === 0)
+  // Genuinely new ideas matching the strict grade band and difficulty are served first;
+  // mismatched-difficulty, cross-cycle/broad unverified rows, and conceptual twins are held in reserve so AI can generate exact-fit items.
+  const isStrictFreshFit = (c: RankedCandidate) =>
+    (!strictGradeMatch || c.isStrictGradeEligible) &&
+    (!strictDifficultyMatch || c.isDifficultyEligible)
+  const freshNovelList = freshList.filter(c => c.novelty === 0 && isStrictFreshFit(c))
+  const freshDifficultyMismatchReserve = strictDifficultyMatch
+    ? freshList.filter(
+        c =>
+          c.novelty === 0 &&
+          (!strictGradeMatch || c.isStrictGradeEligible) &&
+          !c.isDifficultyEligible
+      )
+    : []
+  const freshGradeMismatchReserve = strictGradeMatch
+    ? freshList.filter(c => c.novelty === 0 && !c.isStrictGradeEligible)
+    : []
   const freshTwinList = freshList.filter(c => c.novelty > 0)
-  cooledList.sort(sortReview)
+  const strictCooledList = cooledList.filter(
+    c =>
+      (!strictGradeMatch || c.isStrictGradeEligible) &&
+      (!strictDifficultyMatch || c.isDifficultyEligible)
+  )
+  const reserveCooledList = cooledList.filter(
+    c =>
+      (strictGradeMatch && !c.isStrictGradeEligible) ||
+      (strictDifficultyMatch && !c.isDifficultyEligible)
+  )
+  strictCooledList.sort(sortReview)
+  reserveCooledList.sort(sortReview)
   recentList.sort(sortEmergency)
   masteredList.sort(sortEmergency)
 
@@ -734,7 +840,7 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
 
   // Reserve up to maxReviewForMatch slots for spaced review of mistakes/cooled items ONLY if fresh can fill the rest (or cap recycled items strictly so we still expand via AI)
   const maxReviewPerMatch = Math.max(2, Math.floor(count * maxReviewRatio))
-  const dueMistakesAvailable = cooledList.filter(c => c.needsReviewPriority === 0).length
+  const dueMistakesAvailable = strictCooledList.filter(c => c.needsReviewPriority === 0).length
   const reservedMistakeSlots =
     dueMistakesAvailable > 0 && freshNovelList.length >= count - 1
       ? Math.min(1, dueMistakesAvailable, maxReviewPerMatch)
@@ -758,12 +864,12 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
     ? eligiblePoolSize >= Math.max(count * 2, 16)
     : eligiblePoolSize >= minHealthyPoolSize
 
-  if (selected.length < count && canRecycleCooled && cooledList.length > 0) {
+  if (selected.length < count && canRecycleCooled && strictCooledList.length > 0) {
     const reviewBudgetLeft = Math.max(0, maxReviewPerMatch - cooledUsed)
     const cooledLimit = Math.min(count - selected.length, reviewBudgetLeft)
     if (cooledLimit > 0) {
       const cooledPicked = pickDiverseFromSortedPool(
-        cooledList,
+        strictCooledList,
         cooledLimit,
         selected,
         alreadyTexts,
@@ -790,7 +896,7 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
   const shouldCallAi = missingAfterFreshAndCooled > 0
 
   if (allowRecentFallback && selected.length < count) {
-    // 1st resort: unseen-but-twin questions (different id, similar idea) beat re-showing the exact same question
+    // 1st resort: unseen-but-twin questions in strict grade band beat re-showing exact same question
     if (freshTwinList.length > 0) {
       const twinEmergency = pickDiverseFromSortedPool(
         freshTwinList,
@@ -801,9 +907,29 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
       )
       selected.push(...twinEmergency)
     }
-    if (selected.length < count && cooledList.length > 0) {
+    if (selected.length < count && freshDifficultyMismatchReserve.length > 0) {
+      const diffFallback = pickDiverseFromSortedPool(
+        freshDifficultyMismatchReserve,
+        count - selected.length,
+        selected,
+        alreadyTexts,
+        diversifyCategories
+      )
+      selected.push(...diffFallback)
+    }
+    if (selected.length < count && freshGradeMismatchReserve.length > 0) {
+      const broadEmergency = pickDiverseFromSortedPool(
+        freshGradeMismatchReserve,
+        count - selected.length,
+        selected,
+        alreadyTexts,
+        diversifyCategories
+      )
+      selected.push(...broadEmergency)
+    }
+    if (selected.length < count && strictCooledList.length > 0) {
       const cooledEmergency = pickDiverseFromSortedPool(
-        cooledList,
+        strictCooledList,
         count - selected.length,
         selected,
         alreadyTexts,
@@ -811,6 +937,17 @@ export function selectQuestionsFromPool(params: SelectQuestionsParams): SelectQu
       )
       cooledUsed += cooledEmergency.length
       selected.push(...cooledEmergency)
+    }
+    if (selected.length < count && reserveCooledList.length > 0) {
+      const reserveCooledEmergency = pickDiverseFromSortedPool(
+        reserveCooledList,
+        count - selected.length,
+        selected,
+        alreadyTexts,
+        false
+      )
+      cooledUsed += reserveCooledEmergency.length
+      selected.push(...reserveCooledEmergency)
     }
     if (selected.length < count && recentList.length > 0) {
       const recentEmergency = pickDiverseFromSortedPool(

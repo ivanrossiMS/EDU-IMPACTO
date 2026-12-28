@@ -816,7 +816,8 @@ interface KineticOptionTileProps {
  */
 export const DoubleChoiceStatusBanner: React.FC<{
   pickedCount: number
-}> = ({ pickedCount }) => {
+  doubleChoicePct?: number
+}> = ({ pickedCount, doubleChoicePct = 60 }) => {
   const reducedMotion = useReducedMotion()
   const safeCount = Math.max(0, Math.min(2, pickedCount))
   return (
@@ -837,7 +838,7 @@ export const DoubleChoiceStatusBanner: React.FC<{
           </div>
           <p className="text-[11px] font-semibold text-purple-200/90 leading-snug">
             {safeCount === 0
-              ? 'Escolha sua 1ª alternativa. Se uma das duas estiver certa, você ganha 60% dos pontos.'
+              ? `Escolha sua 1ª alternativa. Se uma das duas estiver certa, você ganha ${doubleChoicePct}% dos pontos.`
               : safeCount === 1
                 ? '1ª alternativa marcada! Clique em outra para confirmar (ou clique nela novamente para trocar).'
                 : '2 alternativas travadas! Validando resposta...'}

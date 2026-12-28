@@ -1,4 +1,10 @@
 import { ALL_PLAY_POWER_IDS } from './powerConfig'
+import {
+  PASSIVE_POWER_EFFECT_BOUNDS,
+  normalizePassivePowerEffects,
+  pluralizePt,
+  type PassivePowerEffectsConfig,
+} from './powerEffects'
 import { PLAY_POWERS, type PlayPowerType } from './types'
 
 export type PassivePowerId =
@@ -366,35 +372,44 @@ export function isPassiveAllowedInMode(mode?: string | null): boolean {
 
 export function getCronosTimePerQuestion(
   baseTimeSeconds: number,
-  activePassives: PassivePowerId[]
+  activePassives: PassivePowerId[],
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
 ): number {
   const safeBase = Math.max(10, Math.round(Number(baseTimeSeconds || 30)))
   if (!activePassives.includes('cronos')) return safeBase
-  return Math.round(safeBase * 1.3)
+  const pct = normalizePassivePowerEffects(passiveEffects).cronosTimeBonusPct
+  return Math.round(safeBase * (1 + pct / 100))
 }
 
 export function getCronosExtraMs(
   baseTimeSeconds: number,
-  activePassives: PassivePowerId[]
+  activePassives: PassivePowerId[],
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
 ): number {
   if (!activePassives.includes('cronos')) return 0
   const safeBase = Math.max(10, Math.round(Number(baseTimeSeconds || 30)))
-  return Math.max(0, (Math.round(safeBase * 1.3) - safeBase) * 1000)
+  return Math.max(0, (getCronosTimePerQuestion(safeBase, activePassives, passiveEffects) - safeBase) * 1000)
 }
 
 export const ZERO_ABSOLUTO_FREEZE_SECONDS = 5
 export const ZERO_ABSOLUTO_FREEZE_MS = ZERO_ABSOLUTO_FREEZE_SECONDS * 1000
 
-export function getZeroAbsolutoFreezeSeconds(activePassives: PassivePowerId[]): number {
-  return activePassives.includes('zero_absoluto') ? ZERO_ABSOLUTO_FREEZE_SECONDS : 0
+export function getZeroAbsolutoFreezeSeconds(
+  activePassives: PassivePowerId[],
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
+): number {
+  if (!activePassives.includes('zero_absoluto')) return 0
+  return normalizePassivePowerEffects(passiveEffects).zeroAbsolutoSeconds
 }
 
 export function shouldTriggerHorusOnQuestion(
   questionNumber1Based: number,
-  activePassives: PassivePowerId[]
+  activePassives: PassivePowerId[],
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
 ): boolean {
   if (!activePassives.includes('horus')) return false
-  return questionNumber1Based > 0 && questionNumber1Based % 3 === 0
+  const interval = normalizePassivePowerEffects(passiveEffects).horusIntervalQuestions
+  return questionNumber1Based > 0 && questionNumber1Based % interval === 0
 }
 
 export interface PassiveTriggeredEvent {
@@ -484,7 +499,10 @@ export function normalizePassiveMatchState(raw: unknown): PassiveMatchRuntimeSta
       ? Array.from(new Set(s.horusEliminatedQuestionIds.map(String)))
       : [],
     pirateTreasureStatus,
-    pirateTreasureHits: Math.max(0, Math.min(PIRATE_TREASURE_TARGET, Math.round(Number(s.pirateTreasureHits || 0)))),
+    pirateTreasureHits: Math.max(
+      0,
+      Math.min(PASSIVE_POWER_EFFECT_BOUNDS.tesouroPirataTarget.max, Math.round(Number(s.pirateTreasureHits || 0)))
+    ),
   }
 }
 
@@ -513,6 +531,7 @@ export function getEffectiveActivePowerCost(params: {
   powerId: PlayPowerType
   state: PassiveMatchRuntimeState
   powerCosts?: Partial<Record<PlayPowerType, number>>
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
 }): {
   cost: number
   baseCost: number
@@ -541,8 +560,9 @@ export function getEffectiveActivePowerCost(params: {
     }
   }
   if (params.state.krakenDiscountCharges > 0) {
+    const discount = normalizePassivePowerEffects(params.passiveEffects).krakenDiscountEnergy
     return {
-      cost: Math.max(0, baseCost - 1),
+      cost: Math.max(0, baseCost - discount),
       baseCost,
       source: 'kraken',
       consumesNormalSlot: true,
@@ -562,6 +582,7 @@ export function applyPowerActivationToPassiveState(params: {
   activePassives: PassivePowerId[]
   allowedActivePowers?: PlayPowerType[]
   powerCosts?: Partial<Record<PlayPowerType, number>>
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
   rng?: () => number
 }): {
   nextState: PassiveMatchRuntimeState
@@ -571,7 +592,8 @@ export function applyPowerActivationToPassiveState(params: {
   merlinTriggeredPower: PlayPowerType | null
   triggeredEvents: PassiveTriggeredEvent[]
 } {
-  const { state, powerId, activePassives, allowedActivePowers, powerCosts, rng } = params
+  const { state, powerId, activePassives, allowedActivePowers, powerCosts, passiveEffects, rng } = params
+  const eff = normalizePassivePowerEffects(passiveEffects)
   const next: PassiveMatchRuntimeState = {
     ...state,
     grantedFreePowers: [...state.grantedFreePowers],
@@ -579,7 +601,12 @@ export function applyPowerActivationToPassiveState(params: {
     horusEliminatedQuestionIds: [...state.horusEliminatedQuestionIds],
   }
 
-  const pricing = getEffectiveActivePowerCost({ powerId, state: next, powerCosts })
+  const pricing = getEffectiveActivePowerCost({
+    powerId,
+    state: next,
+    powerCosts,
+    passiveEffects: eff,
+  })
   if (pricing.source === 'free_grant') {
     const idx = next.grantedFreePowers.indexOf(powerId)
     if (idx !== -1) next.grantedFreePowers.splice(idx, 1)
@@ -597,7 +624,8 @@ export function applyPowerActivationToPassiveState(params: {
   let merlinTriggeredPower: PlayPowerType | null = null
 
   if (activePassives.includes('merlin')) {
-    const expectedTriggers = Math.floor(next.distinctPowersUsed.length / 3)
+    const merlinTarget = eff.merlinDistinctPowersTarget
+    const expectedTriggers = Math.floor(next.distinctPowersUsed.length / merlinTarget)
     if (expectedTriggers > next.merlinTriggersCount) {
       next.merlinTriggersCount = expectedTriggers
       const granted = pickRandomGrantablePower({
@@ -611,7 +639,7 @@ export function applyPowerActivationToPassiveState(params: {
       triggeredEvents.push({
         passiveId: 'merlin',
         headline: 'Magia de Merlin!',
-        detail: `3 poderes diferentes usados! Poder gratuito recebido: ${pMeta?.emoji || '✨'} ${pMeta?.label || granted} (0⚡)!`,
+        detail: `${merlinTarget} ${pluralizePt(merlinTarget, 'poder diferente usado', 'poderes diferentes usados')}! Poder gratuito recebido: ${pMeta?.emoji || '✨'} ${pMeta?.label || granted} (0⚡)!`,
         grantedPowerId: granted,
       })
     }
@@ -633,13 +661,21 @@ export function evaluateWrongAnswerRetryPassives(params: {
   secondChanceArmed: boolean
   wasSkipped: boolean
   remainingWrongOptionsCount: number
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
 }): {
   shouldRetry: boolean
   retrySource: 'segunda_chance' | 'milagre' | 'fenix_passiva' | null
   nextState: PassiveMatchRuntimeState
   triggeredEvent: PassiveTriggeredEvent | null
 } {
-  const { state, activePassives, secondChanceArmed, wasSkipped, remainingWrongOptionsCount } = params
+  const {
+    state,
+    activePassives,
+    secondChanceArmed,
+    wasSkipped,
+    remainingWrongOptionsCount,
+    passiveEffects,
+  } = params
   if (wasSkipped || remainingWrongOptionsCount < 1) {
     return { shouldRetry: false, retrySource: null, nextState: state, triggeredEvent: null }
   }
@@ -666,8 +702,14 @@ export function evaluateWrongAnswerRetryPassives(params: {
     }
   }
 
-  // Fênix (Passiva): Depois de 2 erros consecutivos, nova chance em cada partida
-  if (activePassives.includes('fenix_passiva') && !state.fenixPassiveUsed && state.consecutiveWrong >= 1) {
+  // Fênix (Passiva): Depois de N erros consecutivos, nova chance em cada partida
+  const eff = normalizePassivePowerEffects(passiveEffects)
+  const fenixTarget = eff.fenixWrongStreakTarget
+  if (
+    activePassives.includes('fenix_passiva') &&
+    !state.fenixPassiveUsed &&
+    state.consecutiveWrong >= Math.max(0, fenixTarget - 1)
+  ) {
     const nextState: PassiveMatchRuntimeState = {
       ...state,
       fenixPassiveUsed: true,
@@ -679,7 +721,7 @@ export function evaluateWrongAnswerRetryPassives(params: {
       triggeredEvent: {
         passiveId: 'fenix_passiva',
         headline: 'Asas da Fênix!',
-        detail: 'Após 2 erros consecutivos, você renasceu das cinzas para uma nova chance!',
+        detail: `Após ${fenixTarget} ${pluralizePt(fenixTarget, 'erro', 'erros consecutivos')}, você renasceu das cinzas para uma nova chance!`,
       },
     }
   }
@@ -712,6 +754,7 @@ export function evaluateAnswerPassives(params: {
   maxEnergy: number
   totalQuestions: number
   allowedActivePowers?: PlayPowerType[]
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
   rng?: () => number
 }): EvaluateAnswerPassivesResult {
   const {
@@ -724,8 +767,11 @@ export function evaluateAnswerPassives(params: {
     maxEnergy,
     totalQuestions,
     allowedActivePowers,
+    passiveEffects,
     rng = Math.random,
   } = params
+
+  const eff = normalizePassivePowerEffects(passiveEffects)
 
   const next: PassiveMatchRuntimeState = {
     ...state,
@@ -755,13 +801,17 @@ export function evaluateAnswerPassives(params: {
     const pctContributors: Array<{ passiveId: PassivePowerId; label: string; pct: number }> = []
 
     if (activePassives.includes('dragao_ancestral') && energyBefore >= maxEnergy) {
-      pctContributors.push({ passiveId: 'dragao_ancestral', label: 'Dragão Ancestral', pct: 30 })
+      pctContributors.push({
+        passiveId: 'dragao_ancestral',
+        label: 'Dragão Ancestral',
+        pct: eff.dragaoAncestralBonusPct,
+      })
     }
     if (activePassives.includes('aquiles') && !state.hasMadeAnyError) {
-      pctContributors.push({ passiveId: 'aquiles', label: 'Aquiles', pct: 20 })
+      pctContributors.push({ passiveId: 'aquiles', label: 'Aquiles', pct: eff.aquilesBonusPct })
     }
     if (activePassives.includes('midas')) {
-      pctContributors.push({ passiveId: 'midas', label: 'Midas', pct: 20 })
+      pctContributors.push({ passiveId: 'midas', label: 'Midas', pct: eff.midasBonusPct })
     }
 
     if (pctContributors.length > 0 && pointsAfterPct > 0) {
@@ -787,8 +837,12 @@ export function evaluateAnswerPassives(params: {
       })
     }
 
-    // 2. Entidade Quântica (15% de chance de duplicar os pontos conquistados)
-    if (activePassives.includes('entidade_quantica') && pointsAfterPct > 0 && rng() < 0.15) {
+    // 2. Entidade Quântica (X% de chance de duplicar os pontos conquistados)
+    if (
+      activePassives.includes('entidade_quantica') &&
+      pointsAfterPct > 0 &&
+      rng() < eff.entidadeQuanticaChancePct / 100
+    ) {
       quantumDuplicated = true
       pointsAfterPct = pointsAfterPct * 2
       triggeredEvents.push({
@@ -804,40 +858,58 @@ export function evaluateAnswerPassives(params: {
     next.consecutiveCorrect += 1
     next.consecutiveWrong = 0
 
-    // Zeus: A cada 3 acertos consecutivos, próximo poder custa 0⚡
-    if (activePassives.includes('zeus') && next.consecutiveCorrect > 0 && next.consecutiveCorrect % 3 === 0) {
+    // Zeus: A cada N acertos consecutivos, próximo poder custa 0⚡
+    if (
+      activePassives.includes('zeus') &&
+      next.consecutiveCorrect > 0 &&
+      next.consecutiveCorrect % eff.zeusStreakTarget === 0
+    ) {
       next.zeusFreeCharges += 1
       triggeredEvents.push({
         passiveId: 'zeus',
         headline: 'Bênção de Zeus!',
-        detail: `${next.consecutiveCorrect} acertos consecutivos — seu próximo poder custará 0⚡!`,
+        detail: `${next.consecutiveCorrect} ${pluralizePt(next.consecutiveCorrect, 'acerto consecutivo', 'acertos consecutivos')} — seu próximo poder custará 0⚡!`,
       })
     }
 
-    // Thor: A cada 4 acertos, descarga de +5⚡
-    if (activePassives.includes('thor') && next.totalCorrect > 0 && next.totalCorrect % 4 === 0) {
-      energyBonusFromPassives += 5
-      forceMaxEnergy = true
+    // Thor: A cada N acertos, descarga de +E⚡
+    if (
+      activePassives.includes('thor') &&
+      next.totalCorrect > 0 &&
+      next.totalCorrect % eff.thorCorrectTarget === 0
+    ) {
+      energyBonusFromPassives += eff.thorEnergyGain
+      if (eff.thorEnergyGain >= maxEnergy) {
+        forceMaxEnergy = true
+      }
       triggeredEvents.push({
         passiveId: 'thor',
         headline: 'Descarga de Thor!',
-        detail: `${next.totalCorrect} acertos na partida — descarga elétrica de +5⚡!`,
-        energyDelta: 5,
+        detail: `${next.totalCorrect} ${pluralizePt(next.totalCorrect, 'acerto', 'acertos')} na partida — descarga elétrica de +${eff.thorEnergyGain}⚡!`,
+        energyDelta: eff.thorEnergyGain,
       })
     }
 
-    // Kraken: A cada 3 acertos, -1⚡ nos próximos 3 poderes
-    if (activePassives.includes('kraken') && next.totalCorrect > 0 && next.totalCorrect % 3 === 0) {
-      next.krakenDiscountCharges += 3
+    // Kraken: A cada N acertos, -D⚡ nos próximos C poderes
+    if (
+      activePassives.includes('kraken') &&
+      next.totalCorrect > 0 &&
+      next.totalCorrect % eff.krakenCorrectTarget === 0
+    ) {
+      next.krakenDiscountCharges += eff.krakenDiscountCharges
       triggeredEvents.push({
         passiveId: 'kraken',
         headline: 'Poder do Kraken!',
-        detail: `${next.totalCorrect} acertos! Os próximos 3 poderes custam -1⚡ de energia!`,
+        detail: `${next.totalCorrect} ${pluralizePt(next.totalCorrect, 'acerto', 'acertos')}! Os próximos ${eff.krakenDiscountCharges} ${pluralizePt(eff.krakenDiscountCharges, 'poder custa', 'poderes custam')} -${eff.krakenDiscountEnergy}⚡ de energia!`,
       })
     }
 
-    // Poseidon: A cada 4 acertos, recebe um poder aleatório gratuito
-    if (activePassives.includes('poseidon') && next.totalCorrect > 0 && next.totalCorrect % 4 === 0) {
+    // Poseidon: A cada N acertos, recebe um poder aleatório gratuito
+    if (
+      activePassives.includes('poseidon') &&
+      next.totalCorrect > 0 &&
+      next.totalCorrect % eff.poseidonCorrectTarget === 0
+    ) {
       const granted = pickRandomGrantablePower({
         allowedActivePowers,
         alreadyGranted: next.grantedFreePowers,
@@ -848,7 +920,7 @@ export function evaluateAnswerPassives(params: {
       triggeredEvents.push({
         passiveId: 'poseidon',
         headline: 'Tridente de Poseidon!',
-        detail: `${next.totalCorrect} acertos! Poder gratuito recebido: ${pMeta?.emoji || '✨'} ${pMeta?.label || granted} (0⚡)!`,
+        detail: `${next.totalCorrect} ${pluralizePt(next.totalCorrect, 'acerto', 'acertos')}! Poder gratuito recebido: ${pMeta?.emoji || '✨'} ${pMeta?.label || granted} (0⚡)!`,
         grantedPowerId: granted,
       })
     }
@@ -858,7 +930,7 @@ export function evaluateAnswerPassives(params: {
     next.hasMadeAnyError = true
   }
 
-  // Big Bang: Ao alcançar metade da partida com pelo menos 80% de acertos -> +5⚡ e +300 pontos
+  // Big Bang: Ao alcançar metade da partida com pelo menos X% de acertos -> +E⚡ e +P pontos
   const safeTotalQ = Math.max(1, Math.round(totalQuestions || 5))
   const halfwayThreshold = Math.ceil(safeTotalQ / 2)
   if (
@@ -867,22 +939,25 @@ export function evaluateAnswerPassives(params: {
     next.answeredCount === halfwayThreshold
   ) {
     const accuracy = next.totalCorrect / next.answeredCount
-    if (accuracy >= 0.8) {
+    if (accuracy >= eff.bigBangMinAccuracyPct / 100) {
       next.bigBangUsed = true
-      bigBangBonusPoints = 300
-      energyBonusFromPassives += 5
-      forceMaxEnergy = true
+      bigBangBonusPoints = eff.bigBangBonusPoints
+      energyBonusFromPassives += eff.bigBangEnergyGain
+      if (eff.bigBangEnergyGain >= maxEnergy) {
+        forceMaxEnergy = true
+      }
       triggeredEvents.push({
         passiveId: 'big_bang',
         headline: 'Explosão Big Bang!',
-        detail: `Metade da partida com ${Math.round(accuracy * 100)}% de acertos! +5⚡ e +300 pontos extras!`,
-        bonusPoints: 300,
-        energyDelta: 5,
+        detail: `Metade da partida com ${Math.round(accuracy * 100)}% de acertos! +${eff.bigBangEnergyGain}⚡ e +${eff.bigBangBonusPoints} pontos extras!`,
+        bonusPoints: eff.bigBangBonusPoints,
+        energyDelta: eff.bigBangEnergyGain,
       })
     }
   }
 
-  // Tesouro Pirata (Passivo): desbloqueia um baú de recompensas extra se acertar as próximas 3 questões na partida (iniciando na Q1)
+  // Tesouro Pirata (Passivo): desbloqueia um baú de recompensas extra se acertar as próximas N questões na partida (iniciando na Q1)
+  const pirateTarget = eff.tesouroPirataTarget
   let pirateCrateUnlocked = false
   let pirateProgressedHits: number | null = null
   let pirateJustFailed = false
@@ -894,14 +969,14 @@ export function evaluateAnswerPassives(params: {
 
     if (startingStatus === 'active') {
       if (isCorrect && !wasSkipped) {
-        next.pirateTreasureHits = Math.min(PIRATE_TREASURE_TARGET, state.pirateTreasureHits + 1)
-        if (next.pirateTreasureHits >= PIRATE_TREASURE_TARGET) {
+        next.pirateTreasureHits = Math.min(pirateTarget, state.pirateTreasureHits + 1)
+        if (next.pirateTreasureHits >= pirateTarget) {
           next.pirateTreasureStatus = 'unlocked'
           pirateCrateUnlocked = true
           triggeredEvents.push({
             passiveId: 'tesouro_pirata',
             headline: 'Baú do Tesouro Pirata!',
-            detail: '3/3 acertos conquistados! Seu Baú do Tesouro Pirata extra foi desbloqueado!',
+            detail: `${pirateTarget}/${pirateTarget} acertos conquistados! Seu Baú do Tesouro Pirata extra foi desbloqueado!`,
           })
         } else {
           next.pirateTreasureStatus = 'active'
@@ -932,13 +1007,15 @@ export function evaluateAnswerPassives(params: {
 
 export function applyMidasCoinBonus(
   baseCoins: number,
-  activePassives: PassivePowerId[]
+  activePassives: PassivePowerId[],
+  passiveEffects?: Partial<PassivePowerEffectsConfig>
 ): { finalCoins: number; midasBonusCoins: number } {
   const safeBase = Math.max(0, Math.round(Number(baseCoins || 0)))
   if (safeBase <= 0 || !activePassives.includes('midas')) {
     return { finalCoins: safeBase, midasBonusCoins: 0 }
   }
-  const midasBonusCoins = Math.max(1, Math.round(safeBase * 0.2))
+  const pct = normalizePassivePowerEffects(passiveEffects).midasBonusPct
+  const midasBonusCoins = Math.max(1, Math.round((safeBase * pct) / 100))
   return {
     finalCoins: safeBase + midasBonusCoins,
     midasBonusCoins,

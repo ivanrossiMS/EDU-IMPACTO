@@ -9,6 +9,10 @@ import {
   type PassivePowerId,
 } from '@/lib/impacto-play/passivePowers'
 import {
+  getPassivePowerDynamicCopy,
+  type PassivePowerEffectsConfig,
+} from '@/lib/impacto-play/powerEffects'
+import {
   DEFAULT_PASSIVE_ANIMATION_MS,
   MAX_PASSIVE_ANIMATION_MS,
   MIN_PASSIVE_ANIMATION_MS,
@@ -38,47 +42,84 @@ export function usePassivePowerVfx(configuredDurationMs?: number | null) {
 
   const [queue, setQueue] = useState<PassiveVfxPayload[]>([])
   const [activeBurst, setActiveBurst] = useState<PassiveVfxPayload | null>(null)
+  const [isPassiveAnimating, setIsPassiveAnimating] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const exitSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const activeBurstRef = useRef<PassiveVfxPayload | null>(null)
+  const queueLengthRef = useRef(0)
+  activeBurstRef.current = activeBurst
+  queueLengthRef.current = queue.length
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
     }
+    if (exitSafetyTimerRef.current) {
+      clearTimeout(exitSafetyTimerRef.current)
+      exitSafetyTimerRef.current = null
+    }
   }, [])
 
   const resetPassiveVfx = useCallback(() => {
     clearTimer()
+    activeBurstRef.current = null
+    queueLengthRef.current = 0
     setQueue([])
     setActiveBurst(null)
+    setIsPassiveAnimating(false)
   }, [clearTimer])
 
   useEffect(() => resetPassiveVfx, [resetPassiveVfx])
 
+  const handlePassiveExitComplete = useCallback(() => {
+    if (activeBurstRef.current || queueLengthRef.current > 0) return
+    if (exitSafetyTimerRef.current) {
+      clearTimeout(exitSafetyTimerRef.current)
+      exitSafetyTimerRef.current = null
+    }
+    setIsPassiveAnimating(false)
+  }, [])
+
   useEffect(() => {
     if (activeBurst || queue.length === 0) return
     const [next, ...rest] = queue
+    activeBurstRef.current = next
+    queueLengthRef.current = rest.length
     setQueue(rest)
     setActiveBurst(next)
+    setIsPassiveAnimating(true)
     playSfx.passiveLegend(next.passiveId)
     clearTimer()
+    const burstMs = durationRef.current
     timerRef.current = setTimeout(() => {
+      activeBurstRef.current = null
       setActiveBurst(null)
-    }, durationRef.current)
+    }, burstMs)
+    exitSafetyTimerRef.current = setTimeout(() => {
+      if (!activeBurstRef.current && queueLengthRef.current === 0) {
+        setIsPassiveAnimating(false)
+      }
+    }, burstMs + 450)
   }, [activeBurst, queue, clearTimer])
 
   const triggerPassiveVfx = useCallback(
     (passiveId: PassivePowerId, options?: { headline?: string; detail?: string }) => {
       const uid = `${passiveId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      setQueue(prev => [
-        ...prev.slice(-3),
-        {
-          id: uid,
-          passiveId,
-          headline: options?.headline,
-          detail: options?.detail,
-        },
-      ])
+      setIsPassiveAnimating(true)
+      setQueue(prev => {
+        const nextQueue = [
+          ...prev.slice(-3),
+          {
+            id: uid,
+            passiveId,
+            headline: options?.headline,
+            detail: options?.detail,
+          },
+        ]
+        queueLengthRef.current = nextQueue.length
+        return nextQueue
+      })
     },
     []
   )
@@ -86,6 +127,8 @@ export function usePassivePowerVfx(configuredDurationMs?: number | null) {
   return {
     activePassiveBurst: activeBurst,
     passiveBurstDurationMs: effectiveDurationMs,
+    isPassiveAnimating,
+    handlePassiveExitComplete,
     triggerPassiveVfx,
     resetPassiveVfx,
   }
@@ -439,23 +482,49 @@ const PassiveSignatureBackdrop: React.FC<{
 export const PassivePowerCinematicOverlay: React.FC<{
   burst: PassiveVfxPayload | null
   durationMs?: number
-}> = ({ burst, durationMs = DEFAULT_PASSIVE_BURST_MS }) => {
+  passivePowerEffects?: Partial<PassivePowerEffectsConfig>
+  onExitComplete?: () => void
+}> = ({ burst, durationMs = DEFAULT_PASSIVE_BURST_MS, passivePowerEffects, onExitComplete }) => {
   const reducedMotion = Boolean(useReducedMotion())
   const def = burst ? PASSIVE_POWERS_CATALOG[burst.passiveId] : null
+  const dynamicCopy = burst
+    ? getPassivePowerDynamicCopy(burst.passiveId, passivePowerEffects)
+    : null
   const durationScale = durationMs / DEFAULT_PASSIVE_BURST_MS
   const fuseS = Number(Math.max(0.75, (durationMs - 180) / 1000).toFixed(2))
+  const overlayRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!burst) return
+    overlayRef.current?.focus({ preventScroll: true })
+  }, [burst])
+
+  const blockOverlayEvent = useCallback((e: React.SyntheticEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+  }, [])
 
   return (
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={onExitComplete}>
       {burst && def && (
         <motion.div
+          ref={overlayRef}
           key={burst.id}
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={`Poder passivo ativado: ${burst.headline || def.heroTitle}`}
+          tabIndex={-1}
+          onClick={blockOverlayEvent}
+          onPointerDown={blockOverlayEvent}
+          onMouseDown={blockOverlayEvent}
+          onTouchStart={blockOverlayEvent}
+          onKeyDown={blockOverlayEvent}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.22 }}
           aria-live="polite"
-          className="fixed inset-0 z-[97] flex items-center justify-center pointer-events-none overflow-hidden p-4"
+          className="fixed inset-0 z-[97] flex items-center justify-center pointer-events-auto cursor-wait select-none outline-none overflow-hidden p-4"
           style={{
             background: `radial-gradient(circle at 50% 48%, ${def.color}2e 0%, rgba(2,6,23,0.72) 78%)`,
           }}
@@ -560,7 +629,7 @@ export const PassivePowerCinematicOverlay: React.FC<{
             </div>
 
             <p className="relative z-10 text-xs sm:text-sm font-bold text-slate-100 leading-snug max-w-xs">
-              {burst.detail || def.badgeText}
+              {burst.detail || dynamicCopy?.badgeText || def.badgeText}
             </p>
 
             {!reducedMotion && (

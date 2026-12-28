@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import {
   isPublicOpenRoomCode,
-  resolveLowestGradeFromSeries,
+  resolveLowestGradeFromParticipants,
   sanitizeRoomForClient,
+  type ParticipantGradeSource,
 } from '@/lib/impacto-play/roomBalancing'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
@@ -121,7 +123,12 @@ export async function POST(request: Request) {
       ensurePlayProfile(actor),
       resolveEffectiveActivePassivesForMatch(sb, actor.playerId, room.mode),
     ])
-    const mySerie = actor.serie || profile.serie || ''
+    const myGradeInfo = resolveStudentGradeInfo({
+      serie: actor.serie,
+      turma: actor.turma,
+      profileSerie: profile.serie,
+    })
+    const mySerie = myGradeInfo.isExplicit ? myGradeInfo.label : actor.serie || profile.serie || ''
     const teamCountA = (currentPlayers || []).filter((p: any) => p.team === 'A').length
     const teamCountB = (currentPlayers || []).filter((p: any) => p.team === 'B').length
     const team = room.mode === '2v2' ? (teamCountA <= teamCountB ? 'A' : 'B') : 'A'
@@ -150,24 +157,33 @@ export async function POST(request: Request) {
 
     if (pErr) throw pErr
 
-    // Atualiza prévia da menor série da sala em tempo real quando Balancear com IA estiver ativo
+    // Atualiza prévia da menor série da sala em tempo real quando Balancear por turma estiver ativo
     let finalRoom = room
-    if (room.auto_balance && room.mode !== 'classroom') {
+    if (room.auto_balance) {
       const { data: roomPlayers } = await sb
         .from('play_live_players')
-        .select('player_id, avatar_compose')
+        .select('player_id, class_name, avatar_compose')
         .eq('room_id', room.id)
 
       const ids = (roomPlayers || []).map((p: any) => p.player_id).filter(Boolean)
       const { data: profs } = ids.length
-        ? await sb.from('play_profiles').select('player_id, serie').in('player_id', ids)
+        ? await sb.from('play_profiles').select('player_id, serie, turma').in('player_id', ids)
         : { data: [] }
 
-      const serieList = (roomPlayers || []).map((p: any) => {
+      const participants: ParticipantGradeSource[] = (roomPlayers || []).map((p: any) => {
         const prof = (profs || []).find((pr: any) => pr.player_id === p.player_id)
-        return p.avatar_compose?.serie || prof?.serie || ''
+        return {
+          serie: p.avatar_compose?.serie || prof?.serie,
+          turma: p.class_name || prof?.turma,
+          className: p.class_name,
+          profileSerie: prof?.serie,
+          profileTurma: prof?.turma,
+        }
       })
-      const lowest = resolveLowestGradeFromSeries([...serieList, room.serie_nome, mySerie])
+      if (room.mode !== 'classroom' && room.serie_nome) {
+        participants.push({ serie: room.serie_nome })
+      }
+      const lowest = resolveLowestGradeFromParticipants(participants)
       if (lowest) {
         const { data: updatedRoom } = await sb
           .from('play_live_rooms')

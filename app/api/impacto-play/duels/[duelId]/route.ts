@@ -29,6 +29,7 @@ import {
 import {
   activateTimeBomb,
   advanceTimeBombOnAnswer,
+  normalizeTimeBombState,
 } from '@/lib/impacto-play/timeBomb'
 import {
   loadTimeBombRuntime,
@@ -115,7 +116,7 @@ async function applyCompletedDuelRewards(params: {
     const sidePassives = passivesMap.get(String(playerId)) || []
     return {
       xp: baseXp + correctCount * rewards.xpPerCorrect,
-      coins: applyMidasCoinBonus(rawCoins, sidePassives).finalCoins,
+      coins: applyMidasCoinBonus(rawCoins, sidePassives, cfg.rules.passivePowerEffects).finalCoins,
     }
   }
 
@@ -220,9 +221,16 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
     const activePassivesForClock = myPassiveRuntime.activePassives || []
     const effectiveTimePerQuestion = getCronosTimePerQuestion(
       cfg.rules.defaultTimePerQuestion,
-      activePassivesForClock
+      activePassivesForClock,
+      cfg.rules.passivePowerEffects
     )
-    const zeroAbsolutoSeconds = getZeroAbsolutoFreezeSeconds(activePassivesForClock)
+    const zeroAbsolutoSeconds = getZeroAbsolutoFreezeSeconds(
+      activePassivesForClock,
+      cfg.rules.passivePowerEffects
+    )
+    const normalizedTimeBombState = myTimeBombState
+      ? normalizeTimeBombState(myTimeBombState, cfg.rules.powerEffects)
+      : null
 
     return NextResponse.json({
       duel: {
@@ -256,7 +264,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       },
       activePassives: activePassivesForClock,
       passiveState: myPassiveRuntime.state,
-      timeBombState: myTimeBombState,
+      timeBombState: normalizedTimeBombState,
       timePerQuestion: effectiveTimePerQuestion,
       baseTimePerQuestion: cfg.rules.defaultTimePerQuestion,
       zeroAbsolutoSeconds,
@@ -264,6 +272,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
       passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
       powerCosts: cfg.rules.powerCosts,
+      powerEffects: cfg.rules.powerEffects,
+      passivePowerEffects: cfg.rules.passivePowerEffects,
       rewards: calcScaledDuelRewards(duel.difficulty, mainLimit, cfg, 'duels'),
     })
   } catch (err: any) {
@@ -394,13 +404,14 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     ])
     const { activePassives } = passiveRuntime
     let passiveState = passiveRuntime.state
-    let timeBombState = initialTimeBombState
+    let timeBombState = normalizeTimeBombState(initialTimeBombState, cfg.rules.powerEffects)
 
     const ensurePowerSlotAvailable = async (pid: PlayPowerType) => {
       const pricing = getEffectiveActivePowerCost({
         powerId: pid,
         state: passiveState,
         powerCosts: cfg.rules.powerCosts,
+        passiveEffects: cfg.rules.passivePowerEffects,
       })
       return assertMatchPowerSlotAvailable(sb, {
         matchId: duelId,
@@ -418,6 +429,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         activePassives,
         allowedActivePowers: powerConfig.allowedPowers,
         powerCosts: cfg.rules.powerCosts,
+        passiveEffects: cfg.rules.passivePowerEffects,
       })
       passiveState = actRes.nextState
       await Promise.all([
@@ -441,7 +453,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       const q = allQs.find((item: any) => item.id === questionId)
       if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
       const qNum = Number(questionNumber || 1)
-      if (!shouldTriggerHorusOnQuestion(qNum, activePassives)) {
+      if (!shouldTriggerHorusOnQuestion(qNum, activePassives, cfg.rules.passivePowerEffects)) {
         return NextResponse.json({ eliminatedOptionId: null, triggered: false })
       }
       if (passiveState.horusEliminatedQuestionIds.includes(q.id)) {
@@ -490,6 +502,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         const actBomb = activateTimeBomb({
           state: timeBombState,
           remainingQuestions,
+          bombaRelogioTarget: cfg.rules.powerEffects.bombaRelogioTarget,
+          bombaRelogioPoints: cfg.rules.powerEffects.bombaRelogioPoints,
         })
         if (!actBomb.ok) {
           return NextResponse.json({ error: actBomb.error }, { status: 400 })
@@ -544,7 +558,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       if (!slotCheck.ok) {
         return NextResponse.json({ error: slotCheck.error }, { status: 400 })
       }
-      const wrongs = computeSafeEliminateOptionIds(q.options || [], excludeOptionIds)
+      const wrongs = computeSafeEliminateOptionIds(
+        q.options || [],
+        excludeOptionIds,
+        cfg.rules.powerEffects.eliminateCount
+      )
       const actRes = await recordPowerUseInPassives('eliminate')
       return NextResponse.json({
         eliminatedOptionIds: wrongs,
@@ -703,6 +721,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
           secondChanceArmed: false,
           wasSkipped,
           remainingWrongOptionsCount: remainingWrongCount,
+          passiveEffects: cfg.rules.passivePowerEffects,
         })
         if (passiveRetry.shouldRetry) {
           passiveState = passiveRetry.nextState
@@ -722,10 +741,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         }
       }
 
-      const cfg = await getImpactoPlayConfig()
       const timeMax = getCronosTimePerQuestion(
         Math.max(10, Math.min(60, Number(cfg.rules.defaultTimePerQuestion || 30))),
-        activePassives
+        activePassives,
+        cfg.rules.passivePowerEffects
       )
       const shieldAbsorbed = !isCorrect && !wasSkipped && Boolean(safeMod.shieldActive)
       const restorableFenixStreak = safeMod.fenixActive
@@ -735,6 +754,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         restorableFenixStreak > Number(streakBefore || 0)
           ? restorableFenixStreak
           : Number(streakBefore || 0)
+      const effectiveBurnBonusPct =
+        Number(safeMod.burnBonusPct || 0) > 0 ? cfg.rules.powerEffects.supernovaBonusPct : 0
 
       const scored = calcQuestionScore({
         isCorrect,
@@ -743,10 +764,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         streakBefore: effectiveStreakBefore,
         shieldAbsorbed,
         wasSkipped,
-        burnBonusPct: Number(safeMod.burnBonusPct || 0),
+        burnBonusPct: effectiveBurnBonusPct,
         maxBetActive: Boolean(safeMod.maxBetActive),
         doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),
         lightningReflexActive: Boolean(safeMod.lightningReflexActive),
+        powerEffects: cfg.rules.powerEffects,
       })
 
       const alreadyAnswered = existingAnswers.some(a => a.questionId === q.id)
@@ -775,6 +797,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
             maxEnergy: MAX_ENERGY,
             totalQuestions: Number(duel.question_count || 5),
             allowedActivePowers: powerConfig.allowedPowers,
+            passiveEffects: cfg.rules.passivePowerEffects,
           })
 
       passiveState = passiveEval.nextState
@@ -832,7 +855,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         streakAtAnswer: effectiveStreakBefore,
         powerUsed: safeMod.powerUsed as PlayPowerType | undefined,
         shieldActivated: shieldAbsorbed || undefined,
-        energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? safeMod.burnBonusPct : undefined,
+        energyBurnBonus: effectiveBurnBonusPct > 0 ? effectiveBurnBonusPct : undefined,
         maxBetActive: safeMod.maxBetActive || undefined,
         doubleChoiceActive: safeMod.doubleChoiceActive && !wasSkipped ? true : undefined,
         lightningReflexActive: safeMod.lightningReflexActive || undefined,
@@ -914,10 +937,12 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         }
       }
 
-      const [, { data: updatedDuel }] = await Promise.all([
+      const [, { data: updatedDuel }, balanceMap] = await Promise.all([
         historyUpsertPromise,
         sb.from('play_duels').update(patch).eq('id', duelId).select('*').single(),
+        loadDuelBalanceConfigsBatch(sb, [duel]),
       ])
+      const balanceConfig = balanceMap.get(String(duel.id))
 
       if (!alreadyAnswered && passiveEval.pirateCrateUnlocked) {
         await grantPirateTreasureUnlock(sb, actor.playerId, `match:${duelId}`)
@@ -948,6 +973,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
               ...updatedDuel,
               powers_enabled: powerConfig.powersEnabled,
               allowed_powers: powerConfig.allowedPowers,
+              auto_balance: balanceConfig?.autoBalance ?? true,
+              auto_balance_grade: balanceConfig?.autoBalanceGrade ?? null,
             }
           : updatedDuel,
         isCorrect,
@@ -960,7 +987,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         speedBonus: scored.speedBonus,
         streakBonus: scored.streakBonus,
         comboMultiplier: scored.comboMultiplier,
-        energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? Number(safeMod.burnBonusPct) : 0,
+        energyBurnBonus: effectiveBurnBonusPct > 0 ? effectiveBurnBonusPct : 0,
         maxBetActive: Boolean(safeMod.maxBetActive),
         maxBetLost: Boolean(safeMod.maxBetActive && !isCorrect),
         doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),

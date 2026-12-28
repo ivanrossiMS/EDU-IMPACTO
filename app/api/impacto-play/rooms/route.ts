@@ -4,6 +4,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { sanitizeRoomForClient } from '@/lib/impacto-play/roomBalancing'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getQuestionsForMatch, gradeToYear } from '@/lib/impacto-play/questionEngine'
+import { normalizePlayDifficulty } from '@/lib/impacto-play/matchCalibration'
 import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { normalizeManualQuestionsBatch } from '@/lib/impacto-play/manualQuestions'
 import { packOptionsWithQuestionImages, unpackOptionsAndQuestionImages } from '@/lib/impacto-play/questionMedia'
@@ -127,7 +128,7 @@ export async function POST(request: Request) {
     }
 
     const theme: PlayTheme = isValidPlayTheme(body.theme) ? body.theme : 'simulados'
-    const difficulty = (body.difficulty || 'medium') as PlayDifficulty
+    const difficulty = normalizePlayDifficulty(body.difficulty)
     const isPrivate = Boolean(body.isPrivate)
     const turmaNome = String(body.turmaNome || actor.turma || '').trim()
     const serieNome = String(body.serieNome || actor.serie || '').trim()
@@ -201,27 +202,13 @@ export async function POST(request: Request) {
       bankQuestionId?: string
     }> = []
 
-    if (!hasExplicitSelection) {
-      const resolvedGradeInfo = resolveStudentGradeInfo({
-        serie: serieNome,
-        turma: turmaNome,
-        profileSerie: profile?.serie,
-      })
-      const fetched = await getQuestionsForMatch({
-        theme,
-        difficulty,
-        count: totalQuestions + 1,
-        playerId: actor.playerId,
-        playerIds: mode === 'classroom' ? [] : [actor.playerId],
-        grade: resolvedGradeInfo.label,
-        participantGrades: turmaNome
-          ? `${resolvedGradeInfo.label} (Turma: ${turmaNome})`
-          : resolvedGradeInfo.label,
-        includeSimulados: (mode === 'classroom' && theme !== 'aleatorio') || theme === 'simulados',
-        topic: customTopic || undefined,
-        mode,
-        turmaNome,
-      })
+    const resolvedGradeInfo = resolveStudentGradeInfo({
+      serie: serieNome,
+      turma: turmaNome,
+      profileSerie: profile?.serie,
+    })
+
+    if (questionIds.length > 0 && manualQuestionsRaw.length === 0) {
       const { data: picked } = await sb
         .from('play_question_bank')
         .select('*')
@@ -247,7 +234,11 @@ export async function POST(request: Request) {
       if (!validated.ok) {
         return NextResponse.json({ error: validated.error }, { status: 400 })
       }
-      const gradeYear = serieNome ? gradeToYear(serieNome) : null
+      const gradeYear = resolvedGradeInfo.isExplicit
+        ? resolvedGradeInfo.year
+        : serieNome
+          ? gradeToYear(serieNome)
+          : null
       const uploadCache = new Map<string, string>()
 
       const preparedManual = []
@@ -322,8 +313,23 @@ export async function POST(request: Request) {
         count: totalQuestions + 1,
         playerId: actor.playerId,
         playerIds: mode === 'classroom' ? [] : [actor.playerId],
-        grade: serieNome || profile?.serie || '6º Ano',
-        includeSimulados: mode === 'classroom' || theme === 'simulados',
+        grade: resolvedGradeInfo.label,
+        participantGrades: turmaNome
+          ? `${resolvedGradeInfo.label} (Turma: ${turmaNome})`
+          : resolvedGradeInfo.label,
+        participantGradeContexts:
+          mode === 'classroom'
+            ? undefined
+            : [
+                {
+                  playerId: actor.playerId,
+                  gradeYear: resolvedGradeInfo.year,
+                  isEarlyChildhood: resolvedGradeInfo.isEarlyChildhood,
+                },
+              ],
+        autoBalance,
+        strictGradeMatch: true,
+        includeSimulados: (mode === 'classroom' && theme !== 'aleatorio') || theme === 'simulados',
         topic: customTopic || undefined,
         mode,
         turmaNome,
@@ -360,7 +366,9 @@ export async function POST(request: Request) {
       ? Math.min(30, roomQuestions.length)
       : Math.min(totalQuestions, roomQuestions.length)
 
-    const initialHostGrade = serieNome || profile?.serie || ''
+    const initialHostGrade = resolvedGradeInfo.isExplicit
+      ? resolvedGradeInfo.label
+      : serieNome || profile?.serie || ''
     const roomPayload: Record<string, any> = {
       code,
       host_player_id: actor.playerId,

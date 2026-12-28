@@ -11,8 +11,10 @@ interface AnswerFeedbackOverlayProps {
   feedback: FeedbackType | null
   shieldAbsorbed?: boolean
   maxBetActive?: boolean
+  maxBetBonusPct?: number
   maxBetLost?: boolean
   doubleChoiceActive?: boolean
+  doubleChoicePct?: number
   bombaRelogioBonusPoints?: number
   lightningReflexActive?: boolean
   fenixRestoredFrom?: number
@@ -31,6 +33,7 @@ interface AnswerFeedbackOverlayProps {
   duration?: number
   manualAdvance?: boolean
   nextLabel?: string
+  statusNote?: string
   onDismiss: () => void
 }
 
@@ -106,8 +109,10 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
   feedback,
   shieldAbsorbed = false,
   maxBetActive = false,
+  maxBetBonusPct = 100,
   maxBetLost = false,
   doubleChoiceActive = false,
+  doubleChoicePct = 60,
   bombaRelogioBonusPoints = 0,
   lightningReflexActive = false,
   fenixRestoredFrom = 0,
@@ -124,8 +129,9 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
   burnBonusPct,
   streakCount,
   duration = 2200,
-  manualAdvance = false,
+  manualAdvance = true,
   nextLabel = 'Próxima Questão',
+  statusNote,
   onDismiss,
 }) => {
   const reducedMotion = useReducedMotion()
@@ -251,7 +257,7 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
               damping: 22,
               x: { type: 'tween', duration: 0.42, ease: 'easeInOut' },
             }}
-            className="play-power-sheen relative w-full max-w-md rounded-[2rem] p-6 sm:p-8 text-center border-2 bg-slate-950/92 shadow-2xl space-y-5 backdrop-blur-2xl"
+            className="play-power-sheen relative w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[2rem] p-6 sm:p-8 text-center border-2 bg-slate-950/92 shadow-2xl space-y-5 backdrop-blur-2xl"
             style={{
               borderColor: `${cfg.accent}88`,
               boxShadow: `0 0 75px 12px ${cfg.accent}44, 0 28px 65px rgba(0,0,0,0.85)`,
@@ -315,7 +321,7 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
                     {doubleChoiceActive && (
                       <span className="px-2.5 py-0.5 rounded-full bg-purple-500/25 border border-purple-300/65 text-[10.5px] font-black text-purple-100">
-                        🎯 Dupla Escolha • 60% dos pontos
+                        🎯 Dupla Escolha • {doubleChoicePct}% dos pontos
                       </span>
                     )}
                     {bombaRelogioBonusPoints > 0 && (
@@ -348,7 +354,9 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
                   comboMultiplier={comboMultiplier}
                   burnBonusPct={burnBonusPct}
                   maxBetActive={maxBetActive}
+                  maxBetBonusPct={maxBetBonusPct}
                   doubleChoiceActive={doubleChoiceActive}
+                  doubleChoicePct={doubleChoicePct}
                   bombaRelogioBonusPoints={bombaRelogioBonusPoints}
                   lightningReflexActive={lightningReflexActive}
                   streakCount={streakCount}
@@ -394,9 +402,16 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
               </motion.div>
             )}
 
+            {statusNote && (
+              <p className="text-[11px] font-bold text-cyan-200 bg-cyan-500/15 border border-cyan-400/35 rounded-xl px-3 py-2">
+                {statusNote}
+              </p>
+            )}
+
             {manualAdvance && (
               <button
                 type="button"
+                autoFocus
                 onClick={onDismiss}
                 className="play-power-sheen w-full py-3.5 px-6 rounded-2xl font-black text-white text-sm flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-95 cursor-pointer"
                 style={{ background: cfg.btnBg }}

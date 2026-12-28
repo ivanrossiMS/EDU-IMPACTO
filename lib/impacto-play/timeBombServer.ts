@@ -13,9 +13,15 @@ function makeTimeBombModelKey(matchId: string, playerId: string) {
 export async function loadTimeBombRuntime(
   sb: any,
   matchId: string,
-  playerId: string
+  playerId: string,
+  fallbackConfig?: {
+    target?: number
+    bonusPoints?: number
+    bombaRelogioTarget?: number
+    bombaRelogioPoints?: number
+  }
 ): Promise<TimeBombState> {
-  if (!matchId || !playerId) return createInitialTimeBombState()
+  if (!matchId || !playerId) return createInitialTimeBombState(fallbackConfig)
   try {
     const { data: logs } = await sb
       .from('play_ai_logs')
@@ -28,12 +34,12 @@ export async function loadTimeBombRuntime(
     const latest = logs?.[0]
     if (latest?.error_msg) {
       const parsed = JSON.parse(String(latest.error_msg))
-      return normalizeTimeBombState(parsed)
+      return normalizeTimeBombState(parsed, fallbackConfig)
     }
   } catch (err) {
     console.warn('[impacto-play] loadTimeBombRuntime fallback warning:', err)
   }
-  return createInitialTimeBombState()
+  return createInitialTimeBombState(fallbackConfig)
 }
 
 export async function saveTimeBombRuntime(

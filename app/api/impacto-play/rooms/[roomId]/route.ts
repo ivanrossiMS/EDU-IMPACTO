@@ -7,7 +7,12 @@ import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { isPassiveAllowedInMode } from '@/lib/impacto-play/passivePowers'
 import { loadMatchPassiveRuntime } from '@/lib/impacto-play/passivePowersServer'
 import { loadTimeBombRuntime } from '@/lib/impacto-play/timeBombServer'
-import { resolveLowestGradeFromSeries, sanitizeRoomForClient } from '@/lib/impacto-play/roomBalancing'
+import { normalizeTimeBombState } from '@/lib/impacto-play/timeBomb'
+import {
+  resolveLowestGradeFromParticipants,
+  sanitizeRoomForClient,
+  type ParticipantGradeSource,
+} from '@/lib/impacto-play/roomBalancing'
 import { capEquippedStickers } from '@/lib/impacto-play/playConfig'
 
 export const dynamic = 'force-dynamic'
@@ -156,7 +161,9 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       myProfileTelemetry,
       myActivePassives: passiveRuntime.activePassives,
       myPassiveState: passiveRuntime.state,
-      myTimeBombState: timeBombState,
+      myTimeBombState: timeBombState
+        ? normalizeTimeBombState(timeBombState, cfg.rules.powerEffects)
+        : null,
       players: finalPlayers,
       questions: sanitizedQs,
       hasReserve: (rawQs || []).length > total,
@@ -165,6 +172,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
       passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
       powerCosts: cfg.rules.powerCosts,
+      powerEffects: cfg.rules.powerEffects,
+      passivePowerEffects: cfg.rules.passivePowerEffects,
       serverNow: new Date().toISOString(),
     })
   } catch (err: any) {
@@ -221,17 +230,26 @@ export async function DELETE(request: NextRequest, ctx: RouteContext<'/api/impac
       if (room.auto_balance) {
         const { data: remPlayers } = await sb
           .from('play_live_players')
-          .select('player_id, avatar_compose')
+          .select('player_id, class_name, avatar_compose')
           .eq('room_id', roomId)
         const remIds = (remPlayers || []).map((p: any) => p.player_id).filter(Boolean)
         const { data: remProfs } = remIds.length
-          ? await sb.from('play_profiles').select('player_id, serie').in('player_id', remIds)
+          ? await sb.from('play_profiles').select('player_id, serie, turma').in('player_id', remIds)
           : { data: [] }
-        const series = (remPlayers || []).map((p: any) => {
+        const participants: ParticipantGradeSource[] = (remPlayers || []).map((p: any) => {
           const pr = (remProfs || []).find((x: any) => x.player_id === p.player_id)
-          return p.avatar_compose?.serie || pr?.serie || ''
+          return {
+            serie: p.avatar_compose?.serie || pr?.serie,
+            turma: p.class_name || pr?.turma,
+            className: p.class_name,
+            profileSerie: pr?.serie,
+            profileTurma: pr?.turma,
+          }
         })
-        const lowest = resolveLowestGradeFromSeries([...series, room.serie_nome])
+        if (room.mode !== 'classroom' && room.serie_nome) {
+          participants.push({ serie: room.serie_nome })
+        }
+        const lowest = resolveLowestGradeFromParticipants(participants)
         await sb
           .from('play_live_rooms')
           .update({ auto_balance_grade: lowest?.label || null })

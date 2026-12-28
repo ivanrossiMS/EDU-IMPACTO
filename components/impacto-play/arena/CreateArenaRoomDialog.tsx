@@ -24,6 +24,7 @@ import {
 } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
+import type { PlayPowerEffectsConfig } from '@/lib/impacto-play/powerEffects'
 import { DIFFICULTY_META, type ArenaCreateRoomPayload } from './types'
 
 interface CreateArenaRoomDialogProps {
@@ -35,6 +36,7 @@ interface CreateArenaRoomDialogProps {
   allowPowers?: boolean
   availablePowers?: PlayPowerType[]
   powerCosts?: Partial<Record<PlayPowerType, number>>
+  powerEffects?: Partial<PlayPowerEffectsConfig>
   onClose: () => void
   onSubmit: (payload: ArenaCreateRoomPayload) => Promise<void> | void
 }
@@ -209,6 +211,7 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
   allowPowers = true,
   availablePowers = ALL_PLAY_POWER_IDS,
   powerCosts,
+  powerEffects,
   onClose,
   onSubmit,
 }) => {
@@ -637,6 +640,7 @@ export const CreateArenaRoomDialog: React.FC<CreateArenaRoomDialogProps> = ({
                           allowedPowers={allowedPowers}
                           availablePowers={availablePowers}
                           powerCosts={powerCosts}
+                          powerEffects={powerEffects}
                           onChange={next => {
                             setPowersEnabled(next.powersEnabled)
                             setAllowedPowers(next.allowedPowers)

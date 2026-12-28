@@ -11,6 +11,7 @@ import {
   type CrateSourceMode,
 } from '@/lib/impacto-play/rewardCrate'
 import { PASSIVE_POWERS_LIST } from '@/lib/impacto-play/passivePowers'
+import { getPassivePowerDynamicCopy } from '@/lib/impacto-play/powerEffects'
 import {
   getPlayerPassiveData,
   grantPlayerPassivePower,
@@ -353,12 +354,17 @@ export async function POST(request: Request) {
       pirateMatchMode,
     })
 
+    const effectivePassiveCatalog = PASSIVE_POWERS_LIST.map(p => {
+      const dynamicCopy = getPassivePowerDynamicCopy(p.id, cfg.rules.passivePowerEffects)
+      return dynamicCopy ? { ...p, ...dynamicCopy } : p
+    })
+
     const winner = rollCrateReward({
       evaluation,
       source,
       catalog: (catalog || []) as any[],
       ownedItemIds: ownedSet,
-      passiveCatalog: PASSIVE_POWERS_LIST,
+      passiveCatalog: effectivePassiveCatalog,
       ownedPassiveIds: ownedPassiveSet,
       passivePowersEnabled,
       xpMultiplier: crateMultipliers.xpMultiplier,
@@ -370,7 +376,7 @@ export async function POST(request: Request) {
       evaluation,
       source,
       catalog: (catalog || []) as any[],
-      passiveCatalog: PASSIVE_POWERS_LIST,
+      passiveCatalog: effectivePassiveCatalog,
       passivePowersEnabled,
       xpMultiplier: crateMultipliers.xpMultiplier,
       coinsMultiplier: crateMultipliers.coinsMultiplier,

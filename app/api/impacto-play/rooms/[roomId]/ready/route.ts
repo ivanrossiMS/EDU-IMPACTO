@@ -1,15 +1,31 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { getQuestionsForMatch } from '@/lib/impacto-play/questionEngine'
+import { parseGradeContext, resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
 import {
-  parseValidGradeYear,
-  resolveLowestGradeFromSeries,
+  resolveLowestGradeFromParticipants,
   sanitizeRoomForClient,
 } from '@/lib/impacto-play/roomBalancing'
 import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 
 export const dynamic = 'force-dynamic'
+
+async function replaceRoomQuestions(sb: any, roomId: string, questions: any[]) {
+  if (!questions || questions.length === 0) return
+  await sb.from('play_live_questions').delete().eq('room_id', roomId)
+  await sb.from('play_live_questions').insert(
+    questions.map((q, idx) => ({
+      room_id: roomId,
+      sort_order: idx,
+      question_text: q.questionText,
+      options: packOptionsWithQuestionImages(q.options, q.questionImages),
+      hint: q.hint || '',
+      explanation: q.explanation || '',
+      bank_question_id: q.bankQuestionId || null,
+    }))
+  )
+}
 
 export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto-play/rooms/[roomId]/ready'>) {
   const { actor, errorResponse } = await resolvePlayActor(request)
@@ -54,49 +70,70 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         return NextResponse.json({ error: 'Aguarde pelo menos 1 aluno entrar na sala.' }, { status: 400 })
       }
 
-      // If teacher created a quick classroom room without selecting a turma/série, adapt to the joined students' lowest grade!
+      // If auto_balance is enabled in Classroom mode, calibrate to the lowest joined student grade & group ability
       let adaptedSerieLabel = room.serie_nome || ''
-      if (room.auto_balance && !room.turma_nome && !room.serie_nome) {
-        const playerIds = players.map((p: any) => p.player_id).filter(Boolean)
+      let balancedGradeLabel = room.auto_balance_grade || ''
+      if (room.auto_balance) {
+        const playerIds = players.map((p: any) => p.player_id).filter(Boolean).map(String)
         const { data: profs } = playerIds.length
           ? await sb.from('play_profiles').select('player_id, serie, turma').in('player_id', playerIds)
           : { data: [] }
 
-        const seriesList = players.map((p: any) => {
+        const participantContexts = players.map((p: any) => {
           const prof = (profs || []).find((pr: any) => pr.player_id === p.player_id)
-          return p.avatar_compose?.serie || prof?.serie || p.class_name || prof?.turma || ''
+          const info = resolveStudentGradeInfo({
+            serie: p.avatar_compose?.serie || prof?.serie,
+            turma: p.class_name || prof?.turma,
+            profileSerie: prof?.serie || prof?.turma,
+          })
+          return {
+            playerId: String(p.player_id),
+            info,
+            source: {
+              serie: p.avatar_compose?.serie || prof?.serie,
+              turma: p.class_name || prof?.turma,
+              className: p.class_name,
+              profileSerie: prof?.serie,
+              profileTurma: prof?.turma,
+            },
+          }
         })
-        const lowest = resolveLowestGradeFromSeries(seriesList)
+
+        const lowest = resolveLowestGradeFromParticipants(participantContexts.map(pc => pc.source))
         if (lowest) {
           adaptedSerieLabel = lowest.label
-          if (lowest.minYear !== 6 || lowest.isEarlyChildhood) {
+          balancedGradeLabel = lowest.label
+          const initialCtx = parseGradeContext(room.serie_nome || room.turma_nome)
+          const gradeChanged = initialCtx.isExplicit
+            ? lowest.minYear !== initialCtx.year || lowest.isEarlyChildhood !== initialCtx.isEarlyChildhood
+            : lowest.minYear !== 6 || lowest.isEarlyChildhood
+          const needsCalib = gradeChanged || lowest.gradeGap >= 2
+
+          if (needsCalib) {
             const targetCount = Math.min(20, Math.max(5, Number(room.total_questions || 8)))
-            const participantSummary = Array.from(new Set(seriesList.filter(Boolean))).slice(0, 5).join(', ')
+            const participantSummary = lowest.allLabels.slice(0, 5).join(', ')
             const balancedQuestions = await getQuestionsForMatch({
               theme: room.theme || 'conhecimentos_gerais',
               difficulty: room.difficulty || 'medium',
               count: targetCount + 1,
               playerId: room.host_player_id,
-              playerIds: playerIds.map(String),
+              playerIds,
               grade: lowest.label,
-              participantGrades: participantSummary ? `${participantSummary} (calibrado para ${lowest.label})` : lowest.label,
+              participantGrades: participantSummary
+                ? `${participantSummary} (calibrado para ${lowest.label})`
+                : lowest.label,
+              participantGradeContexts: participantContexts.map(pc => ({
+                playerId: pc.playerId,
+                gradeYear: pc.info.year,
+                isEarlyChildhood: pc.info.isEarlyChildhood,
+              })),
+              gradeGap: lowest.gradeGap,
+              autoBalance: true,
+              strictGradeMatch: true,
               includeSimulados: room.theme === 'simulados',
               mode: 'classroom',
             })
-            if (balancedQuestions.length > 0) {
-              await sb.from('play_live_questions').delete().eq('room_id', roomId)
-              await sb.from('play_live_questions').insert(
-                balancedQuestions.map((q, idx) => ({
-                  room_id: roomId,
-                  sort_order: idx,
-                  question_text: q.questionText,
-                  options: packOptionsWithQuestionImages(q.options, q.questionImages),
-                  hint: q.hint || '',
-                  explanation: q.explanation || '',
-                  bank_question_id: q.bankQuestionId || null,
-                }))
-              )
-            }
+            await replaceRoomQuestions(sb, roomId, balancedQuestions)
           }
         }
       }
@@ -106,8 +143,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         .update({
           status: 'question_open',
           current_question: 0,
-          ...(adaptedSerieLabel && !room.serie_nome
-            ? { auto_balance_grade: adaptedSerieLabel, serie_nome: adaptedSerieLabel }
+          ...(room.auto_balance && balancedGradeLabel
+            ? { auto_balance_grade: balancedGradeLabel, serie_nome: adaptedSerieLabel || balancedGradeLabel }
             : {}),
           question_started_at: new Date().toISOString(),
         })
@@ -127,7 +164,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
 
     const { data: players } = await sb
       .from('play_live_players')
-      .select('id, player_id, is_ready, avatar_compose')
+      .select('id, player_id, is_ready, class_name, avatar_compose')
       .eq('room_id', roomId)
 
     const minPlayers = 2
@@ -136,57 +173,91 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     if (allReady) {
       let balancedGradeLabel = room.auto_balance_grade || room.serie_nome || ''
 
-      // Balancear por série com IA: ajusta questões para a menor série entre todos os participantes
+      // Equilibrar por turma/série com IA: calibra para a menor série e perfil conjunto dos participantes
       if (room.auto_balance) {
-        const playerIds = (players || []).map((p: any) => p.player_id).filter(Boolean)
+        const playerIds = (players || []).map((p: any) => p.player_id).filter(Boolean).map(String)
         const { data: profs } = playerIds.length
-          ? await sb.from('play_profiles').select('player_id, serie').in('player_id', playerIds)
+          ? await sb.from('play_profiles').select('player_id, serie, turma').in('player_id', playerIds)
           : { data: [] }
 
-        const seriesList = (players || []).map((p: any) => {
+        const participantContexts = (players || []).map((p: any) => {
           const prof = (profs || []).find((pr: any) => pr.player_id === p.player_id)
-          return p.avatar_compose?.serie || prof?.serie || ''
+          const info = resolveStudentGradeInfo({
+            serie: p.avatar_compose?.serie || prof?.serie,
+            turma: p.class_name || prof?.turma,
+            profileSerie: prof?.serie || prof?.turma,
+          })
+          return {
+            playerId: String(p.player_id),
+            info,
+            source: {
+              serie: p.avatar_compose?.serie || prof?.serie,
+              turma: p.class_name || prof?.turma,
+              className: p.class_name,
+              profileSerie: prof?.serie,
+              profileTurma: prof?.turma,
+            },
+          }
         })
-        const lowest = resolveLowestGradeFromSeries(seriesList)
+
+        const lowest = resolveLowestGradeFromParticipants(participantContexts.map(pc => pc.source))
+        const hostCtx = parseGradeContext(room.serie_nome || room.turma_nome)
 
         if (lowest) {
           balancedGradeLabel = lowest.label
-          const initialHostYear = parseValidGradeYear(room.serie_nome)
-          const needsRegenerate =
-            initialHostYear === null || lowest.minYear < initialHostYear
+          const gradeChanged =
+            !hostCtx.isExplicit ||
+            lowest.minYear !== hostCtx.year ||
+            lowest.isEarlyChildhood !== hostCtx.isEarlyChildhood ||
+            lowest.gradeGap > 0
 
-          if (needsRegenerate) {
+          // Also check if non-host players already saw any of the initial room questions
+          let hasOpponentSeenOverlap = false
+          const nonHostIds = playerIds.filter(id => id !== String(room.host_player_id))
+          if (!gradeChanged && nonHostIds.length > 0) {
+            const { data: existingQs } = await sb
+              .from('play_live_questions')
+              .select('bank_question_id')
+              .eq('room_id', roomId)
+              .not('bank_question_id', 'is', null)
+            const bankIds = (existingQs || []).map((q: any) => q.bank_question_id).filter(Boolean)
+            if (bankIds.length > 0) {
+              const { count: seenCount } = await sb
+                .from('play_student_question_history')
+                .select('id', { count: 'exact', head: true })
+                .in('player_id', nonHostIds)
+                .in('question_id', bankIds)
+              hasOpponentSeenOverlap = (seenCount || 0) > 0
+            }
+          }
+
+          if (gradeChanged || hasOpponentSeenOverlap) {
             const targetCount = Math.min(20, Math.max(5, Number(room.total_questions || 8)))
-            const participantSummary = Array.from(new Set(seriesList.filter(Boolean))).slice(0, 4).join(', ')
+            const participantSummary = lowest.allLabels.slice(0, 4).join(', ')
             const balancedQuestions = await getQuestionsForMatch({
               theme: room.theme || 'conhecimentos_gerais',
               difficulty: room.difficulty || 'medium',
               count: targetCount + 1,
               playerId: room.host_player_id,
-              playerIds: (players || []).map((p: any) => String(p.player_id)).filter(Boolean),
+              playerIds,
               grade: lowest.label,
               participantGrades: participantSummary
                 ? `${participantSummary} (calibrado para ${lowest.label})`
                 : lowest.label,
+              participantGradeContexts: participantContexts.map(pc => ({
+                playerId: pc.playerId,
+                gradeYear: pc.info.year,
+                isEarlyChildhood: pc.info.isEarlyChildhood,
+              })),
+              gradeGap: lowest.gradeGap,
+              autoBalance: true,
+              strictGradeMatch: true,
               includeSimulados: room.theme === 'simulados',
               mode: room.mode,
-              turmaNome: room.turma_nome || undefined,
+              turmaNome: lowest.gradeGap === 0 ? room.turma_nome || undefined : undefined,
             })
 
-            if (balancedQuestions.length > 0) {
-              await sb.from('play_live_questions').delete().eq('room_id', roomId)
-              await sb.from('play_live_questions').insert(
-                balancedQuestions.map((q, idx) => ({
-                  room_id: roomId,
-                  sort_order: idx,
-                  question_text: q.questionText,
-                  options: packOptionsWithQuestionImages(q.options, q.questionImages),
-                  hint: q.hint || '',
-                  explanation: q.explanation || '',
-                  bank_question_id: q.bankQuestionId || null,
-                }))
-              )
-            }
+            await replaceRoomQuestions(sb, roomId, balancedQuestions)
           }
         }
       }
@@ -196,7 +267,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         .update({
           status: 'playing',
           current_question: 0,
-          auto_balance_grade: room.auto_balance ? balancedGradeLabel : room.auto_balance_grade,
+          auto_balance_grade: room.auto_balance ? balancedGradeLabel : null,
           serie_nome: room.auto_balance && balancedGradeLabel ? balancedGradeLabel : room.serie_nome,
           question_started_at: new Date().toISOString(),
         })

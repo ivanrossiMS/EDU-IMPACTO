@@ -20,13 +20,14 @@ import {
   getCronosExtraMs,
   getCronosTimePerQuestion,
   getEffectiveActivePowerCost,
+  getZeroAbsolutoFreezeSeconds,
   isPassiveAllowedInMode,
   shouldTriggerHorusOnQuestion,
-  ZERO_ABSOLUTO_FREEZE_MS,
   type PassiveMatchRuntimeState,
   type PassivePowerId,
   type PassiveTriggeredEvent,
 } from '@/lib/impacto-play/passivePowers'
+import type { PassivePowerEffectsConfig, PlayPowerEffectsConfig } from '@/lib/impacto-play/powerEffects'
 import {
   grantPirateTreasureUnlock,
   loadMatchPassiveRuntime,
@@ -35,6 +36,7 @@ import {
 import {
   activateTimeBomb,
   advanceTimeBombOnAnswer,
+  normalizeTimeBombState,
 } from '@/lib/impacto-play/timeBomb'
 import {
   loadTimeBombRuntime,
@@ -101,6 +103,8 @@ async function assertRoomQuestionAcceptsInput(params: {
   powerConfig: ReturnType<typeof loadMatchPowerConfig> extends Promise<infer T> ? T : never
   activePassives?: PassivePowerId[]
   passiveAnimationDurationMs?: number
+  powerEffects?: Partial<PlayPowerEffectsConfig>
+  passivePowerEffects?: Partial<PassivePowerEffectsConfig>
   skipElapsedCheck?: boolean
 }): Promise<{ ok: true } | { ok: false; status: number; error: string; timedOut?: boolean }> {
   const {
@@ -110,6 +114,8 @@ async function assertRoomQuestionAcceptsInput(params: {
     powerConfig,
     activePassives = [],
     passiveAnimationDurationMs,
+    powerEffects,
+    passivePowerEffects,
     skipElapsedCheck = false,
   } = params
 
@@ -170,15 +176,21 @@ async function assertRoomQuestionAcceptsInput(params: {
     const introPassiveAnimMs = introPassivesOnQ1 * clampPassiveAnimMs(passiveAnimationDurationMs)
 
     const passiveExtraMs = isPassiveAllowedInMode(room.mode)
-      ? getCronosExtraMs(room.time_per_question, activePassives) +
-        (activePassives.includes('zero_absoluto') ? ZERO_ABSOLUTO_FREEZE_MS : 0)
+      ? getCronosExtraMs(room.time_per_question, activePassives, passivePowerEffects) +
+        getZeroAbsolutoFreezeSeconds(activePassives, passivePowerEffects) * 1000
       : 0
+
+    const freezeExtraMs =
+      typeof powerEffects?.freezeSeconds === 'number' && Number.isFinite(powerEffects.freezeSeconds)
+        ? Math.max(0, Math.round(powerEffects.freezeSeconds) * 2 * 1000)
+        : undefined
 
     if (
       isRoomQuestionTimeExpiredServer({
         questionStartedAt: room.question_started_at,
         timePerQuestion: room.time_per_question,
         freezeUsed,
+        freezeExtraMs,
         passiveExtraMs,
         powerAnimationPausedMs: recordedAnimPausedMs + introPassiveAnimMs,
       })
@@ -205,6 +217,7 @@ async function consumeRoomPowerEnergyWithPassives(params: {
   allowedActivePowers: PlayPowerType[]
   maxPowersPerMatch: number
   powerCosts?: Partial<Record<PlayPowerType, number>>
+  passivePowerEffects?: Partial<PassivePowerEffectsConfig>
   questionIndex?: number
   questionStartedAt?: string | null
   powerAnimationDurationMs?: number
@@ -220,12 +233,18 @@ async function consumeRoomPowerEnergyWithPassives(params: {
     allowedActivePowers,
     maxPowersPerMatch,
     powerCosts,
+    passivePowerEffects,
     questionIndex = 0,
     questionStartedAt = '',
     powerAnimationDurationMs,
     passiveAnimationDurationMs,
   } = params
-  const pricing = getEffectiveActivePowerCost({ powerId, state: passiveState, powerCosts })
+  const pricing = getEffectiveActivePowerCost({
+    powerId,
+    state: passiveState,
+    powerCosts,
+    passiveEffects: passivePowerEffects,
+  })
   const slotCheck = await assertMatchPowerSlotAvailable(sb, {
     matchId: roomId,
     playerId: player.player_id,
@@ -247,6 +266,7 @@ async function consumeRoomPowerEnergyWithPassives(params: {
     activePassives,
     allowedActivePowers,
     powerCosts,
+    passiveEffects: passivePowerEffects,
   })
   const totalAnimPauseMs =
     clampPowerAnimMs(powerAnimationDurationMs) +
@@ -358,7 +378,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     ])
     const activePassives = isPassiveAllowedInMode(room.mode) ? passiveRuntime.activePassives : []
     let passiveState = passiveRuntime.state
-    let timeBombState = initialTimeBombState
+    let timeBombState = normalizeTimeBombState(initialTimeBombState, cfg.rules.powerEffects)
 
     if (action === 'passive_horus') {
       if (!isPassiveAllowedInMode(room.mode)) {
@@ -372,12 +392,17 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         powerConfig,
         activePassives,
         passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+        powerEffects: cfg.rules.powerEffects,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
       })
       if (!gate.ok) {
         return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
       }
       const qNum = Number(room.current_question || 0) + 1
-      if (!shouldTriggerHorusOnQuestion(qNum, activePassives) || passiveState.horusEliminatedQuestionIds.includes(q.id)) {
+      if (
+        !shouldTriggerHorusOnQuestion(qNum, activePassives, cfg.rules.passivePowerEffects) ||
+        passiveState.horusEliminatedQuestionIds.includes(q.id)
+      ) {
         return NextResponse.json({ eliminatedOptionId: null, triggered: false })
       }
       const wrongs = computeSafeEliminateOptionIds(q.options || [], excludeOptionIds, 1)
@@ -426,6 +451,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         powerConfig,
         activePassives,
         passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+        powerEffects: cfg.rules.powerEffects,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
       })
       if (!gate.ok) {
         return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
@@ -449,6 +476,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         const actBomb = activateTimeBomb({
           state: timeBombState,
           remainingQuestions,
+          bombaRelogioTarget: cfg.rules.powerEffects.bombaRelogioTarget,
+          bombaRelogioPoints: cfg.rules.powerEffects.bombaRelogioPoints,
         })
         if (!actBomb.ok) {
           return NextResponse.json({ error: actBomb.error }, { status: 400 })
@@ -465,6 +494,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         allowedActivePowers: powerConfig.allowedPowers,
         maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
         powerCosts: cfg.rules.powerCosts,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
         questionIndex: Number(room.current_question || 0),
         questionStartedAt: room.question_started_at,
         powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
@@ -514,6 +544,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         powerConfig,
         activePassives,
         passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+        powerEffects: cfg.rules.powerEffects,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
       })
       if (!gate.ok) {
         return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
@@ -528,6 +560,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         allowedActivePowers: powerConfig.allowedPowers,
         maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
         powerCosts: cfg.rules.powerCosts,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
         questionIndex: Number(room.current_question || 0),
         questionStartedAt: room.question_started_at,
         powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
@@ -561,6 +594,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         powerConfig,
         activePassives,
         passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+        powerEffects: cfg.rules.powerEffects,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
       })
       if (!gate.ok) {
         return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
@@ -575,6 +610,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         allowedActivePowers: powerConfig.allowedPowers,
         maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
         powerCosts: cfg.rules.powerCosts,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
         questionIndex: Number(room.current_question || 0),
         questionStartedAt: room.question_started_at,
         powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
@@ -586,7 +622,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
           { status: 400 }
         )
       }
-      const wrongs = computeSafeEliminateOptionIds(q.options || [], excludeOptionIds)
+      const wrongs = computeSafeEliminateOptionIds(
+        q.options || [],
+        excludeOptionIds,
+        cfg.rules.powerEffects.eliminateCount
+      )
       return NextResponse.json({
         eliminatedOptionIds: wrongs,
         remainingEnergy: spent.remainingEnergy,
@@ -612,6 +652,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         powerConfig,
         activePassives,
         passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+        powerEffects: cfg.rules.powerEffects,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
       })
       if (!gate.ok) {
         return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
@@ -638,6 +680,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         allowedActivePowers: powerConfig.allowedPowers,
         maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
         powerCosts: cfg.rules.powerCosts,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
         questionIndex: Number(room.current_question || 0),
         questionStartedAt: room.question_started_at,
         powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
@@ -670,6 +713,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         powerConfig,
         activePassives,
         passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+        powerEffects: cfg.rules.powerEffects,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
       })
       if (!gate.ok) {
         return NextResponse.json({ error: gate.error, timedOut: gate.timedOut }, { status: gate.status })
@@ -688,6 +733,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         allowedActivePowers: powerConfig.allowedPowers,
         maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
         powerCosts: cfg.rules.powerCosts,
+        passivePowerEffects: cfg.rules.passivePowerEffects,
         questionIndex: Number(room.current_question || 0),
         questionStartedAt: room.question_started_at,
         powerAnimationDurationMs: cfg.rules.powerAnimationDurationMs,
@@ -727,6 +773,8 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       powerConfig,
       activePassives,
       passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
+      powerEffects: cfg.rules.powerEffects,
+      passivePowerEffects: cfg.rules.passivePowerEffects,
       skipElapsedCheck: wasSkipped,
     })
     if (!gate.ok) {
@@ -816,6 +864,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
         secondChanceArmed: false,
         wasSkipped,
         remainingWrongOptionsCount: remainingWrongCount,
+        passiveEffects: cfg.rules.passivePowerEffects,
       })
       if (passiveRetry.shouldRetry) {
         passiveState = passiveRetry.nextState
@@ -844,8 +893,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
 
     const timeMax = getCronosTimePerQuestion(
       Math.max(10, Math.min(60, Number(room.time_per_question || 30))),
-      activePassives
+      activePassives,
+      cfg.rules.passivePowerEffects
     )
+    const effectiveBurnBonusPct =
+      Number(safeMod.burnBonusPct || 0) > 0 ? cfg.rules.powerEffects.supernovaBonusPct : 0
 
     const scored = calcQuestionScore({
       isCorrect,
@@ -854,10 +906,11 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       streakBefore: effectiveStreakBefore,
       shieldAbsorbed,
       wasSkipped,
-      burnBonusPct: Number(safeMod.burnBonusPct || 0),
+      burnBonusPct: effectiveBurnBonusPct,
       maxBetActive: Boolean(safeMod.maxBetActive),
       doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),
       lightningReflexActive: Boolean(safeMod.lightningReflexActive),
+      powerEffects: cfg.rules.powerEffects,
     })
 
     const passiveEval =
@@ -872,6 +925,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
             maxEnergy: MAX_ENERGY,
             totalQuestions: Number(room.total_questions || 8),
             allowedActivePowers: powerConfig.allowedPowers,
+            passiveEffects: cfg.rules.passivePowerEffects,
           })
         : {
             nextState: passiveState,
@@ -955,7 +1009,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       streakAtAnswer: effectiveStreakBefore,
       powerUsed: safeMod.powerUsed as PlayPowerType | undefined,
       shieldActivated: shieldAbsorbed || undefined,
-      energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? safeMod.burnBonusPct : undefined,
+      energyBurnBonus: effectiveBurnBonusPct > 0 ? effectiveBurnBonusPct : undefined,
       maxBetActive: safeMod.maxBetActive || undefined,
       doubleChoiceActive: safeMod.doubleChoiceActive && !wasSkipped ? true : undefined,
       lightningReflexActive: safeMod.lightningReflexActive || undefined,
@@ -1052,7 +1106,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
       speedBonus: scored.speedBonus,
       streakBonus: scored.streakBonus,
       comboMultiplier: scored.comboMultiplier,
-      energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? Number(safeMod.burnBonusPct) : 0,
+      energyBurnBonus: effectiveBurnBonusPct > 0 ? effectiveBurnBonusPct : 0,
       maxBetActive: Boolean(safeMod.maxBetActive),
       maxBetLost: Boolean(safeMod.maxBetActive && !isCorrect),
       doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),

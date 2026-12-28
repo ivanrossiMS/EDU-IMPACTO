@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getQuestionsForMatch, sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
+import { normalizePlayDifficulty } from '@/lib/impacto-play/matchCalibration'
 import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
 import { normalizeMatchPowerConfig, saveMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
       )
     }
     const theme = body.theme as PlayTheme
-    const difficulty = (body.difficulty || 'medium') as PlayDifficulty
+    const difficulty = normalizePlayDifficulty(body.difficulty)
     const questionCount = Math.min(10, Math.max(5, Number(body.questionCount || cfg.rules.defaultQuestionCount || 8))) as 5 | 8 | 10
     const governedPowerInput = applyRulesToPowerSelection(
       { powersEnabled: body.powersEnabled, allowedPowers: body.allowedPowers },
@@ -154,9 +155,13 @@ export async function POST(request: Request) {
     const initialPassiveState = createInitialPassiveMatchState()
     const effectiveTimePerQuestion = getCronosTimePerQuestion(
       cfg.rules.defaultTimePerQuestion,
-      activePassives
+      activePassives,
+      cfg.rules.passivePowerEffects
     )
-    const zeroAbsolutoSeconds = getZeroAbsolutoFreezeSeconds(activePassives)
+    const zeroAbsolutoSeconds = getZeroAbsolutoFreezeSeconds(
+      activePassives,
+      cfg.rules.passivePowerEffects
+    )
 
     await Promise.all([
       saveMatchPowerConfig(sb, 'play_duels', duel.id, powerConfig, 'solo'),
@@ -178,12 +183,14 @@ export async function POST(request: Request) {
       zeroAbsolutoSeconds,
       activePassives,
       passiveState: initialPassiveState,
-      timeBombState: createInitialTimeBombState(),
+      timeBombState: createInitialTimeBombState(cfg.rules.powerEffects),
       hasReserve: Boolean(reserveRow),
       powersEnabled: powerConfig.powersEnabled,
       allowedPowers: powerConfig.allowedPowers,
       maxPowersPerMatch: cfg.rules.maxPowersPerMatch,
       powerCosts: cfg.rules.powerCosts,
+      powerEffects: cfg.rules.powerEffects,
+      passivePowerEffects: cfg.rules.passivePowerEffects,
       passiveAnimationDurationMs: cfg.rules.passiveAnimationDurationMs,
       questions: sanitizedMain,
     })

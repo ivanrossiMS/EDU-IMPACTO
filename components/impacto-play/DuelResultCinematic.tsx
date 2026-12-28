@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-import { Coins, Crown, Sparkles, Swords, Target } from 'lucide-react'
+import { ArrowRight, Coins, Crown, Sparkles, Swords, Target } from 'lucide-react'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { AvatarComposer } from './AvatarComposer'
 
@@ -165,6 +165,7 @@ export interface DuelResultCinematicProps {
   coinsEarned?: number
   accuracy?: number
   durationMs?: number
+  continueLabel?: string
   onDismiss: () => void
 }
 
@@ -184,18 +185,11 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
   xpEarned,
   coinsEarned,
   accuracy,
-  durationMs,
+  continueLabel = 'Continuar',
   onDismiss,
 }) => {
   const reducedMotion = useReducedMotion()
   const style = OUTCOME_STYLES[outcome]
-
-  useEffect(() => {
-    if (!open) return
-    const ms = durationMs ?? (outcome === 'turn_done' ? 2350 : 2850)
-    const timer = setTimeout(onDismiss, ms)
-    return () => clearTimeout(timer)
-  }, [durationMs, onDismiss, open, outcome])
 
   return (
     <AnimatePresence>
@@ -204,12 +198,11 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={headline || style.title}
-          onClick={onDismiss}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.28 }}
-          className="fixed inset-0 z-[990] flex items-center justify-center p-4 overflow-hidden cursor-pointer select-none"
+          className="fixed inset-0 z-[990] flex items-center justify-center p-4 overflow-hidden select-none"
           style={{
             background: style.backdropRadial,
             backdropFilter: 'blur(14px)',
@@ -313,7 +306,7 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
             animate={{ scale: 1, y: 0, opacity: 1 }}
             exit={{ scale: 0.92, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 280, damping: 22 }}
-            className="play-power-sheen relative z-10 max-w-xl w-full rounded-[2.25rem] border-2 bg-slate-950/92 p-6 sm:p-9 text-center space-y-5 backdrop-blur-2xl"
+            className="play-power-sheen relative z-10 max-w-xl w-full max-h-[92dvh] overflow-y-auto rounded-[2.25rem] border-2 bg-slate-950/92 p-6 sm:p-9 text-center space-y-5 backdrop-blur-2xl"
             style={{
               borderColor: `${style.accentHex}99`,
               boxShadow: `0 0 90px 16px ${style.glowRgba}, 0 32px 72px rgba(0,0,0,0.85)`,
@@ -454,8 +447,19 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
               )}
             </div>
 
-            <div className="text-[11px] font-bold text-slate-400 pt-1">
-              Toque em qualquer lugar para continuar
+            <div className="pt-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={onDismiss}
+                className="play-power-sheen w-full sm:w-auto min-w-[220px] px-8 py-3.5 rounded-2xl font-black text-sm sm:text-base text-slate-950 inline-flex items-center justify-center gap-2 shadow-2xl cursor-pointer transition-transform active:scale-95 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
+                style={{
+                  background: `linear-gradient(135deg, ${style.accentHex}, ${style.secondaryHex})`,
+                }}
+              >
+                <span>{continueLabel}</span>
+                <ArrowRight size={18} aria-hidden="true" />
+              </button>
             </div>
           </motion.div>
         </motion.div>

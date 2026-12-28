@@ -1,4 +1,5 @@
 import type { PlayAnswerData, PlayPowerType } from './types'
+import { formatBonusMultiplierLabel, type PlayPowerEffectsConfig } from './powerEffects'
 
 export const TIME_PER_QUESTION = 30
 export const INITIAL_ENERGY = 0
@@ -97,6 +98,7 @@ export function calcQuestionScore(params: {
   maxBetActive?: boolean
   doubleChoiceActive?: boolean
   lightningReflexActive?: boolean
+  powerEffects?: Partial<PlayPowerEffectsConfig>
 }): QuestionScoreResult {
   const {
     isCorrect,
@@ -109,6 +111,7 @@ export function calcQuestionScore(params: {
     maxBetActive = false,
     doubleChoiceActive = false,
     lightningReflexActive = false,
+    powerEffects,
   } = params
 
   if (wasSkipped) {
@@ -124,15 +127,28 @@ export function calcQuestionScore(params: {
     return { points: 0, speedBonus: 0, streakBonus: 0, comboMultiplier: 1, newStreak }
   }
 
-  const speedBonus = lightningReflexActive ? MAX_SPEED_BONUS : calcSpeedBonus(timeUsed, timeMax)
+  const configuredReflexoPoints =
+    typeof powerEffects?.reflexoPoints === 'number' && Number.isFinite(powerEffects.reflexoPoints)
+      ? Math.max(1, Math.round(powerEffects.reflexoPoints))
+      : MAX_SPEED_BONUS
+  const speedBonus = lightningReflexActive ? configuredReflexoPoints : calcSpeedBonus(timeUsed, timeMax)
   const comboMultiplier = calcComboMultiplier(newStreak)
   const streakBonus = calcStreakBonus(newStreak)
   const basePoints = Math.round(BASE_CORRECT_POINTS * comboMultiplier + speedBonus + streakBonus)
-  const effectiveBonusPct = maxBetActive ? Math.max(100, burnBonusPct) : burnBonusPct
+  const configuredMaxBetPct =
+    typeof powerEffects?.apostaMaximaBonusPct === 'number' &&
+    Number.isFinite(powerEffects.apostaMaximaBonusPct)
+      ? Math.max(1, Math.round(powerEffects.apostaMaximaBonusPct))
+      : 100
+  const effectiveBonusPct = maxBetActive ? Math.max(configuredMaxBetPct, burnBonusPct) : burnBonusPct
   const pointsBeforeDoubleChoice =
     effectiveBonusPct > 0 ? Math.round(basePoints * (1 + effectiveBonusPct / 100)) : basePoints
+  const configuredDoublePct =
+    typeof powerEffects?.duplaEscolhaPct === 'number' && Number.isFinite(powerEffects.duplaEscolhaPct)
+      ? Math.min(100, Math.max(1, Math.round(powerEffects.duplaEscolhaPct)))
+      : Math.round(DOUBLE_CHOICE_SCORE_RATIO * 100)
   const points = doubleChoiceActive
-    ? Math.round(pointsBeforeDoubleChoice * DOUBLE_CHOICE_SCORE_RATIO)
+    ? Math.round(pointsBeforeDoubleChoice * (configuredDoublePct / 100))
     : pointsBeforeDoubleChoice
 
   return { points, speedBonus, streakBonus, comboMultiplier, newStreak }
@@ -174,7 +190,9 @@ export interface QuestionScoreBreakdown {
   burnBonusPct: number
   burnBonusPoints: number
   maxBetActive: boolean
+  maxBetMultLabel: string
   doubleChoiceActive: boolean
+  doubleChoicePct: number
   bombaRelogioBonusPoints: number
   totalPoints: number
   formulaText: string
@@ -182,7 +200,7 @@ export interface QuestionScoreBreakdown {
 
 /**
  * Decompõe a pontuação de um acerto nos seus fatores e monta a fórmula legível do cálculo:
- * points = round((round(100 * comboMultiplier) + speedBonus + streakBonus) * (1 + burnBonusPct / 100) * (doubleChoiceActive ? 0.6 : 1)) + bombaRelogioBonusPoints.
+ * points = round((round(100 * comboMultiplier) + speedBonus + streakBonus) * (1 + burnBonusPct / 100) * (doubleChoiceActive ? doubleChoicePct / 100 : 1)) + bombaRelogioBonusPoints.
  */
 export function buildQuestionScoreBreakdown(params: {
   pointsEarned: number
@@ -191,7 +209,9 @@ export function buildQuestionScoreBreakdown(params: {
   comboMultiplier?: number
   burnBonusPct?: number
   maxBetActive?: boolean
+  maxBetBonusPct?: number
   doubleChoiceActive?: boolean
+  doubleChoicePct?: number
   bombaRelogioBonusPoints?: number
 }): QuestionScoreBreakdown | null {
   const totalPoints = Math.max(0, Math.round(Number(params.pointsEarned || 0)))
@@ -199,6 +219,16 @@ export function buildQuestionScoreBreakdown(params: {
 
   const maxBetActive = Boolean(params.maxBetActive)
   const doubleChoiceActive = Boolean(params.doubleChoiceActive)
+  const doubleChoicePct =
+    typeof params.doubleChoicePct === 'number' && Number.isFinite(params.doubleChoicePct)
+      ? Math.min(100, Math.max(1, Math.round(params.doubleChoicePct)))
+      : Math.round(DOUBLE_CHOICE_SCORE_RATIO * 100)
+  const doubleChoiceRatio = doubleChoicePct / 100
+  const maxBetBonusPct =
+    typeof params.maxBetBonusPct === 'number' && Number.isFinite(params.maxBetBonusPct)
+      ? Math.max(1, Math.round(params.maxBetBonusPct))
+      : 100
+  const maxBetMultLabel = formatBonusMultiplierLabel(maxBetBonusPct)
   const bombaBonus = Math.max(0, Math.round(Number(params.bombaRelogioBonusPoints || 0)))
   const questionPoints = Math.max(0, totalPoints - bombaBonus)
 
@@ -215,8 +245,10 @@ export function buildQuestionScoreBreakdown(params: {
   let burnBonusPct = rawBurnPct
 
   if (doubleChoiceActive) {
-    burnBonusPoints = rawBurnPct > 0 ? Math.round(subtotalBeforeBurn * (rawBurnPct / 100)) : 0
-    const expectedQuestionPoints = Math.round((subtotalBeforeBurn + burnBonusPoints) * DOUBLE_CHOICE_SCORE_RATIO)
+    const inferredBurnPct = rawBurnPct > 0 ? rawBurnPct : maxBetActive ? maxBetBonusPct : 0
+    burnBonusPct = inferredBurnPct
+    burnBonusPoints = inferredBurnPct > 0 ? Math.round(subtotalBeforeBurn * (inferredBurnPct / 100)) : 0
+    const expectedQuestionPoints = Math.round((subtotalBeforeBurn + burnBonusPoints) * doubleChoiceRatio)
     if (expectedQuestionPoints !== questionPoints) {
       return {
         basePoints: BASE_CORRECT_POINTS,
@@ -229,7 +261,9 @@ export function buildQuestionScoreBreakdown(params: {
         burnBonusPct,
         burnBonusPoints: 0,
         maxBetActive,
+        maxBetMultLabel,
         doubleChoiceActive,
+        doubleChoicePct,
         bombaRelogioBonusPoints: bombaBonus,
         totalPoints,
         formulaText: `${totalPoints} pts`,
@@ -256,7 +290,9 @@ export function buildQuestionScoreBreakdown(params: {
         burnBonusPct,
         burnBonusPoints: 0,
         maxBetActive,
+        maxBetMultLabel,
         doubleChoiceActive: false,
+        doubleChoicePct,
         bombaRelogioBonusPoints: bombaBonus,
         totalPoints,
         formulaText: `${totalPoints} pts`,
@@ -277,8 +313,10 @@ export function buildQuestionScoreBreakdown(params: {
   let expr = sumExpr
   if (burnBonusPoints > 0) {
     const wrapped = terms.length > 1 || comboMultiplier > 1 ? `[${sumExpr}]` : sumExpr
+    const effectiveMaxBetLabel =
+      burnBonusPct > 0 ? formatBonusMultiplierLabel(burnBonusPct) : maxBetMultLabel
     const burnLabel = maxBetActive
-      ? `${burnBonusPoints} Aposta Máxima (2×)`
+      ? `${burnBonusPoints} Aposta Máxima (${effectiveMaxBetLabel})`
       : burnBonusPct > 0
         ? `${burnBonusPoints} Supernova (+${burnBonusPct}%)`
         : `${burnBonusPoints} Supernova`
@@ -286,7 +324,7 @@ export function buildQuestionScoreBreakdown(params: {
   }
 
   if (doubleChoiceActive) {
-    expr = `(${expr}) × 60% Dupla Escolha`
+    expr = `(${expr}) × ${doubleChoicePct}% Dupla Escolha`
   }
   if (bombaBonus > 0) {
     expr = `${expr} + ${bombaBonus} Bomba Relógio`
@@ -305,7 +343,10 @@ export function buildQuestionScoreBreakdown(params: {
     burnBonusPct,
     burnBonusPoints,
     maxBetActive,
+    maxBetMultLabel:
+      burnBonusPct > 0 ? formatBonusMultiplierLabel(burnBonusPct) : maxBetMultLabel,
     doubleChoiceActive,
+    doubleChoicePct,
     bombaRelogioBonusPoints: bombaBonus,
     totalPoints,
     formulaText,

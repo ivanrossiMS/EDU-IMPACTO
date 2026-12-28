@@ -9,6 +9,8 @@ import {
 } from '@/lib/impacto-play/classmatesSearch'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getQuestionsForMatch } from '@/lib/impacto-play/questionEngine'
+import { normalizePlayDifficulty } from '@/lib/impacto-play/matchCalibration'
+import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { packOptionsWithQuestionImages } from '@/lib/impacto-play/questionMedia'
 import {
   loadDuelBalanceConfigsBatch,
@@ -347,7 +349,7 @@ export async function POST(request: Request) {
     const {
       challengedId,
       theme: rawTheme,
-      difficulty = 'medium',
+      difficulty: rawDifficulty = 'medium',
       questionCount = 5,
       autoBalance = true,
       powersEnabled,
@@ -355,12 +357,13 @@ export async function POST(request: Request) {
     } = body as {
       challengedId: string
       theme?: PlayTheme | string
-      difficulty?: PlayDifficulty
+      difficulty?: PlayDifficulty | string
       questionCount?: 5 | 8 | 10
       autoBalance?: boolean
       powersEnabled?: boolean
       allowedPowers?: string[]
     }
+    const difficulty = normalizePlayDifficulty(rawDifficulty)
 
     if (!isValidPlayTheme(rawTheme)) {
       return NextResponse.json(
@@ -398,8 +401,9 @@ export async function POST(request: Request) {
     }
 
     const count = Math.min(10, Math.max(5, Number(questionCount || 5))) as 5 | 8 | 10
+    const effectiveAutoBalance = autoBalance !== false
     const balancing = resolveDuelQuestionBalancing({
-      autoBalance: autoBalance !== false,
+      autoBalance: effectiveAutoBalance,
       challenger: {
         serie: actor.serie,
         turma: actor.turma,
@@ -411,8 +415,26 @@ export async function POST(request: Request) {
       },
     })
 
-    const participantGradesLabel = balancing.hasGradeDifference
-      ? `${balancing.challengerGradeLabel} vs ${balancing.challengedGradeLabel} (calibrado para ${balancing.resolvedGrade})`
+    const challengerInfo = resolveStudentGradeInfo({
+      serie: actor.serie,
+      turma: actor.turma,
+      profileSerie: profile.serie,
+    })
+    const challengedInfo = resolveStudentGradeInfo({
+      serie: oppResolved.serieLabel,
+      turma: oppResolved.turmaLabel,
+    })
+
+    const cEffYear = challengerInfo.isEarlyChildhood ? 0 : challengerInfo.year
+    const oEffYear = challengedInfo.isEarlyChildhood ? 0 : challengedInfo.year
+    const gradeGap =
+      challengerInfo.isExplicit && challengedInfo.isExplicit ? Math.abs(cEffYear - oEffYear) : 0
+
+    // When autoBalance is OFF, never blend or leak the opponent's grade into the prompt/calibration!
+    const participantGradesLabel = balancing.autoBalance
+      ? balancing.hasGradeDifference
+        ? `${balancing.challengerGradeLabel} vs ${balancing.challengedGradeLabel} (calibrado para ${balancing.resolvedGrade})`
+        : balancing.resolvedGrade
       : balancing.resolvedGrade
 
     const questions = await getQuestionsForMatch({
@@ -423,6 +445,29 @@ export async function POST(request: Request) {
       playerIds: [actor.playerId, challengedId],
       grade: balancing.resolvedGrade,
       participantGrades: participantGradesLabel,
+      participantGradeContexts: balancing.autoBalance
+        ? [
+            {
+              playerId: actor.playerId,
+              gradeYear: challengerInfo.year,
+              isEarlyChildhood: challengerInfo.isEarlyChildhood,
+            },
+            {
+              playerId: challengedId,
+              gradeYear: challengedInfo.year,
+              isEarlyChildhood: challengedInfo.isEarlyChildhood,
+            },
+          ]
+        : [
+            {
+              playerId: actor.playerId,
+              gradeYear: challengerInfo.year,
+              isEarlyChildhood: challengerInfo.isEarlyChildhood,
+            },
+          ],
+      gradeGap: balancing.autoBalance ? gradeGap : 0,
+      autoBalance: balancing.autoBalance,
+      strictGradeMatch: true,
       turmaNome: balancing.resolvedTurma,
       includeSimulados: theme === 'simulados',
       mode: 'challenge',

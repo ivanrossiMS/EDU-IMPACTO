@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
+  Sparkles,
   Tv,
   X,
   Zap,
@@ -23,12 +24,15 @@ import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 import { DIFFICULTY_META } from '@/components/impacto-play/arena/types'
 
+import type { PlayPowerEffectsConfig } from '@/lib/impacto-play/powerEffects'
+
 export interface QuickKahootPayload {
   title: string
   theme: PlayTheme
   difficulty: PlayDifficulty
   questionCount: 5 | 8 | 10 | 12
   timePerQuestion: 15 | 20 | 30 | 45 | 60
+  autoBalance: boolean
   powersEnabled: boolean
   allowedPowers: PlayPowerType[]
 }
@@ -40,6 +44,7 @@ interface QuickKahootDialogProps {
   defaultTimePerQuestion?: number
   availablePowers?: PlayPowerType[]
   powerCosts?: Partial<Record<PlayPowerType, number>>
+  powerEffects?: Partial<PlayPowerEffectsConfig>
   onClose: () => void
   onSubmit: (payload: QuickKahootPayload) => Promise<void> | void
 }
@@ -84,6 +89,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
   defaultTimePerQuestion,
   availablePowers = CLASSROOM_POWER_IDS,
   powerCosts,
+  powerEffects,
   onClose,
   onSubmit,
 }) => {
@@ -104,6 +110,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
   const themeLabelId = useId()
   const themeErrorId = useId()
   const groupPrefix = useId()
+  const balanceLabelId = useId()
   const powersLabelId = useId()
 
   const [title, setTitle] = useState('')
@@ -115,6 +122,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
   const [timePerQuestion, setTimePerQuestion] = useState<15 | 20 | 30 | 45 | 60>(() =>
     normalizeTimer(defaultTimePerQuestion)
   )
+  const [autoBalance, setAutoBalance] = useState(true)
   const [powersEnabled, setPowersEnabled] = useState(false)
   const [allowedPowers, setAllowedPowers] = useState<PlayPowerType[]>([])
 
@@ -126,6 +134,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
     setDifficulty('medium')
     setQuestionCount(normalizeQuestionCount(defaultQuestionCount))
     setTimePerQuestion(normalizeTimer(defaultTimePerQuestion))
+    setAutoBalance(true)
     setPowersEnabled(false)
     setAllowedPowers([])
     setPowersExpanded(false)
@@ -179,6 +188,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
       difficulty,
       questionCount,
       timePerQuestion,
+      autoBalance,
       powersEnabled,
       allowedPowers,
     })
@@ -467,6 +477,50 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
               </div>
             </fieldset>
 
+            {/* Balancear por turma (IA) */}
+            <div className="rounded-2xl bg-slate-900/55 border border-white/12 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Sparkles
+                  size={16}
+                  className={autoBalance ? 'text-cyan-300 shrink-0' : 'text-slate-400 shrink-0'}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div id={balanceLabelId} className="text-xs sm:text-sm font-bold text-white leading-tight">
+                    Equilibrar pela turma (IA)
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                    {autoBalance
+                      ? 'Calibra à menor série dos alunos que entrarem'
+                      : 'Mantém nível padrão fixo (6º Ano) sem adaptar'}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoBalance}
+                aria-labelledby={balanceLabelId}
+                onClick={() => {
+                  playSfx.click()
+                  setAutoBalance(v => !v)
+                }}
+                className={cn(
+                  'w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2',
+                  autoBalance ? 'bg-cyan-500' : 'bg-slate-700'
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'block w-4.5 h-4.5 rounded-full bg-white shadow transition-transform',
+                    autoBalance ? 'translate-x-4.5' : 'translate-x-0'
+                  )}
+                />
+              </button>
+            </div>
+
             {/* Optional Classroom Powers */}
             <div className="rounded-2xl bg-slate-900/55 border border-white/12 overflow-hidden">
               <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -552,6 +606,7 @@ export const QuickKahootDialog: React.FC<QuickKahootDialogProps> = ({
                     allowedPowers={allowedPowers}
                     availablePowers={effectiveAvailablePowers}
                     powerCosts={powerCosts}
+                    powerEffects={powerEffects}
                     onChange={next => {
                       setPowersEnabled(next.powersEnabled)
                       setAllowedPowers(next.allowedPowers)

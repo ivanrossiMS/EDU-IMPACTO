@@ -184,7 +184,6 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
   const isOpen = hasMission || hasAchievements
 
   const [stage, setStage] = useState<'mission' | 'achievement'>('mission')
-  const [hovered, setHovered] = useState(false)
 
   // Reset stage whenever a new payload arrives
   useEffect(() => {
@@ -208,43 +207,16 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
     onDismiss()
   }, [hasAchievements, onDismiss, stage])
 
-  // Keyboard Escape + focus primary CTA for screen-reader / keyboard accessibility
+  // Focus primary CTA for screen-reader / keyboard accessibility (no auto-dismiss)
   useEffect(() => {
     if (!isOpen) return
     const t = setTimeout(() => {
       closeBtnRef.current?.focus({ preventScroll: true })
     }, 60)
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        onDismiss()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
     return () => {
       clearTimeout(t)
-      window.removeEventListener('keydown', onKeyDown)
     }
-  }, [isOpen, onDismiss, stage])
-
-  // Comfortable auto-advance / auto-dismiss timer (pauses while hovered)
-  const autoDurationMs = useMemo(() => {
-    if (stage === 'mission') return hasAchievements ? 4800 : 6200
-    return achievements.length > 1 ? 8200 : 6600
-  }, [achievements.length, hasAchievements, stage])
-
-  useEffect(() => {
-    if (!isOpen || hovered) return
-    const timer = setTimeout(() => {
-      if (stage === 'mission' && hasAchievements) {
-        setStage('achievement')
-        playSfx.achievementUnlock()
-      } else {
-        onDismiss()
-      }
-    }, autoDurationMs)
-    return () => clearTimeout(timer)
-  }, [autoDurationMs, hasAchievements, hovered, isOpen, onDismiss, stage])
+  }, [isOpen, stage])
 
   const missionTheme =
     MISSION_THEMES[missionClaim?.type || 'daily'] || MISSION_THEMES.daily
@@ -266,7 +238,6 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
           role="dialog"
           aria-modal="true"
           aria-labelledby="reward-cinematic-title"
-          onClick={handleAdvanceOrClose}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -381,9 +352,6 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
             {stage === 'mission' && missionClaim ? (
               <motion.div
                 key="stage-mission"
-                onClick={e => e.stopPropagation()}
-                onMouseEnter={() => setHovered(true)}
-                onMouseLeave={() => setHovered(false)}
                 initial={{
                   scale: reducedMotion ? 1 : 0.76,
                   y: reducedMotion ? 0 : 28,
@@ -420,7 +388,7 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
 
                   <button
                     type="button"
-                    onClick={onDismiss}
+                    onClick={handleAdvanceOrClose}
                     aria-label="Fechar celebração"
                     className="p-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-slate-300 hover:text-white transition-colors cursor-pointer"
                   >
@@ -583,31 +551,11 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
                       <Sparkles size={16} aria-hidden="true" />
                     )}
                   </button>
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    Toque fora ou pressione Esc para fechar
-                  </span>
                 </div>
-
-                {/* Subtle Timer Progress Bar */}
-                {!reducedMotion && !hovered && (
-                  <motion.div
-                    key={`progress-mission-${autoDurationMs}`}
-                    initial={{ scaleX: 1 }}
-                    animate={{ scaleX: 0 }}
-                    transition={{ duration: autoDurationMs / 1000, ease: 'linear' }}
-                    className="absolute bottom-0 inset-x-0 h-1 origin-left opacity-70"
-                    style={{
-                      background: `linear-gradient(90deg, ${missionTheme.accentHex}, ${missionTheme.secondaryHex})`,
-                    }}
-                  />
-                )}
               </motion.div>
             ) : (
               <motion.div
                 key="stage-achievement"
-                onClick={e => e.stopPropagation()}
-                onMouseEnter={() => setHovered(true)}
-                onMouseLeave={() => setHovered(false)}
                 initial={{
                   scale: reducedMotion ? 1 : 0.76,
                   y: reducedMotion ? 0 : 28,
@@ -842,27 +790,11 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
                     onClick={handleAdvanceOrClose}
                     className="play-power-sheen w-full sm:w-auto min-w-[210px] px-7 py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-400 to-yellow-300 hover:brightness-110 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 shadow-xl cursor-pointer transition-all"
                   >
-                    <span>Sensacional!</span>
                     <Sparkles size={16} aria-hidden="true" />
+                    <span>Continuar</span>
+                    <ArrowRight size={16} aria-hidden="true" />
                   </button>
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    Toque fora ou pressione Esc para fechar
-                  </span>
                 </div>
-
-                {/* Subtle Timer Progress Bar */}
-                {!reducedMotion && !hovered && (
-                  <motion.div
-                    key={`progress-ach-${autoDurationMs}-${achievements.length}`}
-                    initial={{ scaleX: 1 }}
-                    animate={{ scaleX: 0 }}
-                    transition={{ duration: autoDurationMs / 1000, ease: 'linear' }}
-                    className="absolute bottom-0 inset-x-0 h-1 origin-left opacity-75"
-                    style={{
-                      background: 'linear-gradient(90deg, #fbbf24, #38bdf8, #a78bfa)',
-                    }}
-                  />
-                )}
               </motion.div>
             )}
           </AnimatePresence>

@@ -30,6 +30,7 @@ export function isRoomQuestionTimeExpiredServer(params: {
   timePerQuestion?: number | null
   nowMs?: number
   freezeUsed?: boolean
+  freezeExtraMs?: number
   passiveExtraMs?: number
   powerAnimationPausedMs?: number
   introAllowanceMs?: number
@@ -42,7 +43,9 @@ export function isRoomQuestionTimeExpiredServer(params: {
 
   const baseMs = Math.max(1, Number(params.timePerQuestion || 30)) * 1000
   const introMs = Math.max(0, Number(params.introAllowanceMs ?? QUESTION_INTRO_ALLOWANCE_MS))
-  const freezeExtraMs = params.freezeUsed ? FREEZE_TOTAL_EXTRA_MS : 0
+  const freezeExtraMs = params.freezeUsed
+    ? Math.max(0, Number(params.freezeExtraMs ?? FREEZE_TOTAL_EXTRA_MS))
+    : 0
   const passiveExtraMs = Math.max(0, Number(params.passiveExtraMs || 0))
   const powerAnimMs = Math.max(0, Number(params.powerAnimationPausedMs || 0))
   const graceMs = Math.max(0, Number(params.graceMs ?? ROOM_ANSWER_NETWORK_GRACE_MS))

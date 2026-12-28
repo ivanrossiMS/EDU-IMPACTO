@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireStaff } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { generateQuestionsWithGeminiDetailed, gradeToYear } from '@/lib/impacto-play/questionEngine'
+import { normalizePlayDifficulty } from '@/lib/impacto-play/matchCalibration'
 import { getSafeGradeCycleBounds, isNearDuplicateQuestion, normalizeQuestionFingerprint } from '@/lib/impacto-play/questionSelection'
 import { evaluateQuestionReadability, normalizeTargetAnswer } from '@/lib/impacto-play/questionReadability'
 import { isValidPlayTheme, PLAY_THEMES, type PlayDifficulty, type PlayTheme } from '@/lib/impacto-play/types'
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
     const {
       topic,
       theme: rawTheme,
-      difficulty = 'medium',
+      difficulty: rawDifficulty = 'medium',
       grade = '6º Ano',
       disciplinaNome,
       count = 8,
@@ -25,12 +26,13 @@ export async function POST(request: Request) {
     } = body as {
       topic?: string
       theme?: PlayTheme | string
-      difficulty?: PlayDifficulty
+      difficulty?: PlayDifficulty | string
       grade?: string
       disciplinaNome?: string
       count?: number
       saveToBank?: boolean
     }
+    const difficulty = normalizePlayDifficulty(rawDifficulty)
 
     if (!isValidPlayTheme(rawTheme)) {
       return NextResponse.json(

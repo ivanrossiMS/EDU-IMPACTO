@@ -26,6 +26,7 @@ import {
 import {
   activateTimeBomb,
   advanceTimeBombOnAnswer,
+  normalizeTimeBombState,
 } from '@/lib/impacto-play/timeBomb'
 import {
   loadTimeBombRuntime,
@@ -119,13 +120,14 @@ export async function POST(request: Request) {
     const powerConfig = await loadMatchPowerConfig(sb, duel, 'solo')
     const { activePassives } = passiveRuntime
     let passiveState = passiveRuntime.state
-    let timeBombState = timeBombRuntime
+    let timeBombState = normalizeTimeBombState(timeBombRuntime, cfg.rules.powerEffects)
 
     const ensurePowerSlotAvailable = async (pid: PlayPowerType) => {
       const pricing = getEffectiveActivePowerCost({
         powerId: pid,
         state: passiveState,
         powerCosts: cfg.rules.powerCosts,
+        passiveEffects: cfg.rules.passivePowerEffects,
       })
       return assertMatchPowerSlotAvailable(sb, {
         matchId: duelId,
@@ -143,6 +145,7 @@ export async function POST(request: Request) {
         activePassives,
         allowedActivePowers: powerConfig.allowedPowers,
         powerCosts: cfg.rules.powerCosts,
+        passiveEffects: cfg.rules.passivePowerEffects,
       })
       passiveState = actRes.nextState
       await Promise.all([
@@ -165,7 +168,7 @@ export async function POST(request: Request) {
     if (action === 'passive_horus') {
       if (!q) return NextResponse.json({ error: 'Questão não encontrada.' }, { status: 404 })
       const qNum = Number(questionNumber || 1)
-      if (!shouldTriggerHorusOnQuestion(qNum, activePassives)) {
+      if (!shouldTriggerHorusOnQuestion(qNum, activePassives, cfg.rules.passivePowerEffects)) {
         return NextResponse.json({ eliminatedOptionId: null, triggered: false })
       }
       if (passiveState.horusEliminatedQuestionIds.includes(q.id)) {
@@ -210,6 +213,8 @@ export async function POST(request: Request) {
         const actBomb = activateTimeBomb({
           state: timeBombState,
           remainingQuestions,
+          bombaRelogioTarget: cfg.rules.powerEffects.bombaRelogioTarget,
+          bombaRelogioPoints: cfg.rules.powerEffects.bombaRelogioPoints,
         })
         if (!actBomb.ok) {
           return NextResponse.json({ error: actBomb.error }, { status: 400 })
@@ -262,7 +267,11 @@ export async function POST(request: Request) {
       if (!slotCheck.ok) {
         return NextResponse.json({ error: slotCheck.error }, { status: 400 })
       }
-      const wrongs = computeSafeEliminateOptionIds(q.options || [], excludeOptionIds)
+      const wrongs = computeSafeEliminateOptionIds(
+        q.options || [],
+        excludeOptionIds,
+        cfg.rules.powerEffects.eliminateCount
+      )
       const actRes = await recordPowerUseInPassives('eliminate')
       return NextResponse.json({
         eliminatedOptionIds: wrongs,
@@ -421,6 +430,7 @@ export async function POST(request: Request) {
         secondChanceArmed: false,
         wasSkipped,
         remainingWrongOptionsCount: remainingWrongCount,
+        passiveEffects: cfg.rules.passivePowerEffects,
       })
       if (passiveRetry.shouldRetry) {
         passiveState = passiveRetry.nextState
@@ -451,8 +461,11 @@ export async function POST(request: Request) {
 
     const timeMax = getCronosTimePerQuestion(
       Math.max(10, Math.min(60, Number(cfg.rules.defaultTimePerQuestion || 30))),
-      activePassives
+      activePassives,
+      cfg.rules.passivePowerEffects
     )
+    const effectiveBurnBonusPct =
+      Number(safeMod.burnBonusPct || 0) > 0 ? cfg.rules.powerEffects.supernovaBonusPct : 0
 
     const scored = calcQuestionScore({
       isCorrect,
@@ -461,10 +474,11 @@ export async function POST(request: Request) {
       streakBefore: effectiveStreakBefore,
       shieldAbsorbed,
       wasSkipped,
-      burnBonusPct: Number(safeMod.burnBonusPct || 0),
+      burnBonusPct: effectiveBurnBonusPct,
       maxBetActive: Boolean(safeMod.maxBetActive),
       doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),
       lightningReflexActive: Boolean(safeMod.lightningReflexActive),
+      powerEffects: cfg.rules.powerEffects,
     })
 
     const alreadyAnswered = existingAnswers.some(a => a.questionId === q.id)
@@ -493,6 +507,7 @@ export async function POST(request: Request) {
           maxEnergy: MAX_ENERGY,
           totalQuestions: Number(duel.question_count || 8),
           allowedActivePowers: powerConfig.allowedPowers,
+          passiveEffects: cfg.rules.passivePowerEffects,
         })
 
     passiveState = passiveEval.nextState
@@ -550,7 +565,7 @@ export async function POST(request: Request) {
       streakAtAnswer: effectiveStreakBefore,
       powerUsed: safeMod.powerUsed as PlayPowerType | undefined,
       shieldActivated: shieldAbsorbed || undefined,
-      energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? safeMod.burnBonusPct : undefined,
+      energyBurnBonus: effectiveBurnBonusPct > 0 ? effectiveBurnBonusPct : undefined,
       maxBetActive: safeMod.maxBetActive || undefined,
       doubleChoiceActive: safeMod.doubleChoiceActive && !wasSkipped ? true : undefined,
       lightningReflexActive: safeMod.lightningReflexActive || undefined,
@@ -630,7 +645,11 @@ export async function POST(request: Request) {
         cfg
       )
       const xpEarned = scaled.xpEarned
-      const coinsEarned = applyMidasCoinBonus(scaled.coinsEarned, activePassives).finalCoins
+      const coinsEarned = applyMidasCoinBonus(
+        scaled.coinsEarned,
+        activePassives,
+        cfg.rules.passivePowerEffects
+      ).finalCoins
 
       await Promise.all([
         sb
@@ -699,7 +718,7 @@ export async function POST(request: Request) {
       speedBonus: scored.speedBonus,
       streakBonus: scored.streakBonus,
       comboMultiplier: scored.comboMultiplier,
-      energyBurnBonus: (safeMod.burnBonusPct || 0) > 0 ? Number(safeMod.burnBonusPct) : 0,
+      energyBurnBonus: effectiveBurnBonusPct > 0 ? effectiveBurnBonusPct : 0,
       maxBetActive: Boolean(safeMod.maxBetActive),
       maxBetLost: Boolean(safeMod.maxBetActive && !isCorrect),
       doubleChoiceActive: Boolean(safeMod.doubleChoiceActive && !wasSkipped),

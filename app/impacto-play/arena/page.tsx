@@ -690,6 +690,7 @@ function ArenaLobbyInner() {
             : undefined
         }
         powerCosts={playConfigSummary?.rules?.powerCosts}
+        powerEffects={playConfigSummary?.rules?.powerEffects}
         onClose={() => setShowCreate(false)}
         onSubmit={handleCreateRoom}
       />

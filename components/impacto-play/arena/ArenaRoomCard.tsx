@@ -335,10 +335,14 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
               <span>{timePerQ}s</span>
             </span>
 
-            {room.auto_balance && (
+            {room.auto_balance ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl bg-violet-500/18 border border-violet-400/35 text-[10px] sm:text-[11px] font-bold text-violet-200">
                 <Sparkles size={10} className="text-violet-300 sm:w-[11px] sm:h-[11px]" aria-hidden="true" />
                 IA Série{room.auto_balance_grade ? ` (${room.auto_balance_grade})` : ''}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl bg-slate-800/80 border border-white/15 text-[10px] sm:text-[11px] font-bold text-slate-300">
+                🎯 {room.serie_nome ? `Nível fixo (${room.serie_nome})` : 'Nível fixo'}
               </span>
             )}
 

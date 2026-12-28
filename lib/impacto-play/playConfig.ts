@@ -1,5 +1,13 @@
 import { ALL_PLAY_POWER_IDS } from './powerConfig'
 import { PASSIVE_POWER_IDS, PASSIVE_POWERS_CATALOG, type PassivePowerId } from './passivePowers'
+import {
+  createDefaultPassivePowerEffects,
+  createDefaultPowerEffects,
+  normalizePassivePowerEffects,
+  normalizePowerEffects,
+  type PassivePowerEffectsConfig,
+  type PlayPowerEffectsConfig,
+} from './powerEffects'
 import { PLAY_REWARDS, calcDuelRewards, getStreakBonus } from './rewards'
 import { PLAY_POWERS, type PlayPowerType } from './types'
 
@@ -88,10 +96,12 @@ export interface PlayGameplayRulesConfig {
   allowedPowers: PlayPowerType[]
   maxPowersPerMatch: number
   powerCosts: Record<PlayPowerType, number>
+  powerEffects: PlayPowerEffectsConfig
   maxEquippedStickers: number
   passivePowersEnabled: boolean
   maxActivePassivePowers: number
   passivePowerPrices: Record<PassivePowerId, number>
+  passivePowerEffects: PassivePowerEffectsConfig
   defaultQuestionCount: 5 | 8 | 10
   defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60
   powerAnimationDurationMs: number
@@ -431,10 +441,12 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       allowedPowers: [...ALL_PLAY_POWER_IDS],
       maxPowersPerMatch: DEFAULT_POWERS_PER_MATCH,
       powerCosts: createDefaultPowerCosts(),
+      powerEffects: createDefaultPowerEffects(),
       maxEquippedStickers: DEFAULT_EQUIPPED_STICKERS,
       passivePowersEnabled: true,
       maxActivePassivePowers: DEFAULT_PASSIVE_SLOTS,
       passivePowerPrices: createDefaultPassivePowerPrices(),
+      passivePowerEffects: createDefaultPassivePowerEffects(),
       defaultQuestionCount: 8,
       defaultTimePerQuestion: 30,
       powerAnimationDurationMs: DEFAULT_POWER_ANIMATION_MS,
@@ -652,6 +664,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
         def.rules.maxPowersPerMatch
       ),
       powerCosts,
+      powerEffects: normalizePowerEffects(rawRules.powerEffects),
       maxEquippedStickers: clampInt(
         rawRules.maxEquippedStickers,
         MIN_EQUIPPED_STICKERS,
@@ -666,6 +679,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
         def.rules.maxActivePassivePowers
       ),
       passivePowerPrices,
+      passivePowerEffects: normalizePassivePowerEffects(rawRules.passivePowerEffects),
       defaultQuestionCount,
       defaultTimePerQuestion,
       powerAnimationDurationMs: clampInt(

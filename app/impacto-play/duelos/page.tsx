@@ -275,6 +275,7 @@ function DuelosInner() {
     resetSearchModalState()
     setTheme('')
     setThemeInvalid(false)
+    setDifficulty('medium')
     const qDef = playConfigSummary?.rules?.defaultQuestionCount
     if (qDef === 5 || qDef === 8 || qDef === 10) {
       setQuestionCount(qDef)
@@ -1265,6 +1266,7 @@ function DuelosInner() {
                 availablePowers={availableDuelPowers}
                 maxPowersPerMatch={playConfigSummary?.rules?.maxPowersPerMatch}
                 powerCosts={playConfigSummary?.rules?.powerCosts}
+                powerEffects={playConfigSummary?.rules?.powerEffects}
                 compact
                 onChange={next => {
                   setPowersEnabled(next.powersEnabled)

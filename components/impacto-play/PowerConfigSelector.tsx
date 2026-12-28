@@ -9,6 +9,7 @@ import {
   sortPowersByEnergy,
 } from '@/lib/impacto-play/powerConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
+import { getActivePowerDynamicCopy, type PlayPowerEffectsConfig } from '@/lib/impacto-play/powerEffects'
 import { cn } from '@/lib/utils'
 
 interface PowerConfigSelectorProps {
@@ -17,6 +18,7 @@ interface PowerConfigSelectorProps {
   availablePowers?: PlayPowerType[]
   maxPowersPerMatch?: number
   powerCosts?: Partial<Record<PlayPowerType, number>>
+  powerEffects?: Partial<PlayPowerEffectsConfig>
   compact?: boolean
   variant?: 'card' | 'inline'
   defaultExpanded?: boolean
@@ -29,6 +31,7 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
   availablePowers = ALL_PLAY_POWER_IDS,
   maxPowersPerMatch = 3,
   powerCosts,
+  powerEffects,
   compact = false,
   variant = 'card',
   defaultExpanded = false,
@@ -138,8 +141,10 @@ export const PowerConfigSelector: React.FC<PowerConfigSelectorProps> = ({
         )}
       >
         {sortedAvailablePowers.map(pid => {
-          const info = PLAY_POWERS[pid]
-          if (!info) return null
+          const baseInfo = PLAY_POWERS[pid]
+          if (!baseInfo) return null
+          const dynamicCopy = getActivePowerDynamicCopy(pid, powerEffects)
+          const info = dynamicCopy ? { ...baseInfo, ...dynamicCopy } : baseInfo
           const active = selectedInPool.includes(pid)
           const powerCost =
             typeof powerCosts?.[pid] === 'number' && Number.isFinite(powerCosts[pid])

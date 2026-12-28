@@ -70,7 +70,10 @@ export async function finalizeLiveRoomRewards(roomId: string) {
         : baseXp + correctCount * rewards.xpPerCorrect
       const rawCoins = hasForfeit ? 0 : baseCoins + correctCount * rewards.coinsPerCorrect
       const playerPassives = allowPassives ? passivesMap.get(String(p.player_id)) || [] : []
-      const coins = rawCoins > 0 ? applyMidasCoinBonus(rawCoins, playerPassives).finalCoins : 0
+      const coins =
+        rawCoins > 0
+          ? applyMidasCoinBonus(rawCoins, playerPassives, cfg.rules.passivePowerEffects).finalCoins
+          : 0
 
       return awardPlayProgress(p.player_id, {
         xpToAdd: xp,

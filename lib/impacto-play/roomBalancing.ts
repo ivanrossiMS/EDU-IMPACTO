@@ -226,10 +226,7 @@ export function sanitizeRoomForClient<T extends Record<string, any>>(room: T): T
 }
 
 export function yearToGradeLabel(year: number, isEarlyChildhood = false): string {
-  if (isEarlyChildhood) return 'Educação Infantil'
-  const safe = Math.min(12, Math.max(1, Math.round(year)))
-  if (safe >= 10) return `${safe - 9}º Médio`
-  return `${safe}º Ano`
+  return yearToCanonicalGradeLabel(year, isEarlyChildhood)
 }
 
 export function parseValidGradeYear(raw?: string | null): number | null {
@@ -237,26 +234,113 @@ export function parseValidGradeYear(raw?: string | null): number | null {
   return parsed.isExplicit ? parsed.year : null
 }
 
+export interface LowestGradeResolution {
+  minYear: number
+  maxYear: number
+  label: string
+  isEarlyChildhood: boolean
+  explicitCount: number
+  distinctYearsCount: number
+  gradeGap: number
+  allLabels: string[]
+}
+
 export function resolveLowestGradeFromSeries(
   seriesList: Array<string | null | undefined>
-): { minYear: number; label: string; isEarlyChildhood: boolean } | null {
+): LowestGradeResolution | null {
   const parsed = seriesList
     .map(s => parseGradeContext(s))
     .filter(p => p.isExplicit)
 
   if (parsed.length === 0) return null
   const hasEarlyChildhood = parsed.some(p => p.isEarlyChildhood)
+  const years = parsed.map(p => (p.isEarlyChildhood ? 0 : p.year))
+  const minEffective = Math.min(...years)
+  const maxEffective = Math.max(...years)
+  const allLabels = Array.from(new Set(parsed.map(p => p.label)))
+
   if (hasEarlyChildhood) {
     return {
       minYear: 1,
+      maxYear: Math.max(1, ...parsed.map(p => p.year)),
       label: yearToCanonicalGradeLabel(1, true),
       isEarlyChildhood: true,
+      explicitCount: parsed.length,
+      distinctYearsCount: new Set(years).size,
+      gradeGap: Math.max(0, maxEffective - minEffective),
+      allLabels,
     }
   }
+
   const minYear = Math.min(...parsed.map(p => p.year))
+  const maxYear = Math.max(...parsed.map(p => p.year))
   return {
     minYear,
-    label: yearToGradeLabel(minYear, false),
+    maxYear,
+    label: yearToCanonicalGradeLabel(minYear, false),
     isEarlyChildhood: false,
+    explicitCount: parsed.length,
+    distinctYearsCount: new Set(years).size,
+    gradeGap: Math.max(0, maxYear - minYear),
+    allLabels,
+  }
+}
+
+export interface ParticipantGradeSource {
+  serie?: string | null
+  turma?: string | null
+  className?: string | null
+  profileSerie?: string | null
+  profileTurma?: string | null
+}
+
+/**
+ * Resolves the lowest explicit grade across multiple room participants, checking
+ * each player's `serie`, `turma`/`className`, and profile fallbacks.
+ */
+export function resolveLowestGradeFromParticipants(
+  participants: ParticipantGradeSource[]
+): LowestGradeResolution | null {
+  const resolved = (participants || [])
+    .map(p =>
+      resolveStudentGradeInfo({
+        serie: p.serie || p.profileSerie,
+        turma: p.turma || p.className || p.profileTurma,
+        profileSerie: p.profileSerie || p.profileTurma,
+      })
+    )
+    .filter(g => g.isExplicit)
+
+  if (resolved.length === 0) return null
+  const hasEarlyChildhood = resolved.some(p => p.isEarlyChildhood)
+  const effectiveYears = resolved.map(p => (p.isEarlyChildhood ? 0 : p.year))
+  const minEffective = Math.min(...effectiveYears)
+  const maxEffective = Math.max(...effectiveYears)
+  const allLabels = Array.from(new Set(resolved.map(p => p.label)))
+
+  if (hasEarlyChildhood) {
+    return {
+      minYear: 1,
+      maxYear: Math.max(1, ...resolved.map(p => p.year)),
+      label: yearToCanonicalGradeLabel(1, true),
+      isEarlyChildhood: true,
+      explicitCount: resolved.length,
+      distinctYearsCount: new Set(effectiveYears).size,
+      gradeGap: Math.max(0, maxEffective - minEffective),
+      allLabels,
+    }
+  }
+
+  const minYear = Math.min(...resolved.map(p => p.year))
+  const maxYear = Math.max(...resolved.map(p => p.year))
+  return {
+    minYear,
+    maxYear,
+    label: yearToCanonicalGradeLabel(minYear, false),
+    isEarlyChildhood: false,
+    explicitCount: resolved.length,
+    distinctYearsCount: new Set(effectiveYears).size,
+    gradeGap: Math.max(0, maxYear - minYear),
+    allLabels,
   }
 }

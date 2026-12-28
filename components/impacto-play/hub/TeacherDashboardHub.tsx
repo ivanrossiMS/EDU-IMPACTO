@@ -244,6 +244,7 @@ export const TeacherDashboardHub: React.FC<TeacherDashboardHubProps> = ({
           questionCount: payload.questionCount,
           timePerQuestion: payload.timePerQuestion,
           isPrivate: false,
+          autoBalance: payload.autoBalance,
           powersEnabled: payload.powersEnabled,
           allowedPowers: payload.allowedPowers,
         }),
@@ -699,6 +700,7 @@ export const TeacherDashboardHub: React.FC<TeacherDashboardHubProps> = ({
         defaultTimePerQuestion={defaultTime}
         availablePowers={availableClassroomPowers}
         powerCosts={playConfigSummary?.rules?.powerCosts}
+        powerEffects={playConfigSummary?.rules?.powerEffects}
         onClose={() => setQuickDialogOpen(false)}
         onSubmit={handleCreateQuickKahoot}
       />

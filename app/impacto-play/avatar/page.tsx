@@ -52,6 +52,11 @@ import {
   type AvatarStageDraft,
 } from '@/lib/impacto-play/avatarStudioMeta'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
+import {
+  createDefaultPassivePowerEffects,
+  normalizePassivePowerEffects,
+  type PassivePowerEffectsConfig,
+} from '@/lib/impacto-play/powerEffects'
 import { DEFAULT_EQUIPPED_STICKERS, DEFAULT_PASSIVE_ANIMATION_MS } from '@/lib/impacto-play/playConfig'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
@@ -80,6 +85,9 @@ function AvatarStoreInner() {
   const [maxActivePassivePowers, setMaxActivePassivePowers] = useState(2)
   const [maxEquippedStickers, setMaxEquippedStickers] = useState(DEFAULT_EQUIPPED_STICKERS)
   const [passiveAnimationDurationMs, setPassiveAnimationDurationMs] = useState(DEFAULT_PASSIVE_ANIMATION_MS)
+  const [passivePowerEffects, setPassivePowerEffects] = useState<PassivePowerEffectsConfig>(() =>
+    createDefaultPassivePowerEffects()
+  )
   const [busyPassiveId, setBusyPassiveId] = useState<PassivePowerId | null>(null)
   const [confirmPassiveItem, setConfirmPassiveItem] = useState<ShopPassiveItem | null>(null)
   const confirmPassiveDialogRef = useRef<HTMLDialogElement>(null)
@@ -134,6 +142,9 @@ function AvatarStoreInner() {
         const passiveAnimMs = Number(json.passiveAnimationDurationMs)
         if (Number.isFinite(passiveAnimMs) && passiveAnimMs > 0) {
           setPassiveAnimationDurationMs(passiveAnimMs)
+        }
+        if (json.passivePowerEffects && typeof json.passivePowerEffects === 'object') {
+          setPassivePowerEffects(normalizePassivePowerEffects(json.passivePowerEffects))
         }
         const nextMaxStickers = Number(json.maxEquippedStickers ?? DEFAULT_EQUIPPED_STICKERS)
         const safeMaxStickers = Number.isFinite(nextMaxStickers)
@@ -1160,6 +1171,7 @@ function AvatarStoreInner() {
       <PassivePowerCinematicOverlay
         burst={activePassiveBurst}
         durationMs={passiveBurstDurationMs}
+        passivePowerEffects={passivePowerEffects}
       />
 
       {/* Passive Power Purchase Confirm Dialog */}

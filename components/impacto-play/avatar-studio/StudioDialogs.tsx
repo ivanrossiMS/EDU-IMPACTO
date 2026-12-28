@@ -382,30 +382,17 @@ export const UnlockCelebrationOverlay: React.FC<UnlockCelebrationOverlayProps> =
   const highest = getHighestRarity(items)
   const rarity = RARITY_META[normalizeRarity(highest)]
 
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    const timer = setTimeout(onDismiss, 3600)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [open, onDismiss])
-
   return (
     <AnimatePresence>
       {open && main && (
         <motion.div
-          role="status"
-          aria-live="polite"
-          onClick={onDismiss}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Item Desbloqueado"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[980] flex items-center justify-center p-4 cursor-pointer select-none overflow-hidden"
+          className="fixed inset-0 z-[980] flex items-center justify-center p-4 select-none overflow-hidden"
           style={{
             background: `radial-gradient(circle at 50% 45%, ${rarity.auraHex}38 0%, rgba(2,6,23,0.94) 72%)`,
             backdropFilter: 'blur(12px)',
@@ -501,8 +488,9 @@ export const UnlockCelebrationOverlay: React.FC<UnlockCelebrationOverlayProps> =
 
             <button
               type="button"
+              autoFocus
               onClick={onDismiss}
-              className="px-5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-xs font-black text-white cursor-pointer"
+              className="play-power-sheen w-full px-6 py-3 rounded-2xl bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:brightness-110 text-sm font-black text-white shadow-lg cursor-pointer transition-all"
             >
               Continuar Personalizando
             </button>

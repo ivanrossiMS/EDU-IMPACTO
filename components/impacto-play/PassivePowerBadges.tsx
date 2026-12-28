@@ -8,6 +8,11 @@ import {
   type PassiveMatchRuntimeState,
   type PassivePowerId,
 } from '@/lib/impacto-play/passivePowers'
+import {
+  getPassivePowerDynamicCopy,
+  normalizePassivePowerEffects,
+  type PassivePowerEffectsConfig,
+} from '@/lib/impacto-play/powerEffects'
 import { cn } from '@/lib/utils'
 
 export type AvatarCrestSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl'
@@ -627,6 +632,7 @@ interface PassiveHudBarProps {
   maxEnergy: number
   zeroAbsolutoSecondsLeft?: number
   disabledInKahoot?: boolean
+  passivePowerEffects?: Partial<PassivePowerEffectsConfig>
 }
 
 export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
@@ -636,7 +642,9 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
   maxEnergy,
   zeroAbsolutoSecondsLeft = 0,
   disabledInKahoot = false,
+  passivePowerEffects,
 }) => {
+  const eff = normalizePassivePowerEffects(passivePowerEffects)
   if (disabledInKahoot) {
     return (
       <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/75 border border-white/10 text-[11px] font-bold text-slate-300">
@@ -655,6 +663,7 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
       {activePassives.map(pid => {
         const def = PASSIVE_POWERS_CATALOG[pid]
         if (!def) return null
+        const dynamicCopy = getPassivePowerDynamicCopy(pid, eff)
 
         let statusTag = ''
         let activeHighlight = true
@@ -663,52 +672,59 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
           statusTag =
             state.zeusFreeCharges > 0
               ? `0⚡ Pronto (${state.zeusFreeCharges}×)`
-              : `${state.consecutiveCorrect % 3}/3`
+              : `${state.consecutiveCorrect % eff.zeusStreakTarget}/${eff.zeusStreakTarget}`
         } else if (pid === 'poseidon') {
-          statusTag = `${state.totalCorrect % 4}/4`
+          statusTag = `${state.totalCorrect % eff.poseidonCorrectTarget}/${eff.poseidonCorrectTarget}`
         } else if (pid === 'fenix_passiva') {
           statusTag = state.fenixPassiveUsed ? 'Usada' : 'Pronta'
           activeHighlight = !state.fenixPassiveUsed
         } else if (pid === 'dragao_ancestral') {
           const isMax = energy >= maxEnergy
-          statusTag = isMax ? '+30% ON' : `${energy}/${maxEnergy}⚡`
+          statusTag = isMax ? `+${eff.dragaoAncestralBonusPct}% ON` : `${energy}/${maxEnergy}⚡`
           activeHighlight = isMax
         } else if (pid === 'cronos') {
-          statusTag = '+30% Tempo'
+          statusTag = `+${eff.cronosTimeBonusPct}% Tempo`
         } else if (pid === 'midas') {
-          statusTag = '+20% Pts/🪙'
+          statusTag = `+${eff.midasBonusPct}% Pts/🪙`
         } else if (pid === 'horus') {
-          statusTag = 'A cada 3Q'
+          statusTag =
+            eff.horusIntervalQuestions === 1
+              ? 'Toda Q'
+              : `A cada ${eff.horusIntervalQuestions}Q`
         } else if (pid === 'thor') {
-          statusTag = `${state.totalCorrect % 4}/4`
+          statusTag = `${state.totalCorrect % eff.thorCorrectTarget}/${eff.thorCorrectTarget} (+${eff.thorEnergyGain}⚡)`
         } else if (pid === 'aquiles') {
-          statusTag = state.hasMadeAnyError ? 'Quebrado' : '+20% ON'
+          statusTag = state.hasMadeAnyError ? 'Quebrado' : `+${eff.aquilesBonusPct}% ON`
           activeHighlight = !state.hasMadeAnyError
         } else if (pid === 'entidade_quantica') {
-          statusTag = '15% 2×'
+          statusTag = `${eff.entidadeQuanticaChancePct}% 2×`
         } else if (pid === 'big_bang') {
-          statusTag = state.bigBangUsed ? 'Ativado!' : 'Metade ≥80%'
+          statusTag = state.bigBangUsed ? 'Ativado!' : `Metade ≥${eff.bigBangMinAccuracyPct}%`
         } else if (pid === 'zero_absoluto') {
-          statusTag = zeroAbsolutoSecondsLeft > 0 ? `🧊 ${zeroAbsolutoSecondsLeft}s` : '5s Gelo'
+          statusTag =
+            zeroAbsolutoSecondsLeft > 0
+              ? `🧊 ${zeroAbsolutoSecondsLeft}s`
+              : `${eff.zeroAbsolutoSeconds}s Gelo`
         } else if (pid === 'kraken') {
           statusTag =
             state.krakenDiscountCharges > 0
-              ? `-1⚡ (${state.krakenDiscountCharges}×)`
-              : `${state.totalCorrect % 3}/3`
+              ? `-${eff.krakenDiscountEnergy}⚡ (${state.krakenDiscountCharges}×)`
+              : `${state.totalCorrect % eff.krakenCorrectTarget}/${eff.krakenCorrectTarget}`
         } else if (pid === 'merlin') {
-          statusTag = `${state.distinctPowersUsed.length % 3}/3 poderes`
+          statusTag = `${state.distinctPowersUsed.length % eff.merlinDistinctPowersTarget}/${eff.merlinDistinctPowersTarget} poderes`
         } else if (pid === 'milagre') {
           statusTag = state.milagreUsed ? 'Usado' : 'Pronto'
           activeHighlight = !state.milagreUsed
         } else if (pid === 'tesouro_pirata') {
+          const pirateTarget = eff.tesouroPirataTarget
           if (state.pirateTreasureStatus === 'unlocked') {
-            statusTag = '💰 Baú 3/3!'
+            statusTag = `💰 Baú ${pirateTarget}/${pirateTarget}!`
             activeHighlight = true
           } else if (state.pirateTreasureStatus === 'failed') {
             statusTag = 'Perdido'
             activeHighlight = false
           } else {
-            statusTag = `${state.pirateTreasureHits}/3`
+            statusTag = `${state.pirateTreasureHits}/${pirateTarget}`
             activeHighlight = true
           }
         }
@@ -716,7 +732,7 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
         return (
           <span
             key={pid}
-            title={`${def.emoji} ${def.name}: ${def.description}`}
+            title={`${def.emoji} ${def.name}: ${dynamicCopy?.description || def.description}`}
             className={cn(
               'inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full border text-[11px] font-black transition-all',
               activeHighlight

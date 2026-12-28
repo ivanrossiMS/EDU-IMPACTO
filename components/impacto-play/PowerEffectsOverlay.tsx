@@ -10,6 +10,12 @@ import {
 } from '@/lib/impacto-play/playConfig'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import { type TimeBombState } from '@/lib/impacto-play/timeBomb'
+import {
+  formatBonusMultiplierLabel,
+  getActivePowerDynamicCopy,
+  normalizePowerEffects,
+  type PlayPowerEffectsConfig,
+} from '@/lib/impacto-play/powerEffects'
 import { getSpeedBonusTier, type SpeedBonusTierId } from '@/lib/impacto-play/scoring'
 
 export const POWER_BURST_DURATION_MS = DEFAULT_POWER_ANIMATION_MS
@@ -27,23 +33,40 @@ export function usePowerVfx(configuredDurationMs?: number | null) {
 
   const [burstPower, setBurstPower] = useState<PlayPowerType | null>(null)
   const [burstKey, setBurstKey] = useState(0)
+  const [isBurstAnimating, setIsBurstAnimating] = useState(false)
   const [flashPower, setFlashPower] = useState<PlayPowerType | null>(null)
   const [bannerMessage, setBannerMessage] = useState<string | null>(null)
 
+  const burstPowerRef = useRef<PlayPowerType | null>(null)
+  burstPowerRef.current = burstPower
+
   const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const burstExitSafetyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const resetPowerVfx = useCallback(() => {
     if (burstTimer.current) clearTimeout(burstTimer.current)
+    if (burstExitSafetyTimer.current) clearTimeout(burstExitSafetyTimer.current)
     if (flashTimer.current) clearTimeout(flashTimer.current)
     if (bannerTimer.current) clearTimeout(bannerTimer.current)
+    burstPowerRef.current = null
     setBurstPower(null)
+    setIsBurstAnimating(false)
     setFlashPower(null)
     setBannerMessage(null)
   }, [])
 
   useEffect(() => resetPowerVfx, [resetPowerVfx])
+
+  const handleBurstExitComplete = useCallback(() => {
+    if (burstPowerRef.current) return
+    if (burstExitSafetyTimer.current) {
+      clearTimeout(burstExitSafetyTimer.current)
+      burstExitSafetyTimer.current = null
+    }
+    setIsBurstAnimating(false)
+  }, [])
 
   const showBanner = useCallback((msg: string, ms = 2600) => {
     if (bannerTimer.current) clearTimeout(bannerTimer.current)
@@ -54,13 +77,24 @@ export function usePowerVfx(configuredDurationMs?: number | null) {
   const triggerPowerVfx = useCallback(
     (power: PlayPowerType, customBanner?: string) => {
       if (burstTimer.current) clearTimeout(burstTimer.current)
+      if (burstExitSafetyTimer.current) clearTimeout(burstExitSafetyTimer.current)
       if (flashTimer.current) clearTimeout(flashTimer.current)
       const burstMs = durationMsRef.current
       const flashMs = Math.min(1800, Math.max(900, Math.round(burstMs * 0.46)))
+      burstPowerRef.current = power
       setBurstKey(k => k + 1)
       setBurstPower(power)
+      setIsBurstAnimating(true)
       setFlashPower(power)
-      burstTimer.current = setTimeout(() => setBurstPower(null), burstMs)
+      burstTimer.current = setTimeout(() => {
+        burstPowerRef.current = null
+        setBurstPower(null)
+      }, burstMs)
+      burstExitSafetyTimer.current = setTimeout(() => {
+        if (!burstPowerRef.current) {
+          setIsBurstAnimating(false)
+        }
+      }, burstMs + 450)
       flashTimer.current = setTimeout(() => setFlashPower(null), flashMs)
       if (customBanner) showBanner(customBanner, Math.max(2800, burstMs + 400))
     },
@@ -71,6 +105,8 @@ export function usePowerVfx(configuredDurationMs?: number | null) {
     burstPower,
     burstKey,
     burstDurationMs: effectiveDurationMs,
+    isBurstAnimating,
+    handleBurstExitComplete,
     flashPower,
     bannerMessage,
     triggerPowerVfx,
@@ -1008,12 +1044,15 @@ const SignatureFullViewportVfx: React.FC<{
 export const ArenaKineticStage: React.FC<{
   impactKey: number
   className?: string
+  locked?: boolean
   children: React.ReactNode
-}> = ({ impactKey, className = '', children }) => {
+}> = ({ impactKey, className = '', locked = false, children }) => {
   const reducedMotion = useReducedMotion()
   return (
     <motion.div
       key={`stage-pulse-${impactKey}`}
+      inert={locked || undefined}
+      aria-busy={locked || undefined}
       initial={false}
       animate={
         impactKey > 0 && !reducedMotion
@@ -1021,7 +1060,7 @@ export const ArenaKineticStage: React.FC<{
           : undefined
       }
       transition={{ duration: 0.42, ease: 'easeOut' }}
-      className={className}
+      className={`${className}${locked ? ' select-none' : ''}`}
     >
       {children}
     </motion.div>
@@ -1032,6 +1071,7 @@ interface PowerEffectsOverlayProps {
   burstPower: PlayPowerType | null
   burstKey?: number
   burstDurationMs?: number
+  onBurstExitComplete?: () => void
   flashPower: PlayPowerType | null
   bannerMessage: string | null
   freezeActive?: boolean
@@ -1046,12 +1086,14 @@ interface PowerEffectsOverlayProps {
   pirateHuntActive?: boolean
   timeBombState?: TimeBombState | null
   timeBombDetonateBurstKey?: number
+  powerEffects?: Partial<PlayPowerEffectsConfig>
 }
 
 export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
   burstPower,
   burstKey = 0,
   burstDurationMs = DEFAULT_POWER_ANIMATION_MS,
+  onBurstExitComplete,
   flashPower,
   bannerMessage,
   freezeActive = false,
@@ -1066,9 +1108,24 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
   pirateHuntActive = false,
   timeBombState = null,
   timeBombDetonateBurstKey = 0,
+  powerEffects,
 }) => {
+  const eff = normalizePowerEffects(powerEffects)
+  const detonateTarget = timeBombState?.target ?? eff.bombaRelogioTarget
+  const detonatePoints = timeBombState?.bonusPoints ?? eff.bombaRelogioPoints
   const timeBombQuestActive = timeBombState?.status === 'active'
   const [showTimeBombDetonate, setShowTimeBombDetonate] = useState(false)
+  const burstOverlayRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!burstPower) return
+    burstOverlayRef.current?.focus({ preventScroll: true })
+  }, [burstPower, burstKey])
+
+  const blockOverlayEvent = useCallback((e: React.SyntheticEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+  }, [])
 
   useEffect(() => {
     if (!timeBombDetonateBurstKey) return
@@ -1083,7 +1140,16 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
   const shockwaveDurationS = Number(Math.max(0.65, 2.1 * durationScale).toFixed(2))
   const flashDurationS = Number(Math.min(1.65, Math.max(0.8, 1.3 * durationScale)).toFixed(2))
   const burstInfo = burstPower ? PLAY_POWERS[burstPower] : null
-  const burstStyle = burstPower ? POWER_STYLES[burstPower] : null
+  const burstDynamicCopy = burstPower ? getActivePowerDynamicCopy(burstPower, eff) : null
+  const baseBurstStyle = burstPower ? POWER_STYLES[burstPower] : null
+  const burstStyle = baseBurstStyle
+    ? {
+        ...baseBurstStyle,
+        kicker: burstDynamicCopy?.kicker ?? baseBurstStyle.kicker,
+        heroTitle: burstDynamicCopy?.heroTitle ?? baseBurstStyle.heroTitle,
+        badgeText: burstDynamicCopy?.badgeText ?? baseBurstStyle.badgeText,
+      }
+    : null
   const flashStyle = flashPower ? POWER_STYLES[flashPower] : null
 
   return (
@@ -1406,7 +1472,7 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
               className="relative flex flex-col items-center gap-3 px-8 py-7 sm:px-12 sm:py-9 rounded-[2.25rem] border-2 border-rose-300/95 bg-gradient-to-br from-rose-950/95 via-slate-950/95 to-amber-950/95 backdrop-blur-2xl max-w-md w-full text-center shadow-[0_0_120px_28px_rgba(239,68,68,0.72)]"
             >
               <span className="px-4 py-1 rounded-full bg-rose-500/25 border border-rose-300/80 text-amber-200 text-[11px] font-black uppercase tracking-[0.26em]">
-                💣 3/3 ACERTOS CONSECUTIVOS!
+                💣 {detonateTarget}/{detonateTarget} ACERTOS CONSECUTIVOS!
               </span>
               <motion.div
                 animate={
@@ -1420,10 +1486,10 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
                 💥
               </motion.div>
               <div className="text-2xl sm:text-3xl font-black uppercase tracking-wider text-amber-100 play-display">
-                DETONAÇÃO +300 PTS!
+                DETONAÇÃO +{detonatePoints} PTS!
               </div>
               <p className="text-xs sm:text-sm font-bold text-rose-100 leading-snug max-w-xs">
-                Você cravou 3 acertos consecutivos! +300 pontos extras somados ao seu placar!
+                Você cravou {detonateTarget} acertos consecutivos! +{detonatePoints} pontos extras somados ao seu placar!
               </p>
             </motion.div>
           </motion.div>
@@ -1448,15 +1514,25 @@ export const PowerEffectsOverlay: React.FC<PowerEffectsOverlayProps> = ({
       </AnimatePresence>
 
       {/* 3. FULL-VIEWPORT SIGNATURE CINEMATIC BURST (fixed inset-0 z-[94]) */}
-      <AnimatePresence>
+      <AnimatePresence onExitComplete={onBurstExitComplete}>
         {burstPower && burstInfo && burstStyle && (
           <motion.div
+            ref={burstOverlayRef}
             key={`burst-${burstPower}-${burstKey}`}
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={`Poder ativado: ${burstInfo.label}`}
+            tabIndex={-1}
+            onClick={blockOverlayEvent}
+            onPointerDown={blockOverlayEvent}
+            onMouseDown={blockOverlayEvent}
+            onTouchStart={blockOverlayEvent}
+            onKeyDown={blockOverlayEvent}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.24 }}
-            className="fixed inset-0 z-[94] flex items-center justify-center pointer-events-none overflow-hidden p-4"
+            className="fixed inset-0 z-[94] flex items-center justify-center pointer-events-auto cursor-wait select-none outline-none overflow-hidden p-4"
           >
             {/* Widescreen cinematic top & bottom letterbox bars */}
             {!reducedMotion && (
@@ -1612,6 +1688,7 @@ interface QuestionAuraLayerProps {
   fenixRestoreStreak?: number
   pirateHuntActive?: boolean
   timeBombState?: TimeBombState | null
+  powerEffects?: Partial<PlayPowerEffectsConfig>
 }
 
 export const QuestionAuraLayer: React.FC<QuestionAuraLayerProps> = ({
@@ -1812,7 +1889,11 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
   fenixActive = false,
   fenixRestoreStreak = 0,
   timeBombState = null,
+  powerEffects,
 }) => {
+  const eff = normalizePowerEffects(powerEffects)
+  const bombTarget = timeBombState?.target ?? eff.bombaRelogioTarget
+  const bombPoints = timeBombState?.bonusPoints ?? eff.bombaRelogioPoints
   const showTimeBombChip =
     timeBombState?.status === 'active' || timeBombState?.status === 'detonated'
   if (
@@ -1839,7 +1920,7 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-400/55 text-sky-200 text-xs font-black shadow-[0_0_16px_rgba(56,189,248,0.3)]"
         >
           <Snowflake size={13} className="play-spin-slow" />
-          Tempo Congelado (+10s)
+          Tempo Congelado (+{eff.freezeSeconds}s)
         </motion.span>
       )}
       {shieldActive && (
@@ -1875,7 +1956,7 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           animate={{ scale: 1, opacity: 1 }}
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-yellow-500/20 border border-yellow-400/60 text-yellow-200 text-xs font-black shadow-[0_0_16px_rgba(250,204,21,0.28)]"
         >
-          <Zap size={13} /> Turbo 2x ({turboRemaining}/3)
+          <Zap size={13} /> Turbo 2x ({turboRemaining}/{eff.turboHits})
         </motion.span>
       )}
       {maxBetActive && (
@@ -1884,7 +1965,7 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           animate={{ scale: 1, opacity: 1 }}
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/70 text-amber-100 text-xs font-black shadow-[0_0_18px_rgba(245,158,11,0.36)]"
         >
-          <Target size={13} /> Aposta Máxima 2× (Dobro ou Nada)
+          <Target size={13} /> Aposta Máxima {formatBonusMultiplierLabel(eff.apostaMaximaBonusPct)} (Dobro ou Nada)
         </motion.span>
       )}
       {lightningReflexActive && (
@@ -1893,7 +1974,7 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           animate={{ scale: 1, opacity: 1 }}
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/25 border border-indigo-300/65 text-indigo-100 text-xs font-black shadow-[0_0_16px_rgba(129,140,248,0.32)]"
         >
-          <Timer size={13} /> Reflexo +45 Travado
+          <Timer size={13} /> Reflexo +{eff.reflexoPoints} Travado
         </motion.span>
       )}
       {fenixActive && (
@@ -1912,7 +1993,7 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/25 border border-purple-300/75 text-purple-100 text-xs font-black shadow-[0_0_18px_rgba(168,85,247,0.42)]"
         >
           <span>🎯</span>
-          <span>Dupla Escolha ({Math.min(2, doubleChoicePickedCount)}/2 • 60% pts)</span>
+          <span>Dupla Escolha ({Math.min(2, doubleChoicePickedCount)}/2 • {eff.duplaEscolhaPct}% pts)</span>
         </motion.span>
       )}
       {showTimeBombChip && timeBombState && (
@@ -1928,8 +2009,8 @@ export const ActiveBuffChips: React.FC<QuestionAuraLayerProps> = ({
           <span>{timeBombState.status === 'detonated' ? '💥' : '💣'}</span>
           <span>
             {timeBombState.status === 'detonated'
-              ? 'Bomba Detonada! (+300 pts)'
-              : `Bomba Relógio ${timeBombState.hits}/3 seguidos (+300 pts)`}
+              ? `Bomba Detonada! (+${bombPoints} pts)`
+              : `Bomba Relógio ${timeBombState.hits}/${bombTarget} seguidos (+${bombPoints} pts)`}
           </span>
         </motion.span>
       )}
@@ -2157,6 +2238,8 @@ interface HeroTimerBarProps {
   maxTime: number
   bonusMaxTime?: number
   freezeActive?: boolean
+  freezeSeconds?: number
+  reflexoPoints?: number
   powerAnimationPaused?: boolean
   lightningReflexActive?: boolean
   isRevealed?: boolean
@@ -2167,6 +2250,8 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
   maxTime,
   bonusMaxTime,
   freezeActive = false,
+  freezeSeconds = 10,
+  reflexoPoints = 45,
   powerAnimationPaused = false,
   lightningReflexActive = false,
   isRevealed = false,
@@ -2210,7 +2295,7 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
           ? { label: '⏱️ Tempo Esgotado', cls: 'bg-rose-500/30 border-rose-400/70 text-rose-100' }
           : lightningReflexActive
             ? {
-                label: '🌩️ +45 Bônus Travado',
+                label: `🌩️ +${reflexoPoints} Bônus Travado`,
                 cls: 'bg-indigo-500/30 border-indigo-300/70 text-indigo-100 shadow-[0_0_16px_rgba(129,140,248,0.45)]',
               }
             : isCritical
@@ -2347,7 +2432,7 @@ export const HeroTimerBar: React.FC<HeroTimerBarProps> = ({
               {isRevealed
                 ? 'Confira o gráfico de acertos e a explicação abaixo'
                 : freezeActive
-                  ? 'Pausa criogênica ativa (+10s extras)'
+                  ? `Pausa criogênica ativa (+${freezeSeconds}s extras)`
                   : isAnimPaused
                     ? 'Poder em animação — relógio pausado'
                     : isExpired

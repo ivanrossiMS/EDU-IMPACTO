@@ -25,6 +25,13 @@ import {
 } from './questionReadability'
 import { pickUnderrepresentedSubtopics } from './curriculumCatalog'
 import {
+  calibrateMatchDifficultyAndGrade,
+  computeBayesianStudentAbility,
+  normalizePlayDifficulty,
+  type BayesianAbilityEstimate,
+  type ParticipantCalibrationInput,
+} from './matchCalibration'
+import {
   getSafeGradeCycleBounds,
   gradeToYear,
   isNearDuplicateQuestion,
@@ -522,30 +529,110 @@ function normalizeBankRows(data: any[]): BankQuestionCandidate[] {
   })
 }
 
+async function fetchDifficultyMatchedSupplement(params: {
+  sb: any
+  theme: PlayTheme
+  bounds: { min: number; max: number }
+  difficulty: PlayDifficulty
+  cleanTopic: string
+}): Promise<BankQuestionCandidate[]> {
+  const { sb, theme, bounds, difficulty, cleanTopic } = params
+  const runSupplemental = async (selectCols: string, useCalibratedCol: boolean) => {
+    let q = sb
+      .from('play_question_bank')
+      .select(selectCols)
+      .eq('is_active', true)
+      .lte('grade_min', bounds.max)
+      .gte('grade_max', bounds.min)
+      .order('usage_count', { ascending: true })
+      .order('created_at', { ascending: false })
+      .limit(120)
+
+    if (useCalibratedCol) {
+      q = q.or(`calibrated_difficulty.eq.${difficulty},and(calibrated_difficulty.is.null,difficulty.eq.${difficulty})`)
+    } else {
+      q = q.eq('difficulty', difficulty)
+    }
+
+    if (theme === 'simulados') {
+      q = q.or('theme.eq.simulados,origin.eq.simulados,origin.eq.manual,origin.eq.teacher')
+    } else if (theme === 'aleatorio') {
+      q = q.neq('theme', 'simulados').neq('origin', 'simulados').is('simulado_questao_id', null)
+    } else {
+      q = q.eq('theme', theme)
+    }
+
+    const topicTokens = tokenizeTopic(cleanTopic)
+    if (topicTokens.length > 0) {
+      const primaryTok = topicTokens.reduce((a, b) => (b.length > a.length ? b : a), topicTokens[0])
+      const safeTok = primaryTok.replace(/[,%()]/g, '')
+      if (safeTok) {
+        q = q.or(
+          `subtopic.ilike.%${safeTok}%,disciplina_nome.ilike.%${safeTok}%,question_text.ilike.%${safeTok}%`
+        )
+      }
+    }
+    return q
+  }
+
+  let res = await runSupplemental(EXTENDED_BANK_SELECT, true)
+  if (res.error) {
+    res = await runSupplemental(BASE_BANK_SELECT, false)
+  }
+  const rows = normalizeBankRows(res.data || [])
+  return theme === 'aleatorio' ? rows.filter(r => !isSimuladoQuestionRow(r)) : rows
+}
+
+function mergePoolRows(
+  primary: BankQuestionCandidate[],
+  supplement: BankQuestionCandidate[]
+): BankQuestionCandidate[] {
+  if (supplement.length === 0) return primary
+  const seen = new Set(primary.map(r => r.id))
+  const merged = [...primary]
+  for (const row of supplement) {
+    if (!seen.has(row.id)) {
+      seen.add(row.id)
+      merged.push(row)
+    }
+  }
+  return merged
+}
+
 async function fetchCandidatePoolFromBank(params: {
   sb: any
   theme: PlayTheme
   gradeYear: number
+  difficulty?: PlayDifficulty
   topic?: string
   playerId?: string
 }): Promise<BankQuestionCandidate[]> {
-  const { sb, theme, gradeYear, topic, playerId } = params
+  const { sb, theme, gradeYear, difficulty, topic, playerId } = params
   const bounds = getSafeGradeCycleBounds(gradeYear)
   const cleanTopic = String(topic || '').trim()
+
+  const supplementPromise =
+    difficulty === 'easy' || difficulty === 'hard'
+      ? fetchDifficultyMatchedSupplement({ sb, theme, bounds, difficulty, cleanTopic }).catch(() => [])
+      : Promise.resolve([])
 
   // Prefer per-student SQL RPC (unseen + due review first, avoiding global 400-row starvation)
   if (!cleanTopic && playerId) {
     try {
-      const { data: rpcRows, error: rpcErr } = await sb.rpc('get_play_candidate_pool', {
-        p_player_id: playerId,
-        p_theme: theme,
-        p_grade_min: bounds.min,
-        p_grade_max: bounds.max,
-        p_limit: 300,
-      })
+      const [{ data: rpcRows, error: rpcErr }, supplement] = await Promise.all([
+        sb.rpc('get_play_candidate_pool', {
+          p_player_id: playerId,
+          p_theme: theme,
+          p_grade_min: bounds.min,
+          p_grade_max: bounds.max,
+          p_limit: 300,
+        }),
+        supplementPromise,
+      ])
       if (!rpcErr && Array.isArray(rpcRows)) {
         const rows = normalizeBankRows(rpcRows)
-        return theme === 'aleatorio' ? rows.filter(r => !isSimuladoQuestionRow(r)) : rows
+        const filtered = theme === 'aleatorio' ? rows.filter(r => !isSimuladoQuestionRow(r)) : rows
+        return mergePoolRows(filtered, supplement)
       }
     } catch {
       // Fallback below if migration RPC is not yet installed
@@ -585,12 +672,16 @@ async function fetchCandidatePoolFromBank(params: {
     return qbQuery
   }
 
-  let res = await runDirectQuery(EXTENDED_BANK_SELECT)
-  if (res.error) {
-    res = await runDirectQuery(BASE_BANK_SELECT)
-  }
+  const [directRes, supplement] = await Promise.all([
+    (async () => {
+      let r = await runDirectQuery(EXTENDED_BANK_SELECT)
+      if (r.error) r = await runDirectQuery(BASE_BANK_SELECT)
+      return r
+    })(),
+    supplementPromise,
+  ])
 
-  return normalizeBankRows(res.data || [])
+  return mergePoolRows(normalizeBankRows(directRes.data || []), supplement)
 }
 
 async function fetchCombinedAntiRepetitionHistory(params: {
@@ -1440,6 +1531,79 @@ async function markQuestionsServed(params: {
   )
 }
 
+async function fetchParticipantBayesianAbilities(params: {
+  sb: any
+  playerIds: string[]
+  theme: PlayTheme
+}): Promise<Map<string, BayesianAbilityEstimate>> {
+  const { sb, playerIds, theme } = params
+  const uniqueIds = Array.from(new Set(playerIds.filter(Boolean))).slice(0, 60)
+  const result = new Map<string, BayesianAbilityEstimate>()
+  if (uniqueIds.length === 0) return result
+
+  try {
+    const { data: rows } = await sb
+      .from('play_student_question_history')
+      .select('player_id, question_id, theme, was_correct, seen_at')
+      .in('player_id', uniqueIds)
+      .not('was_correct', 'is', null)
+      .order('seen_at', { ascending: false })
+      .limit(Math.min(1200, uniqueIds.length * 30))
+
+    const allRows = Array.isArray(rows) ? rows : []
+    const qIds = Array.from(
+      new Set(allRows.map((r: any) => r?.question_id).filter(Boolean).map(String))
+    ).slice(0, 300)
+
+    const diffMap = new Map<string, PlayDifficulty>()
+    if (qIds.length > 0) {
+      const { data: qRows } = await sb
+        .from('play_question_bank')
+        .select('id, difficulty, calibrated_difficulty')
+        .in('id', qIds)
+      for (const qr of qRows || []) {
+        const d = qr.calibrated_difficulty || qr.difficulty
+        if (d === 'easy' || d === 'medium' || d === 'hard') {
+          diffMap.set(String(qr.id), d)
+        }
+      }
+    }
+
+    const byPlayer = new Map<string, typeof allRows>()
+    for (const r of allRows) {
+      const pid = String(r.player_id || '')
+      if (!pid) continue
+      const bucket = byPlayer.get(pid) || []
+      // Prefer same-theme observations first when available, keeping others as secondary signal
+      if (theme === 'aleatorio' || r.theme === theme || bucket.length < 15) {
+        bucket.push(r)
+        byPlayer.set(pid, bucket)
+      }
+    }
+
+    const nowMs = Date.now()
+    for (const pid of uniqueIds) {
+      const pRows = byPlayer.get(pid) || []
+      const themedRows =
+        theme !== 'aleatorio' ? pRows.filter((r: any) => r.theme === theme) : pRows
+      const sourceRows = themedRows.length >= 5 ? themedRows : pRows
+      const ability = computeBayesianStudentAbility(
+        sourceRows.map((r: any) => ({
+          wasCorrect: r.was_correct === true ? true : r.was_correct === false ? false : null,
+          difficulty: diffMap.get(String(r.question_id)) || 'medium',
+          seenAtMs: r.seen_at ? new Date(r.seen_at).getTime() : nowMs,
+        })),
+        nowMs
+      )
+      result.set(pid, ability)
+    }
+  } catch {
+    // Non-blocking: falls back to neutral Beta prior (0.60)
+  }
+
+  return result
+}
+
 export async function getQuestionsForMatch(params: {
   theme: PlayTheme
   difficulty: PlayDifficulty
@@ -1448,6 +1612,10 @@ export async function getQuestionsForMatch(params: {
   playerIds?: string[]
   grade?: string
   participantGrades?: string
+  participantGradeContexts?: Array<{ playerId: string; gradeYear: number; isEarlyChildhood?: boolean }>
+  gradeGap?: number
+  autoBalance?: boolean
+  strictGradeMatch?: boolean
   includeSimulados?: boolean
   topic?: string
   mode?: 'solo' | 'challenge' | '1v1' | '2v2' | 'classroom'
@@ -1455,32 +1623,32 @@ export async function getQuestionsForMatch(params: {
 }): Promise<PlayQuestionFull[]> {
   const startMs = Date.now()
   const sb = getAdminClient()
+  const requestedDifficulty = normalizePlayDifficulty(params.difficulty)
   const parsedGrade = parseGradeContext(params.grade || params.turmaNome)
   const gradeYear = parsedGrade.year
   const cleanTopic = String(params.topic || '').trim()
 
-  // 1. Adaptive difficulty check based on per-theme accuracy (only for student solo/1v1/duel)
-  let effectiveDifficulty = params.difficulty
-  if (params.mode !== 'classroom') {
-    effectiveDifficulty = await resolveThemedAdaptiveDifficulty({
-      sb,
-      playerId: params.playerId,
-      theme: params.theme,
-      baseDifficulty: params.difficulty,
-    })
-  }
+  const targetPlayerIds = Array.from(
+    new Set(
+      (params.mode === 'classroom'
+        ? params.playerIds || []
+        : [params.playerId, ...(params.playerIds || [])]
+      ).filter(Boolean)
+    )
+  )
 
-  // 2. Load candidate pool & anti-repetition history in parallel
-  const targetPlayerIds =
-    params.mode === 'classroom'
-      ? []
-      : [params.playerId, ...(params.playerIds || [])].filter(Boolean)
+  const abilityTargetIds =
+    params.autoBalance === false && params.mode !== 'classroom'
+      ? [params.playerId].filter(Boolean)
+      : targetPlayerIds
 
-  const [pool, historyRes] = await Promise.all([
+  // 1. Load candidate pool, anti-repetition history, and Bayesian abilities in parallel
+  const [pool, historyRes, abilityMap] = await Promise.all([
     fetchCandidatePoolFromBank({
       sb,
       theme: params.theme,
       gradeYear,
+      difficulty: requestedDifficulty,
       topic: cleanTopic,
       playerId: params.mode === 'classroom' ? undefined : params.playerId,
     }),
@@ -1491,7 +1659,45 @@ export async function getQuestionsForMatch(params: {
       turmaNome: params.turmaNome,
       hostPlayerId: params.playerId,
     }),
+    fetchParticipantBayesianAbilities({
+      sb,
+      playerIds: abilityTargetIds,
+      theme: params.theme,
+    }),
   ])
+
+  const creatorAbility = abilityMap.get(params.playerId) || {
+    theta: 0.6,
+    confidence: 0,
+    effectiveSamples: 0,
+  }
+  const participantCalibInputs: ParticipantCalibrationInput[] =
+    params.participantGradeContexts && params.participantGradeContexts.length > 0
+      ? params.participantGradeContexts.map(pc => ({
+          playerId: pc.playerId,
+          gradeYear: pc.gradeYear,
+          isEarlyChildhood: pc.isEarlyChildhood,
+          ability: abilityMap.get(pc.playerId) || { theta: 0.6, confidence: 0, effectiveSamples: 0 },
+        }))
+      : abilityTargetIds.map(pid => ({
+          playerId: pid,
+          gradeYear,
+          isEarlyChildhood: parsedGrade.isEarlyChildhood,
+          ability: abilityMap.get(pid) || { theta: 0.6, confidence: 0, effectiveSamples: 0 },
+        }))
+
+  const calibration = calibrateMatchDifficultyAndGrade({
+    mode: params.mode,
+    autoBalance: Boolean(params.autoBalance),
+    baseDifficulty: requestedDifficulty,
+    anchorGradeYear: gradeYear,
+    gradeGap: params.gradeGap ?? 0,
+    creatorAbility,
+    participants: participantCalibInputs,
+  })
+  const effectiveDifficulty = calibration.effectiveDifficulty
+  const strictGradeMatch = params.strictGradeMatch ?? calibration.strictGradeMatch
+  const strictDifficultyMatch = effectiveDifficulty === 'easy' || effectiveDifficulty === 'hard'
 
   const existingFingerprints = new Set<string>()
   const existingTokenSets: Array<Set<string>> = []
@@ -1517,11 +1723,14 @@ export async function getQuestionsForMatch(params: {
     if (toks.size >= 4) existingTokenSets.push(toks)
   }
 
-  // 3. DB-first selection with spaced repetition, 80/20 review budget & concept diversity
+  // 2. DB-first selection with spaced repetition, Bayesian difficulty alignment, strict grade/difficulty match & concept diversity
   const selection = selectQuestionsFromPool({
     candidates: pool,
     theme: params.theme,
     effectiveDifficulty,
+    targetDifficultyScore: calibration.targetDifficultyScore,
+    strictGradeMatch,
+    strictDifficultyMatch,
     gradeYear,
     count: params.count,
     historyByQuestionId: historyRes.historyByQuestionId,
@@ -1622,6 +1831,9 @@ export async function getQuestionsForMatch(params: {
       candidates: pool.filter(p => !selectedRows.some(s => s.id === p.id)),
       theme: params.theme,
       effectiveDifficulty,
+      targetDifficultyScore: calibration.targetDifficultyScore,
+      strictGradeMatch,
+      strictDifficultyMatch,
       gradeYear,
       count: params.count - selectedRows.length,
       historyByQuestionId: historyRes.historyByQuestionId,
@@ -1679,6 +1891,12 @@ export async function getQuestionsForMatch(params: {
             ),
             theme: params.theme,
             mode: params.mode || 'match',
+            autoBalance: Boolean(params.autoBalance),
+            gradeYear,
+            requestedDifficulty,
+            targetDifficultyScore: calibration.targetDifficultyScore,
+            effectiveDifficulty,
+            anchorAbility: calibration.anchorAbility,
           }),
           player_id: params.playerId || null,
         })

@@ -11,6 +11,13 @@ import {
   getEffectiveActivePowerCost,
   type PassiveMatchRuntimeState,
 } from '@/lib/impacto-play/passivePowers'
+import {
+  formatBonusMultiplierLabel,
+  getActivePowerDynamicCopy,
+  normalizePowerEffects,
+  type PassivePowerEffectsConfig,
+  type PlayPowerEffectsConfig,
+} from '@/lib/impacto-play/powerEffects'
 
 interface PowerDeckProps {
   energy: number
@@ -26,6 +33,8 @@ interface PowerDeckProps {
   allowedPowerIds?: PlayPowerType[]
   maxPowersPerMatch?: number
   powerCosts?: Partial<Record<PlayPowerType, number>>
+  powerEffects?: Partial<PlayPowerEffectsConfig>
+  passivePowerEffects?: Partial<PassivePowerEffectsConfig>
   variant?: 'rail' | 'bar'
   onActivate: (powerId: PlayPowerType) => void
 }
@@ -404,9 +413,15 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
   allowedPowerIds = DEFAULT_ORDER,
   maxPowersPerMatch,
   powerCosts,
+  powerEffects,
+  passivePowerEffects,
   variant = 'bar',
   onActivate,
 }) => {
+  const normalizedPowerEffects = useMemo(
+    () => normalizePowerEffects(powerEffects),
+    [powerEffects]
+  )
   const reducedMotion = Boolean(useReducedMotion())
   const effectivePassiveState = passiveState || createInitialPassiveMatchState()
   const effectiveMaxPowers =
@@ -507,17 +522,22 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
   )
 
   const openDrawer = useCallback(() => {
+    if (disabledAll) return
     const dialog = drawerRef.current
     if (!dialog || dialog.open) return
     dialog.showModal()
     setDrawerOpen(true)
-  }, [])
+  }, [disabledAll])
 
   const closeDrawer = useCallback(() => {
     const dialog = drawerRef.current
     if (!dialog || !dialog.open) return
     dialog.close()
   }, [])
+
+  useEffect(() => {
+    if (disabledAll) closeDrawer()
+  }, [disabledAll, closeDrawer])
 
   useEffect(() => {
     const dialog = drawerRef.current
@@ -585,7 +605,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
       const bombNotEnoughQuestions =
         pid === 'bomba_relogio' &&
         typeof remainingQuestions === 'number' &&
-        remainingQuestions < 3
+        remainingQuestions < normalizedPowerEffects.bombaRelogioTarget
       const duplaNotEnoughOptions =
         pid === 'dupla_escolha' &&
         typeof availableOptionsCount === 'number' &&
@@ -603,6 +623,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
         powerId: pid,
         state: effectivePassiveState,
         powerCosts,
+        passiveEffects: passivePowerEffects,
       })
       const effectiveCost = pricing.cost
       const isFreeGrant = pricing.source === 'free_grant'
@@ -619,8 +640,9 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
         bombNotEnoughQuestions ||
         duplaNotEnoughOptions ||
         conflictWithMaxBet
+      const dynamicCopy = getActivePowerDynamicCopy(pid, normalizedPowerEffects)
       return {
-        p,
+        p: dynamicCopy ? { ...p, ...dynamicCopy } : p,
         isUsed: isUsed && !isFreeGrant,
         isActive,
         enoughEnergy,
@@ -635,7 +657,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
         isKrakenDiscount,
       }
     },
-    [activePowers, availableOptionsCount, disabledAll, effectivePassiveState, energy, fenixEligible, hasReserve, limitReached, powerCosts, remainingQuestions, usedPowers]
+    [activePowers, availableOptionsCount, disabledAll, effectivePassiveState, energy, fenixEligible, hasReserve, limitReached, normalizedPowerEffects, passivePowerEffects, powerCosts, remainingQuestions, usedPowers]
   )
 
   if (allowedPowerIds.length === 0) {
@@ -699,10 +721,11 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
   const powersDrawerButton = (
     <button
       type="button"
+      disabled={disabledAll}
       onClick={openDrawer}
       aria-expanded={drawerOpen}
       aria-label="Abrir detalhes dos poderes"
-      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-gradient-to-r from-cyan-500/15 to-violet-500/15 hover:from-cyan-500/25 hover:to-violet-500/25 border border-cyan-300/30 text-cyan-100 transition-all cursor-pointer shadow-sm shrink-0"
+      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-gradient-to-r from-cyan-500/15 to-violet-500/15 hover:from-cyan-500/25 hover:to-violet-500/25 border border-cyan-300/30 text-cyan-100 transition-all cursor-pointer shadow-sm shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
     >
       <Sparkles size={10} className="text-cyan-300" />
       <span>Poderes</span>
@@ -794,7 +817,10 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                   isZeusFree,
                   isKrakenDiscount,
                 } = getPowerState(pid)
-                const shortLabel = SHORT_LABELS[pid] ?? p.label
+                const shortLabel =
+                  pid === 'aposta_maxima'
+                    ? `Aposta ${formatBonusMultiplierLabel(normalizedPowerEffects.apostaMaximaBonusPct)}`
+                    : SHORT_LABELS[pid] ?? p.label
                 const waitingForEnergy =
                   !isUsed &&
                   !disabledAll &&
@@ -806,7 +832,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                 const artworkMuted =
                   isUsed || disabledAll || fenixNotReady || bombNotEnoughQuestions || duplaNotEnoughOptions || conflictWithMaxBet
                 const hintSuffix = bombNotEnoughQuestions
-                  ? ' (requer 3+ questões restantes)'
+                  ? ` (requer ${normalizedPowerEffects.bombaRelogioTarget}+ questões restantes)`
                   : duplaNotEnoughOptions
                     ? ' (requer 2+ alternativas disponíveis)'
                     : fenixNotReady
@@ -818,7 +844,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                           : isZeusFree
                             ? ' (Zeus: custo 0⚡!)'
                             : isKrakenDiscount
-                              ? ` (Kraken: -1⚡ → ${effectiveCost}⚡)`
+                              ? ` (Kraken: -${passivePowerEffects?.krakenDiscountEnergy ?? 1}⚡ → ${effectiveCost}⚡)`
                               : pid === 'fenix' && fenixRestoreStreak >= 2
                                 ? ` (restaura combo ${fenixRestoreStreak}×)`
                                 : ''
@@ -996,7 +1022,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
               const artworkMuted =
                 isUsed || disabledAll || fenixNotReady || bombNotEnoughQuestions || duplaNotEnoughOptions || conflictWithMaxBet
               const extraDesc = bombNotEnoughQuestions
-                ? 'Requer 3+ questões restantes'
+                ? `Requer ${normalizedPowerEffects.bombaRelogioTarget}+ questões restantes`
                 : duplaNotEnoughOptions
                   ? 'Requer 2+ opções livres'
                   : fenixNotReady
@@ -1008,7 +1034,7 @@ export const PowerDeck: React.FC<PowerDeckProps> = ({
                         : isZeusFree
                           ? '⚡ Zeus: custo 0⚡!'
                           : isKrakenDiscount
-                            ? `🐙 Kraken: ${effectiveCost}⚡ (-1⚡)`
+                            ? `🐙 Kraken: ${effectiveCost}⚡ (-${passivePowerEffects?.krakenDiscountEnergy ?? 1}⚡)`
                             : pid === 'fenix' && fenixRestoreStreak >= 2
                               ? `Restaura combo ${fenixRestoreStreak}×!`
                               : p.shortDesc

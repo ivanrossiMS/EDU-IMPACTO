@@ -4,6 +4,18 @@ import React from 'react'
 import { Bell, Clock, Eye, Lock, Minus, Moon, Plus, RotateCcw, ShieldCheck, Sliders, Sparkles, Swords, Timer, Trophy, Tv, Users, Zap } from 'lucide-react'
 import { ALL_PLAY_POWER_IDS, sortPowersByEnergy } from '@/lib/impacto-play/powerConfig'
 import { PASSIVE_POWERS_LIST, type PassivePowerId } from '@/lib/impacto-play/passivePowers'
+import {
+  PASSIVE_POWER_EFFECT_BOUNDS,
+  POWER_EFFECT_BOUNDS,
+  createDefaultPassivePowerEffects,
+  createDefaultPowerEffects,
+  getActivePowerDynamicCopy,
+  getPassivePowerDynamicCopy,
+  normalizePassivePowerEffects,
+  normalizePowerEffects,
+  type PassivePowerEffectsConfig,
+  type PlayPowerEffectsConfig,
+} from '@/lib/impacto-play/powerEffects'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import {
   DEFAULT_EQUIPPED_STICKERS,
@@ -213,6 +225,151 @@ const AnimationDurationCard: React.FC<AnimationDurationCardProps> = ({
   )
 }
 
+interface EffectStepperFieldProps {
+  id: string
+  label: string
+  unit: string
+  value: number
+  defaultValue: number
+  min: number
+  max: number
+  step: number
+  accent: 'cyan' | 'amber'
+  disabled?: boolean
+  onChange: (nextValue: number) => void
+}
+
+const EffectStepperField: React.FC<EffectStepperFieldProps> = ({
+  id,
+  label,
+  unit,
+  value,
+  defaultValue,
+  min,
+  max,
+  step,
+  accent,
+  disabled = false,
+  onChange,
+}) => {
+  const isModified = value !== defaultValue
+  const borderAccent = accent === 'amber' ? 'border-amber-400/35 text-amber-200' : 'border-cyan-400/35 text-cyan-200'
+  const resetAccent = accent === 'amber' ? 'text-amber-300 hover:text-amber-200' : 'text-cyan-300 hover:text-cyan-200'
+
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <label
+        htmlFor={id}
+        className="text-[10px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1 min-w-0"
+      >
+        <span className="truncate">{label}</span>
+        {isModified && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(defaultValue)}
+            title={`Restaurar padrão (${defaultValue} ${unit})`}
+            aria-label={`Restaurar ${label} para ${defaultValue} ${unit}`}
+            className={cn(resetAccent, 'cursor-pointer shrink-0 disabled:opacity-40')}
+          >
+            <RotateCcw size={10} />
+          </button>
+        )}
+      </label>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          disabled={disabled || value <= min}
+          onClick={() => onChange(value - step)}
+          aria-label={`Diminuir ${label}`}
+          className="w-6 h-6 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+        >
+          <Minus size={11} />
+        </button>
+        <div className="flex items-center gap-1">
+          <input
+            id={id}
+            type="number"
+            min={min}
+            max={max}
+            step={step}
+            disabled={disabled}
+            value={value}
+            onChange={e => {
+              const v = Number(e.target.value)
+              if (Number.isFinite(v)) onChange(v)
+            }}
+            className={cn(
+              'w-14 h-6 rounded-lg bg-slate-950/95 border px-1 text-center text-[11px] font-black tabular-nums disabled:opacity-45',
+              borderAccent
+            )}
+          />
+          <span className="text-[10px] font-bold text-slate-400 whitespace-nowrap min-w-[2.2rem]">
+            {unit}
+          </span>
+        </div>
+        <button
+          type="button"
+          disabled={disabled || value >= max}
+          onClick={() => onChange(value + step)}
+          aria-label={`Aumentar ${label}`}
+          className="w-6 h-6 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+        >
+          <Plus size={11} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+const ACTIVE_POWER_EFFECT_FIELDS: Partial<
+  Record<PlayPowerType, Array<{ key: keyof PlayPowerEffectsConfig; label: string; unit: string }>>
+> = {
+  turbo: [{ key: 'turboHits', label: 'Acertos 2×', unit: 'acertos' }],
+  reflexo_relampago: [{ key: 'reflexoPoints', label: 'Rapidez', unit: 'pts' }],
+  freeze: [{ key: 'freezeSeconds', label: 'Congelar', unit: 's' }],
+  queima: [{ key: 'supernovaBonusPct', label: 'Bônus', unit: '%' }],
+  eliminate: [{ key: 'eliminateCount', label: 'Remover', unit: 'erradas' }],
+  dupla_escolha: [{ key: 'duplaEscolhaPct', label: 'Pontos', unit: '%' }],
+  bomba_relogio: [
+    { key: 'bombaRelogioTarget', label: 'Seguidos', unit: 'acertos' },
+    { key: 'bombaRelogioPoints', label: 'Prêmio', unit: 'pts' },
+  ],
+  aposta_maxima: [{ key: 'apostaMaximaBonusPct', label: 'Bônus', unit: '%' }],
+}
+
+const PASSIVE_POWER_EFFECT_FIELDS: Partial<
+  Record<PassivePowerId, Array<{ key: keyof PassivePowerEffectsConfig; label: string; unit: string }>>
+> = {
+  zeus: [{ key: 'zeusStreakTarget', label: 'A cada', unit: 'acertos' }],
+  poseidon: [{ key: 'poseidonCorrectTarget', label: 'A cada', unit: 'acertos' }],
+  fenix_passiva: [{ key: 'fenixWrongStreakTarget', label: 'Após', unit: 'erros' }],
+  dragao_ancestral: [{ key: 'dragaoAncestralBonusPct', label: 'Bônus', unit: '%' }],
+  cronos: [{ key: 'cronosTimeBonusPct', label: 'Tempo +', unit: '%' }],
+  midas: [{ key: 'midasBonusPct', label: 'Pts/🪙 +', unit: '%' }],
+  horus: [{ key: 'horusIntervalQuestions', label: 'A cada', unit: 'questões' }],
+  thor: [
+    { key: 'thorCorrectTarget', label: 'A cada', unit: 'acertos' },
+    { key: 'thorEnergyGain', label: 'Descarga', unit: '⚡' },
+  ],
+  aquiles: [{ key: 'aquilesBonusPct', label: 'Bônus', unit: '%' }],
+  entidade_quantica: [{ key: 'entidadeQuanticaChancePct', label: 'Chance 2×', unit: '%' }],
+  big_bang: [
+    { key: 'bigBangMinAccuracyPct', label: 'Mínimo', unit: '%' },
+    { key: 'bigBangEnergyGain', label: 'Energia', unit: '⚡' },
+    { key: 'bigBangBonusPoints', label: 'Prêmio', unit: 'pts' },
+  ],
+  zero_absoluto: [{ key: 'zeroAbsolutoSeconds', label: 'Congelado', unit: 's' }],
+  kraken: [
+    { key: 'krakenCorrectTarget', label: 'A cada', unit: 'acertos' },
+    { key: 'krakenDiscountCharges', label: 'Duração', unit: 'poderes' },
+    { key: 'krakenDiscountEnergy', label: 'Desconto', unit: '⚡' },
+  ],
+  merlin: [{ key: 'merlinDistinctPowersTarget', label: 'A cada', unit: 'poderes' }],
+  tesouro_pirata: [{ key: 'tesouroPirataTarget', label: 'Sequência', unit: 'acertos' }],
+}
+
 interface RulesAndModesTabProps {
   config: ImpactoPlayConfig
   onChange: (updater: (prev: ImpactoPlayConfig) => ImpactoPlayConfig) => void
@@ -278,6 +435,43 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
   const hasCustomPassivePrices = PASSIVE_POWERS_LIST.some(
     p => getPassivePrice(p.id, p.priceCoins) !== p.priceCoins
   )
+
+  const powerEffects = normalizePowerEffects(rules.powerEffects)
+  const defaultPowerEffects = createDefaultPowerEffects()
+  const updatePowerEffect = <K extends keyof PlayPowerEffectsConfig>(key: K, nextVal: number) => {
+    const b = POWER_EFFECT_BOUNDS[key]
+    const clamped = Math.min(
+      b.max,
+      Math.max(b.min, Math.round(Number.isFinite(nextVal) ? nextVal : b.defaultValue))
+    )
+    updateRule('powerEffects', {
+      ...powerEffects,
+      [key]: clamped,
+    })
+  }
+  const hasCustomPowerEffects = (
+    Object.keys(defaultPowerEffects) as Array<keyof PlayPowerEffectsConfig>
+  ).some(k => powerEffects[k] !== defaultPowerEffects[k])
+
+  const passivePowerEffects = normalizePassivePowerEffects(rules.passivePowerEffects)
+  const defaultPassivePowerEffects = createDefaultPassivePowerEffects()
+  const updatePassivePowerEffect = <K extends keyof PassivePowerEffectsConfig>(
+    key: K,
+    nextVal: number
+  ) => {
+    const b = PASSIVE_POWER_EFFECT_BOUNDS[key]
+    const clamped = Math.min(
+      b.max,
+      Math.max(b.min, Math.round(Number.isFinite(nextVal) ? nextVal : b.defaultValue))
+    )
+    updateRule('passivePowerEffects', {
+      ...passivePowerEffects,
+      [key]: clamped,
+    })
+  }
+  const hasCustomPassivePowerEffects = (
+    Object.keys(defaultPassivePowerEffects) as Array<keyof PassivePowerEffectsConfig>
+  ).some(k => passivePowerEffects[k] !== defaultPassivePowerEffects[k])
 
   const maxStickers =
     typeof rules.maxEquippedStickers === 'number' && Number.isFinite(rules.maxEquippedStickers)
@@ -457,16 +651,28 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             </button>
           </div>
 
-          {hasCustomPowerCosts && (
-            <button
-              type="button"
-              onClick={() => updateRule('powerCosts', createDefaultPowerCosts())}
-              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-black text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw size={12} />
-              <span>Restaurar Energias Padrão</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {hasCustomPowerCosts && (
+              <button
+                type="button"
+                onClick={() => updateRule('powerCosts', createDefaultPowerCosts())}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-black text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw size={12} />
+                <span>Restaurar Energias Padrão</span>
+              </button>
+            )}
+            {hasCustomPowerEffects && (
+              <button
+                type="button"
+                onClick={() => updateRule('powerEffects', createDefaultPowerEffects())}
+                className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-xs font-black text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw size={12} />
+                <span>Restaurar Efeitos Padrão</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
@@ -475,6 +681,8 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             const selected = rules.allowedPowers.includes(pid)
             const cost = getPowerCost(pid)
             const isModified = cost !== p.cost
+            const dynamicCopy = getActivePowerDynamicCopy(pid, powerEffects)
+            const effectFields = ACTIVE_POWER_EFFECT_FIELDS[pid] || []
             return (
               <div
                 key={pid}
@@ -507,10 +715,36 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                       {selected && rules.allowStudentPowers ? 'Ativo' : 'Off'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-300 mt-1 leading-snug">{p.shortDesc}</p>
+                  <p className="text-[11px] text-slate-300 mt-1 leading-snug">
+                    {dynamicCopy?.shortDesc || p.shortDesc}
+                  </p>
                 </button>
 
-                <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  {effectFields.length > 0 && (
+                    <div className="space-y-1.5 pb-1.5 border-b border-white/10">
+                      {effectFields.map(field => {
+                        const bound = POWER_EFFECT_BOUNDS[field.key]
+                        return (
+                          <EffectStepperField
+                            key={field.key}
+                            id={`play-power-effect-${pid}-${field.key}`}
+                            label={field.label}
+                            unit={field.unit}
+                            value={powerEffects[field.key]}
+                            defaultValue={bound.defaultValue}
+                            min={bound.min}
+                            max={bound.max}
+                            step={bound.step}
+                            accent="cyan"
+                            onChange={val => updatePowerEffect(field.key, val)}
+                          />
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor={`play-power-cost-${pid}`}
                     className="text-[10px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1"
@@ -565,6 +799,7 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                     >
                       <Plus size={12} />
                     </button>
+                  </div>
                   </div>
                 </div>
               </div>
@@ -897,26 +1132,38 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
           onChangeMs={nextMs => updateRule('passiveAnimationDurationMs', nextMs)}
         />
 
-        {/* Editable values of all Legendary Passive Powers */}
+        {/* Editable values & effects of all Legendary Passive Powers */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[11px] text-slate-300">
-            Edite abaixo o valor base em moedas (<strong className="text-amber-300">🪙</strong>) de cada poder passivo na Loja de Capivaras.
+            Edite abaixo os parâmetros de efeito e o valor base em moedas (<strong className="text-amber-300">🪙</strong>) de cada poder passivo na Loja de Capivaras.
             {config.shopPriceAdjustPct !== 0 && (
               <span className="text-cyan-200 ml-1">
                 (Ajuste global da loja ativo: {config.shopPriceAdjustPct > 0 ? `+${config.shopPriceAdjustPct}%` : `${config.shopPriceAdjustPct}%`})
               </span>
             )}
           </p>
-          {hasCustomPassivePrices && (
-            <button
-              type="button"
-              onClick={() => updateRule('passivePowerPrices', createDefaultPassivePowerPrices())}
-              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-black text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw size={12} />
-              <span>Restaurar Valores Padrão</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {hasCustomPassivePrices && (
+              <button
+                type="button"
+                onClick={() => updateRule('passivePowerPrices', createDefaultPassivePowerPrices())}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs font-black text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw size={12} />
+                <span>Restaurar Preços Padrão</span>
+              </button>
+            )}
+            {hasCustomPassivePowerEffects && (
+              <button
+                type="button"
+                onClick={() => updateRule('passivePowerEffects', createDefaultPassivePowerEffects())}
+                className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-xs font-black text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw size={12} />
+                <span>Restaurar Efeitos Padrão</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -925,6 +1172,8 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             const isModified = currentPrice !== p.priceCoins
             const effectiveShopPrice =
               currentPrice <= 0 ? 0 : applyShopPriceMultiplier(currentPrice, config.shopPriceAdjustPct)
+            const dynamicCopy = getPassivePowerDynamicCopy(p.id, passivePowerEffects)
+            const effectFields = PASSIVE_POWER_EFFECT_FIELDS[p.id] || []
             return (
               <div
                 key={p.id}
@@ -953,10 +1202,37 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-300 mt-1 leading-snug">{p.description}</p>
+                  <p className="text-[11px] text-slate-300 mt-1 leading-snug">
+                    {dynamicCopy?.description || p.description}
+                  </p>
                 </div>
 
-                <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  {effectFields.length > 0 && (
+                    <div className="space-y-1.5 pb-1.5 border-b border-white/10">
+                      {effectFields.map(field => {
+                        const bound = PASSIVE_POWER_EFFECT_BOUNDS[field.key]
+                        return (
+                          <EffectStepperField
+                            key={field.key}
+                            id={`play-passive-effect-${p.id}-${field.key}`}
+                            label={field.label}
+                            unit={field.unit}
+                            value={passivePowerEffects[field.key]}
+                            defaultValue={bound.defaultValue}
+                            min={bound.min}
+                            max={bound.max}
+                            step={bound.step}
+                            accent="cyan"
+                            disabled={!rules.passivePowersEnabled}
+                            onChange={val => updatePassivePowerEffect(field.key, val)}
+                          />
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <label
                       htmlFor={`play-passive-price-${p.id}`}
@@ -1011,6 +1287,7 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                     >
                       <Plus size={12} />
                     </button>
+                  </div>
                   </div>
                 </div>
               </div>

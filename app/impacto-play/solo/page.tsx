@@ -18,6 +18,14 @@ import {
   type PlayTheme,
 } from '@/lib/impacto-play/types'
 import { MAX_ENERGY, MAX_POWERS_PER_MATCH, TIME_PER_QUESTION, computeRestorableFenixStreak } from '@/lib/impacto-play/scoring'
+import {
+  createDefaultPassivePowerEffects,
+  createDefaultPowerEffects,
+  normalizePassivePowerEffects,
+  normalizePowerEffects,
+  type PassivePowerEffectsConfig,
+  type PlayPowerEffectsConfig,
+} from '@/lib/impacto-play/powerEffects'
 import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-play/AnswerFeedbackOverlay'
 import {
   ArenaAmbientBackdrop,
@@ -144,6 +152,12 @@ function SoloPlayPageInner() {
   const [powerAnimationDurationMs, setPowerAnimationDurationMs] = useState<number>(3000)
   const [passiveAnimationDurationMs, setPassiveAnimationDurationMs] = useState<number>(2500)
   const [powerCosts, setPowerCosts] = useState<Partial<Record<PlayPowerType, number>>>({})
+  const [powerEffects, setPowerEffects] = useState<PlayPowerEffectsConfig>(() =>
+    createDefaultPowerEffects()
+  )
+  const [passivePowerEffects, setPassivePowerEffects] = useState<PassivePowerEffectsConfig>(() =>
+    createDefaultPassivePowerEffects()
+  )
   const [showPirateCrateModal, setShowPirateCrateModal] = useState(false)
   const [pirateCrateClaimed, setPirateCrateClaimed] = useState(false)
   const [timeBombState, setTimeBombState] = useState<TimeBombState>(() =>
@@ -165,6 +179,8 @@ function SoloPlayPageInner() {
   const {
     activePassiveBurst,
     passiveBurstDurationMs,
+    isPassiveAnimating,
+    handlePassiveExitComplete,
     triggerPassiveVfx,
     resetPassiveVfx,
   } = usePassivePowerVfx(passiveAnimationDurationMs)
@@ -173,6 +189,8 @@ function SoloPlayPageInner() {
     burstPower,
     burstKey,
     burstDurationMs,
+    isBurstAnimating,
+    handleBurstExitComplete,
     flashPower,
     bannerMessage,
     triggerPowerVfx,
@@ -181,6 +199,7 @@ function SoloPlayPageInner() {
   } = usePowerVfx(powerAnimationDurationMs)
 
   const powerAnimationPaused = Boolean(burstPower || activePassiveBurst)
+  const powerInteractionLocked = powerBusy || powerAnimationPaused || isBurstAnimating || isPassiveAnimating
 
   const [feedback, setFeedback] = useState<{
     type: FeedbackType
@@ -240,6 +259,7 @@ function SoloPlayPageInner() {
     !freezeActive &&
     zeroAbsolutoSecondsLeft <= 0 &&
     !powerAnimationPaused &&
+    !powerBusy &&
     !showPirateCrateModal &&
     timeLeft <= 0
   const handleIntroComplete = useCallback(() => {
@@ -316,6 +336,12 @@ function SoloPlayPageInner() {
         }
         if (cfgSum.rules?.powerCosts && typeof cfgSum.rules.powerCosts === 'object') {
           setPowerCosts(cfgSum.rules.powerCosts)
+        }
+        if (cfgSum.rules?.powerEffects && typeof cfgSum.rules.powerEffects === 'object') {
+          setPowerEffects(normalizePowerEffects(cfgSum.rules.powerEffects))
+        }
+        if (cfgSum.rules?.passivePowerEffects && typeof cfgSum.rules.passivePowerEffects === 'object') {
+          setPassivePowerEffects(normalizePassivePowerEffects(cfgSum.rules.passivePowerEffects))
         }
         const maxPowersCfg = Number(cfgSum.rules?.maxPowersPerMatch)
         if (Number.isFinite(maxPowersCfg) && maxPowersCfg >= 1) {
@@ -408,7 +434,14 @@ function SoloPlayPageInner() {
       setPassiveState(json.passiveState || createInitialPassiveMatchState())
       setShowPirateCrateModal(false)
       setPirateCrateClaimed(false)
-      setTimeBombState(json.timeBombState || createInitialTimeBombState())
+      setTimeBombState(
+        json.timeBombState ||
+          createInitialTimeBombState(
+            json.powerEffects && typeof json.powerEffects === 'object'
+              ? json.powerEffects
+              : powerEffects
+          )
+      )
       setTimeBombDetonateBurstKey(0)
       setZeroAbsolutoSecondsLeft(0)
       zeroAbsolutoTriggeredKeyRef.current = ''
@@ -424,6 +457,12 @@ function SoloPlayPageInner() {
       )
       if (json.powerCosts && typeof json.powerCosts === 'object') {
         setPowerCosts(json.powerCosts)
+      }
+      if (json.powerEffects && typeof json.powerEffects === 'object') {
+        setPowerEffects(normalizePowerEffects(json.powerEffects))
+      }
+      if (json.passivePowerEffects && typeof json.passivePowerEffects === 'object') {
+        setPassivePowerEffects(normalizePassivePowerEffects(json.passivePowerEffects))
       }
       const matchMaxPowers = Number(json.maxPowersPerMatch)
       if (Number.isFinite(matchMaxPowers) && matchMaxPowers >= 1) {
@@ -462,6 +501,10 @@ function SoloPlayPageInner() {
       setTimeLeft(tPerQ)
       setMaxTimerDisplay(tPerQ)
       setFinalSummary(null)
+      setShowSoloCinematic(false)
+      setShowCrateModal(false)
+      setAchievementCelebration(null)
+      crateAutoOpenedRef.current = false
       achievementsShownRef.current = false
       setCompletedIntroKey(null)
       soloTimeoutSentKeyRef.current = ''
@@ -476,7 +519,7 @@ function SoloPlayPageInner() {
     async (selectedOptionId: string, overrideOptionIds?: string[]) => {
       const isTimeoutSkip = selectedOptionId === 'timeout_skip'
       if (introActive || answered || submitting) return
-      if (!isTimeoutSkip && isTimeExpired) return
+      if (!isTimeoutSkip && (powerInteractionLocked || isTimeExpired)) return
       const q = questions[qIdx]
       if (!q) return
 
@@ -613,23 +656,30 @@ function SoloPlayPageInner() {
           setFinalSummary(json.rewardSummary)
         }
         if (json.pirateProgress?.unlocked) {
-          showBanner('🏴‍☠️ 3/3 ACERTOS! Baú do Tesouro Pirata desbloqueado!')
+          showBanner(
+            `🏴‍☠️ ${passivePowerEffects.tesouroPirataTarget}/${passivePowerEffects.tesouroPirataTarget} ACERTOS! Baú do Tesouro Pirata desbloqueado!`
+          )
         } else if (typeof json.pirateProgress?.hits === 'number' && json.pirateProgress.hits > 0) {
           playSfx.pirateTreasureStep(json.pirateProgress.hits)
-          showBanner(`🏴‍☠️ Tesouro Pirata: ${json.pirateProgress.hits}/3 acertos!`)
+          showBanner(
+            `🏴‍☠️ Tesouro Pirata: ${json.pirateProgress.hits}/${passivePowerEffects.tesouroPirataTarget} acertos!`
+          )
         } else if (json.pirateProgress?.failed) {
           playSfx.pirateTreasureFailed()
           showBanner('🏴‍☠️ Mapa perdido! Tesouro Pirata encerrado nesta partida.')
         }
         if (json.timeBomb?.nextState) {
-          setTimeBombState(json.timeBomb.nextState)
+          const nextBomb = json.timeBomb.nextState
+          setTimeBombState(nextBomb)
           if (json.timeBomb.justDetonated) {
             playSfx.timeBombDetonate()
             setTimeBombDetonateBurstKey(k => k + 1)
-            showBanner('💣💥 3 ACERTOS CONSECUTIVOS! Bomba Relógio detonada: +300 pontos extras!')
+            showBanner(
+              `💣💥 ${nextBomb.target} ACERTOS CONSECUTIVOS! Bomba Relógio detonada: +${nextBomb.bonusPoints} pontos extras!`
+            )
           } else if (json.timeBomb.justProgressed) {
-            playSfx.timeBombTick(json.timeBomb.nextState.hits)
-            showBanner(`💣 Bomba Relógio: ${json.timeBomb.nextState.hits}/3 acertos seguidos!`)
+            playSfx.timeBombTick(nextBomb.hits)
+            showBanner(`💣 Bomba Relógio: ${nextBomb.hits}/${nextBomb.target} acertos seguidos!`)
           } else if (json.timeBomb.justFailed) {
             playSfx.timeBombFailed()
             showBanner('💣 Bomba desarmada! A sequência consecutiva foi interrompida.')
@@ -693,6 +743,7 @@ function SoloPlayPageInner() {
       clearTimer,
       clearFreezeTimer,
       maxTimerDisplay,
+      powerInteractionLocked,
       questionDuration,
       triggerPowerVfx,
       triggerPassiveVfx,
@@ -702,7 +753,7 @@ function SoloPlayPageInner() {
 
   const handleOptionSelect = useCallback(
     (optionId: string) => {
-      if (introActive || answered || submitting || Boolean(pendingOptionId) || isTimeExpired) return
+      if (introActive || answered || submitting || Boolean(pendingOptionId) || powerInteractionLocked || isTimeExpired) return
       if (!doubleChoiceActive) {
         void submitAnswer(optionId)
         return
@@ -722,7 +773,7 @@ function SoloPlayPageInner() {
       setDoubleChoicePicks(pair)
       void submitAnswer(pair[0], pair)
     },
-    [answered, doubleChoiceActive, doubleChoicePicks, introActive, isTimeExpired, pendingOptionId, submitAnswer, submitting]
+    [answered, doubleChoiceActive, doubleChoicePicks, introActive, isTimeExpired, pendingOptionId, powerInteractionLocked, submitAnswer, submitting]
   )
 
   // Zero Absoluto: congela os 5s iniciais de cada questão após a intro
@@ -735,9 +786,9 @@ function SoloPlayPageInner() {
     const key = `${duelId}:${qIdx}:${currentSoloQuestion.id}`
     if (zeroAbsolutoTriggeredKeyRef.current !== key) {
       zeroAbsolutoTriggeredKeyRef.current = key
-      setZeroAbsolutoSecondsLeft(5)
+      setZeroAbsolutoSecondsLeft(passivePowerEffects.zeroAbsolutoSeconds)
     }
-  }, [phase, introActive, currentSoloQuestion?.id, duelId, qIdx, activePassives])
+  }, [phase, introActive, currentSoloQuestion?.id, duelId, qIdx, activePassives, passivePowerEffects.zeroAbsolutoSeconds])
 
   useEffect(() => {
     if (phase !== 'game' || introActive || answered || powerAnimationPaused || zeroAbsolutoSecondsLeft <= 0) return
@@ -809,6 +860,7 @@ function SoloPlayPageInner() {
       freezeActive ||
       zeroAbsolutoSecondsLeft > 0 ||
       powerAnimationPaused ||
+      powerBusy ||
       submitting ||
       showPirateCrateModal ||
       timeLeft <= 0
@@ -831,6 +883,7 @@ function SoloPlayPageInner() {
     freezeActive,
     zeroAbsolutoSecondsLeft,
     powerAnimationPaused,
+    powerBusy,
     submitting,
     showPirateCrateModal,
     timeLeft,
@@ -840,7 +893,7 @@ function SoloPlayPageInner() {
   useEffect(() => {
     const activeQ = questions[qIdx]
     const timeoutKey = activeQ ? `${duelId}:${qIdx}:${activeQ.id}` : ''
-    if (!isTimeExpired || submitting || !timeoutKey || soloTimeoutSentKeyRef.current === timeoutKey) {
+    if (!isTimeExpired || submitting || powerInteractionLocked || !timeoutKey || soloTimeoutSentKeyRef.current === timeoutKey) {
       return
     }
     soloTimeoutSentKeyRef.current = timeoutKey
@@ -850,11 +903,16 @@ function SoloPlayPageInner() {
       soloTimeoutSubmitTimerRef.current = null
       void submitAnswer('timeout_skip')
     }, 1250)
-  }, [isTimeExpired, submitting, questions, qIdx, duelId, submitAnswer, clearTimeoutSubmitDelay])
+  }, [isTimeExpired, submitting, powerInteractionLocked, questions, qIdx, duelId, submitAnswer, clearTimeoutSubmitDelay])
 
   const handlePower = async (powerId: PlayPowerType) => {
     const info = PLAY_POWERS[powerId]
-    const pricing = getEffectiveActivePowerCost({ powerId, state: passiveState, powerCosts })
+    const pricing = getEffectiveActivePowerCost({
+      powerId,
+      state: passiveState,
+      powerCosts,
+      passiveEffects: passivePowerEffects,
+    })
     const isFreeGrant = pricing.source === 'free_grant'
     if (
       !info ||
@@ -864,7 +922,7 @@ function SoloPlayPageInner() {
       submitting ||
       Boolean(pendingOptionId) ||
       isTimeExpired ||
-      powerBusy ||
+      powerInteractionLocked ||
       (!isFreeGrant && (usedPowers.includes(powerId) || usedPowers.length >= maxPowersPerMatch))
     ) {
       return
@@ -984,20 +1042,21 @@ function SoloPlayPageInner() {
         } else if (powerId === 'freeze') {
           clearFreezeTimer()
           setFreezeActive(true)
+          const freezeSecs = powerEffects.freezeSeconds
           setTimeLeft(t => {
-            const next = t + 10
+            const next = t + freezeSecs
             setMaxTimerDisplay(m => Math.max(m, next))
             return next
           })
           freezeTimeoutRef.current = setTimeout(() => {
             setFreezeActive(false)
-          }, 10000)
+          }, freezeSecs * 1000)
         } else if (powerId === 'turbo') {
-          setTurboRemaining(3)
+          setTurboRemaining(powerEffects.turboHits)
         } else if (powerId === 'segunda_chance') {
           setSecondChanceAvailable(true)
         } else if (powerId === 'queima') {
-          setBurnBonusPct(25)
+          setBurnBonusPct(powerEffects.supernovaBonusPct)
         } else if (powerId === 'aposta_maxima') {
           setMaxBetActive(true)
         } else if (powerId === 'dupla_escolha') {
@@ -1287,6 +1346,7 @@ function SoloPlayPageInner() {
               availablePowers={availablePowerPool}
               maxPowersPerMatch={maxPowersPerMatch}
               powerCosts={powerCosts}
+              powerEffects={powerEffects}
               compact
               onChange={next => {
                 setPowersEnabled(next.powersEnabled)
@@ -1368,7 +1428,13 @@ function SoloPlayPageInner() {
           coinsEarned={finalSummary?.coinsEarned}
           onDismiss={() => {
             setShowSoloCinematic(false)
-            const showAchievementsIfAny = () => {
+            const openSoloCrateIfPending = () => {
+              if (duelId && !crateAutoOpenedRef.current) {
+                crateAutoOpenedRef.current = true
+                setShowCrateModal(true)
+              }
+            }
+            const showAchievementsOrCrate = () => {
               if (
                 !achievementsShownRef.current &&
                 finalSummary?.newlyUnlockedAchievementDetails &&
@@ -1376,6 +1442,8 @@ function SoloPlayPageInner() {
               ) {
                 achievementsShownRef.current = true
                 setAchievementCelebration({ achievements: finalSummary.newlyUnlockedAchievementDetails })
+              } else {
+                openSoloCrateIfPending()
               }
             }
             if (finalSummary?.leveledUp && finalSummary.newLevel) {
@@ -1398,14 +1466,10 @@ function SoloPlayPageInner() {
                     }
                   : null,
                 source: 'solo',
-                onAfterDismiss: showAchievementsIfAny,
+                onAfterDismiss: showAchievementsOrCrate,
               })
             } else {
-              showAchievementsIfAny()
-            }
-            if (duelId && !crateAutoOpenedRef.current) {
-              crateAutoOpenedRef.current = true
-              setShowCrateModal(true)
+              showAchievementsOrCrate()
             }
           }}
         />
@@ -1428,7 +1492,13 @@ function SoloPlayPageInner() {
         )}
         <RewardAchievementCinematic
           payload={achievementCelebration}
-          onDismiss={() => setAchievementCelebration(null)}
+          onDismiss={() => {
+            setAchievementCelebration(null)
+            if (duelId && !crateAutoOpenedRef.current) {
+              crateAutoOpenedRef.current = true
+              setShowCrateModal(true)
+            }
+          }}
         />
         <motion.div
           initial={{ scale: 0.94, y: 16, opacity: 0 }}
@@ -1671,6 +1741,7 @@ function SoloPlayPageInner() {
         burstPower={burstPower}
         burstKey={burstKey}
         burstDurationMs={burstDurationMs}
+        onBurstExitComplete={handleBurstExitComplete}
         flashPower={flashPower}
         bannerMessage={bannerMessage}
         freezeActive={freezeActive || zeroAbsolutoSecondsLeft > 0}
@@ -1685,6 +1756,7 @@ function SoloPlayPageInner() {
         pirateHuntActive={activePassives.includes('tesouro_pirata') && passiveState.pirateTreasureStatus === 'active'}
         timeBombState={timeBombState}
         timeBombDetonateBurstKey={timeBombDetonateBurstKey}
+        powerEffects={powerEffects}
       />
 
       {duelId && passiveState.pirateTreasureStatus === 'unlocked' && (
@@ -1700,9 +1772,11 @@ function SoloPlayPageInner() {
       <PassivePowerCinematicOverlay
         burst={activePassiveBurst}
         durationMs={passiveBurstDurationMs}
+        passivePowerEffects={passivePowerEffects}
+        onExitComplete={handlePassiveExitComplete}
       />
 
-      <ArenaKineticStage impactKey={burstKey} className="flex flex-col gap-4">
+      <ArenaKineticStage impactKey={burstKey} locked={powerInteractionLocked} className="flex flex-col gap-4">
       {/* Top Action Strip: Mode Kicker + Prominent Exit Button (Desktop & Mobile) */}
       <div className="flex items-center justify-between gap-3 px-0.5">
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/85 border border-white/12 text-[11px] font-black uppercase tracking-[0.14em] text-slate-200 shadow-sm min-w-0">
@@ -1825,7 +1899,7 @@ function SoloPlayPageInner() {
             usedPowers={usedPowers}
             activePowers={activePowerList}
             passiveState={passiveState}
-            disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerBusy || isTimeExpired}
+            disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerInteractionLocked || isTimeExpired}
             hasReserve={hasReserve}
             remainingQuestions={Math.max(0, questions.length - qIdx)}
             availableOptionsCount={currentAvailableOptionsCount}
@@ -1833,6 +1907,8 @@ function SoloPlayPageInner() {
             fenixRestoreStreak={fenixRestoreStreak}
             allowedPowerIds={matchAllowedPowers}
             powerCosts={powerCosts}
+            powerEffects={powerEffects}
+            passivePowerEffects={passivePowerEffects}
             variant="rail"
             onActivate={handlePower}
           />
@@ -1845,6 +1921,8 @@ function SoloPlayPageInner() {
             maxTime={maxTimerDisplay}
             bonusMaxTime={questionDuration}
             freezeActive={freezeActive || zeroAbsolutoSecondsLeft > 0}
+            freezeSeconds={powerEffects.freezeSeconds}
+            reflexoPoints={powerEffects.reflexoPoints}
             powerAnimationPaused={powerAnimationPaused}
             lightningReflexActive={lightningReflexActive}
           />
@@ -1856,6 +1934,7 @@ function SoloPlayPageInner() {
               energy={energy}
               maxEnergy={MAX_ENERGY}
               zeroAbsolutoSecondsLeft={zeroAbsolutoSecondsLeft}
+              passivePowerEffects={passivePowerEffects}
             />
             {duelId &&
               passiveState.pirateTreasureStatus === 'unlocked' &&
@@ -1877,7 +1956,7 @@ function SoloPlayPageInner() {
               usedPowers={usedPowers}
               activePowers={activePowerList}
               passiveState={passiveState}
-              disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerBusy || isTimeExpired}
+              disabledAll={introActive || answered || submitting || Boolean(pendingOptionId) || powerInteractionLocked || isTimeExpired}
               hasReserve={hasReserve}
               remainingQuestions={Math.max(0, questions.length - qIdx)}
               availableOptionsCount={currentAvailableOptionsCount}
@@ -1885,6 +1964,8 @@ function SoloPlayPageInner() {
               fenixRestoreStreak={fenixRestoreStreak}
               allowedPowerIds={matchAllowedPowers}
               powerCosts={powerCosts}
+              powerEffects={powerEffects}
+              passivePowerEffects={passivePowerEffects}
               variant="bar"
               onActivate={handlePower}
             />
@@ -1938,6 +2019,7 @@ function SoloPlayPageInner() {
                     fenixActive={fenixActive}
                     fenixRestoreStreak={fenixRestoreStreak}
                     timeBombState={timeBombState}
+                    powerEffects={powerEffects}
                   />
                 </div>
 
@@ -1953,7 +2035,10 @@ function SoloPlayPageInner() {
               </div>
 
               {doubleChoiceActive && !isTimeExpired && !answered && (
-                <DoubleChoiceStatusBanner pickedCount={doubleChoicePicks.length} />
+                <DoubleChoiceStatusBanner
+                  pickedCount={doubleChoicePicks.length}
+                  doubleChoicePct={powerEffects.duplaEscolhaPct}
+                />
               )}
 
               <TimedOutOptionsStage
@@ -1988,7 +2073,7 @@ function SoloPlayPageInner() {
                         opt={opt}
                         idx={idx}
                         shape={SHAPE_ICONS[idx % 5]}
-                        disabled={introActive || answered || submitting || Boolean(pendingOptionId) || isTimeExpired}
+                        disabled={introActive || answered || submitting || Boolean(pendingOptionId) || powerInteractionLocked || isTimeExpired}
                         isEliminated={isEliminated}
                         isTrapDetected={trapOptionId === opt.id}
                         isSelected={pendingOptionId === opt.id || doublePickOrder === 2}
@@ -2010,8 +2095,10 @@ function SoloPlayPageInner() {
         feedback={feedback?.type || null}
         shieldAbsorbed={feedback?.shieldAbsorbed}
         maxBetActive={feedback?.maxBetActive}
+        maxBetBonusPct={powerEffects.apostaMaximaBonusPct}
         maxBetLost={feedback?.maxBetLost}
         doubleChoiceActive={feedback?.doubleChoiceActive}
+        doubleChoicePct={powerEffects.duplaEscolhaPct}
         bombaRelogioBonusPoints={feedback?.bombaRelogioBonusPoints}
         lightningReflexActive={feedback?.lightningReflexActive}
         fenixRestoredFrom={feedback?.fenixRestoredFrom}

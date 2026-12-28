@@ -38,8 +38,10 @@ import {
   type PlaySelectOption,
 } from '@/components/impacto-play/PlayFormControls'
 import { PLAY_THEMES, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
+import type { PlayPowerEffectsConfig } from '@/lib/impacto-play/powerEffects'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { groupTurmasByAnoLetivo } from '@/lib/impacto-play/turmasGrouping'
 
 const THEME_SELECT_OPTIONS: PlaySelectOption<PlayTheme>[] = PLAY_THEMES.map(t => ({
@@ -110,6 +112,8 @@ function TeacherArenaStudioInner() {
   const [difficulty, setDifficulty] = useState<PlayDifficulty>('medium')
   const [questionCount, setQuestionCount] = useState(8)
   const [timePerQuestion, setTimePerQuestion] = useState(30)
+  const [autoBalance, setAutoBalance] = useState(true)
+  const userEditedAutoBalanceRef = useRef(false)
   const userEditedQuestionCountRef = useRef(false)
   const userEditedTimeRef = useRef(false)
   const [powersEnabled, setPowersEnabled] = useState(false)
@@ -117,6 +121,7 @@ function TeacherArenaStudioInner() {
   const [availableClassroomPowers, setAvailableClassroomPowers] = useState<PlayPowerType[]>([])
   const [maxPowersPerMatch, setMaxPowersPerMatch] = useState<number>(3)
   const [powerCosts, setPowerCosts] = useState<Partial<Record<PlayPowerType, number>>>({})
+  const [powerEffects, setPowerEffects] = useState<Partial<PlayPowerEffectsConfig> | undefined>(undefined)
   const [creatingRoom, setCreatingRoom] = useState(false)
 
   // Manual Room Builder State (persistido localmente como rascunho)
@@ -269,6 +274,9 @@ function TeacherArenaStudioInner() {
         if (rules.powerCosts && typeof rules.powerCosts === 'object') {
           setPowerCosts(rules.powerCosts)
         }
+        if (rules.powerEffects && typeof rules.powerEffects === 'object') {
+          setPowerEffects(rules.powerEffects)
+        }
         const maxPowersCfg = Number(rules.maxPowersPerMatch)
         if (Number.isFinite(maxPowersCfg) && maxPowersCfg >= 1) {
           setMaxPowersPerMatch(Math.round(maxPowersCfg))
@@ -351,6 +359,10 @@ function TeacherArenaStudioInner() {
       const turmaObj = turmas.find(t => String(t.id) === selectedTurma || String(t.nome) === selectedTurma)
       const turmaNome = turmaObj ? String(turmaObj.nome || '').trim() : selectedTurma
       const resolvedTheme = (theme || 'simulados') as PlayTheme
+      const resolvedGrade = resolveStudentGradeInfo({
+        serie: turmaObj?.serie,
+        turma: turmaNome,
+      })
 
       const payload: Record<string, any> = {
         mode: 'classroom',
@@ -360,10 +372,11 @@ function TeacherArenaStudioInner() {
             ? `Arena Manual${turmaNome ? ` • ${turmaNome}` : ''}`
             : `Arena ${turmaNome || 'da Turma'}`),
         turmaNome,
-        serieNome: turmaObj?.serie || turmaNome || '',
+        serieNome: resolvedGrade.isExplicit ? resolvedGrade.label : turmaObj?.serie || turmaNome || '',
         theme: resolvedTheme,
         difficulty,
         timePerQuestion,
+        autoBalance: questionSource === 'auto' ? autoBalance : false,
         powersEnabled,
         allowedPowers,
       }
@@ -720,7 +733,12 @@ function TeacherArenaStudioInner() {
               <PlaySelect
                 id="arena-turma"
                 value={selectedTurma}
-                onValueChange={setSelectedTurma}
+                onValueChange={val => {
+                  setSelectedTurma(val)
+                  if (!userEditedAutoBalanceRef.current) {
+                    setAutoBalance(!val)
+                  }
+                }}
                 options={turmaSelectOptions}
               />
             </div>
@@ -798,6 +816,49 @@ function TeacherArenaStudioInner() {
                   }}
                   options={ARENA_COUNT_PILLS}
                 />
+              </div>
+
+              <div className="rounded-2xl bg-slate-900/65 border border-white/12 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Sparkles
+                    size={16}
+                    className={autoBalance ? 'text-cyan-300 shrink-0' : 'text-slate-400 shrink-0'}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div id="prof-balance-label" className="text-xs sm:text-sm font-bold text-white leading-tight">
+                      Equilibrar pela turma (IA)
+                    </div>
+                    <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                      {autoBalance
+                        ? 'Adapta à menor série e perfil dos alunos que entrarem na sala'
+                        : selectedTurma
+                          ? 'Mantém exclusivamente o nível da turma selecionada'
+                          : 'Mantém nível padrão fixo (6º Ano) sem adaptar aos alunos'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoBalance}
+                  aria-labelledby="prof-balance-label"
+                  onClick={() => {
+                    playSfx.click()
+                    userEditedAutoBalanceRef.current = true
+                    setAutoBalance(v => !v)
+                  }}
+                  className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+                    autoBalance ? 'bg-cyan-500' : 'bg-slate-700'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                      autoBalance ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
           )}
@@ -927,6 +988,7 @@ function TeacherArenaStudioInner() {
             availablePowers={availableClassroomPowers}
             maxPowersPerMatch={maxPowersPerMatch}
             powerCosts={powerCosts}
+            powerEffects={powerEffects}
             onChange={next => {
               setPowersEnabled(next.powersEnabled)
               setAllowedPowers(next.allowedPowers)
