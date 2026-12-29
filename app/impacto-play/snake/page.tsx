@@ -1,0 +1,2177 @@
+'use client'
+
+import React, { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { motion, useReducedMotion } from 'framer-motion'
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Flame,
+  Gift,
+  KeyRound,
+  LayoutGrid,
+  Loader2,
+  Lock,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  Target,
+  Trophy,
+  Tv,
+  Users,
+  X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { apiFetch } from '@/lib/api/apiClient'
+import { supabase } from '@/lib/supabase'
+import { usePlayContextParams, GUARDIAN_MODE_CHANGE_EVENT } from '@/lib/impacto-play/guardianModeClient'
+import {
+  ALL_SNAKE_POWER_IDS,
+  DEFAULT_SNAKE_BOT_DIFFICULTY,
+  DEFAULT_SNAKE_COSMETICS,
+  SNAKE_BOT_DIFFICULTIES,
+  SNAKE_HATS,
+  SNAKE_HEADS,
+  SNAKE_MODES,
+  SNAKE_POWERS,
+  SNAKE_SKINS,
+  SNAKE_TRAILS,
+  normalizeSnakeBotDifficulty,
+  type SnakeBotDifficulty,
+  type SnakeCosmeticCategory,
+  type SnakeCosmeticsSelection,
+  type SnakeGameMode,
+} from '@/lib/impacto-play/snake/types'
+import {
+  PlaySegmentedControl,
+  type PlaySegmentedOption,
+} from '@/components/impacto-play/PlayFormControls'
+import {
+  getSnakeWidthRadius,
+  getSnakeWidthScale,
+} from '@/lib/impacto-play/snake/physics'
+import {
+  drawCustomParticleShape,
+  drawUltraModernSnake,
+  getTrailParticleSpec,
+} from '@/lib/impacto-play/snake/renderer'
+import type { SnakeTrailParticleShape } from '@/lib/impacto-play/snake/physics'
+import {
+  notifyPlayHudRefresh,
+  triggerLevelUpCinematic,
+  type LevelUpCelebrationPayload,
+} from '@/lib/impacto-play/hudEvents'
+import {
+  RewardAchievementCinematic,
+  type CelebratedAchievement,
+  type RewardCelebrationPayload,
+} from '@/components/impacto-play/RewardAchievementCinematic'
+import { MissionCard } from '@/components/impacto-play/missions/MissionCard'
+import {
+  getMissionCycleInfo,
+  groupAndSortMissions,
+} from '@/lib/impacto-play/missionUtils'
+import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
+import { getTotalCompetitiveWins } from '@/lib/impacto-play/types'
+import { SnakeHubHero } from '@/components/impacto-play/snake/SnakeHubHero'
+import { SnakeGameIcon } from '@/components/impacto-play/hub/GamePortalIcons'
+import { playSfx } from '@/lib/impacto-play/soundEffects'
+import {
+  SNAKE_CREATE_ROOM_OPEN_EVENT,
+  SNAKE_LOBBY_TABS,
+  SNAKE_QUICK_PLAY_EVENT,
+  SNAKE_TAB_SELECT_EVENT,
+  dispatchSnakeLobbySync,
+  getSnakeLobbyTabSubtitle,
+  normalizeSnakeLobbyTab,
+  type SnakeLobbyTab,
+  type SnakeTabSelectPayload,
+} from '@/lib/impacto-play/snake/lobbyTabs'
+import { SnakeTabIcon } from '@/components/impacto-play/snake/SnakeTabIcon'
+import { SnakeGarageSection } from '@/components/impacto-play/snake/SnakeGarageSection'
+import {
+  SnakeCreateRoomDialog,
+  type SnakeCreateRoomPayload,
+} from '@/components/impacto-play/snake/SnakeCreateRoomDialog'
+import { cn } from '@/lib/utils'
+
+type LobbyTab = SnakeLobbyTab
+type CosmeticTab = SnakeCosmeticCategory
+
+const QUICK_BOT_DIFFICULTY_OPTIONS: PlaySegmentedOption<SnakeBotDifficulty>[] = [
+  { value: 'easy', label: 'Fácil', dotColor: '#34d399' },
+  { value: 'medium', label: 'Médio', dotColor: '#fbbf24' },
+  { value: 'hard', label: 'Difícil', dotColor: '#fb7185' },
+]
+
+const ARENA_ELEMENTS = [
+  { icon: '👾', title: 'Mega Núcleo Errante', desc: 'Viaja pelo centro da arena. Devore para ganhar +60 de massa calibrada, largura e Turbo 100%.' },
+  { icon: '🏦', title: 'Cofres Blindados', desc: 'Acerte os cofres para rachar as placas de blindagem até explodirem em chuva de gemas e poder!' },
+  { icon: '⚡', title: 'Esteiras Hiper-Turbo', desc: 'Corredores luminosos de alta velocidade para manobras rápidas e interceptações.' },
+  { icon: '🪩', title: 'Pilares Rebatedores', desc: 'Estilo pinball: ricocheteie em alta velocidade com faíscas e recarregue +14% de Turbo.' },
+  { icon: '☣️', title: 'Nuvens Ácidas Móveis', desc: 'Drenam massa ao entrar, mas escondem Gemas Tóxicas Lendárias (+48 massa / +160 pts)!' },
+  { icon: '🪙', title: 'Capy Dourada (Chefe)', desc: 'Cobra chefe fugitiva que solta orbes dourados ao correr — derrube para ganhar um Jackpot!' },
+  { icon: '❤️‍🔥', title: 'Núcleos de Cobra', desc: 'Titãs abatidos deixam um coração pulsante com massa concentrada para disputar.' },
+  { icon: '🌌', title: 'Mutadores Cósmicos', desc: 'A cada ~42s a arena muda de clima: Apagão Neon, Gravidade Zero, Super Turbo ou Febre de Gemas!' },
+  { icon: '☄️', title: 'Cometa Dourado', desc: 'Chove periodicamente na arena garantindo +90 pontos e salto rápido de tamanho.' },
+  { icon: '🎁', title: 'Caixas Bônus', desc: 'Explodem em massa extra + ativação instantânea de um Poder de 10 segundos.' },
+  { icon: '🌀', title: 'Portais Dimensionais', desc: 'Pares interligados teleportam sua cobra de ponta a ponta com 2s de invencibilidade na saída.' },
+  { icon: '👑', title: 'Coroa, Raspão & Sequência', desc: 'Passe raspando no Turbo para ganhar energia, acumule sequências de abates e cace o #1!' },
+]
+
+function SnakeLobbyInner() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const { withPlayContext } = usePlayContextParams()
+
+  const initialTabParam = searchParams?.get('tab')
+  const [activeTab, setActiveTab] = useState<LobbyTab>(() => normalizeSnakeLobbyTab(initialTabParam))
+  const [requestedCosmeticTab, setRequestedCosmeticTab] = useState<CosmeticTab | null>(null)
+
+  const [loading, setLoading] = useState(true)
+  const [meData, setMeData] = useState<any>(null)
+  const [rooms, setRooms] = useState<any[]>([])
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
+  const [serverOffsetMs, setServerOffsetMs] = useState<number>(0)
+  const [cosmetics, setCosmetics] = useState<SnakeCosmeticsSelection>(DEFAULT_SNAKE_COSMETICS)
+  const [unlockedSet, setUnlockedSet] = useState<Set<string>>(
+    () => new Set(['aurora_cyber', 'pearl_lunar', 'classic', 'capybara', 'none', 'neon_sparks'])
+  )
+  const [previewMass, setPreviewMass] = useState(260)
+  const [previewPaused, setPreviewPaused] = useState(false)
+  const [pinInput, setPinInput] = useState('')
+  const [pinError, setPinError] = useState<string | null>(null)
+  const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [quickBotDifficulty, setQuickBotDifficulty] = useState<SnakeBotDifficulty>(
+    DEFAULT_SNAKE_BOT_DIFFICULTY
+  )
+  const [showTiersModal, setShowTiersModal] = useState(false)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [celebrationQueue, setCelebrationQueue] = useState<RewardCelebrationPayload[]>([])
+  const [snakeMissionFilter, setSnakeMissionFilter] = useState<'all' | 'claimable' | 'daily' | 'weekly' | 'epic' | 'claimed'>('all')
+  const [showClaimedSnakeMissions, setShowClaimedSnakeMissions] = useState(false)
+  const [snakeAchFilter, setSnakeAchFilter] = useState<'all' | 'unlocked' | 'locked'>('all')
+  const pendingLevelUpRef = useRef<{
+    levelUp: LevelUpCelebrationPayload
+    achievements: CelebratedAchievement[]
+  } | null>(null)
+
+  const handleQuickPlayRef = useRef<(mode: SnakeGameMode) => Promise<void>>(async () => {})
+  const quickParamTriggeredRef = useRef(false)
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const previewSimTimeRef = useRef(0)
+  const tabsSectionRef = useRef<HTMLDivElement | null>(null)
+  const tabPanelAnchorRef = useRef<HTMLDivElement | null>(null)
+  const pendingScrollRef = useRef(
+    initialTabParam === 'personalizar' ||
+      initialTabParam === 'poderes' ||
+      initialTabParam === 'missoes'
+  )
+  const pinInputRef = useRef<HTMLInputElement | null>(null)
+  const tabRefs = useRef<Record<LobbyTab, HTMLButtonElement | null>>({
+    jogar: null,
+    personalizar: null,
+    poderes: null,
+    missoes: null,
+  })
+  const reducedMotion = useReducedMotion()
+  const tablistId = useId()
+  const sizeSliderId = useId()
+  const staffPinInputId = useId()
+  const lobbyPinInputId = useId()
+  const lobbyPinHeadingId = useId()
+  const lobbyPinHintId = useId()
+  const lobbyPinErrorId = useId()
+
+  const loadData = useCallback(async () => {
+    try {
+      const [meRes, roomsRes] = await Promise.all([
+        apiFetch(withPlayContext('/api/impacto-play/me'), { cache: 'no-store' }),
+        apiFetch(withPlayContext('/api/impacto-play/snake/rooms'), { cache: 'no-store' }),
+      ])
+      if (meRes.ok) {
+        const json = await meRes.json()
+        setMeData(json)
+        if (json?.snakeCosmetics) setCosmetics(json.snakeCosmetics)
+        if (Array.isArray(json?.snakeUnlockedCosmetics)) {
+          setUnlockedSet(new Set(json.snakeUnlockedCosmetics.map(String)))
+        }
+      }
+      if (roomsRes.ok) {
+        const rJson = await roomsRes.json()
+        const list = Array.isArray(rJson?.rooms) ? rJson.rooms : []
+        const sampleServerNow = list.find((item: any) =>
+          Number.isFinite(Number(item?.server_now_ms))
+        )?.server_now_ms
+        if (Number.isFinite(Number(sampleServerNow))) {
+          setServerOffsetMs(Number(sampleServerNow) - Date.now())
+        }
+        setNowMs(Date.now())
+        setRooms(list)
+      }
+    } catch {
+      toast.error('Não foi possível carregar os dados do IMPACTO - Snake.')
+    } finally {
+      setLoading(false)
+    }
+  }, [withPlayContext])
+
+  useEffect(() => {
+    void loadData()
+    const onChange = () => void loadData()
+    const onFocus = () => void loadData()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadData()
+      }
+    }
+    window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, onChange)
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+
+    const channel = supabase
+      .channel('snake_lobby_rooms_live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'play_snake_rooms' },
+        () => {
+          void loadData()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onChange)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+      void supabase.removeChannel(channel)
+    }
+  }, [loadData])
+
+  useEffect(() => {
+    if (rooms.length === 0) return
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now())
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [rooms.length])
+
+  const visibleRooms = useMemo(() => {
+    const adjustedNowMs = nowMs + serverOffsetMs
+    return rooms
+      .map(r => {
+        if (!r || r.status === 'finished') return null
+        if (r.ended_at) {
+          const explicitEnded = Date.parse(String(r.ended_at))
+          if (Number.isFinite(explicitEnded) && explicitEnded <= adjustedNowMs) {
+            return null
+          }
+        }
+        let endsAtMs: number | null = null
+        if (r.ends_at) {
+          const parsedEnds = Date.parse(String(r.ends_at))
+          if (Number.isFinite(parsedEnds)) endsAtMs = parsedEnds
+        } else if (r.started_at && Number(r.duration_seconds) > 0) {
+          const parsedStart = Date.parse(String(r.started_at))
+          if (Number.isFinite(parsedStart)) {
+            endsAtMs = parsedStart + Number(r.duration_seconds) * 1000
+          }
+        }
+        if (endsAtMs !== null) {
+          const remaining = Math.max(0, Math.ceil((endsAtMs - adjustedNowMs) / 1000))
+          if (remaining <= 0) return null
+          return { ...r, _remainingSeconds: remaining as number | null }
+        }
+        return { ...r, _remainingSeconds: null as number | null }
+      })
+      .filter((r): r is any => r !== null)
+  }, [rooms, nowMs, serverOffsetMs])
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setPreviewPaused(true)
+    }
+  }, [])
+
+  // Calm, frame-rate independent Snake Preview Canvas in Lobby
+  useEffect(() => {
+    const canvas = previewCanvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    let raf = 0
+    let lastTs = performance.now()
+    let particleAccum = 0
+    let inView = true
+    const trailParticles: Array<{
+      x: number
+      y: number
+      vx: number
+      vy: number
+      life: number
+      color: string
+      shape: SnakeTrailParticleShape
+      rot: number
+    }> = []
+
+    const drawFrame = (dtSec: number, animate: boolean) => {
+      if (animate) {
+        previewSimTimeRef.current += dtSec
+      }
+      const simTime = previewSimTimeRef.current
+      const simFrame = Math.floor(simTime * 28)
+
+      const W = canvas.width
+      const H = canvas.height
+      ctx.clearRect(0, 0, W, H)
+
+      const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, 20, W * 0.5, H * 0.5, W * 0.65)
+      bg.addColorStop(0, '#0f254f')
+      bg.addColorStop(1, '#050b1a')
+      ctx.fillStyle = bg
+      ctx.fillRect(0, 0, W, H)
+
+      const skin = SNAKE_SKINS.find(s => s.id === cosmetics.skinId) || SNAKE_SKINS[0]
+      const r = Math.min(34, Math.max(11, getSnakeWidthRadius(previewMass) * 0.52))
+      const segsCount = 24
+      const cx = W * 0.5
+      const cy = H * 0.52
+      const segSpacing = r * 0.62
+
+      const pointAt = (u: number) => ({
+        x: cx + Math.sin(u) * (W * 0.31),
+        y: cy + Math.sin(u * 2) * (H * 0.2),
+      })
+
+      let u = simTime * 0.42 + 0.85
+      let prevPt = pointAt(u)
+      const segs: Array<{ x: number; y: number }> = [prevPt]
+      for (let i = 1; i < segsCount; i++) {
+        let dist = 0
+        let guard = 0
+        while (dist < segSpacing && guard < 40) {
+          u -= 0.032
+          const nextPt = pointAt(u)
+          dist += Math.hypot(nextPt.x - prevPt.x, nextPt.y - prevPt.y)
+          prevPt = nextPt
+          guard += 1
+        }
+        segs.push(prevPt)
+      }
+
+      if (animate) {
+        particleAccum += dtSec
+        if (particleAccum >= 0.075 && segs[segs.length - 1]) {
+          particleAccum = 0
+          const tail = segs[segs.length - 1]
+          const spec = getTrailParticleSpec(cosmetics.trailId, simFrame)
+          trailParticles.push({
+            x: tail.x,
+            y: tail.y,
+            vx: (Math.random() - 0.5) * 24,
+            vy: (Math.random() - 0.5) * 24,
+            life: 1,
+            color: spec.color,
+            shape: spec.shape,
+            rot: Math.random() * Math.PI * 2,
+          })
+          if (trailParticles.length > 28) trailParticles.shift()
+        }
+      }
+
+      for (let i = trailParticles.length - 1; i >= 0; i--) {
+        const p = trailParticles[i]
+        if (animate) {
+          p.x += p.vx * dtSec
+          p.y += p.vy * dtSec
+          p.rot += dtSec * 2.2
+          p.life -= dtSec * 1.15
+        }
+        if (p.life <= 0) {
+          trailParticles.splice(i, 1)
+          continue
+        }
+        ctx.globalAlpha = Math.max(0, p.life)
+        drawCustomParticleShape(ctx, p.x, p.y, 3.2, p.color, p.shape, p.rot)
+      }
+      ctx.globalAlpha = 1
+
+      const head = segs[0]
+      const neck = segs[1] || head
+      const angle = Math.atan2(head.y - neck.y, head.x - neck.x)
+
+      drawUltraModernSnake(
+        ctx,
+        {
+          x: head.x,
+          y: head.y,
+          angle,
+          targetAngle: angle,
+          mass: previewMass,
+          path: segs,
+          skin,
+          cosmetics,
+          avatarUrl: meData?.profile?.selected_avatar_url || '/play/avatars/default-impacto.png',
+          gulpWave: animate && simTime % 7.5 < 0.7 ? 0.55 : 0,
+          blinkSeed: 12,
+          activePower: null,
+          frozenTicks: 0,
+          spawnShieldTicks: 0,
+          isCrownedLeader: cosmetics.hatId === 'crown',
+        },
+        simFrame,
+        animate && simTime % 8 > 6.2,
+        { overrideSegs: segs, overrideRadius: r }
+      )
+    }
+
+    const tick = (nowTs: number) => {
+      const dtSec = Math.min(0.05, Math.max(0, (nowTs - lastTs) / 1000))
+      lastTs = nowTs
+      drawFrame(dtSec, true)
+      if (!previewPaused && inView && !document.hidden) {
+        raf = requestAnimationFrame(tick)
+      }
+    }
+
+    const startLoop = () => {
+      cancelAnimationFrame(raf)
+      lastTs = performance.now()
+      if (previewPaused) {
+        drawFrame(0, false)
+        return
+      }
+      if (inView && !document.hidden) {
+        raf = requestAnimationFrame(tick)
+      } else {
+        drawFrame(0, false)
+      }
+    }
+
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            entries => {
+              inView = entries.some(e => e.isIntersecting)
+              if (inView && !previewPaused && !document.hidden) {
+                startLoop()
+              } else {
+                cancelAnimationFrame(raf)
+              }
+            },
+            { rootMargin: '120px' }
+          )
+        : null
+    observer?.observe(canvas)
+
+    const onVisibility = () => {
+      if (!document.hidden && inView && !previewPaused) {
+        startLoop()
+      } else {
+        cancelAnimationFrame(raf)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    startLoop()
+    return () => {
+      cancelAnimationFrame(raf)
+      observer?.disconnect()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [cosmetics, meData?.profile?.selected_avatar_url, previewMass, previewPaused])
+
+  const handleCosmeticsUpdated = useCallback(
+    (next: {
+      cosmetics: SnakeCosmeticsSelection
+      unlockedCosmetics: string[]
+      coins: number
+    }) => {
+      setCosmetics(next.cosmetics)
+      setUnlockedSet(new Set(next.unlockedCosmetics))
+      setMeData((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              profile: prev.profile
+                ? { ...prev.profile, coins: next.coins }
+                : prev.profile,
+            }
+          : prev
+      )
+    },
+    []
+  )
+
+  const handleQuickPlay = async (mode: SnakeGameMode) => {
+    if (meData?.actor?.isMirrorSession || meData?.actor?.isGuardianReadOnly) {
+      toast.info('Modo somente leitura: não é possível entrar em partidas pela conta do aluno.')
+      return
+    }
+    setBusyAction(`play:${mode}`)
+    try {
+      const res = await apiFetch('/api/impacto-play/snake/rooms/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, quickMatch: true, botDifficulty: quickBotDifficulty }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json?.room?.id) {
+        toast.error(json?.error || 'Não foi possível entrar na arena.')
+        return
+      }
+      try {
+        sessionStorage.setItem(
+          `impacto_snake_preboot_${json.room.id}`,
+          JSON.stringify({ ts: Date.now(), data: json })
+        )
+      } catch {}
+      const targetUrl = withPlayContext(
+        `/impacto-play/snake/${encodeURIComponent(json.room.id)}?mode=${encodeURIComponent(mode)}&token=${encodeURIComponent(json.sessionToken || '')}`
+      )
+      router.push(targetUrl)
+    } catch {
+      toast.error('Erro ao iniciar partida Snake.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+  handleQuickPlayRef.current = handleQuickPlay
+
+  const handleJoinByPin = async (codeArg?: string): Promise<string | null> => {
+    if (meData?.actor?.isMirrorSession) {
+      const msg = 'Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.'
+      toast.info(msg)
+      return msg
+    }
+    const clean = (codeArg ?? pinInput).trim()
+    if (!clean) {
+      const msg = 'Digite o PIN da sala para entrar.'
+      toast.error(msg)
+      return msg
+    }
+    setBusyAction('pin')
+    try {
+      const res = await apiFetch('/api/impacto-play/snake/rooms/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: clean }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json?.room?.id) {
+        const msg = json?.error || 'Sala não encontrada com este PIN.'
+        toast.error(msg)
+        return msg
+      }
+      try {
+        sessionStorage.setItem(
+          `impacto_snake_preboot_${json.room.id}`,
+          JSON.stringify({ ts: Date.now(), data: json })
+        )
+      } catch {}
+      router.push(
+        withPlayContext(
+          `/impacto-play/snake/${encodeURIComponent(json.room.id)}?mode=${encodeURIComponent(json.room.mode)}&token=${encodeURIComponent(json.sessionToken || '')}`
+        )
+      )
+      return null
+    } catch {
+      const msg = 'Erro ao entrar via PIN.'
+      toast.error(msg)
+      return msg
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const cleanPin = pinInput.replace(/\D/g, '').slice(0, 6)
+
+  const handlePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (busyAction !== null) return
+    if (meData?.actor?.isMirrorSession || meData?.actor?.isGuardianReadOnly) {
+      const msg = 'Modo somente leitura: não é possível entrar em salas pela conta do aluno.'
+      setPinError(msg)
+      toast.info(msg)
+      return
+    }
+    if (!cleanPin) {
+      setPinError('Digite o PIN de 6 dígitos da sala para entrar.')
+      pinInputRef.current?.focus()
+      return
+    }
+    if (cleanPin.length < 6) {
+      setPinError('O PIN da sala precisa ter 6 dígitos.')
+      pinInputRef.current?.focus()
+      return
+    }
+    setPinError(null)
+    const err = await handleJoinByPin(cleanPin)
+    if (err) {
+      setPinError(err)
+      pinInputRef.current?.focus()
+    }
+  }
+
+  const handleCreateRoom = async (payload: SnakeCreateRoomPayload) => {
+    setBusyAction('create')
+    try {
+      const res = await apiFetch('/api/impacto-play/snake/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json?.room?.id) {
+        toast.error(json?.error || 'Não foi possível criar a sala.')
+        return
+      }
+      setCreateDialogOpen(false)
+      toast.success(`Sala criada! PIN: ${json.room.code}`)
+      router.push(
+        withPlayContext(
+          `/impacto-play/snake/${encodeURIComponent(json.room.id)}?mode=${encodeURIComponent(json.room.mode)}&token=${encodeURIComponent(json.sessionToken || '')}`
+        )
+      )
+    } catch {
+      toast.error('Erro ao criar sala Snake.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleClaimMission = async (missionId?: string) => {
+    const claimTag = missionId || `batch-snake-${Date.now()}`
+    const missionSnapshot = missionId
+      ? (meData?.missions || []).find((m: any) => m.id === missionId)
+      : null
+    const estXp = missionId
+      ? Number(missionSnapshot?.reward_xp || 0)
+      : claimableSnakeMissions.reduce((acc: number, m: any) => acc + Number(m.reward_xp || 0), 0)
+    const estCoins = missionId
+      ? Number(missionSnapshot?.reward_coins || 0)
+      : claimableSnakeMissions.reduce((acc: number, m: any) => acc + Number(m.reward_coins || 0), 0)
+    const estCount = Math.max(1, claimableSnakeMissions.length)
+
+    setBusyAction(missionId ? `claim:${missionId}` : 'claim_all')
+    setCelebrationQueue(prev => [
+      ...prev,
+      {
+        pending: true,
+        missionClaim: {
+          id: claimTag,
+          type: missionId ? missionSnapshot?.type || 'daily' : 'epic',
+          title: missionId ? missionSnapshot?.title || 'Missão Concluída!' : `${estCount} Missões Resgatadas!`,
+          description: missionSnapshot?.description,
+          rewardXp: estXp,
+          rewardCoins: estCoins,
+        },
+      },
+    ])
+    try {
+      const res = await apiFetch('/api/impacto-play/missions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          missionId ? { missionId } : { action: 'claim_all', gameFilter: 'snake' }
+        ),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setCelebrationQueue(prev => prev.filter(item => item.missionClaim?.id !== claimTag))
+        toast.error(json?.error || 'Não foi possível resgatar recompensa.')
+        return
+      }
+
+      const details: CelebratedAchievement[] = Array.isArray(json?.newlyUnlockedAchievementDetails)
+        ? json.newlyUnlockedAchievementDetails
+        : []
+
+      const prof = json?.profile || meData?.profile
+      if (json?.leveledUp && json?.newLevel) {
+        pendingLevelUpRef.current = {
+          levelUp: {
+            playerId: prof?.player_id,
+            oldLevel: Number(json.oldLevel || 1),
+            newLevel: Number(json.newLevel || 2),
+            totalXp: typeof prof?.xp === 'number' ? prof.xp : undefined,
+            xpEarned: Number(json?.rewardXp || 0),
+            coinsEarned: Number(json?.rewardCoins || 0),
+            duelWins: prof?.duel_wins,
+            displayName: prof?.display_name,
+            avatar: prof
+              ? {
+                  avatarUrl: prof.selected_avatar_url,
+                  backgroundUrl: prof.selected_background_url,
+                  borderUrl: prof.selected_border_url,
+                  stickerUrls: prof.equipped_sticker_urls,
+                  passivePowers: prof.equipped_passive_powers || [],
+                }
+              : null,
+            source: 'mission',
+          },
+          achievements: details,
+        }
+      } else {
+        pendingLevelUpRef.current = null
+      }
+
+      const claimedAtIso = new Date().toISOString()
+      const serverClaimedSet = new Set(
+        Array.isArray(json?.claimedMissions) ? json.claimedMissions.map((c: any) => c.id) : []
+      )
+      setMeData((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              profile: json?.profile ? { ...prev.profile, ...json.profile } : prev.profile,
+              missions: Array.isArray(prev.missions)
+                ? prev.missions.map((m: any) =>
+                    (missionId && m.id === missionId) || serverClaimedSet.has(m.id)
+                      ? { ...m, claimed_at: m.claimed_at || claimedAtIso }
+                      : m
+                  )
+                : prev.missions,
+            }
+          : prev
+      )
+
+      const resolvedPayload: RewardCelebrationPayload = {
+        pending: false,
+        missionClaim: {
+          id: claimTag,
+          type: json?.batchClaimed ? 'epic' : json?.mission?.type || missionSnapshot?.type || 'daily',
+          title: json?.batchClaimed
+            ? `${json.claimedCount} Missões Resgatadas!`
+            : json?.mission?.title || missionSnapshot?.title || 'Missão Concluída!',
+          description: json?.mission?.description || missionSnapshot?.description,
+          rewardXp: Number(json?.rewardXp || 0),
+          rewardCoins: Number(json?.rewardCoins || 0),
+          leveledUp: Boolean(json?.leveledUp),
+          oldLevel: Number(json?.oldLevel || 1),
+          newLevel: Number(json?.newLevel || 1),
+        },
+        achievements: json?.leveledUp ? [] : details,
+      }
+
+      setCelebrationQueue(prev =>
+        prev.map(item =>
+          item.missionClaim?.id === claimTag && item.pending ? resolvedPayload : item
+        )
+      )
+      notifyPlayHudRefresh()
+      void loadData()
+    } catch {
+      setCelebrationQueue(prev => prev.filter(item => item.missionClaim?.id !== claimTag))
+      toast.error('Erro ao resgatar missão.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const profile = meData?.profile
+  const levelProgress = meData?.levelProgress
+  const snakeStats = meData?.snakeStats
+  const actor = meData?.actor
+  const isReadOnly = Boolean(actor?.isStaff || actor?.isGuardianReadOnly || actor?.isMirrorSession)
+  const coins = Number(profile?.coins || 0)
+
+  const snakeMissions = useMemo(
+    () =>
+      (meData?.missions || []).filter(
+        (m: any) => m.game_id === 'snake' || m.game_id === 'global'
+      ),
+    [meData?.missions]
+  )
+  const {
+    claimable: claimableSnakeMissions,
+    inProgress: inProgressSnakeMissions,
+    claimed: claimedSnakeMissions,
+  } = useMemo(() => groupAndSortMissions(snakeMissions), [snakeMissions])
+
+  const filteredSnakeMissions = useMemo(() => {
+    if (snakeMissionFilter === 'all') return snakeMissions
+    if (snakeMissionFilter === 'claimable') return claimableSnakeMissions
+    if (snakeMissionFilter === 'claimed') return claimedSnakeMissions
+    return [...claimableSnakeMissions, ...inProgressSnakeMissions, ...claimedSnakeMissions].filter(
+      (m: any) => m.type === snakeMissionFilter
+    )
+  }, [claimableSnakeMissions, claimedSnakeMissions, inProgressSnakeMissions, snakeMissionFilter, snakeMissions])
+
+  const snakeAchievements = useMemo(
+    () =>
+      (meData?.achievements || []).filter(
+        (a: any) => a.game_id === 'snake' || a.category === 'cross_game'
+      ),
+    [meData?.achievements]
+  )
+
+  const filteredSnakeAchievements = useMemo(() => {
+    const base = snakeAchievements.filter((a: any) => {
+      if (snakeAchFilter === 'unlocked') return Boolean(a.unlocked)
+      if (snakeAchFilter === 'locked') return !a.unlocked
+      return true
+    })
+    return [...base].sort((a: any, b: any) => {
+      if (Boolean(a.unlocked) !== Boolean(b.unlocked)) return a.unlocked ? -1 : 1
+      return Number(b.progress_pct || 0) - Number(a.progress_pct || 0)
+    })
+  }, [snakeAchFilter, snakeAchievements])
+
+  const unlockedSnakeAchievementsCount = useMemo(
+    () => snakeAchievements.filter((a: any) => Boolean(a.unlocked)).length,
+    [snakeAchievements]
+  )
+
+  const equippedSkin = useMemo(
+    () => SNAKE_SKINS.find(s => s.id === cosmetics.skinId) || SNAKE_SKINS[0],
+    [cosmetics.skinId]
+  )
+  const equippedHead = useMemo(
+    () => SNAKE_HEADS.find(h => h.id === cosmetics.headId) || SNAKE_HEADS[0],
+    [cosmetics.headId]
+  )
+  const equippedHat = useMemo(
+    () => SNAKE_HATS.find(h => h.id === cosmetics.hatId) || SNAKE_HATS[0],
+    [cosmetics.hatId]
+  )
+  const equippedTrail = useMemo(
+    () => SNAKE_TRAILS.find(t => t.id === cosmetics.trailId) || SNAKE_TRAILS[0],
+    [cosmetics.trailId]
+  )
+
+  const scrollToTabArea = useCallback(() => {
+    const target =
+      tabsSectionRef.current && tabsSectionRef.current.offsetParent !== null
+        ? tabsSectionRef.current
+        : tabPanelAnchorRef.current
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [])
+
+  const selectTab = useCallback(
+    (tab: LobbyTab, opts?: { subCosmetic?: CosmeticTab; scroll?: boolean }) => {
+      setActiveTab(tab)
+      if (opts?.subCosmetic) {
+        setRequestedCosmeticTab(opts.subCosmetic)
+      }
+      dispatchSnakeLobbySync({ activeTab: tab })
+      if (typeof window !== 'undefined') {
+        try {
+          const url = new URL(window.location.href)
+          if (url.searchParams.get('tab') !== tab) {
+            url.searchParams.set('tab', tab)
+            window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+          }
+        } catch {}
+      }
+      if (opts?.scroll) {
+        if (loading) {
+          pendingScrollRef.current = true
+        } else {
+          requestAnimationFrame(() => {
+            window.setTimeout(scrollToTabArea, 60)
+          })
+        }
+      }
+    },
+    [loading, scrollToTabArea]
+  )
+
+  const jumpToTab = useCallback(
+    (tab: LobbyTab, subCosmetic?: CosmeticTab) => {
+      selectTab(tab, { subCosmetic, scroll: true })
+    },
+    [selectTab]
+  )
+
+  const urlTabParam = searchParams?.get('tab')
+  const urlCreateParam = searchParams?.get('create')
+  const urlQuickParam = searchParams?.get('quick')
+  useEffect(() => {
+    if (!urlTabParam) return
+    setActiveTab(normalizeSnakeLobbyTab(urlTabParam))
+  }, [urlTabParam])
+
+  useEffect(() => {
+    if (loading || (urlCreateParam !== '1' && urlCreateParam !== 'true')) return
+    setCreateDialogOpen(true)
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href)
+        if (url.searchParams.has('create')) {
+          url.searchParams.delete('create')
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+        }
+      } catch {}
+    }
+  }, [loading, urlCreateParam])
+
+  useEffect(() => {
+    if (urlQuickParam !== '1' && urlQuickParam !== 'true') {
+      quickParamTriggeredRef.current = false
+      return
+    }
+    if (loading || quickParamTriggeredRef.current) return
+    quickParamTriggeredRef.current = true
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href)
+        if (url.searchParams.has('quick')) {
+          url.searchParams.delete('quick')
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+        }
+      } catch {}
+    }
+    void handleQuickPlayRef.current('arena_global')
+  }, [loading, urlQuickParam])
+
+  useEffect(() => {
+    dispatchSnakeLobbySync({
+      activeTab,
+      openRoomsCount: visibleRooms.length,
+      claimableMissionsCount: claimableSnakeMissions.length,
+      quickPlayLoading: busyAction === 'play:arena_global',
+    })
+  }, [activeTab, visibleRooms.length, claimableSnakeMissions.length, busyAction])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onSelect = (ev: Event) => {
+      const detail = (ev as CustomEvent<SnakeTabSelectPayload>).detail
+      if (!detail?.tab) return
+      selectTab(normalizeSnakeLobbyTab(detail.tab), { scroll: detail.scroll })
+    }
+    const onOpenCreate = () => {
+      setCreateDialogOpen(true)
+    }
+    const onQuickPlay = () => {
+      void handleQuickPlayRef.current('arena_global')
+    }
+    window.addEventListener(SNAKE_TAB_SELECT_EVENT, onSelect)
+    window.addEventListener(SNAKE_CREATE_ROOM_OPEN_EVENT, onOpenCreate)
+    window.addEventListener(SNAKE_QUICK_PLAY_EVENT, onQuickPlay)
+    return () => {
+      window.removeEventListener(SNAKE_TAB_SELECT_EVENT, onSelect)
+      window.removeEventListener(SNAKE_CREATE_ROOM_OPEN_EVENT, onOpenCreate)
+      window.removeEventListener(SNAKE_QUICK_PLAY_EVENT, onQuickPlay)
+    }
+  }, [selectTab])
+
+  useEffect(() => {
+    if (loading || !pendingScrollRef.current) return
+    pendingScrollRef.current = false
+    requestAnimationFrame(() => {
+      window.setTimeout(scrollToTabArea, 60)
+    })
+  }, [loading, scrollToTabArea])
+
+  if (loading) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center gap-3 text-slate-300">
+        <div className="w-11 h-11 rounded-full border-4 border-cyan-400/25 border-t-cyan-400 animate-spin" />
+        <p className="text-sm font-bold">Preparando Hangar IMPACTO - Snake...</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-6">
+      {/* Top Bar: Título limpo à esquerda + navegação organizada à direita */}
+      <header className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
+          <SnakeGameIcon size="md" className="w-11 h-11 sm:w-14 sm:h-14" />
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-emerald-300">
+              <Sparkles size={11} aria-hidden="true" /> Arena Arcade Multiplayer
+            </div>
+            <h1 className="text-xl sm:text-3xl font-black text-white play-display tracking-tight truncate">
+              IMPACTO <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-emerald-300 to-violet-400">- Snake</span>
+            </h1>
+          </div>
+        </div>
+
+        <nav aria-label="Navegação do jogo" className="flex items-center gap-2 shrink-0">
+          <Link
+            href={withPlayContext('/impacto-play')}
+            className="inline-flex items-center gap-1.5 sm:gap-2 rounded-xl sm:rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 hover:border-cyan-400/40 px-3 sm:px-4 py-2 sm:py-2.5 text-[11px] sm:text-xs font-black text-slate-200 hover:text-white transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+          >
+            <LayoutGrid size={13} className="text-cyan-300 shrink-0" aria-hidden="true" />
+            <span>Hub dos Jogos</span>
+            <ArrowLeft size={12} className="text-slate-400 shrink-0" aria-hidden="true" />
+          </Link>
+        </nav>
+      </header>
+
+      {/* Hero Principal do Jogador ou Banner Professor/Lousa */}
+      {profile ? (
+        <SnakeHubHero
+          profile={profile}
+          levelProgress={levelProgress}
+          snakeStats={snakeStats}
+          totalWins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
+          unlockedAchievementsCount={unlockedSnakeAchievementsCount}
+          totalAchievementsCount={snakeAchievements.length}
+          onOpenTiersModal={() => setShowTiersModal(true)}
+          onOpenSnakeShop={() => jumpToTab('personalizar')}
+          onOpenCareerStats={() => jumpToTab('jogar')}
+          onOpenMissions={() => jumpToTab('missoes')}
+          withAlunoParam={withPlayContext}
+        />
+      ) : (
+        <section
+          aria-label="Painel do professor na arena Snake"
+          className="play-card play-hub-hero rounded-2xl sm:rounded-[2rem] p-5 sm:p-6 border border-cyan-400/25 flex flex-col md:flex-row md:items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-300">
+              <Tv size={12} aria-hidden="true" /> Modo Lousa & Espectador
+            </span>
+            <h2 className="text-xl font-black text-white play-display">
+              Painel da Arena Snake — {actor?.displayName || 'Professor'}
+            </h2>
+            <p className="text-xs text-slate-300">
+              Abra salas personalizadas para projetar na lousa ou entre com o PIN para acompanhar uma partida ao vivo.
+            </p>
+          </div>
+          <form
+            onSubmit={e => {
+              e.preventDefault()
+              void handleJoinByPin()
+            }}
+            className="flex items-center gap-2 w-full md:w-auto"
+          >
+            <div className="flex items-center gap-1.5 rounded-2xl bg-slate-950/75 border border-white/14 p-1.5 flex-1 md:w-64">
+              <KeyRound size={15} className="ml-2 text-cyan-300 shrink-0" aria-hidden="true" />
+              <label htmlFor={staffPinInputId} className="sr-only">
+                PIN da sala Snake
+              </label>
+              <input
+                id={staffPinInputId}
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={pinInput}
+                onChange={e => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="PIN da sala (6 dígitos)"
+                className="play-input-bare flex-1 min-w-0 px-2 py-2 text-base sm:text-sm font-bold text-white placeholder:text-slate-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={busyAction === 'pin'}
+                className="min-h-[38px] rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 px-3.5 text-xs font-black cursor-pointer transition shrink-0"
+              >
+                {busyAction === 'pin' ? '...' : 'Assistir'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* Stage: Pré-Visualização ao Vivo + Entrada Instantânea (com Entrada por PIN para alunos) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <section
+          aria-labelledby="snake-preview-title"
+          className="lg:col-span-7 play-card rounded-3xl p-4 sm:p-5 border border-cyan-400/20 flex flex-col justify-between relative overflow-hidden"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-widest text-cyan-300">
+                Pré-Visualização ao Vivo
+              </span>
+              <h2 id="snake-preview-title" className="text-base font-black text-white">
+                {equippedSkin.name} · {equippedHead.emoji} {equippedHead.name}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => jumpToTab('personalizar', 'skin')}
+              className="min-h-[36px] rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-3.5 py-1.5 text-xs font-black text-cyan-200 cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+            >
+              Trocar Skin / Cabeça
+            </button>
+          </div>
+
+          <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-slate-950/90">
+            <canvas
+              ref={previewCanvasRef}
+              width={640}
+              height={240}
+              aria-label="Pré-visualização animada da cobra com a skin, cabeça e rastro selecionados"
+              className="w-full h-48 sm:h-56 lg:h-64 object-cover block"
+            />
+            <button
+              type="button"
+              onClick={() => setPreviewPaused(prev => !prev)}
+              aria-label={previewPaused ? 'Reproduzir pré-visualização da cobra' : 'Pausar pré-visualização da cobra'}
+              className="absolute bottom-2.5 right-2.5 min-h-[32px] min-w-[32px] rounded-xl bg-slate-950/75 hover:bg-slate-900 border border-white/15 px-2.5 py-1 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 backdrop-blur-md cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+            >
+              {previewPaused ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
+              <span>{previewPaused ? 'Reproduzir' : 'Pausar'}</span>
+            </button>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 flex-1 min-w-[210px]">
+              <label htmlFor={sizeSliderId} className="text-[11px] font-black text-slate-300 shrink-0">
+                Simular Tamanho ({getSnakeWidthScale(previewMass).toFixed(1)}× largura):
+              </label>
+              <input
+                id={sizeSliderId}
+                type="range"
+                min={140}
+                max={4800}
+                step={40}
+                value={previewMass}
+                onChange={e => setPreviewMass(Number(e.target.value))}
+                className="flex-1 accent-cyan-400 cursor-pointer"
+              />
+            </div>
+            <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+              Recorde: {Number(snakeStats?.bestMass || 0).toLocaleString('pt-BR')} massa
+            </span>
+          </div>
+        </section>
+
+        {/* Right Card: Entrada Instantânea limpa e focada (Partida Rápida + Sala Personalizada + PIN + Loadout) */}
+        <section
+          aria-labelledby="snake-instant-entry-title"
+          className="lg:col-span-5 play-card rounded-3xl p-5 sm:p-6 border border-white/12 flex flex-col justify-between gap-4"
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-emerald-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                  Entrada Instantânea
+                </span>
+                <h2 id="snake-instant-entry-title" className="text-lg font-black text-white play-display">
+                  Começar Partida
+                </h2>
+              </div>
+              {visibleRooms.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => jumpToTab('jogar')}
+                  className="rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 px-2.5 py-1 text-[11px] font-black text-emerald-200 tabular-nums shrink-0 cursor-pointer transition"
+                >
+                  {visibleRooms.length} {visibleRooms.length === 1 ? 'sala aberta' : 'salas abertas'}
+                </button>
+              )}
+            </div>
+
+            {/* 1. Ação Principal */}
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleQuickPlay('arena_global')}
+              className="group w-full min-h-[60px] rounded-2xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-black py-3.5 px-4 flex items-center justify-between gap-3 shadow-[0_12px_32px_-8px_rgba(34,211,238,0.45)] cursor-pointer transition active:scale-[0.99] disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0">
+                  <Play size={19} fill="currentColor" aria-hidden="true" />
+                </span>
+                <span className="text-left leading-tight">
+                  <span className="block text-sm sm:text-base font-black">
+                    {busyAction === 'play:arena_global' ? 'Conectando à Arena...' : 'Jogar Arena Global'}
+                  </span>
+                  <span className="block text-[11px] font-bold text-slate-900/80">
+                    Partida rápida com jogadores e bots
+                  </span>
+                </span>
+              </span>
+              <ArrowRight
+                size={18}
+                className="shrink-0 transition-transform group-hover:translate-x-0.5"
+                aria-hidden="true"
+              />
+            </button>
+
+            {/* Dificuldade dos Bots na Partida Rápida */}
+            <div className="rounded-2xl bg-white/[0.035] border border-white/10 p-3 space-y-1.5">
+              <PlaySegmentedControl
+                label="Dificuldade dos bots"
+                size="sm"
+                value={quickBotDifficulty}
+                onChange={setQuickBotDifficulty}
+                options={QUICK_BOT_DIFFICULTY_OPTIONS}
+              />
+              <p className="text-[11px] text-slate-400 leading-snug">
+                {SNAKE_BOT_DIFFICULTIES[quickBotDifficulty].description}
+              </p>
+            </div>
+
+            {/* 2. Ação Secundária: Criar Sala Personalizada */}
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => setCreateDialogOpen(true)}
+              className="group w-full min-h-[58px] rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/12 hover:border-violet-400/45 px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-xl bg-violet-500/18 border border-violet-400/35 text-violet-300 flex items-center justify-center shrink-0">
+                  {actor?.isStaff ? <Tv size={18} aria-hidden="true" /> : <SlidersHorizontal size={18} aria-hidden="true" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-black text-white truncate">
+                    {actor?.isStaff ? 'Abrir Sala na Lousa' : 'Criar Sala Personalizada'}
+                  </span>
+                  <span className="block text-[11px] font-medium text-slate-400 truncate">
+                    7 modos, duração, bots e poderes
+                  </span>
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-xl bg-violet-500/18 border border-violet-400/30 px-2.5 py-1.5 text-[11px] font-black text-violet-200 group-hover:bg-violet-500/28 shrink-0 transition">
+                Configurar <ChevronRight size={13} aria-hidden="true" />
+              </span>
+            </button>
+
+            {/* 3. Ação Rápida: Entrar com PIN (para alunos, sem duplicar com o banner da lousa) */}
+            {profile && (
+              <form
+                onSubmit={handlePinSubmit}
+                noValidate
+                aria-labelledby={lobbyPinHeadingId}
+                className={cn(
+                  'rounded-2xl bg-white/[0.04] border p-3 sm:p-3.5 space-y-2 transition-colors',
+                  pinError
+                    ? 'border-rose-400/65 bg-rose-500/[0.05]'
+                    : cleanPin.length === 6
+                      ? 'border-cyan-400/50 bg-cyan-500/[0.04]'
+                      : 'border-white/12 focus-within:border-cyan-400/45'
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={lobbyPinInputId}
+                    id={lobbyPinHeadingId}
+                    className="inline-flex items-center gap-2 text-xs sm:text-[13px] font-black text-white cursor-pointer"
+                  >
+                    <span className="w-6 h-6 rounded-lg bg-cyan-500/18 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shrink-0">
+                      <KeyRound size={13} aria-hidden="true" />
+                    </span>
+                    <span>Entrar com PIN</span>
+                  </label>
+                  <span
+                    id={lobbyPinHintId}
+                    className="text-[11px] font-bold tabular-nums text-slate-400"
+                  >
+                    {cleanPin.length === 6 ? (
+                      <span className="text-emerald-300">✓ 6 dígitos</span>
+                    ) : (
+                      '6 dígitos'
+                    )}
+                  </span>
+                </div>
+
+                <div
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-xl bg-slate-950/80 border p-1 transition-all focus-within:ring-2 focus-within:ring-cyan-400/20',
+                    pinError
+                      ? 'border-rose-400/70'
+                      : cleanPin.length === 6
+                        ? 'border-cyan-400/60'
+                        : 'border-white/12 focus-within:border-cyan-400/60'
+                  )}
+                >
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      ref={pinInputRef}
+                      id={lobbyPinInputId}
+                      name="snake_room_pin"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="one-time-code"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      enterKeyHint="go"
+                      maxLength={6}
+                      disabled={busyAction !== null && busyAction !== 'pin'}
+                      value={cleanPin}
+                      onChange={e => {
+                        const next = e.target.value.replace(/\D/g, '').slice(0, 6)
+                        setPinInput(next)
+                        if (pinError) setPinError(null)
+                      }}
+                      onBlur={() => {
+                        if (cleanPin.length > 0 && cleanPin.length < 6) {
+                          setPinError('Código incompleto — digite os 6 dígitos do PIN.')
+                        }
+                      }}
+                      aria-invalid={pinError ? 'true' : 'false'}
+                      aria-describedby={pinError ? `${lobbyPinHintId} ${lobbyPinErrorId}` : lobbyPinHintId}
+                      placeholder="Ex: 482910"
+                      className="w-full min-h-[44px] bg-transparent pl-3 pr-10 text-center font-mono text-base font-black tracking-[0.24em] text-white placeholder:font-sans placeholder:text-xs placeholder:font-semibold placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none disabled:opacity-50"
+                    />
+                    {cleanPin.length > 0 && busyAction !== 'pin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinInput('')
+                          setPinError(null)
+                          pinInputRef.current?.focus()
+                        }}
+                        aria-label="Limpar código PIN"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300"
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busyAction !== null}
+                    className="min-h-[44px] px-3.5 sm:px-4 rounded-lg bg-cyan-500/22 hover:bg-cyan-500/35 border border-cyan-400/45 text-xs font-black text-cyan-100 inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                  >
+                    {busyAction === 'pin' ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                        <span>Entrando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Entrar</span>
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {pinError && (
+                  <p id={lobbyPinErrorId} role="status" aria-live="polite" className="text-[11px] font-bold text-rose-300">
+                    {pinError}
+                  </p>
+                )}
+              </form>
+            )}
+          </div>
+
+          {/* 3. Resumo Compacto do Equipamento da Cobra */}
+          <div className="pt-3 border-t border-white/10 space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-400">
+              <span>Equipado na Arena</span>
+              <button
+                type="button"
+                onClick={() => jumpToTab('personalizar', 'hat')}
+                className="text-cyan-300 hover:text-cyan-200 cursor-pointer transition"
+              >
+                Garagem →
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => jumpToTab('personalizar', 'hat')}
+                className="rounded-xl bg-slate-950/60 hover:bg-slate-900/90 border border-white/10 hover:border-cyan-400/35 px-3 py-2 text-left flex items-center gap-2 cursor-pointer transition min-w-0"
+              >
+                <span className="text-base shrink-0">{equippedHat.emoji}</span>
+                <span className="min-w-0">
+                  <span className="block text-[9px] font-bold uppercase text-slate-400">Acessório</span>
+                  <span className="block text-[11px] font-black text-white truncate">{equippedHat.name}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToTab('personalizar', 'trail')}
+                className="rounded-xl bg-slate-950/60 hover:bg-slate-900/90 border border-white/10 hover:border-cyan-400/35 px-3 py-2 text-left flex items-center gap-2 cursor-pointer transition min-w-0"
+              >
+                <span className="text-base shrink-0">{equippedTrail.emoji}</span>
+                <span className="min-w-0">
+                  <span className="block text-[9px] font-bold uppercase text-slate-400">Rastro Turbo</span>
+                  <span className="block text-[11px] font-black text-white truncate">{equippedTrail.name}</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Navigation Tabs — Modern Animated Command Dock (Desktop/Tablet; on Mobile lives in the Sidebar) */}
+      {(() => {
+        const lobbyMeta = {
+          openRoomsCount: visibleRooms.length,
+          claimableMissionsCount: claimableSnakeMissions.length,
+        }
+        const lobbyTabs = SNAKE_LOBBY_TABS.map(tab => ({
+          ...tab,
+          subtitle: getSnakeLobbyTabSubtitle(tab, lobbyMeta),
+          icon: <SnakeTabIcon tabId={tab.id} size={18} />,
+          badge:
+            tab.id === 'jogar' && visibleRooms.length > 0
+              ? ({ count: visibleRooms.length, tone: 'live' } as const)
+              : tab.id === 'missoes' && claimableSnakeMissions.length > 0
+                ? ({ count: claimableSnakeMissions.length, tone: 'reward' } as const)
+                : undefined,
+        }))
+
+        const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+          let nextIndex: number | null = null
+          if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            nextIndex = (currentIndex + 1) % lobbyTabs.length
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            nextIndex = (currentIndex - 1 + lobbyTabs.length) % lobbyTabs.length
+          } else if (e.key === 'Home') {
+            nextIndex = 0
+          } else if (e.key === 'End') {
+            nextIndex = lobbyTabs.length - 1
+          }
+          if (nextIndex === null) return
+          e.preventDefault()
+          const nextTab = lobbyTabs[nextIndex]
+          playSfx.click()
+          selectTab(nextTab.id)
+          tabRefs.current[nextTab.id]?.focus()
+        }
+
+        return (
+          <div
+            ref={tabsSectionRef}
+            role="tablist"
+            aria-label="Seções do IMPACTO - Snake"
+            className="hidden md:grid md:grid-cols-2 lg:grid-cols-4 gap-2.5 p-2 rounded-3xl bg-slate-950/75 border border-white/14 shadow-[0_16px_40px_-18px_rgba(0,0,0,0.85)] backdrop-blur-xl scroll-mt-4"
+          >
+            {lobbyTabs.map((tab, idx) => {
+              const isActive = activeTab === tab.id
+              return (
+                <motion.button
+                  key={tab.id}
+                  ref={el => {
+                    tabRefs.current[tab.id] = el
+                  }}
+                  id={`${tablistId}-tab-${tab.id}`}
+                  role="tab"
+                  type="button"
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  onClick={() => {
+                    playSfx.click()
+                    selectTab(tab.id)
+                  }}
+                  onKeyDown={e => handleTabKeyDown(e, idx)}
+                  whileHover={reducedMotion ? undefined : { y: -2, scale: 1.012 }}
+                  whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+                  transition={{ type: 'spring', stiffness: 450, damping: 28 }}
+                  className={cn(
+                    'group relative overflow-hidden rounded-2xl px-3.5 py-3 min-h-[62px] border text-left flex items-center justify-between gap-2.5 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300',
+                    isActive
+                      ? cn('play-power-sheen text-white', tab.activeBorder, tab.activeGlow)
+                      : 'bg-white/[0.045] hover:bg-white/[0.09] border-white/12 hover:border-white/28 text-slate-100'
+                  )}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="snake-lobby-active-tab-bg"
+                      aria-hidden="true"
+                      transition={
+                        reducedMotion
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 380, damping: 32 }
+                      }
+                      className={cn('pointer-events-none absolute inset-0 rounded-2xl', tab.activeBg)}
+                    />
+                  )}
+
+                  {isActive && (
+                    <motion.span
+                      layoutId="snake-lobby-active-tab-bar"
+                      aria-hidden="true"
+                      transition={
+                        reducedMotion
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 420, damping: 32 }
+                      }
+                      className={cn(
+                        'pointer-events-none absolute inset-x-4 bottom-0 h-[3px] rounded-full',
+                        tab.activeBar
+                      )}
+                    />
+                  )}
+
+                  <span className="relative z-10 flex items-center gap-3 min-w-0 flex-1">
+                    <span
+                      className={cn(
+                        'w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 shadow-inner',
+                        isActive ? tab.iconWrapActive : tab.iconWrapIdle
+                      )}
+                    >
+                      {tab.icon}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs sm:text-[13px] font-black text-white leading-tight truncate">
+                        {tab.title}
+                      </span>
+                      <span
+                        className={cn(
+                          'block text-[11px] font-semibold leading-tight truncate mt-0.5',
+                          tab.badge?.tone === 'reward'
+                            ? 'text-amber-300'
+                            : isActive
+                              ? 'text-slate-200'
+                              : 'text-slate-400 group-hover:text-slate-300'
+                        )}
+                      >
+                        {tab.subtitle}
+                      </span>
+                    </span>
+                  </span>
+
+                  {tab.badge && (
+                    <span
+                      className={cn(
+                        'relative z-10 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-black tabular-nums shrink-0',
+                        tab.badge.tone === 'reward'
+                          ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 shadow-[0_0_16px_rgba(245,158,11,0.55)]'
+                          : 'bg-emerald-500/20 border border-emerald-400/45 text-emerald-200'
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'play-arena-beacon w-1.5 h-1.5 rounded-full shrink-0',
+                          tab.badge.tone === 'reward' ? 'bg-slate-950 text-amber-200' : 'bg-emerald-400 text-emerald-400'
+                        )}
+                      />
+                      <span>{tab.badge.count}</span>
+                    </span>
+                  )}
+                </motion.button>
+              )
+            })}
+          </div>
+        )
+      })()}
+
+      <div ref={tabPanelAnchorRef} className="scroll-mt-4" />
+
+      {/* TAB 1: Salas Ao Vivo + Resumo de Carreira (Sem os 7 cards de modo espalhados!) */}
+      {activeTab === 'jogar' && (
+        <motion.div
+          key="snake-panel-jogar"
+          role="tabpanel"
+          id={`${tablistId}-panel-jogar`}
+          aria-labelledby={`${tablistId}-tab-jogar`}
+          initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22 }}
+          className="space-y-6"
+        >
+          {/* Open Live Rooms */}
+          <div className="play-card rounded-3xl p-5 sm:p-6 border border-white/12 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-white flex items-center gap-2">
+                  <Users size={17} className="text-cyan-300" /> Salas Ao Vivo Abertas ({visibleRooms.length})
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Entre em uma sala aberta ou configure uma nova partida personalizada.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateDialogOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500/25 hover:bg-violet-500/38 border border-violet-400/45 px-3.5 py-2 text-xs font-black text-violet-100 cursor-pointer transition"
+                >
+                  <Plus size={14} /> {actor?.isStaff ? 'Abrir na Lousa' : 'Criar Sala'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadData()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  <RefreshCw size={13} /> Atualizar
+                </button>
+              </div>
+            </div>
+
+            {visibleRooms.some(r => r.isInvitedDuel) && (
+              <div className="space-y-2">
+                {visibleRooms
+                  .filter(r => r.isInvitedDuel)
+                  .map(r => (
+                    <div
+                      key={`invite-${r.id}`}
+                      className="rounded-2xl bg-gradient-to-r from-rose-500/20 via-orange-500/15 to-amber-500/15 border border-rose-400/50 p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-rose-200">
+                          ⚔️ Duelo 1×1 Exclusivo para Você!
+                        </div>
+                        <div className="text-sm font-black text-white truncate">
+                          {r.host_name} desafiou você para um Duelo 1×1 no IMPACTO - Snake
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          {r.title || 'Duelo 1×1'} • PIN <strong className="text-amber-300">{r.code}</strong>
+                        </div>
+                      </div>
+                      <Link
+                        href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=duelo_1v1`)}
+                        className="rounded-xl bg-gradient-to-r from-rose-500 to-orange-500 hover:brightness-110 text-white font-black px-4 py-2.5 text-xs shrink-0 shadow"
+                      >
+                        Aceitar Duelo 1×1 →
+                      </Link>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {visibleRooms.length === 0 ? (
+              <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div className="space-y-1 text-center sm:text-left">
+                  <div className="text-sm font-black text-white">Nenhuma sala aberta neste instante</div>
+                  <p className="text-xs text-slate-400">
+                    Clique em <strong>Criar Sala</strong> para escolher modo, tempo e poderes ou use <strong>Partida Rápida</strong> acima!
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreateDialogOpen(true)}
+                  className="rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:brightness-110 text-white font-black px-4 py-2.5 text-xs cursor-pointer shrink-0 shadow"
+                >
+                  Configurar & Criar Sala →
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {visibleRooms.map(r => {
+                  const m = SNAKE_MODES.find(x => x.id === r.mode) || SNAKE_MODES[0]
+                  const rem = typeof r._remainingSeconds === 'number' ? r._remainingSeconds : null
+                  const isWaitingLobby = r.status === 'waiting'
+                  return (
+                    <div
+                      key={r.id}
+                      className={cn(
+                        'rounded-2xl bg-slate-950/75 border p-4 flex items-center justify-between gap-3',
+                        r.isInvitedDuel ? 'border-rose-400/50' : 'border-white/12'
+                      )}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-base">{m.emoji}</span>
+                          <span className="text-xs font-black text-white truncate">{r.title || m.name}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-1.5">
+                          <span>{m.name}</span>
+                          {r.mode === 'batalha_turmas' && r.turma_nome && (
+                            <span className="rounded-full bg-violet-500/20 border border-violet-400/35 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                              {r.turma_nome}
+                            </span>
+                          )}
+                          {r.allow_bots !== false &&
+                            (r.room_config?.botCount === undefined || Number(r.room_config.botCount) > 0) && (
+                              <span className="rounded-full bg-slate-800/90 border border-white/12 px-2 py-0.5 text-[10px] font-bold text-slate-200">
+                                🤖 {SNAKE_BOT_DIFFICULTIES[normalizeSnakeBotDifficulty(r.room_config?.botDifficulty)].label}
+                              </span>
+                            )}
+                          {isWaitingLobby && (
+                            <span className="rounded-full bg-amber-500/20 border border-amber-400/35 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                              {r.mode === 'equipes' ? 'Montando Times' : 'Aguardando'}
+                            </span>
+                          )}
+                          <span>•</span>
+                          <span>PIN <strong className="text-amber-300">{r.code}</strong></span>
+                          {rem !== null && !isWaitingLobby ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 text-[10px] font-black text-emerald-200 tabular-nums">
+                              ⏱ {String(Math.floor(rem / 60)).padStart(2, '0')}:
+                              {String(rem % 60).padStart(2, '0')}
+                            </span>
+                          ) : (
+                            r.duration_seconds && (
+                              <>
+                                <span>•</span>
+                                <span>{Math.round(Number(r.duration_seconds) / 60)}m</span>
+                              </>
+                            )
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate">Host: {r.host_name}</div>
+                      </div>
+                      <Link
+                        href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=${encodeURIComponent(r.mode)}`)}
+                        className="rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 px-3.5 py-2 text-xs font-black text-cyan-100 shrink-0"
+                      >
+                        {isWaitingLobby && r.mode === 'equipes' ? 'Lobby' : 'Entrar'}
+                      </Link>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Career Summary Bar */}
+          {snakeStats && (
+            <div className="play-card rounded-3xl p-5 border border-white/12 space-y-3">
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <Trophy size={15} className="text-amber-300" /> Seu Desempenho no IMPACTO - Snake
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                <div className="play-subcard rounded-2xl p-3 text-center">
+                  <div className="text-[10px] font-bold text-slate-400">Partidas</div>
+                  <div className="text-base font-black text-white tabular-nums">{snakeStats.matchesPlayed || 0}</div>
+                </div>
+                <div className="play-subcard rounded-2xl p-3 text-center">
+                  <div className="text-[10px] font-bold text-slate-400">Vitórias</div>
+                  <div className="text-base font-black text-emerald-300 tabular-nums">{snakeStats.wins || 0}</div>
+                </div>
+                <div className="play-subcard rounded-2xl p-3 text-center">
+                  <div className="text-[10px] font-bold text-slate-400">Abates Totais</div>
+                  <div className="text-base font-black text-rose-300 tabular-nums">{snakeStats.eliminationsTotal || 0}</div>
+                </div>
+                <div className="play-subcard rounded-2xl p-3 text-center">
+                  <div className="text-[10px] font-bold text-slate-400">Recorde Abates</div>
+                  <div className="text-base font-black text-orange-300 tabular-nums">{snakeStats.bestEliminationsMatch || 0}</div>
+                </div>
+                <div className="play-subcard rounded-2xl p-3 text-center">
+                  <div className="text-[10px] font-bold text-slate-400">Maior Massa</div>
+                  <div className="text-base font-black text-cyan-300 tabular-nums">{snakeStats.bestMass || 0}</div>
+                </div>
+                <div className="play-subcard rounded-2xl p-3 text-center">
+                  <div className="text-[10px] font-bold text-slate-400">Largura Máx.</div>
+                  <div className="text-base font-black text-violet-300 tabular-nums">{Number(snakeStats.bestWidthScale || 1).toFixed(1)}×</div>
+                </div>
+              </div>
+            </div>
+          )}
+        </motion.div>
+      )}
+
+      {/* TAB 2: Garagem & Loja Ultra Moderna de Skins, Cabeças, Acessórios & Rastros */}
+      {activeTab === 'personalizar' && (
+        <motion.div
+          key="snake-panel-personalizar"
+          role="tabpanel"
+          id={`${tablistId}-panel-personalizar`}
+          aria-labelledby={`${tablistId}-tab-personalizar`}
+          initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22 }}
+        >
+          <SnakeGarageSection
+            cosmetics={cosmetics}
+            unlockedSet={unlockedSet}
+            requestedCategory={requestedCosmeticTab}
+            coins={coins}
+            displayName={profile?.display_name || actor?.displayName || 'Jogador'}
+            level={Number(levelProgress?.level || profile?.level || 1)}
+            duelWins={Number(profile?.duel_wins || 0)}
+            snakeWins={Number(snakeStats?.wins || 0)}
+            bestMass={Number(snakeStats?.bestMass || 0)}
+            avatarUrl={profile?.selected_avatar_url || '/play/avatars/default-impacto.png'}
+            isReadOnly={isReadOnly}
+            onCosmeticsUpdated={handleCosmeticsUpdated}
+            onGoToMissions={() => jumpToTab('missoes')}
+          />
+        </motion.div>
+      )}
+
+      {/* TAB 3: 19 Poderes (10s) & Arena Elements */}
+      {activeTab === 'poderes' && (
+        <motion.div
+          key="snake-panel-poderes"
+          role="tabpanel"
+          id={`${tablistId}-panel-poderes`}
+          aria-labelledby={`${tablistId}-tab-poderes`}
+          initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22 }}
+          className="space-y-6"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {ALL_SNAKE_POWER_IDS.map(pid => {
+              const p = SNAKE_POWERS[pid]
+              return (
+                <div
+                  key={pid}
+                  className="play-card rounded-2xl p-4 border border-white/12 flex items-start gap-3"
+                >
+                  <div
+                    className="w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 border"
+                    style={{ background: `${p.color}22`, borderColor: `${p.color}55` }}
+                  >
+                    {p.icon}
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-sm font-black text-white">{p.name}</h4>
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200">
+                        10s
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-snug">{p.description}</p>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-black text-white">Elementos Especiais na Arena</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {ARENA_ELEMENTS.map(el => (
+                <div key={el.title} className="play-subcard rounded-2xl p-3.5 border border-white/10 space-y-1">
+                  <div className="text-xl">{el.icon}</div>
+                  <h4 className="text-xs font-black text-white">{el.title}</h4>
+                  <p className="text-[11px] text-slate-300 leading-snug">{el.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {/* TAB 4: Missões & Conquistas do Snake */}
+      {activeTab === 'missoes' && (
+        <motion.div
+          key="snake-panel-missoes"
+          role="tabpanel"
+          id={`${tablistId}-panel-missoes`}
+          aria-labelledby={`${tablistId}-tab-missoes`}
+          initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22 }}
+          className="space-y-6"
+        >
+          {/* Header & Batch Claim */}
+          <div className="play-card rounded-3xl p-4 sm:p-5 border border-white/12 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                  <Target size={18} className="text-emerald-300" /> Missões IMPACTO - Snake & Multi-Jogos
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {claimableSnakeMissions.length + claimedSnakeMissions.length}/{snakeMissions.length} concluídas neste ciclo •{' '}
+                  {getMissionCycleInfo('daily').label} (diárias) • {getMissionCycleInfo('weekly').label} (semanais)
+                </p>
+              </div>
+              {claimableSnakeMissions.length > 0 && !isReadOnly && (
+                <button
+                  type="button"
+                  disabled={busyAction === 'claim_all'}
+                  onClick={() => void handleClaimMission()}
+                  className="play-power-sheen inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 hover:brightness-110 text-slate-950 font-black px-4 py-2.5 text-xs cursor-pointer shadow-lg transition disabled:opacity-60"
+                >
+                  <Gift size={15} />
+                  {busyAction === 'claim_all'
+                    ? 'Resgatando...'
+                    : claimableSnakeMissions.length > 1
+                      ? `Resgatar Tudo (${claimableSnakeMissions.length})`
+                      : 'Resgatar Recompensa'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `Todas (${snakeMissions.length})` },
+                  ...(claimableSnakeMissions.length > 0
+                    ? [{ id: 'claimable' as const, label: `🎁 Prontas (${claimableSnakeMissions.length})` }]
+                    : []),
+                  { id: 'daily', label: '⚡ Diárias' },
+                  { id: 'weekly', label: '🔥 Semanais' },
+                  { id: 'epic', label: '👑 Épicas' },
+                  { id: 'claimed', label: `✅ Resgatadas (${claimedSnakeMissions.length})` },
+                ] as Array<{ id: 'all' | 'claimable' | 'daily' | 'weekly' | 'epic' | 'claimed'; label: string }>
+              ).map(f => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setSnakeMissionFilter(f.id)}
+                  className={cn(
+                    'px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer',
+                    snakeMissionFilter === f.id
+                      ? f.id === 'claimable'
+                        ? 'bg-emerald-400 border-emerald-300 text-slate-950 shadow'
+                        : 'bg-cyan-500/25 border-cyan-400/50 text-white'
+                      : 'bg-slate-900/75 border-white/10 text-slate-300 hover:text-white'
+                  )}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {snakeMissionFilter === 'all' ? (
+            <div className="space-y-5">
+              {claimableSnakeMissions.length > 0 && (
+                <section className="space-y-3">
+                  <h4 className="text-sm font-black text-emerald-300 flex items-center gap-2">
+                    <Gift size={16} /> Prontas para Resgatar ({claimableSnakeMissions.length})
+                  </h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {claimableSnakeMissions.map((m: any) => (
+                      <MissionCard
+                        key={m.id}
+                        mission={m}
+                        isReadOnly={isReadOnly}
+                        claiming={busyAction === `claim:${m.id}`}
+                        showActionLink={m.game_id !== 'snake'}
+                        withAlunoParam={withPlayContext}
+                        onClaim={id => void handleClaimMission(id)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {inProgressSnakeMissions.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-black text-white flex items-center gap-2">
+                      <Flame size={16} className="text-cyan-300" /> Em Andamento ({inProgressSnakeMissions.length})
+                    </h4>
+                    <span className="text-[11px] font-semibold text-slate-400">Mais próximas do objetivo primeiro</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {inProgressSnakeMissions.map((m: any) => (
+                      <MissionCard
+                        key={m.id}
+                        mission={m}
+                        isReadOnly={isReadOnly}
+                        claiming={busyAction === `claim:${m.id}`}
+                        showActionLink={m.game_id !== 'snake'}
+                        withAlunoParam={withPlayContext}
+                        onClaim={id => void handleClaimMission(id)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {claimedSnakeMissions.length > 0 && (
+                <section className="space-y-3">
+                  <button
+                    type="button"
+                    aria-expanded={
+                      showClaimedSnakeMissions ||
+                      claimableSnakeMissions.length + inProgressSnakeMissions.length === 0
+                    }
+                    onClick={() => setShowClaimedSnakeMissions(prev => !prev)}
+                    className="w-full play-subcard hover:border-emerald-400/35 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-emerald-300">
+                      <CheckCircle2 size={16} />
+                      <span>Missões já resgatadas neste ciclo ({claimedSnakeMissions.length})</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-300">
+                      <span>
+                        {showClaimedSnakeMissions ||
+                        claimableSnakeMissions.length + inProgressSnakeMissions.length === 0
+                          ? 'Ocultar'
+                          : 'Mostrar'}
+                      </span>
+                      {showClaimedSnakeMissions ||
+                      claimableSnakeMissions.length + inProgressSnakeMissions.length === 0 ? (
+                        <ChevronUp size={15} />
+                      ) : (
+                        <ChevronDown size={15} />
+                      )}
+                    </span>
+                  </button>
+
+                  {(showClaimedSnakeMissions ||
+                    claimableSnakeMissions.length + inProgressSnakeMissions.length === 0) && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      {claimedSnakeMissions.map((m: any) => (
+                        <MissionCard
+                          key={m.id}
+                          mission={m}
+                          isReadOnly={isReadOnly}
+                          claiming={busyAction === `claim:${m.id}`}
+                          showActionLink={false}
+                          withAlunoParam={withPlayContext}
+                          onClaim={id => void handleClaimMission(id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+          ) : filteredSnakeMissions.length === 0 ? (
+            <div className="play-card rounded-2xl p-8 text-center space-y-2 border border-white/10">
+              <p className="text-sm font-bold text-slate-200">Nenhuma missão encontrada neste filtro.</p>
+              <button
+                type="button"
+                onClick={() => setSnakeMissionFilter('all')}
+                className="text-xs font-black text-cyan-300 hover:underline cursor-pointer"
+              >
+                Ver todas as missões
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {filteredSnakeMissions.map((m: any) => (
+                <MissionCard
+                  key={m.id}
+                  mission={m}
+                  isReadOnly={isReadOnly}
+                  claiming={busyAction === `claim:${m.id}`}
+                  showActionLink={m.game_id !== 'snake'}
+                  withAlunoParam={withPlayContext}
+                  onClaim={id => void handleClaimMission(id)}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Conquistas Snake & Multi-Jogos */}
+          <div className="space-y-3 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                <Trophy size={16} className="text-amber-300" /> Conquistas IMPACTO - Snake & Multi-Jogos (
+                {unlockedSnakeAchievementsCount}/{snakeAchievements.length})
+              </h3>
+              <div className="flex gap-1 bg-slate-950/85 p-1 rounded-xl border border-white/12">
+                {(
+                  [
+                    { id: 'all', label: `Todas (${snakeAchievements.length})` },
+                    { id: 'unlocked', label: `Conquistadas (${unlockedSnakeAchievementsCount})` },
+                    {
+                      id: 'locked',
+                      label: `Faltam (${Math.max(0, snakeAchievements.length - unlockedSnakeAchievementsCount)})`,
+                    },
+                  ] as const
+                ).map(af => (
+                  <button
+                    key={af.id}
+                    type="button"
+                    onClick={() => setSnakeAchFilter(af.id)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer',
+                      snakeAchFilter === af.id
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    )}
+                  >
+                    {af.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredSnakeAchievements.map((a: any) => {
+                const pct = Number(a.progress_pct ?? (a.unlocked ? 100 : 0))
+                return (
+                  <div
+                    key={a.id}
+                    className={cn(
+                      'play-subcard rounded-2xl p-3.5 border flex flex-col justify-between gap-2.5',
+                      a.unlocked ? 'border-amber-400/45 bg-amber-500/10' : 'border-white/10 opacity-90'
+                    )}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="text-2xl shrink-0">{a.icon}</div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-black text-white truncate">{a.title}</h4>
+                          {a.unlocked ? (
+                            <span className="text-[10px] font-black text-emerald-300 shrink-0">✓ Desbloq.</span>
+                          ) : (
+                            <Lock size={12} className="text-slate-400 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-snug">{a.description}</p>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 tabular-nums">
+                        <span>+{a.reward_xp} XP · +{a.reward_coins} 🪙</span>
+                        <span className={a.unlocked ? 'text-emerald-300' : 'text-slate-200'}>
+                          {Number(a.current_count || 0).toLocaleString('pt-BR')}/
+                          {Number(a.required_count || 1).toLocaleString('pt-BR')} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-950/90 overflow-hidden">
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-all',
+                            a.unlocked
+                              ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                              : 'bg-gradient-to-r from-cyan-400 to-violet-400'
+                          )}
+                          style={{ width: `${Math.max(pct > 0 ? 4 : 0, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      <SnakeCreateRoomDialog
+        open={createDialogOpen}
+        creating={busyAction === 'create'}
+        isStaff={Boolean(actor?.isStaff)}
+        defaultTurma={actor?.turma || profile?.turma || ''}
+        defaultBotsEnabled={meData?.playConfigSummary?.rules?.snakeBotsEnabled !== false}
+        onClose={() => setCreateDialogOpen(false)}
+        onSubmit={handleCreateRoom}
+      />
+
+      {profile && (
+        <TiersAndLevelsModal
+          open={showTiersModal}
+          wins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
+          quizWins={profile.duel_wins || 0}
+          snakeWins={snakeStats?.wins || 0}
+          xp={profile.xp || 0}
+          level={levelProgress?.level || profile.level || 1}
+          streak={profile.streak || 0}
+          rewardsInfo={meData?.playConfigSummary?.rewardsInfo}
+          onClose={() => setShowTiersModal(false)}
+        />
+      )}
+
+      <RewardAchievementCinematic
+        payload={celebrationQueue[0] || null}
+        onDismiss={() => {
+          setCelebrationQueue(prev => prev.slice(1))
+          const pending = pendingLevelUpRef.current
+          if (pending) {
+            pendingLevelUpRef.current = null
+            triggerLevelUpCinematic({
+              ...pending.levelUp,
+              onAfterDismiss: () => {
+                if (pending.achievements.length > 0) {
+                  setCelebrationQueue(prev => [...prev, { achievements: pending.achievements }])
+                }
+              },
+            })
+          }
+        }}
+      />
+    </div>
+  )
+}
+
+export default function ImpactoSnakeLobbyPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-[70vh] flex items-center justify-center text-slate-300 text-sm font-bold">
+          Carregando IMPACTO - Snake...
+        </div>
+      }
+    >
+      <SnakeLobbyInner />
+    </Suspense>
+  )
+}

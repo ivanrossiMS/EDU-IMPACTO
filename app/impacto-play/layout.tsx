@@ -176,11 +176,14 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
     )
   }
 
+  const isSnakeCanvasMatch = /^\/impacto-play\/snake\/[^/]+$/.test(pathname || '')
+
   // Telas imersivas de partida ativa ocultam a sidebar para foco total
   const isImmersiveMatch =
     immersiveFromPage ||
     /^\/impacto-play\/arena\/[^/]+$/.test(pathname || '') ||
-    /^\/impacto-play\/duelos\/[^/]+$/.test(pathname || '')
+    /^\/impacto-play\/duelos\/[^/]+$/.test(pathname || '') ||
+    isSnakeCanvasMatch
 
   const playCtx = resolveClientPlayFamilyContext(currentUser, searchParams)
 
@@ -191,6 +194,7 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
     <DataProvider enabled={shouldLoadErpData}>
       <ImpactoPlayLayoutInner
         hideSidebar={Boolean(isImmersiveMatch)}
+        isFullBleedCanvas={Boolean(isSnakeCanvasMatch)}
         isFamilyContext={playCtx.isFamily}
         activeAlunoId={playCtx.activeAlunoId}
         mirrorMode={playCtx.mirrorMode}
@@ -205,6 +209,7 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
 function ImpactoPlayLayoutInner({
   children,
   hideSidebar,
+  isFullBleedCanvas,
   isFamilyContext,
   activeAlunoId,
   mirrorMode,
@@ -212,6 +217,7 @@ function ImpactoPlayLayoutInner({
 }: {
   children: React.ReactNode
   hideSidebar: boolean
+  isFullBleedCanvas: boolean
   isFamilyContext: boolean
   activeAlunoId: string
   mirrorMode: 'student' | 'guardian' | null
@@ -333,9 +339,11 @@ function ImpactoPlayLayoutInner({
     <div
       data-theme="dark"
       className={
-        hideSidebar
-          ? 'play-root play-immersive-root min-h-[100dvh] w-full overflow-x-hidden'
-          : 'play-root flex h-[100dvh] w-full overflow-hidden'
+        isFullBleedCanvas
+          ? 'play-root h-[100dvh] w-full overflow-hidden'
+          : hideSidebar
+            ? 'play-root play-immersive-root min-h-[100dvh] w-full overflow-x-hidden'
+            : 'play-root flex h-[100dvh] w-full overflow-hidden'
       }
     >
       {!hideSidebar && (

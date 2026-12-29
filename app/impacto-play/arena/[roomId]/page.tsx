@@ -87,6 +87,7 @@ import {
   CLASSROOM_POWER_IDS as FULL_CLASSROOM_POWER_IDS,
 } from '@/lib/impacto-play/powerConfig'
 import { computeRoomRemainingSeconds } from '@/lib/impacto-play/roomTiming'
+import { resolveRoomWinners } from '@/lib/impacto-play/roomHistory'
 import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
@@ -1375,15 +1376,46 @@ export default function LiveRoomPage() {
     // 1. FINISHED — PÓDIO OLÍMPICO & RANKING DA SALA
     // ══════════════════════════════════════════════════════════════════════════
     if (room.status === 'finished' && !feedback) {
-    const sorted = [...players].sort((a, b) => (b.detailed_score || 0) - (a.detailed_score || 0))
+    const {
+      sorted: resolvedSorted,
+      winners: resolvedWinners,
+      isDraw: resolvedIsDraw,
+      teamSummary: resolvedTeamSummary,
+    } = resolveRoomWinners(players, room.mode)
+    const sorted = resolvedSorted.map(entry => entry.raw)
     const champ = sorted[0]
-    const iWon = champ?.player_id === myPlayerId
+    const meRowFinished = players.find(p => p.player_id === myPlayerId)
+    const hasTeamOpposition =
+      room.mode === '2v2' &&
+      players.some(p => (p.team || 'A') === 'A') &&
+      players.some(p => (p.team || 'A') === 'B')
+    const isTeamDraw = hasTeamOpposition && resolvedTeamSummary?.winningTeam === 'draw'
+    const isMatchDraw = hasTeamOpposition ? isTeamDraw : resolvedIsDraw
+    const iWon = Boolean(
+      meRowFinished &&
+        !meRowFinished.has_forfeit &&
+        players.length > 1 &&
+        (hasTeamOpposition
+          ? resolvedTeamSummary?.winningTeam &&
+            resolvedTeamSummary.winningTeam !== 'draw' &&
+            resolvedTeamSummary.winningTeam === (meRowFinished.team || 'A')
+          : !resolvedIsDraw && resolvedWinners.some(w => w.playerId === myPlayerId))
+    )
+    const canClaimArenaCrate = Boolean(!isHost && !isStaffViewer && !meRowFinished?.has_forfeit && iWon)
     return (
       <div className="min-h-screen flex items-center justify-center p-4 sm:p-8">
         <DuelResultCinematic
           open={showRoomCinematic}
-          outcome={iWon ? 'victory' : 'podium'}
-          headline={iWon ? 'Campeão da Arena!' : 'Pódio da Arena!'}
+          outcome={isMatchDraw ? 'draw' : iWon ? 'victory' : 'podium'}
+          headline={
+            isMatchDraw
+              ? 'Empate na Arena!'
+              : iWon
+                ? room.mode === '2v2'
+                  ? 'Equipe Campeã!'
+                  : 'Campeão da Arena!'
+                : 'Pódio da Arena!'
+          }
           subtitle={`${room.title || `Tema: ${room.theme}`} • ${room.total_questions} questões`}
           primaryName={champ?.player_name || 'Campeão'}
           primaryAvatar={champ?.avatar_compose || null}
@@ -1399,7 +1431,7 @@ export default function LiveRoomPage() {
             const initial = initialMyLevelRef.current
             const meRow = players.find(p => p.player_id === myPlayerId)
             const openArenaCrateIfPending = () => {
-              if (!isHost && !isStaffViewer && !meRow?.has_forfeit && !crateAutoOpenedRef.current) {
+              if (canClaimArenaCrate && !crateAutoOpenedRef.current) {
                 crateAutoOpenedRef.current = true
                 setShowCrateModal(true)
               }
@@ -1421,7 +1453,7 @@ export default function LiveRoomPage() {
             }
           }}
         />
-        {!isHost && !isStaffViewer && !me?.has_forfeit && (
+        {canClaimArenaCrate && (
           <RewardCrateModal
             open={showCrateModal}
             source="arena"
@@ -1467,7 +1499,7 @@ export default function LiveRoomPage() {
                     🏴‍☠️ Abrir Baú Pirata
                   </button>
                 )}
-              {!isHost && !isStaffViewer && !me?.has_forfeit && (
+              {canClaimArenaCrate && (
                 <button
                   type="button"
                   onClick={() => setShowCrateModal(true)}
@@ -1475,6 +1507,11 @@ export default function LiveRoomPage() {
                 >
                   <Gift size={12} className="text-amber-300" /> Caixa da Arena
                 </button>
+              )}
+              {!isHost && !isStaffViewer && !iWon && (
+                <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 inline-flex items-center gap-1">
+                  🔒 Caixa: só na vitória
+                </span>
               )}
               <button
                 type="button"

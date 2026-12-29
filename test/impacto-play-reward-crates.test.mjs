@@ -1,13 +1,18 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
   CRATE_COIN_RANGES,
   CRATE_XP_RANGES,
+  SOLO_CRATE_WIN_MIN_ACCURACY_PCT,
   buildRouletteStrip,
   evaluateCrateTier,
+  isSoloCrateVictory,
   rollCrateReward,
 } from '../lib/impacto-play/rewardCrate.ts'
+import { resolveRoomWinners } from '../lib/impacto-play/roomHistory.ts'
 import { PLAY_AVATAR_CATALOG_SEEDS } from '../lib/impacto-play/avatarCatalogSeed.ts'
 import { PASSIVE_POWER_IDS } from '../lib/impacto-play/passivePowers.ts'
 import {
@@ -209,4 +214,208 @@ test('Duplicate fallback & Roulette strip reflect tier, mode, and config multipl
   for (const d of xpDecoys) {
     assert.ok((d.amount || 0) >= 900, `Boosted roulette XP decoy should reflect 3x multiplier, got ${d.amount}`)
   }
+})
+
+test('Snake matches evaluate crate tiers fairly from Wood to Diamond and roll unified rewards', () => {
+  const snakeWood = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'defeat',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 170,
+    playerLevel: 2,
+    snakeStats: {
+      mode: 'arena_global',
+      finalRank: 8,
+      isWinner: false,
+      maxMass: 170,
+      eliminations: 0,
+      bonusGemsEaten: 0,
+      megaCoresEaten: 0,
+      durationSeconds: 45,
+    },
+  })
+  assert.equal(snakeWood.tier, 'wood')
+
+  const snakeSilver = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'podium',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 1400,
+    playerLevel: 12,
+    snakeStats: {
+      mode: 'arena_global',
+      finalRank: 2,
+      isWinner: false,
+      maxMass: 1100,
+      eliminations: 3,
+      bonusGemsEaten: 6,
+      megaCoresEaten: 1,
+      durationSeconds: 180,
+    },
+  })
+  assert.equal(snakeSilver.tier, 'silver')
+
+  const snakeGold = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'victory',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 1800,
+    playerLevel: 10,
+    snakeStats: {
+      mode: 'arena_global',
+      finalRank: 1,
+      isWinner: true,
+      maxMass: 1200,
+      eliminations: 4,
+      bonusGemsEaten: 6,
+      megaCoresEaten: 1,
+      durationSeconds: 180,
+    },
+  })
+  assert.equal(snakeGold.tier, 'gold')
+
+  const snakeDiamond = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'victory',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 3400,
+    playerLevel: 20,
+    snakeStats: {
+      mode: 'arena_global',
+      finalRank: 1,
+      isWinner: true,
+      maxMass: 2200,
+      eliminations: 6,
+      bonusGemsEaten: 8,
+      megaCoresEaten: 2,
+      durationSeconds: 210,
+    },
+  })
+  assert.equal(snakeDiamond.tier, 'diamond')
+
+  const cfg = createDefaultImpactoPlayConfig()
+  cfg.modes.live.xpAdjustPct = 25
+  const mults = getCrateRewardMultipliers(cfg, 'snake')
+  assert.equal(mults.xpMultiplier, 1.25)
+
+  const winner = rollCrateReward({
+    evaluation: snakeDiamond,
+    source: 'snake',
+    catalog: PLAY_AVATAR_CATALOG_SEEDS,
+    ownedItemIds: new Set(),
+    ownedPassiveIds: new Set(),
+    passivePowersEnabled: true,
+    xpMultiplier: mults.xpMultiplier,
+    coinsMultiplier: mults.coinsMultiplier,
+  })
+  const strip = buildRouletteStrip({
+    winner,
+    evaluation: snakeDiamond,
+    source: 'snake',
+    catalog: PLAY_AVATAR_CATALOG_SEEDS,
+    passivePowersEnabled: true,
+    xpMultiplier: mults.xpMultiplier,
+    coinsMultiplier: mults.coinsMultiplier,
+  })
+  assert.equal(strip.items.length, 36)
+  assert.equal(strip.items[strip.winnerIndex]?.id, winner.id)
+})
+
+test('Solo crate victory requires >= 70% accuracy across 5, 8, and 10 question matches', () => {
+  assert.equal(SOLO_CRATE_WIN_MIN_ACCURACY_PCT, 70)
+  // 5 questions: 3/5 = 60% (no), 4/5 = 80% (yes)
+  assert.equal(isSoloCrateVictory(3, 5), false)
+  assert.equal(isSoloCrateVictory(4, 5), true)
+  // 8 questions: 5/8 = 63% (no), 6/8 = 75% (yes)
+  assert.equal(isSoloCrateVictory(5, 8), false)
+  assert.equal(isSoloCrateVictory(6, 8), true)
+  // 10 questions: 6/10 = 60% (no), 7/10 = 70% (yes)
+  assert.equal(isSoloCrateVictory(6, 10), false)
+  assert.equal(isSoloCrateVictory(7, 10), true)
+  // Clamping & edge safety
+  assert.equal(isSoloCrateVictory(0, 5), false)
+  assert.equal(isSoloCrateVictory(5, 5), true)
+})
+
+test('resolveRoomWinners identifies exclusive 1v1/classroom winners, 2v2 winning teams, and draws', () => {
+  // 1v1 win vs loss
+  const res1v1 = resolveRoomWinners(
+    [
+      { player_id: 'p1', player_name: 'Alice', detailed_score: 900, score: 5, has_forfeit: false, team: 'A' },
+      { player_id: 'p2', player_name: 'Bob', detailed_score: 650, score: 4, has_forfeit: false, team: 'A' },
+    ],
+    '1v1'
+  )
+  assert.equal(res1v1.isDraw, false)
+  assert.deepEqual(res1v1.winners.map(w => w.playerId), ['p1'])
+
+  // 1v1 draw -> isDraw = true
+  const resDraw = resolveRoomWinners(
+    [
+      { player_id: 'p1', player_name: 'Alice', detailed_score: 800, score: 4, has_forfeit: false, team: 'A' },
+      { player_id: 'p2', player_name: 'Bob', detailed_score: 800, score: 4, has_forfeit: false, team: 'A' },
+    ],
+    '1v1'
+  )
+  assert.equal(resDraw.isDraw, true)
+
+  // 2v2 team win (Team B wins total even if Team A has highest individual scorer)
+  const res2v2 = resolveRoomWinners(
+    [
+      { player_id: 'a1', player_name: 'A1', detailed_score: 1000, score: 5, has_forfeit: false, team: 'A' },
+      { player_id: 'a2', player_name: 'A2', detailed_score: 200, score: 1, has_forfeit: false, team: 'A' },
+      { player_id: 'b1', player_name: 'B1', detailed_score: 700, score: 4, has_forfeit: false, team: 'B' },
+      { player_id: 'b2', player_name: 'B2', detailed_score: 650, score: 4, has_forfeit: false, team: 'B' },
+    ],
+    '2v2'
+  )
+  assert.equal(res2v2.teamSummary?.winningTeam, 'B')
+
+  // 2v2 team draw
+  const res2v2Draw = resolveRoomWinners(
+    [
+      { player_id: 'a1', player_name: 'A1', detailed_score: 600, score: 3, has_forfeit: false, team: 'A' },
+      { player_id: 'b1', player_name: 'B1', detailed_score: 600, score: 3, has_forfeit: false, team: 'B' },
+    ],
+    '2v2'
+  )
+  assert.equal(res2v2Draw.teamSummary?.winningTeam, 'draw')
+})
+
+test('Quiz and Snake server/UI files enforce win-only reward crates while preserving Pirate passive crate', () => {
+  const read = rel => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8')
+
+  const crateApi = read('app/api/impacto-play/reward-crate/route.ts')
+  assert.match(crateApi, /isSoloCrateVictory\(correctCount, totalQuestions\)/)
+  assert.match(crateApi, /duel\.winner_id !== actor\.playerId/)
+  assert.match(crateApi, /resolveRoomWinners\(sorted, room\.mode\)/)
+  assert.match(crateApi, /if \(!isWinner \|\| \(receipt && receipt\.crateEligible === false\)\)/)
+  assert.match(crateApi, /hasPirateTreasureUnlock\(sb, actor\.playerId, matchId\)/)
+
+  const snakeStats = read('lib/impacto-play/snake/snakeStatsServer.ts')
+  assert.match(snakeStats, /const crateEligible = effectiveIsWinner/)
+
+  const snakeFinishApi = read('app/api/impacto-play/snake/matches/finish/route.ts')
+  assert.doesNotMatch(snakeFinishApi, /alreadyRecorded:\s*true[\s\S]*crateEligible:\s*true/)
+
+  const snakeClient = read('components/impacto-play/snake/SnakeArenaClient.tsx')
+  assert.match(snakeClient, /survivalEliminatedRankRef/)
+  assert.match(snakeClient, /hasTeamDraw/)
+  assert.match(snakeClient, /hasIndividualTopTie/)
+
+  const snakeCinematic = read('components/impacto-play/snake/SnakeMatchFinishCinematic.tsx')
+  assert.doesNotMatch(snakeCinematic, /Boolean\(summary\.isWinner\) \|\| (?:rank|summary\.finalRank) === 1/)
+
+  const duelPage = read('app/impacto-play/duelos/[duelId]/page.tsx')
+  assert.match(duelPage, /isCompleted && won && !isReadOnly/)
+
+  const arenaPage = read('app/impacto-play/arena/[roomId]/page.tsx')
+  assert.match(arenaPage, /canClaimArenaCrate/)
+
+  const soloPage = read('app/impacto-play/solo/page.tsx')
+  assert.match(soloPage, /duelId && wonSolo/)
 })

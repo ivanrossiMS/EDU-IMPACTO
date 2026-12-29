@@ -490,6 +490,8 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
       | 'duelsEnabled'
       | 'liveRoomsStudentCreateEnabled'
       | 'liveRoomsJoinEnabled'
+      | 'snakeEnabled'
+      | 'snakeBotsEnabled'
       | 'avatarShopEnabled'
       | 'rankingEnabled'
       | 'showCoinsInRanking'
@@ -523,6 +525,18 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
       title: 'Entrada em Salas Ao Vivo',
       desc: 'Libera entrada por PIN ou lobby em salas ao vivo abertas.',
       icon: <Users size={16} className="text-indigo-300" />,
+    },
+    {
+      key: 'snakeEnabled',
+      title: 'Arena IMPACTO - Snake',
+      desc: 'Libera o jogo arcade multiplayer IMPACTO - Snake (7 modos, poderes e ranking integrado).',
+      icon: <Zap size={16} className="text-emerald-300" />,
+    },
+    {
+      key: 'snakeBotsEnabled',
+      title: 'Bots Inteligentes no IMPACTO - Snake',
+      desc: 'Mantém a arena Snake sempre dinâmica preenchendo vagas com bots quando houver poucos alunos online.',
+      icon: <Sparkles size={16} className="text-cyan-300" />,
     },
     {
       key: 'avatarShopEnabled',

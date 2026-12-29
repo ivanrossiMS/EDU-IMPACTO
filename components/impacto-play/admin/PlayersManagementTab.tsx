@@ -19,8 +19,23 @@ export interface AdminPlayerRow {
   streak: number
   best_streak: number
   duel_wins: number
+  total_wins?: number
   duels_played: number
   solo_duels_today: number
+  quiz_stats?: {
+    matchesPlayed: number
+    wins: number
+    xpEarned: number
+    correctTotal: number
+    accuracyPct: number
+  }
+  snake_stats?: {
+    matchesPlayed: number
+    wins: number
+    xpEarned: number
+    eliminationsTotal: number
+    bestMass: number
+  }
   selected_avatar_url: string
   selected_background_url?: string | null
   selected_border_url?: string | null
@@ -394,6 +409,14 @@ export const PlayersManagementTab: React.FC<PlayersManagementTabProps> = ({
                         <Flame size={11} /> {p.streak || 0}d
                       </span>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-bold text-slate-400 tabular-nums">
+                      <span className="text-violet-200/90">
+                        ⚡ Quiz: {p.quiz_stats?.matchesPlayed ?? p.duels_played ?? 0}p · {p.quiz_stats?.wins ?? p.duel_wins ?? 0}V
+                      </span>
+                      <span className="text-emerald-200/90">
+                        🐍 Snake: {p.snake_stats?.matchesPlayed ?? 0}p · {p.snake_stats?.wins ?? 0}V · {p.snake_stats?.eliminationsTotal ?? 0} abates
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -618,9 +641,9 @@ export const PlayersManagementTab: React.FC<PlayersManagementTabProps> = ({
               <div className="font-black text-rose-200">Esta ação reinicia o estudante completamente do 0:</div>
               <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-300">
                 <li>XP volta para <strong className="text-white">0</strong> e Nível para <strong className="text-white">1</strong>.</li>
-                <li>Ofensiva (atual e recorde), vitórias e partidas voltam para <strong className="text-white">0</strong>.</li>
-                <li>Histórico de duelos, partidas solo, salas e questões respondidas são apagados.</li>
-                <li>Conquistas, missões e itens comprados na Loja de Capivaras são removidos (retorna ao visual padrão).</li>
+                <li>Ofensiva (atual e recorde), vitórias e partidas (Quiz e Snake) voltam para <strong className="text-white">0</strong>.</li>
+                <li>Histórico de duelos, partidas solo, salas ao vivo, partidas Snake e questões respondidas são apagados.</li>
+                <li>Conquistas, missões, caixas de recompensa e itens comprados (Capivara e Garagem Snake) são removidos.</li>
               </ul>
             </div>
 

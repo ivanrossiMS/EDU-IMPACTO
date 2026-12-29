@@ -8,12 +8,18 @@ import {
   type RoomParticipantProfileMeta,
 } from '@/lib/impacto-play/roomHistory'
 import {
+  buildSnakeMatchHistoryItem,
   buildUnifiedDuelHistoryItem,
   buildUnifiedRoomHistoryItem,
+  computeSnakeDetailedStats,
   computeUnifiedHistoryStats,
   isSyntheticLiveRoomDuelRow,
   type UnifiedHistoryListItem,
 } from '@/lib/impacto-play/unifiedHistory'
+import {
+  getPlayerSnakeStats,
+  loadSnakeRecentMatchesSafe,
+} from '@/lib/impacto-play/snake/snakeStatsServer'
 import { normalizeTextKey } from '@/lib/impacto-play/simuladosImporter'
 
 export const dynamic = 'force-dynamic'
@@ -25,19 +31,20 @@ export async function GET(request: Request) {
   if (errorResponse || !actor) return errorResponse!
 
   try {
+    const gameFilter = (searchParams.get('game') || 'all').trim()
     const modeFilter = (searchParams.get('mode') || 'all').trim()
     const themeFilter = (searchParams.get('theme') || 'all').trim()
     const outcomeFilter = (searchParams.get('outcome') || 'all').trim()
     const scopeParam = (searchParams.get('scope') || '').trim()
     const searchParam = normalizeTextKey(searchParams.get('search') || '')
-    const limit = Math.min(120, Math.max(1, Number(searchParams.get('limit') || 80)))
+    const limit = Math.min(300, Math.max(1, Number(searchParams.get('limit') || 200)))
 
     const effectiveScope =
       actor.isStaff && scopeParam !== 'mine' ? 'all' : 'mine'
 
     const sb = getAdminClient()
 
-    const [{ data: myDuels }, { data: myPlayerEntries }] = await Promise.all([
+    const [{ data: myDuels }, { data: myPlayerEntries }, snakeMatches, snakeSnapshot] = await Promise.all([
       actor.isStaff
         ? Promise.resolve({ data: [] as any[] })
         : sb
@@ -45,7 +52,7 @@ export async function GET(request: Request) {
             .select('*')
             .or(`challenger_id.eq."${actor.playerId}",challenged_id.eq."${actor.playerId}"`)
             .order('created_at', { ascending: false })
-            .limit(120),
+            .limit(180),
       actor.isStaff
         ? Promise.resolve({ data: [] as any[] })
         : sb
@@ -53,7 +60,15 @@ export async function GET(request: Request) {
             .select('room_id')
             .eq('player_id', actor.playerId)
             .order('joined_at', { ascending: false })
-            .limit(200),
+            .limit(250),
+      loadSnakeRecentMatchesSafe(
+        sb,
+        effectiveScope === 'all' ? null : actor.playerId,
+        150
+      ),
+      actor.isStaff
+        ? Promise.resolve(null)
+        : getPlayerSnakeStats(sb, actor.playerId),
     ])
 
     const participatedIds = Array.from(
@@ -103,7 +118,7 @@ export async function GET(request: Request) {
 
     const roomsList = Array.from(roomById.values())
       .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
-      .slice(0, 80)
+      .slice(0, 150)
     const roomIds = roomsList.map(r => String(r.id))
 
     const rawDuels = myDuels || []
@@ -225,12 +240,15 @@ export async function GET(request: Request) {
 
     const duelItems: UnifiedHistoryListItem[] = cleanDuels.map((d: any) => {
       const pCfg = duelPowerConfigs.get(String(d.id)) || { powersEnabled: true, allowedPowers: [] }
-      return buildUnifiedDuelHistoryItem({
-        duel: d,
-        actorPlayerId: actor.playerId,
-        powerConfig: pCfg,
-        profileMap,
-      })
+      return {
+        ...buildUnifiedDuelHistoryItem({
+          duel: d,
+          actorPlayerId: actor.playerId,
+          powerConfig: pCfg,
+          profileMap,
+        }),
+        gameId: 'quiz' as const,
+      }
     })
 
     const roomItems: UnifiedHistoryListItem[] = roomsList.map(room => {
@@ -243,20 +261,42 @@ export async function GET(request: Request) {
         actorPlayerId: actor.playerId,
         powerConfig: pCfg,
       })
-      return buildUnifiedRoomHistoryItem(listItem, actor.playerId, roomPlayers)
+      return {
+        ...buildUnifiedRoomHistoryItem(listItem, actor.playerId, roomPlayers),
+        gameId: 'quiz' as const,
+      }
     })
 
-    const allItems = [...duelItems, ...roomItems].sort(
+    const snakeItems: UnifiedHistoryListItem[] = (snakeMatches || []).map((sm: any) =>
+      buildSnakeMatchHistoryItem(sm, profileMap.get(String(sm.player_id))?.avatarCompose || null)
+    )
+
+    const allItems = [...duelItems, ...roomItems, ...snakeItems].sort(
       (a, b) =>
         new Date(b.completedAt || b.createdAt).getTime() -
         new Date(a.completedAt || a.createdAt).getTime()
     )
 
     const stats = computeUnifiedHistoryStats(allItems)
+    const snakeDetailedStats = computeSnakeDetailedStats(snakeItems, snakeSnapshot)
+    const snakeStatsSummary = {
+      matchesCount: snakeDetailedStats.matchesPlayed,
+      winsCount: snakeDetailedStats.wins,
+      eliminationsTotal: snakeDetailedStats.eliminationsTotal,
+      bestMass: snakeDetailedStats.bestMass,
+      totalPowersUsed: snakeDetailedStats.powersUsedTotal,
+    }
 
     let filtered = allItems
+    if (gameFilter === 'quiz') {
+      filtered = filtered.filter(i => i.gameId !== 'snake')
+    } else if (gameFilter === 'snake') {
+      filtered = filtered.filter(i => i.gameId === 'snake')
+    }
     if (modeFilter && modeFilter !== 'all') {
-      filtered = filtered.filter(i => i.mode === modeFilter)
+      filtered = filtered.filter(i =>
+        i.gameId === 'snake' ? i.snakeMeta?.snakeMode === modeFilter : i.mode === modeFilter
+      )
     }
     if (themeFilter && themeFilter !== 'all') {
       filtered = filtered.filter(i => i.theme === themeFilter)
@@ -277,7 +317,7 @@ export async function GET(request: Request) {
         const roomPlayers = item.sourceType === 'room' ? playersByRoom.get(item.id) || [] : []
         const namesHay = roomPlayers.map(p => `${p.player_name || ''} ${p.class_name || ''}`).join(' ')
         const hay = normalizeTextKey(
-          `${item.title} ${item.theme} ${item.turmaNome} ${item.hostName} ${item.opponentName || ''} ${item.code || ''} ${namesHay}`
+          `${item.title} ${item.theme} ${item.turmaNome} ${item.hostName} ${item.opponentName || ''} ${item.code || ''} ${item.snakeMeta?.snakeModeLabel || ''} ${namesHay}`
         )
         return hay.includes(searchParam)
       })
@@ -287,6 +327,8 @@ export async function GET(request: Request) {
       items: filtered.slice(0, limit),
       totalUnfiltered: allItems.length,
       stats,
+      snakeStatsSummary,
+      snakeDetailedStats,
       actor: {
         playerId: actor.playerId,
         actorRole: actor.actorRole,

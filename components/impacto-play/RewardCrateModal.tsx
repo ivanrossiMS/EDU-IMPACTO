@@ -366,7 +366,14 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
         oldLevel: payload.levelUpInfo.oldLevel,
         newLevel: payload.levelUpInfo.newLevel,
         totalXp: payload.levelUpInfo.totalXp,
-        source: source === 'duel' ? 'duel' : source === 'arena' ? 'arena' : 'solo',
+        source:
+          source === 'duel'
+            ? 'duel'
+            : source === 'arena'
+              ? 'arena'
+              : source === 'snake'
+                ? 'snake'
+                : 'solo',
       })
     }
   }, [phase, stopSpin, payload, source])
@@ -439,10 +446,10 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
       }}
       className="play-crate-dialog"
     >
-      <div className="relative w-full h-full flex items-center justify-center p-4 sm:p-6">
+      <div className="relative min-h-full w-full flex flex-col items-center px-3 pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:p-6">
         {/* Radial Cinematic Backdrop */}
         <div
-          className="pointer-events-none absolute inset-0"
+          className="pointer-events-none fixed inset-0"
           style={{
             background:
               phase === 'revealed'
@@ -451,7 +458,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
           }}
         />
 
-        <div className="relative z-10 w-full max-w-3xl rounded-[2rem] border border-white/15 bg-slate-950/90 backdrop-blur-2xl shadow-[0_24px_90px_rgba(0,0,0,0.85)] overflow-hidden p-5 sm:p-8 text-center">
+        <div className="relative z-10 my-auto w-full max-w-3xl rounded-[1.5rem] sm:rounded-[2rem] border border-white/15 bg-slate-950/90 backdrop-blur-2xl shadow-[0_24px_90px_rgba(0,0,0,0.85)] overflow-hidden p-4 sm:p-8 text-center">
           {/* Top Bar */}
           <div className="flex items-center justify-between gap-3 mb-5">
             <div className="flex items-center gap-2">
@@ -462,7 +469,8 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
               </span>
               {payload?.evaluation && (
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold text-slate-300">
-                  Precisão {payload.evaluation.accuracyPct}% • Força {payload.evaluation.powerScore}
+                  {source === 'snake' ? 'Desempenho' : 'Precisão'} {payload.evaluation.accuracyPct}% • Força{' '}
+                  {payload.evaluation.powerScore}
                 </span>
               )}
             </div>
@@ -515,8 +523,10 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                   {source === 'pirate'
                     ? 'Você acertou 3 questões seguidas com o Tesouro Pirata! Gire a roleta e descubra seu saque dos mares!'
                     : source === 'solo'
-                      ? 'Modo Treino concede caixas básicas. Jogue Duelos e Arena para desbloquear Caixas Ouro e Diamante!'
-                      : tierMeta.tagline}
+                      ? 'Vitória no Treino Solo! Jogue Duelos e Arena para desbloquear Caixas Ouro e Diamante!'
+                      : source === 'snake'
+                        ? `${tierMeta.tagline} • Vitória conquistada na arena Snake!`
+                        : tierMeta.tagline}
                 </p>
               </div>
 

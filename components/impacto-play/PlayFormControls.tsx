@@ -33,7 +33,9 @@ export interface PlaySelectProps<T extends string = string> {
   contentClassName?: string
   disabled?: boolean
   invalid?: boolean
+  autoFocus?: boolean
   portalContainer?: HTMLElement | null
+  onOpenChange?: (open: boolean) => void
 }
 
 const TRIGGER_SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
@@ -60,7 +62,9 @@ export function PlaySelect<T extends string = string>({
   contentClassName,
   disabled = false,
   invalid = false,
+  autoFocus = false,
   portalContainer,
+  onOpenChange,
 }: PlaySelectProps<T>) {
   const [open, setOpen] = useState(false)
   const fallbackId = useId()
@@ -150,19 +154,26 @@ export function PlaySelect<T extends string = string>({
     </Select.Item>
   )
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+    onOpenChange?.(nextOpen)
+  }
+
   return (
     <Select.Root
       value={rootValue}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={handleOpenChange}
       disabled={disabled}
       onValueChange={val => {
+        if (val === '' && !hasEmptyOption) return
         playSfx.click()
         onValueChange(decode(val))
       }}
     >
       <Select.Trigger
         id={triggerId}
+        autoFocus={autoFocus}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-invalid={invalid ? 'true' : undefined}

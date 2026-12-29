@@ -5,13 +5,7 @@ import Link from 'next/link'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
   ArrowRight,
-  Coins,
-  Crown,
-  Gift,
-  Sparkles,
   Swords,
-  Target,
-  Trophy,
   Tv,
   Zap,
 } from 'lucide-react'
@@ -22,24 +16,16 @@ import { cn } from '@/lib/utils'
 interface HubModePortalsProps {
   openRoomsCount: number
   pendingDuelsCount: number
-  coins: number
   tierName: string
   tierEmoji: string
-  claimableMissionsCount: number
-  unlockedAchievementsCount: number
-  totalAchievementsCount: number
   withAlunoParam: (href: string) => string
 }
 
 export const HubModePortals: React.FC<HubModePortalsProps> = ({
   openRoomsCount,
   pendingDuelsCount,
-  coins,
   tierName,
   tierEmoji,
-  claimableMissionsCount,
-  unlockedAchievementsCount,
-  totalAchievementsCount,
   withAlunoParam,
 }) => {
   const reducedMotion = useReducedMotion()
@@ -110,29 +96,11 @@ export const HubModePortals: React.FC<HubModePortalsProps> = ({
           </span>
         ),
     },
-    {
-      href: withAlunoParam('/impacto-play/avatar'),
-      eyebrow: 'Personalização',
-      title: 'Capivara & Loja',
-      desc: 'Use suas moedas para desbloquear Capivaras 3D, fundos espaciais, bordas e stickers.',
-      cta: 'Abrir Estúdio',
-      icon: <Sparkles size={24} aria-hidden="true" />,
-      iconBg: 'from-amber-400 via-orange-500 to-pink-500 shadow-amber-600/40',
-      borderClass: 'border-amber-400/35 hover:border-amber-300/75',
-      bgGradient: 'from-amber-500/16 via-pink-500/8 to-slate-950/92',
-      glowColor: 'rgba(251, 191, 36, 0.36)',
-      accentText: 'text-amber-300',
-      badge: (
-        <span className="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-black inline-flex items-center gap-1 tabular-nums whitespace-nowrap shrink-0">
-          <Coins size={10} aria-hidden="true" /> {coins.toLocaleString('pt-BR')}
-        </span>
-      ),
-    },
   ]
 
   return (
     <section aria-label="Modos de jogo do Impacto Play" className="space-y-3 sm:space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-4">
         {cards.map((c, idx) => (
           <motion.div
             key={c.title}
@@ -206,67 +174,6 @@ export const HubModePortals: React.FC<HubModePortalsProps> = ({
             </Link>
           </motion.div>
         ))}
-      </div>
-
-      {/* Quick Banner Links: Missões & Ranking */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-4">
-        <Link
-          href={withAlunoParam('/impacto-play/missoes')}
-          onClick={() => playSfx.click()}
-          className="play-card play-card-hover group rounded-2xl sm:rounded-3xl p-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 sm:gap-4 border border-emerald-400/25 hover:border-emerald-400/60"
-        >
-          <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-105">
-              {claimableMissionsCount > 0 ? (
-                <Gift size={19} aria-hidden="true" />
-              ) : (
-                <Target size={19} aria-hidden="true" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-nowrap">
-                <span className="text-sm font-black text-white play-display whitespace-nowrap">Missões & Troféus</span>
-                {claimableMissionsCount > 0 ? (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[10px] font-black whitespace-nowrap shrink-0">
-                    🎁 {claimableMissionsCount} para resgatar!
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-amber-500/18 border border-amber-400/35 text-amber-200 text-[10px] font-black tabular-nums whitespace-nowrap shrink-0">
-                    {unlockedAchievementsCount}/{totalAchievementsCount} troféus
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] sm:text-xs text-slate-300 truncate mt-0.5">
-                Resgate recompensas diárias e acompanhe suas {totalAchievementsCount} conquistas.
-              </p>
-            </div>
-          </div>
-          <ArrowRight size={16} className="text-emerald-300 transition-transform group-hover:translate-x-1 shrink-0" aria-hidden="true" />
-        </Link>
-
-        <Link
-          href={withAlunoParam('/impacto-play/ranking')}
-          onClick={() => playSfx.click()}
-          className="play-card play-card-hover group rounded-2xl sm:rounded-3xl p-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 sm:gap-4 border border-amber-400/25 hover:border-amber-400/60"
-        >
-          <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-105">
-              <Trophy size={19} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-nowrap">
-                <span className="text-sm font-black text-white play-display whitespace-nowrap">Hall dos Campeões</span>
-                <span className="px-2 py-0.5 rounded-full bg-violet-500/20 border border-violet-400/35 text-violet-200 text-[10px] font-black inline-flex items-center gap-1 whitespace-nowrap shrink-0">
-                  <Crown size={10} aria-hidden="true" /> Pódio & Turmas
-                </span>
-              </div>
-              <p className="text-[11px] sm:text-xs text-slate-300 truncate mt-0.5">
-                Veja sua posição na escola, na turma e na Batalha das Turmas.
-              </p>
-            </div>
-          </div>
-          <ArrowRight size={16} className="text-amber-300 transition-transform group-hover:translate-x-1 shrink-0" aria-hidden="true" />
-        </Link>
       </div>
     </section>
   )

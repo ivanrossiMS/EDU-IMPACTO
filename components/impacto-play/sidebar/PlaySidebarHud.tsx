@@ -31,8 +31,11 @@ export interface SidebarTelemetryData {
     percentage: number
   } | null
   openRoomsCount: number
+  openSnakeRoomsCount?: number
   pendingDuelsCount: number
   claimableMissionsCount: number
+  claimableSnakeMissionsCount?: number
+  totalWins?: number
 }
 
 interface PlaySidebarHudProps {
@@ -122,7 +125,7 @@ export const PlaySidebarHud: React.FC<PlaySidebarHudProps> = ({
   const xpPct = Math.min(100, Math.max(profile ? 6 : 0, telemetry?.levelProgress?.percentage ?? 0))
   const coins = profile?.coins ?? 0
   const streak = profile?.streak ?? 0
-  const duelWins = profile?.duel_wins ?? 0
+  const duelWins = telemetry?.totalWins ?? profile?.duel_wins ?? 0
   const { tier } = getTierByWins(duelWins)
   const firstName = String(profile?.display_name || displayNameFallback || 'Jogador').split(' ')[0]
 

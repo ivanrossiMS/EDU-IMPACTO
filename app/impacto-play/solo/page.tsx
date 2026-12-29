@@ -40,6 +40,7 @@ import {
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber, DuelResultCinematic } from '@/components/impacto-play/DuelResultCinematic'
 import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
+import { isSoloCrateVictory, SOLO_CRATE_WIN_MIN_ACCURACY_PCT } from '@/lib/impacto-play/rewardCrate'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -93,7 +94,8 @@ function SoloPlayPageInner() {
   const searchParams = useSearchParams()
   const { alunoId: ctxAlunoId, mirrorResponsavelId, withPlayContext } = usePlayContextParams()
   const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
-  const backUrl = withPlayContext('/impacto-play', alunoId)
+  const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(false)
+  const backUrl = withPlayContext(isGuardianReadOnly ? '/impacto-play' : '/impacto-play/quiz', alunoId)
 
   const [phase, setPhase] = useState<Phase>('setup')
   const [theme, setTheme] = useState<PlayTheme | ''>('')
@@ -108,7 +110,6 @@ function SoloPlayPageInner() {
   const [maxPowersPerMatch, setMaxPowersPerMatch] = useState<number>(MAX_POWERS_PER_MATCH)
   const [studentPowersAllowed, setStudentPowersAllowed] = useState(true)
   const [soloDisabledByAdmin, setSoloDisabledByAdmin] = useState(false)
-  const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(false)
   const [isMirrorSession, setIsMirrorSession] = useState(false)
   const [activatingPlayMode, setActivatingPlayMode] = useState(false)
   const [soloRateBadge, setSoloRateBadge] = useState<{ xpNetPct: number; coinsNetPct: number; eventName?: string } | null>(null)
@@ -1198,7 +1199,7 @@ function SoloPlayPageInner() {
               onClick={() => router.push(backUrl)}
               className="px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 to-pink-600 text-white text-sm font-black cursor-pointer"
             >
-              ← Voltar à Arena
+              ← Voltar ao Impacto - Quiz
             </button>
           </div>
         </div>
@@ -1369,7 +1370,7 @@ function SoloPlayPageInner() {
               className="min-h-[48px] px-4 sm:px-6 py-3.5 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 hover:border-white/30 text-slate-200 hover:text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-violet-400 focus-visible:outline-offset-2"
             >
               <ArrowLeft size={17} aria-hidden="true" />
-              <span className="hidden sm:inline">Voltar à Arena</span>
+              <span className="hidden sm:inline">Voltar ao Impacto - Quiz</span>
               <span className="sm:hidden">Voltar</span>
             </button>
             <button
@@ -1401,12 +1402,13 @@ function SoloPlayPageInner() {
   // ── RESULT PHASE ────────────────────────────────────────────────────────────
   if (phase === 'result') {
     const accuracy = questions.length > 0 ? Math.round((totalCorrect / questions.length) * 100) : 0
+    const wonSolo = isSoloCrateVictory(totalCorrect, questions.length)
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
         <DuelResultCinematic
           open={showSoloCinematic}
-          outcome={accuracy >= 70 ? 'victory' : 'solo'}
-          headline={accuracy >= 70 ? 'Treino Espetacular!' : 'Desafio Solo Concluído!'}
+          outcome={wonSolo ? 'victory' : 'solo'}
+          headline={wonSolo ? 'Treino Espetacular!' : 'Desafio Solo Concluído!'}
           subtitle={`Você acertou ${totalCorrect} de ${questions.length} questões com precisão de ${accuracy}%.`}
           primaryName={profile?.display_name || 'Jogador Solo'}
           primaryAvatar={
@@ -1429,7 +1431,7 @@ function SoloPlayPageInner() {
           onDismiss={() => {
             setShowSoloCinematic(false)
             const openSoloCrateIfPending = () => {
-              if (duelId && !crateAutoOpenedRef.current) {
+              if (duelId && wonSolo && !crateAutoOpenedRef.current) {
                 crateAutoOpenedRef.current = true
                 setShowCrateModal(true)
               }
@@ -1473,7 +1475,7 @@ function SoloPlayPageInner() {
             }
           }}
         />
-        {duelId && (
+        {duelId && wonSolo && (
           <RewardCrateModal
             open={showCrateModal}
             source="solo"
@@ -1494,7 +1496,7 @@ function SoloPlayPageInner() {
           payload={achievementCelebration}
           onDismiss={() => {
             setAchievementCelebration(null)
-            if (duelId && !crateAutoOpenedRef.current) {
+            if (duelId && wonSolo && !crateAutoOpenedRef.current) {
               crateAutoOpenedRef.current = true
               setShowCrateModal(true)
             }
@@ -1508,7 +1510,7 @@ function SoloPlayPageInner() {
         >
           <div className="flex items-center justify-between gap-2">
             <span className="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-[11px] font-black text-emerald-200">
-              {accuracy >= 70 ? '🏆 Alta Performance' : '⚡ Treino Finalizado'}
+              {wonSolo ? '🏆 Alta Performance' : '⚡ Treino Finalizado'}
             </span>
             <div className="flex items-center gap-2 flex-wrap justify-end">
               {duelId &&
@@ -1522,7 +1524,7 @@ function SoloPlayPageInner() {
                     🏴‍☠️ Abrir Baú Pirata
                   </button>
                 )}
-              {duelId && (
+              {duelId && wonSolo && (
                 <button
                   type="button"
                   onClick={() => setShowCrateModal(true)}
@@ -1530,6 +1532,11 @@ function SoloPlayPageInner() {
                 >
                   <Gift size={12} className="text-amber-300" /> Caixa da Partida
                 </button>
+              )}
+              {duelId && !wonSolo && (
+                <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 inline-flex items-center gap-1">
+                  🔒 Caixa: acerte ≥ {SOLO_CRATE_WIN_MIN_ACCURACY_PCT}%
+                </span>
               )}
               <button
                 type="button"
@@ -1666,7 +1673,7 @@ function SoloPlayPageInner() {
               onClick={() => router.push(backUrl)}
               className="play-power-sheen py-3.5 rounded-2xl bg-gradient-to-r from-violet-600 to-pink-600 text-white font-black text-sm cursor-pointer transition-all"
             >
-              Voltar à Arena
+              Voltar ao Impacto - Quiz
             </button>
           </div>
         </motion.div>

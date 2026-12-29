@@ -1,11 +1,12 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { motion, useReducedMotion } from 'framer-motion'
 import { Check, Coins, Gift, Loader2, PackageOpen, Sparkles, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
+import { PlayPaginationBar } from '@/components/impacto-play/PlayPaginationBar'
 import {
   CRATE_TIER_META,
   RARITY_META,
@@ -46,32 +47,13 @@ interface RewardCratesHistoryViewProps {
   isReadOnly?: boolean
 }
 
-type KindFilter = 'all' | 'passive_power' | 'avatar' | 'sticker' | 'background' | 'border' | 'currency'
-type RarityFilter = 'all' | CrateRarity
-type ModeFilter = 'all' | CrateSourceMode
-
-const KIND_FILTERS: Array<{ id: KindFilter; label: string }> = [
-  { id: 'all', label: 'Todas' },
-  { id: 'passive_power', label: 'Passivos Lendários' },
-  { id: 'avatar', label: 'Capivaras' },
-  { id: 'sticker', label: 'Stickers' },
-  { id: 'background', label: 'Fundos' },
-  { id: 'border', label: 'Molduras' },
-  { id: 'currency', label: 'XP & Moedas' },
-]
-
-const RARITY_FILTERS: Array<{ id: RarityFilter; label: string; dot?: string }> = [
-  { id: 'all', label: 'Todas' },
-  { id: 'common', label: 'Comum', dot: 'bg-slate-400' },
-  { id: 'rare', label: 'Raro', dot: 'bg-sky-400' },
-  { id: 'epic', label: 'Épico', dot: 'bg-purple-400' },
-  { id: 'legendary', label: 'Lendário', dot: 'bg-amber-400' },
-]
+const CRATES_PAGE_SIZE = 15
 
 const SOURCE_LABELS: Record<CrateSourceMode, { label: string; cls: string }> = {
   solo: { label: 'Treino Solo', cls: 'text-cyan-300 bg-cyan-500/12 border-cyan-400/25' },
   duel: { label: 'Duelo', cls: 'text-rose-300 bg-rose-500/12 border-rose-400/25' },
   arena: { label: 'Arena Ao Vivo', cls: 'text-violet-300 bg-violet-500/15 border-violet-400/30' },
+  snake: { label: 'Snake Arena', cls: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/30' },
   pirate: { label: 'Tesouro Pirata', cls: 'text-amber-300 bg-amber-500/15 border-amber-400/35' },
 }
 
@@ -108,12 +90,32 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
   })
   const [apiReadOnly, setApiReadOnly] = useState(false)
 
-  const [kindFilter, setKindFilter] = useState<KindFilter>('all')
-  const [rarityFilter, setRarityFilter] = useState<RarityFilter>('all')
-  const [modeFilter, setModeFilter] = useState<ModeFilter>('all')
   const [equippingId, setEquippingId] = useState<string | null>(null)
   const [equippedIds, setEquippedIds] = useState<Set<string>>(new Set())
   const [replayTarget, setReplayTarget] = useState<{ source: CrateSourceMode; matchId: string } | null>(null)
+  const [currentPage, setCurrentPage] = useState(1)
+  const gridTopRef = useRef<HTMLDivElement | null>(null)
+
+  const totalPages = Math.max(1, Math.ceil(crates.length / CRATES_PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, currentPage), totalPages)
+  const pageStartIdx = (safePage - 1) * CRATES_PAGE_SIZE
+  const paginatedCrates = useMemo(
+    () => crates.slice(pageStartIdx, pageStartIdx + CRATES_PAGE_SIZE),
+    [crates, pageStartIdx]
+  )
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), totalPages)
+    setCurrentPage(clamped)
+    if (gridTopRef.current) {
+      requestAnimationFrame(() => {
+        gridTopRef.current?.scrollIntoView({
+          behavior: reducedMotion ? 'auto' : 'smooth',
+          block: 'start',
+        })
+      })
+    }
+  }
 
   const loadCrates = useCallback(async () => {
     setLoading(true)
@@ -135,19 +137,6 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
   useEffect(() => {
     void loadCrates()
   }, [loadCrates])
-
-  const filteredCrates = useMemo(() => {
-    return crates.filter(c => {
-      if (modeFilter !== 'all' && c.source !== modeFilter) return false
-      if (rarityFilter !== 'all' && c.winner.rarity !== rarityFilter) return false
-      if (kindFilter === 'currency') {
-        if (c.winner.kind !== 'xp' && c.winner.kind !== 'coins') return false
-      } else if (kindFilter !== 'all' && c.winner.kind !== kindFilter) {
-        return false
-      }
-      return true
-    })
-  }, [crates, kindFilter, rarityFilter, modeFilter])
 
   const effectiveReadOnly = isReadOnly || apiReadOnly
 
@@ -243,70 +232,6 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
         </div>
       </div>
 
-      {/* Clean Filter Bar */}
-      {crates.length > 0 && (
-        <div className="play-card rounded-2xl p-3 border border-white/12 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Tipo */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {KIND_FILTERS.map(f => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => {
-                  playSfx.click()
-                  setKindFilter(f.id)
-                }}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-colors cursor-pointer ${
-                  kindFilter === f.id
-                    ? 'bg-violet-500/30 border border-violet-400/60 text-white'
-                    : 'bg-white/5 border border-white/8 text-slate-300 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Raridade */}
-            <div className="flex flex-wrap items-center gap-1 bg-slate-950/60 p-1 rounded-xl border border-white/10">
-              {RARITY_FILTERS.map(rf => (
-                <button
-                  key={rf.id}
-                  type="button"
-                  onClick={() => {
-                    playSfx.click()
-                    setRarityFilter(rf.id)
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    rarityFilter === rf.id
-                      ? 'bg-white/15 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {rf.dot && <span className={`w-1.5 h-1.5 rounded-full ${rf.dot}`} />}
-                  {rf.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Modo */}
-            <select
-              aria-label="Filtrar por modo"
-              value={modeFilter}
-              onChange={e => setModeFilter(e.target.value as ModeFilter)}
-              className="rounded-xl px-3 py-1.5 text-[11px] font-bold bg-slate-950/80 border border-white/15 text-slate-200"
-            >
-              <option value="all">Todos os Modos</option>
-              <option value="arena">Arena Ao Vivo</option>
-              <option value="duel">Duelos</option>
-              <option value="solo">Treino Solo</option>
-              <option value="pirate">Tesouro Pirata</option>
-            </select>
-          </div>
-        </div>
-      )}
-
       {/* Empty State */}
       {crates.length === 0 ? (
         <div className="play-card rounded-3xl p-10 text-center space-y-4 border border-white/12">
@@ -316,7 +241,7 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
           <div className="space-y-1 max-w-md mx-auto">
             <h3 className="text-lg font-black text-white play-display">Nenhuma caixa aberta ainda</h3>
             <p className="text-xs sm:text-sm text-slate-300">
-              Conclua partidas no Treino Solo, Duelos ou Arena Ao Vivo para girar a roleta e colecionar Capivaras, Stickers, Fundos, Molduras, XP e Moedas!
+              Vença partidas nos Duelos, Arena Ao Vivo, Snake ou atinja ≥ 70% no Treino Solo para girar a roleta e colecionar Capivaras, Stickers, Fundos, Molduras, Poderes Passivos, XP e Moedas!
             </p>
           </div>
           {!effectiveReadOnly && (
@@ -328,25 +253,14 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
             </Link>
           )}
         </div>
-      ) : filteredCrates.length === 0 ? (
-        <div className="play-card rounded-3xl p-8 text-center space-y-2 border border-white/10">
-          <p className="text-sm font-bold text-slate-300">Nenhuma recompensa encontrada com esses filtros.</p>
-          <button
-            type="button"
-            onClick={() => {
-              setKindFilter('all')
-              setRarityFilter('all')
-              setModeFilter('all')
-            }}
-            className="text-xs font-black text-cyan-300 hover:underline cursor-pointer"
-          >
-            Limpar filtros
-          </button>
-        </div>
       ) : (
         /* Organized Reward Cards Grid */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {filteredCrates.map((entry, idx) => {
+        <div ref={gridTopRef} className="space-y-4 scroll-mt-4">
+          <div
+            key={`crates-page-${safePage}`}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"
+          >
+            {paginatedCrates.map((entry, idx) => {
             const rMeta = RARITY_META[entry.winner.rarity] || RARITY_META.common
             const tMeta = CRATE_TIER_META[entry.tier] || CRATE_TIER_META.wood
             const sMeta = SOURCE_LABELS[entry.source] || SOURCE_LABELS.duel
@@ -466,6 +380,17 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
               </motion.article>
             )
           })}
+          </div>
+
+          <PlayPaginationBar
+            accent="amber"
+            currentPage={safePage}
+            totalItems={crates.length}
+            pageSize={CRATES_PAGE_SIZE}
+            onPageChange={handlePageChange}
+            itemLabel={{ singular: 'caixa', plural: 'caixas' }}
+            ariaLabel="Paginação do histórico de caixas"
+          />
         </div>
       )}
     </div>

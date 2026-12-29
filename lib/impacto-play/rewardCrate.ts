@@ -8,7 +8,7 @@ import {
 export type CrateTier = 'wood' | 'bronze' | 'silver' | 'gold' | 'diamond'
 export type CrateRarity = 'common' | 'rare' | 'epic' | 'legendary'
 export type CrateRewardKind = 'xp' | 'coins' | 'avatar' | 'sticker' | 'background' | 'border' | 'passive_power'
-export type CrateSourceMode = 'solo' | 'duel' | 'arena' | 'pirate'
+export type CrateSourceMode = 'solo' | 'duel' | 'arena' | 'pirate' | 'snake'
 export type CrateMatchOutcome = 'victory' | 'draw' | 'defeat' | 'podium' | 'solo'
 
 export interface CrateRewardItem {
@@ -148,6 +148,17 @@ export interface CrateEvaluationInput {
   playerLevel: number
   difficulty?: string
   pirateMatchMode?: 'solo' | 'duel' | 'arena'
+  snakeStats?: {
+    mode?: string
+    finalRank?: number
+    isWinner?: boolean
+    maxMass?: number
+    eliminations?: number
+    bonusGemsEaten?: number
+    megaCoresEaten?: number
+    durationSeconds?: number
+    finalScore?: number
+  }
 }
 
 export interface CrateEvaluationResult {
@@ -190,6 +201,14 @@ function applyLevelRarityShift(
     w.epic += addLegendary
   }
   return w
+}
+
+export const SOLO_CRATE_WIN_MIN_ACCURACY_PCT = 70
+
+export function isSoloCrateVictory(correctCount: number, totalQuestions: number): boolean {
+  const safeTotal = Math.max(1, totalQuestions || 5)
+  const safeCorrect = Math.max(0, Math.min(safeTotal, correctCount || 0))
+  return Math.round((safeCorrect / safeTotal) * 100) >= SOLO_CRATE_WIN_MIN_ACCURACY_PCT
 }
 
 export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationResult {
@@ -244,6 +263,52 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
       levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
       xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
       rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[pirateTier], safeLevel),
+    }
+  }
+
+  // IMPACTO Snake: avalia vitória/pódio, massa máxima, abates, objetivos (gemas/mega núcleos), duração e nível
+  if (input.source === 'snake') {
+    const st = input.snakeStats || {}
+    const maxMass = Math.max(40, Number(st.maxMass || 160))
+    const eliminations = Math.max(0, Number(st.eliminations || 0))
+    const bonusGemsEaten = Math.max(0, Number(st.bonusGemsEaten || 0))
+    const megaCoresEaten = Math.max(0, Number(st.megaCoresEaten || 0))
+    const durationSeconds = Math.max(10, Number(st.durationSeconds || 60))
+
+    const outcomeBonus =
+      input.outcome === 'victory'
+        ? 30
+        : input.outcome === 'podium'
+          ? 18
+          : input.outcome === 'draw'
+            ? 14
+            : 6
+    const massPoints = Math.min(28, Math.round(Math.max(0, maxMass - 120) / 65))
+    const elimPoints = Math.min(20, eliminations * 4)
+    const objPoints = Math.min(10, megaCoresEaten * 3 + Math.floor(bonusGemsEaten / 2))
+    const durationPoints = Math.min(10, Math.floor(durationSeconds / 18))
+    const levelPoints = Math.min(12, Math.floor((safeLevel - 1) * 0.4))
+
+    const snakePowerScore =
+      outcomeBonus + massPoints + elimPoints + objPoints + durationPoints + levelPoints
+
+    let snakeTier: CrateTier = 'wood'
+    if (snakePowerScore >= 90) snakeTier = 'diamond'
+    else if (snakePowerScore >= 72) snakeTier = 'gold'
+    else if (snakePowerScore >= 52) snakeTier = 'silver'
+    else if (snakePowerScore >= 28) snakeTier = 'bronze'
+
+    if (durationSeconds < 20 && input.outcome !== 'victory') {
+      snakeTier = 'wood'
+    }
+
+    return {
+      tier: snakeTier,
+      powerScore: snakePowerScore,
+      accuracyPct: Math.min(100, Math.max(15, snakePowerScore)),
+      levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
+      xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
+      rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[snakeTier], safeLevel),
     }
   }
 

@@ -367,7 +367,10 @@ export async function loadMatchPassiveRuntime(
       const cfg = await getImpactoPlayConfig()
       const maxCap = cfg.rules.passivePowersEnabled ? cfg.rules.maxActivePassivePowers : 0
       const activePassives = normalizePassivePowerIds(parsed.activePassives, maxCap)
-      const state = normalizePassiveMatchState(parsed.state)
+      const state = normalizePassiveMatchState(
+        parsed.state,
+        cfg.rules.passivePowerEffects?.tesouroPirataTarget
+      )
       cache.set(key, {
         activePassives,
         state,

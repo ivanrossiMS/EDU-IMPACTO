@@ -1,0 +1,4366 @@
+'use client'
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { motion, AnimatePresence } from 'framer-motion'
+import {
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Crown,
+  LogOut,
+  Swords,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react'
+import {
+  ALL_SNAKE_POWER_IDS,
+  SNAKE_ARENA_WEATHERS,
+  SNAKE_BOT_DIFFICULTIES,
+  SNAKE_MODES,
+  SNAKE_POWERS,
+  SNAKE_POWER_BANNER_MS,
+  SNAKE_POWER_DURATION_MS,
+  SNAKE_SKINS,
+  SNAKE_TEAM_META,
+  normalizeSnakeBotDifficulty,
+  type SnakeArenaWeatherId,
+  type SnakeCosmeticsSelection,
+  type SnakeGameMode,
+  type SnakeMatchResultSummary,
+  type SnakePowerId,
+  type SnakeRoomConfig,
+  type SnakeTeamColor,
+  type SnakeTeamStanding,
+} from '@/lib/impacto-play/snake/types'
+import {
+  SNAKE_BASE_SPEED,
+  SNAKE_PAD_BOOST_SPEED,
+  SNAKE_POWER_RADII,
+  SNAKE_TURBO_SPEED,
+  SNAKE_TURN_RATE,
+  SNAKE_WORLD_RADIUS,
+  SpatialHashGrid,
+  TURBO_GEM_RECHARGE,
+  TURBO_ORB_RECHARGE,
+  applyBlackHolePull,
+  applyChronoFieldSlow,
+  applyFreezeWave,
+  applyHurricanePush,
+  applyVampireSiphon,
+  buildSnakeTailPath,
+  computeCalibratedMassGain,
+  createInitialBots,
+  distanceToLineSegment,
+  findSafeTeleportSpot,
+  getSnakeAttractRadius,
+  getSnakeCameraZoom,
+  getSnakeSegments,
+  getSnakeWidthRadius,
+  getSnakeWidthScale,
+  getWorldRadiusForMode,
+  isFriendlySnakePair,
+  pickRandomPower,
+  resolveArenaWallBounce,
+  resolveCircularBumperBounce,
+  stepTurboState,
+  type SnakeAcidCloud,
+  type SnakeArmoredVault,
+  type SnakeBonusGem,
+  type SnakeBoostPad,
+  type SnakeBumperPillar,
+  type SnakeElectricMine,
+  type SnakeEntity,
+  type SnakeFoodOrb,
+  type SnakeFrenzyZone,
+  type SnakeHeartLoot,
+  type SnakeHyperLane,
+  type SnakeMegaCore,
+  type SnakeMysteryBox,
+  type SnakeParticle,
+  type SnakePowerCapsule,
+  type SnakePrismSegment,
+  type SnakeShockwaveRing,
+  type SnakeTrailBomb,
+  type SnakeVampireBeam,
+  type SnakeWormhole,
+} from '@/lib/impacto-play/snake/physics'
+import {
+  createBotAiState,
+  getBotAiDifficultyProfile,
+  stepBotAi,
+  type BotAiState,
+  type SnakeLayoutSnapshot,
+} from '@/lib/impacto-play/snake/botAi'
+import {
+  createFadedHexFloorPattern,
+  getTrailParticleSpec,
+  renderSnakeArena,
+} from '@/lib/impacto-play/snake/renderer'
+import { SnakeRealtimeBridge, type SnakeRemoteStatePacket } from '@/lib/impacto-play/snake/realtime'
+import { snakeSfx } from '@/lib/impacto-play/snake/soundEffects'
+import { isPlayMuted, setPlayMuted } from '@/lib/impacto-play/soundEffects'
+import { apiFetch } from '@/lib/api/apiClient'
+import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
+import { notifyPlayHudRefresh, triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
+import {
+  RewardAchievementCinematic,
+  type CelebratedAchievement,
+  type RewardCelebrationPayload,
+} from '@/components/impacto-play/RewardAchievementCinematic'
+import { RewardCrateModal, type CrateApiPayload } from '@/components/impacto-play/RewardCrateModal'
+import type { CrateTier } from '@/lib/impacto-play/rewardCrate'
+import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import {
+  SnakePowerCinematicOverlay,
+  type SnakeCinematicEventFlash,
+  type SnakePowerToastState,
+} from '@/components/impacto-play/snake/SnakePowerCinematicOverlay'
+import {
+  SnakeMatchFinishCinematic,
+  type SnakeFinalLeaderboardEntry,
+} from '@/components/impacto-play/snake/SnakeMatchFinishCinematic'
+import { SnakeStartCountdownCinematic } from '@/components/impacto-play/snake/SnakeStartCountdownCinematic'
+import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
+import { cn } from '@/lib/utils'
+
+interface KillFeedEntry {
+  id: string
+  text: string
+  color: string
+}
+
+interface SnakeArenaClientProps {
+  room: {
+    id: string
+    code?: string
+    mode: SnakeGameMode
+    title?: string
+    duration_seconds?: number
+    started_at?: string | null
+    ends_at?: string | null
+    remaining_seconds?: number
+    server_now_ms?: number
+    allow_bots?: boolean
+    turma_nome?: string
+    room_config?: Partial<SnakeRoomConfig>
+  }
+  sessionToken?: string | null
+  player: {
+    playerId: string
+    displayName: string
+    level: number
+    xp?: number
+    turma?: string
+    team?: string | null
+    avatarUrl?: string
+    backgroundUrl?: string | null
+    borderUrl?: string | null
+    stickerUrls?: string[]
+    passivePowers?: PassivePowerId[]
+    isStaffSpectator?: boolean
+    isGuardianReadOnly?: boolean
+  }
+  cosmetics: SnakeCosmeticsSelection
+  allowedPowers?: SnakePowerId[]
+  lobbyHref?: string
+}
+
+const ORB_COLORS = ['#22d3ee', '#a78bfa', '#f472b6', '#fbbf24', '#34d399', '#38bdf8', '#fb7185', '#a3e635']
+const GEM_TEMPLATES = [
+  { icon: '💎', label: '+18', mass: 18, score: 35, multi: 1 },
+  { icon: '🪙', label: '+20', mass: 20, score: 40, multi: 1 },
+  { icon: '🍎', label: '+15', mass: 15, score: 30, multi: 1 },
+  { icon: '🇧🇷', label: '+24', mass: 24, score: 48, multi: 2 },
+  { icon: '⚡', label: '+28', mass: 28, score: 55, multi: 2 },
+]
+
+function normalizeSnakeTurma(raw?: string | null): string {
+  return String(raw || '')
+    .split('•')[0]
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+const TURMA_PALETTE = ['#a78bfa', '#22d3ee', '#f472b6', '#fbbf24', '#34d399', '#fb7185']
+
+function getTurmaDisplayColor(turmaLabel: string): string {
+  let hash = 0
+  for (let i = 0; i < turmaLabel.length; i++) {
+    hash = (hash * 31 + turmaLabel.charCodeAt(i)) | 0
+  }
+  return TURMA_PALETTE[Math.abs(hash) % TURMA_PALETTE.length]
+}
+
+function buildTeamStandings(
+  mode: SnakeGameMode,
+  racers: SnakeEntity[],
+  localSnake: Pick<SnakeEntity, 'team' | 'turma'>
+): SnakeTeamStanding[] {
+  if (mode !== 'equipes' && mode !== 'batalha_turmas') return []
+  const map = new Map<string, { id: string; label: string; color: string; score: number; kills: number; isMyTeam: boolean }>()
+  const myTurmaNorm = normalizeSnakeTurma(localSnake.turma)
+  for (const r of racers) {
+    if (mode === 'equipes') {
+      const tId = (r.team || 'azul') as SnakeTeamColor
+      const meta = tId in SNAKE_TEAM_META ? SNAKE_TEAM_META[tId] : null
+      const label = meta ? `${meta.emoji} ${meta.name}` : String(tId)
+      const color = meta ? meta.color : r.skin.c1
+      const prev = map.get(tId) || {
+        id: tId,
+        label,
+        color,
+        score: 0,
+        kills: 0,
+        isMyTeam: Boolean(localSnake.team && localSnake.team === tId),
+      }
+      prev.score += Math.round(r.mass)
+      prev.kills += r.kills
+      map.set(tId, prev)
+    } else {
+      const rawTurma = String(r.turma || 'Geral').split('•')[0].trim() || 'Geral'
+      const normKey = normalizeSnakeTurma(rawTurma) || 'geral'
+      const prev = map.get(normKey) || {
+        id: normKey,
+        label: rawTurma,
+        color: getTurmaDisplayColor(normKey),
+        score: 0,
+        kills: 0,
+        isMyTeam: Boolean(myTurmaNorm && myTurmaNorm === normKey),
+      }
+      prev.score += Math.round(r.mass)
+      prev.kills += r.kills
+      map.set(normKey, prev)
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.score - a.score)
+}
+
+function randomArenaPoint(maxR = SNAKE_WORLD_RADIUS - 220): { x: number; y: number } {
+  const a = Math.random() * Math.PI * 2
+  const d = Math.sqrt(Math.random()) * maxR
+  return { x: Math.cos(a) * d, y: Math.sin(a) * d }
+}
+
+export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
+  room,
+  sessionToken,
+  player,
+  cosmetics,
+  allowedPowers,
+  lobbyHref = '/impacto-play/snake',
+}) => {
+  const router = useRouter()
+  const { withPlayContext } = usePlayContextParams()
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const miniCanvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  const modeMeta = useMemo(
+    () => SNAKE_MODES.find(m => m.id === room.mode) || SNAKE_MODES[0],
+    [room.mode]
+  )
+  const arenaWorldRadius = useMemo(() => getWorldRadiusForMode(room.mode), [room.mode])
+  const matchDurationSec = Number(room.duration_seconds || modeMeta.defaultDurationSec || 180)
+  const initialRemainingSec =
+    typeof room.remaining_seconds === 'number' ? Math.max(0, room.remaining_seconds) : matchDurationSec
+  const roomCfg = room.room_config
+  const botDifficulty = useMemo(
+    () => normalizeSnakeBotDifficulty(roomCfg?.botDifficulty),
+    [roomCfg?.botDifficulty]
+  )
+  const botProfile = useMemo(() => getBotAiDifficultyProfile(botDifficulty), [botDifficulty])
+  const effectiveBotCount = useMemo(() => {
+    if (room.allow_bots === false) return 0
+    if (typeof roomCfg?.botCount === 'number') {
+      return Math.max(0, Math.min(18, roomCfg.botCount))
+    }
+    if (room.mode === 'duelo_1v1') return roomCfg?.invitedPlayerId ? 0 : 1
+    return 10
+  }, [room.allow_bots, room.mode, roomCfg?.botCount, roomCfg?.invitedPlayerId])
+  const startingMass =
+    roomCfg?.startingMass === 320 || roomCfg?.startingMass === 550 ? roomCfg.startingMass : 160
+  const powersEnabledInRoom =
+    roomCfg?.powersEnabled !== false && (!Array.isArray(allowedPowers) || allowedPowers.length > 0)
+  const powerPool = useMemo(
+    () => (allowedPowers && allowedPowers.length > 0 ? allowedPowers : ALL_SNAKE_POWER_IDS),
+    [allowedPowers]
+  )
+
+  const [muted, setMuted] = useState(false)
+  const [hudState, setHudState] = useState({
+    mass: startingMass,
+    score: startingMass,
+    widthScale: getSnakeWidthScale(startingMass),
+    kills: 0,
+    regicides: 0,
+    timeLeftSec: initialRemainingSec,
+    elapsedSec: 0,
+    stormPct: 100,
+    rank: 1,
+    totalRacers: 1,
+    turboEnergy: 100,
+    turboCooldownSec: 0,
+    isBoosting: false,
+    activePower: null as SnakePowerId | null,
+    powerRemainingMs: 0,
+    alive: true,
+    spectatingName: '' as string,
+    onlinePeers: 1,
+    weatherId: 'normal' as SnakeArenaWeatherId,
+    weatherRemainingSec: 0,
+    killStreak: 0,
+  })
+  const [powerActivationSeq, setPowerActivationSeq] = useState(0)
+  const [weatherSeq, setWeatherSeq] = useState(0)
+  const [eventFlash, setEventFlash] = useState<SnakeCinematicEventFlash | null>(null)
+  const [leaderboard, setLeaderboard] = useState<
+    Array<{ id: string; name: string; level: number; mass: number; kills: number; isLocal: boolean; team?: string; turretColor: string }>
+  >([])
+  const [teamBoard, setTeamBoard] = useState<Array<{ label: string; score: number; kills: number; color: string }>>([])
+  const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([])
+  const [powerToast, setPowerToast] = useState<SnakePowerToastState | null>(null)
+  const [matchFinished, setMatchFinished] = useState(false)
+  const [submittingFinish, setSubmittingFinish] = useState(false)
+  const [startingPlayAgain, setStartingPlayAgain] = useState(false)
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
+  const [mobileLeaderboardExpanded, setMobileLeaderboardExpanded] = useState(false)
+  const [finalLeaderboard, setFinalLeaderboard] = useState<SnakeFinalLeaderboardEntry[]>([])
+  const [finalTeamStandings, setFinalTeamStandings] = useState<SnakeTeamStanding[]>([])
+  const [survivalEliminatedRank, setSurvivalEliminatedRank] = useState<number | null>(null)
+  const survivalEliminatedRankRef = useRef<number | null>(null)
+  const [draftSummary, setDraftSummary] = useState<SnakeMatchResultSummary | null>(null)
+  const [finishResult, setFinishResult] = useState<{
+    xpAwarded: number
+    coinsAwarded: number
+    leveledUp?: boolean
+    oldLevel?: number
+    newLevel?: number
+    summary: SnakeMatchResultSummary
+    unlockedAchievements: CelebratedAchievement[]
+    crateEligible?: boolean
+    crateTier?: CrateTier | null
+    crateMatchId?: string
+  } | null>(null)
+  const [celebrationPayload, setCelebrationPayload] = useState<RewardCelebrationPayload | null>(null)
+  const [showCrateModal, setShowCrateModal] = useState(false)
+  const [crateClaimedPayload, setCrateClaimedPayload] = useState<CrateApiPayload | null>(null)
+  const [introCountdownActive, setIntroCountdownActive] = useState(true)
+  const introCountdownRef = useRef(true)
+
+  const handleIntroCountdownComplete = useCallback(() => {
+    introCountdownRef.current = false
+    setIntroCountdownActive(false)
+    const w = worldRef.current
+    if (w) {
+      w.frame = 0
+      w.localSnake.spawnShieldTicks = 210
+      const nowMs = Date.now()
+      if (!room.ends_at) {
+        w.startedAt = nowMs
+        if (room.mode !== 'sobrevivencia' && matchDurationSec > 0) {
+          w.endsAtMs = nowMs + matchDurationSec * 1000
+        }
+      } else {
+        w.startedAt = Math.min(w.startedAt, nowMs)
+      }
+    }
+  }, [matchDurationSec, room.ends_at, room.mode])
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const crateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const crateAutoOpenedRef = useRef(false)
+  const joystickBaseRef = useRef<HTMLDivElement | null>(null)
+  const [joyOffset, setJoyOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+
+  const mutedToggle = useCallback(() => {
+    const next = !isPlayMuted()
+    setPlayMuted(next)
+    setMuted(next)
+  }, [])
+
+  useEffect(() => {
+    setMuted(isPlayMuted())
+  }, [])
+
+  // Notify Play layout that we are inside an immersive full-screen match
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('impacto-play:immersive', { detail: { active: true } }))
+    return () => {
+      window.dispatchEvent(new CustomEvent('impacto-play:immersive', { detail: { active: false } }))
+    }
+  }, [])
+
+  // Shared mutable game world ref (60fps zero React allocations)
+  const worldRef = useRef<{
+    localSnake: SnakeEntity
+    bots: SnakeEntity[]
+    remotePlayers: Map<
+      string,
+      {
+        packet: SnakeRemoteStatePacket
+        x: number
+        y: number
+        angle: number
+        path: Array<{ x: number; y: number }>
+        lastSeen: number
+      }
+    >
+    orbs: SnakeFoodOrb[]
+    bonusGems: SnakeBonusGem[]
+    powerCapsules: SnakePowerCapsule[]
+    mysteryBoxes: SnakeMysteryBox[]
+    boostPads: SnakeBoostPad[]
+    wormholes: SnakeWormhole[]
+    mines: SnakeElectricMine[]
+    megaCore: SnakeMegaCore
+    megaCores: SnakeMegaCore[]
+    baseGemCount: number
+    frenzyZone: SnakeFrenzyZone
+    hyperLanes: SnakeHyperLane[]
+    bumperPillars: SnakeBumperPillar[]
+    acidClouds: SnakeAcidCloud[]
+    armoredVaults: SnakeArmoredVault[]
+    trailBombs: SnakeTrailBomb[]
+    prismSegments: SnakePrismSegment[]
+    heartLoots: SnakeHeartLoot[]
+    vampireBeams: SnakeVampireBeam[]
+    shockwaveRings: SnakeShockwaveRing[]
+    weatherId: SnakeArenaWeatherId
+    weatherEndFrame: number
+    nextWeatherFrame: number
+    nextPinataSpawnFrame: number
+    nearMissCooldownTicks: number
+    seenRemoteFreezeIds: Set<string>
+    particles: SnakeParticle[]
+    screenParticles: SnakeParticle[]
+    orbGrid: SpatialHashGrid<SnakeFoodOrb>
+    botAiStates: Map<string, BotAiState>
+    nextId: number
+    frame: number
+    startedAt: number
+    endsAtMs: number | null
+    stormRadius: number
+    camX: number
+    camY: number
+    camZoom: number
+    pointerActive: boolean
+    pointerScreenX: number
+    pointerScreenY: number
+    turboRequested: boolean
+    turboEnergy: number
+    turboCooldownTicks: number
+    wormholeCooldownTicks: number
+    wallBumpSfxCooldown: number
+    gemsEaten: number
+    megaCoresEaten: number
+    mysteryBoxesOpened: number
+    powersUsedCount: number
+    powersUsedSet: Set<SnakePowerId>
+    finished: boolean
+    spectateTargetId: string | null
+    contraTempoFrenzyAnnounced: boolean
+    lastStormWarnStep: number
+  } | null>(null)
+
+  const realtimeRef = useRef<SnakeRealtimeBridge | null>(null)
+  const finishSubmittedRef = useRef(false)
+  const roomClosedPromiseRef = useRef<Promise<void> | null>(null)
+  const rafIdRef = useRef<number>(0)
+  const latestRemoteSnakesRef = useRef<SnakeEntity[]>([])
+
+  const pushToast = useCallback(
+    (payload: { powerId?: SnakePowerId; headline: string; detail: string; icon: string; color: string }) => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+      setPowerToast({ id: `${Date.now()}-${Math.random()}`, ...payload })
+      toastTimerRef.current = setTimeout(() => {
+        setPowerToast(null)
+      }, SNAKE_POWER_BANNER_MS)
+    },
+    []
+  )
+
+  const triggerEventFlash = useCallback(
+    (payload: { headline: string; subline?: string; icon: string; color: string; secondaryColor?: string }) => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+      setEventFlash({ id: `${Date.now()}-${Math.random()}`, ...payload })
+      flashTimerRef.current = setTimeout(() => {
+        setEventFlash(null)
+      }, 1550)
+    },
+    []
+  )
+
+  const pushKillFeed = useCallback((text: string, color = '#22d3ee') => {
+    setKillFeed(prev => [{ id: `${Date.now()}-${Math.random()}`, text, color }, ...prev].slice(0, 4))
+  }, [])
+
+  const finalizeMatch = useCallback(
+    async (explicitResult?: {
+      isWinner?: boolean
+      finalRank?: number
+      snapshotMass?: number
+      closeRoom?: boolean
+      reason?: 'time_up' | 'survival_end' | 'closed'
+    }) => {
+      const world = worldRef.current
+      if (!world || finishSubmittedRef.current) return
+      finishSubmittedRef.current = true
+      world.finished = true
+      world.turboRequested = false
+      world.pointerActive = false
+      world.localSnake.boost = false
+      if (rafIdRef.current) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = 0
+      }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current)
+        toastTimerRef.current = null
+      }
+      setPowerToast(null)
+      setLeaveConfirmOpen(false)
+      setMatchFinished(true)
+      setSubmittingFinish(true)
+
+      const ls = world.localSnake
+      const metricValue = (r: SnakeEntity) =>
+        room.mode === 'contra_tempo' ? Math.round(r.score) : Math.round(r.mass)
+
+      const racersSnapshot = [
+        ...(player.isStaffSpectator ? [] : [ls]),
+        ...world.bots.filter(b => !b.isClone && !b.isGoldenPinata),
+        ...latestRemoteSnakesRef.current,
+      ].sort((a, b) => {
+        if (room.mode === 'sobrevivencia' && a.alive !== b.alive) {
+          return a.alive ? -1 : 1
+        }
+        return room.mode === 'contra_tempo' ? b.score - a.score : b.mass - a.mass
+      })
+
+      const computedTeamStandings = modeMeta.teamBased
+        ? buildTeamStandings(room.mode, racersSnapshot, ls)
+        : []
+      setFinalTeamStandings(computedTeamStandings)
+
+      setFinalLeaderboard(
+        racersSnapshot.slice(0, 5).map(r => ({
+          id: r.id,
+          name: r.name,
+          level: r.level,
+          mass: Math.round(r.mass),
+          kills: r.kills,
+          isLocal: r.id === ls.id,
+          color: r.skin.c1,
+        }))
+      )
+
+      const eliminatedInSurvival =
+        room.mode === 'sobrevivencia' && (!ls.alive || survivalEliminatedRankRef.current !== null)
+      const rank = eliminatedInSurvival
+        ? explicitResult?.finalRank ||
+          survivalEliminatedRankRef.current ||
+          Math.max(2, racersSnapshot.findIndex(s => s.id === ls.id) + 1)
+        : explicitResult?.finalRank ||
+          Math.max(1, racersSnapshot.findIndex(s => s.id === ls.id) + 1)
+
+      const hasTeamDraw =
+        modeMeta.teamBased &&
+        computedTeamStandings.length >= 2 &&
+        computedTeamStandings[0].score === computedTeamStandings[1].score
+      const teamWon =
+        modeMeta.teamBased &&
+        computedTeamStandings.length >= 2 &&
+        !hasTeamDraw &&
+        Boolean(computedTeamStandings[0]?.isMyTeam)
+
+      const hasIndividualTopTie =
+        !modeMeta.teamBased &&
+        racersSnapshot.length >= 2 &&
+        metricValue(racersSnapshot[0]) === metricValue(racersSnapshot[1])
+      const individualWon =
+        !modeMeta.teamBased &&
+        racersSnapshot.length >= 2 &&
+        rank === 1 &&
+        !hasIndividualTopTie &&
+        metricValue(ls) > 0
+
+      const isWinner =
+        player.isStaffSpectator || player.isGuardianReadOnly || eliminatedInSurvival
+          ? false
+          : explicitResult?.isWinner !== undefined
+            ? explicitResult.isWinner
+            : modeMeta.teamBased
+              ? teamWon
+              : individualWon
+      const durationSeconds = Math.max(10, Math.round((Date.now() - world.startedAt) / 1000))
+      const finalMass = Math.round(explicitResult?.snapshotMass ?? ls.maxMass)
+
+      // Play match finish celebration sound once, then silence remaining match activity
+      snakeSfx.matchFinish(isWinner, rank <= 3)
+
+      // Notify connected peers if this client closed the room, then disconnect realtime cleanly
+      const activeBridge = realtimeRef.current
+      realtimeRef.current = null
+      if (explicitResult?.closeRoom && activeBridge) {
+        activeBridge.broadcastRoomFinished({
+          roomId: room.id,
+          endedBy: player.playerId,
+          reason: explicitResult.reason || 'time_up',
+        })
+        setTimeout(() => {
+          activeBridge.disconnect()
+        }, 180)
+      } else {
+        activeBridge?.disconnect()
+      }
+
+      const summary: SnakeMatchResultSummary = {
+        roomId: room.id,
+        mode: room.mode,
+        finalScore: Math.round(ls.score),
+        maxMass: finalMass,
+        maxWidthScale: Number(ls.maxWidthScale.toFixed(2)),
+        eliminations: ls.kills,
+        regicides: ls.regicides,
+        deaths: ls.deaths,
+        bonusGemsEaten: world.gemsEaten,
+        megaCoresEaten: world.megaCoresEaten,
+        mysteryBoxesOpened: world.mysteryBoxesOpened,
+        powersUsedCount: world.powersUsedCount,
+        powersUsed: Array.from(world.powersUsedSet),
+        durationSeconds,
+        finalRank: rank,
+        isWinner,
+      }
+      setDraftSummary(summary)
+
+      if (player.isStaffSpectator || player.isGuardianReadOnly) {
+        if (explicitResult?.closeRoom) {
+          roomClosedPromiseRef.current = apiFetch('/api/impacto-play/snake/rooms/close', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ roomId: room.id }),
+          })
+            .then(() => undefined)
+            .catch(() => undefined)
+        }
+        setFinishResult({
+          xpAwarded: 0,
+          coinsAwarded: 0,
+          summary,
+          unlockedAchievements: [],
+        })
+        setSubmittingFinish(false)
+        return
+      }
+
+      const submitPromise = (async () => {
+        try {
+          const res = await apiFetch('/api/impacto-play/snake/matches/finish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionToken,
+              summary,
+              cosmetics,
+              closeRoom: Boolean(explicitResult?.closeRoom),
+            }),
+          })
+          const json = await res.json().catch(() => ({}))
+          if (explicitResult?.closeRoom && !res.ok) {
+            await apiFetch('/api/impacto-play/snake/rooms/close', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ roomId: room.id }),
+            }).catch(() => {})
+          }
+          const details: CelebratedAchievement[] = Array.isArray(json?.newlyUnlockedAchievementDetails)
+            ? json.newlyUnlockedAchievementDetails
+            : []
+          const isCrateEligible = Boolean(json?.crateEligible)
+          const resolvedCrateTier = (json?.crateTier as CrateTier | null) || null
+          const resolvedCrateMatchId = String(json?.crateMatchId || room.id)
+
+          const effectiveSummary = res.ok ? { ...summary, isWinner: isCrateEligible } : summary
+
+          setFinishResult({
+            xpAwarded: Number(json?.xpAwarded || 0),
+            coinsAwarded: Number(json?.coinsAwarded || 0),
+            leveledUp: Boolean(json?.leveledUp),
+            oldLevel: Number(json?.oldLevel || player.level),
+            newLevel: Number(json?.newLevel || player.level),
+            summary: effectiveSummary,
+            unlockedAchievements: details,
+            crateEligible: isCrateEligible,
+            crateTier: resolvedCrateTier,
+            crateMatchId: resolvedCrateMatchId,
+          })
+          notifyPlayHudRefresh()
+
+          const openSnakeCrateIfPending = () => {
+            if (
+              isCrateEligible &&
+              !player.isStaffSpectator &&
+              !player.isGuardianReadOnly &&
+              !crateAutoOpenedRef.current
+            ) {
+              crateAutoOpenedRef.current = true
+              setShowCrateModal(true)
+            }
+          }
+
+          if (json?.leveledUp && Number(json.newLevel) > Number(json.oldLevel || player.level)) {
+            triggerLevelUpCinematic({
+              playerId: player.playerId,
+              oldLevel: Number(json.oldLevel || player.level),
+              newLevel: Number(json.newLevel),
+              xpEarned: Number(json.xpAwarded || 0),
+              coinsEarned: Number(json.coinsAwarded || 0),
+              displayName: player.displayName,
+              avatar: {
+                avatarUrl: player.avatarUrl,
+                backgroundUrl: player.backgroundUrl,
+                borderUrl: player.borderUrl,
+              },
+              source: 'snake',
+              onAfterDismiss: () => {
+                if (details.length > 0) {
+                  setCelebrationPayload({ achievements: details })
+                } else {
+                  openSnakeCrateIfPending()
+                }
+              },
+            })
+          } else if (details.length > 0) {
+            setCelebrationPayload({ achievements: details })
+          } else if (isCrateEligible) {
+            if (crateTimerRef.current) clearTimeout(crateTimerRef.current)
+            crateTimerRef.current = setTimeout(() => {
+              crateTimerRef.current = null
+              openSnakeCrateIfPending()
+            }, 650)
+          }
+        } catch {
+          if (explicitResult?.closeRoom) {
+            await apiFetch('/api/impacto-play/snake/rooms/close', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ roomId: room.id }),
+            }).catch(() => {})
+          }
+          setFinishResult({
+            xpAwarded: 0,
+            coinsAwarded: 0,
+            summary,
+            unlockedAchievements: [],
+            crateEligible: false,
+          })
+        } finally {
+          setSubmittingFinish(false)
+        }
+      })()
+      roomClosedPromiseRef.current = submitPromise
+      await submitPromise
+    },
+    [cosmetics, player, room.id, room.mode, sessionToken]
+  )
+
+  const handleLeaveRoomOnly = useCallback(() => {
+    const world = worldRef.current
+    if (world) {
+      world.finished = true
+      world.turboRequested = false
+      world.pointerActive = false
+    }
+    if (rafIdRef.current) {
+      cancelAnimationFrame(rafIdRef.current)
+      rafIdRef.current = 0
+    }
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current)
+      toastTimerRef.current = null
+    }
+    // Deliberately keep room open on server so timer and other players continue!
+    realtimeRef.current?.disconnect()
+    realtimeRef.current = null
+    router.push(lobbyHref)
+  }, [lobbyHref, router])
+
+  const handlePlayAgain = useCallback(async () => {
+    if (startingPlayAgain) return
+    setStartingPlayAgain(true)
+    try {
+      if (roomClosedPromiseRef.current) {
+        await roomClosedPromiseRef.current.catch(() => {})
+      }
+      const res = await apiFetch('/api/impacto-play/snake/rooms/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: room.mode,
+          quickMatch: true,
+          forceNewRoom: true,
+          excludeRoomId: room.id,
+          botDifficulty,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && json?.room?.id && String(json.room.id) !== String(room.id)) {
+        try {
+          sessionStorage.setItem(
+            `impacto_snake_preboot_${json.room.id}`,
+            JSON.stringify({ ts: Date.now(), data: json })
+          )
+        } catch {}
+        router.push(
+          withPlayContext(
+            `/impacto-play/snake/${encodeURIComponent(json.room.id)}?mode=${encodeURIComponent(room.mode)}&token=${encodeURIComponent(json.sessionToken || '')}`
+          )
+        )
+        return
+      }
+      router.push(lobbyHref)
+    } catch {
+      router.push(lobbyHref)
+    } finally {
+      setStartingPlayAgain(false)
+    }
+  }, [botDifficulty, lobbyHref, room.id, room.mode, router, startingPlayAgain, withPlayContext])
+
+  const activatePowerNow = useCallback(
+    (powerId: SnakePowerId) => {
+      const world = worldRef.current
+      if (!world || !world.localSnake.alive || world.finished) return
+      const ls = world.localSnake
+      // Never activate a new power while another power is still active!
+      if (ls.activePower && ls.powerTicks > 0) return
+
+      const frames = Math.round(SNAKE_POWER_DURATION_MS / (1000 / 60)) // 600 frames = 10s
+
+      snakeSfx.power(powerId)
+      world.powersUsedCount += 1
+      world.powersUsedSet.add(powerId)
+      setPowerActivationSeq(seq => seq + 1)
+
+      const spawnScreenBursts = (count: number, colors: string[], kind: 'dot' | 'streak' = 'dot') => {
+        const W = window.innerWidth
+        const H = window.innerHeight
+        for (let i = 0; i < count; i++) {
+          const sp = world.screenParticles.find(p => !p.active)
+          if (!sp) break
+          sp.active = true
+          sp.x = Math.random() * W
+          sp.y = kind === 'dot' ? -10 : Math.random() * H
+          sp.vx = kind === 'streak' ? (Math.random() - 0.5) * 14 : (Math.random() - 0.5) * 2
+          sp.vy = kind === 'streak' ? (Math.random() - 0.5) * 14 : 2 + Math.random() * 4
+          sp.r = 2.2 + Math.random() * 3.2
+          sp.color = colors[i % colors.length]
+          sp.life = 1
+          sp.decay = 0.015
+          sp.kind = kind
+        }
+      }
+
+      if (powerId === 'teleport') {
+        const prevX = ls.x
+        const prevY = ls.y
+        const allSnakes = [ls, ...world.bots]
+        const safe = findSafeTeleportSpot(arenaWorldRadius, allSnakes, world.stormRadius)
+        ls.x = safe.x
+        ls.y = safe.y
+        ls.path = buildSnakeTailPath(ls.x, ls.y, ls.angle, ls.mass)
+        ls.spawnShieldTicks = Math.max(ls.spawnShieldTicks, frames)
+        ls.activePower = 'teleport'
+        ls.powerTicks = frames
+        for (const pt of [
+          { x: prevX, y: prevY },
+          { x: ls.x, y: ls.y },
+        ]) {
+          const sw = world.shockwaveRings.find(r => !r.active)
+          if (sw) {
+            sw.active = true
+            sw.x = pt.x
+            sw.y = pt.y
+            sw.r = 24
+            sw.maxR = 260
+            sw.color = '#e879f9'
+            sw.life = 1
+            sw.lineWidth = 4.5
+          }
+        }
+        spawnScreenBursts(48, ['#e879f9', '#38bdf8', '#ffffff'], 'streak')
+      } else if (powerId === 'split') {
+        // Spawns a decoy holographic clone running parallel!
+        const cloneX = ls.x + Math.cos(ls.angle + 1.1) * 55
+        const cloneY = ls.y + Math.sin(ls.angle + 1.1) * 55
+        const cloneMass = Math.max(140, Math.round(ls.mass * 0.55))
+        const clone: SnakeEntity = {
+          ...ls,
+          id: `clone-${Date.now()}`,
+          name: `${ls.name} (Clone)`,
+          isBot: true,
+          isLocal: false,
+          isClone: true,
+          cloneOwnerId: ls.id,
+          x: cloneX,
+          y: cloneY,
+          angle: ls.angle + 0.32,
+          targetAngle: ls.angle + 0.32,
+          mass: cloneMass,
+          path: buildSnakeTailPath(cloneX, cloneY, ls.angle + 0.32, cloneMass, 260),
+          activePower: 'ghost',
+          powerTicks: frames,
+          respawnTicks: 0,
+        }
+        world.bots.push(clone)
+        ls.activePower = 'split'
+        ls.powerTicks = frames
+        spawnScreenBursts(40, ['#34d399', '#22d3ee', '#ffffff'], 'streak')
+      } else {
+        ls.activePower = powerId
+        ls.powerTicks = frames
+        if (powerId === 'shield') ls.shieldCharges = 2
+        if (powerId === 'second_chance') ls.secondChanceArmed = true
+        if (powerId === 'phoenix') ls.phoenixArmed = true
+        if (powerId === 'freeze') {
+          applyFreezeWave({
+            caster: ls,
+            targets: world.bots,
+            radius: SNAKE_POWER_RADII.freezeLocal,
+            durationTicks: frames,
+            friendlyFireOff: modeMeta.friendlyFireOff,
+            isTurmaMode: room.mode === 'batalha_turmas',
+            normalizeTurma: normalizeSnakeTurma,
+          })
+          const sw = world.shockwaveRings.find(r => !r.active)
+          if (sw) {
+            sw.active = true
+            sw.x = ls.x
+            sw.y = ls.y
+            sw.r = 36
+            sw.maxR = SNAKE_POWER_RADII.freezeLocal
+            sw.color = '#7dd3fc'
+            sw.life = 1
+            sw.lineWidth = 6
+          }
+          spawnScreenBursts(48, ['#e0f2fe', '#7dd3fc', '#38bdf8'], 'dot')
+        } else if (powerId === 'turbo' || powerId === 'lightning_dash') {
+          world.turboEnergy = 100
+          world.turboCooldownTicks = 0
+          if (powerId === 'lightning_dash') {
+            ls.dashTicks = 18
+            const sw = world.shockwaveRings.find(r => !r.active)
+            if (sw) {
+              sw.active = true
+              sw.x = ls.x
+              sw.y = ls.y
+              sw.r = 28
+              sw.maxR = 240
+              sw.color = '#fde047'
+              sw.life = 1
+              sw.lineWidth = 5
+            }
+          }
+          spawnScreenBursts(44, powerId === 'lightning_dash' ? ['#fde047', '#38bdf8', '#ffffff'] : ['#38bdf8', '#f472b6', '#ffffff'], 'streak')
+        } else if (powerId === 'phoenix' || powerId === 'dominance' || powerId === 'midas_touch') {
+          if (powerId === 'midas_touch') {
+            const sw = world.shockwaveRings.find(r => !r.active)
+            if (sw) {
+              sw.active = true
+              sw.x = ls.x
+              sw.y = ls.y
+              sw.r = 30
+              sw.maxR = SNAKE_POWER_RADII.midasTouch
+              sw.color = '#fbbf24'
+              sw.life = 1
+              sw.lineWidth = 5
+            }
+          }
+          spawnScreenBursts(44, ['#facc15', '#fb923c', '#f43f5e'], 'dot')
+        } else if (
+          powerId === 'black_hole' ||
+          powerId === 'chrono_field' ||
+          powerId === 'hurricane' ||
+          powerId === 'magnet' ||
+          powerId === 'vampire_bite'
+        ) {
+          const meta = SNAKE_POWERS[powerId]
+          const sw = world.shockwaveRings.find(r => !r.active)
+          if (sw) {
+            sw.active = true
+            sw.x = ls.x
+            sw.y = ls.y
+            sw.r = 35
+            sw.maxR =
+              powerId === 'black_hole'
+                ? SNAKE_POWER_RADII.blackHolePull
+                : powerId === 'hurricane'
+                  ? SNAKE_POWER_RADII.hurricane
+                  : powerId === 'chrono_field'
+                    ? SNAKE_POWER_RADII.chronoField
+                    : powerId === 'vampire_bite'
+                      ? SNAKE_POWER_RADII.vampireBite
+                      : SNAKE_POWER_RADII.magnet
+            sw.color = meta.color
+            sw.life = 1
+            sw.lineWidth = 5
+          }
+          spawnScreenBursts(48, [meta.color, meta.secondaryColor, '#ffffff'], 'streak')
+        } else {
+          const meta = SNAKE_POWERS[powerId]
+          spawnScreenBursts(36, [meta.color, meta.secondaryColor, '#ffffff'], 'dot')
+        }
+      }
+
+      setHudState(prev => ({
+        ...prev,
+        activePower: ls.activePower,
+        powerRemainingMs: Math.round((ls.powerTicks / 60) * 1000),
+      }))
+    },
+    []
+  )
+
+  // Initialize arena world + 60fps loop + Realtime
+  useEffect(() => {
+    if (finishSubmittedRef.current) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const miniCtx = miniCanvasRef.current?.getContext('2d') || null
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    const resize = () => {
+      canvas.width = Math.floor(window.innerWidth * dpr)
+      canvas.height = Math.floor(window.innerHeight * dpr)
+      canvas.style.width = `${window.innerWidth}px`
+      canvas.style.height = `${window.innerHeight}px`
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
+    resize()
+    window.addEventListener('resize', resize)
+
+    const hexPattern = createFadedHexFloorPattern(ctx)
+    const assignedTeam =
+      room.mode === 'equipes'
+        ? ((player.team ||
+            roomCfg?.teamAssignments?.[player.playerId] ||
+            roomCfg?.activeTeams?.[0] ||
+            'azul') as SnakeTeamColor)
+        : player.team || undefined
+    const teamSkinOverride =
+      room.mode === 'equipes' && assignedTeam && assignedTeam in SNAKE_TEAM_META
+        ? SNAKE_SKINS.find(s => s.id === SNAKE_TEAM_META[assignedTeam as SnakeTeamColor].preferredSkinId)
+        : null
+    const localSkin =
+      teamSkinOverride || SNAKE_SKINS.find(s => s.id === cosmetics.skinId) || SNAKE_SKINS[0]
+    const startAngle = Math.random() * Math.PI * 2
+    const startPos = player.isStaffSpectator
+      ? { x: 0, y: 0 }
+      : randomArenaPoint(Math.min(arenaWorldRadius - 320, 900))
+    const initPath = Array.from({ length: 700 }, (_, k) => ({
+      x: startPos.x - Math.cos(startAngle) * k * 2,
+      y: startPos.y - Math.sin(startAngle) * k * 2,
+    }))
+
+    const localSnake: SnakeEntity = {
+      id: player.playerId,
+      name: player.displayName,
+      level: Math.max(1, Number(player.level || 1)),
+      turma: player.turma,
+      team: assignedTeam || undefined,
+      isBot: false,
+      isLocal: true,
+      skin: localSkin,
+      cosmetics,
+      avatarUrl: player.avatarUrl,
+      x: startPos.x,
+      y: startPos.y,
+      angle: startAngle,
+      targetAngle: startAngle,
+      mass: startingMass,
+      alive: !player.isStaffSpectator,
+      respawnTicks: 0,
+      spawnShieldTicks: 210,
+      boost: false,
+      padBoostTicks: 0,
+      path: initPath,
+      gulpWave: 0,
+      blinkSeed: 19,
+      kills: 0,
+      regicides: 0,
+      deaths: 0,
+      score: startingMass,
+      maxMass: startingMass,
+      maxWidthScale: getSnakeWidthScale(startingMass),
+      multi: 1,
+      multiTicks: 0,
+      heldPower: null,
+      activePower: null,
+      powerTicks: 0,
+      shieldCharges: 0,
+      secondChanceArmed: false,
+      phoenixArmed: false,
+      frozenTicks: 0,
+      wallBounceTicks: 0,
+    }
+
+    const botCount =
+      room.allow_bots === false
+        ? 0
+        : typeof roomCfg?.botCount === 'number'
+          ? Math.max(0, Math.min(18, roomCfg.botCount))
+          : room.mode === 'duelo_1v1'
+            ? roomCfg?.invitedPlayerId
+              ? 0
+              : 1
+            : room.mode === 'sobrevivencia'
+              ? 10
+              : 10
+    const bots = createInitialBots(botCount, room.mode, arenaWorldRadius, {
+      excludedTurma: room.mode === 'batalha_turmas' && !player.isStaffSpectator ? player.turma : undefined,
+      allowedTurmas: Array.isArray(roomCfg?.allowedTurmas) ? roomCfg.allowedTurmas : undefined,
+      activeTeams: Array.isArray(roomCfg?.activeTeams) ? roomCfg.activeTeams : undefined,
+      botDifficulty,
+    })
+
+    let idCounter = 1
+    const orbGrid = new SpatialHashGrid<SnakeFoodOrb>(260)
+    const makeOrb = (x: number, y: number, isLoot = false, val?: number, color?: string): SnakeFoodOrb => {
+      const isRichNormal = !isLoot && Math.random() < 0.16
+      return {
+        id: idCounter++,
+        x,
+        y,
+        r: isLoot
+          ? 10.5 + Math.random() * 4
+          : isRichNormal
+            ? 9.2 + Math.random() * 2.5
+            : 5.8 + Math.random() * 3.4,
+        color: color || ORB_COLORS[Math.floor(Math.random() * ORB_COLORS.length)],
+        value: val ?? (isLoot ? 9.5 : isRichNormal ? 5.5 : 2.8),
+        isLoot,
+        phase: Math.random() * Math.PI * 2,
+      }
+    }
+
+    const isChuvaBonus = room.mode === 'chuva_bonus'
+    const isFrenzy = roomCfg?.bonusDensity === 'frenzy' || isChuvaBonus
+    const initialOrbCount =
+      room.mode === 'duelo_1v1' ? 360 : isChuvaBonus ? 1050 : isFrenzy ? 880 : 720
+    const orbs: SnakeFoodOrb[] = Array.from({ length: initialOrbCount }, () => {
+      const p = randomArenaPoint(arenaWorldRadius - 140)
+      return makeOrb(p.x, p.y, false)
+    })
+
+    const gemCount = isChuvaBonus ? 96 : isFrenzy ? 64 : room.mode === 'duelo_1v1' ? 22 : 42
+    const bonusGems: SnakeBonusGem[] = Array.from({ length: gemCount }, () => {
+      const p = randomArenaPoint(arenaWorldRadius - 240)
+      const tpl = GEM_TEMPLATES[Math.floor(Math.random() * GEM_TEMPLATES.length)]
+      return {
+        id: idCounter++,
+        x: p.x,
+        y: p.y,
+        r: 34,
+        icon: tpl.icon,
+        label: tpl.label,
+        massValue: tpl.mass,
+        scoreValue: tpl.score,
+        multiBonus: tpl.multi,
+        phase: Math.random() * Math.PI * 2,
+      }
+    })
+
+    const capsuleCount = !powersEnabledInRoom
+      ? 0
+      : isChuvaBonus
+        ? 45
+        : isFrenzy
+          ? 30
+          : room.mode === 'duelo_1v1'
+            ? 12
+            : 22
+    const powerCapsules: SnakePowerCapsule[] = Array.from({ length: capsuleCount }, () => {
+      const p = randomArenaPoint(arenaWorldRadius - 260)
+      return {
+        id: idCounter++,
+        powerId: pickRandomPower(powerPool),
+        x: p.x,
+        y: p.y,
+        r: 40,
+        phase: Math.random() * Math.PI * 2,
+      }
+    })
+
+    const mysteryBoxCount = isChuvaBonus ? 30 : isFrenzy ? 22 : room.mode === 'duelo_1v1' ? 7 : 16
+    const mysteryBoxes: SnakeMysteryBox[] = Array.from({ length: mysteryBoxCount }, () => {
+      const p = randomArenaPoint(arenaWorldRadius - 280)
+      return { id: idCounter++, x: p.x, y: p.y, r: 36, phase: Math.random() * Math.PI * 2 }
+    })
+
+    const boostPadCount = room.mode === 'duelo_1v1' ? 8 : 12
+    const boostPads: SnakeBoostPad[] = Array.from({ length: boostPadCount }, (_, idx) => {
+      const isInner = room.mode === 'duelo_1v1' ? idx < 4 : idx < 4
+      const ringCount = isInner ? 4 : boostPadCount - 4
+      const ringIdx = isInner ? idx : idx - 4
+      const a = (ringIdx / Math.max(1, ringCount)) * Math.PI * 2 + (isInner ? 0.35 : 0.15)
+      const dist =
+        room.mode === 'duelo_1v1'
+          ? isInner
+            ? 680
+            : 1280
+          : isInner
+            ? 950
+            : 1980
+      return { x: Math.cos(a) * dist, y: Math.sin(a) * dist, angle: a + Math.PI / 2, r: 64 }
+    })
+
+    const whScale = arenaWorldRadius / SNAKE_WORLD_RADIUS
+    const wormholes: SnakeWormhole[] = [
+      { id: 1, pairId: 2, x: Math.round(-1650 * whScale), y: Math.round(-950 * whScale), r: 58, color: '#22d3ee', phase: 0 },
+      { id: 2, pairId: 1, x: Math.round(1650 * whScale), y: Math.round(950 * whScale), r: 58, color: '#a855f7', phase: 1.5 },
+      { id: 3, pairId: 4, x: Math.round(1450 * whScale), y: Math.round(-1350 * whScale), r: 58, color: '#34d399', phase: 2.8 },
+      { id: 4, pairId: 3, x: Math.round(-1450 * whScale), y: Math.round(1350 * whScale), r: 58, color: '#f472b6', phase: 4.1 },
+      ...(room.mode === 'duelo_1v1'
+        ? []
+        : [
+            { id: 5, pairId: 6, x: 0, y: Math.round(-2150 * whScale), r: 58, color: '#facc15', phase: 0.7 },
+            { id: 6, pairId: 5, x: 0, y: Math.round(2150 * whScale), r: 58, color: '#818cf8', phase: 3.4 },
+          ]),
+    ]
+
+    const mineCount = roomCfg?.minesEnabled === false ? 0 : room.mode === 'duelo_1v1' ? 5 : 10
+    const mines: SnakeElectricMine[] = Array.from({ length: mineCount }, (_, idx) => {
+      const p = randomArenaPoint(arenaWorldRadius - 360)
+      return { id: idCounter++, x: p.x, y: p.y, r: 28, phase: idx * 0.7 }
+    })
+
+    const megaCoreCount = room.mode === 'duelo_1v1' ? 1 : isChuvaBonus ? 3 : 2
+    const megaCores: SnakeMegaCore[] = Array.from({ length: megaCoreCount }, (_, idx) => {
+      const a = (idx / Math.max(1, megaCoreCount)) * Math.PI * 2 + 0.7
+      const dist = room.mode === 'duelo_1v1' ? 520 : 880
+      return {
+        x: Math.cos(a) * dist,
+        y: Math.sin(a) * dist,
+        angle: a + 1.2,
+        r: 44,
+        phase: idx * 1.9,
+      }
+    })
+    const megaCore = megaCores[0]
+
+    const frenzyZone: SnakeFrenzyZone = {
+      x: 0,
+      y: 0,
+      r: room.mode === 'duelo_1v1' ? 420 : 560,
+      multiplier: 2,
+      phase: 0,
+    }
+
+    const laneScale = arenaWorldRadius / SNAKE_WORLD_RADIUS
+    const hyperLanes: SnakeHyperLane[] =
+      room.mode === 'duelo_1v1'
+        ? [
+            { id: 1, x1: -1100 * laneScale, y1: -850 * laneScale, x2: 1100 * laneScale, y2: -850 * laneScale, width: 76, color: '#22d3ee', phase: 0 },
+            { id: 2, x1: 1100 * laneScale, y1: 850 * laneScale, x2: -1100 * laneScale, y2: 850 * laneScale, width: 76, color: '#a855f7', phase: 1.5 },
+          ]
+        : [
+            { id: 1, x1: -1950 * laneScale, y1: -1250 * laneScale, x2: 1950 * laneScale, y2: -1250 * laneScale, width: 84, color: '#22d3ee', phase: 0 },
+            { id: 2, x1: 1950 * laneScale, y1: 1250 * laneScale, x2: -1950 * laneScale, y2: 1250 * laneScale, width: 84, color: '#a855f7', phase: 1.5 },
+            { id: 3, x1: -1450 * laneScale, y1: 1700 * laneScale, x2: -1450 * laneScale, y2: -1700 * laneScale, width: 80, color: '#34d399', phase: 3.1 },
+            { id: 4, x1: 1450 * laneScale, y1: -1700 * laneScale, x2: 1450 * laneScale, y2: 1700 * laneScale, width: 80, color: '#f472b6', phase: 4.5 },
+          ]
+
+    const bumperCount = room.mode === 'duelo_1v1' ? 4 : 6
+    const BUMPER_COLORS = ['#38bdf8', '#e879f9', '#34d399', '#facc15', '#fb7185', '#a78bfa']
+    const bumperPillars: SnakeBumperPillar[] = Array.from({ length: bumperCount }, (_, idx) => {
+      const a = (idx / bumperCount) * Math.PI * 2 + 0.45
+      const d = room.mode === 'duelo_1v1' ? 860 : 1480
+      return {
+        id: idCounter++,
+        x: Math.cos(a) * d,
+        y: Math.sin(a) * d,
+        r: 44,
+        color: BUMPER_COLORS[idx % BUMPER_COLORS.length],
+        pulseTicks: 0,
+        phase: idx * 1.1,
+      }
+    })
+
+    const acidCloudCount = room.mode === 'duelo_1v1' ? 1 : 3
+    const acidClouds: SnakeAcidCloud[] = Array.from({ length: acidCloudCount }, (_, idx) => {
+      const p = randomArenaPoint(arenaWorldRadius - 520)
+      const a = Math.random() * Math.PI * 2
+      return {
+        id: idCounter++,
+        x: p.x,
+        y: p.y,
+        vx: Math.cos(a) * 0.65,
+        vy: Math.sin(a) * 0.65,
+        r: room.mode === 'duelo_1v1' ? 130 : 160,
+        phase: idx * 2.1,
+      }
+    })
+
+    const vaultCount = room.mode === 'duelo_1v1' ? 1 : 2
+    const armoredVaults: SnakeArmoredVault[] = Array.from({ length: vaultCount }, (_, idx) => {
+      const a = idx * Math.PI + 0.8
+      const d = room.mode === 'duelo_1v1' ? 480 : 1080
+      return {
+        id: idCounter++,
+        x: Math.cos(a) * d,
+        y: Math.sin(a) * d,
+        r: 48,
+        hp: 4,
+        maxHp: 4,
+        hitFlashTicks: 0,
+        phase: idx * 1.7,
+      }
+    })
+
+    const shockwaveRings: SnakeShockwaveRing[] = Array.from({ length: 24 }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      r: 20,
+      maxR: 200,
+      color: '#22d3ee',
+      life: 0,
+      lineWidth: 4,
+    }))
+
+    const botAiStates = new Map<string, BotAiState>()
+    for (const b of bots) {
+      botAiStates.set(b.id, createBotAiState(b.angle, b.blinkSeed))
+    }
+
+    const particles: SnakeParticle[] = Array.from({ length: 240 }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      r: 3,
+      color: '#22d3ee',
+      life: 0,
+      decay: 0.03,
+    }))
+    const screenParticles: SnakeParticle[] = Array.from({ length: 80 }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      r: 3,
+      color: '#38bdf8',
+      life: 0,
+      decay: 0.02,
+      kind: 'dot',
+    }))
+
+    const serverOffsetMs =
+      typeof room.server_now_ms === 'number' && room.server_now_ms > 0
+        ? room.server_now_ms - Date.now()
+        : 0
+    const computedStartedAt = room.started_at
+      ? new Date(room.started_at).getTime() - serverOffsetMs
+      : Date.now()
+    const computedEndsAt =
+      room.mode === 'sobrevivencia'
+        ? null
+        : room.ends_at
+          ? new Date(room.ends_at).getTime() - serverOffsetMs
+          : room.started_at
+            ? computedStartedAt + matchDurationSec * 1000
+            : typeof room.remaining_seconds === 'number'
+              ? Date.now() + Math.max(0, room.remaining_seconds) * 1000
+              : computedStartedAt + matchDurationSec * 1000
+
+    worldRef.current = {
+      localSnake,
+      bots,
+      remotePlayers: new Map(),
+      orbs,
+      bonusGems,
+      powerCapsules,
+      mysteryBoxes,
+      boostPads,
+      wormholes,
+      mines,
+      megaCore,
+      megaCores,
+      baseGemCount: gemCount,
+      frenzyZone,
+      hyperLanes,
+      bumperPillars,
+      acidClouds,
+      armoredVaults,
+      trailBombs: [],
+      prismSegments: [],
+      heartLoots: [],
+      vampireBeams: [],
+      shockwaveRings,
+      weatherId: 'normal',
+      weatherEndFrame: 0,
+      nextWeatherFrame: 42 * 60,
+      nextPinataSpawnFrame: 35 * 60,
+      nearMissCooldownTicks: 0,
+      seenRemoteFreezeIds: new Set(),
+      particles,
+      screenParticles,
+      orbGrid,
+      botAiStates,
+      nextId: idCounter,
+      frame: 0,
+      startedAt: computedStartedAt,
+      endsAtMs: computedEndsAt,
+      stormRadius: arenaWorldRadius,
+      camX: startPos.x,
+      camY: startPos.y,
+      camZoom: 0.78,
+      pointerActive: false,
+      pointerScreenX: window.innerWidth * 0.7,
+      pointerScreenY: window.innerHeight * 0.5,
+      turboRequested: false,
+      turboEnergy: 100,
+      turboCooldownTicks: 0,
+      wormholeCooldownTicks: 0,
+      wallBumpSfxCooldown: 0,
+      gemsEaten: 0,
+      megaCoresEaten: 0,
+      mysteryBoxesOpened: 0,
+      powersUsedCount: 0,
+      powersUsedSet: new Set(),
+      finished: false,
+      spectateTargetId: bots[0]?.id || null,
+      contraTempoFrenzyAnnounced: false,
+      lastStormWarnStep: 0,
+    }
+
+    const bridge = new SnakeRealtimeBridge({
+      roomId: room.id,
+      playerId: player.playerId,
+      playerMeta: {
+        name: player.displayName,
+        level: player.level,
+        turma: player.turma,
+        team: assignedTeam || undefined,
+        avatarUrl: player.avatarUrl,
+        cosmetics,
+      },
+      onRemoteState: packet => {
+        const w = worldRef.current
+        if (!w) return
+        const existing = w.remotePlayers.get(packet.id)
+        if (!existing) {
+          const path = Array.from({ length: 240 }, (_, k) => ({
+            x: packet.x - Math.cos(packet.angle) * k * 2,
+            y: packet.y - Math.sin(packet.angle) * k * 2,
+          }))
+          w.remotePlayers.set(packet.id, {
+            packet,
+            x: packet.x,
+            y: packet.y,
+            angle: packet.angle,
+            path,
+            lastSeen: Date.now(),
+          })
+        } else {
+          existing.packet = packet
+          existing.lastSeen = Date.now()
+        }
+      },
+      onKillEvent: ev => {
+        const w = worldRef.current
+        pushKillFeed(
+          ev.isRegicide
+            ? `👑 ${ev.killerName} DESTRONOU ${ev.victimName}!`
+            : `⚔️ ${ev.killerName} eliminou ${ev.victimName}`,
+          ev.isRegicide ? '#facc15' : '#38bdf8'
+        )
+        if (!w || w.finished) return
+        if (ev.killerId === w.localSnake.id && ev.victimId !== w.localSnake.id) {
+          const bonusMass = Math.round(
+            computeCalibratedMassGain(w.localSnake.mass, ev.isRegicide ? 50 : 24, 1)
+          )
+          w.localSnake.kills += 1
+          if (ev.isRegicide) w.localSnake.regicides += 1
+          w.localSnake.mass += bonusMass
+          w.localSnake.score += ev.isRegicide ? 240 : 120
+          w.localSnake.maxMass = Math.max(w.localSnake.maxMass, w.localSnake.mass)
+          w.localSnake.maxWidthScale = Math.max(
+            w.localSnake.maxWidthScale,
+            getSnakeWidthScale(w.localSnake.mass)
+          )
+          snakeSfx.kill(Boolean(ev.isRegicide))
+          pushToast({
+            headline: ev.isRegicide
+              ? `👑 REGICÍDIO! +${bonusMass} massa`
+              : `⚔️ Abate PvP! +${bonusMass} massa`,
+            detail: `Você eliminou ${ev.victimName}! Total: ${w.localSnake.kills}`,
+            icon: ev.isRegicide ? '👑' : '💥',
+            color: ev.isRegicide ? '#facc15' : '#38bdf8',
+          })
+        }
+        // Check Survival victory if remote human opponent just died and only we remain
+        if (room.mode === 'sobrevivencia' && w.localSnake.alive && !player.isStaffSpectator) {
+          const remoteEntry = w.remotePlayers.get(ev.victimId)
+          if (remoteEntry) {
+            remoteEntry.packet = { ...remoteEntry.packet, alive: false }
+          }
+          const aliveBots = w.bots.filter(b => b.alive && !b.isClone && !b.isGoldenPinata).length
+          const aliveRemotes = Array.from(w.remotePlayers.values()).filter(
+            r => r.packet.alive && r.packet.id !== ev.victimId
+          ).length
+          if (aliveBots === 0 && aliveRemotes === 0) {
+            void finalizeMatch({
+              isWinner: true,
+              finalRank: 1,
+              snapshotMass: Math.max(w.localSnake.maxMass, w.localSnake.mass),
+              closeRoom: true,
+              reason: 'survival_end',
+            })
+          }
+        }
+      },
+      onRoomFinished: () => {
+        void finalizeMatch({ closeRoom: false, reason: 'closed' })
+      },
+      onPresenceCountChange: count => {
+        setHudState(prev => ({ ...prev, onlinePeers: Math.max(1, count) }))
+      },
+      onLeavePlayer: pid => {
+        worldRef.current?.remotePlayers.delete(pid)
+      },
+    })
+    bridge.connect()
+    realtimeRef.current = bridge
+
+    const emitShockwave = (x: number, y: number, maxR = 220, color = '#22d3ee', lineWidth = 4) => {
+      const w = worldRef.current
+      if (!w) return
+      const sw = w.shockwaveRings.find(r => !r.active)
+      if (!sw) return
+      sw.active = true
+      sw.x = x
+      sw.y = y
+      sw.r = 24
+      sw.maxR = maxR
+      sw.color = color
+      sw.life = 1
+      sw.lineWidth = lineWidth
+    }
+
+    const emitWorldParticles = (
+      x: number,
+      y: number,
+      color: string,
+      count = 10,
+      shape: import('@/lib/impacto-play/snake/physics').SnakeTrailParticleShape = 'orb'
+    ) => {
+      const w = worldRef.current
+      if (!w) return
+      let spawned = 0
+      for (const p of w.particles) {
+        if (p.active) continue
+        const a = Math.random() * Math.PI * 2
+        const spd = 1.6 + Math.random() * 4.8
+        p.active = true
+        p.x = x
+        p.y = y
+        p.vx = Math.cos(a) * spd
+        p.vy = Math.sin(a) * spd
+        p.r = 2.8 + Math.random() * 4
+        p.color = color
+        p.shape = shape
+        p.rot = Math.random() * Math.PI * 2
+        p.life = 1
+        p.decay = 0.025 + Math.random() * 0.025
+        spawned++
+        if (spawned >= count) break
+      }
+    }
+
+    const dropSnakeLoot = (victim: SnakeEntity) => {
+      const w = worldRef.current
+      if (!w) return
+      const { segs } = getSnakeSegments(victim)
+      const step = Math.max(1, Math.floor(segs.length / 26))
+      const valPerOrb = Math.max(
+        6,
+        Math.min(22, Math.round((victim.mass * 0.42) / Math.max(8, Math.floor(segs.length / step))))
+      )
+      for (let i = 0; i < segs.length; i += step) {
+        if (w.orbs.length >= 1500) {
+          const oldLootIdx = w.orbs.findIndex(o => o.isLoot)
+          if (oldLootIdx >= 0) w.orbs.splice(oldLootIdx, 1)
+          else break
+        }
+        w.orbs.push({
+          id: w.nextId++,
+          x: segs[i].x + (Math.random() - 0.5) * 18,
+          y: segs[i].y + (Math.random() - 0.5) * 18,
+          r: 12.5,
+          color: i % 2 === 0 ? victim.skin.c1 : victim.skin.c3,
+          value: valPerOrb,
+          isLoot: true,
+          phase: Math.random() * Math.PI * 2,
+        })
+      }
+    }
+
+    const applyBotPowerPickup = (bot: SnakeEntity, picked: SnakePowerId) => {
+      const w = worldRef.current
+      if (!w) return
+      bot.activePower = picked
+      bot.powerTicks = bot.isClone ? 600 : botProfile.powerDurationTicks
+      if (picked === 'shield') {
+        bot.shieldCharges = 1
+      } else if (picked === 'second_chance') {
+        bot.secondChanceArmed = true
+      } else if (picked === 'phoenix') {
+        bot.phoenixArmed = true
+      } else if (picked === 'teleport') {
+        const prevX = bot.x
+        const prevY = bot.y
+        const safePt = findSafeTeleportSpot(arenaWorldRadius, [w.localSnake, ...w.bots], w.stormRadius)
+        bot.x = safePt.x
+        bot.y = safePt.y
+        bot.spawnShieldTicks = Math.max(bot.spawnShieldTicks, 90)
+        bot.path = buildSnakeTailPath(bot.x, bot.y, bot.angle, bot.mass)
+        emitShockwave(prevX, prevY, 200, '#e879f9', 4)
+        emitShockwave(bot.x, bot.y, 200, '#e879f9', 4)
+      } else if (picked === 'freeze') {
+        applyFreezeWave({
+          caster: bot,
+          targets: [w.localSnake, ...w.bots],
+          radius: botProfile.freezeRadius,
+          durationTicks: botDifficulty === 'easy' ? 120 : 180,
+          friendlyFireOff: modeMeta.friendlyFireOff,
+          isTurmaMode: room.mode === 'batalha_turmas',
+          normalizeTurma: normalizeSnakeTurma,
+        })
+        emitShockwave(bot.x, bot.y, botProfile.freezeRadius, '#7dd3fc', 4.5)
+      } else if (picked === 'turbo' || picked === 'lightning_dash') {
+        const aiState = w.botAiStates.get(bot.id)
+        if (aiState) {
+          aiState.turboEnergy = 100
+          aiState.turboCooldownTicks = 0
+        }
+        if (picked === 'lightning_dash') {
+          bot.dashTicks = 16
+        }
+      }
+    }
+
+    const handleElimination = (victim: SnakeEntity, killer: SnakeEntity | null, reasonLabel?: string) => {
+      const w = worldRef.current
+      if (!w || !victim.alive) return
+
+      // Check Second Chance / Phoenix / Shield / Dominance
+      if (victim.shieldCharges > 0 || victim.activePower === 'dominance') {
+        const wasDominance = victim.activePower === 'dominance'
+        if (victim.shieldCharges > 0) {
+          victim.shieldCharges -= 1
+          if (victim.shieldCharges === 0 && victim.activePower === 'shield') {
+            victim.activePower = null
+            victim.powerTicks = 0
+          }
+        }
+        victim.spawnShieldTicks = 90
+        if (killer) {
+          const bounceAng = Math.atan2(victim.y - killer.y, victim.x - killer.x)
+          victim.angle = bounceAng
+          victim.targetAngle = bounceAng
+          victim.wallBounceTicks = 8
+        }
+        if (victim.isLocal) {
+          snakeSfx.shieldBlock()
+          pushToast({
+            powerId: wasDominance ? 'dominance' : 'shield',
+            headline: wasDominance
+              ? '👑 Dominância Real bloqueou a colisão!'
+              : 'Escudo Quantum absorveu o golpe!',
+            detail: 'Você sobreviveu à colisão com invulnerabilidade breve.',
+            icon: wasDominance ? '👑' : '🛡️',
+            color: wasDominance ? '#facc15' : '#22d3ee',
+          })
+        }
+        emitWorldParticles(victim.x, victim.y, wasDominance ? '#facc15' : '#22d3ee', 16)
+        return
+      }
+
+      if (victim.phoenixArmed || victim.secondChanceArmed) {
+        const wasPhoenix = victim.phoenixArmed
+        const fallX = victim.x
+        const fallY = victim.y
+        victim.phoenixArmed = false
+        victim.secondChanceArmed = false
+        victim.activePower = null
+        victim.powerTicks = 0
+        emitWorldParticles(fallX, fallY, wasPhoenix ? '#fb923c' : '#fb7185', 24)
+        emitShockwave(fallX, fallY, wasPhoenix ? 270 : 200, wasPhoenix ? '#fb923c' : '#fb7185', 5.5)
+        if (wasPhoenix) {
+          for (const other of [w.localSnake, ...w.bots]) {
+            if (!other.alive || other.id === victim.id || other.isClone) continue
+            if (isFriendlySnakePair(victim, other, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma)) continue
+            const dx = other.x - fallX
+            const dy = other.y - fallY
+            const d = Math.hypot(dx, dy)
+            if (d > 1 && d < 220) {
+              other.shockedTicks = Math.max(other.shockedTicks || 0, 45)
+              other.x += (dx / d) * 38
+              other.y += (dy / d) * 38
+            }
+          }
+        }
+        const safePt = findSafeTeleportSpot(arenaWorldRadius, [w.localSnake, ...w.bots], w.stormRadius)
+        victim.x = safePt.x
+        victim.y = safePt.y
+        victim.mass = Math.max(150, Math.round(victim.mass * (wasPhoenix ? 0.65 : 0.75)))
+        victim.spawnShieldTicks = 130
+        victim.path = buildSnakeTailPath(victim.x, victim.y, victim.angle, victim.mass)
+        if (victim.isLocal) {
+          snakeSfx.phoenixRevive()
+          pushToast({
+            powerId: wasPhoenix ? 'phoenix' : 'second_chance',
+            headline: wasPhoenix ? 'Fênix Ativada!' : 'Segunda Chance Ativada!',
+            detail: `Renascido em zona segura mantendo ${wasPhoenix ? '65%' : '75%'} da massa!`,
+            icon: wasPhoenix ? '🔥' : '❤️',
+            color: '#fb923c',
+          })
+        }
+        emitWorldParticles(victim.x, victim.y, '#fb923c', 22)
+        emitShockwave(victim.x, victim.y, 220, '#fb923c', 4.5)
+        return
+      }
+
+      const wasCrowned = Boolean(victim.isCrownedLeader)
+      const wasPinata = Boolean(victim.isGoldenPinata)
+      const victimStreak = victim.killStreak || 0
+      victim.alive = false
+      victim.deaths += 1
+      victim.killStreak = 0
+      victim.activePower = null
+      victim.powerTicks = 0
+      dropSnakeLoot(victim)
+      // Drop giant Snake Heart on medium/large eliminations!
+      if (!victim.isClone && victim.mass >= 280) {
+        const heartMass = Math.min(120, Math.max(38, Math.round(victim.mass * 0.14)))
+        w.heartLoots.push({
+          id: w.nextId++,
+          x: victim.x,
+          y: victim.y,
+          r: 34,
+          massValue: heartMass,
+          scoreValue: Math.round(heartMass * 2.5),
+          color: wasPinata ? '#facc15' : '#fb7185',
+          ttlTicks: 720,
+          phase: Math.random() * Math.PI * 2,
+        })
+      }
+      emitWorldParticles(victim.x, victim.y, victim.skin.c1, 24)
+      emitShockwave(victim.x, victim.y, wasCrowned || wasPinata ? 340 : 210, wasPinata ? '#facc15' : victim.skin.c1, 5)
+
+      if (killer && killer.id !== victim.id && !killer.isClone) {
+        killer.kills += 1
+        killer.killStreak = (killer.killStreak || 0) + 1
+        if (wasCrowned) killer.regicides += 1
+        const isMidasKill = killer.activePower === 'midas_touch'
+        const bountyExtra = victimStreak >= 3 ? 120 : 0
+        const pinataExtra = wasPinata ? 250 : 0
+        const baseKillMass = wasPinata ? 75 : wasCrowned ? 50 : 22
+        const bonusMass = Math.round(computeCalibratedMassGain(killer.mass, baseKillMass, isMidasKill ? 1.5 : 1))
+        killer.mass += bonusMass
+        killer.score += (wasCrowned ? 240 : 120) + bountyExtra + pinataExtra + (isMidasKill ? 100 : 0)
+        killer.maxMass = Math.max(killer.maxMass, killer.mass)
+        killer.maxWidthScale = Math.max(killer.maxWidthScale, getSnakeWidthScale(killer.mass))
+        if (isMidasKill) {
+          for (let mo = 0; mo < 14; mo++) {
+            const ang = (mo / 14) * Math.PI * 2
+            w.orbs.push({
+              id: w.nextId++,
+              x: victim.x + Math.cos(ang) * 48,
+              y: victim.y + Math.sin(ang) * 48,
+              r: 13,
+              color: '#facc15',
+              value: 14,
+              isLoot: true,
+              phase: mo * 0.4,
+            })
+          }
+        }
+        if (killer.isLocal) {
+          snakeSfx.kill(wasCrowned || wasPinata)
+          if (wasPinata) {
+            triggerEventFlash({
+              headline: '🪙 CAPY DOURADA ABATIDA!',
+              subline: `+${bonusMass} massa & +${pinataExtra} pontos Jackpot!`,
+              icon: '🪙',
+              color: '#facc15',
+            })
+          } else if (bountyExtra > 0) {
+            triggerEventFlash({
+              headline: '🎯 RECOMPENSA COLETADA!',
+              subline: `Você parou a sequência de ${victim.name}! +120 pts`,
+              icon: '🎯',
+              color: '#fb923c',
+            })
+          }
+          pushToast({
+            headline: wasPinata
+              ? `🪙 JACKPOT! +${bonusMass} massa`
+              : wasCrowned
+                ? `👑 REGICÍDIO! +${bonusMass} massa`
+                : `⚔️ Abate +${bonusMass} massa`,
+            detail: `Você eliminou ${victim.name}! Sequência: ${killer.killStreak}×`,
+            icon: wasPinata ? '🪙' : wasCrowned ? '👑' : '💥',
+            color: wasPinata || wasCrowned ? '#facc15' : '#38bdf8',
+          })
+        }
+        pushKillFeed(
+          wasPinata
+            ? `🪙 ${killer.name} capturou a Capy Dourada!`
+            : wasCrowned
+              ? `👑 ${killer.name} destronou ${victim.name}!`
+              : `⚔️ ${killer.name} eliminou ${victim.name}`,
+          wasPinata || wasCrowned ? '#facc15' : '#22d3ee'
+        )
+        if (!killer.isBot || victim.isLocal) {
+          realtimeRef.current?.broadcastKill({
+            killerId: killer.id,
+            killerName: killer.name,
+            victimId: victim.id,
+            victimName: victim.name,
+            isRegicide: wasCrowned,
+            x: victim.x,
+            y: victim.y,
+            massDropped: Math.round(victim.mass * 0.5),
+          })
+        }
+      } else if (reasonLabel) {
+        pushKillFeed(`💥 ${victim.name} ${reasonLabel}`, '#fb7185')
+      }
+
+      if (victim.isClone || victim.isGoldenPinata) {
+        // Clones & Golden Piñatas do not auto-respawn into regular roster
+        victim.respawnTicks = 999_999
+        return
+      }
+
+      if (room.mode === 'sobrevivencia') {
+        const aliveRemotes = latestRemoteSnakesRef.current.filter(
+          r => r.alive && r.id !== victim.id
+        ).length
+        const aliveBots = w.bots.filter(b => b.alive && !b.isClone && !b.isGoldenPinata && b.id !== victim.id).length
+        const totalAliveRemaining = aliveBots + aliveRemotes
+        const hasOtherHumans = aliveRemotes > 0
+
+        if (victim.isLocal) {
+          snakeSfx.die()
+          if (hasOtherHumans) {
+            // Modo espectador ao cair enquanto humanos reais continuam na disputa
+            const elimRank = totalAliveRemaining + 1
+            survivalEliminatedRankRef.current = elimRank
+            setSurvivalEliminatedRank(elimRank)
+            pushToast({
+              headline: `💀 Eliminado em #${totalAliveRemaining + 1}!`,
+              detail: 'Modo Espectador ativado — acompanhe o final ou saia quando quiser.',
+              icon: '👁️',
+              color: '#f59e0b',
+            })
+          } else {
+            void finalizeMatch({
+              isWinner: false,
+              finalRank: totalAliveRemaining + 1,
+              snapshotMass: w.localSnake.maxMass,
+              closeRoom: true,
+              reason: 'survival_end',
+            })
+          }
+        } else if (totalAliveRemaining === 0 && w.localSnake.alive && !player.isStaffSpectator) {
+          void finalizeMatch({
+            isWinner: true,
+            finalRank: 1,
+            snapshotMass: Math.max(w.localSnake.maxMass, w.localSnake.mass),
+            closeRoom: true,
+            reason: 'survival_end',
+          })
+        }
+        return
+      }
+
+      victim.respawnTicks =
+        room.mode === 'contra_tempo' ? (victim.isLocal ? 90 : 110) : victim.isLocal ? 120 : 150
+      if (victim.isLocal) {
+        snakeSfx.die()
+        pushToast({
+          headline: 'Você foi eliminado!',
+          detail:
+            room.mode === 'contra_tempo'
+              ? 'Respawn rápido em 1,5s mantendo 35% da massa!'
+              : 'Respawnando com escudo temporário em 2 segundos...',
+          icon: '💫',
+          color: '#fb7185',
+        })
+      }
+    }
+
+    const onMouseMove = (e: MouseEvent) => {
+      const w = worldRef.current
+      if (!w) return
+      w.pointerActive = true
+      w.pointerScreenX = e.clientX
+      w.pointerScreenY = e.clientY
+    }
+    const onMouseDown = (e: MouseEvent) => {
+      const w = worldRef.current
+      if (!w || introCountdownRef.current) return
+      if (e.button === 0 || e.button === 2) w.turboRequested = true
+    }
+    const onMouseUp = () => {
+      const w = worldRef.current
+      if (w) w.turboRequested = false
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const w = worldRef.current
+      if (!w || w.finished || introCountdownRef.current) return
+      if (e.code === 'Space' || e.key === 'Shift' || e.key === 'w' || e.key === 'W') {
+        w.turboRequested = true
+      }
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      const w = worldRef.current
+      if (!w || w.finished) return
+      if (e.code === 'Space' || e.key === 'Shift' || e.key === 'w' || e.key === 'W') {
+        w.turboRequested = false
+      }
+    }
+
+    canvas.addEventListener('mousemove', onMouseMove)
+    canvas.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+
+    const nearbyOrbsBuf: SnakeFoodOrb[] = []
+    let latestRemoteSnakes: SnakeEntity[] = []
+    const FIXED_STEP_MS = 1000 / 60
+    let lastFrameTime = performance.now() - FIXED_STEP_MS
+    let accumulator = 0
+
+    const simulateTick = () => {
+      const w = worldRef.current
+      if (!w || w.finished) return
+      w.frame += 1
+
+      const nowMs = Date.now()
+      const elapsedSec = Math.max(0, Math.floor((nowMs - w.startedAt) / 1000))
+      const timeLeftSec =
+        w.endsAtMs !== null
+          ? Math.max(0, Math.ceil((w.endsAtMs - nowMs) / 1000))
+          : Math.max(0, matchDurationSec - elapsedSec)
+
+      // Check timed match completion — stops simulation & closes room completely
+      if (matchDurationSec > 0 && timeLeftSec <= 0 && room.mode !== 'sobrevivencia') {
+        void finalizeMatch({ closeRoom: true, reason: 'time_up' })
+        return
+      }
+
+      if (w.wormholeCooldownTicks > 0) w.wormholeCooldownTicks -= 1
+      if (w.wallBumpSfxCooldown > 0) w.wallBumpSfxCooldown -= 1
+      if (w.nearMissCooldownTicks > 0) w.nearMissCooldownTicks -= 1
+
+      // Cosmic Weather Mutators (every 42s, lasts 20s)
+      if (w.weatherId !== 'normal' && w.frame >= w.weatherEndFrame) {
+        w.weatherId = 'normal'
+      }
+      if (w.frame >= w.nextWeatherFrame && w.weatherId === 'normal') {
+        const weatherPool: SnakeArenaWeatherId[] = ['blackout_neon', 'zero_gravity', 'super_turbo', 'gem_fever']
+        const nextW = weatherPool[Math.floor(Math.random() * weatherPool.length)]
+        w.weatherId = nextW
+        w.weatherEndFrame = w.frame + 20 * 60
+        w.nextWeatherFrame = w.frame + 42 * 60
+        const wMeta = SNAKE_ARENA_WEATHERS[nextW]
+        setWeatherSeq(seq => seq + 1)
+        snakeSfx.weatherShift()
+        triggerEventFlash({
+          headline: `${wMeta.icon} ${wMeta.name}`,
+          subline: wMeta.description,
+          icon: wMeta.icon,
+          color: wMeta.color,
+          secondaryColor: wMeta.secondaryColor,
+        })
+        pushKillFeed(`${wMeta.icon} Evento Cósmico: ${wMeta.name}!`, wMeta.color)
+      }
+
+      // Golden Piñata Boss Spawn (every ~55s if none alive)
+      if (w.frame >= w.nextPinataSpawnFrame && !w.bots.some(b => b.alive && b.isGoldenPinata)) {
+        w.nextPinataSpawnFrame = w.frame + 55 * 60
+        const pPt = findSafeTeleportSpot(arenaWorldRadius, [w.localSnake, ...w.bots], w.stormRadius)
+        const pAngle = Math.random() * Math.PI * 2
+        const goldSkin = SNAKE_SKINS.find(s => s.id === 'imperial_crown') || SNAKE_SKINS[0]
+        const pinataBot: SnakeEntity = {
+          id: `pinata-${w.nextId++}`,
+          name: 'Capy Dourada (Chefe)',
+          level: 30,
+          isBot: true,
+          isLocal: false,
+          isGoldenPinata: true,
+          skin: goldSkin,
+          cosmetics: { skinId: goldSkin.id, headId: 'capybara', hatId: 'crown', trailId: 'gold_coins' },
+          x: pPt.x,
+          y: pPt.y,
+          angle: pAngle,
+          targetAngle: pAngle,
+          mass: 420,
+          alive: true,
+          respawnTicks: 0,
+          spawnShieldTicks: 90,
+          boost: false,
+          padBoostTicks: 0,
+          path: Array.from({ length: 240 }, (_, k) => ({
+            x: pPt.x - Math.cos(pAngle) * k * 2,
+            y: pPt.y - Math.sin(pAngle) * k * 2,
+          })),
+          gulpWave: 0,
+          blinkSeed: 77,
+          kills: 0,
+          killStreak: 0,
+          regicides: 0,
+          deaths: 0,
+          score: 420,
+          maxMass: 420,
+          maxWidthScale: getSnakeWidthScale(420),
+          multi: 1,
+          multiTicks: 0,
+          heldPower: null,
+          activePower: null,
+          powerTicks: 0,
+          shieldCharges: 0,
+          secondChanceArmed: false,
+          phoenixArmed: false,
+          frozenTicks: 0,
+          wallBounceTicks: 0,
+        }
+        w.bots.push(pinataBot)
+        w.botAiStates.set(pinataBot.id, createBotAiState(pAngle, 77))
+        snakeSfx.pinataSpawn()
+        emitShockwave(pPt.x, pPt.y, 260, '#facc15', 4.5)
+        triggerEventFlash({
+          headline: '🪙 CAPY DOURADA APARECEU!',
+          subline: 'Cace e derrube para um Jackpot de +250 pts e +75 massa!',
+          icon: '🪙',
+          color: '#facc15',
+        })
+        pushKillFeed('🪙 Capy Dourada fugitiva entrou na arena!', '#facc15')
+      }
+
+      // Drifting Acid Clouds + Legendary Toxic Gems inside them
+      for (const ac of w.acidClouds) {
+        ac.x += ac.vx
+        ac.y += ac.vy
+        if (Math.hypot(ac.x, ac.y) > w.stormRadius - ac.r - 120) {
+          const angIn = Math.atan2(-ac.y, -ac.x)
+          ac.vx = Math.cos(angIn) * 0.7
+          ac.vy = Math.sin(angIn) * 0.7
+        }
+      }
+      if (w.frame % (14 * 60) === 0 && w.acidClouds.length > 0 && w.bonusGems.length < w.baseGemCount + 20) {
+        const cloud = w.acidClouds[Math.floor(Math.random() * w.acidClouds.length)]
+        w.bonusGems.push({
+          id: w.nextId++,
+          x: cloud.x + (Math.random() - 0.5) * (cloud.r * 0.65),
+          y: cloud.y + (Math.random() - 0.5) * (cloud.r * 0.65),
+          r: 36,
+          icon: '☢️',
+          label: '+48 GEMA TÓXICA',
+          massValue: 48,
+          scoreValue: 160,
+          multiBonus: 2,
+          phase: Math.random() * Math.PI * 2,
+        })
+      }
+
+      // Update Bumper Pillars, Armored Vaults, Trail Bombs, Prism Walls, Heart Loots & Shockwaves
+      for (const bp of w.bumperPillars) {
+        if (bp.pulseTicks > 0) bp.pulseTicks -= 1
+      }
+      for (const av of w.armoredVaults) {
+        if (av.hitFlashTicks > 0) av.hitFlashTicks -= 1
+      }
+      for (let i = w.trailBombs.length - 1; i >= 0; i--) {
+        const tb = w.trailBombs[i]
+        tb.ttlTicks -= 1
+        if (tb.ttlTicks <= 0) {
+          w.trailBombs.splice(i, 1)
+          continue
+        }
+        // Magnetic micro-bomb homing toward pursuing non-friendly snakes within 115px
+        let nearestTarget: SnakeEntity | null = null
+        let nearestDist = 115
+        for (const cand of [w.localSnake, ...w.bots]) {
+          if (!cand.alive || cand.isClone || cand.id === tb.ownerId) continue
+          if (
+            isFriendlySnakePair(
+              { team: tb.ownerTeam, turma: tb.ownerTurma },
+              cand,
+              modeMeta.friendlyFireOff,
+              room.mode === 'batalha_turmas',
+              normalizeSnakeTurma
+            )
+          ) {
+            continue
+          }
+          const d = Math.hypot(cand.x - tb.x, cand.y - tb.y)
+          if (d < nearestDist) {
+            nearestDist = d
+            nearestTarget = cand
+          }
+        }
+        if (nearestTarget && nearestDist > 4) {
+          tb.x += ((nearestTarget.x - tb.x) / nearestDist) * 0.95
+          tb.y += ((nearestTarget.y - tb.y) / nearestDist) * 0.95
+        }
+      }
+      for (let i = w.prismSegments.length - 1; i >= 0; i--) {
+        w.prismSegments[i].ttlTicks -= 1
+        if (w.prismSegments[i].ttlTicks <= 0) w.prismSegments.splice(i, 1)
+      }
+      for (let i = w.heartLoots.length - 1; i >= 0; i--) {
+        w.heartLoots[i].ttlTicks -= 1
+        if (w.heartLoots[i].ttlTicks <= 0) w.heartLoots.splice(i, 1)
+      }
+      for (const sw of w.shockwaveRings) {
+        if (!sw.active) continue
+        sw.r += (sw.maxR - sw.r) * 0.16 + 4
+        sw.life -= 0.045
+        if (sw.life <= 0 || sw.r >= sw.maxR) sw.active = false
+      }
+      w.vampireBeams.length = 0
+
+      // Storm contraction in Sobrevivência (gentler shrink + wider final safe zone)
+      if (room.mode === 'sobrevivencia' && !w.finished) {
+        w.stormRadius = Math.max(850, arenaWorldRadius - elapsedSec * 9.5)
+        const warnStep = Math.floor(elapsedSec / 25)
+        if (warnStep > w.lastStormWarnStep && w.stormRadius > 900) {
+          w.lastStormWarnStep = warnStep
+          pushToast({
+            headline: '⚠️ Tempestade Elétrica fechando!',
+            detail: `Zona segura reduzida para ${Math.round((w.stormRadius / arenaWorldRadius) * 100)}%.`,
+            icon: '⛈️',
+            color: '#f59e0b',
+          })
+        }
+      }
+
+      // Contra o Tempo: Announce 2x Frenzy in the final 30s!
+      if (room.mode === 'contra_tempo' && timeLeftSec <= 30 && !w.contraTempoFrenzyAnnounced) {
+        w.contraTempoFrenzyAnnounced = true
+        pushToast({
+          headline: '🔥 FRENESI 2× ATIVADO!',
+          detail: 'Últimos 30 segundos — toda a arena vale o DOBRO!',
+          icon: '⏱️',
+          color: '#ec4899',
+        })
+      }
+
+      // Dynamic Frenzy Zone shift every 28s
+      if (w.frame % (28 * 60) === 0) {
+        const pt = randomArenaPoint(Math.max(400, w.stormRadius - 650))
+        w.frenzyZone.x = pt.x
+        w.frenzyZone.y = pt.y
+        w.frenzyZone.multiplier = room.mode === 'contra_tempo' && timeLeftSec <= 30 ? 3 : 2
+      }
+
+      // Gold Comet shower every 6s (chuva_bonus), 9s (frenzy) or 12s
+      const cometInterval = isChuvaBonus ? 6 * 60 : isFrenzy ? 9 * 60 : 12 * 60
+      if (w.frame % cometInterval === 0 && w.bonusGems.length < w.baseGemCount + 16) {
+        const cometDropCount = isChuvaBonus ? 2 : 1
+        for (let cd = 0; cd < cometDropCount; cd++) {
+          const pt = randomArenaPoint(Math.max(320, w.stormRadius - 320))
+          w.bonusGems.push({
+            id: w.nextId++,
+            x: pt.x,
+            y: pt.y,
+            r: 36,
+            icon: '☄️',
+            label: '+38 COMETA',
+            massValue: 38,
+            scoreValue: 90,
+            multiBonus: 2,
+            phase: 0,
+          })
+        }
+      }
+
+      // Mega Cores orbital movement
+      for (const mc of w.megaCores) {
+        mc.angle += Math.sin(w.frame * 0.02 + mc.phase) * 0.03
+        mc.x += Math.cos(mc.angle) * 2.4
+        mc.y += Math.sin(mc.angle) * 2.4
+        if (Math.hypot(mc.x, mc.y) > w.stormRadius - 280) {
+          mc.angle = Math.atan2(-mc.y, -mc.x)
+        }
+      }
+
+      // Determine current #1 crowned leader across ALL real snakes (local + bots + remote humans)
+      const realSnakes = [
+        w.localSnake,
+        ...w.bots.filter(b => !b.isClone),
+        ...latestRemoteSnakes,
+      ]
+      let maxLeaderId = ''
+      let maxLeaderMass = -1
+      for (const s of realSnakes) {
+        s.isCrownedLeader = false
+        if (s.alive && s.mass > maxLeaderMass) {
+          maxLeaderMass = s.mass
+          maxLeaderId = s.id
+        }
+      }
+      w.localSnake.isCrownedLeader = w.localSnake.id === maxLeaderId
+      for (const b of w.bots) {
+        b.isCrownedLeader = !b.isClone && b.id === maxLeaderId
+      }
+
+      // Build Spatial Hash Grid for O(1) orb queries
+      w.orbGrid.clear()
+      for (let i = 0; i < w.orbs.length; i++) w.orbs[i] && w.orbGrid.insert(w.orbs[i])
+
+      // Local turbo energy & cooldown update
+      const turboRes = stepTurboState({
+        turboRequested: w.turboRequested,
+        energy: w.turboEnergy,
+        cooldownTicks: w.turboCooldownTicks,
+        infiniteTurbo:
+          w.localSnake.activePower === 'turbo' ||
+          w.localSnake.activePower === 'lightning_dash' ||
+          w.weatherId === 'super_turbo',
+        padBoostTicks: w.localSnake.padBoostTicks,
+      })
+      w.turboEnergy = turboRes.energy
+      w.turboCooldownTicks = turboRes.cooldownTicks
+      w.localSnake.boost = turboRes.isBoosting
+
+      // Local mouse angle (skipped briefly during wall rebound so bounce completes cleanly)
+      if (w.pointerActive && w.localSnake.alive && (w.localSnake.wallBounceTicks || 0) === 0) {
+        const dx = w.pointerScreenX - window.innerWidth / 2
+        const dy = w.pointerScreenY - window.innerHeight / 2
+        if (Math.hypot(dx, dy) > 12) {
+          w.localSnake.targetAngle = Math.atan2(dy, dx)
+        }
+      }
+
+      // Step all snakes (local + bots)
+      const allSimSnakes = [w.localSnake, ...w.bots]
+      const allAiVisibleSnakes = [...allSimSnakes, ...latestRemoteSnakes]
+      const snakeLayouts = new Map<string, SnakeLayoutSnapshot>()
+      for (let i = 0; i < allAiVisibleSnakes.length; i++) {
+        const sn = allAiVisibleSnakes[i]
+        if (sn.alive) {
+          snakeLayouts.set(sn.id, getSnakeSegments(sn))
+        }
+      }
+
+      for (const s of allSimSnakes) {
+        if (!s.alive) {
+          if (s.respawnTicks > 0 && s.respawnTicks < 500_000) {
+            s.respawnTicks -= 1
+            if (s.respawnTicks <= 0) {
+              const pt = findSafeTeleportSpot(arenaWorldRadius, allSimSnakes, w.stormRadius)
+              s.x = pt.x
+              s.y = pt.y
+              s.mass =
+                room.mode === 'contra_tempo'
+                  ? Math.max(s.isBot ? botProfile.respawnMass : 160, Math.round(s.mass * 0.5))
+                  : s.isBot
+                    ? botProfile.respawnMass
+                    : 160
+              s.alive = true
+              s.spawnShieldTicks = s.isBot ? 75 : 180
+              s.boost = false
+              s.path = buildSnakeTailPath(s.x, s.y, s.angle, s.mass, 400)
+              if (s.isBot && !s.isClone) {
+                w.botAiStates.set(s.id, createBotAiState(s.angle, s.blinkSeed))
+              }
+            }
+          }
+          continue
+        }
+
+        if (s.spawnShieldTicks > 0) s.spawnShieldTicks -= 1
+        if (s.padBoostTicks > 0) s.padBoostTicks -= 1
+        if ((s.dashTicks || 0) > 0) s.dashTicks = (s.dashTicks || 0) - 1
+        if (s.frozenTicks > 0) s.frozenTicks -= 1
+        if ((s.chronoSlowTicks || 0) > 0) s.chronoSlowTicks = (s.chronoSlowTicks || 0) - 1
+        if ((s.shockedTicks || 0) > 0) s.shockedTicks = (s.shockedTicks || 0) - 1
+        if ((s.wallBounceTicks || 0) > 0) s.wallBounceTicks = (s.wallBounceTicks || 0) - 1
+        if (s.gulpWave > 0) s.gulpWave = Math.max(0, s.gulpWave - 0.045)
+        if (s.powerTicks > 0) {
+          s.powerTicks -= 1
+          if (s.activePower === 'dominance') {
+            s.mass += computeCalibratedMassGain(s.mass, 0.11, 1)
+            s.score += 0.35
+            s.maxMass = Math.max(s.maxMass, s.mass)
+            s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+          } else if (s.activePower === 'lightning_dash') {
+            if (s.powerTicks % 115 === 0) {
+              s.dashTicks = 16
+              emitShockwave(s.x, s.y, 190, '#fde047', 4)
+              if (s.isLocal) snakeSfx.power('lightning_dash')
+            }
+            if ((s.dashTicks || 0) > 0 && w.frame % 2 === 0) {
+              emitWorldParticles(s.x, s.y, '#fde047', 2, 'bolt')
+            }
+            for (const other of allSimSnakes) {
+              if (!other.alive || other.id === s.id || other.isClone) continue
+              if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
+              if (isFriendlySnakePair(s, other, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma)) {
+                continue
+              }
+              if (
+                (s.dashTicks || 0) > 0 &&
+                Math.hypot(other.x - s.x, other.y - s.y) < SNAKE_POWER_RADII.lightningDashShock &&
+                (other.shockedTicks || 0) === 0
+              ) {
+                other.shockedTicks = 75
+                other.frozenTicks = Math.max(other.frozenTicks, 45)
+                const steal = Math.min(18, Math.max(0, other.mass - 100))
+                other.mass -= steal
+                s.mass += steal * 0.85
+                s.score += 45
+                s.maxMass = Math.max(s.maxMass, s.mass)
+                s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+                emitWorldParticles(other.x, other.y, '#fde047', 10, 'bolt')
+              }
+            }
+          } else if (s.activePower === 'bomb_trail' && s.powerTicks % 75 === 0 && s.path.length > 24 && w.trailBombs.length < 24) {
+            const layout = snakeLayouts.get(s.id)
+            const tailPt =
+              layout && layout.segs.length > 4
+                ? layout.segs[layout.segs.length - 1]
+                : s.path[Math.min(s.path.length - 1, Math.max(28, Math.floor(s.path.length * 0.65)))]
+            w.trailBombs.push({
+              id: w.nextId++,
+              ownerId: s.id,
+              ownerTeam: s.team,
+              ownerTurma: s.turma,
+              x: tailPt.x,
+              y: tailPt.y,
+              r: 22,
+              ttlTicks: 360,
+              color: '#fb7185',
+              phase: Math.random() * Math.PI * 2,
+            })
+          } else if (s.activePower === 'prism_wall' && w.frame % 6 === 0 && s.path.length > 18 && w.prismSegments.length < 200) {
+            const headClearIdx = Math.min(
+              s.path.length - 1,
+              Math.max(18, Math.round(getSnakeWidthRadius(s.mass) * 1.2))
+            )
+            const pt = s.path[headClearIdx]
+            const prismTtl = s.isBot ? 135 : 210
+            w.prismSegments.push({
+              id: w.nextId++,
+              ownerId: s.id,
+              ownerTeam: s.team,
+              ownerTurma: s.turma,
+              x: pt.x,
+              y: pt.y,
+              r: Math.max(14, getSnakeWidthRadius(s.mass) * 0.78),
+              ttlTicks: prismTtl,
+              maxTtlTicks: prismTtl,
+              color: '#2dd4bf',
+            })
+          } else if (s.activePower === 'vampire_bite') {
+            applyVampireSiphon({
+              caster: s,
+              targets: allSimSnakes,
+              friendlyFireOff: modeMeta.friendlyFireOff,
+              isTurmaMode: room.mode === 'batalha_turmas',
+              normalizeTurma: normalizeSnakeTurma,
+              outBeams: w.vampireBeams,
+            })
+          } else if (s.activePower === 'black_hole') {
+            applyBlackHolePull({
+              caster: s,
+              targets: allSimSnakes,
+              stormRadius: w.stormRadius,
+              friendlyFireOff: modeMeta.friendlyFireOff,
+              isTurmaMode: room.mode === 'batalha_turmas',
+              normalizeTurma: normalizeSnakeTurma,
+            })
+          } else if (s.activePower === 'chrono_field') {
+            applyChronoFieldSlow({
+              caster: s,
+              targets: allSimSnakes,
+              friendlyFireOff: modeMeta.friendlyFireOff,
+              isTurmaMode: room.mode === 'batalha_turmas',
+              normalizeTurma: normalizeSnakeTurma,
+            })
+          } else if (s.activePower === 'hurricane') {
+            applyHurricanePush({
+              caster: s,
+              targets: allSimSnakes,
+              stormRadius: w.stormRadius,
+              friendlyFireOff: modeMeta.friendlyFireOff,
+              isTurmaMode: room.mode === 'batalha_turmas',
+              normalizeTurma: normalizeSnakeTurma,
+            })
+          }
+          if (s.isLocal && w.frame % 5 === 0) {
+            const pMeta = s.activePower ? SNAKE_POWERS[s.activePower] : null
+            const sp = w.screenParticles.find(p => !p.active)
+            if (sp && pMeta) {
+              const W = window.innerWidth
+              const H = window.innerHeight
+              const isStreak =
+                s.activePower === 'turbo' ||
+                s.activePower === 'teleport' ||
+                s.activePower === 'hurricane' ||
+                s.activePower === 'lightning_dash' ||
+                s.activePower === 'black_hole'
+              sp.active = true
+              sp.x = Math.random() * W
+              sp.y = isStreak
+                ? Math.random() * H
+                : s.activePower === 'phoenix' ||
+                    s.activePower === 'dominance' ||
+                    s.activePower === 'midas_touch' ||
+                    s.activePower === 'vampire_bite'
+                  ? H + 8
+                  : -8
+              sp.vx = isStreak ? (Math.random() - 0.5) * 11 : (Math.random() - 0.5) * 1.4
+              sp.vy = isStreak
+                ? (Math.random() - 0.5) * 11
+                : s.activePower === 'phoenix' ||
+                    s.activePower === 'dominance' ||
+                    s.activePower === 'midas_touch' ||
+                    s.activePower === 'vampire_bite'
+                  ? -(2.2 + Math.random() * 2.5)
+                  : 1.8 + Math.random() * 2.2
+              sp.r = 2.2 + Math.random() * 2.8
+              sp.color = Math.random() < 0.5 ? pMeta.color : pMeta.secondaryColor
+              sp.life = 1
+              sp.decay = 0.016
+              sp.kind = isStreak ? 'streak' : 'dot'
+            }
+          }
+          if (s.powerTicks === 0) {
+            s.activePower = null
+            s.shieldCharges = 0
+            s.secondChanceArmed = false
+            s.phoenixArmed = false
+          }
+        }
+
+        // Despawn holographic clone when its 10s duration expires or its owner is eliminated
+        if (s.isClone && (s.powerTicks <= 0 || !w.localSnake.alive)) {
+          s.alive = false
+          s.respawnTicks = 999_999
+          emitWorldParticles(s.x, s.y, '#34d399', 16)
+          continue
+        }
+
+        // Golden Piñata Boss drops sparkling bonus orbs behind it as it flees!
+        if (s.isGoldenPinata && w.frame % 18 === 0 && w.orbs.length < 1520) {
+          w.orbs.push({
+            id: w.nextId++,
+            x: s.x + (Math.random() - 0.5) * 20,
+            y: s.y + (Math.random() - 0.5) * 20,
+            r: 11.5,
+            color: '#facc15',
+            value: 10,
+            isLoot: true,
+            phase: Math.random() * Math.PI * 2,
+          })
+        }
+
+        // Bot AI Steering (paused briefly during wall rebound)
+        if (s.isBot && (s.wallBounceTicks || 0) === 0) {
+          if (s.isClone && s.cloneOwnerId === w.localSnake.id) {
+            s.targetAngle = w.localSnake.angle + Math.sin(w.frame * 0.05) * 0.35
+            s.boost = w.localSnake.boost
+          } else {
+            let aiState = w.botAiStates.get(s.id)
+            if (!aiState) {
+              aiState = createBotAiState(s.angle, s.blinkSeed)
+              w.botAiStates.set(s.id, aiState)
+            }
+            const aiRes = stepBotAi({
+              bot: s,
+              state: aiState,
+              frame: w.frame,
+              difficulty: s.isGoldenPinata ? 'medium' : botDifficulty,
+              worldRadius: arenaWorldRadius,
+              stormRadius: w.stormRadius,
+              allSnakes: allAiVisibleSnakes,
+              snakeLayouts,
+              orbGrid: w.orbGrid,
+              nearbyOrbsBuf,
+              bonusGems: w.bonusGems,
+              powerCapsules: w.powerCapsules,
+              mysteryBoxes: w.mysteryBoxes,
+              boostPads: w.boostPads,
+              mines: w.mines,
+              megaCores: w.megaCores,
+              frenzyZone: w.frenzyZone,
+              bumperPillars: w.bumperPillars,
+              acidClouds: w.acidClouds,
+              armoredVaults: w.armoredVaults,
+              trailBombs: w.trailBombs,
+              prismSegments: w.prismSegments,
+              heartLoots: w.heartLoots,
+              friendlyFireOff: modeMeta.friendlyFireOff,
+              isTurmaMode: room.mode === 'batalha_turmas',
+              normalizeTurma: normalizeSnakeTurma,
+            })
+            s.targetAngle = aiRes.targetAngle
+            s.boost = aiRes.isBoosting
+          }
+        }
+
+        // Smooth angle turn
+        let diff = s.targetAngle - s.angle
+        while (diff > Math.PI) diff -= Math.PI * 2
+        while (diff < -Math.PI) diff += Math.PI * 2
+        const isRegularBot = s.isBot && !s.isClone && !s.isGoldenPinata
+        const baseTurnRate =
+          s.activePower === 'chrono_field' || w.weatherId === 'zero_gravity'
+            ? SNAKE_TURN_RATE * 1.18
+            : SNAKE_TURN_RATE
+        const effectiveTurnRate = isRegularBot ? baseTurnRate * botProfile.turnRateMult : baseTurnRate
+        s.angle += Math.max(-effectiveTurnRate, Math.min(effectiveTurnRate, diff))
+
+        let speed =
+          (s.dashTicks || 0) > 0
+            ? SNAKE_PAD_BOOST_SPEED * 1.24
+            : s.padBoostTicks > 0
+              ? SNAKE_PAD_BOOST_SPEED
+              : s.boost || s.activePower === 'turbo' || s.activePower === 'lightning_dash'
+                ? SNAKE_TURBO_SPEED
+                : SNAKE_BASE_SPEED
+        if (isRegularBot) speed *= botProfile.speedMult
+        if (s.frozenTicks > 0) speed *= 0.5
+        if ((s.chronoSlowTicks || 0) > 0) speed *= 0.45
+        if ((s.shockedTicks || 0) > 0) speed *= 0.6
+        if (s.activePower === 'dominance' || s.activePower === 'stealth_cloak') speed *= 1.15
+        if (s.activePower === 'chrono_field') speed *= 1.1
+        if (s.isGoldenPinata) speed *= 1.25
+        if (w.weatherId === 'zero_gravity') speed *= 1.18
+
+        s.x += Math.cos(s.angle) * speed
+        s.y += Math.sin(s.angle) * speed
+
+        // Elastic Wall Collision: snake bumps and rebounds cleanly at the exact contact spot without dying!
+        const headR = getSnakeWidthRadius(s.mass)
+        const wallRes = resolveArenaWallBounce({
+          x: s.x,
+          y: s.y,
+          angle: s.angle,
+          boundaryRadius: w.stormRadius,
+          headRadius: headR,
+        })
+        if (wallRes.bounced) {
+          s.x = wallRes.x
+          s.y = wallRes.y
+          s.angle = wallRes.angle
+          s.targetAngle = wallRes.angle
+          s.wallBounceTicks = 14
+          s.gulpWave = Math.max(s.gulpWave, 0.55)
+          emitWorldParticles(wallRes.impactX, wallRes.impactY, '#38bdf8', 12)
+          if (s.isLocal && w.wallBumpSfxCooldown === 0) {
+            w.wallBumpSfxCooldown = 18
+            snakeSfx.wallBump()
+            w.camX += (s.x - wallRes.impactX) * 0.08
+            w.camY += (s.y - wallRes.impactY) * 0.08
+          }
+        }
+
+        s.path.unshift({ x: s.x, y: s.y })
+        if (s.path.length > 6500) s.path.length = 6500
+
+        // Trail sparks when boosting
+        if ((s.boost || s.padBoostTicks > 0) && w.frame % 2 === 0 && s.path.length > 8) {
+          const tail = s.path[Math.min(s.path.length - 1, 18)]
+          const spec = getTrailParticleSpec(s.cosmetics.trailId, w.frame)
+          emitWorldParticles(tail.x, tail.y, spec.color, 1, spec.shape)
+        }
+
+        // Frenzy multiplier & mode growth boost (Chuva de Bônus = 1.65× growth + 3× gems/boxes)
+        const inFrenzyZone =
+          Math.hypot(s.x - w.frenzyZone.x, s.y - w.frenzyZone.y) < w.frenzyZone.r
+        const last30Bonus = room.mode === 'contra_tempo' && timeLeftSec <= 30 ? 2 : 1
+        const frenzyMult = Math.max(inFrenzyZone ? w.frenzyZone.multiplier : 1, last30Bonus)
+        const modeGrowthMult = isChuvaBonus ? 1.65 : 1
+        const gemFeverMassMult = w.weatherId === 'gem_fever' ? 2 : 1
+
+        const attractR = getSnakeAttractRadius(s.activePower, headR)
+        const orbQueryR =
+          s.activePower === 'midas_touch'
+            ? Math.max(attractR + 20, SNAKE_POWER_RADII.midasTouch + 20)
+            : attractR + 20
+
+        // Orbs pickup
+        const nearOrbs = w.orbGrid.queryRadius(s.x, s.y, orbQueryR, nearbyOrbsBuf)
+        const isMidas = s.activePower === 'midas_touch'
+        for (let oi = 0; oi < nearOrbs.length; oi++) {
+          const orb = nearOrbs[oi]
+          if (
+            isMidas &&
+            !orb.isLoot &&
+            orb.color !== '#facc15' &&
+            Math.hypot(orb.x - s.x, orb.y - s.y) < SNAKE_POWER_RADII.midasTouch
+          ) {
+            orb.color = '#facc15'
+          }
+          const dist = Math.hypot(orb.x - s.x, orb.y - s.y)
+          if (dist < headR + orb.r + 12) {
+            const midasMult = isMidas ? 1.55 : 1
+            const gain = computeCalibratedMassGain(s.mass, orb.value * modeGrowthMult * midasMult, frenzyMult)
+            s.mass += gain
+            s.score += Math.round(orb.value * frenzyMult * modeGrowthMult * (isMidas ? 2.5 : 1.6))
+            s.maxMass = Math.max(s.maxMass, s.mass)
+            s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+            s.gulpWave = Math.min(1, s.gulpWave + 0.45)
+            if (s.isLocal) {
+              if (w.turboCooldownTicks === 0) {
+                w.turboEnergy = Math.min(100, w.turboEnergy + TURBO_ORB_RECHARGE * (isMidas ? 1.4 : 1))
+              }
+              if (w.frame % 3 === 0) snakeSfx.eatOrb(orb.isLoot)
+            } else if (s.isBot && !s.isClone) {
+              const botAi = w.botAiStates.get(s.id)
+              if (botAi && botAi.turboCooldownTicks === 0) {
+                botAi.turboEnergy = Math.min(
+                  100,
+                  botAi.turboEnergy + TURBO_ORB_RECHARGE * botProfile.turboRechargeMult
+                )
+              }
+            }
+            if (orb.isLoot) {
+              const idx = w.orbs.indexOf(orb)
+              if (idx >= 0) w.orbs.splice(idx, 1)
+            } else {
+              const p = randomArenaPoint(Math.max(300, w.stormRadius - 160))
+              orb.x = p.x
+              orb.y = p.y
+            }
+          } else if (
+            dist < attractR &&
+            (s.activePower === 'magnet' ||
+              s.activePower === 'hurricane' ||
+              s.activePower === 'black_hole' ||
+              s.activePower === 'dominance')
+          ) {
+            const pullRate = s.activePower === 'black_hole' ? 0.24 : 0.17
+            const dx = s.x - orb.x
+            const dy = s.y - orb.y
+            orb.x += dx * pullRate
+            orb.y += dy * pullRate
+            if (s.activePower === 'magnet' && dist > headR + 28) {
+              orb.x += (-dy / dist) * 2.2
+              orb.y += (dx / dist) * 2.2
+            }
+          }
+        }
+
+        // Holographic clones act as visual decoys without stealing arena objectives or hazards
+        if (s.isClone) continue
+
+        // Bonus Gems pickup (worth 2x mass during Gem Fever weather!)
+        for (let gi = w.bonusGems.length - 1; gi >= 0; gi--) {
+          const gem = w.bonusGems[gi]
+          const dist = Math.hypot(gem.x - s.x, gem.y - s.y)
+          if (dist < headR + gem.r + 10) {
+            s.mass += computeCalibratedMassGain(s.mass, gem.massValue * modeGrowthMult * gemFeverMassMult, frenzyMult)
+            s.score += Math.round(gem.scoreValue * frenzyMult * modeGrowthMult * gemFeverMassMult)
+            s.maxMass = Math.max(s.maxMass, s.mass)
+            s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+            s.gulpWave = 1
+            if (s.isLocal) {
+              w.gemsEaten += 1
+              if (w.turboCooldownTicks === 0) {
+                w.turboEnergy = Math.min(100, w.turboEnergy + TURBO_GEM_RECHARGE)
+              }
+              snakeSfx.eatGem()
+            } else if (s.isBot) {
+              const botAi = w.botAiStates.get(s.id)
+              if (botAi && botAi.turboCooldownTicks === 0) {
+                botAi.turboEnergy = Math.min(
+                  100,
+                  botAi.turboEnergy + TURBO_GEM_RECHARGE * botProfile.turboRechargeMult
+                )
+              }
+            }
+            emitWorldParticles(gem.x, gem.y, '#facc15', 14)
+            const pt = randomArenaPoint(Math.max(320, w.stormRadius - 260))
+            const tpl = GEM_TEMPLATES[Math.floor(Math.random() * GEM_TEMPLATES.length)]
+            w.bonusGems[gi] = {
+              ...gem,
+              x: pt.x,
+              y: pt.y,
+              icon: tpl.icon,
+              label: tpl.label,
+              massValue: tpl.mass,
+              scoreValue: tpl.score,
+              multiBonus: tpl.multi,
+            }
+          } else if (
+            dist < attractR &&
+            (s.activePower === 'magnet' ||
+              s.activePower === 'hurricane' ||
+              s.activePower === 'black_hole' ||
+              s.activePower === 'dominance')
+          ) {
+            const pullRate = s.activePower === 'black_hole' ? 0.2 : 0.13
+            gem.x += (s.x - gem.x) * pullRate
+            gem.y += (s.y - gem.y) * pullRate
+          }
+        }
+
+        // Heart Loots pickup (concentrated giant core!)
+        for (let hi = w.heartLoots.length - 1; hi >= 0; hi--) {
+          const hl = w.heartLoots[hi]
+          const dist = Math.hypot(hl.x - s.x, hl.y - s.y)
+          if (dist < headR + hl.r + 10) {
+            const hGain = Math.round(computeCalibratedMassGain(s.mass, hl.massValue * modeGrowthMult, frenzyMult))
+            s.mass += hGain
+            s.score += Math.round(hl.scoreValue * frenzyMult)
+            s.maxMass = Math.max(s.maxMass, s.mass)
+            s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+            s.gulpWave = 1
+            if (s.isLocal) {
+              snakeSfx.heartEat()
+              if (w.turboCooldownTicks === 0) w.turboEnergy = Math.min(100, w.turboEnergy + 45)
+              pushToast({
+                headline: `❤️‍🔥 Núcleo da Cobra! +${hGain} massa`,
+                detail: `+${Math.round(hl.scoreValue * frenzyMult)} pts e +45% de Turbo!`,
+                icon: '❤️‍🔥',
+                color: '#fb7185',
+              })
+            }
+            emitWorldParticles(hl.x, hl.y, hl.color, 20, 'heart')
+            w.heartLoots.splice(hi, 1)
+          } else if (
+            dist < attractR &&
+            (s.activePower === 'magnet' ||
+              s.activePower === 'hurricane' ||
+              s.activePower === 'black_hole' ||
+              s.activePower === 'dominance')
+          ) {
+            hl.x += (s.x - hl.x) * 0.15
+            hl.y += (s.y - hl.y) * 0.15
+          }
+        }
+
+        // Mega Cores pickup (+60 calibrated mass!)
+        for (const mc of w.megaCores) {
+          if (Math.hypot(mc.x - s.x, mc.y - s.y) < headR + mc.r) {
+            const megaGain = Math.round(computeCalibratedMassGain(s.mass, 60 * modeGrowthMult, frenzyMult))
+            s.mass += megaGain
+            s.score += Math.round(180 * frenzyMult * modeGrowthMult)
+            s.maxMass = Math.max(s.maxMass, s.mass)
+            s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+            s.gulpWave = 1
+            if (s.isLocal) {
+              w.megaCoresEaten += 1
+              w.turboEnergy = 100
+              w.turboCooldownTicks = 0
+              snakeSfx.eatMegaCore()
+              pushToast({
+                headline: '👾 MEGA NÚCLEO DEVORADO!',
+                detail: `+${megaGain} de massa, largura ampliada e Turbo 100% recarregado!`,
+                icon: '👾',
+                color: '#34d399',
+              })
+            } else if (s.isBot) {
+              const botAi = w.botAiStates.get(s.id)
+              if (botAi) {
+                botAi.turboEnergy = 100
+                botAi.turboCooldownTicks = 0
+              }
+            }
+            emitWorldParticles(mc.x, mc.y, '#34d399', 24)
+            const pt = randomArenaPoint(Math.max(400, w.stormRadius - 350))
+            mc.x = pt.x
+            mc.y = pt.y
+          }
+        }
+
+        // Power Capsules pickup (40px!) — Auto-activate on pickup; NEVER overwrite or pick up while a power is active!
+        for (let ci = 0; ci < w.powerCapsules.length; ci++) {
+          const cap = w.powerCapsules[ci]
+          const hasActivePower = Boolean(s.activePower && s.powerTicks > 0)
+          if (hasActivePower) continue
+          if (Math.hypot(cap.x - s.x, cap.y - s.y) < headR + cap.r + 6) {
+            const picked = cap.powerId
+            emitWorldParticles(cap.x, cap.y, SNAKE_POWERS[picked].color, 16)
+            const pt = randomArenaPoint(Math.max(360, w.stormRadius - 280))
+            w.powerCapsules[ci] = {
+              ...cap,
+              powerId: pickRandomPower(powerPool),
+              x: pt.x,
+              y: pt.y,
+            }
+            if (s.isLocal) {
+              activatePowerNow(picked)
+            } else {
+              applyBotPowerPickup(s, picked)
+            }
+          }
+        }
+
+        // Mystery Box pickup — grants mass/score and auto-activates bonus power ONLY if powersEnabledInRoom and no power is currently active!
+        for (let mi = 0; mi < w.mysteryBoxes.length; mi++) {
+          const mb = w.mysteryBoxes[mi]
+          if (Math.hypot(mb.x - s.x, mb.y - s.y) < headR + mb.r + 8) {
+            const bonusP = pickRandomPower(powerPool)
+            const boxMassGain = Math.round(computeCalibratedMassGain(s.mass, 32, frenzyMult))
+            s.mass += boxMassGain
+            s.score += 110
+            s.maxMass = Math.max(s.maxMass, s.mass)
+            s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+            if (s.isLocal) {
+              w.mysteryBoxesOpened += 1
+              if (powersEnabledInRoom && (!s.activePower || s.powerTicks <= 0)) {
+                activatePowerNow(bonusP)
+              } else {
+                snakeSfx.eatGem()
+                if (w.turboCooldownTicks === 0) {
+                  w.turboEnergy = Math.min(100, w.turboEnergy + 30)
+                }
+                pushToast({
+                  headline: `🎁 Caixa Bônus! +${boxMassGain} massa & +110 pts`,
+                  detail: powersEnabledInRoom
+                    ? 'Seu poder atual segue ativo até finalizar.'
+                    : 'Energia de Turbo recarregada em +30%!',
+                  icon: '🎁',
+                  color: '#e879f9',
+                })
+              }
+            } else if (powersEnabledInRoom && (!s.activePower || s.powerTicks <= 0)) {
+              applyBotPowerPickup(s, bonusP)
+            }
+            emitWorldParticles(mb.x, mb.y, '#e879f9', 20)
+            const pt = randomArenaPoint(Math.max(360, w.stormRadius - 320))
+            w.mysteryBoxes[mi] = { ...mb, x: pt.x, y: pt.y }
+          }
+        }
+
+        // Boost Pads
+        for (const bp of w.boostPads) {
+          if (Math.hypot(bp.x - s.x, bp.y - s.y) < headR + bp.r - 12 && s.padBoostTicks < 24) {
+            s.padBoostTicks = 48
+            if (s.isLocal) snakeSfx.boostPad()
+          }
+        }
+
+        // Wormhole Portals (only active when both entry & destination are inside the safe storm zone!)
+        if (s.isLocal && w.wormholeCooldownTicks === 0) {
+          for (const wh of w.wormholes) {
+            if (Math.hypot(wh.x, wh.y) > w.stormRadius - 80) continue
+            if (Math.hypot(wh.x - s.x, wh.y - s.y) < wh.r) {
+              const dest = w.wormholes.find(other => other.id === wh.pairId)
+              if (dest && Math.hypot(dest.x, dest.y) <= w.stormRadius - 80) {
+                emitShockwave(wh.x, wh.y, 170, wh.color, 4)
+                emitWorldParticles(wh.x, wh.y, wh.color, 16)
+                s.x = dest.x
+                s.y = dest.y
+                // 2s of exit invincibility at 60Hz (120 ticks)
+                s.spawnShieldTicks = Math.max(s.spawnShieldTicks, 120)
+                w.wormholeCooldownTicks = 120
+                s.path = buildSnakeTailPath(s.x, s.y, s.angle, s.mass)
+                emitShockwave(dest.x, dest.y, 190, dest.color, 4.5)
+                emitWorldParticles(dest.x, dest.y, dest.color, 18)
+                snakeSfx.wormhole()
+                pushToast({
+                  headline: '🌀 Portal Dimensional atravessado!',
+                  detail: 'Você teleportou com 2s de invencibilidade na saída.',
+                  icon: '🌀',
+                  color: dest.color,
+                })
+              }
+              break
+            }
+          }
+        }
+
+        // Electric Mines (neutralized during Gem Fever weather!)
+        if (w.weatherId !== 'gem_fever') {
+          for (let mIdx = 0; mIdx < w.mines.length; mIdx++) {
+            const mine = w.mines[mIdx]
+            if (Math.hypot(mine.x - s.x, mine.y - s.y) < headR + mine.r - 10) {
+              const pt = randomArenaPoint(Math.max(400, w.stormRadius - 420))
+              w.mines[mIdx] = { ...mine, x: pt.x, y: pt.y }
+              if (s.spawnShieldTicks > 0 || s.shieldCharges > 0 || s.activePower === 'dominance' || s.activePower === 'ghost') {
+                s.mass += 50
+                s.score += 80
+                s.maxMass = Math.max(s.maxMass, s.mass)
+                s.maxWidthScale = Math.max(s.maxWidthScale, getSnakeWidthScale(s.mass))
+                if (s.isLocal) snakeSfx.eatGem()
+                emitWorldParticles(mine.x, mine.y, '#22d3ee', 16)
+              } else {
+                const mineLoss = s.isLocal ? 28 : 45
+                s.mass = Math.max(95, s.mass - mineLoss)
+                s.frozenTicks = Math.max(s.frozenTicks, s.isLocal ? 35 : 55)
+                if (s.isLocal) {
+                  snakeSfx.mineHit()
+                  pushToast({
+                    headline: '⚡ Mina Elétrica atingida!',
+                    detail: `-${mineLoss} de massa e desaceleração breve.`,
+                    icon: '💥',
+                    color: '#fb7185',
+                  })
+                }
+                emitWorldParticles(mine.x, mine.y, '#f43f5e', 18)
+              }
+            }
+          }
+        }
+
+        // Hyper-Turbo Energy Lanes
+        for (const lane of w.hyperLanes) {
+          const { dist } = distanceToLineSegment(s.x, s.y, lane.x1, lane.y1, lane.x2, lane.y2)
+          if (dist < lane.width * 0.5 + headR * 0.4) {
+            s.padBoostTicks = Math.max(s.padBoostTicks, 8)
+            if (s.isLocal && w.frame % 6 === 0) {
+              emitWorldParticles(s.x, s.y, lane.color, 1, 'bolt')
+            }
+          }
+        }
+
+        // Pinball Bumper Pillars (elastic bounce + Turbo refill!)
+        for (const bp of w.bumperPillars) {
+          const bRes = resolveCircularBumperBounce({
+            x: s.x,
+            y: s.y,
+            angle: s.angle,
+            centerX: bp.x,
+            centerY: bp.y,
+            obstacleRadius: bp.r,
+            headRadius: headR,
+          })
+          if (bRes.bounced) {
+            s.x = bRes.x
+            s.y = bRes.y
+            s.angle = bRes.angle
+            s.targetAngle = bRes.angle
+            s.wallBounceTicks = 10
+            s.padBoostTicks = Math.max(s.padBoostTicks, 24)
+            s.score += 18
+            bp.pulseTicks = 12
+            emitWorldParticles(bRes.impactX, bRes.impactY, bp.color, 14, 'star')
+            emitShockwave(bp.x, bp.y, bp.r + 95, bp.color, 3.5)
+            if (s.isLocal) {
+              if (w.turboCooldownTicks === 0) w.turboEnergy = Math.min(100, w.turboEnergy + 14)
+              snakeSfx.bumperBounce()
+            }
+          }
+        }
+
+        // Drifting Acid Clouds (risky drain unless shielded/dominance/ghost)
+        if (s.spawnShieldTicks === 0 && s.shieldCharges === 0 && s.activePower !== 'dominance' && s.activePower !== 'ghost') {
+          for (const ac of w.acidClouds) {
+            if (Math.hypot(s.x - ac.x, s.y - ac.y) < ac.r) {
+              s.mass = Math.max(100, s.mass - 0.15)
+              if (w.frame % 10 === 0) {
+                emitWorldParticles(s.x, s.y, '#a3e635', 1)
+              }
+              break
+            }
+          }
+        }
+
+        // Armored Vaults (hit to crack -> jackpot explosion!)
+        for (let vi = 0; vi < w.armoredVaults.length; vi++) {
+          const av = w.armoredVaults[vi]
+          const vRes = resolveCircularBumperBounce({
+            x: s.x,
+            y: s.y,
+            angle: s.angle,
+            centerX: av.x,
+            centerY: av.y,
+            obstacleRadius: av.r,
+            headRadius: headR,
+          })
+          if (vRes.bounced) {
+            s.x = vRes.x
+            s.y = vRes.y
+            s.angle = vRes.angle
+            s.targetAngle = vRes.angle
+            s.wallBounceTicks = 10
+            const dmg = s.boost || s.activePower === 'dominance' || s.shieldCharges > 0 ? 2 : 1
+            av.hp -= dmg
+            av.hitFlashTicks = 10
+            emitWorldParticles(vRes.impactX, vRes.impactY, '#fbbf24', 12, 'star')
+            if (av.hp <= 0) {
+              snakeSfx.vaultBreak()
+              emitShockwave(av.x, av.y, 340, '#fbbf24', 6)
+              emitWorldParticles(av.x, av.y, '#facc15', 28, 'coin')
+              s.score += 180
+              for (let gj = 0; gj < 4; gj++) {
+                const ang = (gj / 4) * Math.PI * 2 + 0.3
+                w.bonusGems.push({
+                  id: w.nextId++,
+                  x: av.x + Math.cos(ang) * 72,
+                  y: av.y + Math.sin(ang) * 72,
+                  r: 36,
+                  icon: '💎',
+                  label: '+45 COFRE',
+                  massValue: 45,
+                  scoreValue: 140,
+                  multiBonus: 2,
+                  phase: gj,
+                })
+              }
+              if (powersEnabledInRoom) {
+                w.powerCapsules.push({
+                  id: w.nextId++,
+                  powerId: pickRandomPower(powerPool),
+                  x: av.x,
+                  y: av.y,
+                  r: 40,
+                  phase: 0,
+                })
+              }
+              if (s.isLocal) {
+                triggerEventFlash({
+                  headline: '🏦 COFRE BLINDADO ARROMBADO!',
+                  subline: 'Chuva de Gemas Mega e Cápsula de Poder liberada!',
+                  icon: '🏦',
+                  color: '#fbbf24',
+                })
+              }
+              pushKillFeed(`🏦 ${s.name} arrombou um Cofre Blindado!`, '#fbbf24')
+              const nextPt = randomArenaPoint(Math.max(420, w.stormRadius - 360))
+              w.armoredVaults[vi] = {
+                ...av,
+                x: nextPt.x,
+                y: nextPt.y,
+                hp: av.maxHp,
+                hitFlashTicks: 0,
+              }
+            } else if (s.isLocal) {
+              snakeSfx.vaultHit()
+            }
+          }
+        }
+
+        // Trail Bombs collision
+        for (let bi = w.trailBombs.length - 1; bi >= 0; bi--) {
+          const tb = w.trailBombs[bi]
+          if (tb.ownerId === s.id) continue
+          if (modeMeta.friendlyFireOff && s.team && tb.ownerTeam && s.team === tb.ownerTeam) continue
+          if (
+            room.mode === 'batalha_turmas' &&
+            normalizeSnakeTurma(s.turma) &&
+            normalizeSnakeTurma(s.turma) === normalizeSnakeTurma(tb.ownerTurma)
+          ) {
+            continue
+          }
+          if (Math.hypot(tb.x - s.x, tb.y - s.y) < headR + tb.r) {
+            w.trailBombs.splice(bi, 1)
+            emitShockwave(tb.x, tb.y, 180, '#fb7185', 4.5)
+            emitWorldParticles(tb.x, tb.y, '#fb7185', 22)
+            if (s.spawnShieldTicks > 0 || s.shieldCharges > 0 || s.activePower === 'dominance' || s.activePower === 'ghost') {
+              if (s.shieldCharges > 0) {
+                s.shieldCharges -= 1
+                if (s.shieldCharges === 0 && s.activePower === 'shield') {
+                  s.activePower = null
+                  s.powerTicks = 0
+                }
+              }
+              if (s.isLocal) snakeSfx.shieldBlock()
+            } else {
+              const bombOwner = allSimSnakes.find(sn => sn.id === tb.ownerId)
+              if (bombOwner) bombOwner.score += 40
+              const blastLoss = Math.min(25, Math.max(0, s.mass - 105))
+              s.mass -= blastLoss
+              s.shockedTicks = 35
+              for (let lo = 0; lo < 4; lo++) {
+                const ang = (lo / 4) * Math.PI * 2
+                w.orbs.push({
+                  id: w.nextId++,
+                  x: tb.x + Math.cos(ang) * 32,
+                  y: tb.y + Math.sin(ang) * 32,
+                  r: 12,
+                  color: '#fb7185',
+                  value: 11,
+                  isLoot: true,
+                  phase: lo,
+                })
+              }
+              if (s.isLocal) {
+                snakeSfx.bombDetonate()
+                pushToast({
+                  headline: '💣 Micro-bomba detonada!',
+                  detail: `-${Math.round(blastLoss)} massa e atordoamento breve.`,
+                  icon: '💣',
+                  color: '#fb7185',
+                })
+              }
+            }
+          }
+        }
+      }
+
+      // Prune despawned holographic clones so they don't accumulate across uses
+      for (let bi = w.bots.length - 1; bi >= 0; bi--) {
+        const b = w.bots[bi]
+        if (b.isClone && !b.alive) {
+          w.bots.splice(bi, 1)
+        }
+      }
+
+      // Prune expired remote players (>4.5s) and interpolate smoothly at 60fps
+      const now = Date.now()
+      const remoteSnakeEntities: SnakeEntity[] = []
+      for (const [rid, rState] of w.remotePlayers.entries()) {
+        if (now - rState.lastSeen > 4500) {
+          w.remotePlayers.delete(rid)
+          continue
+        }
+        const pk = rState.packet
+        // Smoothly interpolate toward latest packet + dead-reckon slightly along heading
+        rState.x += (pk.x - rState.x) * 0.38
+        rState.y += (pk.y - rState.y) * 0.38
+        rState.angle = pk.angle
+        if (
+          rState.path.length === 0 ||
+          Math.hypot(rState.x - rState.path[0].x, rState.y - rState.path[0].y) >= 1.5
+        ) {
+          rState.path.unshift({ x: rState.x, y: rState.y })
+          if (rState.path.length > 1800) rState.path.length = 1800
+        }
+        const remoteTeam = pk.team as SnakeTeamColor | undefined
+        const teamSkin =
+          room.mode === 'equipes' && remoteTeam && remoteTeam in SNAKE_TEAM_META
+            ? SNAKE_SKINS.find(s => s.id === SNAKE_TEAM_META[remoteTeam].preferredSkinId)
+            : null
+        const rSkin = teamSkin || SNAKE_SKINS.find(s => s.id === pk.cosmetics?.skinId) || SNAKE_SKINS[0]
+        remoteSnakeEntities.push({
+          id: pk.id,
+          name: pk.name,
+          level: pk.level || 1,
+          turma: pk.turma,
+          team: pk.team,
+          isBot: false,
+          isLocal: false,
+          isCrownedLeader: pk.id === maxLeaderId,
+          skin: rSkin,
+          cosmetics: pk.cosmetics || cosmetics,
+          avatarUrl: pk.avatarUrl,
+          x: rState.x,
+          y: rState.y,
+          angle: rState.angle,
+          targetAngle: rState.angle,
+          mass: pk.mass,
+          alive: pk.alive,
+          respawnTicks: 0,
+          spawnShieldTicks: 0,
+          boost: pk.boost,
+          padBoostTicks: 0,
+          path: rState.path,
+          gulpWave: 0,
+          blinkSeed: 5,
+          kills: pk.kills,
+          regicides: 0,
+          deaths: 0,
+          score: pk.score,
+          maxMass: pk.mass,
+          maxWidthScale: getSnakeWidthScale(pk.mass),
+          multi: 1,
+          multiTicks: 0,
+          heldPower: null,
+          activePower: pk.activePower,
+          powerTicks: 0,
+          shieldCharges: 0,
+          secondChanceArmed: false,
+          phoenixArmed: false,
+          frozenTicks: pk.frozen ? 10 : 0,
+        })
+      }
+
+      // Snake-to-Snake Collisions (local+bots AND local against real remote players!)
+      const isFriendlyPair = (a: SnakeEntity, b: SnakeEntity) => {
+        if (modeMeta.friendlyFireOff && a.team && b.team && a.team === b.team) return true
+        if (room.mode === 'batalha_turmas') {
+          const tA = normalizeSnakeTurma(a.turma)
+          const tB = normalizeSnakeTurma(b.turma)
+          if (tA && tB && tA === tB) return true
+        }
+        return false
+      }
+
+      const simAndRemoteBodies = [...allSimSnakes, ...remoteSnakeEntities]
+      for (const rs of remoteSnakeEntities) {
+        if (rs.alive && !snakeLayouts.has(rs.id)) {
+          snakeLayouts.set(rs.id, getSnakeSegments(rs))
+        }
+      }
+
+      // Apply active remote PvP power fields onto localSnake so multiplayer opponents' powers work in real time
+      for (const rs of remoteSnakeEntities) {
+        if (!rs.alive) {
+          w.seenRemoteFreezeIds.delete(rs.id)
+          continue
+        }
+        if (rs.activePower !== 'freeze') {
+          w.seenRemoteFreezeIds.delete(rs.id)
+        }
+        if (!w.localSnake.alive || !rs.activePower) continue
+        if (rs.activePower === 'freeze' && !w.seenRemoteFreezeIds.has(rs.id)) {
+          w.seenRemoteFreezeIds.add(rs.id)
+          const frozen = applyFreezeWave({
+            caster: rs,
+            targets: [w.localSnake],
+            radius: SNAKE_POWER_RADII.freezeLocal,
+            durationTicks: 360,
+            friendlyFireOff: modeMeta.friendlyFireOff,
+            isTurmaMode: room.mode === 'batalha_turmas',
+            normalizeTurma: normalizeSnakeTurma,
+          })
+          emitShockwave(rs.x, rs.y, SNAKE_POWER_RADII.freezeLocal, '#7dd3fc', 5)
+          if (frozen > 0) {
+            emitWorldParticles(w.localSnake.x, w.localSnake.y, '#7dd3fc', 14, 'crystal')
+          }
+        } else if (rs.activePower === 'black_hole') {
+          applyBlackHolePull({
+            caster: rs,
+            targets: [w.localSnake],
+            stormRadius: w.stormRadius,
+            friendlyFireOff: modeMeta.friendlyFireOff,
+            isTurmaMode: room.mode === 'batalha_turmas',
+            normalizeTurma: normalizeSnakeTurma,
+          })
+        } else if (rs.activePower === 'chrono_field') {
+          applyChronoFieldSlow({
+            caster: rs,
+            targets: [w.localSnake],
+            friendlyFireOff: modeMeta.friendlyFireOff,
+            isTurmaMode: room.mode === 'batalha_turmas',
+            normalizeTurma: normalizeSnakeTurma,
+          })
+        } else if (rs.activePower === 'hurricane') {
+          applyHurricanePush({
+            caster: rs,
+            targets: [w.localSnake],
+            stormRadius: w.stormRadius,
+            friendlyFireOff: modeMeta.friendlyFireOff,
+            isTurmaMode: room.mode === 'batalha_turmas',
+            normalizeTurma: normalizeSnakeTurma,
+          })
+        } else if (rs.activePower === 'vampire_bite') {
+          applyVampireSiphon({
+            caster: rs,
+            targets: [w.localSnake],
+            friendlyFireOff: modeMeta.friendlyFireOff,
+            isTurmaMode: room.mode === 'batalha_turmas',
+            normalizeTurma: normalizeSnakeTurma,
+            outBeams: w.vampireBeams,
+          })
+        } else if (rs.activePower === 'prism_wall' && w.frame % 6 === 0 && rs.path.length > 18 && w.prismSegments.length < 200) {
+          const headClearIdx = Math.min(
+            rs.path.length - 1,
+            Math.max(18, Math.round(getSnakeWidthRadius(rs.mass) * 1.2))
+          )
+          const pt = rs.path[headClearIdx]
+          w.prismSegments.push({
+            id: w.nextId++,
+            ownerId: rs.id,
+            ownerTeam: rs.team,
+            ownerTurma: rs.turma,
+            x: pt.x,
+            y: pt.y,
+            r: Math.max(14, getSnakeWidthRadius(rs.mass) * 0.78),
+            ttlTicks: 210,
+            maxTtlTicks: 210,
+            color: '#2dd4bf',
+          })
+        } else if (rs.activePower === 'bomb_trail' && w.frame % 75 === 0 && rs.path.length > 24 && w.trailBombs.length < 24) {
+          const layout = snakeLayouts.get(rs.id)
+          const tailPt =
+            layout && layout.segs.length > 4
+              ? layout.segs[layout.segs.length - 1]
+              : rs.path[Math.min(rs.path.length - 1, Math.max(28, Math.floor(rs.path.length * 0.65)))]
+          w.trailBombs.push({
+            id: w.nextId++,
+            ownerId: rs.id,
+            ownerTeam: rs.team,
+            ownerTurma: rs.turma,
+            x: tailPt.x,
+            y: tailPt.y,
+            r: 22,
+            ttlTicks: 360,
+            color: '#fb7185',
+            phase: Math.random() * Math.PI * 2,
+          })
+        } else if (
+          rs.activePower === 'lightning_dash' &&
+          w.frame % 115 === 0 &&
+          w.localSnake.spawnShieldTicks === 0 &&
+          w.localSnake.activePower !== 'dominance' &&
+          w.localSnake.activePower !== 'ghost' &&
+          !isFriendlySnakePair(rs, w.localSnake, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+          Math.hypot(w.localSnake.x - rs.x, w.localSnake.y - rs.y) < SNAKE_POWER_RADII.lightningDashShock &&
+          (w.localSnake.shockedTicks || 0) === 0
+        ) {
+          w.localSnake.shockedTicks = 75
+          w.localSnake.frozenTicks = Math.max(w.localSnake.frozenTicks, 45)
+          w.localSnake.mass = Math.max(100, w.localSnake.mass - Math.min(18, Math.max(0, w.localSnake.mass - 100)))
+          emitWorldParticles(w.localSnake.x, w.localSnake.y, '#fde047', 10, 'bolt')
+        }
+      }
+      for (const a of allSimSnakes) {
+        if (!a.alive || a.spawnShieldTicks > 0 || a.activePower === 'ghost' || a.isClone) continue
+        const aLayout = snakeLayouts.get(a.id) || getSnakeSegments(a)
+        const aHeadR = a.isLocal ? aLayout.r * 0.68 : aLayout.r * 0.86
+
+        // Bots collide against local+bots; Local snake ALSO collides against real remote players!
+        const candidateTargets = a.isLocal ? simAndRemoteBodies : allSimSnakes
+        for (const b of candidateTargets) {
+          if (!b.alive || a.id === b.id) continue
+          if (b.activePower === 'ghost' || b.isClone) continue
+          if (isFriendlyPair(a, b)) continue
+
+          const bLayout = snakeLayouts.get(b.id) || getSnakeSegments(b)
+          // Quick bounding reject
+          if (Math.hypot(a.x - b.x, a.y - b.y) > bLayout.segs.length * bLayout.r * 0.7 + 160) continue
+
+          const hitDist = a.isLocal ? aHeadR + bLayout.r * 0.72 : aHeadR + bLayout.r * 0.84
+          let hit = false
+          for (let si = 1; si < bLayout.segs.length; si += 2) {
+            const seg = bLayout.segs[si]
+            if (Math.hypot(a.x - seg.x, a.y - seg.y) < hitDist) {
+              hit = true
+              break
+            }
+          }
+          // Head-to-head tiebreaker (fair towards human player vs bots!)
+          if (!hit && Math.hypot(a.x - b.x, a.y - b.y) < aHeadR + bLayout.r * 0.76) {
+            if (a.isLocal && b.isBot) {
+              if (a.mass < b.mass * 0.78) hit = true
+            } else if (a.isBot && b.isLocal) {
+              if (a.mass <= b.mass * 1.15) hit = true
+            } else if (
+              a.mass < b.mass * 0.92 ||
+              (Math.abs(a.mass - b.mass) <= b.mass * 0.08 && a.id < b.id)
+            ) {
+              hit = true
+            }
+          }
+          // Near-Miss dopamine reward! Boosting close to enemy body without colliding
+          if (!hit && a.isLocal && a.boost && w.nearMissCooldownTicks === 0) {
+            const nearDist = hitDist + 30
+            for (let si = 1; si < bLayout.segs.length; si += 4) {
+              const seg = bLayout.segs[si]
+              const d = Math.hypot(a.x - seg.x, a.y - seg.y)
+              if (d >= hitDist && d < nearDist) {
+                w.nearMissCooldownTicks = 270
+                a.score += 35
+                if (w.turboCooldownTicks === 0) w.turboEnergy = Math.min(100, w.turboEnergy + 18)
+                snakeSfx.nearMiss()
+                emitWorldParticles(a.x, a.y, '#38bdf8', 10, 'bolt')
+                triggerEventFlash({
+                  headline: '⚡ RASPÃO ÉPICO!',
+                  subline: '+35 pts & +18% de Turbo recuperado',
+                  icon: '⚡',
+                  color: '#38bdf8',
+                })
+                break
+              }
+            }
+          }
+          if (hit) {
+            handleElimination(a, b)
+            break
+          }
+        }
+
+        // Prism Wall barrier collisions
+        if (a.alive && a.spawnShieldTicks === 0 && w.prismSegments.length > 0) {
+          for (let pi = 0; pi < w.prismSegments.length; pi++) {
+            const ps = w.prismSegments[pi]
+            if (ps.ownerId === a.id) continue
+            if (modeMeta.friendlyFireOff && a.team && ps.ownerTeam && a.team === ps.ownerTeam) continue
+            if (
+              room.mode === 'batalha_turmas' &&
+              normalizeSnakeTurma(a.turma) &&
+              normalizeSnakeTurma(a.turma) === normalizeSnakeTurma(ps.ownerTurma)
+            ) {
+              continue
+            }
+            if (Math.hypot(a.x - ps.x, a.y - ps.y) < aHeadR + ps.r * 0.8) {
+              const ownerSnake = allSimSnakes.find(sn => sn.id === ps.ownerId) || null
+              handleElimination(a, ownerSnake, 'colidiu na Barreira Prisma!')
+              break
+            }
+          }
+        }
+      }
+
+      // Broadcast local state at 20Hz
+      if (w.frame % 3 === 0 && !player.isStaffSpectator) {
+        realtimeRef.current?.broadcastState({
+          id: w.localSnake.id,
+          name: w.localSnake.name,
+          level: w.localSnake.level,
+          turma: w.localSnake.turma,
+          team: w.localSnake.team,
+          avatarUrl: w.localSnake.avatarUrl,
+          cosmetics,
+          x: Math.round(w.localSnake.x),
+          y: Math.round(w.localSnake.y),
+          angle: Number(w.localSnake.angle.toFixed(2)),
+          mass: Math.round(w.localSnake.mass),
+          boost: w.localSnake.boost,
+          alive: w.localSnake.alive,
+          kills: w.localSnake.kills,
+          score: Math.round(w.localSnake.score),
+          activePower: w.localSnake.activePower,
+          frozen: w.localSnake.frozenTicks > 0,
+          ts: Date.now(),
+        })
+      }
+
+      // Update world + screen-space particles
+      for (const p of w.particles) {
+        if (!p.active) continue
+        p.x += p.vx
+        p.y += p.vy
+        p.life -= p.decay
+        if (p.life <= 0) p.active = false
+      }
+      for (const sp of w.screenParticles) {
+        if (!sp.active) continue
+        sp.x += sp.vx
+        sp.y += sp.vy
+        sp.life -= sp.decay
+        if (sp.life <= 0) sp.active = false
+      }
+
+      // Smooth camera tracking (follows local snake or top alive rival/bot when spectating)
+      const followSnake =
+        (w.localSnake.alive ? w.localSnake : null) ||
+        remoteSnakeEntities.find(r => r.alive) ||
+        w.bots.find(b => b.id === w.spectateTargetId && b.alive) ||
+        w.bots.find(b => b.alive) ||
+        w.localSnake
+      w.camX += (followSnake.x - w.camX) * 0.14
+      w.camY += (followSnake.y - w.camY) * 0.14
+      const desiredZoom = getSnakeCameraZoom(followSnake.mass, Boolean(followSnake.boost))
+      w.camZoom += (desiredZoom - w.camZoom) * 0.05
+      latestRemoteSnakes = remoteSnakeEntities
+      latestRemoteSnakesRef.current = remoteSnakeEntities
+
+      // Update React HUD every ~6 frames (~10Hz — smooth countdown bar & zero React jank)
+      if (w.frame % 6 === 0) {
+        const racers = [
+          ...(player.isStaffSpectator ? [] : [w.localSnake]),
+          ...w.bots.filter(b => !b.isClone && !b.isGoldenPinata),
+          ...remoteSnakeEntities,
+        ].sort((a, b) => (room.mode === 'contra_tempo' ? b.score - a.score : b.mass - a.mass))
+        const myRank = Math.max(1, racers.findIndex(r => r.id === w.localSnake.id) + 1)
+
+        setLeaderboard(
+          racers.slice(0, 5).map(r => ({
+            id: r.id,
+            name: r.name,
+            level: r.level,
+            mass: Math.round(r.mass),
+            kills: r.kills,
+            isLocal: r.id === w.localSnake.id,
+            team: r.team,
+            turretColor: r.skin.c1,
+          }))
+        )
+
+        if (modeMeta.teamBased) {
+          const standings = buildTeamStandings(room.mode, racers, w.localSnake)
+          setTeamBoard(
+            standings.slice(0, 4).map(st => ({
+              label: st.label,
+              score: st.score,
+              kills: st.kills,
+              color: st.color,
+            }))
+          )
+        }
+
+        setHudState(prev => ({
+          ...prev,
+          mass: Math.round(w.localSnake.mass),
+          score: Math.round(w.localSnake.score),
+          widthScale: getSnakeWidthScale(w.localSnake.mass),
+          kills: w.localSnake.kills,
+          regicides: w.localSnake.regicides,
+          timeLeftSec,
+          elapsedSec,
+          stormPct: Math.max(18, Math.round((w.stormRadius / arenaWorldRadius) * 100)),
+          rank: myRank,
+          totalRacers: racers.length,
+          turboEnergy: Math.round(w.turboEnergy),
+          turboCooldownSec: Number((w.turboCooldownTicks / 60).toFixed(1)),
+          isBoosting: w.localSnake.boost,
+          activePower: w.localSnake.activePower,
+          powerRemainingMs: Math.round((w.localSnake.powerTicks / 60) * 1000),
+          alive: w.localSnake.alive,
+          spectatingName: !w.localSnake.alive ? followSnake.name : '',
+          weatherId: w.weatherId,
+          weatherRemainingSec:
+            w.weatherId !== 'normal' ? Math.max(0, Math.ceil((w.weatherEndFrame - w.frame) / 60)) : 0,
+          killStreak: w.localSnake.killStreak || 0,
+        }))
+      }
+    }
+
+    const rafLoop = (nowTs: number) => {
+      const wBefore = worldRef.current
+      if (!wBefore || wBefore.finished) {
+        rafIdRef.current = 0
+        return
+      }
+
+      const elapsed = Math.min(80, Math.max(0, nowTs - lastFrameTime))
+      lastFrameTime = nowTs
+
+      if (introCountdownRef.current) {
+        accumulator = 0
+        wBefore.frame += 1
+      } else {
+        accumulator += elapsed
+
+        let substeps = 0
+        while (accumulator >= FIXED_STEP_MS && substeps < 4) {
+          simulateTick()
+          if (worldRef.current?.finished) break
+          accumulator -= FIXED_STEP_MS
+          substeps += 1
+        }
+        if (substeps === 4 && accumulator > FIXED_STEP_MS) {
+          accumulator = 0
+        }
+      }
+
+      const w = worldRef.current
+      if (w) {
+        renderSnakeArena({
+          ctx,
+          miniCtx,
+          hexPattern,
+          width: window.innerWidth,
+          height: window.innerHeight,
+          camX: w.camX,
+          camY: w.camY,
+          camZoom: w.camZoom,
+          worldRadius: arenaWorldRadius,
+          stormRadius: w.stormRadius,
+          frame: w.frame,
+          localSnake: w.localSnake,
+          remoteSnakes: [...w.bots, ...latestRemoteSnakes],
+          orbs: w.orbs,
+          bonusGems: w.bonusGems,
+          powerCapsules: w.powerCapsules,
+          mysteryBoxes: w.mysteryBoxes,
+          boostPads: w.boostPads,
+          wormholes: w.wormholes,
+          mines: w.mines,
+          megaCore: w.megaCore,
+          megaCores: w.megaCores,
+          frenzyZone: w.frenzyZone,
+          hyperLanes: w.hyperLanes,
+          bumperPillars: w.bumperPillars,
+          acidClouds: w.acidClouds,
+          armoredVaults: w.armoredVaults,
+          trailBombs: w.trailBombs,
+          prismSegments: w.prismSegments,
+          heartLoots: w.heartLoots,
+          vampireBeams: w.vampireBeams,
+          shockwaveRings: w.shockwaveRings,
+          weatherId: w.weatherId,
+          particles: w.particles,
+          screenParticles: w.screenParticles,
+          localBoosting: w.localSnake.boost,
+          showRivalCompass: room.mode === 'duelo_1v1',
+        })
+      }
+
+      if (w && !w.finished) {
+        rafIdRef.current = requestAnimationFrame(rafLoop)
+      } else {
+        rafIdRef.current = 0
+      }
+    }
+
+    rafIdRef.current = requestAnimationFrame(rafLoop)
+
+    return () => {
+      if (rafIdRef.current) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = 0
+      }
+      canvas.removeEventListener('mousemove', onMouseMove)
+      canvas.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('resize', resize)
+      realtimeRef.current?.disconnect()
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+      if (crateTimerRef.current) clearTimeout(crateTimerRef.current)
+    }
+  }, [activatePowerNow, botDifficulty, botProfile, cosmetics, finalizeMatch, matchDurationSec, modeMeta.friendlyFireOff, modeMeta.teamBased, player, powerPool, pushKillFeed, pushToast, room, triggerEventFlash])
+
+  // Virtual Joystick pointer handlers
+  const handleJoystickMove = (clientX: number, clientY: number) => {
+    const el = joystickBaseRef.current
+    const w = worldRef.current
+    if (!el || !w) return
+    const rect = el.getBoundingClientRect()
+    const cx = rect.left + rect.width / 2
+    const cy = rect.top + rect.height / 2
+    const dx = clientX - cx
+    const dy = clientY - cy
+    const maxR = 42
+    const dist = Math.hypot(dx, dy)
+    const clamped = Math.min(maxR, dist)
+    const ang = Math.atan2(dy, dx)
+    setJoyOffset({ x: Math.cos(ang) * clamped, y: Math.sin(ang) * clamped })
+    if (dist > 6) {
+      w.pointerActive = false
+      w.localSnake.targetAngle = ang
+    }
+  }
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60)
+    const s = sec % 60
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  }
+
+  const turboOverheated = hudState.turboCooldownSec > 0
+  const turboRingPct = turboOverheated
+    ? Math.max(0, 100 - (hudState.turboCooldownSec / 6) * 100)
+    : hudState.turboEnergy
+  const turboCircumference = 2 * Math.PI * 30
+  const turboDashOffset = turboCircumference * (1 - turboRingPct / 100)
+
+  const isTimedMode = room.mode !== 'sobrevivencia'
+  const clockSeconds = isTimedMode ? hudState.timeLeftSec : hudState.elapsedSec
+  const isFinalCountdown = isTimedMode && hudState.timeLeftSec <= 30
+  const isWarningCountdown = isTimedMode && hudState.timeLeftSec <= 60 && hudState.timeLeftSec > 30
+  const timerProgressPct = isTimedMode
+    ? Math.max(0, Math.min(100, (hudState.timeLeftSec / Math.max(1, matchDurationSec)) * 100))
+    : hudState.stormPct
+
+  const clockAccentBorder = isFinalCountdown
+    ? 'border-rose-400/65 shadow-[0_14px_38px_-10px_rgba(244,63,94,0.6),inset_0_1px_0_rgba(255,255,255,0.16)]'
+    : isWarningCountdown
+      ? 'border-amber-400/50 shadow-[0_14px_38px_-10px_rgba(245,158,11,0.45),inset_0_1px_0_rgba(255,255,255,0.16)]'
+      : 'border-cyan-400/35 shadow-[0_14px_38px_-10px_rgba(6,182,212,0.45),inset_0_1px_0_rgba(255,255,255,0.16)]'
+  const clockDotClass = isFinalCountdown
+    ? 'bg-rose-400 shadow-[0_0_10px_rgba(251,113,133,0.9)] motion-safe:animate-pulse'
+    : isWarningCountdown
+      ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.85)]'
+      : 'bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.85)]'
+  const clockTextClass = isFinalCountdown
+    ? 'text-rose-100 drop-shadow-[0_0_14px_rgba(244,63,94,0.6)]'
+    : isWarningCountdown
+      ? 'text-amber-100 drop-shadow-[0_0_14px_rgba(245,158,11,0.5)]'
+      : 'text-white drop-shadow-[0_0_14px_rgba(34,211,238,0.5)]'
+  const clockBarClass = isFinalCountdown
+    ? 'bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300'
+    : isWarningCountdown
+      ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
+      : 'bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-400'
+
+  const handleLeaveClick = () => {
+    if (player.isStaffSpectator) {
+      handleLeaveRoomOnly()
+    } else {
+      setLeaveConfirmOpen(true)
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        'relative w-full h-[100dvh] overflow-hidden bg-slate-950 select-none',
+        matchFinished ? 'touch-auto' : 'touch-none'
+      )}
+    >
+      {/* Main 60FPS Arena Canvas */}
+      <canvas
+        ref={canvasRef}
+        onContextMenu={e => e.preventDefault()}
+        className="block w-full h-full cursor-crosshair touch-none"
+      />
+
+      {/* Full-screen Power Cinematics + Modern Simplified Power HUD */}
+      <SnakePowerCinematicOverlay
+        activePower={hudState.activePower}
+        powerRemainingMs={hudState.powerRemainingMs}
+        powerActivationSeq={powerActivationSeq}
+        toast={powerToast}
+        localBoosting={hudState.isBoosting}
+        weatherId={hudState.weatherId}
+        weatherRemainingSec={hudState.weatherRemainingSec}
+        weatherSeq={weatherSeq}
+        killStreak={hudState.killStreak}
+        eventFlash={eventFlash}
+      />
+
+      {/* Full-Screen Cinematic Pre-Match Countdown (3 · 2 · 1 · VAI!) */}
+      <SnakeStartCountdownCinematic
+        active={introCountdownActive && !matchFinished}
+        modeMeta={modeMeta}
+        roomTitle={room.title}
+        roomCode={room.code}
+        botCount={effectiveBotCount}
+        botDifficultyLabel={SNAKE_BOT_DIFFICULTIES[botDifficulty]?.label}
+        powersEnabled={powersEnabledInRoom}
+        powerPool={powerPool}
+        player={player}
+        cosmetics={cosmetics}
+        onComplete={handleIntroCountdownComplete}
+      />
+
+      {/* Unified Non-Overlapping Responsive Top HUD */}
+      <div
+        className={cn(
+          'fixed inset-x-0 top-0 z-30 pointer-events-none px-2.5 pt-[max(0.625rem,env(safe-area-inset-top,0px))] md:px-4 md:pt-3.5 transition-opacity duration-300',
+          introCountdownActive && 'opacity-0'
+        )}
+      >
+        <div className="mx-auto w-full grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,264px)_1fr_minmax(0,220px)] lg:grid-cols-[minmax(0,340px)_1fr_minmax(0,256px)] items-start gap-2 md:gap-3">
+          {/* MOBILE ROW 1 (< md): Unified Command Bar (Identity + Clock + Controls) */}
+          <div className="col-span-full md:hidden pointer-events-auto relative overflow-hidden rounded-2xl bg-slate-950/88 backdrop-blur-2xl border border-white/15 px-2.5 py-2 shadow-[0_14px_34px_-10px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.14)]">
+            <div
+              aria-hidden="true"
+              className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-cyan-400/80 via-violet-400/70 to-fuchsia-400/70"
+            />
+            <div className="flex items-center justify-between gap-2">
+              {/* Left: Avatar + Name + Level/Rank Badges */}
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <div className="shrink-0 rounded-full p-0.5 bg-gradient-to-br from-cyan-400/70 via-sky-500/45 to-violet-500/70 shadow-[0_0_12px_rgba(34,211,238,0.25)]">
+                  <AvatarComposer
+                    avatarUrl={player.avatarUrl || '/play/avatars/default-impacto.png'}
+                    backgroundUrl={player.backgroundUrl}
+                    borderUrl={player.borderUrl}
+                    size="sm"
+                    className="w-8 h-8"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-xs font-black text-white truncate tracking-tight leading-tight">
+                    {player.displayName}
+                  </h2>
+                  <div className="mt-0.5 flex items-center gap-1 flex-wrap">
+                    <span className="inline-flex items-center rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[9px] font-black px-1.5 py-0.5 leading-none">
+                      Nv.{player.level}
+                    </span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center rounded-md px-1.5 py-0.5 text-[9px] font-black tabular-nums leading-none border',
+                        hudState.rank === 1
+                          ? 'bg-amber-400/20 text-amber-200 border-amber-300/45'
+                          : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35'
+                      )}
+                    >
+                      #{hudState.rank}/{hudState.totalRacers}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Center: Compact Match Clock */}
+              <div
+                role="timer"
+                aria-live="off"
+                aria-label={isTimedMode ? `Tempo restante ${formatTimer(clockSeconds)}` : `Tempo decorrido ${formatTimer(clockSeconds)}`}
+                className={cn(
+                  'relative shrink-0 overflow-hidden rounded-xl bg-slate-900/90 border px-2.5 py-1.5 transition-colors duration-300',
+                  clockAccentBorder
+                )}
+              >
+                <div className="flex items-center gap-1.5">
+                  <span aria-hidden="true" className={cn('w-1.5 h-1.5 rounded-full shrink-0', clockDotClass)} />
+                  <Clock
+                    size={13}
+                    aria-hidden="true"
+                    className={cn(
+                      'hidden min-[380px]:block shrink-0',
+                      isFinalCountdown ? 'text-rose-300' : isWarningCountdown ? 'text-amber-300' : 'text-cyan-300'
+                    )}
+                  />
+                  <span className={cn('text-sm min-[400px]:text-base font-black tracking-[0.04em] tabular-nums leading-none', clockTextClass)}>
+                    {formatTimer(clockSeconds)}
+                  </span>
+                </div>
+                <div aria-hidden="true" className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/10">
+                  <div className={cn('h-full transition-[width] duration-300 ease-linear', clockBarClass)} style={{ width: `${timerProgressPct}%` }} />
+                </div>
+              </div>
+
+              {/* Right: Audio & Exit Controls */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={mutedToggle}
+                  aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+                  className="relative w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition after:content-[''] after:absolute after:-inset-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                >
+                  {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLeaveClick}
+                  aria-label="Sair da sala"
+                  title="Sair da sala (a sala e o tempo continuam ativos)"
+                  className="relative w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 rounded-xl bg-rose-500/18 hover:bg-rose-500/32 border border-rose-400/35 text-rose-200 flex items-center justify-center cursor-pointer transition after:content-[''] after:absolute after:-inset-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+                >
+                  <LogOut size={16} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* LEFT COLUMN (Mobile Row 2 Left | Desktop Col 1 Row 1): Player Telemetry + Kill Feed */}
+          <div className="col-start-1 row-start-2 md:row-start-1 flex flex-col gap-1.5 md:gap-2 min-w-0">
+            <article
+              aria-label="Painel de status do jogador"
+              className="pointer-events-auto relative overflow-hidden rounded-2xl bg-slate-950/84 backdrop-blur-2xl border border-white/15 p-2 md:p-3 shadow-[0_18px_42px_-12px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.14)]"
+            >
+              {/* Subtle luminous top accent edge */}
+              <div
+                aria-hidden="true"
+                className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-cyan-400/80 via-violet-400/70 to-fuchsia-400/70"
+              />
+
+              {/* Desktop Identity Header (hidden on mobile because Row 1 Command Bar displays it) */}
+              <header className="hidden md:flex items-center gap-2.5 mb-2.5 pb-2.5 border-b border-white/10">
+                <div className="shrink-0 rounded-full p-0.5 bg-gradient-to-br from-cyan-400/70 via-sky-500/45 to-violet-500/70 shadow-[0_0_16px_rgba(34,211,238,0.28)]">
+                  <AvatarComposer
+                    avatarUrl={player.avatarUrl || '/play/avatars/default-impacto.png'}
+                    backgroundUrl={player.backgroundUrl}
+                    borderUrl={player.borderUrl}
+                    size="sm"
+                    className="w-11 h-11"
+                  />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-sm font-black text-white truncate tracking-tight leading-tight">
+                    {player.displayName}
+                  </h2>
+                  <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                    <span className="inline-flex items-center rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[10px] font-black px-1.5 py-0.5 leading-none shadow-sm">
+                      Nv.{player.level}
+                    </span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums leading-none border',
+                        hudState.rank === 1
+                          ? 'bg-amber-400/20 text-amber-200 border-amber-300/45'
+                          : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35'
+                      )}
+                    >
+                      #{hudState.rank}/{hudState.totalRacers}
+                    </span>
+                    {player.turma && (
+                      <span className="hidden lg:inline-flex items-center rounded-md bg-white/[0.06] border border-white/10 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 leading-none truncate max-w-[92px]">
+                        {player.turma}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={mutedToggle}
+                    aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+                    className="w-8 h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                  >
+                    {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleLeaveClick}
+                    aria-label="Sair da sala"
+                    title="Sair da sala (a sala e o tempo continuam ativos)"
+                    className="w-8 h-8 rounded-xl bg-rose-500/18 hover:bg-rose-500/32 border border-rose-400/35 text-rose-200 flex items-center justify-center cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+                  >
+                    <LogOut size={15} />
+                  </button>
+                </div>
+              </header>
+
+              {/* Mobile Compact Mode & Status Row */}
+              <div className="flex md:hidden items-center justify-between gap-1.5 mb-1.5 pb-1.5 border-b border-white/10">
+                <span className="inline-flex items-center gap-1 text-[10px] font-black text-slate-200 truncate min-w-0">
+                  <span aria-hidden="true">{modeMeta.emoji}</span>
+                  <span className="truncate">{modeMeta.name}</span>
+                </span>
+                {room.mode === 'sobrevivencia' ? (
+                  <span className="inline-flex items-center rounded-md bg-amber-500/18 border border-amber-400/35 px-1.5 py-0.5 text-[9px] font-black text-amber-200 tabular-nums shrink-0">
+                    ZONA {hudState.stormPct}%
+                  </span>
+                ) : room.mode === 'contra_tempo' && isFinalCountdown ? (
+                  <span className="inline-flex items-center rounded-md bg-rose-500/25 border border-rose-400/50 px-1.5 py-0.5 text-[9px] font-black text-rose-100 tracking-wider shrink-0">
+                    FRENESI 2×
+                  </span>
+                ) : room.code ? (
+                  <span className="inline-flex items-center rounded-md bg-amber-400/12 border border-amber-300/30 px-1.5 py-0.5 text-[9px] font-black text-amber-200 tabular-nums shrink-0">
+                    PIN {room.code}
+                  </span>
+                ) : null}
+              </div>
+
+              {/* 3-Metric Telemetry Grid */}
+              <dl className="grid grid-cols-3 gap-1 md:gap-1.5">
+                <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-1.5 py-1 md:px-2.5 md:py-1.5 min-w-0">
+                  <dt className="text-[8px] min-[400px]:text-[9px] font-black uppercase tracking-wider md:tracking-widest text-slate-400 truncate">
+                    Massa
+                  </dt>
+                  <dd className="mt-0.5 text-xs min-[400px]:text-sm font-black text-cyan-300 tabular-nums leading-tight truncate">
+                    {hudState.mass}
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-1.5 py-1 md:px-2.5 md:py-1.5 min-w-0">
+                  <dt className="text-[8px] min-[400px]:text-[9px] font-black uppercase tracking-wider md:tracking-widest text-slate-400 truncate">
+                    Largura
+                  </dt>
+                  <dd className="mt-0.5 text-xs min-[400px]:text-sm font-black text-violet-300 tabular-nums leading-tight truncate">
+                    {hudState.widthScale.toFixed(1)}×
+                  </dd>
+                </div>
+                <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-1.5 py-1 md:px-2.5 md:py-1.5 min-w-0">
+                  <dt className="text-[8px] min-[400px]:text-[9px] font-black uppercase tracking-wider md:tracking-widest text-slate-400 truncate">
+                    Abates
+                  </dt>
+                  <dd className="mt-0.5 text-xs min-[400px]:text-sm font-black text-rose-300 tabular-nums leading-tight flex items-center gap-1 truncate">
+                    <Swords size={11} aria-hidden="true" className="shrink-0" />
+                    <span>{hudState.kills}</span>
+                  </dd>
+                </div>
+              </dl>
+            </article>
+
+            {/* Kill-Feed (strictly bounded inside left column so it never overlaps leaderboard) */}
+            {killFeed.length > 0 && (
+              <div className="flex flex-col gap-1 pointer-events-none min-w-0">
+                {killFeed.map((kf, idx) => (
+                  <div
+                    key={kf.id}
+                    className={cn(
+                      'rounded-xl bg-slate-950/78 backdrop-blur-xl border border-white/10 px-2 py-1 md:px-2.5 md:py-1.5 text-[10px] font-bold text-slate-100 w-full truncate shadow-lg',
+                      idx >= 2 && 'hidden md:block'
+                    )}
+                    style={{ borderLeft: `3px solid ${kf.color}` }}
+                  >
+                    {kf.text}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* DESKTOP ONLY CENTER CLOCK (md+ Col 2) */}
+          <div
+            role="timer"
+            aria-live="off"
+            aria-label={isTimedMode ? `Tempo restante ${formatTimer(clockSeconds)}` : `Tempo decorrido ${formatTimer(clockSeconds)}`}
+            className="hidden md:flex md:col-start-2 md:row-start-1 md:justify-self-center pointer-events-none flex-col items-center"
+          >
+            <div
+              className={cn(
+                'relative overflow-hidden rounded-2xl bg-slate-950/88 backdrop-blur-2xl border px-4 py-2 shadow-2xl transition-colors duration-300',
+                clockAccentBorder
+              )}
+            >
+              <div className="flex items-center gap-3">
+                <span className="hidden lg:inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] border border-white/10 px-2.5 py-1 text-[11px] font-black text-slate-100 shrink-0">
+                  <span aria-hidden="true">{modeMeta.emoji}</span>
+                  <span>{modeMeta.name}</span>
+                </span>
+
+                <div className="flex items-center gap-2 px-0.5">
+                  <span aria-hidden="true" className={cn('w-2 h-2 rounded-full shrink-0', clockDotClass)} />
+                  <Clock
+                    size={16}
+                    aria-hidden="true"
+                    className={cn(
+                      'shrink-0',
+                      isFinalCountdown ? 'text-rose-300' : isWarningCountdown ? 'text-amber-300' : 'text-cyan-300'
+                    )}
+                  />
+                  <span className={cn('text-2xl font-black tracking-[0.06em] tabular-nums leading-none', clockTextClass)}>
+                    {formatTimer(clockSeconds)}
+                  </span>
+                </div>
+
+                {room.mode === 'sobrevivencia' ? (
+                  <span className="inline-flex items-center rounded-xl bg-amber-500/15 border border-amber-400/35 px-2 py-1 text-[10px] font-black text-amber-200 tabular-nums shrink-0">
+                    ZONA {hudState.stormPct}%
+                  </span>
+                ) : room.mode === 'contra_tempo' && isFinalCountdown ? (
+                  <span className="inline-flex items-center rounded-xl bg-rose-500/25 border border-rose-400/50 px-2 py-1 text-[10px] font-black text-rose-100 tracking-wider shrink-0">
+                    FRENESI 2×
+                  </span>
+                ) : room.code ? (
+                  <span className="inline-flex items-center rounded-xl bg-amber-400/12 border border-amber-300/30 px-2 py-1 text-[10px] font-black text-amber-200 tabular-nums shrink-0">
+                    PIN {room.code}
+                  </span>
+                ) : null}
+              </div>
+
+              <div aria-hidden="true" className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white/10">
+                <div className={cn('h-full transition-[width] duration-300 ease-linear', clockBarClass)} style={{ width: `${timerProgressPct}%` }} />
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT COLUMN (Mobile Row 2 Right | Desktop Col 3 Row 1): Leaderboard + Minimap */}
+          <div className="col-start-2 row-start-2 md:col-start-3 md:row-start-1 md:justify-self-end flex flex-col items-end gap-2 md:gap-2.5 min-w-0">
+            <div className="pointer-events-auto w-[158px] min-[390px]:w-[178px] min-[430px]:w-[194px] md:w-full rounded-2xl bg-slate-950/84 backdrop-blur-2xl border border-white/15 p-2 md:p-3 shadow-[0_18px_42px_-12px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.14)] space-y-1.5">
+              <div className="flex items-center justify-between gap-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                <span className="flex items-center gap-1 min-w-0 truncate">
+                  <Crown size={12} className="text-amber-300 shrink-0" aria-hidden="true" />
+                  <span className="truncate md:hidden">Ranking</span>
+                  <span className="hidden md:inline truncate">Ranking Arena</span>
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="text-emerald-300 tabular-nums">
+                    {hudState.onlinePeers} <span className="hidden md:inline">online</span>
+                    <span className="md:hidden">on</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileLeaderboardExpanded(v => !v)}
+                    aria-expanded={mobileLeaderboardExpanded}
+                    aria-label={mobileLeaderboardExpanded ? 'Mostrar menos posições no ranking' : 'Expandir ranking completo'}
+                    className="relative md:hidden w-7 h-7 -my-1 -mr-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition after:content-[''] after:absolute after:-inset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                  >
+                    {mobileLeaderboardExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                {leaderboard.map((entry, idx) => (
+                  <div
+                    key={entry.id}
+                    className={cn(
+                      'items-center justify-between gap-1.5 md:gap-2 rounded-lg px-1.5 py-0.5 md:px-2 md:py-1 text-[11px]',
+                      idx >= 3 && !mobileLeaderboardExpanded ? 'hidden md:flex' : 'flex',
+                      entry.isLocal
+                        ? 'bg-cyan-500/20 border border-cyan-400/40 text-white font-black'
+                        : 'text-slate-200'
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-3.5 md:w-4 text-[10px] font-black text-slate-400 tabular-nums shrink-0">
+                        {idx === 0 ? '👑' : `${idx + 1}.`}
+                      </span>
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ background: entry.turretColor }}
+                      />
+                      <span className="truncate">{entry.name}</span>
+                      <span className="hidden md:inline text-[9px] font-black text-amber-300/90 shrink-0">
+                        Nv.{entry.level}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 md:gap-1.5 shrink-0 tabular-nums text-[10px]">
+                      <span
+                        className={cn(
+                          'text-rose-300 font-bold',
+                          mobileLeaderboardExpanded ? 'inline' : 'hidden md:inline'
+                        )}
+                      >
+                        {entry.kills}⚔
+                      </span>
+                      <span className="font-black text-cyan-200">{entry.mass}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {teamBoard.length > 0 && (
+                <div className="pt-1.5 border-t border-white/10 space-y-1">
+                  <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">Placar Coletivo</div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {teamBoard.map(tb => (
+                      <div
+                        key={tb.label}
+                        className="rounded-lg bg-white/5 border border-white/10 px-1.5 py-0.5 md:px-2 md:py-1 text-[9px] md:text-[10px] flex items-center justify-between gap-1"
+                      >
+                        <span className="font-bold text-slate-200 truncate">{tb.label}</span>
+                        <span className="font-black text-cyan-300 tabular-nums shrink-0">{tb.score}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Circular Radar Minimap (single mounted canvas across all viewports) */}
+            <div className="relative rounded-full p-1 bg-slate-950/84 backdrop-blur-xl border border-white/15 shadow-[0_12px_28px_-8px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.12)]">
+              <canvas
+                ref={miniCanvasRef}
+                width={104}
+                height={104}
+                className="block rounded-full w-[76px] h-[76px] min-[400px]:w-[84px] min-[400px]:h-[84px] md:w-[104px] md:h-[104px]"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-Left: Touch Analog Joystick */}
+      {!player.isStaffSpectator && !introCountdownActive && (
+        <div
+          ref={joystickBaseRef}
+          onPointerDown={e => {
+            ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+            handleJoystickMove(e.clientX, e.clientY)
+          }}
+          onPointerMove={e => {
+            if (e.buttons > 0) handleJoystickMove(e.clientX, e.clientY)
+          }}
+          onPointerUp={() => setJoyOffset({ x: 0, y: 0 })}
+          onPointerCancel={() => setJoyOffset({ x: 0, y: 0 })}
+          className="fixed bottom-[max(1rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] left-[max(1rem,env(safe-area-inset-left,0px))] md:bottom-5 md:left-5 z-30 w-24 h-24 rounded-full bg-slate-950/45 border border-white/15 backdrop-blur-md flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+        >
+          <div
+            className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-400 to-indigo-500 shadow-[0_0_20px_rgba(34,211,238,0.5)] border border-white/40 transition-transform duration-75"
+            style={{ transform: `translate(${joyOffset.x}px, ${joyOffset.y}px)` }}
+          />
+        </div>
+      )}
+
+      {/* Bottom-Right: Strategic Turbo Button with 6s Cooldown Ring */}
+      {!player.isStaffSpectator && !matchFinished && !introCountdownActive && (
+        <div className="fixed bottom-[max(1rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] right-[max(1rem,env(safe-area-inset-right,0px))] md:bottom-5 md:right-5 z-30 flex items-end gap-3">
+          <button
+            type="button"
+            aria-label={
+              turboOverheated && hudState.activePower !== 'turbo'
+                ? `Turbo em recarga (${hudState.turboCooldownSec} segundos)`
+                : 'Ativar turbo'
+            }
+            disabled={turboOverheated && hudState.activePower !== 'turbo'}
+            onPointerDown={() => {
+              if (worldRef.current) worldRef.current.turboRequested = true
+            }}
+            onPointerUp={() => {
+              if (worldRef.current) worldRef.current.turboRequested = false
+            }}
+            onPointerLeave={() => {
+              if (worldRef.current) worldRef.current.turboRequested = false
+            }}
+            onPointerCancel={() => {
+              if (worldRef.current) worldRef.current.turboRequested = false
+            }}
+            className={cn(
+              'relative w-20 h-20 rounded-full flex flex-col items-center justify-center shadow-2xl cursor-pointer touch-none select-none transition-transform active:scale-95',
+              turboOverheated && hudState.activePower !== 'turbo'
+                ? 'bg-slate-900/90 border border-rose-400/50 cursor-not-allowed'
+                : hudState.isBoosting
+                  ? 'bg-cyan-500/35 border border-cyan-300 shadow-[0_0_32px_rgba(34,211,238,0.65)] scale-105'
+                  : 'bg-slate-950/82 border border-cyan-400/45 hover:bg-slate-900'
+            )}
+          >
+            <svg aria-hidden="true" className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 72 72">
+              <circle cx="36" cy="36" r="30" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="4.5" />
+              <circle
+                cx="36"
+                cy="36"
+                r="30"
+                fill="none"
+                stroke={turboOverheated ? '#fb7185' : hudState.activePower === 'turbo' ? '#f472b6' : '#22d3ee'}
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                strokeDasharray={turboCircumference}
+                strokeDashoffset={turboDashOffset}
+              />
+            </svg>
+            <Zap
+              size={22}
+              aria-hidden="true"
+              className={cn(
+                turboOverheated ? 'text-rose-300' : 'text-cyan-300',
+                hudState.isBoosting && 'animate-pulse'
+              )}
+            />
+            <span className="text-[10px] font-black text-white tabular-nums mt-0.5">
+              {hudState.activePower === 'turbo'
+                ? 'INFINITO'
+                : turboOverheated
+                  ? `${hudState.turboCooldownSec}s`
+                  : `${hudState.turboEnergy}%`}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Spectator / Staff Camera Chip */}
+      {(player.isStaffSpectator || (!hudState.alive && !matchFinished)) && (
+        <div className="fixed bottom-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-slate-950/90 border border-amber-400/45 px-4 py-2 text-xs font-black text-amber-200 shadow-xl whitespace-nowrap max-w-[calc(100vw-2rem)]">
+          <span className="truncate">👁️ Acompanhando: {hudState.spectatingName || 'Arena ao Vivo'}</span>
+          {survivalEliminatedRank !== null && !player.isStaffSpectator && (
+            <button
+              type="button"
+              onClick={() =>
+                void finalizeMatch({
+                  isWinner: false,
+                  finalRank: survivalEliminatedRank,
+                  closeRoom: false,
+                  reason: 'survival_end',
+                })
+              }
+              className="rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 px-2.5 py-0.5 text-[10px] font-black cursor-pointer shrink-0"
+            >
+              Ver Resultado
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Leave Early Confirmation Overlay (keeps room & timer running on server!) */}
+      <AnimatePresence>
+        {leaveConfirmOpen && !matchFinished && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.94, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 10 }}
+              className="w-full max-w-sm rounded-3xl bg-slate-950/95 border border-white/15 p-5 shadow-2xl space-y-4 text-center"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/18 border border-amber-400/40 text-amber-300 flex items-center justify-center mx-auto">
+                <LogOut size={22} />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-black text-white play-display">Sair da sala agora?</h2>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  A sala continuará aberta com o cronômetro rodando para os demais jogadores até o tempo encerrar.
+                </p>
+              </div>
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setLeaveConfirmOpen(false)}
+                  className="flex-1 rounded-2xl bg-white/10 hover:bg-white/18 border border-white/15 py-2.5 px-3 text-xs font-black text-white cursor-pointer transition"
+                >
+                  Continuar Jogando
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLeaveRoomOnly}
+                  className="flex-1 rounded-2xl bg-rose-500 hover:bg-rose-400 py-2.5 px-3 text-xs font-black text-white cursor-pointer transition"
+                >
+                  Sair p/ Lobby
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Ultra-Modern Full-Screen Match Finish Cinematic & Final Debrief */}
+      {matchFinished && (
+        <SnakeMatchFinishCinematic
+          open={matchFinished}
+          modeMeta={modeMeta}
+          player={player}
+          cosmetics={cosmetics}
+          summary={
+            finishResult?.summary ||
+            draftSummary || {
+              roomId: room.id,
+              mode: room.mode,
+              finalScore: hudState.score,
+              maxMass: hudState.mass,
+              maxWidthScale: hudState.widthScale,
+              eliminations: hudState.kills,
+              regicides: hudState.regicides,
+              deaths: 0,
+              bonusGemsEaten: 0,
+              megaCoresEaten: 0,
+              mysteryBoxesOpened: 0,
+              powersUsedCount: 0,
+              powersUsed: [],
+              durationSeconds: matchDurationSec,
+              finalRank: hudState.rank,
+              isWinner: false,
+            }
+          }
+          xpAwarded={finishResult?.xpAwarded || 0}
+          coinsAwarded={finishResult?.coinsAwarded || 0}
+          leveledUp={finishResult?.leveledUp}
+          oldLevel={finishResult?.oldLevel}
+          newLevel={finishResult?.newLevel}
+          submittingFinish={submittingFinish}
+          rewardsLoaded={Boolean(finishResult) || Boolean(player.isStaffSpectator || player.isGuardianReadOnly)}
+          startingPlayAgain={startingPlayAgain}
+          finalLeaderboard={finalLeaderboard}
+          teamStandings={finalTeamStandings}
+          crateEligible={Boolean(finishResult?.crateEligible)}
+          crateTier={finishResult?.crateTier || null}
+          crateClaimedReward={crateClaimedPayload}
+          onOpenCrate={() => {
+            crateAutoOpenedRef.current = true
+            setShowCrateModal(true)
+          }}
+          onPlayAgain={() => void handlePlayAgain()}
+          onBackToLobby={() => router.push(lobbyHref)}
+        />
+      )}
+
+      {/* Snake End-of-Match Reward Crate Roulette Modal (same system as Quiz!) */}
+      {matchFinished &&
+        finishResult?.crateEligible &&
+        !player.isStaffSpectator &&
+        !player.isGuardianReadOnly && (
+          <RewardCrateModal
+            open={showCrateModal}
+            source="snake"
+            matchId={finishResult.crateMatchId || room.id}
+            onClose={() => setShowCrateModal(false)}
+            onRewardClaimed={payload => setCrateClaimedPayload(payload)}
+          />
+        )}
+
+      {/* Achievement Celebration */}
+      <RewardAchievementCinematic
+        payload={celebrationPayload}
+        onDismiss={() => {
+          setCelebrationPayload(null)
+          if (
+            finishResult?.crateEligible &&
+            !player.isStaffSpectator &&
+            !player.isGuardianReadOnly &&
+            !crateAutoOpenedRef.current
+          ) {
+            crateAutoOpenedRef.current = true
+            setShowCrateModal(true)
+          }
+        }}
+      />
+    </div>
+  )
+}

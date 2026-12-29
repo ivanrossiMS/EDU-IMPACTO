@@ -5,6 +5,8 @@ import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { getLevelProgress } from '@/lib/impacto-play/rewards'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getPlaySidebarBadgeCounts } from '@/lib/impacto-play/sidebarBadges'
+import { getPlayerSnakeStats } from '@/lib/impacto-play/snake/snakeStatsServer'
+import { getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -78,16 +80,21 @@ export async function GET(request: Request) {
 
     let profile: any = null
     let levelProgress: any = null
+    let totalWins: number | null = null
 
     if (includeHud && !actor.isStaff) {
-      const { data: existingProf } = await sb
-        .from('play_profiles')
-        .select('*')
-        .eq('player_id', actor.playerId)
-        .maybeSingle()
+      const [{ data: existingProf }, snakeStats] = await Promise.all([
+        sb
+          .from('play_profiles')
+          .select('*')
+          .eq('player_id', actor.playerId)
+          .maybeSingle(),
+        getPlayerSnakeStats(sb, actor.playerId),
+      ])
 
       profile = existingProf || (await ensurePlayProfile(actor))
       levelProgress = getLevelProgress(profile?.xp || 0)
+      totalWins = getTotalCompetitiveWins(profile?.duel_wins, snakeStats.wins)
     }
 
     return NextResponse.json(
@@ -100,7 +107,7 @@ export async function GET(request: Request) {
         displayName: actor.displayName,
         alunoId: actor.alunoId || actor.playerId,
         ...counts,
-        ...(includeHud ? { profile, levelProgress } : {}),
+        ...(includeHud ? { profile, levelProgress, totalWins } : {}),
       },
       { headers: NO_CACHE_HEADERS }
     )

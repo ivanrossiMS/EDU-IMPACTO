@@ -8,9 +8,13 @@ import {
   ArrowRight,
   BarChart3,
   Calendar,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Crown,
   Flame,
+  Gem,
   Gift,
   Globe,
   History,
@@ -22,17 +26,21 @@ import {
   Target,
   Trophy,
   Users,
+  Zap,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import { PlayPaginationBar } from '@/components/impacto-play/PlayPaginationBar'
 import { HistoryStatsDashboard } from '@/components/impacto-play/history/HistoryStatsDashboard'
 import { RewardCratesHistoryView } from '@/components/impacto-play/history/RewardCratesHistoryView'
 import type {
+  SnakeDetailedStats,
   UnifiedHistoryListItem,
   UnifiedHistoryMode,
   UnifiedHistoryStats,
 } from '@/lib/impacto-play/unifiedHistory'
+import { SNAKE_MODES, SNAKE_POWERS, type SnakePowerId } from '@/lib/impacto-play/snake/types'
 import { PLAY_POWERS, PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
@@ -41,9 +49,11 @@ interface UnifiedHistoryPanelProps {
 }
 
 type HistoryTopTab = 'matches' | 'stats' | 'crates'
+type HistoryGameFilter = 'all' | 'quiz' | 'snake'
 
-const MODE_FILTERS: Array<{ id: 'all' | UnifiedHistoryMode; label: string; emoji: string }> = [
-  { id: 'all', label: 'Todos os Modos', emoji: '✨' },
+const HISTORY_PAGE_SIZE = 15
+
+const QUIZ_MODE_FILTERS: Array<{ id: UnifiedHistoryMode; label: string; emoji: string }> = [
   { id: 'solo', label: 'Treino Solo', emoji: '⚡' },
   { id: 'challenge', label: 'Duelos 1v1', emoji: '⚔️' },
   { id: '1v1', label: 'Sala 1v1', emoji: '🎮' },
@@ -125,7 +135,114 @@ function formatDateTimePt(iso: string): string {
   }
 }
 
+function formatSnakeDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  return rem > 0 ? `${m}m ${rem}s` : `${m}m`
+}
+
+function getSnakeOutcomeBadge(item: UnifiedHistoryListItem) {
+  const rank = Math.max(1, item.snakeMeta?.finalRank || 1)
+  if (item.outcome === 'victory' || rank === 1) {
+    return {
+      label: '🏆 1º Lugar • Vitória',
+      cls: 'bg-amber-500/20 border-amber-400/50 text-amber-200',
+    }
+  }
+  if (rank === 2) {
+    return {
+      label: '🥈 2º Lugar • Pódio',
+      cls: 'bg-cyan-500/18 border-cyan-400/45 text-cyan-200',
+    }
+  }
+  if (rank === 3) {
+    return {
+      label: '🥉 3º Lugar • Pódio',
+      cls: 'bg-orange-500/18 border-orange-400/45 text-orange-200',
+    }
+  }
+  return {
+    label: `🐍 #${rank} na Arena`,
+    cls: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200',
+  }
+}
+
+function getSnakePlacementMeta(finalRank: number) {
+  const rank = Math.max(1, Math.round(finalRank || 1))
+  if (rank === 1) {
+    return {
+      rank,
+      subtitle: 'Campeão da Arena',
+      rankLabel: '1º Lugar',
+      emoji: '🏆',
+      containerCls:
+        'bg-gradient-to-r from-amber-500/20 via-yellow-500/10 to-emerald-500/12 border-amber-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_28px_-14px_rgba(245,158,11,0.55)]',
+      iconBoxCls:
+        'bg-amber-400/20 border-amber-300/50 text-amber-200 shadow-[0_0_16px_-4px_rgba(251,191,36,0.55)]',
+      statusDotCls: 'bg-amber-300',
+      titleCls: 'text-amber-50',
+      subtitleCls: 'text-amber-200/85',
+      rankBadgeCls:
+        'bg-gradient-to-r from-amber-400/30 to-yellow-400/20 border-amber-300/60 text-amber-100 shadow-[0_0_18px_-6px_rgba(251,191,36,0.65)]',
+    }
+  }
+  if (rank === 2) {
+    return {
+      rank,
+      subtitle: 'Pódio da Arena',
+      rankLabel: '2º Lugar',
+      emoji: '🥈',
+      containerCls:
+        'bg-gradient-to-r from-cyan-500/18 via-sky-500/10 to-indigo-500/10 border-cyan-400/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_10px_28px_-14px_rgba(34,211,238,0.45)]',
+      iconBoxCls:
+        'bg-cyan-400/20 border-cyan-300/45 text-cyan-200 shadow-[0_0_14px_-4px_rgba(34,211,238,0.5)]',
+      statusDotCls: 'bg-cyan-300',
+      titleCls: 'text-cyan-50',
+      subtitleCls: 'text-cyan-200/85',
+      rankBadgeCls:
+        'bg-gradient-to-r from-cyan-400/25 to-sky-400/15 border-cyan-300/55 text-cyan-100 shadow-[0_0_16px_-6px_rgba(34,211,238,0.55)]',
+    }
+  }
+  if (rank === 3) {
+    return {
+      rank,
+      subtitle: 'Pódio da Arena',
+      rankLabel: '3º Lugar',
+      emoji: '🥉',
+      containerCls:
+        'bg-gradient-to-r from-orange-500/18 via-amber-500/10 to-rose-500/10 border-orange-400/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_10px_28px_-14px_rgba(251,146,60,0.45)]',
+      iconBoxCls:
+        'bg-orange-400/20 border-orange-300/45 text-orange-200 shadow-[0_0_14px_-4px_rgba(251,146,60,0.5)]',
+      statusDotCls: 'bg-orange-300',
+      titleCls: 'text-orange-50',
+      subtitleCls: 'text-orange-200/85',
+      rankBadgeCls:
+        'bg-gradient-to-r from-orange-400/25 to-amber-400/15 border-orange-300/55 text-orange-100 shadow-[0_0_16px_-6px_rgba(251,146,60,0.55)]',
+    }
+  }
+  return {
+    rank,
+    subtitle: 'Colocação final',
+    rankLabel: `${rank}º Lugar`,
+    emoji: '🏅',
+    containerCls:
+      'bg-gradient-to-r from-emerald-500/16 via-teal-500/10 to-slate-900/75 border-emerald-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_10px_26px_-14px_rgba(16,185,129,0.45)]',
+    iconBoxCls:
+      'bg-emerald-400/18 border-emerald-300/40 text-emerald-200 shadow-[0_0_14px_-4px_rgba(16,185,129,0.45)]',
+    statusDotCls: 'bg-emerald-400',
+    titleCls: 'text-white',
+    subtitleCls: 'text-emerald-200/80',
+    rankBadgeCls:
+      'bg-gradient-to-r from-emerald-400/22 to-teal-400/15 border-emerald-300/45 text-emerald-100 shadow-[0_0_16px_-6px_rgba(16,185,129,0.5)]',
+  }
+}
+
 function getOutcomeBadge(item: UnifiedHistoryListItem, isGuardian: boolean) {
+  if (item.gameId === 'snake' && item.snakeMeta) {
+    return getSnakeOutcomeBadge(item)
+  }
   if (item.isStaffRoomView) {
     return {
       label: '✅ Sala Encerrada',
@@ -189,7 +306,9 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   const { withPlayContext } = usePlayContextParams()
 
   const [items, setItems] = useState<UnifiedHistoryListItem[]>([])
+  const [totalUnfiltered, setTotalUnfiltered] = useState(0)
   const [stats, setStats] = useState<UnifiedHistoryStats>(EMPTY_STATS)
+  const [snakeDetailedStats, setSnakeDetailedStats] = useState<SnakeDetailedStats | null>(null)
   const [actorInfo, setActorInfo] = useState<{
     playerId: string
     actorRole: 'student' | 'guardian' | 'teacher' | 'admin'
@@ -200,11 +319,14 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   } | null>(null)
 
   const [activeTab, setActiveTab] = useState<HistoryTopTab>('matches')
-  const [modeFilter, setModeFilter] = useState<'all' | UnifiedHistoryMode>('all')
+  const [gameFilter, setGameFilter] = useState<HistoryGameFilter>('all')
+  const [modeFilter, setModeFilter] = useState<string>('all')
   const [staffScope, setStaffScope] = useState<'all' | 'mine'>('mine')
+  const [currentPage, setCurrentPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const listTopRef = useRef<HTMLDivElement | null>(null)
 
   const tabRefs = useRef<Record<HistoryTopTab, HTMLButtonElement | null>>({
     matches: null,
@@ -220,6 +342,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
 
       try {
         const params = new URLSearchParams()
+        if (gameFilter !== 'all') params.set('game', gameFilter)
         if (modeFilter !== 'all') params.set('mode', modeFilter)
         if (staffScope === 'mine') params.set('scope', 'mine')
 
@@ -230,8 +353,13 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
         const json = await res.json()
         if (!res.ok) throw new Error(json.error || 'Erro ao carregar histórico.')
 
-        setItems(Array.isArray(json.items) ? json.items : [])
+        const nextItems = Array.isArray(json.items) ? json.items : []
+        setItems(nextItems)
+        setTotalUnfiltered(
+          typeof json.totalUnfiltered === 'number' ? json.totalUnfiltered : nextItems.length
+        )
         if (json.stats) setStats(json.stats)
+        if (json.snakeDetailedStats) setSnakeDetailedStats(json.snakeDetailedStats)
         if (json.actor) setActorInfo(json.actor)
       } catch (err: any) {
         setErrorMsg(err?.message || 'Não foi possível carregar o histórico.')
@@ -240,25 +368,113 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
         setRefreshing(false)
       }
     },
-    [alunoId, modeFilter, staffScope, withPlayContext]
+    [alunoId, gameFilter, modeFilter, staffScope, withPlayContext]
   )
 
   useEffect(() => {
     void loadHistory()
   }, [loadHistory])
 
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [alunoId, gameFilter, modeFilter, staffScope])
+
+  const totalPages = Math.max(1, Math.ceil(items.length / HISTORY_PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, currentPage), totalPages)
+  const pageStartIdx = (safePage - 1) * HISTORY_PAGE_SIZE
+  const paginatedItems = useMemo(
+    () => items.slice(pageStartIdx, pageStartIdx + HISTORY_PAGE_SIZE),
+    [items, pageStartIdx]
+  )
+  const rangeStart = items.length === 0 ? 0 : pageStartIdx + 1
+  const rangeEnd = Math.min(items.length, pageStartIdx + HISTORY_PAGE_SIZE)
+
+  const handlePageChange = useCallback(
+    (nextPage: number, opts?: { scrollToTop?: boolean }) => {
+      const clamped = Math.min(Math.max(1, nextPage), totalPages)
+      setCurrentPage(clamped)
+      if (opts?.scrollToTop !== false && listTopRef.current) {
+        requestAnimationFrame(() => {
+          listTopRef.current?.scrollIntoView({
+            behavior: reducedMotion ? 'auto' : 'smooth',
+            block: 'start',
+          })
+        })
+      }
+    },
+    [totalPages, reducedMotion]
+  )
+
   const isStaff = Boolean(actorInfo?.isStaff)
   const isGuardian = Boolean(actorInfo?.isGuardianReadOnly)
   const linkedStudents = actorInfo?.linkedStudents || []
-  const visibleModeFilters = useMemo(
-    () =>
+
+  const snakeModeCountMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const sm of snakeDetailedStats?.modeBreakdown || []) {
+      map.set(sm.mode, sm.matches)
+    }
+    return map
+  }, [snakeDetailedStats])
+
+  const snakeMatchesCount = snakeDetailedStats?.matchesPlayed || 0
+  const combinedMatchesCount = stats.totalMatches + snakeMatchesCount
+  const combinedWinsCount = stats.winsCount + (snakeDetailedStats?.wins || 0)
+
+  const modeFilterOptions = useMemo(() => {
+    const quizList = (
       isStaff
-        ? MODE_FILTERS.filter(f => f.id === 'all' || f.id === 'classroom' || f.id === '1v1' || f.id === '2v2').map(
-            f => (f.id === 'all' ? { ...f, label: 'Todas as Salas' } : f)
-          )
-        : MODE_FILTERS,
-    [isStaff]
-  )
+        ? QUIZ_MODE_FILTERS.filter(f => f.id === 'classroom' || f.id === '1v1' || f.id === '2v2')
+        : QUIZ_MODE_FILTERS
+    ).map(f => ({
+      id: f.id as string,
+      label: f.label,
+      emoji: f.emoji,
+      count: stats.modeBreakdown[f.id]?.count || 0,
+    }))
+
+    if (gameFilter === 'quiz') {
+      return [
+        { id: 'all', label: isStaff ? 'Todas as Salas' : 'Todos do Quiz', emoji: '⚡', count: stats.totalMatches },
+        ...quizList,
+      ]
+    }
+
+    if (gameFilter === 'snake') {
+      return [
+        { id: 'all', label: 'Todos do Snake', emoji: '🐍', count: snakeMatchesCount },
+        ...SNAKE_MODES.map(sm => ({
+          id: sm.id,
+          label: sm.name,
+          emoji: sm.emoji,
+          count: snakeModeCountMap.get(sm.id) || 0,
+        })),
+      ]
+    }
+
+    // All games: show Quiz modes + played Snake modes
+    const playedSnakeModes = SNAKE_MODES.filter(sm => (snakeModeCountMap.get(sm.id) || 0) > 0).map(sm => ({
+      id: sm.id,
+      label: `Snake ${sm.name}`,
+      emoji: sm.emoji,
+      count: snakeModeCountMap.get(sm.id) || 0,
+    }))
+
+    return [
+      { id: 'all', label: isStaff ? 'Todas as Salas' : 'Todos os Modos', emoji: '✨', count: totalUnfiltered || combinedMatchesCount },
+      ...quizList,
+      ...playedSnakeModes,
+    ]
+  }, [
+    combinedMatchesCount,
+    gameFilter,
+    isStaff,
+    snakeMatchesCount,
+    snakeModeCountMap,
+    stats.modeBreakdown,
+    stats.totalMatches,
+    totalUnfiltered,
+  ])
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const order: HistoryTopTab[] = ['matches', 'stats', 'crates']
@@ -285,34 +501,20 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
       return withPlayContext(`/impacto-play/historico/${item.id}?${qs.toString()}`, alunoId)
     }
 
-    if (item.sourceType === 'duel') {
-      if (item.mode === 'solo') {
-        return withPlayContext('/impacto-play/solo', alunoId)
-      }
+    if (item.sourceType === 'duel' && item.mode !== 'solo') {
       return withPlayContext(`/impacto-play/duelos/${item.id}`, alunoId)
     }
 
     return withPlayContext(`/impacto-play/historico/${item.id}?${qs.toString()}`, alunoId)
   }
 
-  const hasActiveFilters = modeFilter !== 'all'
+  const hasActiveFilters = modeFilter !== 'all' || gameFilter !== 'all'
 
   const clearFilters = () => {
     playSfx.click()
+    setGameFilter('all')
     setModeFilter('all')
   }
-
-  const modeCounts = useMemo(
-    () => ({
-      all: stats.totalMatches,
-      solo: stats.modeBreakdown.solo.count,
-      challenge: stats.modeBreakdown.challenge.count,
-      '1v1': stats.modeBreakdown['1v1'].count,
-      '2v2': stats.modeBreakdown['2v2'].count,
-      classroom: stats.modeBreakdown.classroom.count,
-    }),
-    [stats]
-  )
 
   const staffSummary = useMemo(() => {
     const roomsWithStudents = items.filter(i => Number(i.participantCount || 0) > 0)
@@ -323,209 +525,259 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
     )
     const avgAccuracyPct =
       totalParticipants > 0 ? Math.round(weightedAccSum / totalParticipants) : 0
-    const avgParticipantsPerRoom =
-      roomsWithStudents.length > 0
-        ? Number((totalParticipants / roomsWithStudents.length).toFixed(1))
-        : 0
 
     let topScore = 0
-    let topWinnerName = ''
-    let topRoomTitle = ''
     for (const item of roomsWithStudents) {
       const w = item.winners[0]
       const sc = Number(w?.detailedScore ?? item.detailedScore ?? 0)
-      if (sc > topScore) {
-        topScore = sc
-        topWinnerName = w?.playerName || ''
-        topRoomTitle = item.title
-      }
+      if (sc > topScore) topScore = sc
     }
 
     return {
       totalRooms: items.length,
-      classroomCount: items.filter(i => i.mode === 'classroom').length,
-      duelsCount: items.filter(i => i.mode === '1v1' || i.mode === '2v2').length,
-      roomsWithStudentsCount: roomsWithStudents.length,
       totalParticipants,
-      avgParticipantsPerRoom,
       avgAccuracyPct,
       topScore,
-      topWinnerName,
-      topRoomTitle,
     }
   }, [items])
+
+  // Single-row top KPI items tailored to active game & role
+  const topKpis = useMemo(() => {
+    if (isStaff) {
+      return [
+        {
+          label: 'Salas',
+          value: staffSummary.totalRooms.toLocaleString('pt-BR'),
+          icon: <History size={10} className="text-cyan-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-slate-100',
+        },
+        {
+          label: 'Média',
+          value: `${staffSummary.avgAccuracyPct}%`,
+          icon: <Target size={10} className="text-emerald-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-emerald-300',
+        },
+        {
+          label: 'Alunos',
+          value: staffSummary.totalParticipants.toLocaleString('pt-BR'),
+          icon: <Users size={10} className="text-amber-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-amber-300',
+        },
+        {
+          label: 'Recorde',
+          value: `${staffSummary.topScore.toLocaleString('pt-BR')}`,
+          icon: <Sparkles size={10} className="text-violet-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-violet-200',
+        },
+      ]
+    }
+
+    if (gameFilter === 'snake') {
+      const sCount = snakeDetailedStats?.matchesPlayed || 0
+      const sWins = snakeDetailedStats?.wins || 0
+      const sElims = snakeDetailedStats?.eliminationsTotal || 0
+      const sBestMass = snakeDetailedStats?.bestMass || 0
+      return [
+        {
+          label: 'Snake',
+          value: sCount.toLocaleString('pt-BR'),
+          icon: <History size={10} className="text-emerald-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-slate-100',
+        },
+        {
+          label: 'Vitórias',
+          value: sWins.toLocaleString('pt-BR'),
+          icon: <Trophy size={10} className="text-amber-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-amber-300',
+        },
+        {
+          label: 'Abates',
+          value: sElims.toLocaleString('pt-BR'),
+          icon: <Flame size={10} className="text-rose-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-rose-300',
+        },
+        {
+          label: 'Massa Máx.',
+          value: sBestMass.toLocaleString('pt-BR'),
+          icon: <Sparkles size={10} className="text-cyan-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-cyan-300',
+        },
+      ]
+    }
+
+    if (gameFilter === 'quiz') {
+      return [
+        {
+          label: 'Quiz',
+          value: stats.totalMatches.toLocaleString('pt-BR'),
+          icon: <Zap size={10} className="text-cyan-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-slate-100',
+        },
+        {
+          label: 'Acerto',
+          value: `${stats.overallAccuracyPct}%`,
+          icon: <Target size={10} className="text-emerald-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-emerald-300',
+        },
+        {
+          label: 'Vitórias',
+          value: stats.winsCount.toLocaleString('pt-BR'),
+          icon: <Trophy size={10} className="text-amber-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-amber-300',
+        },
+        {
+          label: 'Recorde',
+          value: `${stats.bestScore.toLocaleString('pt-BR')}`,
+          icon: <Sparkles size={10} className="text-violet-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-violet-200',
+        },
+      ]
+    }
+
+    // Combined All Games ('all')
+    const bestRecordDisplay =
+      stats.bestScore > 0
+        ? `${stats.bestScore.toLocaleString('pt-BR')} pts`
+        : snakeDetailedStats && snakeDetailedStats.bestMass > 0
+          ? `${snakeDetailedStats.bestMass.toLocaleString('pt-BR')}m`
+          : '0'
+
+    return [
+      {
+        label: 'Partidas',
+        value: combinedMatchesCount.toLocaleString('pt-BR'),
+        icon: <History size={10} className="text-cyan-400/80 shrink-0" aria-hidden="true" />,
+        valueCls: 'text-slate-100',
+      },
+      {
+        label: 'Acerto Quiz',
+        value: `${stats.overallAccuracyPct}%`,
+        icon: <Target size={10} className="text-emerald-400/80 shrink-0" aria-hidden="true" />,
+        valueCls: 'text-emerald-300',
+      },
+      {
+        label: 'Vitórias',
+        value: combinedWinsCount.toLocaleString('pt-BR'),
+        icon: <Trophy size={10} className="text-amber-400/80 shrink-0" aria-hidden="true" />,
+        valueCls: 'text-amber-300',
+      },
+      {
+        label: 'Recorde',
+        value: bestRecordDisplay,
+        icon: <Sparkles size={10} className="text-violet-400/80 shrink-0" aria-hidden="true" />,
+        valueCls: 'text-violet-200',
+      },
+    ]
+  }, [
+    combinedMatchesCount,
+    combinedWinsCount,
+    gameFilter,
+    isStaff,
+    snakeDetailedStats,
+    staffSummary,
+    stats.bestScore,
+    stats.overallAccuracyPct,
+    stats.totalMatches,
+    stats.winsCount,
+  ])
 
   const effectiveTab: HistoryTopTab = isStaff ? 'matches' : activeTab
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Header */}
-      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-white play-display flex items-center gap-3">
-            <span className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500/25 via-violet-500/25 to-pink-500/25 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
-              <History size={22} aria-hidden="true" />
-            </span>
-            <span>{isStaff ? 'Histórico das Salas' : 'Histórico Completo'}</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1.5 max-w-2xl">
-            {isStaff
-              ? 'Consulte salas encerradas (Arena Kahoot da Turma, 1v1 e 2v2), participantes, pontuações, estatísticas completas e revisão integral de perguntas e respostas.'
-              : isGuardian
-                ? `Resultados de todos os modos, estatísticas detalhadas e perguntas e respostas assinaladas de ${actorInfo?.displayName || 'seu filho(a)'}.`
-                : 'Todos os seus resultados do Treino Solo, Duelos 1v1, Salas Ao Vivo e Arena da Turma com estatísticas e revisão de respostas.'}
-          </p>
+      <header className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-3xl font-black text-white play-display flex items-center gap-2.5">
+              <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br from-cyan-500/25 via-violet-500/25 to-pink-500/25 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+                <History size={19} aria-hidden="true" />
+              </span>
+              <span>{isStaff ? 'Histórico das Salas' : 'Histórico Completo'}</span>
+            </h1>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+              {isStaff
+                ? 'Salas encerradas (Arena Turma, 1v1 e 2v2), participantes, estatísticas e revisão de gabaritos.'
+                : isGuardian
+                  ? `Resultados de todos os jogos e estatísticas detalhadas de ${actorInfo?.displayName || 'seu filho(a)'}.`
+                  : 'Resultados do Quiz (Solo, Duelos, Salas) e IMPACTO - Snake em um só lugar.'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isGuardian && linkedStudents.length > 1 && (
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="unified-history-student" className="sr-only">
+                  Selecionar estudante
+                </label>
+                <select
+                  id="unified-history-student"
+                  value={actorInfo?.playerId || ''}
+                  onChange={e => {
+                    const nextId = e.target.value
+                    router.push(withPlayContext('/impacto-play/historico', nextId))
+                  }}
+                  className="rounded-xl px-2.5 py-1.5 text-xs font-bold"
+                >
+                  {linkedStudents.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={refreshing || loading}
+              onClick={() => {
+                playSfx.click()
+                void loadHistory({ silent: true })
+              }}
+              className="px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw
+                size={13}
+                className={refreshing ? 'animate-spin text-cyan-300' : ''}
+                aria-hidden="true"
+              />
+              <span>Atualizar</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {isGuardian && linkedStudents.length > 1 && (
-            <div className="flex items-center gap-2">
-              <label htmlFor="unified-history-student" className="text-xs font-bold text-slate-300">
-                Aluno:
-              </label>
-              <select
-                id="unified-history-student"
-                value={actorInfo?.playerId || ''}
-                onChange={e => {
-                  const nextId = e.target.value
-                  router.push(withPlayContext('/impacto-play/historico', nextId))
-                }}
-                className="rounded-xl px-3 py-2 text-xs font-bold"
+        {/* Discreet Single-Row 4-Column Telemetry Bar */}
+        <section
+          aria-label="Resumo de desempenho"
+          className="grid grid-cols-4 divide-x divide-white/[0.07] rounded-xl bg-white/[0.025] border border-white/[0.06] py-2"
+        >
+          {topKpis.map(kpi => (
+            <div
+              key={kpi.label}
+              className="px-1.5 sm:px-3 flex flex-col items-center justify-center text-center min-w-0"
+            >
+              <span
+                className={`text-xs sm:text-base font-extrabold tabular-nums leading-tight truncate max-w-full ${kpi.valueCls}`}
               >
-                {linkedStudents.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.nome}
-                  </option>
-                ))}
-              </select>
+                {kpi.value}
+              </span>
+              <span className="text-[9px] sm:text-[10px] font-medium text-slate-400 inline-flex items-center gap-1 mt-0.5 max-w-full truncate">
+                {kpi.icon}
+                <span className="truncate">{kpi.label}</span>
+              </span>
             </div>
-          )}
-
-          <button
-            type="button"
-            disabled={refreshing || loading}
-            onClick={() => {
-              playSfx.click()
-              void loadHistory({ silent: true })
-            }}
-            className="px-4 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-100 inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
-          >
-            <RefreshCw
-              size={14}
-              className={refreshing ? 'animate-spin text-cyan-300' : ''}
-              aria-hidden="true"
-            />
-            <span>Atualizar</span>
-          </button>
-        </div>
+          ))}
+        </section>
       </header>
 
-      {/* 4 Crisp Summary KPI Cards */}
-      <section aria-label="Resumo de desempenho" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-        <motion.div
-          initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25 }}
-          className="play-card rounded-2xl p-3.5 sm:p-4 border-t-2 border-t-cyan-400/65"
-        >
-          <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-            <History size={13} className="text-cyan-300 shrink-0" aria-hidden="true" />{' '}
-            {isStaff ? 'Salas Encerradas' : 'Partidas Totais'}
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-white play-display mt-1 tabular-nums">
-            {isStaff ? staffSummary.totalRooms : stats.totalMatches}
-          </div>
-          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums">
-            {isStaff
-              ? `${staffSummary.classroomCount} Arenas • ${staffSummary.duelsCount} 1v1/2v2`
-              : `${stats.completedMatches} concluídas${stats.inProgressMatches > 0 ? ` • ${stats.inProgressMatches} em aberto` : ''}`}
-          </div>
-        </motion.div>
-
-        <motion.div
-          initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.04 }}
-          className="play-card rounded-2xl p-3.5 sm:p-4 border-t-2 border-t-emerald-400/65"
-        >
-          <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-            <Target size={13} className="text-emerald-300 shrink-0" aria-hidden="true" />{' '}
-            {isStaff ? 'Média da Turma' : 'Taxa de Acerto'}
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-emerald-300 play-display mt-1 tabular-nums">
-            {isStaff ? staffSummary.avgAccuracyPct : stats.overallAccuracyPct}%
-          </div>
-          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums truncate">
-            {isStaff
-              ? staffSummary.roomsWithStudentsCount > 0
-                ? `Em ${staffSummary.roomsWithStudentsCount} ${staffSummary.roomsWithStudentsCount === 1 ? 'sala com alunos' : 'salas com alunos'}`
-                : 'Sem respostas registradas'
-              : `${stats.totalCorrect}/${stats.totalQuestionsAnswered} questões certas`}
-          </div>
-        </motion.div>
-
-        <motion.div
-          initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.08 }}
-          className="play-card rounded-2xl p-3.5 sm:p-4 border-t-2 border-t-amber-400/65"
-        >
-          <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-            {isStaff ? (
-              <>
-                <Users size={13} className="text-amber-300 shrink-0" aria-hidden="true" /> Participações
-              </>
-            ) : (
-              <>
-                <Trophy size={13} className="text-amber-300 shrink-0" aria-hidden="true" /> Vitórias
-              </>
-            )}
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-amber-300 play-display mt-1 tabular-nums">
-            {isStaff ? staffSummary.totalParticipants : stats.winsCount}
-          </div>
-          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums truncate">
-            {isStaff
-              ? staffSummary.roomsWithStudentsCount > 0
-                ? `Média de ${staffSummary.avgParticipantsPerRoom} por sala`
-                : 'Nenhum aluno nas salas'
-              : stats.winRatePct > 0
-                ? `${stats.winRatePct}% aproveitamento`
-                : `${stats.drawsCount} empates`}
-          </div>
-        </motion.div>
-
-        <motion.div
-          initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.12 }}
-          className="play-card rounded-2xl p-3.5 sm:p-4 border-t-2 border-t-violet-400/65"
-        >
-          <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-            <Sparkles size={13} className="text-violet-300 shrink-0" aria-hidden="true" />{' '}
-            {isStaff ? 'Recorde em Sala' : 'Recorde & Combo'}
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-violet-200 play-display mt-1 tabular-nums">
-            {(isStaff ? staffSummary.topScore : stats.bestScore).toLocaleString('pt-BR')}{' '}
-            <span className="text-xs font-bold text-slate-400">pts</span>
-          </div>
-          <div className="text-[11px] text-slate-400 font-semibold mt-0.5 tabular-nums truncate">
-            {isStaff
-              ? staffSummary.topWinnerName
-                ? `🏆 ${staffSummary.topWinnerName.split(' ')[0]} • ${staffSummary.topRoomTitle}`
-                : 'Sem pontuações ainda'
-              : `🔥 ${stats.bestStreak}x combo • ⏱️ ${stats.avgTimeUsed > 0 ? `${stats.avgTimeUsed}s` : '—'}`}
-          </div>
-        </motion.div>
-      </section>
-
-      {/* Clean Top-Level View Tabs (Students & Guardians only; teachers get per-room stats on each card) */}
+      {/* Top-Level View Tabs (Students & Guardians only) */}
       {!isStaff && (
         <div
           role="tablist"
           aria-label="Visualização do Histórico"
           onKeyDown={handleTabKeyDown}
-          className="grid grid-cols-3 sm:inline-flex bg-slate-900/90 p-1.5 rounded-2xl border border-white/15 gap-1 w-full sm:w-fit"
+          className="grid grid-cols-3 sm:inline-flex bg-slate-950/75 p-1 rounded-2xl border border-white/10 gap-1 w-full sm:w-fit"
         >
           <button
             ref={el => {
@@ -540,14 +792,16 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
               playSfx.click()
               setActiveTab('matches')
             }}
-            className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+            className={`px-2.5 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap border ${
               activeTab === 'matches'
-                ? 'bg-violet-600/35 text-white'
-                : 'text-slate-300 hover:text-white'
+                ? 'bg-violet-600/30 border-violet-400/45 text-white'
+                : 'border-transparent text-slate-300 hover:text-white'
             }`}
           >
-            <History size={15} aria-hidden="true" />
-            <span>Partidas &amp; Resultados ({items.length})</span>
+            <History size={14} className="shrink-0" aria-hidden="true" />
+            <span>
+              Partidas<span className="hidden sm:inline"> &amp; Resultados</span> ({totalUnfiltered || combinedMatchesCount})
+            </span>
           </button>
 
           <button
@@ -563,14 +817,16 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
               playSfx.click()
               setActiveTab('stats')
             }}
-            className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+            className={`px-2.5 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap border ${
               activeTab === 'stats'
-                ? 'bg-cyan-600/35 text-white'
-                : 'text-slate-300 hover:text-white'
+                ? 'bg-cyan-600/25 border-cyan-400/45 text-white'
+                : 'border-transparent text-slate-300 hover:text-white'
             }`}
           >
-            <BarChart3 size={15} aria-hidden="true" />
-            <span>Estatísticas Completas</span>
+            <BarChart3 size={14} className="shrink-0" aria-hidden="true" />
+            <span>
+              Estatísticas<span className="hidden sm:inline"> Completas</span>
+            </span>
           </button>
 
           <button
@@ -586,14 +842,16 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
               playSfx.click()
               setActiveTab('crates')
             }}
-            className={`play-arena-tab px-4 py-2.5 rounded-xl text-xs font-black inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+            className={`px-2.5 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap border ${
               activeTab === 'crates'
-                ? 'bg-amber-500/30 text-amber-100 border border-amber-400/35'
-                : 'text-slate-300 hover:text-white'
+                ? 'bg-amber-500/25 border-amber-400/45 text-amber-100'
+                : 'border-transparent text-slate-300 hover:text-white'
             }`}
           >
-            <Gift size={15} className="text-amber-300" aria-hidden="true" />
-            <span>Caixas &amp; Prêmios</span>
+            <Gift size={14} className="text-amber-300 shrink-0" aria-hidden="true" />
+            <span>
+              Caixas<span className="hidden sm:inline"> &amp; Prêmios</span>
+            </span>
           </button>
         </div>
       )}
@@ -602,48 +860,43 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
       <div role="tabpanel" aria-labelledby="history-tab-matches" hidden={effectiveTab !== 'matches'}>
         {effectiveTab === 'matches' && (
           <div className="space-y-4">
-            {/* Sleek Mode Filter Card */}
-            <div className="play-card rounded-2xl p-1.5 sm:p-2 border border-white/12">
+            {/* Unified Game + Mode Filter Card */}
+            <div className="play-card rounded-2xl p-2.5 sm:p-3 border border-white/12 space-y-2">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                {/* Game Selector */}
                 <div
                   role="group"
-                  aria-label="Filtrar partidas por modo"
-                  className="play-scroll-fade flex items-center gap-1 overflow-x-auto no-scrollbar snap-x snap-proximity flex-1 min-w-0"
+                  aria-label="Filtrar por jogo"
+                  className="grid grid-cols-3 sm:inline-flex items-center bg-slate-950/80 p-1 rounded-xl border border-white/[0.08] w-full sm:w-auto"
                 >
-                  {visibleModeFilters.map(opt => {
-                    const active = modeFilter === opt.id
-                    const cnt = modeCounts[opt.id]
+                  {(
+                    [
+                      { id: 'all', label: 'Todos Jogos', short: '🎮 Todos' },
+                      { id: 'quiz', label: '⚡ Impacto - Quiz', short: '⚡ Quiz' },
+                      { id: 'snake', label: '🐍 IMPACTO - Snake', short: '🐍 Snake' },
+                    ] as const
+                  ).map(gf => {
+                    const active = gameFilter === gf.id
                     return (
                       <button
-                        key={opt.id}
+                        key={gf.id}
                         type="button"
                         aria-pressed={active}
-                        onClick={e => {
+                        onClick={() => {
                           playSfx.click()
-                          setModeFilter(opt.id)
-                          e.currentTarget.scrollIntoView({
-                            block: 'nearest',
-                            inline: 'nearest',
-                            behavior: reducedMotion ? 'auto' : 'smooth',
-                          })
+                          setGameFilter(gf.id)
+                          setModeFilter('all')
                         }}
-                        className={`relative shrink-0 snap-start px-3 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap border cursor-pointer transition-all inline-flex items-center gap-1.5 ${
+                        className={`h-8 px-2.5 sm:px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center cursor-pointer transition-all whitespace-nowrap border ${
                           active
-                            ? 'bg-gradient-to-r from-violet-600/90 to-indigo-600/90 border-violet-400/55 text-white shadow-[0_6px_18px_-6px_rgba(139,92,246,0.75)] after:content-[\'\'] after:absolute after:inset-x-3 after:bottom-0.5 after:h-[2px] after:rounded-full after:bg-cyan-300'
-                            : 'bg-transparent border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06]'
+                            ? gf.id === 'snake'
+                              ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
+                              : 'bg-cyan-500/20 border-cyan-400/45 text-cyan-100'
+                            : 'border-transparent text-slate-400 hover:text-white'
                         }`}
                       >
-                        <span aria-hidden="true">{opt.emoji}</span>
-                        <span>{opt.label}</span>
-                        {cnt > 0 && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
-                              active ? 'bg-white/20 text-white' : 'bg-white/8 text-slate-300'
-                            }`}
-                          >
-                            {cnt}
-                          </span>
-                        )}
+                        <span className="sm:hidden">{gf.short}</span>
+                        <span className="hidden sm:inline">{gf.label}</span>
                       </button>
                     )
                   })}
@@ -658,7 +911,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         playSfx.click()
                         setStaffScope('all')
                       }}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
                         staffScope === 'all' ? 'bg-cyan-600 text-white' : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -671,7 +924,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         playSfx.click()
                         setStaffScope('mine')
                       }}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
                         staffScope === 'mine' ? 'bg-cyan-600 text-white' : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -680,12 +933,56 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                   </div>
                 )}
               </div>
+
+              {/* Mode Filter Strip (adapts to selected Game) */}
+              <div
+                role="group"
+                aria-label="Filtrar partidas por modo"
+                className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1 border-t border-white/[0.06]"
+              >
+                {modeFilterOptions.map(opt => {
+                  const active = modeFilter === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={e => {
+                        playSfx.click()
+                        setModeFilter(opt.id)
+                        e.currentTarget.scrollIntoView({
+                          block: 'nearest',
+                          inline: 'nearest',
+                          behavior: reducedMotion ? 'auto' : 'smooth',
+                        })
+                      }}
+                      className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap border cursor-pointer transition-all inline-flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-violet-500/25 border-violet-400/50 text-white'
+                          : 'bg-white/[0.025] border-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <span aria-hidden="true">{opt.emoji}</span>
+                      <span>{opt.label}</span>
+                      {opt.count > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                            active ? 'bg-white/20 text-white' : 'bg-white/8 text-slate-400'
+                          }`}
+                        >
+                          {opt.count}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             {/* Results Grid */}
             {loading ? (
-              <div className="flex flex-col items-center justify-center py-16 gap-3">
-                <Loader2 className="animate-spin text-violet-400" size={34} />
+              <div className="flex flex-col items-center justify-center py-14 gap-3">
+                <Loader2 className="animate-spin text-violet-400" size={32} />
                 <p className="text-xs font-bold text-slate-300">Carregando histórico completo...</p>
               </div>
             ) : errorMsg ? (
@@ -700,17 +997,17 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                 </button>
               </div>
             ) : items.length === 0 ? (
-              <div className="play-card rounded-3xl p-12 text-center space-y-3">
+              <div className="play-card rounded-3xl p-10 text-center space-y-3">
                 <div className="text-4xl">📜</div>
                 <h2 className="text-lg font-black text-white play-display">
                   Nenhuma partida encontrada
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto">
                   {hasActiveFilters
-                    ? 'Nenhuma partida encontrada neste modo. Experimente voltar para Todos os Modos.'
+                    ? 'Nenhuma partida encontrada neste filtro. Experimente voltar para Todos os Modos.'
                     : isStaff
                       ? 'As arenas Kahoot e salas encerradas aparecerão aqui com placar, estatísticas e gabarito completo.'
-                      : 'Jogue um Treino Solo, desafie colegas em Duelos 1v1 ou participe de uma Sala Ao Vivo para construir seu histórico!'}
+                      : 'Jogue Quiz (Solo, Duelos, Salas) ou IMPACTO - Snake para construir seu histórico!'}
                 </p>
                 {hasActiveFilters && (
                   <button
@@ -718,14 +1015,83 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                     onClick={clearFilters}
                     className="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-black cursor-pointer"
                   >
-                    Ver Todos os Modos
+                    Limpar Filtros
                   </button>
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4">
-                {items.map((item, idx) => {
-                  const modeMeta = MODE_BADGE_META[item.mode]
+              <div ref={listTopRef} className="space-y-4 scroll-mt-4">
+                {/* Organized Results Header & Quick Page Stepper */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-sm sm:text-base font-black text-white play-display flex items-center gap-2">
+                      <History size={16} className="text-violet-300 shrink-0" aria-hidden="true" />
+                      <span>{isStaff ? 'Salas Encerradas' : 'Partidas Registradas'}</span>
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/8 border border-white/12 text-[11px] font-extrabold text-slate-200 tabular-nums">
+                      {items.length}
+                      {hasActiveFilters && totalUnfiltered > items.length ? ` de ${totalUnfiltered}` : ''}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold text-slate-300 tabular-nums px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/10">
+                      <span className="text-white font-black">
+                        {rangeStart}–{rangeEnd}
+                      </span>{' '}
+                      de <span className="text-white font-black">{items.length}</span>
+                    </span>
+
+                    {totalPages > 1 && (
+                      <div
+                        aria-label="Navegação rápida do histórico"
+                        className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-950/80 border border-white/12"
+                      >
+                        <button
+                          type="button"
+                          disabled={safePage === 1}
+                          onClick={() => {
+                            playSfx.click()
+                            handlePageChange(safePage - 1, { scrollToTop: false })
+                          }}
+                          aria-label="Página anterior do histórico"
+                          className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
+                        >
+                          <ChevronLeft size={14} aria-hidden="true" />
+                        </button>
+                        <span className="px-2 text-[11px] font-black text-violet-200 tabular-nums select-none">
+                          {safePage}/{totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safePage === totalPages}
+                          onClick={() => {
+                            playSfx.click()
+                            handlePageChange(safePage + 1, { scrollToTop: false })
+                          }}
+                          aria-label="Próxima página do histórico"
+                          className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
+                        >
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  key={`history-page-${safePage}-${gameFilter}-${modeFilter}-${staffScope}`}
+                  className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4"
+                >
+                  {paginatedItems.map((item, idx) => {
+                  const isSnake = item.gameId === 'snake' && Boolean(item.snakeMeta)
+                  const snakeMeta = item.snakeMeta
+                  const modeMeta = isSnake
+                    ? {
+                        label: `🐍 ${snakeMeta?.snakeModeLabel || 'Snake'}`,
+                        cls: 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200',
+                      }
+                    : MODE_BADGE_META[item.mode]
                   const themeObj = PLAY_THEMES.find(t => t.id === item.theme) || PLAY_THEMES[0]
                   const diffMeta = DIFF_LABELS[item.difficulty] || DIFF_LABELS.medium
                   const outcomeBadge = getOutcomeBadge(item, isGuardian)
@@ -745,7 +1111,9 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                       className={`play-card play-card-hover rounded-2xl sm:rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-3.5 border ${
                         item.outcome === 'victory'
                           ? 'border-amber-400/40'
-                          : 'border-white/14'
+                          : isSnake && snakeMeta && snakeMeta.finalRank <= 3
+                            ? 'border-emerald-400/35'
+                            : 'border-white/14'
                       }`}
                     >
                       <div className="space-y-3">
@@ -755,12 +1123,16 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                             <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${modeMeta.cls}`}>
                               {modeMeta.label}
                             </span>
-                            <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-white/12 text-[11px] font-bold text-slate-200">
-                              {themeObj.emoji} {themeObj.label}
-                            </span>
-                            <span className={`px-2 py-1 rounded-lg border text-[10px] font-black ${diffMeta.cls}`}>
-                              {diffMeta.label}
-                            </span>
+                            {!isSnake && (
+                              <>
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-white/12 text-[11px] font-bold text-slate-200">
+                                  {themeObj.emoji} {themeObj.label}
+                                </span>
+                                <span className={`px-2 py-1 rounded-lg border text-[10px] font-black ${diffMeta.cls}`}>
+                                  {diffMeta.label}
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           <span className={`px-2.5 py-1 rounded-full border text-[10px] font-black ${outcomeBadge.cls}`}>
@@ -778,7 +1150,21 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                               <Calendar size={11} className="text-slate-400" aria-hidden="true" />
                               {formatDateTimePt(item.completedAt || item.createdAt)}
                             </span>
-                            <span>{item.totalQuestions}Q</span>
+                            {isSnake && snakeMeta ? (
+                              <>
+                                <span className="font-bold text-emerald-200 tabular-nums">
+                                  #{snakeMeta.finalRank} na Arena
+                                </span>
+                                {snakeMeta.durationSeconds > 0 && (
+                                  <span className="inline-flex items-center gap-1 tabular-nums">
+                                    <Clock size={11} className="text-slate-400" aria-hidden="true" />
+                                    {formatSnakeDuration(snakeMeta.durationSeconds)}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <span>{item.totalQuestions}Q</span>
+                            )}
                             {item.turmaNome && (
                               <span className="text-cyan-200 font-bold">{item.turmaNome}</span>
                             )}
@@ -797,7 +1183,79 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         </div>
 
                         {/* Mode-Specific Visual Body */}
-                        {(item.mode === 'challenge' || (item.mode === '1v1' && !item.isStaffRoomView && item.opponentName)) ? (
+                        {isSnake && snakeMeta ? (
+                          <div className="space-y-2.5">
+                            <div className="rounded-2xl bg-slate-950/65 border border-emerald-400/20 p-3 grid grid-cols-4 gap-2 text-center">
+                              <div>
+                                <div className="text-[10px] text-slate-400 font-bold">Massa Máx.</div>
+                                <div className="text-xs sm:text-sm font-black text-cyan-300 tabular-nums">
+                                  {snakeMeta.maxMass.toLocaleString('pt-BR')}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[10px] text-slate-400 font-bold">Largura</div>
+                                <div className="text-xs sm:text-sm font-black text-violet-300 tabular-nums">
+                                  {snakeMeta.maxWidthScale.toFixed(1)}×
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[10px] text-slate-400 font-bold">Abates</div>
+                                <div className="text-xs sm:text-sm font-black text-rose-300 tabular-nums">
+                                  {snakeMeta.eliminations}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[10px] text-slate-400 font-bold">Recompensa</div>
+                                <div className="text-xs sm:text-sm font-black text-amber-300 tabular-nums">
+                                  +{snakeMeta.xpAwarded} XP
+                                </div>
+                                {snakeMeta.coinsAwarded > 0 && (
+                                  <div className="text-[10px] font-bold text-yellow-300/90 tabular-nums">
+                                    +{snakeMeta.coinsAwarded} 🪙
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Snake Detailed Telemetry Pills */}
+                            {(snakeMeta.regicides > 0 ||
+                              snakeMeta.bonusGemsEaten > 0 ||
+                              snakeMeta.megaCoresEaten > 0 ||
+                              snakeMeta.powersUsed.length > 0) && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-200">
+                                {snakeMeta.regicides > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 tabular-nums">
+                                    <Crown size={11} aria-hidden="true" /> {snakeMeta.regicides}{' '}
+                                    {snakeMeta.regicides === 1 ? 'regicídio' : 'regicídios'}
+                                  </span>
+                                )}
+                                {snakeMeta.bonusGemsEaten > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/12 border border-emerald-400/25 text-emerald-200 tabular-nums">
+                                    <Gem size={11} aria-hidden="true" /> {snakeMeta.bonusGemsEaten} gemas
+                                  </span>
+                                )}
+                                {snakeMeta.megaCoresEaten > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-500/12 border border-cyan-400/25 text-cyan-200 tabular-nums">
+                                    <Zap size={11} aria-hidden="true" /> {snakeMeta.megaCoresEaten}{' '}
+                                    {snakeMeta.megaCoresEaten === 1 ? 'núcleo' : 'núcleos'}
+                                  </span>
+                                )}
+                                {snakeMeta.powersUsed.slice(0, 4).map((pid, pIdx) => {
+                                  const pDef = SNAKE_POWERS[pid as SnakePowerId]
+                                  return (
+                                    <span
+                                      key={`${pid}-${pIdx}`}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/[0.05] border border-white/10 text-slate-200"
+                                    >
+                                      <span aria-hidden="true">{pDef?.icon || '⚡'}</span>
+                                      <span>{pDef?.shortName || pid}</span>
+                                    </span>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ) : (item.mode === 'challenge' || (item.mode === '1v1' && !item.isStaffRoomView && item.opponentName)) ? (
                           <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <AvatarComposer
@@ -933,79 +1391,148 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                           </div>
                         )}
 
-                        {/* Compact Micro-Telemetry Row */}
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-300">
-                          {item.maxStreak > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-orange-500/12 border border-orange-400/25 text-orange-200 tabular-nums">
-                              <Flame size={11} aria-hidden="true" /> {item.maxStreak}x
-                            </span>
+                        {/* Quiz Micro-Telemetry Row (only for Quiz items) */}
+                        {!isSnake &&
+                          (item.maxStreak > 0 ||
+                            item.avgTimeUsed > 0 ||
+                            item.powersUsed.length > 0 ||
+                            item.sourceType === 'room') && (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-300">
+                              {item.maxStreak > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-orange-500/12 border border-orange-400/25 text-orange-200 tabular-nums">
+                                  <Flame size={11} aria-hidden="true" /> {item.maxStreak}x
+                                </span>
+                              )}
+                              {item.avgTimeUsed > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-slate-200 tabular-nums">
+                                  <Clock size={11} aria-hidden="true" /> {item.avgTimeUsed}s
+                                </span>
+                              )}
+                              {item.powersUsed.length > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/12 border border-amber-400/25 text-amber-200">
+                                  <Shield size={11} aria-hidden="true" />
+                                  {item.powersUsed.map(p => PLAY_POWERS[p]?.emoji || '⚡').join(' ')}
+                                </span>
+                              )}
+                              {item.sourceType === 'room' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-emerald-200 tabular-nums">
+                                  <Users size={11} aria-hidden="true" /> {item.participantCount}
+                                </span>
+                              )}
+                            </div>
                           )}
-                          {item.avgTimeUsed > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-slate-200 tabular-nums">
-                              <Clock size={11} aria-hidden="true" /> {item.avgTimeUsed}s
-                            </span>
-                          )}
-                          {item.powersUsed.length > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/12 border border-amber-400/25 text-amber-200">
-                              <Shield size={11} aria-hidden="true" />
-                              {item.powersUsed.map(p => PLAY_POWERS[p]?.emoji || '⚡').join(' ')}
-                            </span>
-                          )}
-                          {item.sourceType === 'room' && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-emerald-200 tabular-nums">
-                              <Users size={11} aria-hidden="true" /> {item.participantCount}
-                            </span>
-                          )}
-                        </div>
                       </div>
 
-                      {/* Footer CTA */}
+                      {/* Footer CTA / Status */}
                       <div className="pt-2.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-400 truncate">
-                          {item.hasDetailsAvailable
-                            ? 'Gabarito, pontuação e respostas disponíveis'
-                            : item.outcome === 'declined'
-                              ? 'Convite recusado'
-                              : 'Aguardando conclusão'}
-                        </span>
-
-                        {item.outcome !== 'declined' && (
-                          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                            {isStaff && item.sourceType === 'room' && item.hasDetailsAvailable && (
-                              <Link
-                                href={`${detailHref}&tab=stats`}
-                                onClick={() => playSfx.click()}
-                                className="flex-1 sm:flex-initial min-h-[38px] px-3 py-2 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/40 text-emerald-100 text-xs font-black inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap"
+                        {isSnake && snakeMeta ? (
+                          (() => {
+                            const placementMeta = getSnakePlacementMeta(snakeMeta.finalRank)
+                            return (
+                              <div
+                                className={`w-full rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 backdrop-blur-md ${placementMeta.containerCls}`}
                               >
-                                <BarChart3 size={13} aria-hidden="true" />
-                                <span>Estatísticas Completas</span>
-                              </Link>
-                            )}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${placementMeta.iconBoxCls}`}
+                                    aria-hidden="true"
+                                  >
+                                    {placementMeta.rank === 1 ? (
+                                      <Crown size={16} />
+                                    ) : placementMeta.rank <= 3 ? (
+                                      <Trophy size={15} />
+                                    ) : (
+                                      <CheckCircle2 size={16} />
+                                    )}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div
+                                      className={`text-xs sm:text-[13px] font-black leading-tight flex items-center gap-1.5 ${placementMeta.titleCls}`}
+                                    >
+                                      <span
+                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${placementMeta.statusDotCls}`}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="truncate">Partida encerrada</span>
+                                    </div>
+                                    <div
+                                      className={`text-[11px] font-bold leading-tight mt-0.5 truncate ${placementMeta.subtitleCls}`}
+                                    >
+                                      {placementMeta.subtitle}
+                                    </div>
+                                  </div>
+                                </div>
 
-                            <Link
-                              href={detailHref}
-                              onClick={() => playSfx.click()}
-                              className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                                item.hasDetailsAvailable
-                                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white shadow-md'
-                                  : 'bg-slate-900 hover:bg-slate-800 border border-white/15 text-cyan-200'
-                              }`}
-                            >
-                              <span>
-                                {item.hasDetailsAvailable
-                                  ? 'Resultados & Q&A'
-                                  : item.mode === 'solo'
-                                    ? 'Treino Solo'
-                                    : 'Acompanhar'}
-                              </span>
-                              <ArrowRight size={13} aria-hidden="true" />
-                            </Link>
-                          </div>
+                                <div
+                                  className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-black tabular-nums inline-flex items-center gap-1.5 shrink-0 play-display tracking-tight ${placementMeta.rankBadgeCls}`}
+                                >
+                                  <span aria-hidden="true">{placementMeta.emoji}</span>
+                                  <span>{placementMeta.rankLabel}</span>
+                                </div>
+                              </div>
+                            )
+                          })()
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-slate-400 truncate">
+                              {item.hasDetailsAvailable
+                                ? 'Gabarito, pontuação e respostas disponíveis'
+                                : item.outcome === 'declined'
+                                  ? 'Convite recusado'
+                                  : 'Aguardando conclusão'}
+                            </span>
+
+                            {item.outcome !== 'declined' &&
+                              (item.hasDetailsAvailable || item.mode !== 'solo') && (
+                                <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                                  {isStaff && item.sourceType === 'room' && item.hasDetailsAvailable && (
+                                    <Link
+                                      href={`${detailHref}&tab=stats`}
+                                      onClick={() => playSfx.click()}
+                                      className="flex-1 sm:flex-initial min-h-[38px] px-3 py-2 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/40 text-emerald-100 text-xs font-black inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap"
+                                    >
+                                      <BarChart3 size={13} aria-hidden="true" />
+                                      <span>Estatísticas Completas</span>
+                                    </Link>
+                                  )}
+
+                                  <Link
+                                    href={detailHref}
+                                    onClick={() => playSfx.click()}
+                                    className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-black inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                                      item.hasDetailsAvailable
+                                        ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white shadow-md'
+                                        : 'bg-slate-900 hover:bg-slate-800 border border-white/15 text-cyan-200'
+                                    }`}
+                                  >
+                                    <span>
+                                      {item.hasDetailsAvailable ? 'Resultados & Q&A' : 'Acompanhar'}
+                                    </span>
+                                    <ArrowRight size={13} aria-hidden="true" />
+                                  </Link>
+                                </div>
+                              )}
+                          </>
                         )}
                       </div>
                     </motion.article>
                   )
                 })}
+                </div>
+
+                <PlayPaginationBar
+                  accent="violet"
+                  currentPage={safePage}
+                  totalItems={items.length}
+                  pageSize={HISTORY_PAGE_SIZE}
+                  onPageChange={page => handlePageChange(page, { scrollToTop: true })}
+                  itemLabel={
+                    isStaff
+                      ? { singular: 'sala', plural: 'salas' }
+                      : { singular: 'partida', plural: 'partidas' }
+                  }
+                  ariaLabel="Paginação do histórico de partidas"
+                />
               </div>
             )}
           </div>
@@ -1018,16 +1545,25 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
           {effectiveTab === 'stats' && (
             <HistoryStatsDashboard
               stats={stats}
+              snakeStats={snakeDetailedStats}
               isStaff={isStaff}
               onFilterMode={mode => {
                 playSfx.click()
+                setGameFilter('quiz')
                 setModeFilter(mode)
+                setActiveTab('matches')
+              }}
+              onFilterSnakeMode={snakeMode => {
+                playSfx.click()
+                setGameFilter('snake')
+                setModeFilter(snakeMode)
                 setActiveTab('matches')
               }}
             />
           )}
         </div>
       )}
+
       {/* TAB 3: REWARD CRATES HISTORY (Students & Guardians) */}
       {!isStaff && (
         <div role="tabpanel" aria-labelledby="history-tab-crates" hidden={effectiveTab !== 'crates'}>

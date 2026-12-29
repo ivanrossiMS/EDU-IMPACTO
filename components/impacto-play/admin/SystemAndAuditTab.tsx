@@ -14,6 +14,8 @@ interface SystemStats {
   completedDuels: number
   finishedLiveRooms: number
   activeLiveRooms: number
+  completedSnakeMatches?: number
+  activeSnakeRooms?: number
   aiCacheHits: number
   aiCalls: number
 }
@@ -111,10 +113,10 @@ export const SystemAndAuditTab: React.FC<SystemAndAuditTabProps> = ({
             <Swords size={14} className="text-emerald-300 shrink-0 sm:w-4 sm:h-4" />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-white play-display tabular-nums">
-            {((stats?.completedDuels ?? 0) + (stats?.finishedLiveRooms ?? 0)).toLocaleString('pt-BR')}
+            {((stats?.completedDuels ?? 0) + (stats?.finishedLiveRooms ?? 0) + (stats?.completedSnakeMatches ?? 0)).toLocaleString('pt-BR')}
           </div>
           <p className="text-[10px] sm:text-[11px] text-slate-400 leading-snug truncate">
-            Solo/Duelos {stats?.completedDuels ?? 0} • Ativas {stats?.activeLiveRooms ?? 0}
+            Quiz {(stats?.completedDuels ?? 0) + (stats?.finishedLiveRooms ?? 0)} • Snake {stats?.completedSnakeMatches ?? 0} • Ativas {(stats?.activeLiveRooms ?? 0) + (stats?.activeSnakeRooms ?? 0)}
           </p>
         </div>
 

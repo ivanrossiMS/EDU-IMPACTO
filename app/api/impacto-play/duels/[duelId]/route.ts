@@ -7,6 +7,7 @@ import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { notifyDuelTurnOrCompleted } from '@/lib/impacto-play/pushEngine'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
+import { recordQuizMatchStats } from '@/lib/impacto-play/quizStatsServer'
 import { computeSafeEliminateOptionIds } from '@/lib/impacto-play/simuladosImporter'
 import { detectQuestionTrap } from '@/lib/impacto-play/trapDetector'
 import {
@@ -123,12 +124,16 @@ async function applyCompletedDuelRewards(params: {
   const cReward = calcSideReward(duel.challenger_id, cCorrect)
   const dReward = calcSideReward(duel.challenged_id, dCorrect)
 
+  const totalQCount = Math.max(0, Number(duel.question_count || 0))
+  const cAns: PlayAnswerData[] = Array.isArray(duel.challenger_answer_data) ? duel.challenger_answer_data : []
+  const dAns: PlayAnswerData[] = Array.isArray(duel.challenged_answer_data) ? duel.challenged_answer_data : []
   const [cProg, dProg] = await Promise.all([
     awardPlayProgress(duel.challenger_id, {
       xpToAdd: cReward.xp,
       coinsToAdd: cReward.coins,
       correctCount: cCorrect,
       isWin: winnerId === duel.challenger_id,
+      isPerfectMatch: totalQCount >= 5 && cCorrect >= totalQCount,
       duelCompleted: true,
       duelMode: 'challenge',
       applyStreakBonus: true,
@@ -139,11 +144,44 @@ async function applyCompletedDuelRewards(params: {
           coinsToAdd: dReward.coins,
           correctCount: dCorrect,
           isWin: winnerId === duel.challenged_id,
+          isPerfectMatch: totalQCount >= 5 && dCorrect >= totalQCount,
           duelCompleted: true,
           duelMode: 'challenge',
           applyStreakBonus: true,
         })
       : Promise.resolve(null),
+    recordQuizMatchStats(sb, {
+      playerId: String(duel.challenger_id),
+      matchId: String(duel.id),
+      mode: 'challenge',
+      isWin: winnerId === duel.challenger_id,
+      isDraw: winnerId === 'draw',
+      isLoss: winnerId !== duel.challenger_id && winnerId !== 'draw',
+      xpAwarded: cReward.xp,
+      coinsAwarded: cReward.coins,
+      correctCount: cCorrect,
+      questionsCount: totalQCount || cAns.length || 5,
+      detailedScore: cScore,
+      powersUsedCount: cAns.filter(a => Boolean(a?.powerUsed)).length,
+      playTimeSeconds: Math.round(cAns.reduce((s, a) => s + Math.max(0, Number(a?.timeUsed || 0)), 0)),
+    }),
+    duel.challenged_id
+      ? recordQuizMatchStats(sb, {
+          playerId: String(duel.challenged_id),
+          matchId: String(duel.id),
+          mode: 'challenge',
+          isWin: winnerId === duel.challenged_id,
+          isDraw: winnerId === 'draw',
+          isLoss: winnerId !== duel.challenged_id && winnerId !== 'draw',
+          xpAwarded: dReward.xp,
+          coinsAwarded: dReward.coins,
+          correctCount: dCorrect,
+          questionsCount: totalQCount || dAns.length || 5,
+          detailedScore: dScore,
+          powersUsedCount: dAns.filter(a => Boolean(a?.powerUsed)).length,
+          playTimeSeconds: Math.round(dAns.reduce((s, a) => s + Math.max(0, Number(a?.timeUsed || 0)), 0)),
+        })
+      : Promise.resolve(),
   ])
 
   const myIsChallenger = actorPlayerId === duel.challenger_id

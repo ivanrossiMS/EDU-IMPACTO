@@ -6,10 +6,13 @@ import {
   buildRouletteStrip,
   CRATE_TIER_META,
   evaluateCrateTier,
+  isSoloCrateVictory,
   rollCrateReward,
+  SOLO_CRATE_WIN_MIN_ACCURACY_PCT,
   type CrateMatchOutcome,
   type CrateSourceMode,
 } from '@/lib/impacto-play/rewardCrate'
+import { resolveRoomWinners } from '@/lib/impacto-play/roomHistory'
 import { PASSIVE_POWERS_LIST } from '@/lib/impacto-play/passivePowers'
 import { getPassivePowerDynamicCopy } from '@/lib/impacto-play/powerEffects'
 import {
@@ -144,7 +147,7 @@ export async function POST(request: Request) {
     const source = body?.source as CrateSourceMode
     const matchId = typeof body?.matchId === 'string' ? body.matchId.trim() : ''
 
-    if (!['solo', 'duel', 'arena', 'pirate'].includes(source) || !matchId) {
+    if (!['solo', 'duel', 'arena', 'pirate', 'snake'].includes(source) || !matchId) {
       return NextResponse.json({ error: 'Parâmetros inválidos (source/matchId).' }, { status: 400 })
     }
 
@@ -178,8 +181,102 @@ export async function POST(request: Request) {
     let detailedScore = 0
     let difficulty = 'medium'
     let pirateMatchMode: 'solo' | 'duel' | 'arena' | undefined
+    let snakeStats:
+      | {
+          mode?: string
+          finalRank?: number
+          isWinner?: boolean
+          maxMass?: number
+          eliminations?: number
+          bonusGemsEaten?: number
+          megaCoresEaten?: number
+          durationSeconds?: number
+          finalScore?: number
+        }
+      | undefined
 
-    if (source === 'pirate') {
+    if (source === 'snake') {
+      const receiptKey = `play_snake_match_receipt:${actor.playerId}:${matchId}`
+      const isUuidMatch = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        matchId
+      )
+
+      const [{ data: receiptRow }, { data: matchRow }, { data: fallbackStatsRow }] = await Promise.all([
+        sb.from('configuracoes').select('valor').eq('chave', receiptKey).maybeSingle(),
+        isUuidMatch
+          ? sb
+              .from('play_snake_match_players')
+              .select('*')
+              .eq('room_id', matchId)
+              .eq('player_id', actor.playerId)
+              .order('finished_at', { ascending: false })
+              .limit(1)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        sb
+          .from('configuracoes')
+          .select('valor')
+          .eq('chave', `snake_player_stats_${actor.playerId}`)
+          .maybeSingle(),
+      ])
+
+      const receipt =
+        receiptRow?.valor && typeof receiptRow.valor === 'object' ? (receiptRow.valor as any) : null
+      let recentMatch: any = null
+      if (!receipt && !matchRow && fallbackStatsRow?.valor) {
+        try {
+          const parsed =
+            typeof fallbackStatsRow.valor === 'string'
+              ? JSON.parse(fallbackStatsRow.valor)
+              : fallbackStatsRow.valor
+          if (Array.isArray(parsed?.recentMatches)) {
+            recentMatch = parsed.recentMatches.find(
+              (m: any) => String(m?.room_id || '') === matchId || String(m?.raw_room_id || '') === matchId
+            )
+          }
+        } catch {}
+      }
+
+      const resolved = receipt || matchRow || recentMatch
+      if (!resolved) {
+        return NextResponse.json(
+          { error: 'Partida Snake não encontrada para resgate de caixa.' },
+          { status: 404 }
+        )
+      }
+
+      const isWinner = Boolean(resolved.isWinner ?? resolved.is_winner)
+      if (!isWinner || (receipt && receipt.crateEligible === false)) {
+        return NextResponse.json(
+          { error: 'A Caixa de Recompensa no Snake é exclusiva para quem vence a partida!' },
+          { status: 403 }
+        )
+      }
+
+      const finalRank = Math.max(1, Number(resolved.finalRank ?? resolved.final_rank ?? 1))
+      const maxMass = Math.max(40, Number(resolved.maxMass ?? resolved.max_mass ?? 160))
+      const eliminations = Math.max(0, Number(resolved.eliminations ?? 0))
+      const bonusGemsEaten = Math.max(0, Number(resolved.bonusGemsEaten ?? resolved.bonus_gems_eaten ?? 0))
+      const megaCoresEaten = Math.max(0, Number(resolved.megaCoresEaten ?? resolved.mega_cores_eaten ?? 0))
+      const durationSeconds = Math.max(10, Number(resolved.durationSeconds ?? resolved.duration_seconds ?? 60))
+      const finalScore = Math.max(0, Number(resolved.finalScore ?? resolved.final_score ?? maxMass))
+
+      outcome = 'victory'
+      correctCount = 1
+      totalQuestions = 1
+      detailedScore = finalScore
+      snakeStats = {
+        mode: String(resolved.mode || 'arena_global'),
+        finalRank,
+        isWinner,
+        maxMass,
+        eliminations,
+        bonusGemsEaten,
+        megaCoresEaten,
+        durationSeconds,
+        finalScore,
+      }
+    } else if (source === 'pirate') {
       const unlocked = await hasPirateTreasureUnlock(sb, actor.playerId, matchId)
       if (!unlocked) {
         return NextResponse.json(
@@ -252,12 +349,18 @@ export async function POST(request: Request) {
       if (!duel) {
         return NextResponse.json({ error: 'Partida não encontrada.' }, { status: 404 })
       }
+      if (source === 'solo' && duel.mode !== 'solo') {
+        return NextResponse.json({ error: 'Tipo de partida inválido para Treino Solo.' }, { status: 400 })
+      }
+      if (source === 'duel' && duel.mode === 'solo') {
+        return NextResponse.json({ error: 'Tipo de partida inválido para Duelo.' }, { status: 400 })
+      }
       if (duel.status !== 'completed') {
         return NextResponse.json({ error: 'A partida ainda não foi concluída.' }, { status: 409 })
       }
       const isChallenger = duel.challenger_id === actor.playerId
       const isChallenged = duel.challenged_id === actor.playerId
-      if (!isChallenger && !isChallenged) {
+      if (source === 'solo' ? !isChallenger : !isChallenger && !isChallenged) {
         return NextResponse.json({ error: 'Você não participou desta partida.' }, { status: 403 })
       }
 
@@ -269,14 +372,29 @@ export async function POST(request: Request) {
       )
 
       if (source === 'solo') {
+        if (!isSoloCrateVictory(correctCount, totalQuestions)) {
+          return NextResponse.json(
+            {
+              error: `No Treino Solo, a Caixa de Recompensa é concedida apenas ao vencer o desafio (mínimo de ${SOLO_CRATE_WIN_MIN_ACCURACY_PCT}% de acertos).`,
+            },
+            { status: 403 }
+          )
+        }
         outcome = 'solo'
       } else {
-        outcome =
-          duel.winner_id === actor.playerId
-            ? 'victory'
-            : duel.winner_id === 'draw'
-              ? 'draw'
-              : 'defeat'
+        if (duel.winner_id === 'draw') {
+          return NextResponse.json(
+            { error: 'Empates não concedem Caixa de Recompensa. Vença o duelo para ganhar sua caixa!' },
+            { status: 403 }
+          )
+        }
+        if (duel.winner_id !== actor.playerId) {
+          return NextResponse.json(
+            { error: 'Apenas o vencedor do duelo ganha a Caixa de Recompensa.' },
+            { status: 403 }
+          )
+        }
+        outcome = 'victory'
       }
     } else {
       // arena (1v1, 2v2, classroom)
@@ -297,17 +415,55 @@ export async function POST(request: Request) {
       }
 
       const sorted = players || []
-      const idx = sorted.findIndex((p: any) => p.player_id === actor.playerId)
-      if (idx === -1) {
+      const meRow = sorted.find((p: any) => p.player_id === actor.playerId)
+      if (!meRow) {
         return NextResponse.json({ error: 'Você não participou desta sala.' }, { status: 403 })
       }
-
-      const meRow = sorted[idx]
       if (meRow.has_forfeit) {
         return NextResponse.json(
           { error: 'Jogadores que abandonaram a partida não recebem caixa de recompensa.' },
           { status: 403 }
         )
+      }
+      if (sorted.length <= 1) {
+        return NextResponse.json(
+          { error: 'É necessário vencer adversários na Arena para ganhar a Caixa de Recompensa.' },
+          { status: 403 }
+        )
+      }
+
+      const { winners, isDraw, teamSummary } = resolveRoomWinners(sorted, room.mode)
+      const hasTeamOpposition =
+        room.mode === '2v2' &&
+        sorted.some((p: any) => (p.team || 'A') === 'A') &&
+        sorted.some((p: any) => (p.team || 'A') === 'B')
+
+      if (hasTeamOpposition) {
+        if (teamSummary?.winningTeam === 'draw') {
+          return NextResponse.json(
+            { error: 'Empates não concedem Caixa de Recompensa. Vença a partida na Arena para ganhar sua caixa!' },
+            { status: 403 }
+          )
+        }
+        if (!teamSummary?.winningTeam || teamSummary.winningTeam !== (meRow.team || 'A')) {
+          return NextResponse.json(
+            { error: 'Apenas a equipe vencedora ganha a Caixa de Recompensa na Arena 2v2.' },
+            { status: 403 }
+          )
+        }
+      } else {
+        if (isDraw) {
+          return NextResponse.json(
+            { error: 'Empates não concedem Caixa de Recompensa. Vença a partida na Arena para ganhar sua caixa!' },
+            { status: 403 }
+          )
+        }
+        if (!winners.some(w => w.playerId === actor.playerId)) {
+          return NextResponse.json(
+            { error: 'Apenas o vencedor da partida na Arena ganha a Caixa de Recompensa.' },
+            { status: 403 }
+          )
+        }
       }
 
       const ansArr: PlayAnswerData[] = Array.isArray(meRow.answer_data) ? meRow.answer_data : []
@@ -315,20 +471,7 @@ export async function POST(request: Request) {
       totalQuestions = Math.max(1, Number(room.total_questions || ansArr.length || 5))
       detailedScore = Number(meRow.detailed_score || 0)
       difficulty = String(room.difficulty || 'medium')
-
-      const topScore = Number(sorted[0]?.detailed_score || 0)
-      const topPlayers = sorted.filter((p: any) => Number(p.detailed_score || 0) === topScore)
-      const isDraw = sorted.length > 1 && topPlayers.length > 1 && topScore > 0
-
-      if (isDraw && Number(meRow.detailed_score || 0) === topScore) {
-        outcome = 'draw'
-      } else if (idx === 0 && sorted.length > 1) {
-        outcome = 'victory'
-      } else if (idx <= 2 && sorted.length >= 3) {
-        outcome = 'podium'
-      } else {
-        outcome = 'defeat'
-      }
+      outcome = 'victory'
     }
 
     const [{ data: catalog }, { data: ownedRows }] = await Promise.all([
@@ -352,6 +495,7 @@ export async function POST(request: Request) {
       playerLevel: Number(profile.level || 1),
       difficulty,
       pirateMatchMode,
+      snakeStats,
     })
 
     const effectivePassiveCatalog = PASSIVE_POWERS_LIST.map(p => {
@@ -423,6 +567,7 @@ export async function POST(request: Request) {
     if (winner.kind === 'xp' && winner.amount) {
       const prog = await awardPlayProgress(actor.playerId, {
         xpToAdd: winner.amount,
+        lightweightAchievements: true,
       })
       if (prog?.leveledUp) {
         levelUpInfo = {
@@ -436,6 +581,7 @@ export async function POST(request: Request) {
       const prog = await awardPlayProgress(actor.playerId, {
         coinsToAdd: winner.amount,
         xpToAdd: winner.duplicateFallback?.xp || 0,
+        lightweightAchievements: true,
       })
       if (prog?.leveledUp) {
         levelUpInfo = {

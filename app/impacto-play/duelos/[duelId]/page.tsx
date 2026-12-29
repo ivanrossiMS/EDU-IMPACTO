@@ -1403,7 +1403,7 @@ function TurnDuelGameInner() {
           onDismiss={() => {
             setResultCinematic(null)
             const openDuelCrateIfPending = () => {
-              if (isCompleted && !isReadOnly && !crateAutoOpenedRef.current) {
+              if (isCompleted && won && !isReadOnly && !crateAutoOpenedRef.current) {
                 crateAutoOpenedRef.current = true
                 setShowCrateModal(true)
               }
@@ -1447,7 +1447,7 @@ function TurnDuelGameInner() {
             }
           }}
         />
-        {isCompleted && !isReadOnly && (
+        {isCompleted && won && !isReadOnly && (
           <RewardCrateModal
             open={showCrateModal}
             source="duel"
@@ -1468,7 +1468,7 @@ function TurnDuelGameInner() {
           payload={achievementCelebration}
           onDismiss={() => {
             setAchievementCelebration(null)
-            if (isCompleted && !isReadOnly && !crateAutoOpenedRef.current) {
+            if (isCompleted && won && !isReadOnly && !crateAutoOpenedRef.current) {
               crateAutoOpenedRef.current = true
               setShowCrateModal(true)
             }
@@ -1522,7 +1522,7 @@ function TurnDuelGameInner() {
                     🏴‍☠️ Abrir Baú Pirata
                   </button>
                 )}
-              {isCompleted && !isReadOnly && (
+              {isCompleted && won && !isReadOnly && (
                 <button
                   type="button"
                   onClick={() => setShowCrateModal(true)}
@@ -1530,6 +1530,11 @@ function TurnDuelGameInner() {
                 >
                   <Gift size={12} className="text-amber-300" /> Caixa do Duelo
                 </button>
+              )}
+              {isCompleted && !won && !isReadOnly && (
+                <span className="px-2.5 py-1 rounded-[10px] bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 inline-flex items-center gap-1">
+                  🔒 Caixa: só na vitória
+                </span>
               )}
               <span
                 className={`px-2.5 py-1 rounded-[10px] border text-[11px] font-black flex items-center gap-1.5 ${

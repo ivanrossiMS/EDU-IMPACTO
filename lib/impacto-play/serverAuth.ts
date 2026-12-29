@@ -6,7 +6,13 @@ import { extractEquipesEscolares, resolveEquipeMenuAccess } from '@/lib/agenda/e
 import { getAlunoTurmaCursando } from '@/lib/studentTurmaUtils'
 import { calculateLevel, calculateNewStreak, getPeriodKey, getStreakBonus } from './rewards'
 export { getPeriodKey }
-import { ensurePlayCatalogSeeded, getCachedMissionsCatalog, syncAndEvaluateAchievements } from './achievementsEngine'
+import {
+  ensurePlayCatalogSeeded,
+  evaluateLightweightProgressAchievements,
+  getActiveMissionIdSetForPeriod,
+  getCachedMissionsCatalog,
+  syncAndEvaluateAchievements,
+} from './achievementsEngine'
 import { applyRewardMultiplier, getEffectiveRewardMultipliers, isPlayAdminRole } from './playConfig'
 import { getImpactoPlayConfig } from './playConfigServer'
 import type { PlayProfile } from './types'
@@ -754,10 +760,12 @@ export async function awardPlayProgress(
     coinsToAdd?: number
     correctCount?: number
     isWin?: boolean
+    isPerfectMatch?: boolean
     duelCompleted?: boolean
     duelMode?: 'solo' | 'realtime' | 'challenge'
     applyStreakBonus?: boolean
     avatarCustomized?: boolean
+    lightweightAchievements?: boolean
   }
 ) {
   const sb = getAdminClient()
@@ -768,8 +776,20 @@ export async function awardPlayProgress(
   if (params.duelCompleted) {
     criteriaUpdates.push({ criteria: 'duel_completed', amount: 1 })
     if (params.duelMode === 'solo') criteriaUpdates.push({ criteria: 'duel_solo_completed', amount: 1 })
-    if (params.duelMode === 'challenge') criteriaUpdates.push({ criteria: 'duel_challenge_completed', amount: 1 })
-    if (params.duelMode === 'realtime') criteriaUpdates.push({ criteria: 'duel_realtime_completed', amount: 1 })
+    if (params.duelMode === 'challenge') {
+      criteriaUpdates.push({ criteria: 'duel_challenge_completed', amount: 1 })
+      criteriaUpdates.push({ criteria: 'duel_pvp_completed', amount: 1 })
+    }
+    if (params.duelMode === 'realtime') {
+      criteriaUpdates.push({ criteria: 'duel_realtime_completed', amount: 1 })
+      criteriaUpdates.push({ criteria: 'duel_pvp_completed', amount: 1 })
+    }
+  }
+  if (params.isWin) {
+    criteriaUpdates.push({ criteria: 'quiz_win', amount: 1 })
+  }
+  if (params.isPerfectMatch) {
+    criteriaUpdates.push({ criteria: 'quiz_perfect_match', amount: 1 })
   }
   if (params.avatarCustomized) {
     criteriaUpdates.push({ criteria: 'avatar_customized', amount: 1 })
@@ -783,8 +803,13 @@ export async function awardPlayProgress(
 
   if (!profile || profile.role !== 'student') return null
 
-  const newStreak = calculateNewStreak(profile.streak || 0, profile.last_study_date)
-  const streakChanged = newStreak !== (profile.streak || 0)
+  const isGameplayActivity = Boolean(
+    params.duelCompleted || (params.correctCount || 0) > 0 || params.applyStreakBonus
+  )
+  const newStreak = isGameplayActivity
+    ? calculateNewStreak(profile.streak || 0, profile.last_study_date)
+    : Number(profile.streak || 0)
+  const streakChanged = isGameplayActivity && newStreak !== (profile.streak || 0)
   const streakMult = getEffectiveRewardMultipliers(cfg, 'streak')
 
   let streakBonusXp = 0
@@ -805,23 +830,30 @@ export async function awardPlayProgress(
   const nextBestStreak = Math.max(profile.best_streak || 0, newStreak)
 
   const criteriaSet = new Set(criteriaUpdates.map(c => c.criteria))
-  const activeMissions = allActiveMissions.filter((m: any) => criteriaSet.has(m.criteria))
+  const rotatedMissionIds = getActiveMissionIdSetForPeriod(allActiveMissions)
+  const activeMissions = allActiveMissions.filter(
+    (m: any) => criteriaSet.has(m.criteria) && rotatedMissionIds.has(m.id)
+  )
   const matchingMissionIds = activeMissions.map((m: any) => m.id)
+
+  const profilePatch: Record<string, any> = {
+    xp: nextXp,
+    coins: nextCoins,
+    level: nextLevel,
+    streak: newStreak,
+    best_streak: nextBestStreak,
+    duel_wins: nextWins,
+    duels_played: nextPlayed,
+    updated_at: new Date().toISOString(),
+  }
+  if (isGameplayActivity) {
+    profilePatch.last_study_date = new Date().toISOString()
+  }
 
   const [{ data: updated }, existingMissionsRes] = await Promise.all([
     sb
       .from('play_profiles')
-      .update({
-        xp: nextXp,
-        coins: nextCoins,
-        level: nextLevel,
-        streak: newStreak,
-        best_streak: nextBestStreak,
-        duel_wins: nextWins,
-        duels_played: nextPlayed,
-        last_study_date: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
+      .update(profilePatch)
       .eq('player_id', playerId)
       .select('*')
       .single(),
@@ -853,9 +885,11 @@ export async function awardPlayProgress(
       if (!inc) continue
       const periodKey = getPeriodKey(mission.type)
       const prog = existingByKey.get(`${mission.id}:${periodKey}`)
-      if (prog?.completed_at) continue
+      if (prog?.claimed_at) continue
+      const target = Math.max(1, Number(mission.target_count || 1))
+      if (prog?.completed_at && Number(prog.current_count || 0) >= target) continue
       const currentCount = (prog?.current_count || 0) + inc
-      const completedAt = currentCount >= mission.target_count ? nowIso : null
+      const completedAt = currentCount >= target ? nowIso : null
 
       // Do NOT include `id` in bulk upsert: mixing rows with/without `id` causes PostgREST to send id=NULL and fail the entire batch.
       batchUpserts.push({
@@ -877,10 +911,28 @@ export async function awardPlayProgress(
     }
   }
 
+  const achMult = getEffectiveRewardMultipliers(cfg, 'achievements')
+
+  if (params.lightweightAchievements) {
+    const evalRes = await evaluateLightweightProgressAchievements(sb, playerId, {
+      prefetchedProfile: updated || profile,
+      achievementMultipliers: achMult,
+    })
+    const finalProfile = (evalRes.updatedProfile || updated || profile) as PlayProfile
+    return {
+      profile: finalProfile,
+      leveledUp: (finalProfile.level || 1) > (profile.level || 1),
+      oldLevel: profile.level || 1,
+      newLevel: finalProfile.level || 1,
+      newlyUnlockedAchievements: evalRes.newlyUnlockedIds,
+      newlyUnlockedAchievementDetails: evalRes.newlyUnlockedAchievementDetails,
+    }
+  }
+
   // Avalia todas as conquistas do catálogo (incluindo disciplinas, submodos, ranking, loja, XP e nível)
   const evalRes = await syncAndEvaluateAchievements(sb, playerId, {
     prefetchedProfile: updated || profile,
-    achievementMultipliers: getEffectiveRewardMultipliers(cfg, 'achievements'),
+    achievementMultipliers: achMult,
   })
   const finalProfile = (evalRes.updatedProfile || updated || profile) as PlayProfile
   const newlyUnlockedSet = new Set(evalRes.newlyUnlockedIds)

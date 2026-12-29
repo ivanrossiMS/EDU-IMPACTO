@@ -30,7 +30,8 @@ export type UnifiedHistoryOutcome =
 
 export interface UnifiedHistoryListItem {
   id: string
-  sourceType: 'duel' | 'room'
+  gameId?: 'quiz' | 'snake'
+  sourceType: 'duel' | 'room' | 'snake'
   mode: UnifiedHistoryMode
   title: string
   theme: PlayTheme
@@ -68,6 +69,75 @@ export interface UnifiedHistoryListItem {
   hasDetailsAvailable: boolean
   isStaffRoomView: boolean
   avgRoomAccuracy: number | null
+  snakeMeta?: {
+    snakeMode: string
+    snakeModeLabel: string
+    maxMass: number
+    maxWidthScale: number
+    eliminations: number
+    regicides: number
+    deaths: number
+    finalScore: number
+    bonusGemsEaten: number
+    megaCoresEaten: number
+    powersUsed: string[]
+    durationSeconds: number
+    xpAwarded: number
+    coinsAwarded: number
+    finalRank: number
+    playerName: string
+  }
+}
+
+export interface SnakeModeStatItem {
+  mode: string
+  label: string
+  matches: number
+  wins: number
+  bestMass: number
+  eliminations: number
+}
+
+export interface SnakePowerUsageStat {
+  powerId: string
+  count: number
+}
+
+export interface SnakeTrendPoint {
+  id: string
+  mode: string
+  modeLabel: string
+  maxMass: number
+  eliminations: number
+  finalRank: number
+  isWinner: boolean
+  date: string
+}
+
+export interface SnakeDetailedStats {
+  matchesPlayed: number
+  wins: number
+  losses: number
+  winRatePct: number
+  podiumCount: number
+  bestMass: number
+  avgMass: number
+  bestWidthScale: number
+  bestScore: number
+  eliminationsTotal: number
+  bestEliminationsMatch: number
+  avgEliminations: number
+  regicidesTotal: number
+  megaCoresEaten: number
+  gemsEaten: number
+  powersUsedTotal: number
+  playTimeSeconds: number
+  avgDurationSeconds: number
+  xpEarned: number
+  coinsEarned: number
+  modeBreakdown: SnakeModeStatItem[]
+  powersBreakdown: SnakePowerUsageStat[]
+  recentTrend: SnakeTrendPoint[]
 }
 
 export interface UnifiedModeStat {
@@ -96,7 +166,7 @@ export interface UnifiedPowerStat {
 
 export interface UnifiedTrendPoint {
   id: string
-  sourceType: 'duel' | 'room'
+  sourceType: 'duel' | 'room' | 'snake'
   mode: UnifiedHistoryMode
   theme: PlayTheme
   label: string
@@ -480,6 +550,267 @@ export function buildUnifiedRoomHistoryItem(
   }
 }
 
+const SNAKE_MODE_LABELS: Record<string, string> = {
+  arena_global: 'Arena Global',
+  batalha_turmas: 'Batalha de Turmas',
+  sobrevivencia: 'Sobrevivência',
+  chuva_bonus: 'Chuva de Bônus',
+  duelo_1v1: 'Duelo 1x1',
+  equipes: 'Equipes',
+  contra_tempo: 'Contra o Tempo',
+}
+
+export function buildSnakeMatchHistoryItem(
+  row: any,
+  actorAvatar?: PlayAvatarCompose | null
+): UnifiedHistoryListItem {
+  const sMode = String(row.mode || 'arena_global')
+  const modeLabel = SNAKE_MODE_LABELS[sMode] || 'Arena Snake'
+  const finalRank = Math.max(1, Number(row.final_rank || (row.is_winner ? 1 : 2)))
+  const isWinner = Boolean(row.is_winner) || finalRank === 1
+  const maxMass = Number(row.max_mass || 0)
+  const eliminations = Number(row.eliminations || 0)
+  const finalScore = Number(row.final_score || maxMass)
+  const powersUsed = Array.isArray(row.powers_used) ? row.powers_used.map(String) : []
+  const created = String(row.joined_at || row.finished_at || new Date().toISOString())
+  const completed = String(row.finished_at || row.joined_at || created)
+
+  const outcome: UnifiedHistoryOutcome = isWinner
+    ? 'victory'
+    : sMode === 'duelo_1v1'
+      ? 'defeat'
+      : 'completed'
+
+  return {
+    id: String(row.id || `snake-${created}`),
+    gameId: 'snake',
+    sourceType: 'snake',
+    mode: sMode === 'duelo_1v1' ? '1v1' : 'classroom',
+    title: `IMPACTO Snake · ${modeLabel}`,
+    theme: 'aleatorio',
+    difficulty: 'medium',
+    status: 'finished',
+    outcome,
+    createdAt: created,
+    completedAt: completed,
+    totalQuestions: 0,
+    answeredCount: 0,
+    correctCount: 0,
+    accuracyPct: 0,
+    detailedScore: finalScore,
+    avgTimeUsed: 0,
+    maxStreak: 0,
+    powersUsed: [],
+    powersEnabled: true,
+    allowedPowers: [],
+    code: null,
+    turmaNome: String(row.turma || ''),
+    hostName: String(row.player_name || 'Arena'),
+    participantCount: 1,
+    myRank: finalRank,
+    myTurnDone: true,
+    oppTurnDone: true,
+    isChallenger: true,
+    opponentName: null,
+    opponentScore: null,
+    opponentCorrect: null,
+    opponentAvatar: null,
+    myAvatar: (row.avatar_compose as PlayAvatarCompose) || actorAvatar || null,
+    winners: isWinner
+      ? [
+          {
+            playerId: String(row.player_id || ''),
+            playerName: String(row.player_name || 'Jogador'),
+            detailedScore: finalScore,
+            correctCount: eliminations,
+            avatarCompose: (row.avatar_compose as PlayAvatarCompose) || actorAvatar || null,
+          },
+        ]
+      : [],
+    isDraw: false,
+    teamSummary: null,
+    hasDetailsAvailable: false,
+    isStaffRoomView: false,
+    avgRoomAccuracy: null,
+    snakeMeta: {
+      snakeMode: sMode,
+      snakeModeLabel: modeLabel,
+      maxMass,
+      maxWidthScale: Number(row.max_width_scale || 1),
+      eliminations,
+      regicides: Number(row.regicides || 0),
+      deaths: Number(row.deaths || 0),
+      finalScore,
+      bonusGemsEaten: Number(row.bonus_gems_eaten || 0),
+      megaCoresEaten: Number(row.mega_cores_eaten || 0),
+      powersUsed,
+      durationSeconds: Number(row.duration_seconds || 0),
+      xpAwarded: Number(row.xp_awarded || 0),
+      coinsAwarded: Number(row.coins_awarded || 0),
+      finalRank,
+      playerName: String(row.player_name || 'Jogador'),
+    },
+  }
+}
+
+export function computeSnakeDetailedStats(
+  snakeItems: UnifiedHistoryListItem[],
+  snapshot?: {
+    matchesPlayed?: number
+    wins?: number
+    losses?: number
+    xpEarned?: number
+    coinsEarned?: number
+    eliminationsTotal?: number
+    bestEliminationsMatch?: number
+    bestScore?: number
+    bestMass?: number
+    bestWidthScale?: number
+    powersUsedTotal?: number
+    megaCoresEaten?: number
+    gemsEaten?: number
+    playTimeSeconds?: number
+    extraStats?: Record<string, any>
+  } | null
+): SnakeDetailedStats {
+  const modeMap = new Map<string, SnakeModeStatItem>()
+  const powerCounts = new Map<string, number>()
+
+  let itemWins = 0
+  let podiumCount = 0
+  let sumMass = 0
+  let bestMassFromItems = 0
+  let bestWidthFromItems = 1
+  let bestScoreFromItems = 0
+  let sumElims = 0
+  let bestElimsFromItems = 0
+  let sumRegicides = 0
+  let sumMega = 0
+  let sumGems = 0
+  let sumDuration = 0
+  let sumXp = 0
+  let sumCoins = 0
+  let sumPowers = 0
+
+  for (const item of snakeItems) {
+    const m = item.snakeMeta
+    if (!m) continue
+    const won = item.outcome === 'victory' || m.finalRank === 1
+    if (won) itemWins += 1
+    if (m.finalRank <= 3) podiumCount += 1
+
+    sumMass += m.maxMass
+    if (m.maxMass > bestMassFromItems) bestMassFromItems = m.maxMass
+    if (m.maxWidthScale > bestWidthFromItems) bestWidthFromItems = m.maxWidthScale
+    if (m.finalScore > bestScoreFromItems) bestScoreFromItems = m.finalScore
+
+    sumElims += m.eliminations
+    if (m.eliminations > bestElimsFromItems) bestElimsFromItems = m.eliminations
+    sumRegicides += m.regicides
+    sumMega += m.megaCoresEaten
+    sumGems += m.bonusGemsEaten
+    sumDuration += m.durationSeconds
+    sumXp += m.xpAwarded
+    sumCoins += m.coinsAwarded
+    sumPowers += m.powersUsed.length
+
+    for (const p of m.powersUsed) {
+      powerCounts.set(p, (powerCounts.get(p) || 0) + 1)
+    }
+
+    const existingMode = modeMap.get(m.snakeMode) || {
+      mode: m.snakeMode,
+      label: m.snakeModeLabel,
+      matches: 0,
+      wins: 0,
+      bestMass: 0,
+      eliminations: 0,
+    }
+    existingMode.matches += 1
+    if (won) existingMode.wins += 1
+    if (m.maxMass > existingMode.bestMass) existingMode.bestMass = m.maxMass
+    existingMode.eliminations += m.eliminations
+    modeMap.set(m.snakeMode, existingMode)
+  }
+
+  const matchesPlayed = Math.max(snakeItems.length, Number(snapshot?.matchesPlayed || 0))
+  const wins = Math.max(itemWins, Number(snapshot?.wins || 0))
+  const losses = Math.max(0, matchesPlayed - wins, Number(snapshot?.losses || 0))
+  const winRatePct = matchesPlayed > 0 ? Math.round((wins / matchesPlayed) * 100) : 0
+  const bestMass = Math.max(bestMassFromItems, Number(snapshot?.bestMass || 0))
+  const avgMass = snakeItems.length > 0 ? Math.round(sumMass / snakeItems.length) : bestMass
+  const eliminationsTotal = Math.max(sumElims, Number(snapshot?.eliminationsTotal || 0))
+  const avgEliminations =
+    snakeItems.length > 0
+      ? Number((sumElims / snakeItems.length).toFixed(1))
+      : matchesPlayed > 0
+        ? Number((eliminationsTotal / matchesPlayed).toFixed(1))
+        : 0
+  const playTimeSeconds = Math.max(sumDuration, Number(snapshot?.playTimeSeconds || 0))
+  const avgDurationSeconds =
+    snakeItems.length > 0
+      ? Math.round(sumDuration / snakeItems.length)
+      : matchesPlayed > 0
+        ? Math.round(playTimeSeconds / matchesPlayed)
+        : 0
+
+  const modeBreakdown = Array.from(modeMap.values()).sort(
+    (a, b) => b.matches - a.matches || b.bestMass - a.bestMass
+  )
+  const powersBreakdown = Array.from(powerCounts.entries())
+    .map(([powerId, count]) => ({ powerId, count }))
+    .sort((a, b) => b.count - a.count)
+
+  const recentTrend: SnakeTrendPoint[] = snakeItems
+    .slice(0, 10)
+    .reverse()
+    .map(item => {
+      const m = item.snakeMeta!
+      return {
+        id: item.id,
+        mode: m.snakeMode,
+        modeLabel: m.snakeModeLabel,
+        maxMass: m.maxMass,
+        eliminations: m.eliminations,
+        finalRank: m.finalRank,
+        isWinner: item.outcome === 'victory' || m.finalRank === 1,
+        date: item.completedAt || item.createdAt,
+      }
+    })
+
+  return {
+    matchesPlayed,
+    wins,
+    losses,
+    winRatePct,
+    podiumCount,
+    bestMass,
+    avgMass,
+    bestWidthScale: Math.max(bestWidthFromItems, Number(snapshot?.bestWidthScale || 1)),
+    bestScore: Math.max(bestScoreFromItems, Number(snapshot?.bestScore || 0)),
+    eliminationsTotal,
+    bestEliminationsMatch: Math.max(
+      bestElimsFromItems,
+      Number(snapshot?.bestEliminationsMatch || 0)
+    ),
+    avgEliminations,
+    regicidesTotal: Math.max(
+      sumRegicides,
+      Number(snapshot?.extraStats?.regicidesTotal || 0)
+    ),
+    megaCoresEaten: Math.max(sumMega, Number(snapshot?.megaCoresEaten || 0)),
+    gemsEaten: Math.max(sumGems, Number(snapshot?.gemsEaten || 0)),
+    powersUsedTotal: Math.max(sumPowers, Number(snapshot?.powersUsedTotal || 0)),
+    playTimeSeconds,
+    avgDurationSeconds,
+    xpEarned: Math.max(sumXp, Number(snapshot?.xpEarned || 0)),
+    coinsEarned: Math.max(sumCoins, Number(snapshot?.coinsEarned || 0)),
+    modeBreakdown,
+    powersBreakdown,
+    recentTrend,
+  }
+}
+
 export function computeUnifiedHistoryStats(items: UnifiedHistoryListItem[]): UnifiedHistoryStats {
   const modes: UnifiedHistoryMode[] = ['solo', 'challenge', '1v1', '2v2', 'classroom']
   const modeBreakdown = {} as Record<UnifiedHistoryMode, UnifiedModeStat>
@@ -517,6 +848,7 @@ export function computeUnifiedHistoryStats(items: UnifiedHistoryListItem[]): Uni
   let timeCount = 0
 
   for (const item of items) {
+    if (item.gameId === 'snake') continue
     const mb = modeBreakdown[item.mode]
     mb.count += 1
     if (item.outcome === 'in_progress') {
@@ -631,8 +963,10 @@ export function computeUnifiedHistoryStats(items: UnifiedHistoryListItem[]): Uni
       date: i.completedAt || i.createdAt,
     }))
 
+  const quizMatchesCount = items.filter(i => i.gameId !== 'snake').length
+
   return {
-    totalMatches: items.length,
+    totalMatches: quizMatchesCount,
     participatedMatches,
     completedMatches,
     inProgressMatches,

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
+  ArrowLeft,
   Swords,
   Plus,
   Loader2,
@@ -29,7 +30,7 @@ import { DuelConfigFields } from '@/components/impacto-play/DuelConfigFields'
 import { PowerConfigSelector } from '@/components/impacto-play/PowerConfigSelector'
 import { ALL_PLAY_POWER_IDS } from '@/lib/impacto-play/powerConfig'
 import { resolveDuelQuestionBalancing } from '@/lib/impacto-play/roomBalancing'
-import { PLAY_THEMES, getTierByWins, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
+import { PLAY_THEMES, getTierByWins, getTotalCompetitiveWins, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
@@ -176,7 +177,9 @@ function DuelosInner() {
   }, [showCreate, themeSelectOpen, creating])
 
   const computedWins = duels.filter(d => d.status === 'completed' && d.winner_id === myPlayerId).length
-  const winsCount = Math.max(computedWins, Number(myProfile?.duel_wins || 0))
+  const quizWinsCount = Math.max(computedWins, Number(myProfile?.duel_wins || 0))
+  const snakeWinsCount = Number(myProfile?.snake_wins || 0)
+  const winsCount = getTotalCompetitiveWins(quizWinsCount, snakeWinsCount)
   const { tier, nextTier, progressPercent, winsToNextTier } = getTierByWins(winsCount)
 
   const activeDuels = duels.filter(
@@ -391,6 +394,18 @@ function DuelosInner() {
 
   return (
     <div className="space-y-6">
+      {!isReadOnly && (
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href={withPlayContext('/impacto-play/quiz', alunoId)}
+            onClick={() => playSfx.click()}
+            className="inline-flex items-center gap-2 rounded-2xl bg-white/8 hover:bg-white/14 border border-white/12 px-3.5 py-2 text-xs font-black text-slate-200 transition"
+          >
+            <ArrowLeft size={15} aria-hidden="true" /> Voltar ao Impacto - Quiz
+          </Link>
+        </div>
+      )}
+
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-white play-display flex items-center gap-2.5 sm:gap-3">
@@ -463,6 +478,8 @@ function DuelosInner() {
       <TiersAndLevelsModal
         open={showTiersModal}
         wins={winsCount}
+        quizWins={quizWinsCount}
+        snakeWins={snakeWinsCount}
         xp={Number(myProfile?.xp || 0)}
         level={Number(myProfile?.level || 1)}
         streak={Number(myProfile?.streak || 0)}

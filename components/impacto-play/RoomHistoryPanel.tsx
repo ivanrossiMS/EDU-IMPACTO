@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
@@ -27,6 +27,7 @@ import {
 import { apiFetch } from '@/lib/api/apiClient'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
+import { PlayPaginationBar } from '@/components/impacto-play/PlayPaginationBar'
 import type { RoomHistoryListItem } from '@/lib/impacto-play/roomHistory'
 import { PLAY_THEMES, type PlayRoomMode } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
@@ -36,6 +37,8 @@ interface RoomHistoryPanelProps {
   fromContext?: 'professor' | 'arena' | 'historico'
   compactHeader?: boolean
 }
+
+const ROOM_HISTORY_PAGE_SIZE = 15
 
 const MODE_OPTIONS: Array<{ id: 'all' | PlayRoomMode; label: string }> = [
   { id: 'all', label: 'Todas' },
@@ -95,9 +98,11 @@ export function RoomHistoryPanel({
   const [themeFilter, setThemeFilter] = useState('all')
   const [staffScope, setStaffScope] = useState<'all' | 'mine'>('mine')
   const [searchInput, setSearchInput] = useState('')
+  const [currentPage, setCurrentPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const listTopRef = useRef<HTMLDivElement | null>(null)
 
   const loadHistory = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -155,6 +160,33 @@ export function RoomHistoryPanel({
   const CardHeadingTag = compactHeader ? 'h3' : 'h2'
 
   const filteredModeRooms = useMemo(() => rooms, [rooms])
+  const totalPages = Math.max(1, Math.ceil(filteredModeRooms.length / ROOM_HISTORY_PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, currentPage), totalPages)
+  const pageStartIdx = (safePage - 1) * ROOM_HISTORY_PAGE_SIZE
+  const paginatedRooms = useMemo(
+    () => filteredModeRooms.slice(pageStartIdx, pageStartIdx + ROOM_HISTORY_PAGE_SIZE),
+    [filteredModeRooms, pageStartIdx]
+  )
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [alunoId, modeFilter, themeFilter, staffScope, searchInput])
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), totalPages)
+    setCurrentPage(clamped)
+    if (listTopRef.current) {
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      requestAnimationFrame(() => {
+        listTopRef.current?.scrollIntoView({
+          behavior: prefersReduced ? 'auto' : 'smooth',
+          block: 'start',
+        })
+      })
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -401,8 +433,9 @@ export function RoomHistoryPanel({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
-          {filteredModeRooms.map(room => {
+        <div ref={listTopRef} className="space-y-4 scroll-mt-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
+            {paginatedRooms.map(room => {
             const themeObj = PLAY_THEMES.find(t => t.id === room.theme) || PLAY_THEMES[0]
             const diffMeta = DIFF_LABELS[room.difficulty] || DIFF_LABELS.medium
             const mainWinner = room.winners[0] || null
@@ -619,6 +652,17 @@ export function RoomHistoryPanel({
               </article>
             )
           })}
+          </div>
+
+          <PlayPaginationBar
+            accent="violet"
+            currentPage={safePage}
+            totalItems={filteredModeRooms.length}
+            pageSize={ROOM_HISTORY_PAGE_SIZE}
+            onPageChange={handlePageChange}
+            itemLabel={{ singular: 'sala', plural: 'salas' }}
+            ariaLabel="Paginação do histórico de salas"
+          />
         </div>
       )}
     </div>

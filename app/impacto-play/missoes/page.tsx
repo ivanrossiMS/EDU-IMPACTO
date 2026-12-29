@@ -29,6 +29,8 @@ import {
   type CelebratedAchievement,
   type RewardCelebrationPayload,
 } from '@/components/impacto-play/RewardAchievementCinematic'
+import { MissionCard } from '@/components/impacto-play/missions/MissionCard'
+import { groupAndSortMissions } from '@/lib/impacto-play/missionUtils'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   notifyPlayHudRefresh,
@@ -38,8 +40,9 @@ import {
 import { cn } from '@/lib/utils'
 
 type MainTab = 'missoes' | 'conquistas'
-type MissionFilter = 'all' | 'claimable' | 'daily' | 'weekly' | 'epic' | 'claimed'
 type AchievementStatusFilter = 'all' | 'unlocked' | 'locked'
+type MissionTypeFilter = 'all' | 'daily' | 'weekly' | 'epic'
+type ScopeGameFilter = 'all' | 'quiz' | 'snake' | 'global'
 
 const CATEGORY_LABEL_MAP: Record<string, { label: string; badgeClass: string }> = {
   questoes: { label: 'Questões', badgeClass: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/30' },
@@ -53,31 +56,9 @@ const CATEGORY_LABEL_MAP: Record<string, { label: string; badgeClass: string }> 
   moedas: { label: 'Moedas', badgeClass: 'text-amber-300 bg-amber-500/15 border-amber-400/30' },
   ranking: { label: 'Ranking', badgeClass: 'text-yellow-300 bg-yellow-500/15 border-yellow-400/30' },
   geral: { label: 'Geral', badgeClass: 'text-sky-300 bg-sky-500/15 border-sky-400/30' },
+  snake: { label: 'IMPACTO Snake', badgeClass: 'text-emerald-300 bg-emerald-500/18 border-emerald-400/40' },
+  cross_game: { label: 'Multi-Jogos', badgeClass: 'text-indigo-300 bg-indigo-500/18 border-indigo-400/40' },
   supremo: { label: 'Supremo', badgeClass: 'text-amber-200 bg-amber-500/20 border-amber-400/45' },
-}
-
-const MISSION_TYPE_META: Record<
-  string,
-  { label: string; emoji: string; badgeClass: string; iconBgClass: string }
-> = {
-  daily: {
-    label: 'Diária',
-    emoji: '⚡',
-    badgeClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200',
-    iconBgClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-300',
-  },
-  weekly: {
-    label: 'Semanal',
-    emoji: '🔥',
-    badgeClass: 'bg-violet-500/20 border-violet-400/35 text-violet-200',
-    iconBgClass: 'bg-violet-500/15 border-violet-400/35 text-violet-300',
-  },
-  epic: {
-    label: 'Épica',
-    emoji: '👑',
-    badgeClass: 'bg-amber-500/20 border-amber-400/45 text-amber-200',
-    iconBgClass: 'bg-amber-500/15 border-amber-400/40 text-amber-300',
-  },
 }
 
 function MissoesSkeleton() {
@@ -121,19 +102,22 @@ function MissoesInner() {
   const [isMirrorSession, setIsMirrorSession] = useState(false)
   const [loading, setLoading] = useState(true)
   const [claimingId, setClaimingId] = useState<string | null>(null)
+  const [claimingAll, setClaimingAll] = useState(false)
 
   const [activeTab, setActiveTab] = useState<MainTab>(initialTabParam)
 
   useEffect(() => {
     setActiveTab(searchParams?.get('tab') === 'conquistas' ? 'conquistas' : 'missoes')
   }, [searchParams])
-  const [missionFilter, setMissionFilter] = useState<MissionFilter>('all')
   const [showClaimedSection, setShowClaimedSection] = useState(false)
+  const [missionTypeFilter, setMissionTypeFilter] = useState<MissionTypeFilter>('all')
+  const [gameFilter, setGameFilter] = useState<ScopeGameFilter>('all')
 
   const [statusFilter, setStatusFilter] = useState<AchievementStatusFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
 
   const [celebration, setCelebration] = useState<RewardCelebrationPayload | null>(null)
+  const activeClaimTokenRef = useRef(0)
   const pendingLevelUpRef = useRef<{
     levelUp: LevelUpCelebrationPayload
     achievements: CelebratedAchievement[]
@@ -205,7 +189,19 @@ function MissoesInner() {
       return
     }
     const missionSnapshot = missions.find(m => m.id === missionId)
+    const claimToken = ++activeClaimTokenRef.current
     setClaimingId(missionId)
+    setCelebration({
+      pending: true,
+      missionClaim: {
+        id: missionId,
+        type: missionSnapshot?.type,
+        title: missionSnapshot?.title || 'Missão Concluída',
+        description: missionSnapshot?.description,
+        rewardXp: Number(missionSnapshot?.reward_xp || 0),
+        rewardCoins: Number(missionSnapshot?.reward_coins || 0),
+      },
+    })
     try {
       const res = await apiFetch('/api/impacto-play/missions', {
         method: 'POST',
@@ -249,75 +245,174 @@ function MissoesInner() {
         pendingLevelUpRef.current = null
       }
 
-      setCelebration({
-        missionClaim: {
-          id: missionId,
-          type: json.mission?.type || missionSnapshot?.type,
-          title: json.mission?.title || missionSnapshot?.title || 'Missão Concluída',
-          description: json.mission?.description || missionSnapshot?.description,
-          rewardXp: Number(json.rewardXp || 0),
-          rewardCoins: Number(json.rewardCoins || 0),
-          leveledUp: Boolean(json.leveledUp),
-          oldLevel: json.oldLevel,
-          newLevel: json.newLevel,
-        },
-        achievements: json.leveledUp ? [] : unlockedDetails,
-      })
+      const claimedAtIso = new Date().toISOString()
+      setMissions(prev =>
+        prev.map(m => (m.id === missionId ? { ...m, claimed_at: m.claimed_at || claimedAtIso } : m))
+      )
 
-      await load(false, true)
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration({
+          pending: false,
+          missionClaim: {
+            id: missionId,
+            type: json.mission?.type || missionSnapshot?.type,
+            title: json.mission?.title || missionSnapshot?.title || 'Missão Concluída',
+            description: json.mission?.description || missionSnapshot?.description,
+            rewardXp: Number(json.rewardXp || 0),
+            rewardCoins: Number(json.rewardCoins || 0),
+            leveledUp: Boolean(json.leveledUp),
+            oldLevel: json.oldLevel,
+            newLevel: json.newLevel,
+          },
+          achievements: json.leveledUp ? [] : unlockedDetails,
+        })
+      }
+
       notifyPlayHudRefresh()
+      void load(false, true)
     } catch (err: any) {
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration(null)
+      }
       toast.error(err?.message || 'Erro ao resgatar missão.')
     } finally {
       setClaimingId(null)
     }
   }
 
-  // ── Mission Grouping & Sorting ──────────────────────────────────────────────
-  const { claimableMissions, inProgressMissions, claimedMissions } = useMemo(() => {
-    const claimable: any[] = []
-    const inProgress: any[] = []
-    const claimed: any[] = []
+  const handleClaimAll = async () => {
+    if (isMirrorSession || claimingAll) return
+    const estXp = claimableMissions.reduce((acc, m) => acc + Number(m.reward_xp || 0), 0)
+    const estCoins = claimableMissions.reduce((acc, m) => acc + Number(m.reward_coins || 0), 0)
+    const estCount = Math.max(1, claimableMissions.length)
+    const claimedIdsSnapshot = new Set(claimableMissions.map(m => m.id))
+    const claimToken = ++activeClaimTokenRef.current
 
-    for (const m of missions) {
-      const target = Math.max(1, Number(m.target_count || 1))
-      const cur = Number(m.current_count || 0)
-      const isDone = Boolean(m.completed_at) || cur >= target
-
-      if (m.claimed_at) {
-        claimed.push(m)
-      } else if (isDone) {
-        claimable.push(m)
-      } else {
-        inProgress.push(m)
-      }
-    }
-
-    inProgress.sort((a, b) => {
-      const pctA = Math.min(1, Number(a.current_count || 0) / Math.max(1, Number(a.target_count || 1)))
-      const pctB = Math.min(1, Number(b.current_count || 0) / Math.max(1, Number(b.target_count || 1)))
-      return pctB - pctA
+    setClaimingAll(true)
+    setCelebration({
+      pending: true,
+      missionClaim: {
+        id: 'claim-all',
+        type: 'epic',
+        title: `${estCount} Missões Resgatadas!`,
+        description: 'Pacote completo de XP e Moedas creditado no Impacto Play.',
+        rewardXp: estXp,
+        rewardCoins: estCoins,
+      },
     })
+    try {
+      const res = await apiFetch('/api/impacto-play/missions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'claim_all', gameFilter: 'all' }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Erro ao resgatar missões')
 
-    return {
-      claimableMissions: claimable,
-      inProgressMissions: inProgress,
-      claimedMissions: claimed,
+      const unlockedDetails: CelebratedAchievement[] = Array.isArray(json.newlyUnlockedAchievementDetails)
+        ? json.newlyUnlockedAchievementDetails
+        : []
+      unlockedDetails.forEach(a => shownAchievementIdsRef.current.add(a.id))
+
+      const prof = json.profile
+      if (json.leveledUp && json.newLevel) {
+        pendingLevelUpRef.current = {
+          levelUp: {
+            playerId: prof?.player_id,
+            oldLevel: Number(json.oldLevel || Math.max(1, Number(json.newLevel) - 1)),
+            newLevel: Number(json.newLevel),
+            totalXp: typeof prof?.xp === 'number' ? prof.xp : undefined,
+            xpEarned: Number(json.rewardXp || 0),
+            coinsEarned: Number(json.rewardCoins || 0),
+            duelWins: prof?.duel_wins,
+            displayName: prof?.display_name,
+            avatar: prof
+              ? {
+                  avatarUrl: prof.selected_avatar_url,
+                  backgroundUrl: prof.selected_background_url,
+                  borderUrl: prof.selected_border_url,
+                  stickerUrls: prof.equipped_sticker_urls,
+                  passivePowers: prof.equipped_passive_powers || [],
+                }
+              : null,
+            source: 'mission',
+          },
+          achievements: unlockedDetails,
+        }
+      } else {
+        pendingLevelUpRef.current = null
+      }
+
+      const claimedAtIso = new Date().toISOString()
+      const serverClaimedSet = new Set(
+        Array.isArray(json.claimedMissions) ? json.claimedMissions.map((c: any) => c.id) : []
+      )
+      setMissions(prev =>
+        prev.map(m =>
+          serverClaimedSet.has(m.id) || claimedIdsSnapshot.has(m.id)
+            ? { ...m, claimed_at: m.claimed_at || claimedAtIso }
+            : m
+        )
+      )
+
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration({
+          pending: false,
+          missionClaim: {
+            id: 'claim-all',
+            type: 'epic',
+            title: `${json.claimedCount || estCount} Missões Resgatadas!`,
+            description: 'Pacote completo de XP e Moedas creditado no Impacto Play.',
+            rewardXp: Number(json.rewardXp || 0),
+            rewardCoins: Number(json.rewardCoins || 0),
+            leveledUp: Boolean(json.leveledUp),
+            oldLevel: json.oldLevel,
+            newLevel: json.newLevel,
+          },
+          achievements: json.leveledUp ? [] : unlockedDetails,
+        })
+      }
+
+      notifyPlayHudRefresh()
+      void load(false, true)
+    } catch (err: any) {
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration(null)
+      }
+      toast.error(err?.message || 'Erro ao resgatar missões.')
+    } finally {
+      setClaimingAll(false)
     }
-  }, [missions])
+  }
 
-  const filteredMissionsList = useMemo(() => {
-    if (missionFilter === 'all') return missions
-    if (missionFilter === 'claimable') return claimableMissions
-    if (missionFilter === 'claimed') return claimedMissions
-    return [...claimableMissions, ...inProgressMissions, ...claimedMissions].filter(
-      m => m.type === missionFilter
-    )
-  }, [claimableMissions, claimedMissions, inProgressMissions, missionFilter, missions])
+  // ── Mission Grouping & Sorting ──────────────────────────────────────────────
+  const scopedMissions = useMemo(
+    () =>
+      missions.filter(m => {
+        if (gameFilter !== 'all' && (m.game_id || 'quiz') !== gameFilter) return false
+        if (missionTypeFilter !== 'all' && m.type !== missionTypeFilter) return false
+        return true
+      }),
+    [missions, gameFilter, missionTypeFilter]
+  )
+  const scopedAchievements = useMemo(
+    () =>
+      achievements.filter(a => {
+        if (gameFilter !== 'all' && (a.game_id || 'global') !== gameFilter) return false
+        return true
+      }),
+    [achievements, gameFilter]
+  )
+
+  const {
+    claimable: claimableMissions,
+    inProgress: inProgressMissions,
+    claimed: claimedMissions,
+  } = useMemo(() => groupAndSortMissions(scopedMissions), [scopedMissions])
 
   // ── Achievements Stats & Filtering ──────────────────────────────────────────
-  const unlockedList = useMemo(() => achievements.filter(a => a.unlocked), [achievements])
-  const lockedList = useMemo(() => achievements.filter(a => !a.unlocked), [achievements])
+  const unlockedList = useMemo(() => scopedAchievements.filter(a => a.unlocked), [scopedAchievements])
+  const lockedList = useMemo(() => scopedAchievements.filter(a => !a.unlocked), [scopedAchievements])
   const almostThereList = useMemo(
     () =>
       [...lockedList]
@@ -331,11 +426,11 @@ function MissoesInner() {
     [unlockedList]
   )
   const overallPct =
-    achievements.length > 0 ? Math.round((unlockedList.length / achievements.length) * 100) : 0
+    scopedAchievements.length > 0 ? Math.round((unlockedList.length / scopedAchievements.length) * 100) : 0
 
   const filteredAchievements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    const base = achievements.filter(a => {
+    const base = scopedAchievements.filter(a => {
       if (statusFilter === 'unlocked' && !a.unlocked) return false
       if (statusFilter === 'locked' && a.unlocked) return false
       if (q) {
@@ -358,7 +453,7 @@ function MissoesInner() {
       }
       return 0
     })
-  }, [achievements, searchQuery, statusFilter])
+  }, [scopedAchievements, searchQuery, statusFilter])
 
   const handleMainTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
@@ -393,117 +488,23 @@ function MissoesInner() {
     })
   }
 
-  const renderMissionCard = (m: any, variant: 'claimable' | 'active' | 'claimed') => {
-    const target = Math.max(1, Number(m.target_count || 1))
-    const current = Math.min(Number(m.current_count || 0), target)
-    const pct = Math.min(100, Math.round((current / target) * 100))
-    const typeMeta = MISSION_TYPE_META[m.type] || MISSION_TYPE_META.daily
-    const canClaim = variant === 'claimable' && !isReadOnly
+  const withAlunoParam = useCallback(
+    (href: string) => withPlayContext(href, alunoId),
+    [alunoId, withPlayContext]
+  )
 
-    return (
-      <motion.article
-        key={m.id}
-        layout={!reducedMotion}
-        initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25 }}
-        className={cn(
-          'rounded-2xl sm:rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-3.5 border transition-all relative overflow-hidden',
-          variant === 'claimable'
-            ? 'bg-gradient-to-br from-emerald-500/20 via-cyan-500/12 to-slate-950/92 border-emerald-400/60 shadow-[0_14px_38px_-14px_rgba(16,185,129,0.55)]'
-            : variant === 'claimed'
-              ? 'play-subcard border-emerald-400/18 opacity-80'
-              : 'play-card play-card-hover border-white/12'
-        )}
-      >
-        <div className="space-y-2.5">
-          {/* Header: Type chip + Rewards */}
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider',
-                typeMeta.badgeClass
-              )}
-            >
-              <span aria-hidden="true">{typeMeta.emoji}</span>
-              <span>{typeMeta.label}</span>
-            </span>
-
-            <div className="flex items-center gap-1.5 text-[11px] font-black tabular-nums">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-200">
-                <Zap size={11} aria-hidden="true" /> +{m.reward_xp} XP
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200">
-                <Coins size={11} aria-hidden="true" /> +{m.reward_coins}
-              </span>
-            </div>
-          </div>
-
-          {/* Title & Description */}
-          <div className="space-y-1">
-            <h3 className="text-[15px] sm:text-base font-black text-white play-card-title leading-snug">
-              {m.title}
-            </h3>
-            <p className="text-xs text-slate-300 leading-relaxed play-card-desc">{m.description}</p>
-          </div>
-        </div>
-
-        {/* Progress + Action */}
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center gap-3">
-            <div className="flex-1 h-2.5 bg-slate-950/85 border border-white/10 rounded-full overflow-hidden">
-              <div
-                className={cn(
-                  'h-full rounded-full transition-all duration-500',
-                  variant === 'claimable'
-                    ? 'bg-gradient-to-r from-emerald-400 via-cyan-300 to-teal-400'
-                    : variant === 'claimed'
-                      ? 'bg-emerald-500/70'
-                      : pct >= 50
-                        ? 'bg-gradient-to-r from-cyan-400 to-violet-400'
-                        : 'bg-gradient-to-r from-violet-500 to-fuchsia-400'
-                )}
-                style={{ width: `${Math.max(pct > 0 ? 5 : 0, pct)}%` }}
-              />
-            </div>
-            <span
-              className={cn(
-                'text-xs font-black tabular-nums shrink-0',
-                variant === 'claimable'
-                  ? 'text-emerald-300'
-                  : variant === 'claimed'
-                    ? 'text-emerald-300/80'
-                    : 'text-slate-100'
-              )}
-            >
-              {current}/{target}
-            </span>
-          </div>
-
-          {variant === 'claimed' ? (
-            <div className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-300/90">
-              <CheckCircle2 size={14} aria-hidden="true" />
-              <span>Recompensa Resgatada</span>
-            </div>
-          ) : canClaim ? (
-            <button
-              type="button"
-              disabled={claimingId === m.id}
-              onClick={() => handleClaim(m.id)}
-              className="play-power-sheen w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-teal-300 hover:brightness-110 text-slate-950 font-black text-xs inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 cursor-pointer disabled:opacity-60 transition-all"
-            >
-              <Gift size={15} aria-hidden="true" />
-              <span>{claimingId === m.id ? 'Resgatando...' : 'RESGATAR RECOMPENSA'}</span>
-            </button>
-          ) : variant === 'claimable' && isReadOnly ? (
-            <div className="text-[11px] font-bold text-emerald-200/80">
-              Pronta para o aluno resgatar
-            </div>
-          ) : null}
-        </div>
-      </motion.article>
-    )
-  }
+  const renderMissionCard = (m: any) => (
+    <MissionCard
+      key={m.id}
+      mission={m}
+      isReadOnly={isReadOnly}
+      isMirrorSession={isMirrorSession}
+      claiming={claimingId === m.id}
+      showGameBadge={true}
+      withAlunoParam={withAlunoParam}
+      onClaim={id => void handleClaim(id)}
+    />
+  )
 
   if (loading) {
     return <MissoesSkeleton />
@@ -537,7 +538,6 @@ function MissoesInner() {
                   onClick={() => {
                     playSfx.click()
                     setActiveTab('missoes')
-                    setMissionFilter('claimable')
                   }}
                   className="play-power-sheen inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 text-[11px] font-black cursor-pointer shadow-lg hover:brightness-110 transition-all"
                 >
@@ -565,7 +565,7 @@ function MissoesInner() {
                 Missões
               </span>
               <span className="text-base sm:text-xl font-black text-emerald-300 tabular-nums play-display">
-                {missionCompletedTotal}/{missions.length}
+                {missionCompletedTotal}/{scopedMissions.length}
               </span>
             </div>
 
@@ -574,7 +574,7 @@ function MissoesInner() {
                 Troféus
               </span>
               <span className="text-base sm:text-xl font-black text-amber-300 tabular-nums play-display">
-                {unlockedList.length}/{achievements.length}
+                {unlockedList.length}/{scopedAchievements.length}
               </span>
             </div>
 
@@ -603,14 +603,14 @@ function MissoesInner() {
               badge:
                 claimableMissions.length > 0
                   ? `${claimableMissions.length} pronta${claimableMissions.length === 1 ? '' : 's'}`
-                  : `${missions.length}`,
+                  : `${scopedMissions.length}`,
               badgeHighlight: claimableMissions.length > 0,
             },
             {
               id: 'conquistas' as MainTab,
               label: 'Mural de Conquistas',
               icon: Trophy,
-              badge: `${unlockedList.length}/${achievements.length}`,
+              badge: `${unlockedList.length}/${scopedAchievements.length}`,
               badgeHighlight: false,
             },
           ].map(tab => {
@@ -672,135 +672,155 @@ function MissoesInner() {
          ══════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'missoes' ? (
         <div role="tabpanel" aria-labelledby="tab-missoes" className="space-y-6">
-          {/* Mission Filter Pills */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              { id: 'all' as MissionFilter, label: `Todas (${missions.length})` },
-              ...(claimableMissions.length > 0
-                ? [{ id: 'claimable' as MissionFilter, label: `🎁 Prontas (${claimableMissions.length})` }]
-                : []),
-              { id: 'daily' as MissionFilter, label: '⚡ Diárias' },
-              { id: 'weekly' as MissionFilter, label: '🔥 Semanais' },
-              { id: 'epic' as MissionFilter, label: '👑 Épicas' },
-              { id: 'claimed' as MissionFilter, label: `✅ Resgatadas (${claimedMissions.length})` },
-            ].map(f => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => {
-                  playSfx.click()
-                  setMissionFilter(f.id)
-                }}
-                className={cn(
-                  'px-3.5 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer',
-                  missionFilter === f.id
-                    ? f.id === 'claimable'
-                      ? 'bg-emerald-400 border-emerald-300 text-slate-950 shadow-lg'
-                      : 'bg-violet-600 border-violet-400/60 text-white shadow-md'
-                    : 'bg-slate-900/80 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+          {/* Rotation & Filter Toolbar */}
+          <div className="play-card rounded-2xl p-3.5 sm:p-4 border border-white/12 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all' as MissionTypeFilter, label: 'Todas' },
+                  { id: 'daily' as MissionTypeFilter, label: '⚡ Diárias' },
+                  { id: 'weekly' as MissionTypeFilter, label: '🔥 Semanais' },
+                  { id: 'epic' as MissionTypeFilter, label: '👑 Épicas' },
+                ] as const
+              ).map(f => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => {
+                    playSfx.click()
+                    setMissionTypeFilter(f.id)
+                  }}
+                  className={cn(
+                    'px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer',
+                    missionTypeFilter === f.id
+                      ? 'bg-violet-500/30 border-violet-400/60 text-white shadow'
+                      : 'bg-slate-950/70 border-white/10 text-slate-300 hover:text-white'
+                  )}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
 
-          {missionFilter === 'all' ? (
-            <div className="space-y-6">
-              {/* 1. Prontas para Resgatar — Sempre no topo! */}
-              <AnimatePresence>
-                {claimableMissions.length > 0 && (
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm sm:text-base font-black text-emerald-300 flex items-center gap-2">
-                        <Gift size={18} aria-hidden="true" />
-                        <span>Prontas para Resgatar ({claimableMissions.length})</span>
-                      </h2>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                      {claimableMissions.map(m => renderMissionCard(m, 'claimable'))}
-                    </div>
-                  </section>
-                )}
-              </AnimatePresence>
-
-              {/* 2. Em Andamento — Ordenadas pelas mais próximas de concluir */}
-              {inProgressMissions.length > 0 && (
-                <section className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
-                      <Flame size={17} className="text-cyan-300" aria-hidden="true" />
-                      <span>Em Andamento ({inProgressMissions.length})</span>
-                    </h2>
-                    <span className="text-[11px] font-semibold text-slate-400">
-                      Ordenadas por progresso
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                    {inProgressMissions.map(m => renderMissionCard(m, 'active'))}
-                  </div>
-                </section>
-              )}
-
-              {/* 3. Já Resgatadas — Recolhida por padrão quando há missões ativas para evitar poluição visual */}
-              {claimedMissions.length > 0 && (
-                <section className="space-y-3 pt-1">
+            <div className="flex flex-wrap items-center gap-2 justify-between lg:justify-end">
+              <span className="text-[11px] font-semibold text-slate-400">
+                Rotação ativa • 5 diárias hoje • 6 semanais
+              </span>
+              <div className="flex flex-wrap items-center gap-1 bg-slate-950/85 p-1 rounded-xl border border-white/12">
+                {(
+                  [
+                    { id: 'all' as ScopeGameFilter, label: 'Todos' },
+                    { id: 'quiz' as ScopeGameFilter, label: '⚡ Quiz' },
+                    { id: 'snake' as ScopeGameFilter, label: '🐍 Snake' },
+                    { id: 'global' as ScopeGameFilter, label: '🌟 Multi' },
+                  ] as const
+                ).map(g => (
                   <button
+                    key={g.id}
                     type="button"
-                    aria-expanded={showClaimedSection || inProgressMissions.length + claimableMissions.length === 0}
                     onClick={() => {
                       playSfx.click()
-                      setShowClaimedSection(prev => !prev)
+                      setGameFilter(g.id)
                     }}
-                    className="w-full play-subcard hover:border-emerald-400/35 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer',
+                      gameFilter === g.id
+                        ? 'bg-cyan-400 text-slate-950 shadow'
+                        : 'text-slate-300 hover:text-white'
+                    )}
                   >
-                    <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-emerald-300">
-                      <CheckCircle2 size={16} aria-hidden="true" />
-                      <span>Missões já resgatadas neste período ({claimedMissions.length})</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-300">
-                      <span>
-                        {showClaimedSection || inProgressMissions.length + claimableMissions.length === 0
-                          ? 'Ocultar'
-                          : 'Mostrar'}
-                      </span>
-                      {showClaimedSection || inProgressMissions.length + claimableMissions.length === 0 ? (
-                        <ChevronUp size={15} aria-hidden="true" />
-                      ) : (
-                        <ChevronDown size={15} aria-hidden="true" />
-                      )}
-                    </span>
+                    {g.label}
                   </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
-                  {(showClaimedSection || inProgressMissions.length + claimableMissions.length === 0) && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                      {claimedMissions.map(m => renderMissionCard(m, 'claimed'))}
-                    </div>
-                  )}
+          <div className="space-y-6">
+            {/* 1. Prontas para Resgatar — Sempre no topo! */}
+            <AnimatePresence>
+              {claimableMissions.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm sm:text-base font-black text-emerald-300 flex items-center gap-2">
+                      <Gift size={18} aria-hidden="true" />
+                      <span>Prontas para Resgatar ({claimableMissions.length})</span>
+                    </h2>
+                    {claimableMissions.length > 1 && !isReadOnly && (
+                      <button
+                        type="button"
+                        disabled={claimingAll}
+                        onClick={() => void handleClaimAll()}
+                        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 hover:brightness-110 text-slate-950 text-xs font-black px-3.5 py-1.5 cursor-pointer shadow-lg transition disabled:opacity-60"
+                      >
+                        <Gift size={13} aria-hidden="true" />
+                        {claimingAll ? 'Resgatando Tudo...' : `Resgatar Todas (${claimableMissions.length})`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    {claimableMissions.map(m => renderMissionCard(m))}
+                  </div>
                 </section>
               )}
-            </div>
-          ) : filteredMissionsList.length === 0 ? (
-            <div className="play-card rounded-3xl p-10 text-center space-y-2 border border-white/10">
-              <p className="text-sm font-bold text-slate-200">Nenhuma missão encontrada neste filtro.</p>
-              <button
-                type="button"
-                onClick={() => setMissionFilter('all')}
-                className="text-xs font-black text-cyan-300 hover:underline cursor-pointer"
-              >
-                Ver todas as missões
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-              {filteredMissionsList.map(m => {
-                const target = Math.max(1, Number(m.target_count || 1))
-                const isDone = Boolean(m.completed_at) || Number(m.current_count || 0) >= target
-                const variant = m.claimed_at ? 'claimed' : isDone ? 'claimable' : 'active'
-                return renderMissionCard(m, variant)
-              })}
-            </div>
-          )}
+            </AnimatePresence>
+
+            {/* 2. Em Andamento — Ordenadas pelas mais próximas de concluir */}
+            {inProgressMissions.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                    <Flame size={17} className="text-cyan-300" aria-hidden="true" />
+                    <span>Em Andamento ({inProgressMissions.length})</span>
+                  </h2>
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    Ordenadas por progresso
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                  {inProgressMissions.map(m => renderMissionCard(m))}
+                </div>
+              </section>
+            )}
+
+            {/* 3. Já Resgatadas — Recolhida por padrão quando há missões ativas para evitar poluição visual */}
+            {claimedMissions.length > 0 && (
+              <section className="space-y-3 pt-1">
+                <button
+                  type="button"
+                  aria-expanded={showClaimedSection || inProgressMissions.length + claimableMissions.length === 0}
+                  onClick={() => {
+                    playSfx.click()
+                    setShowClaimedSection(prev => !prev)
+                  }}
+                  className="w-full play-subcard hover:border-emerald-400/35 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-emerald-300">
+                    <CheckCircle2 size={16} aria-hidden="true" />
+                    <span>Missões já resgatadas neste período ({claimedMissions.length})</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-300">
+                    <span>
+                      {showClaimedSection || inProgressMissions.length + claimableMissions.length === 0
+                        ? 'Ocultar'
+                        : 'Mostrar'}
+                    </span>
+                    {showClaimedSection || inProgressMissions.length + claimableMissions.length === 0 ? (
+                      <ChevronUp size={15} aria-hidden="true" />
+                    ) : (
+                      <ChevronDown size={15} aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
+
+                {(showClaimedSection || inProgressMissions.length + claimableMissions.length === 0) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    {claimedMissions.map(m => renderMissionCard(m))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
 
           {/* Compact Teaser: Próximas Conquistas (Quase lá!) */}
           {almostThereList.length > 0 && (
@@ -877,7 +897,7 @@ function MissoesInner() {
                     Mural de Conquistas
                   </h2>
                   <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-xs font-black text-amber-200 tabular-nums">
-                    {unlockedList.length}/{achievements.length} ({overallPct}%)
+                    {unlockedList.length}/{scopedAchievements.length} ({overallPct}%)
                   </span>
                 </div>
                 <p className="text-xs text-slate-300">
@@ -919,7 +939,7 @@ function MissoesInner() {
                 {/* Status Filter Segmented Pills */}
                 <div className="flex gap-1 bg-slate-950/85 p-1 rounded-xl border border-white/12 self-start sm:self-auto">
                   {[
-                    { id: 'all' as AchievementStatusFilter, label: `Todas (${achievements.length})` },
+                    { id: 'all' as AchievementStatusFilter, label: `Todas (${scopedAchievements.length})` },
                     { id: 'unlocked' as AchievementStatusFilter, label: `Conquistadas (${unlockedList.length})` },
                     { id: 'locked' as AchievementStatusFilter, label: `Faltam (${lockedList.length})` },
                   ].map(s => (
@@ -944,7 +964,40 @@ function MissoesInner() {
               </div>
             </div>
 
-            {/* Overall Progress Bar */}
+            {/* Game Scope Filter + Overall Progress Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1 bg-slate-950/85 p-1 rounded-xl border border-white/12">
+                {(
+                  [
+                    { id: 'all' as ScopeGameFilter, label: 'Todos os Jogos' },
+                    { id: 'quiz' as ScopeGameFilter, label: '⚡ Impacto Quiz' },
+                    { id: 'snake' as ScopeGameFilter, label: '🐍 IMPACTO Snake' },
+                    { id: 'global' as ScopeGameFilter, label: '🌟 Multi & Geral' },
+                  ] as const
+                ).map(g => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => {
+                      playSfx.click()
+                      setGameFilter(g.id)
+                    }}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer whitespace-nowrap',
+                      gameFilter === g.id
+                        ? 'bg-cyan-400 text-slate-950 shadow'
+                        : 'text-slate-300 hover:text-white'
+                    )}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                Exibindo {filteredAchievements.length} troféu(s)
+              </span>
+            </div>
+
             <div className="h-2.5 w-full rounded-full bg-slate-950/90 border border-white/10 overflow-hidden">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-400 to-emerald-400 transition-all duration-700"
@@ -962,6 +1015,7 @@ function MissoesInner() {
                 type="button"
                 onClick={() => {
                   setStatusFilter('all')
+                  setGameFilter('all')
                   setSearchQuery('')
                 }}
                 className="text-xs font-black text-amber-300 hover:underline cursor-pointer"
@@ -1103,6 +1157,7 @@ function MissoesInner() {
       <RewardAchievementCinematic
         payload={celebration}
         onDismiss={() => {
+          activeClaimTokenRef.current += 1
           setCelebration(null)
           const pending = pendingLevelUpRef.current
           if (pending) {

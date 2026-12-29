@@ -69,6 +69,15 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
   const avatarHref = withPlayContext('/impacto-play/avatar', alunoId)
   const duelsHref = withPlayContext('/impacto-play/duelos', alunoId)
 
+  const quizWins = player?.quiz_stats?.wins ?? player?.duel_wins ?? 0
+  const quizMatches = player?.quiz_stats?.matchesPlayed ?? player?.duels_played ?? 0
+  const quizAccuracy = player?.quiz_stats?.accuracyPct ?? 0
+  const snakeWins = player?.snake_stats?.wins ?? 0
+  const snakeMatches = player?.snake_stats?.matchesPlayed ?? 0
+  const snakeKills = player?.snake_stats?.eliminationsTotal ?? 0
+  const snakeBestMass = player?.snake_stats?.bestMass ?? 0
+  const totalWins = player?.total_wins ?? quizWins + snakeWins
+
   return (
     <dialog
       ref={ref}
@@ -83,7 +92,7 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
     >
       {player && (
         <div
-          className="play-card rounded-[2.25rem] p-6 sm:p-7 border-2 text-center space-y-5 relative overflow-hidden"
+          className="play-card rounded-[2.25rem] p-5 sm:p-6 border-2 text-center space-y-4 relative overflow-hidden"
           style={{
             borderColor: player.position === 1 ? 'rgba(251, 191, 36, 0.72)' : 'rgba(139, 92, 246, 0.55)',
             boxShadow:
@@ -120,7 +129,7 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
           </div>
 
           {/* 3D Interactive Avatar */}
-          <div className="flex justify-center py-1">
+          <div className="flex justify-center py-0.5">
             <AvatarComposer
               avatarUrl={player.selected_avatar_url}
               backgroundUrl={player.selected_background_url}
@@ -134,13 +143,13 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
           </div>
 
           {/* Name & Badges */}
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <h1 id="champion-card-title" className="text-xl sm:text-2xl font-black text-white play-display leading-tight">
               {player.display_name}
             </h1>
             <p className="text-xs font-semibold text-slate-300">{player.display_turma}</p>
             <div className="flex items-center justify-center gap-2 flex-wrap pt-0.5">
-              <TierBadge wins={player.duel_wins} size="sm" />
+              <TierBadge wins={totalWins} size="sm" />
               <span className="px-3 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-black tabular-nums">
                 Nível {player.level}
               </span>
@@ -148,7 +157,7 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
           </div>
 
           {/* Level XP Progress */}
-          <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-3.5 space-y-1.5 text-left">
+          <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-3 space-y-1.5 text-left">
             <div className="flex items-center justify-between text-[11px] font-bold">
               <span className="text-slate-300">Progresso do Nível {player.level}</span>
               <span className="text-cyan-300 tabular-nums">{player.level_progress.percentage}%</span>
@@ -161,9 +170,9 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
             </div>
           </div>
 
-          {/* 4-Card Telemetry Grid */}
-          <div className="grid grid-cols-2 gap-2.5 text-left">
-            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-3">
+          {/* 4-Card Global Telemetry Grid */}
+          <div className="grid grid-cols-2 gap-2 text-left">
+            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-2.5">
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
                 <Zap size={11} className="text-cyan-300" aria-hidden="true" /> XP Total
               </div>
@@ -172,19 +181,19 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-3">
+            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-2.5">
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                <Swords size={11} className="text-rose-300" aria-hidden="true" /> Duelos
+                <Swords size={11} className="text-rose-300" aria-hidden="true" /> Vitórias Totais
               </div>
               <div className="text-base font-black text-white mt-0.5 tabular-nums">
-                {player.duel_wins}V{' '}
-                <span className="text-xs font-bold text-slate-400">
-                  ({player.duels_played > 0 ? `${player.win_rate}%` : '0 jogos'})
+                {totalWins}V{' '}
+                <span className="text-[11px] font-bold text-slate-400">
+                  ({quizWins}Q · {snakeWins}S)
                 </span>
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-3">
+            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-2.5">
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
                 <Flame size={11} className="text-orange-400" aria-hidden="true" /> Sequência
               </div>
@@ -194,7 +203,7 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-3">
+            <div className="rounded-2xl bg-slate-950/75 border border-white/12 p-2.5">
               <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1">
                 <Award size={11} className="text-amber-300" aria-hidden="true" /> Conquistas
               </div>
@@ -204,8 +213,37 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
             </div>
           </div>
 
+          {/* Per-Game Breakdown: Quiz + Snake */}
+          <div className="grid grid-cols-2 gap-2 text-left">
+            <div className="rounded-2xl bg-violet-950/35 border border-violet-400/25 p-2.5 space-y-1">
+              <div className="text-[10px] font-black uppercase tracking-wider text-violet-200">
+                ⚡ Impacto - Quiz
+              </div>
+              <div className="text-xs font-bold text-white tabular-nums">
+                {quizMatches} {quizMatches === 1 ? 'partida' : 'partidas'} • {quizWins}V
+              </div>
+              <div className="text-[10px] text-slate-300 tabular-nums">
+                {(player.quiz_stats?.questionsTotal || 0) > 0
+                  ? `${player.quiz_stats?.correctTotal || 0} acertos (${quizAccuracy}%)`
+                  : `${player.quiz_stats?.xpEarned?.toLocaleString('pt-BR') || 0} XP no Quiz`}
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-emerald-950/35 border border-emerald-400/25 p-2.5 space-y-1">
+              <div className="text-[10px] font-black uppercase tracking-wider text-emerald-200">
+                🐍 IMPACTO - Snake
+              </div>
+              <div className="text-xs font-bold text-white tabular-nums">
+                {snakeMatches} {snakeMatches === 1 ? 'partida' : 'partidas'} • {snakeWins}V
+              </div>
+              <div className="text-[10px] text-slate-300 tabular-nums">
+                {snakeKills} {snakeKills === 1 ? 'abate' : 'abates'} • máx {snakeBestMass.toLocaleString('pt-BR')}
+              </div>
+            </div>
+          </div>
+
           {/* Actions */}
-          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <div className="flex flex-col sm:flex-row gap-2 pt-0.5">
             {!isReadOnly && !isStaff && player.isCurrentPlayer && (
               <Link
                 href={avatarHref}
@@ -235,7 +273,7 @@ export const ChampionCardDialog: React.FC<ChampionCardDialogProps> = ({
               className="flex-1 min-h-11 py-2.5 px-4 rounded-2xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 font-black text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Trophy size={14} aria-hidden="true" />
-              <span>Ver Tiers & Níveis</span>
+              <span>Ver Tiers &amp; Níveis</span>
             </button>
           </div>
         </div>

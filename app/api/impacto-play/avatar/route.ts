@@ -18,6 +18,8 @@ import {
   grantPlayerPassivePower,
   unequipPlayerPassivePower,
 } from '@/lib/impacto-play/passivePowersServer'
+import { getPlayerSnakeStats } from '@/lib/impacto-play/snake/snakeStatsServer'
+import { getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -60,11 +62,12 @@ export async function GET(request: Request) {
 
   try {
     const sb = getAdminClient()
-    const [profile, cfg, , passiveData] = await Promise.all([
+    const [profile, cfg, , passiveData, snakeStats] = await Promise.all([
       ensurePlayProfile(actor),
       getImpactoPlayConfig(),
       ensurePlayAvatarCatalogSeeded(sb),
       getPlayerPassiveData(sb, actor.playerId),
+      getPlayerSnakeStats(sb, actor.playerId),
     ])
 
     const [{ data: catalog }, { data: owned }] = await Promise.all([
@@ -106,6 +109,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       profile: {
         ...profile,
+        snake_wins: snakeStats.wins,
+        total_wins: getTotalCompetitiveWins(profile.duel_wins, snakeStats.wins),
         equipped_sticker_urls: effectiveEquippedStickers,
         equipped_passive_powers: effectiveEquippedPassives,
       },

@@ -6,6 +6,7 @@ import { calcScaledSoloRewards } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
+import { recordQuizMatchStats } from '@/lib/impacto-play/quizStatsServer'
 import { computeSafeEliminateOptionIds } from '@/lib/impacto-play/simuladosImporter'
 import { detectQuestionTrap } from '@/lib/impacto-play/trapDetector'
 import {
@@ -672,14 +673,29 @@ export async function POST(request: Request) {
           .eq('id', duelId),
       ])
 
-      const progResult = await awardPlayProgress(actor.playerId, {
-        xpToAdd: xpEarned,
-        coinsToAdd: coinsEarned,
-        correctCount: totalCorrect,
-        duelCompleted: true,
-        duelMode: 'solo',
-        applyStreakBonus: true,
-      })
+      const [progResult] = await Promise.all([
+        awardPlayProgress(actor.playerId, {
+          xpToAdd: xpEarned,
+          coinsToAdd: coinsEarned,
+          correctCount: totalCorrect,
+          isPerfectMatch: Number(duel.question_count || 0) >= 5 && totalCorrect >= Number(duel.question_count || 0),
+          duelCompleted: true,
+          duelMode: 'solo',
+          applyStreakBonus: true,
+        }),
+        recordQuizMatchStats(sb, {
+          playerId: actor.playerId,
+          matchId: String(duelId),
+          mode: 'solo',
+          xpAwarded: xpEarned,
+          coinsAwarded: coinsEarned,
+          correctCount: totalCorrect,
+          questionsCount: Number(duel.question_count || nextAnswers.length || 5),
+          detailedScore: totalDetailed,
+          powersUsedCount: nextAnswers.filter(a => Boolean(a.powerUsed)).length,
+          playTimeSeconds: Math.round(nextAnswers.reduce((s, a) => s + Math.max(0, Number(a.timeUsed || 0)), 0)),
+        }),
+      ])
 
       rewardSummary = {
         xpEarned,

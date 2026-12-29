@@ -72,6 +72,11 @@ export interface ArenaMeSnapshot {
     equipped_sticker_urls?: string[]
     equipped_passive_powers?: PassivePowerId[]
   } | null
+  tierInfo?: {
+    totalWins?: number
+    quizWins?: number
+    snakeWins?: number
+  } | null
 }
 
 export interface ArenaCreateRoomPayload {

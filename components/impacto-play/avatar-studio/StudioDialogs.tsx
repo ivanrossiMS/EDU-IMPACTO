@@ -314,7 +314,7 @@ export const ShowcaseDialog: React.FC<ShowcaseDialogProps> = ({
               {profile.display_name}
             </h1>
             <div className="flex items-center justify-center gap-2 flex-wrap">
-              <TierBadge wins={profile.duel_wins || 0} size="sm" />
+              <TierBadge wins={profile.total_wins ?? profile.duel_wins ?? 0} size="sm" />
               <span className="px-3 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-black">
                 Nível {profile.level || 1}
               </span>

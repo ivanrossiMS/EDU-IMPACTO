@@ -113,7 +113,7 @@ export function getPortalMeta(href: string, opts: { isStaff: boolean; isFamilyRe
   if (opts.isStaff) {
     switch (href) {
       case '/impacto-play':
-        return { subtitle: 'Central de comandos', accent: 'violet', section: 'studio' }
+        return { subtitle: 'Central de jogos', accent: 'violet', section: 'studio' }
       case '/impacto-play/banco':
         return { subtitle: 'Acervo BNCC & IA', accent: 'cyan', section: 'studio' }
       case '/impacto-play/professor':
@@ -150,7 +150,9 @@ export function getPortalMeta(href: string, opts: { isStaff: boolean; isFamilyRe
 
   switch (href) {
     case '/impacto-play':
-      return { subtitle: 'Hub & PIN rápido', accent: 'violet', section: 'play' }
+      return { subtitle: 'Escolha seu jogo', accent: 'violet', section: 'play' }
+    case '/impacto-play/quiz':
+      return { subtitle: 'Início do Quiz', accent: 'violet', section: 'play' }
     case '/impacto-play/arena':
       return { subtitle: 'Salas em tempo real', accent: 'rose', section: 'play', badgeKey: 'openRooms' }
     case '/impacto-play/solo':
@@ -171,7 +173,63 @@ export function getPortalMeta(href: string, opts: { isStaff: boolean; isFamilyRe
 }
 
 export const MOBILE_PRIMARY_HREFS = {
-  student: ['/impacto-play', '/impacto-play/arena', '/impacto-play/solo', '/impacto-play/duelos'],
+  student: ['/impacto-play', '/impacto-play/avatar', '/impacto-play/missoes', '/impacto-play/ranking'],
   familyReadOnly: ['/impacto-play', '/impacto-play/ranking', '/impacto-play/duelos', '/impacto-play/missoes'],
   staff: ['/impacto-play', '/impacto-play/banco', '/impacto-play/professor', '/impacto-play/arena'],
 } as const
+
+export type PlayGameContext = 'quiz' | 'snake'
+
+export const PLAY_ACTIVE_GAME_STORAGE_KEY = 'impacto_play_active_game_v1'
+
+function matchesPlayRoute(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`)
+}
+
+export function isPlayHubRoot(pathname: string | null | undefined): boolean {
+  return pathname === '/impacto-play' || pathname === '/impacto-play/'
+}
+
+export function getRouteGameContext(pathname: string | null | undefined): PlayGameContext | null {
+  if (!pathname) return null
+  if (
+    matchesPlayRoute(pathname, '/impacto-play/quiz') ||
+    matchesPlayRoute(pathname, '/impacto-play/arena') ||
+    matchesPlayRoute(pathname, '/impacto-play/solo') ||
+    matchesPlayRoute(pathname, '/impacto-play/duelos')
+  ) {
+    return 'quiz'
+  }
+  if (matchesPlayRoute(pathname, '/impacto-play/snake')) {
+    return 'snake'
+  }
+  return null
+}
+
+export function isSharedPlayRoute(pathname: string | null | undefined): boolean {
+  if (!pathname) return false
+  return (
+    matchesPlayRoute(pathname, '/impacto-play/avatar') ||
+    matchesPlayRoute(pathname, '/impacto-play/missoes') ||
+    matchesPlayRoute(pathname, '/impacto-play/ranking') ||
+    matchesPlayRoute(pathname, '/impacto-play/historico')
+  )
+}
+
+export function resolveNextStoredGameContext(
+  currentStored: PlayGameContext | null,
+  pathname: string | null | undefined,
+  opts?: { disabled?: boolean }
+): PlayGameContext | null {
+  if (opts?.disabled || isPlayHubRoot(pathname)) {
+    return null
+  }
+  const routeGame = getRouteGameContext(pathname)
+  if (routeGame) {
+    return routeGame
+  }
+  if (isSharedPlayRoute(pathname)) {
+    return currentStored
+  }
+  return null
+}

@@ -31,11 +31,11 @@ import { TierBadge } from '@/components/impacto-play/TierBadge'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCounter'
 import { HubSkeleton, TeacherHubSkeleton } from '@/components/impacto-play/hub/HubSkeleton'
-import { StudentHubHero } from '@/components/impacto-play/hub/StudentHubHero'
-import { HubModePortals } from '@/components/impacto-play/hub/HubModePortals'
-import { HubActivityPanels } from '@/components/impacto-play/hub/HubActivityPanels'
+import { QuizGameIcon, SnakeGameIcon } from '@/components/impacto-play/hub/GamePortalIcons'
+import { MultiGameHubView } from '@/components/impacto-play/hub/MultiGameHubView'
 import { TeacherDashboardHub } from '@/components/impacto-play/hub/TeacherDashboardHub'
-import { PLAY_THEMES } from '@/lib/impacto-play/types'
+import { PLAY_THEMES, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
+import { getMissionProgressState } from '@/lib/impacto-play/missionUtils'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   notifyPlayHudRefresh,
@@ -80,13 +80,12 @@ function ImpactoPlayHubInner() {
 
   const [data, setData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
-  const [pinInput, setPinInput] = useState('')
-  const [joiningPin, setJoiningPin] = useState(false)
-  const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null)
   const [claimingMissionId, setClaimingMissionId] = useState<string | null>(null)
+  const [claimingAllMissions, setClaimingAllMissions] = useState(false)
   const [showTiersModal, setShowTiersModal] = useState(false)
   const [activatingPlayMode, setActivatingPlayMode] = useState(false)
   const [celebration, setCelebration] = useState<RewardCelebrationPayload | null>(null)
+  const activeClaimTokenRef = useRef(0)
   const pendingLevelUpRef = useRef<{
     levelUp: LevelUpCelebrationPayload
     achievements: CelebratedAchievement[]
@@ -175,62 +174,25 @@ function ImpactoPlayHubInner() {
     return () => window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, handleGuardianModeChange)
   }, [loadData])
 
-  const handleJoinByPin = async (cleanCode: string) => {
-    if (data?.actor?.isMirrorSession) {
-      toast.info('Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.')
-      return
-    }
-    setJoiningPin(true)
-    playSfx.click()
-    try {
-      const res = await apiFetch('/api/impacto-play/rooms/join', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: cleanCode }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Sala não encontrada')
-      playSfx.power()
-      router.push(withAlunoParam(`/impacto-play/arena/${json.room.id}`))
-    } catch (err: any) {
-      toast.error(err?.message || 'Não foi possível entrar na sala.')
-    } finally {
-      setJoiningPin(false)
-    }
-  }
-
-  const handleJoinRoom = async (roomId: string) => {
-    if (data?.actor?.isMirrorSession) {
-      toast.info('Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.')
-      return
-    }
-    setJoiningRoomId(roomId)
-    playSfx.click()
-    try {
-      const res = await apiFetch('/api/impacto-play/rooms/join', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Não foi possível entrar na sala.')
-      playSfx.power()
-      router.push(withAlunoParam(`/impacto-play/arena/${json.room.id}`))
-    } catch (err: any) {
-      toast.error(err?.message || 'Erro ao entrar na sala.')
-    } finally {
-      setJoiningRoomId(null)
-    }
-  }
-
   const handleClaimMission = async (missionId: string) => {
     if (data?.actor?.isMirrorSession) {
       toast.info('Modo Espelhar (somente leitura): não é possível resgatar missões pela conta do aluno.')
       return
     }
     const missionSnapshot = (data?.missions || []).find((m: any) => m.id === missionId)
+    const claimToken = ++activeClaimTokenRef.current
     setClaimingMissionId(missionId)
-    playSfx.click()
+    setCelebration({
+      pending: true,
+      missionClaim: {
+        id: missionId,
+        type: missionSnapshot?.type,
+        title: missionSnapshot?.title || 'Missão Concluída',
+        description: missionSnapshot?.description,
+        rewardXp: Number(missionSnapshot?.reward_xp || 0),
+        rewardCoins: Number(missionSnapshot?.reward_coins || 0),
+      },
+    })
     try {
       const res = await apiFetch('/api/impacto-play/missions', {
         method: 'POST',
@@ -274,27 +236,161 @@ function ImpactoPlayHubInner() {
         pendingLevelUpRef.current = null
       }
 
-      setCelebration({
-        missionClaim: {
-          id: missionId,
-          type: json.mission?.type || missionSnapshot?.type,
-          title: json.mission?.title || missionSnapshot?.title || 'Missão Concluída',
-          description: json.mission?.description || missionSnapshot?.description,
-          rewardXp: Number(json.rewardXp || 0),
-          rewardCoins: Number(json.rewardCoins || 0),
-          leveledUp: Boolean(json.leveledUp),
-          oldLevel: json.oldLevel,
-          newLevel: json.newLevel,
-        },
-        achievements: json.leveledUp ? [] : unlockedDetails,
-      })
+      const claimedAtIso = new Date().toISOString()
+      setData((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              profile: json.profile ? { ...prev.profile, ...json.profile } : prev.profile,
+              missions: Array.isArray(prev.missions)
+                ? prev.missions.map((m: any) =>
+                    m.id === missionId ? { ...m, claimed_at: m.claimed_at || claimedAtIso } : m
+                  )
+                : prev.missions,
+            }
+          : prev
+      )
 
-      await loadData({ silent: true, skipAchievementCinematic: true })
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration({
+          pending: false,
+          missionClaim: {
+            id: missionId,
+            type: json.mission?.type || missionSnapshot?.type,
+            title: json.mission?.title || missionSnapshot?.title || 'Missão Concluída',
+            description: json.mission?.description || missionSnapshot?.description,
+            rewardXp: Number(json.rewardXp || 0),
+            rewardCoins: Number(json.rewardCoins || 0),
+            leveledUp: Boolean(json.leveledUp),
+            oldLevel: json.oldLevel,
+            newLevel: json.newLevel,
+          },
+          achievements: json.leveledUp ? [] : unlockedDetails,
+        })
+      }
+
       notifyPlayHudRefresh()
+      void loadData({ silent: true, skipAchievementCinematic: true })
     } catch (err: any) {
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration(null)
+      }
       toast.error(err?.message || 'Não foi possível resgatar a missão.')
     } finally {
       setClaimingMissionId(null)
+    }
+  }
+
+  const handleClaimAllMissions = async () => {
+    if (data?.actor?.isMirrorSession || claimingAllMissions) return
+    const claimableList = (data?.missions || []).filter(
+      (m: any) => !m.claimed_at && (m.completed_at || Number(m.current_count || 0) >= Number(m.target_count || 1))
+    )
+    const estXp = claimableList.reduce((acc: number, m: any) => acc + Number(m.reward_xp || 0), 0)
+    const estCoins = claimableList.reduce((acc: number, m: any) => acc + Number(m.reward_coins || 0), 0)
+    const estCount = Math.max(1, claimableList.length)
+    const claimToken = ++activeClaimTokenRef.current
+
+    setClaimingAllMissions(true)
+    setCelebration({
+      pending: true,
+      missionClaim: {
+        id: 'batch-hub',
+        type: 'epic',
+        title: `${estCount} Missões Resgatadas!`,
+        description: 'Pacote unificado do Hub Impacto Play creditado no seu perfil.',
+        rewardXp: estXp,
+        rewardCoins: estCoins,
+      },
+    })
+    try {
+      const res = await apiFetch('/api/impacto-play/missions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'claim_all', gameFilter: 'all' }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Erro ao resgatar missões')
+
+      const unlockedDetails: CelebratedAchievement[] = Array.isArray(json.newlyUnlockedAchievementDetails)
+        ? json.newlyUnlockedAchievementDetails
+        : []
+      unlockedDetails.forEach(a => shownAchievementIdsRef.current.add(a.id))
+
+      const prof = json.profile || data?.profile
+      if (json.leveledUp && json.newLevel) {
+        pendingLevelUpRef.current = {
+          levelUp: {
+            playerId: prof?.player_id,
+            oldLevel: Number(json.oldLevel || Math.max(1, Number(json.newLevel) - 1)),
+            newLevel: Number(json.newLevel),
+            totalXp: typeof prof?.xp === 'number' ? prof.xp : undefined,
+            xpEarned: Number(json.rewardXp || 0),
+            coinsEarned: Number(json.rewardCoins || 0),
+            duelWins: prof?.duel_wins,
+            displayName: prof?.display_name,
+            avatar: prof
+              ? {
+                  avatarUrl: prof.selected_avatar_url,
+                  backgroundUrl: prof.selected_background_url,
+                  borderUrl: prof.selected_border_url,
+                  stickerUrls: prof.equipped_sticker_urls,
+                  passivePowers: prof.equipped_passive_powers || [],
+                }
+              : null,
+            source: 'mission',
+          },
+          achievements: unlockedDetails,
+        }
+      } else {
+        pendingLevelUpRef.current = null
+      }
+
+      const claimedAtIso = new Date().toISOString()
+      const serverClaimedSet = new Set(
+        Array.isArray(json.claimedMissions) ? json.claimedMissions.map((c: any) => c.id) : []
+      )
+      setData((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              profile: json.profile ? { ...prev.profile, ...json.profile } : prev.profile,
+              missions: Array.isArray(prev.missions)
+                ? prev.missions.map((m: any) =>
+                    serverClaimedSet.has(m.id) ? { ...m, claimed_at: m.claimed_at || claimedAtIso } : m
+                  )
+                : prev.missions,
+            }
+          : prev
+      )
+
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration({
+          pending: false,
+          missionClaim: {
+            id: 'batch-hub',
+            type: 'epic',
+            title: `${json.claimedCount || estCount} Missões Resgatadas!`,
+            description: 'Pacote unificado do Hub Impacto Play creditado no seu perfil.',
+            rewardXp: Number(json.rewardXp || 0),
+            rewardCoins: Number(json.rewardCoins || 0),
+            leveledUp: Boolean(json.leveledUp),
+            oldLevel: json.oldLevel,
+            newLevel: json.newLevel,
+          },
+          achievements: json.leveledUp ? [] : unlockedDetails,
+        })
+      }
+
+      notifyPlayHudRefresh()
+      void loadData({ silent: true, skipAchievementCinematic: true })
+    } catch (err: any) {
+      if (activeClaimTokenRef.current === claimToken) {
+        setCelebration(null)
+      }
+      toast.error(err?.message || 'Não foi possível resgatar as missões.')
+    } finally {
+      setClaimingAllMissions(false)
     }
   }
 
@@ -327,6 +423,10 @@ function ImpactoPlayHubInner() {
     achievements = [],
     recentDuels = [],
     openRooms = [],
+    snakeStats,
+    snakeCosmetics,
+    snakeUnlockedCosmetics = [],
+    quizStats,
   } = data
   const isGuardian = Boolean(actor?.isGuardianReadOnly)
   const isStaff = Boolean(actor?.isStaff)
@@ -487,7 +587,7 @@ function ImpactoPlayHubInner() {
                     }}
                     className="cursor-pointer hover:brightness-110 transition-all rounded-xl"
                   >
-                    <TierBadge wins={profile.duel_wins || 0} size="sm" />
+                    <TierBadge wins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)} size="sm" />
                   </button>
                   <span className="px-2.5 py-1 rounded-xl bg-amber-500/12 border border-amber-400/25 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1.5">
                     <Flame size={12} className="text-amber-400 shrink-0" aria-hidden="true" />
@@ -547,10 +647,13 @@ function ImpactoPlayHubInner() {
                       Vitórias
                     </div>
                     <div className="text-sm sm:text-base font-black text-emerald-300 play-display tabular-nums leading-tight mt-0.5">
-                      <FormattedCounter value={profile.duel_wins || 0} />
+                      <FormattedCounter value={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)} />
                     </div>
                     <div className="text-[10px] text-slate-400 truncate tabular-nums">
-                      {profile.duels_played || 0} {profile.duels_played === 1 ? 'partida' : 'partidas'}
+                      {Number(profile.duels_played || 0) + Number(snakeStats?.matchesPlayed || 0)}{' '}
+                      {Number(profile.duels_played || 0) + Number(snakeStats?.matchesPlayed || 0) === 1
+                        ? 'partida'
+                        : 'partidas'}
                     </div>
                   </div>
                 </div>
@@ -715,12 +818,15 @@ function ImpactoPlayHubInner() {
         {/* Missões do Período na Visão Família */}
         {(() => {
           const getMissionMetrics = (m: any) => {
-            const target = Math.max(1, Number(m.target_count || 1))
-            const current = Math.min(Number(m.current_count || 0), target)
-            const isClaimed = Boolean(m.claimed_at)
-            const isDone = Boolean(m.completed_at) || current >= target
-            const isClaimable = isDone && !isClaimed
-            return { target, current, isClaimed, isDone, isClaimable, pct: Math.min(100, Math.round((current / target) * 100)) }
+            const st = getMissionProgressState(m)
+            return {
+              target: st.target,
+              current: st.current,
+              isClaimed: st.claimed,
+              isDone: st.completed,
+              isClaimable: st.claimable,
+              pct: st.pct,
+            }
           }
 
           const completedMissionsCount = missions.filter((m: any) => getMissionMetrics(m).isDone).length
@@ -827,7 +933,9 @@ function ImpactoPlayHubInner() {
 
         <TiersAndLevelsModal
           open={showTiersModal}
-          wins={profile.duel_wins || 0}
+          wins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
+          quizWins={profile.duel_wins || 0}
+          snakeWins={snakeStats?.wins || 0}
           xp={profile.xp || 0}
           level={levelProgress.level}
           streak={profile.streak || 0}
@@ -843,108 +951,134 @@ function ImpactoPlayHubInner() {
   // ──────────────────────────────────────────────────────────────────────────
   if (isStaff) {
     return (
-      <TeacherDashboardHub
-        actor={actor}
-        isAdmin={isAdmin}
-        playConfigSummary={playConfigSummary}
-        staffStats={staffStats}
-        initialRooms={openRooms}
-        onReloadHub={() => loadData({ silent: true })}
-      />
+      <div className="space-y-5">
+        <div className="play-card rounded-2xl p-4 border border-white/12 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-[11px] font-black text-emerald-200">
+              🎮 Hub dos Jogos
+            </span>
+            <span className="text-xs font-bold text-slate-300">
+              Escolha um jogo para gerenciar ou projetar em sala de aula.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/impacto-play/banco"
+              className="rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/35 px-3.5 py-2 text-xs font-black text-cyan-100 transition"
+            >
+              📚 Banco de Questões
+            </Link>
+            {isAdmin && (
+              <Link
+                href="/impacto-play/configuracoes"
+                className="rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/35 px-3.5 py-2 text-xs font-black text-amber-100 transition"
+              >
+                ⚙️ Configurações
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* Portais dos Jogos no Hub Docente */}
+        <section aria-label="Jogos disponíveis" className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Link
+            href="/impacto-play/quiz"
+            onClick={() => playSfx.click()}
+            className="group play-card rounded-3xl p-5 border border-violet-400/35 hover:border-violet-300/75 bg-gradient-to-br from-violet-600/20 via-indigo-950/45 to-slate-950 flex items-center justify-between gap-4 transition-all hover:-translate-y-0.5"
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <QuizGameIcon size="md" />
+              <div className="min-w-0">
+                <span className="text-[10px] font-black uppercase tracking-widest text-violet-300">
+                  Arena & Conhecimento
+                </span>
+                <h2 className="text-xl font-black text-white play-display truncate">Impacto - Quiz</h2>
+                <p className="text-xs text-slate-300 line-clamp-2 mt-0.5">
+                  Arena Kahoot ao vivo, salas por PIN e banco pedagógico.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-xl bg-violet-500/25 border border-violet-400/45 px-3.5 py-2 text-xs font-black text-violet-100 shrink-0 group-hover:bg-violet-500/35 transition">
+              Abrir <ChevronRight size={15} aria-hidden="true" />
+            </span>
+          </Link>
+
+          <Link
+            href="/impacto-play/snake"
+            onClick={() => playSfx.click()}
+            className="group play-card rounded-3xl p-5 border border-emerald-400/35 hover:border-emerald-300/80 bg-gradient-to-br from-emerald-500/20 via-cyan-950/40 to-slate-950 flex items-center justify-between gap-4 transition-all hover:-translate-y-0.5"
+          >
+            <div className="flex items-center gap-4 min-w-0">
+              <SnakeGameIcon size="md" />
+              <div className="min-w-0">
+                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300">
+                  Lousa & Arcade Multiplayer
+                </span>
+                <h2 className="text-xl font-black text-white play-display truncate">IMPACTO - Snake</h2>
+                <p className="text-xs text-slate-300 line-clamp-2 mt-0.5">
+                  Salas arcade na lousa com 7 modos e 11 poderes para a turma.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/25 border border-emerald-400/45 px-3.5 py-2 text-xs font-black text-emerald-100 shrink-0 group-hover:bg-emerald-500/35 transition">
+              Abrir <ChevronRight size={15} aria-hidden="true" />
+            </span>
+          </Link>
+        </section>
+
+        <TeacherDashboardHub
+          actor={actor}
+          isAdmin={isAdmin}
+          playConfigSummary={playConfigSummary}
+          staffStats={staffStats}
+          initialRooms={openRooms}
+          onReloadHub={() => loadData({ silent: true })}
+        />
+      </div>
     )
   }
 
   // ──────────────────────────────────────────────────────────────────────────
-  // VISÃO PRINCIPAL DO ALUNO (ARENA GAMER)
+  // VISÃO PRINCIPAL DO ALUNO (HUB MULTI-JOGOS LIMPO — SEM MISTURAR OS JOGOS)
   // ──────────────────────────────────────────────────────────────────────────
   const sidebarCounts = data.sidebarCounts
-  const pendingDuelsCount =
-    typeof sidebarCounts?.pendingDuelsCount === 'number'
-      ? sidebarCounts.pendingDuelsCount
-      : recentDuels.filter(
-          (d: any) =>
-            d.mode === 'challenge' &&
-            !['completed', 'declined', 'expired', 'cancelled'].includes(d.status) &&
-            (d.challenger_id === actor.playerId ? !d.challenger_turn_completed : d.challenged_id === actor.playerId ? !d.challenged_turn_completed : false)
-        ).length
-  const claimableMissionsCount =
-    typeof sidebarCounts?.claimableMissionsCount === 'number'
-      ? sidebarCounts.claimableMissionsCount
-      : missions.filter(
-          (m: any) =>
-            (Boolean(m.completed_at) || (m.current_count || 0) >= (m.target_count || 1)) &&
-            !m.claimed_at
-        ).length
   const openRoomsCount =
     typeof sidebarCounts?.openRoomsCount === 'number' ? sidebarCounts.openRoomsCount : openRooms.length
   const activeEvent = playConfigSummary?.event?.active ? playConfigSummary.event : null
+  const turmaDisplay = formatTurmaSerie(actor.turma || profile.turma, actor.serie || profile.serie)
 
   return (
-    <div className="space-y-5 sm:space-y-6">
-      {activeEvent && (
-        <div className="play-card rounded-2xl px-5 py-3 border border-amber-400/50 bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-violet-500/15 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Sparkles size={18} className="text-amber-300 shrink-0" />
-            <span className="text-xs sm:text-sm font-black text-white truncate">
-              Evento Ativo: <span className="text-amber-200">{activeEvent.name}</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2 text-xs font-black whitespace-nowrap shrink-0">
-            {activeEvent.xpBonusPct !== 0 && (
-              <span className="px-2.5 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200">
-                {activeEvent.xpBonusPct > 0 ? `+${activeEvent.xpBonusPct}%` : `${activeEvent.xpBonusPct}%`} XP
-              </span>
-            )}
-            {activeEvent.coinsBonusPct !== 0 && (
-              <span className="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200">
-                {activeEvent.coinsBonusPct > 0 ? `+${activeEvent.coinsBonusPct}%` : `${activeEvent.coinsBonusPct}%`} Moedas
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      <StudentHubHero
+    <>
+      <MultiGameHubView
         profile={profile}
         levelProgress={levelProgress}
-        unlockedAchievementsCount={unlockedCount}
-        totalAchievementsCount={achievements.length}
-        pinInput={pinInput}
-        onPinChange={setPinInput}
-        joiningPin={joiningPin}
-        onJoinByPin={handleJoinByPin}
-        onOpenTiersModal={() => setShowTiersModal(true)}
-        withAlunoParam={withAlunoParam}
-      />
-
-      <HubModePortals
-        openRoomsCount={openRoomsCount}
-        pendingDuelsCount={pendingDuelsCount}
-        coins={Number(profile.coins || 0)}
-        tierName={tierInfo?.tier?.name || 'Bronze'}
-        tierEmoji={tierInfo?.tier?.emoji || '🥉'}
-        claimableMissionsCount={claimableMissionsCount}
-        unlockedAchievementsCount={unlockedCount}
-        totalAchievementsCount={achievements.length}
-        withAlunoParam={withAlunoParam}
-      />
-
-      <HubActivityPanels
-        playerId={actor.playerId}
+        tierInfo={tierInfo}
+        turmaDisplay={turmaDisplay}
         missions={missions}
-        openRooms={openRooms}
         achievements={achievements}
-        recentDuels={recentDuels}
+        snakeStats={snakeStats}
+        quizStats={quizStats}
+        snakeCosmetics={snakeCosmetics}
+        unlockedSnakeCosmeticsCount={
+          Array.isArray(snakeUnlockedCosmetics) && snakeUnlockedCosmetics.length > 0
+            ? snakeUnlockedCosmetics.length
+            : 6
+        }
+        openQuizRoomsCount={openRoomsCount}
+        activeEvent={activeEvent}
         claimingMissionId={claimingMissionId}
-        joiningRoomId={joiningRoomId}
-        onClaimMission={handleClaimMission}
-        onJoinRoom={handleJoinRoom}
+        claimingAllMissions={claimingAllMissions}
+        onClaimMission={id => void handleClaimMission(id)}
+        onClaimAllMissions={() => void handleClaimAllMissions()}
+        onOpenTiersModal={() => setShowTiersModal(true)}
         withAlunoParam={withAlunoParam}
       />
 
       <TiersAndLevelsModal
         open={showTiersModal}
-        wins={profile.duel_wins || 0}
+        wins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
+        quizWins={profile.duel_wins || 0}
+        snakeWins={snakeStats?.wins || 0}
         xp={profile.xp || 0}
         level={levelProgress.level}
         streak={profile.streak || 0}
@@ -955,6 +1089,7 @@ function ImpactoPlayHubInner() {
       <RewardAchievementCinematic
         payload={celebration}
         onDismiss={() => {
+          activeClaimTokenRef.current += 1
           setCelebration(null)
           const pending = pendingLevelUpRef.current
           if (pending) {
@@ -970,7 +1105,7 @@ function ImpactoPlayHubInner() {
           }
         }}
       />
-    </div>
+    </>
   )
 }
 

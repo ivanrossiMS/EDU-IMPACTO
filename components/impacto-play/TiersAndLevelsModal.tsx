@@ -23,6 +23,8 @@ interface TiersRewardsInfo {
 interface TiersAndLevelsModalProps {
   open: boolean
   wins: number
+  quizWins?: number
+  snakeWins?: number
   xp: number
   level?: number
   streak?: number
@@ -35,6 +37,8 @@ const LEVEL_MILESTONES = [1, 2, 5, 10, 15, 20, 30, 50, 75, MAX_LEVEL]
 export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
   open,
   wins,
+  quizWins,
+  snakeWins,
   xp,
   level,
   streak = 0,
@@ -164,10 +168,17 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
                     style={{ width: `${progressPercent}%` }}
                   />
                 </div>
-                <div className="text-[11px] font-semibold text-slate-300">
-                  {nextTier
-                    ? `Faltam ${winsToNextTier} ${winsToNextTier === 1 ? 'vitória' : 'vitórias'} para ${nextTier.emoji} ${nextTier.name}`
-                    : 'Você atingiu o Tier máximo da Arena!'}
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-300 flex-wrap">
+                  <span>
+                    {nextTier
+                      ? `Faltam ${winsToNextTier} ${winsToNextTier === 1 ? 'vitória' : 'vitórias'} para ${nextTier.emoji} ${nextTier.name}`
+                      : 'Você atingiu o Tier máximo da Arena!'}
+                  </span>
+                  {(quizWins !== undefined || snakeWins !== undefined) && (
+                    <span className="text-[10px] font-bold text-slate-400 tabular-nums">
+                      Quiz: {quizWins ?? 0} • Snake: {snakeWins ?? 0}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -311,10 +322,11 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
                     <Swords size={13} aria-hidden="true" /> Como subir de Tier (Medalha)?
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Os Tiers medem sua <strong className="text-white">força competitiva</strong>. Cada vitória em{' '}
-                    <strong className="text-cyan-300">Duelos por Turno (1v1)</strong> ou nas{' '}
-                    <strong className="text-pink-300">Salas Ao Vivo (1v1 / 2v2 / Arena)</strong> soma +1 vitória para
-                    desbloquear a próxima medalha até <strong className="text-orange-300">⚔️ Grão-Mestre</strong>.
+                    Os Tiers somam suas vitórias em <strong className="text-white">todos os modos de jogo</strong>. Cada
+                    vitória em <strong className="text-cyan-300">Duelos 1v1</strong>, nas{' '}
+                    <strong className="text-pink-300">Salas Ao Vivo (1v1 / 2v2 / Arena)</strong> ou no{' '}
+                    <strong className="text-emerald-300">🐍 IMPACTO - Snake</strong> soma +1 vitória para desbloquear a
+                    próxima medalha até <strong className="text-orange-300">⚔️ Grão-Mestre</strong>.
                   </p>
                 </div>
               </div>
@@ -360,11 +372,11 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
                   })}
                 </div>
 
-                {/* How to earn XP */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* How to earn XP across all modes */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-3.5 space-y-1.5">
                     <div className="text-xs font-black text-rose-300 flex items-center gap-1.5">
-                      <Swords size={13} aria-hidden="true" /> Duelos 1v1
+                      <Swords size={13} aria-hidden="true" /> Duelos &amp; Salas Ao Vivo
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
                       Vitória rende <strong className="text-white">+{duelWinBaseXp} XP base</strong> (aumenta por dificuldade e
@@ -386,11 +398,21 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
                   </div>
 
                   <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-3.5 space-y-1.5">
-                    <div className="text-xs font-black text-amber-300 flex items-center gap-1.5">
-                      <Target size={13} aria-hidden="true" /> Missões & Ofensiva
+                    <div className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+                      <span aria-hidden="true">🐍</span> IMPACTO - Snake
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      Missões diárias/semanais dão pacotes extras de XP, e sua sequência diária ({streak}{' '}
+                      Todos os 7 modos Snake somam <strong className="text-white">XP compartilhado</strong> por massa máxima,
+                      abates, Mega Núcleos, tempo vivo e bônus de vitória na arena!
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-3.5 space-y-1.5">
+                    <div className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                      <Target size={13} aria-hidden="true" /> Missões &amp; Ofensiva
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      Missões de todos os jogos dão XP extra, e sua sequência diária ({streak}{' '}
                       {streak === 1 ? 'dia' : 'dias'} <Flame size={11} className="inline text-orange-400" aria-hidden="true" />) soma de{' '}
                       <strong className="text-white">+{streakMinXp} XP</strong> até <strong className="text-amber-300">+{streakMaxXp} XP</strong>!
                     </p>

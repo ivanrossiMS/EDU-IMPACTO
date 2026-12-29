@@ -5,12 +5,36 @@ import { buildPublicPlayConfigSummary, capEquippedStickers } from '@/lib/impacto
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { getLevelProgress } from '@/lib/impacto-play/rewards'
 import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
-import { getTierByWins } from '@/lib/impacto-play/types'
+import { createEmptyQuizStats, loadAllQuizStatsMap } from '@/lib/impacto-play/quizStatsServer'
+import { createEmptySnakeStats, loadAllSnakeStatsMap } from '@/lib/impacto-play/snake/snakeStatsServer'
+import { getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
 type RankingScope = 'escola' | 'serie' | 'turma'
-type RankingSort = 'xp' | 'wins' | 'streak' | 'level'
+type RankingSort =
+  | 'xp'
+  | 'wins'
+  | 'streak'
+  | 'level'
+  | 'kills'
+  | 'mass'
+  | 'matches'
+  | 'correct'
+  | 'accuracy'
+type RankingGame = 'all' | 'quiz' | 'snake'
+
+const ALLOWED_SORTS_BY_GAME: Record<RankingGame, Set<RankingSort>> = {
+  all: new Set(['xp', 'wins', 'matches', 'streak', 'level']),
+  quiz: new Set(['xp', 'wins', 'correct', 'accuracy', 'matches', 'streak', 'level']),
+  snake: new Set(['xp', 'wins', 'kills', 'mass', 'matches', 'streak', 'level']),
+}
+
+function resolveSortForGame(rawSort: string, game: RankingGame): RankingSort {
+  const candidate = rawSort as RankingSort
+  if (ALLOWED_SORTS_BY_GAME[game].has(candidate)) return candidate
+  return 'xp'
+}
 
 function isValidClassName(val?: string | null): boolean {
   const s = String(val || '').trim()
@@ -37,10 +61,12 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const rawScope = searchParams.get('scope') || 'escola'
   const rawSort = searchParams.get('sort') || 'xp'
+  const rawGame = searchParams.get('game') || 'all'
   const scope: RankingScope =
     rawScope === 'turma' || rawScope === 'serie' ? rawScope : 'escola'
-  const sortBy: RankingSort =
-    rawSort === 'wins' || rawSort === 'streak' || rawSort === 'level' ? rawSort : 'xp'
+  const gameFilter: RankingGame =
+    rawGame === 'snake' || rawGame === 'quiz' ? rawGame : 'all'
+  const sortBy: RankingSort = resolveSortForGame(rawSort, gameFilter)
   const requestedAlunoId = searchParams.get('alunoId')
 
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
@@ -56,6 +82,8 @@ export async function GET(request: Request) {
       const cleanMySerie = String(actor.serie || '').trim()
       return NextResponse.json({
         disabledByAdmin: true,
+        game: gameFilter,
+        sort: sortBy,
         ranking: [],
         myEntry: null,
         rivalAbove: null,
@@ -65,6 +93,11 @@ export async function GET(request: Request) {
           totalPlayers: 0,
           totalSchoolXp: 0,
           totalDuelsWon: 0,
+          totalWins: 0,
+          totalMatches: 0,
+          totalEliminations: 0,
+          bestMassSchool: 0,
+          totalCorrect: 0,
           highestStreak: 0,
           activeTurmasCount: 0,
         },
@@ -100,30 +133,44 @@ export async function GET(request: Request) {
     if (error) throw error
 
     const allRows = Array.isArray(data) ? data : []
-    const passivesMap = await loadPlayerPassivesBatch(
-      sb,
-      allRows.map((r: any) => String(r.player_id)),
-      {
-        passivePowersEnabled: cfg.rules.passivePowersEnabled,
-        maxActive: cfg.rules.maxActivePassivePowers,
-      }
-    )
+    const [passivesMap, snakeStatsMap, quizStatsMap] = await Promise.all([
+      loadPlayerPassivesBatch(
+        sb,
+        allRows.map((r: any) => String(r.player_id)),
+        {
+          passivePowersEnabled: cfg.rules.passivePowersEnabled,
+          maxActive: cfg.rules.maxActivePassivePowers,
+        }
+      ),
+      loadAllSnakeStatsMap(sb),
+      loadAllQuizStatsMap(sb, allRows),
+    ])
 
-    // Enrich rows with consistent computed level, winRate & tier
+    // Enrich rows with consistent computed level, cross-game wins, and per-game stats
     const enrichedAll = allRows.map((row: any) => {
+      const pid = String(row.player_id)
       const xp = Number(row.xp || 0)
-      const duelWins = Number(row.duel_wins || 0)
-      const duelsPlayed = Number(row.duels_played || 0)
+      const sStats = snakeStatsMap.get(pid) || createEmptySnakeStats()
+      const qStats = quizStatsMap.get(pid) || createEmptyQuizStats()
+      const duelWins = Math.max(Number(row.duel_wins || 0), qStats.wins)
+      const duelsPlayed = Math.max(Number(row.duels_played || 0), qStats.matchesPlayed)
       const streak = Number(row.streak || 0)
       const bestStreak = Math.max(streak, Number(row.best_streak || 0))
       const levelProgress = getLevelProgress(xp)
       const effectiveLevel = Math.max(Number(row.level || 1), levelProgress.level)
-      const tierInfo = getTierByWins(duelWins)
-      const winRate = duelsPlayed > 0 ? Math.round((duelWins / duelsPlayed) * 100) : 0
       const stickers = capEquippedStickers(row.equipped_sticker_urls, cfg.rules.maxEquippedStickers)
+      const totalWins = getTotalCompetitiveWins(duelWins, sStats.wins)
+      const totalMatches = duelsPlayed + sStats.matchesPlayed
+      const tierInfo = getTierByWins(totalWins)
+      const winRate =
+        qStats.competitiveMatches > 0
+          ? qStats.winRatePct
+          : duelsPlayed > 0
+            ? Math.round((duelWins / duelsPlayed) * 100)
+            : 0
 
       return {
-        player_id: String(row.player_id),
+        player_id: pid,
         display_name: String(row.display_name || 'Estudante'),
         role: String(row.role || 'student'),
         turma: String(row.turma || ''),
@@ -132,25 +179,87 @@ export async function GET(request: Request) {
         display_turma: formatCleanTurma(row.turma, row.serie),
         level: effectiveLevel,
         xp,
-        coins: actor.isStaff || cfg.rules.showCoinsInRanking || String(row.player_id) === actor.playerId ? Number(row.coins || 0) : 0,
+        coins:
+          actor.isStaff || cfg.rules.showCoinsInRanking || pid === actor.playerId
+            ? Number(row.coins || 0)
+            : 0,
         streak,
         best_streak: bestStreak,
         duel_wins: duelWins,
+        total_wins: totalWins,
         duels_played: duelsPlayed,
+        total_matches: totalMatches,
         win_rate: winRate,
+        quiz_stats: {
+          matchesPlayed: qStats.matchesPlayed,
+          competitiveMatches: qStats.competitiveMatches,
+          wins: qStats.wins,
+          losses: qStats.losses,
+          draws: qStats.draws,
+          xpEarned: qStats.xpEarned,
+          correctTotal: qStats.correctTotal,
+          questionsTotal: qStats.questionsTotal,
+          accuracyPct: qStats.accuracyPct,
+          bestScore: qStats.bestScore,
+          winRatePct: qStats.winRatePct,
+        },
+        snake_stats: sStats,
         selected_avatar_url: row.selected_avatar_url || '/play/avatars/default-impacto.png',
         selected_background_url: row.selected_background_url || null,
         selected_border_url: row.selected_border_url || null,
         equipped_sticker_urls: stickers,
-        equipped_passive_powers: passivesMap.get(String(row.player_id)) || [],
+        equipped_passive_powers: passivesMap.get(pid) || [],
         updated_at: row.updated_at || null,
         level_progress: levelProgress,
         tier: tierInfo.tier,
-        isCurrentPlayer: String(row.player_id) === actor.playerId,
+        isCurrentPlayer: pid === actor.playerId,
       }
     })
 
-    // School-wide summary stats
+    // Filter pool by active game so game-specific rankings only rank players who participated in that game
+    const gamePool = enrichedAll.filter(p => {
+      if (gameFilter === 'snake') {
+        return (
+          p.snake_stats.matchesPlayed > 0 ||
+          p.snake_stats.xpEarned > 0 ||
+          p.snake_stats.eliminationsTotal > 0 ||
+          p.snake_stats.bestMass > 0
+        )
+      }
+      if (gameFilter === 'quiz') {
+        return (
+          p.quiz_stats.matchesPlayed > 0 ||
+          p.quiz_stats.xpEarned > 0 ||
+          p.duel_wins > 0 ||
+          p.duels_played > 0 ||
+          p.quiz_stats.correctTotal > 0
+        )
+      }
+      return true
+    })
+
+    const getPlayerGameXp = (p: (typeof enrichedAll)[number]) =>
+      gameFilter === 'snake'
+        ? p.snake_stats.xpEarned
+        : gameFilter === 'quiz'
+          ? p.quiz_stats.xpEarned
+          : p.xp
+
+    const getPlayerGameWins = (p: (typeof enrichedAll)[number]) =>
+      gameFilter === 'snake'
+        ? p.snake_stats.wins
+        : gameFilter === 'quiz'
+          ? p.quiz_stats.wins
+          : p.total_wins
+
+    const getPlayerGameMatches = (p: (typeof enrichedAll)[number]) =>
+      gameFilter === 'snake'
+        ? p.snake_stats.matchesPlayed
+        : gameFilter === 'quiz'
+          ? p.quiz_stats.matchesPlayed
+          : p.total_matches
+
+    // School-wide summary stats & class groupings aligned to active gameFilter
     const turmaGroups = new Map<
       string,
       {
@@ -159,6 +268,10 @@ export async function GET(request: Request) {
         playerCount: number
         totalXp: number
         totalWins: number
+        totalMatches: number
+        totalEliminations: number
+        bestMass: number
+        totalCorrect: number
         bestStreak: number
         sumStreak: number
         mvp: (typeof enrichedAll)[number] | null
@@ -166,12 +279,27 @@ export async function GET(request: Request) {
     >()
 
     let totalSchoolXp = 0
-    let totalDuelsWon = 0
+    let totalWins = 0
+    let totalMatches = 0
+    let totalEliminations = 0
+    let bestMassSchool = 0
+    let totalCorrect = 0
     let highestStreak = 0
 
-    for (const p of enrichedAll) {
-      totalSchoolXp += p.xp
-      totalDuelsWon += p.duel_wins
+    for (const p of gamePool) {
+      const pXp = getPlayerGameXp(p)
+      const pWins = getPlayerGameWins(p)
+      const pMatches = getPlayerGameMatches(p)
+      const pKills = p.snake_stats.eliminationsTotal
+      const pMass = p.snake_stats.bestMass
+      const pCorrect = p.quiz_stats.correctTotal
+
+      totalSchoolXp += pXp
+      totalWins += pWins
+      totalMatches += pMatches
+      totalEliminations += pKills
+      if (pMass > bestMassSchool) bestMassSchool = pMass
+      totalCorrect += pCorrect
       if (p.streak > highestStreak) highestStreak = p.streak
 
       if (isValidClassName(p.turma)) {
@@ -182,24 +310,32 @@ export async function GET(request: Request) {
             turma: p.turma.trim(),
             serie: p.serie.trim(),
             playerCount: 1,
-            totalXp: p.xp,
-            totalWins: p.duel_wins,
+            totalXp: pXp,
+            totalWins: pWins,
+            totalMatches: pMatches,
+            totalEliminations: pKills,
+            bestMass: pMass,
+            totalCorrect: pCorrect,
             bestStreak: p.streak,
             sumStreak: p.streak,
             mvp: p,
           })
         } else {
           existing.playerCount += 1
-          existing.totalXp += p.xp
-          existing.totalWins += p.duel_wins
+          existing.totalXp += pXp
+          existing.totalWins += pWins
+          existing.totalMatches += pMatches
+          existing.totalEliminations += pKills
+          if (pMass > existing.bestMass) existing.bestMass = pMass
+          existing.totalCorrect += pCorrect
           existing.sumStreak += p.streak
           if (p.streak > existing.bestStreak) existing.bestStreak = p.streak
           if (!existing.serie && p.serie) existing.serie = p.serie.trim()
-          if (
-            !existing.mvp ||
-            p.xp > existing.mvp.xp ||
-            (p.xp === existing.mvp.xp && p.duel_wins > existing.mvp.duel_wins)
-          ) {
+
+          const curMvp = existing.mvp
+          const curMvpXp = curMvp ? getPlayerGameXp(curMvp) : -1
+          const curMvpWins = curMvp ? getPlayerGameWins(curMvp) : -1
+          if (!curMvp || pXp > curMvpXp || (pXp === curMvpXp && pWins > curMvpWins)) {
             existing.mvp = p
           }
         }
@@ -217,6 +353,10 @@ export async function GET(request: Request) {
         totalXp: g.totalXp,
         avgXp: Math.round(g.totalXp / Math.max(1, g.playerCount)),
         totalWins: g.totalWins,
+        totalMatches: g.totalMatches,
+        totalEliminations: g.totalEliminations,
+        bestMass: g.bestMass,
+        totalCorrect: g.totalCorrect,
         bestStreak: g.bestStreak,
         avgStreak: Number((g.sumStreak / Math.max(1, g.playerCount)).toFixed(1)),
         isMyTurma: Boolean(actorTurmaNorm) && normalizeKey(g.turma) === actorTurmaNorm,
@@ -224,9 +364,9 @@ export async function GET(request: Request) {
           ? {
               player_id: g.mvp.player_id,
               display_name: g.mvp.display_name,
-              xp: g.mvp.xp,
+              xp: getPlayerGameXp(g.mvp),
               level: g.mvp.level,
-              duel_wins: g.mvp.duel_wins,
+              duel_wins: getPlayerGameWins(g.mvp),
               selected_avatar_url: g.mvp.selected_avatar_url,
               selected_background_url: g.mvp.selected_background_url,
               selected_border_url: g.mvp.selected_border_url,
@@ -237,6 +377,26 @@ export async function GET(request: Request) {
       .sort((a, b) => {
         if (sortBy === 'wins') {
           return b.totalWins - a.totalWins || b.totalXp - a.totalXp || b.avgXp - a.avgXp
+        }
+        if (sortBy === 'kills') {
+          return (
+            b.totalEliminations - a.totalEliminations ||
+            b.bestMass - a.bestMass ||
+            b.totalXp - a.totalXp
+          )
+        }
+        if (sortBy === 'mass') {
+          return (
+            b.bestMass - a.bestMass ||
+            b.totalEliminations - a.totalEliminations ||
+            b.totalXp - a.totalXp
+          )
+        }
+        if (sortBy === 'correct') {
+          return b.totalCorrect - a.totalCorrect || b.totalWins - a.totalWins || b.totalXp - a.totalXp
+        }
+        if (sortBy === 'matches') {
+          return b.totalMatches - a.totalMatches || b.totalWins - a.totalWins || b.totalXp - a.totalXp
         }
         if (sortBy === 'streak') {
           return b.bestStreak - a.bestStreak || b.avgStreak - a.avgStreak || b.totalXp - a.totalXp
@@ -249,7 +409,7 @@ export async function GET(request: Request) {
       }))
 
     // Filter individual leaderboard by scope
-    const scopedRows = enrichedAll.filter(p => {
+    const scopedRows = gamePool.filter(p => {
       if (scope === 'turma' && isValidClassName(actor.turma)) {
         return normalizeKey(p.turma) === actorTurmaNorm
       }
@@ -263,12 +423,140 @@ export async function GET(request: Request) {
 
     // Sort individual leaderboard
     const sortedRows = [...scopedRows].sort((a, b) => {
+      if (gameFilter === 'snake') {
+        if (sortBy === 'wins') {
+          return (
+            b.snake_stats.wins - a.snake_stats.wins ||
+            b.snake_stats.eliminationsTotal - a.snake_stats.eliminationsTotal ||
+            b.snake_stats.xpEarned - a.snake_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'kills') {
+          return (
+            b.snake_stats.eliminationsTotal - a.snake_stats.eliminationsTotal ||
+            b.snake_stats.bestMass - a.snake_stats.bestMass ||
+            b.snake_stats.xpEarned - a.snake_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'mass') {
+          return (
+            b.snake_stats.bestMass - a.snake_stats.bestMass ||
+            b.snake_stats.eliminationsTotal - a.snake_stats.eliminationsTotal ||
+            b.snake_stats.xpEarned - a.snake_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'matches') {
+          return (
+            b.snake_stats.matchesPlayed - a.snake_stats.matchesPlayed ||
+            b.snake_stats.wins - a.snake_stats.wins ||
+            b.snake_stats.xpEarned - a.snake_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'streak') {
+          return (
+            b.streak - a.streak ||
+            b.best_streak - a.best_streak ||
+            b.snake_stats.xpEarned - a.snake_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'level') {
+          return (
+            b.level - a.level ||
+            b.snake_stats.xpEarned - a.snake_stats.xpEarned ||
+            b.snake_stats.wins - a.snake_stats.wins ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        return (
+          b.snake_stats.xpEarned - a.snake_stats.xpEarned ||
+          b.snake_stats.wins - a.snake_stats.wins ||
+          b.snake_stats.eliminationsTotal - a.snake_stats.eliminationsTotal ||
+          b.snake_stats.bestMass - a.snake_stats.bestMass ||
+          a.display_name.localeCompare(b.display_name, 'pt-BR')
+        )
+      }
+
+      if (gameFilter === 'quiz') {
+        if (sortBy === 'wins') {
+          return (
+            b.quiz_stats.wins - a.quiz_stats.wins ||
+            b.quiz_stats.winRatePct - a.quiz_stats.winRatePct ||
+            b.quiz_stats.xpEarned - a.quiz_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'correct') {
+          return (
+            b.quiz_stats.correctTotal - a.quiz_stats.correctTotal ||
+            b.quiz_stats.accuracyPct - a.quiz_stats.accuracyPct ||
+            b.quiz_stats.xpEarned - a.quiz_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'accuracy') {
+          const aQualified = a.quiz_stats.questionsTotal >= 5 ? 1 : 0
+          const bQualified = b.quiz_stats.questionsTotal >= 5 ? 1 : 0
+          return (
+            bQualified - aQualified ||
+            b.quiz_stats.accuracyPct - a.quiz_stats.accuracyPct ||
+            b.quiz_stats.correctTotal - a.quiz_stats.correctTotal ||
+            b.quiz_stats.xpEarned - a.quiz_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'matches') {
+          return (
+            b.quiz_stats.matchesPlayed - a.quiz_stats.matchesPlayed ||
+            b.quiz_stats.wins - a.quiz_stats.wins ||
+            b.quiz_stats.xpEarned - a.quiz_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'streak') {
+          return (
+            b.streak - a.streak ||
+            b.best_streak - a.best_streak ||
+            b.quiz_stats.xpEarned - a.quiz_stats.xpEarned ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        if (sortBy === 'level') {
+          return (
+            b.level - a.level ||
+            b.quiz_stats.xpEarned - a.quiz_stats.xpEarned ||
+            b.quiz_stats.wins - a.quiz_stats.wins ||
+            a.display_name.localeCompare(b.display_name, 'pt-BR')
+          )
+        }
+        return (
+          b.quiz_stats.xpEarned - a.quiz_stats.xpEarned ||
+          b.quiz_stats.wins - a.quiz_stats.wins ||
+          b.quiz_stats.correctTotal - a.quiz_stats.correctTotal ||
+          b.xp - a.xp ||
+          a.display_name.localeCompare(b.display_name, 'pt-BR')
+        )
+      }
+
+      // gameFilter === 'all' (Unified Account Leaderboard: Quiz + Snake)
       if (sortBy === 'wins') {
         return (
-          b.duel_wins - a.duel_wins ||
+          b.total_wins - a.total_wins ||
           b.xp - a.xp ||
-          a.duels_played - b.duels_played ||
+          b.total_matches - a.total_matches ||
           b.streak - a.streak ||
+          a.display_name.localeCompare(b.display_name, 'pt-BR')
+        )
+      }
+      if (sortBy === 'matches') {
+        return (
+          b.total_matches - a.total_matches ||
+          b.total_wins - a.total_wins ||
+          b.xp - a.xp ||
           a.display_name.localeCompare(b.display_name, 'pt-BR')
         )
       }
@@ -277,7 +565,7 @@ export async function GET(request: Request) {
           b.streak - a.streak ||
           b.best_streak - a.best_streak ||
           b.xp - a.xp ||
-          b.duel_wins - a.duel_wins ||
+          b.total_wins - a.total_wins ||
           a.display_name.localeCompare(b.display_name, 'pt-BR')
         )
       }
@@ -285,13 +573,13 @@ export async function GET(request: Request) {
         return (
           b.level - a.level ||
           b.xp - a.xp ||
-          b.duel_wins - a.duel_wins ||
+          b.total_wins - a.total_wins ||
           a.display_name.localeCompare(b.display_name, 'pt-BR')
         )
       }
       return (
         b.xp - a.xp ||
-        b.duel_wins - a.duel_wins ||
+        b.total_wins - a.total_wins ||
         b.streak - a.streak ||
         b.level - a.level ||
         a.display_name.localeCompare(b.display_name, 'pt-BR')
@@ -303,7 +591,7 @@ export async function GET(request: Request) {
       ...row,
     }))
 
-    const topRanked = rankedAll.slice(0, 100)
+    const topRanked = rankedAll
     const myIndex = rankedAll.findIndex(r => r.isCurrentPlayer)
     const myEntryBase = myIndex >= 0 ? rankedAll[myIndex] : null
     const rivalAboveBase = myIndex > 0 ? rankedAll[myIndex - 1] : null
@@ -337,20 +625,40 @@ export async function GET(request: Request) {
     const ranking = topRanked.map(withAch)
     const myEntry = myEntryBase ? withAch(myEntryBase) : null
     const rivalAbove = rivalAboveBase ? withAch(rivalAboveBase) : null
+    const myAccountRow = !actor.isStaff
+      ? enrichedAll.find(r => r.isCurrentPlayer) || null
+      : null
 
     const cleanMyTurma = isValidClassName(actor.turma) ? String(actor.turma).trim() : ''
     const cleanMySerie = String(actor.serie || '').trim()
 
     return NextResponse.json({
+      game: gameFilter,
+      sort: sortBy,
       ranking,
       myEntry,
+      myAccountSummary: myAccountRow
+        ? {
+            totalWins: myAccountRow.total_wins,
+            quizWins: myAccountRow.duel_wins,
+            snakeWins: myAccountRow.snake_stats.wins,
+            xp: myAccountRow.xp,
+            level: myAccountRow.level,
+            streak: myAccountRow.streak,
+          }
+        : null,
       rivalAbove,
       totalInScope: rankedAll.length,
       classRankings,
       summaryStats: {
-        totalPlayers: enrichedAll.length,
+        totalPlayers: gamePool.length,
         totalSchoolXp,
-        totalDuelsWon,
+        totalDuelsWon: totalWins,
+        totalWins,
+        totalMatches,
+        totalEliminations,
+        bestMassSchool,
+        totalCorrect,
         highestStreak,
         activeTurmasCount: classRankings.length,
       },

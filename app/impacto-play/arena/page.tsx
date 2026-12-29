@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
+  ArrowLeft,
   Globe,
   History,
   Plus,
@@ -352,6 +353,18 @@ function ArenaLobbyInner() {
 
   return (
     <div className="space-y-6">
+      {!me?.actor?.isStaff && !isGuardianReadOnly && (
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href={withPlayContext('/impacto-play/quiz', alunoId)}
+            onClick={() => playSfx.click()}
+            className="inline-flex items-center gap-2 rounded-2xl bg-white/8 hover:bg-white/14 border border-white/12 px-3.5 py-2 text-xs font-black text-slate-200 transition"
+          >
+            <ArrowLeft size={15} aria-hidden="true" /> Voltar ao Impacto - Quiz
+          </Link>
+        </div>
+      )}
+
       {/* Live region for assistive announcements */}
       <p className="sr-only" role="status" aria-live="polite">
         {statusAnnouncement}

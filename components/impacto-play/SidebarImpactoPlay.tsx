@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
@@ -26,6 +26,8 @@ import {
   Settings,
   History,
   Eye,
+  Play,
+  Plus,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
@@ -57,22 +59,56 @@ import { PlaySidebarHud, type SidebarTelemetryData } from '@/components/impacto-
 import { PlayCommandDrawer } from '@/components/impacto-play/sidebar/PlayCommandDrawer'
 import {
   ACCENT_TOKENS,
+  PLAY_ACTIVE_GAME_STORAGE_KEY,
   getPortalMeta,
+  getRouteGameContext,
+  isPlayHubRoot,
+  resolveNextStoredGameContext,
+  type PlayGameContext,
+  type PlayPortalAccent,
 } from '@/components/impacto-play/sidebar/playSidebarConfig'
+import {
+  SNAKE_LOBBY_SYNC_EVENT,
+  SNAKE_LOBBY_TABS,
+  dispatchSnakeCreateRoomOpen,
+  dispatchSnakeQuickPlay,
+  dispatchSnakeTabSelect,
+  getSnakeLobbyTabSubtitle,
+  normalizeSnakeLobbyTab,
+  type SnakeLobbySyncPayload,
+  type SnakeLobbyTab,
+} from '@/lib/impacto-play/snake/lobbyTabs'
+import { SnakeTabIcon } from '@/components/impacto-play/snake/SnakeTabIcon'
 import { cn } from '@/lib/utils'
 
+type SidebarBadgeKey =
+  | 'openRooms'
+  | 'pendingDuels'
+  | 'claimableMissions'
+  | 'snakeRooms'
+  | 'snakeMissions'
+
 interface NavItem {
+  key?: string
   label: string
   shortLabel: string
   href: string
   icon: React.ReactNode
+  subtitle?: string
+  accent?: PlayPortalAccent
+  featured?: boolean
+  isBusy?: boolean
+  badgeKey?: SidebarBadgeKey
+  badgeCountOverride?: number
+  isActiveOverride?: boolean
+  onClickOverride?: (e: React.MouseEvent<HTMLAnchorElement>) => void
 }
 
 interface CollapsedTooltipState {
   label: string
   subtitle: string
   badgeCount: number
-  badgeKey?: 'openRooms' | 'pendingDuels' | 'claimableMissions'
+  badgeKey?: SidebarBadgeKey
   top: number
   left: number
 }
@@ -80,19 +116,40 @@ interface CollapsedTooltipState {
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'impacto_play_sidebar_collapsed'
 export { PLAY_HUD_REFRESH_EVENT }
 
+function readStoredPlayGame(): PlayGameContext | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.sessionStorage.getItem(PLAY_ACTIVE_GAME_STORAGE_KEY)
+    return raw === 'quiz' || raw === 'snake' ? raw : null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredPlayGame(game: PlayGameContext | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (game) {
+      window.sessionStorage.setItem(PLAY_ACTIVE_GAME_STORAGE_KEY, game)
+    } else {
+      window.sessionStorage.removeItem(PLAY_ACTIVE_GAME_STORAGE_KEY)
+    }
+  } catch {}
+}
+
 function formatBadgeCount(count: number): string {
   return count > 99 ? '99+' : String(count)
 }
 
 function getBadgeDescription(
-  badgeKey: 'openRooms' | 'pendingDuels' | 'claimableMissions' | undefined,
+  badgeKey: SidebarBadgeKey | undefined,
   count: number
 ): string {
   if (!badgeKey || count <= 0) return ''
-  if (badgeKey === 'openRooms') {
+  if (badgeKey === 'openRooms' || badgeKey === 'snakeRooms') {
     return `${count} ${count === 1 ? 'sala ao vivo disponível' : 'salas ao vivo disponíveis'}`
   }
-  if (badgeKey === 'claimableMissions') {
+  if (badgeKey === 'claimableMissions' || badgeKey === 'snakeMissions') {
     return `${count} ${count === 1 ? 'recompensa pronta para resgatar' : 'recompensas prontas para resgatar'}`
   }
   return `${count} ${count === 1 ? 'duelo aguardando sua jogada' : 'duelos aguardando sua jogada'}`
@@ -116,6 +173,18 @@ export function SidebarImpactoPlay() {
   const [switchingGuardianMode, setSwitchingGuardianMode] = useState(false)
   const [telemetry, setTelemetry] = useState<SidebarTelemetryData | null>(null)
   const [collapsedTooltip, setCollapsedTooltip] = useState<CollapsedTooltipState | null>(null)
+  const isSnakeLobby = pathname === '/impacto-play/snake'
+  const isHubRoot = isPlayHubRoot(pathname)
+  const routeGame = getRouteGameContext(pathname)
+  const [storedGame, setStoredGame] = useState<PlayGameContext | null>(null)
+  const [activeSnakeTab, setActiveSnakeTab] = useState<SnakeLobbyTab>(() =>
+    normalizeSnakeLobbyTab(searchParams?.get('tab'))
+  )
+  const [snakeLobbyMeta, setSnakeLobbyMeta] = useState<{
+    openRoomsCount: number
+    claimableMissionsCount: number
+    quickPlayLoading: boolean
+  }>({ openRoomsCount: 0, claimableMissionsCount: 0, quickPlayLoading: false })
   const [mobileScrollState, setMobileScrollState] = useState<{
     left: boolean
     right: boolean
@@ -129,8 +198,9 @@ export function SidebarImpactoPlay() {
   const prevPathnameRef = useRef<string>(pathname)
   const realtimeSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevTelemetryLevelRef = useRef<{ playerId: string; level: number } | null>(null)
-  const activeMobileLinkRef = useRef<HTMLAnchorElement | null>(null)
+  const activeMobileLinkRef = useRef<HTMLElement | null>(null)
   const mobileRailRef = useRef<HTMLDivElement | null>(null)
+  const mobileRailContentRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setMuted(isPlayMuted())
@@ -265,9 +335,12 @@ export function SidebarImpactoPlay() {
           setTelemetry({
             profile: json.profile || null,
             levelProgress: json.levelProgress || null,
+            totalWins: typeof json.totalWins === 'number' ? json.totalWins : undefined,
             openRoomsCount: Number(json.openRoomsCount || 0),
+            openSnakeRoomsCount: Number(json.openSnakeRoomsCount || 0),
             pendingDuelsCount: Number(json.pendingDuelsCount || 0),
             claimableMissionsCount: Number(json.claimableMissionsCount || 0),
+            claimableSnakeMissionsCount: Number(json.claimableSnakeMissionsCount || 0),
           })
           lastTelemetryFetchRef.current = { at: Date.now(), key }
         } catch {
@@ -315,6 +388,7 @@ export function SidebarImpactoPlay() {
       .channel(`play_sidebar_live_${currentUser.id || 'anon'}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_live_rooms' }, scheduleRealtimeRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_live_players' }, scheduleRealtimeRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'play_snake_rooms' }, scheduleRealtimeRefresh)
       .subscribe()
 
     const onWindowFocus = () => {
@@ -373,11 +447,79 @@ export function SidebarImpactoPlay() {
     return () => window.removeEventListener(PLAY_HUD_REFRESH_EVENT, onHudRefresh)
   }, [fetchTelemetry])
 
+  // Persist and restore active game context so shared pages (Avatar, Missões, Ranking, Histórico)
+  // keep the active game's sidebar links until the user clicks "Jogos" (/impacto-play).
+  useLayoutEffect(() => {
+    setStoredGame(prev => {
+      const base = prev ?? readStoredPlayGame()
+      const next = resolveNextStoredGameContext(base, pathname, {
+        disabled: effectiveResponsibleReadOnly,
+      })
+      writeStoredPlayGame(next)
+      return next
+    })
+  }, [pathname, effectiveResponsibleReadOnly])
+
+  const activeGame: PlayGameContext | null =
+    effectiveResponsibleReadOnly || isHubRoot ? null : (routeGame ?? storedGame)
+
+  const clearActiveGameContext = useCallback(() => {
+    writeStoredPlayGame(null)
+    setStoredGame(null)
+  }, [])
+
   // Close mobile drawer when route changes or viewport expands to desktop
   useEffect(() => {
     setIsDrawerOpen(false)
     setCollapsedTooltip(null)
   }, [pathname, isMobile])
+
+  // Sync Snake lobby section state when on /impacto-play/snake
+  const urlSnakeTabParam = isSnakeLobby ? searchParams?.get('tab') : null
+  useEffect(() => {
+    if (!isSnakeLobby) {
+      setSnakeLobbyMeta({ openRoomsCount: 0, claimableMissionsCount: 0, quickPlayLoading: false })
+      return
+    }
+    setActiveSnakeTab(normalizeSnakeLobbyTab(urlSnakeTabParam))
+  }, [isSnakeLobby, urlSnakeTabParam])
+
+  useEffect(() => {
+    if (!isSnakeLobby || typeof window === 'undefined') return
+    const onSnakeSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<SnakeLobbySyncPayload>).detail
+      if (!detail) return
+      if (detail.activeTab) {
+        setActiveSnakeTab(normalizeSnakeLobbyTab(detail.activeTab))
+      }
+      if (
+        typeof detail.openRoomsCount === 'number' ||
+        typeof detail.claimableMissionsCount === 'number' ||
+        typeof detail.quickPlayLoading === 'boolean'
+      ) {
+        setSnakeLobbyMeta(prev => ({
+          openRoomsCount:
+            typeof detail.openRoomsCount === 'number' ? detail.openRoomsCount : prev.openRoomsCount,
+          claimableMissionsCount:
+            typeof detail.claimableMissionsCount === 'number'
+              ? detail.claimableMissionsCount
+              : prev.claimableMissionsCount,
+          quickPlayLoading:
+            typeof detail.quickPlayLoading === 'boolean'
+              ? detail.quickPlayLoading
+              : prev.quickPlayLoading,
+        }))
+      }
+    }
+    window.addEventListener(SNAKE_LOBBY_SYNC_EVENT, onSnakeSync)
+    return () => window.removeEventListener(SNAKE_LOBBY_SYNC_EVENT, onSnakeSync)
+  }, [isSnakeLobby])
+
+  const handleSelectSnakeTab = useCallback((tab: SnakeLobbyTab) => {
+    playSfx.click()
+    setActiveSnakeTab(tab)
+    dispatchSnakeTabSelect(tab, { scroll: true })
+  }, [])
 
   // Keep active portal centered in the horizontal mobile dock
   const updateMobileScrollIndicators = useCallback(() => {
@@ -415,8 +557,11 @@ export function SidebarImpactoPlay() {
     updateMobileScrollIndicators()
     const observer = new ResizeObserver(() => updateMobileScrollIndicators())
     observer.observe(el)
+    if (mobileRailContentRef.current) {
+      observer.observe(mobileRailContentRef.current)
+    }
     return () => observer.disconnect()
-  }, [isMobile, pathname, effectiveResponsibleReadOnly, isStaff, isAdmin, updateMobileScrollIndicators])
+  }, [isMobile, pathname, activeGame, effectiveResponsibleReadOnly, isStaff, isAdmin, updateMobileScrollIndicators])
 
   useEffect(() => {
     if (!isMobile) return
@@ -429,7 +574,7 @@ export function SidebarImpactoPlay() {
       window.setTimeout(updateMobileScrollIndicators, 260)
     }, 60)
     return () => window.clearTimeout(timer)
-  }, [isMobile, pathname, reducedMotion, updateMobileScrollIndicators])
+  }, [isMobile, pathname, activeGame, activeSnakeTab, reducedMotion, updateMobileScrollIndicators])
 
   const handleToggleGuardianPlayMode = async () => {
     if (!isResponsible || switchingGuardianMode) return
@@ -448,6 +593,7 @@ export function SidebarImpactoPlay() {
         router.refresh()
       } else {
         playSfx.click()
+        clearActiveGameContext()
         toast.info('Visão Família restaurada.')
         if (isStudentOnlyPlayRoute(pathname)) {
           router.replace(withAlunoParam('/impacto-play'))
@@ -500,7 +646,7 @@ export function SidebarImpactoPlay() {
       ]
     : isStaff
       ? [
-          { label: 'Painel Docente', shortLabel: 'Início', href: '/impacto-play', icon: <Gamepad2 size={19} /> },
+          { label: 'Hub dos Jogos', shortLabel: 'Jogos', href: '/impacto-play', icon: <LayoutGrid size={19} /> },
           { label: 'Banco de Questões', shortLabel: 'Banco', href: '/impacto-play/banco', icon: <Library size={19} /> },
           { label: 'Arena Kahoot (Turma)', shortLabel: 'Kahoot', href: '/impacto-play/professor', icon: <Tv size={19} /> },
           { label: 'Entrar por PIN', shortLabel: 'Salas', href: '/impacto-play/arena', icon: <Zap size={19} /> },
@@ -511,21 +657,122 @@ export function SidebarImpactoPlay() {
             : []),
         ]
       : [
-          { label: 'Início Arena', shortLabel: 'Arena', href: '/impacto-play', icon: <Gamepad2 size={19} /> },
-          { label: 'Salas Ao Vivo', shortLabel: 'Ao Vivo', href: '/impacto-play/arena', icon: <Tv size={19} /> },
-          { label: 'Treino Solo', shortLabel: 'Solo', href: '/impacto-play/solo', icon: <Zap size={19} /> },
-          { label: 'Duelos', shortLabel: 'Duelos', href: '/impacto-play/duelos', icon: <Swords size={19} /> },
-          { label: 'Histórico', shortLabel: 'Histórico', href: '/impacto-play/historico', icon: <History size={19} /> },
+          { label: 'Hub dos Jogos', shortLabel: 'Jogos', href: '/impacto-play', icon: <LayoutGrid size={19} /> },
           { label: 'Capivara & Loja', shortLabel: 'Avatar', href: '/impacto-play/avatar', icon: <Sparkles size={19} /> },
           { label: 'Missões', shortLabel: 'Missões', href: '/impacto-play/missoes', icon: <Target size={19} /> },
           { label: 'Ranking', shortLabel: 'Ranking', href: '/impacto-play/ranking', icon: <Trophy size={19} /> },
+          { label: 'Histórico', shortLabel: 'Histórico', href: '/impacto-play/historico', icon: <History size={19} /> },
         ]
 
-  const getBadgeCount = (badgeKey?: 'openRooms' | 'pendingDuels' | 'claimableMissions'): number => {
+  const showQuizNav = !effectiveResponsibleReadOnly && !isStaff && activeGame === 'quiz'
+  const showSnakeNav = !effectiveResponsibleReadOnly && activeGame === 'snake'
+
+  const quizNavItems: NavItem[] = showQuizNav
+    ? [
+        { label: 'Início Quiz', shortLabel: 'Quiz', href: '/impacto-play/quiz', icon: <Gamepad2 size={19} /> },
+        { label: 'Arena 1v1 / Turma', shortLabel: 'Arena', href: '/impacto-play/arena', icon: <Tv size={19} /> },
+        { label: 'Treino Solo', shortLabel: 'Solo', href: '/impacto-play/solo', icon: <Zap size={19} /> },
+        { label: 'Duelos & Tiers', shortLabel: 'Duelos', href: '/impacto-play/duelos', icon: <Swords size={19} /> },
+      ]
+    : []
+
+  const snakeOpenRoomsCount = isSnakeLobby
+    ? snakeLobbyMeta.openRoomsCount
+    : (telemetry?.openSnakeRoomsCount ?? 0)
+
+  const buildSnakeTabNavItem = (tab: (typeof SNAKE_LOBBY_TABS)[number]): NavItem => {
+    const isHomeTab = tab.id === 'jogar'
+    return {
+      key: `snake:${tab.id}`,
+      label: isHomeTab ? 'Início' : tab.title,
+      shortLabel: isHomeTab ? 'Início' : tab.shortLabel,
+      href: `/impacto-play/snake?tab=${tab.id}`,
+      icon: <SnakeTabIcon tabId={tab.id} size={19} />,
+      subtitle: isHomeTab
+        ? snakeOpenRoomsCount > 0
+          ? `${snakeOpenRoomsCount} ${snakeOpenRoomsCount === 1 ? 'sala aberta agora' : 'salas abertas agora'}`
+          : 'Salas ao vivo & resumo'
+        : getSnakeLobbyTabSubtitle(tab, {
+            openRoomsCount: snakeOpenRoomsCount,
+          }),
+      accent: tab.accent,
+      badgeKey: isHomeTab ? 'snakeRooms' : undefined,
+      badgeCountOverride: isHomeTab ? snakeOpenRoomsCount : 0,
+      isActiveOverride: isSnakeLobby && activeSnakeTab === tab.id,
+      onClickOverride: e => {
+        if (isSnakeLobby) {
+          e.preventDefault()
+          handleSelectSnakeTab(tab.id)
+        } else {
+          playSfx.click()
+          setActiveSnakeTab(tab.id)
+        }
+      },
+    }
+  }
+
+  const snakeSidebarTabs = SNAKE_LOBBY_TABS.filter(tab => tab.id !== 'missoes')
+  const salasTab = snakeSidebarTabs.find(tab => tab.id === 'jogar')
+  const otherSnakeTabs = snakeSidebarTabs.filter(tab => tab.id !== 'jogar')
+
+  const snakeNavItems: NavItem[] = showSnakeNav
+    ? [
+        ...(salasTab ? [buildSnakeTabNavItem(salasTab)] : []),
+        {
+          key: 'snake:quick-play',
+          label: snakeLobbyMeta.quickPlayLoading ? 'Conectando...' : 'Partida Rápida',
+          shortLabel: snakeLobbyMeta.quickPlayLoading ? 'Entrando' : 'Rápida',
+          href: '/impacto-play/snake?quick=1',
+          icon: snakeLobbyMeta.quickPlayLoading ? (
+            <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+          ) : (
+            <Play size={18} fill="currentColor" aria-hidden="true" />
+          ),
+          subtitle: 'Arena Global rápida',
+          accent: 'emerald',
+          featured: true,
+          isBusy: snakeLobbyMeta.quickPlayLoading,
+          isActiveOverride: false,
+          onClickOverride: e => {
+            if (isSnakeLobby) {
+              e.preventDefault()
+              if (snakeLobbyMeta.quickPlayLoading) return
+              playSfx.power()
+              dispatchSnakeQuickPlay()
+            } else {
+              playSfx.power()
+            }
+          },
+        },
+        {
+          key: 'snake:create',
+          label: isStaff ? 'Abrir Sala na Lousa' : 'Criar Sala',
+          shortLabel: 'Criar Sala',
+          href: '/impacto-play/snake?create=1',
+          icon: <Plus size={19} />,
+          subtitle: 'Configurar partida',
+          accent: 'fuchsia',
+          isActiveOverride: false,
+          onClickOverride: e => {
+            if (isSnakeLobby) {
+              e.preventDefault()
+              playSfx.click()
+              dispatchSnakeCreateRoomOpen()
+            } else {
+              playSfx.click()
+            }
+          },
+        },
+        ...otherSnakeTabs.map(buildSnakeTabNavItem),
+      ]
+    : []
+
+  const getBadgeCount = (badgeKey?: SidebarBadgeKey): number => {
     if (!telemetry || !badgeKey) return 0
     if (badgeKey === 'openRooms') return telemetry.openRoomsCount
     if (badgeKey === 'pendingDuels') return telemetry.pendingDuelsCount
     if (badgeKey === 'claimableMissions') return telemetry.claimableMissionsCount
+    if (badgeKey === 'snakeRooms') return snakeOpenRoomsCount
     return 0
   }
 
@@ -550,6 +797,7 @@ export function SidebarImpactoPlay() {
 
   const handleLogout = async () => {
     setIsLoggingOut(true)
+    clearActiveGameContext()
     try {
       await performLogout()
     } catch {
@@ -560,7 +808,115 @@ export function SidebarImpactoPlay() {
   const isRouteActive = (href: string) =>
     pathname === href || (href !== '/impacto-play' && pathname.startsWith(href))
 
+  const getMobileBadgeToneClass = (badgeKey?: SidebarBadgeKey) => {
+    if (badgeKey === 'openRooms') return 'bg-rose-500 border-rose-200/70 text-white'
+    if (badgeKey === 'claimableMissions') return 'bg-emerald-500 border-emerald-200/70 text-slate-950'
+    if (badgeKey === 'snakeRooms') return 'bg-emerald-500 border-emerald-200/80 text-slate-950'
+    if (badgeKey === 'snakeMissions') return 'bg-amber-400 border-amber-200/80 text-slate-950'
+    return 'bg-fuchsia-500 border-fuchsia-200/70 text-white'
+  }
+
   if (isMobile) {
+    activeMobileLinkRef.current = null
+
+    const renderMobileNavItem = (item: NavItem) => {
+      const targetHref = withAlunoParam(item.href)
+      const isActive = item.isActiveOverride ?? isRouteActive(item.href)
+      const meta = getPortalMeta(item.href, {
+        isStaff,
+        isFamilyReadOnly: effectiveResponsibleReadOnly,
+      })
+      const accent = item.accent ?? meta.accent
+      const tokens = ACCENT_TOKENS[accent]
+      const badgeKey = item.badgeKey ?? meta.badgeKey
+      const badgeCount = item.badgeCountOverride ?? getBadgeCount(badgeKey)
+
+      return (
+        <Link
+          key={item.key || item.href}
+          ref={
+            isActive
+              ? el => {
+                  activeMobileLinkRef.current = el
+                }
+              : undefined
+          }
+          href={targetHref}
+          aria-current={isActive ? 'page' : undefined}
+          onClick={e => {
+            if (item.onClickOverride) {
+              item.onClickOverride(e)
+              return
+            }
+            playSfx.click()
+            if (item.href === '/impacto-play') {
+              clearActiveGameContext()
+            }
+          }}
+          className={cn(
+            'relative shrink-0 min-w-[58px] min-h-[50px] rounded-2xl flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors active:scale-95 focus-visible:outline-2 focus-visible:outline-cyan-300',
+            item.featured
+              ? 'play-power-sheen min-w-[68px] px-2.5 bg-gradient-to-b from-emerald-400 via-cyan-400 to-sky-400 text-slate-950 border border-emerald-100/80 shadow-[0_8px_22px_-6px_rgba(34,211,238,0.8)]'
+              : isActive
+                ? tokens.mobileGlow
+                : 'text-slate-400 hover:text-slate-200'
+          )}
+        >
+          {isActive && !item.featured && (
+            <motion.span
+              layoutId="play-mobile-dock-pill"
+              transition={
+                reducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 440, damping: 32 }
+              }
+              aria-hidden="true"
+              className={cn(
+                'absolute inset-0 rounded-2xl bg-gradient-to-b border',
+                tokens.pillBg,
+                tokens.pillBorder,
+                tokens.pillGlow
+              )}
+            />
+          )}
+
+          <motion.span
+            animate={
+              isActive && !reducedMotion ? { y: -1.5, scale: 1.08 } : { y: 0, scale: 1 }
+            }
+            transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+            className="relative z-10 flex items-center justify-center"
+          >
+            {item.icon}
+            {item.featured && !item.isBusy && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-slate-950/90 ring-2 ring-emerald-200/90 animate-pulse"
+              />
+            )}
+            {badgeCount > 0 && (
+              <span
+                aria-label={getBadgeDescription(badgeKey, badgeCount)}
+                title={getBadgeDescription(badgeKey, badgeCount)}
+                className={cn(
+                  'play-badge-trim absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-[9px] font-black flex items-center justify-center shadow tabular-nums border',
+                  getMobileBadgeToneClass(badgeKey)
+                )}
+              >
+                {formatBadgeCount(badgeCount)}
+              </span>
+            )}
+          </motion.span>
+          <span
+            className={cn(
+              'relative z-10 text-[10px] leading-none tracking-tight whitespace-nowrap',
+              item.featured ? 'font-black text-slate-950' : 'font-extrabold'
+            )}
+          >
+            {item.shortLabel}
+          </span>
+        </Link>
+      )
+    }
+
     return (
       <>
         {isLoggingOut && (
@@ -594,76 +950,22 @@ export function SidebarImpactoPlay() {
                 onScroll={updateMobileScrollIndicators}
                 className="overflow-x-auto no-scrollbar play-scroll-fade"
               >
-                <div className="flex items-center gap-1 px-1 w-max min-w-full">
-                  {navItems.map(item => {
-                    const targetHref = withAlunoParam(item.href)
-                    const isActive = isRouteActive(item.href)
-                    const meta = getPortalMeta(item.href, {
-                      isStaff,
-                      isFamilyReadOnly: effectiveResponsibleReadOnly,
-                    })
-                    const tokens = ACCENT_TOKENS[meta.accent]
-                    const badgeCount = getBadgeCount(meta.badgeKey)
+                <div ref={mobileRailContentRef} className="flex items-center gap-1 px-1 w-max min-w-full">
+                  {snakeNavItems.length > 0 && (
+                    <>
+                      {snakeNavItems.map(renderMobileNavItem)}
+                      <div aria-hidden="true" className="w-px h-7 bg-white/15 mx-1 shrink-0" />
+                    </>
+                  )}
 
-                    return (
-                      <Link
-                        key={item.href}
-                        ref={isActive ? activeMobileLinkRef : undefined}
-                        href={targetHref}
-                        aria-current={isActive ? 'page' : undefined}
-                        onClick={() => playSfx.click()}
-                        className={cn(
-                          'relative shrink-0 min-w-[58px] min-h-[50px] rounded-2xl flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-colors active:scale-95 focus-visible:outline-2 focus-visible:outline-cyan-300',
-                          isActive ? tokens.mobileGlow : 'text-slate-400 hover:text-slate-200'
-                        )}
-                      >
-                        {isActive && (
-                          <motion.span
-                            layoutId="play-mobile-dock-pill"
-                            transition={
-                              reducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 440, damping: 32 }
-                            }
-                            aria-hidden="true"
-                            className={cn(
-                              'absolute inset-0 rounded-2xl bg-gradient-to-b border',
-                              tokens.pillBg,
-                              tokens.pillBorder,
-                              tokens.pillGlow
-                            )}
-                          />
-                        )}
+                  {quizNavItems.length > 0 && (
+                    <>
+                      {quizNavItems.map(renderMobileNavItem)}
+                      <div aria-hidden="true" className="w-px h-7 bg-white/15 mx-1 shrink-0" />
+                    </>
+                  )}
 
-                        <motion.span
-                          animate={
-                            isActive && !reducedMotion ? { y: -1.5, scale: 1.08 } : { y: 0, scale: 1 }
-                          }
-                          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                          className="relative z-10 flex items-center justify-center"
-                        >
-                          {item.icon}
-                          {badgeCount > 0 && (
-                            <span
-                              aria-label={getBadgeDescription(meta.badgeKey, badgeCount)}
-                              title={getBadgeDescription(meta.badgeKey, badgeCount)}
-                              className={cn(
-                                'play-badge-trim absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-[9px] font-black flex items-center justify-center shadow tabular-nums border',
-                                meta.badgeKey === 'openRooms'
-                                  ? 'bg-rose-500 border-rose-200/70 text-white'
-                                  : meta.badgeKey === 'claimableMissions'
-                                    ? 'bg-emerald-500 border-emerald-200/70 text-slate-950'
-                                    : 'bg-fuchsia-500 border-fuchsia-200/70 text-white'
-                              )}
-                            >
-                              {formatBadgeCount(badgeCount)}
-                            </span>
-                          )}
-                        </motion.span>
-                        <span className="relative z-10 text-[10px] font-extrabold leading-none tracking-tight whitespace-nowrap">
-                          {item.shortLabel}
-                        </span>
-                      </Link>
-                    )
-                  })}
+                  {navItems.map(renderMobileNavItem)}
                 </div>
               </div>
 
@@ -822,7 +1124,7 @@ export function SidebarImpactoPlay() {
     ? 'Estúdio Docente'
     : effectiveResponsibleReadOnly
       ? 'Acompanhamento'
-      : 'Modos de Arena'
+      : 'Jogos'
   const secondSectionLabel = isStaff
     ? 'Liga & Gestão'
     : effectiveResponsibleReadOnly
@@ -847,29 +1149,59 @@ export function SidebarImpactoPlay() {
 
   const renderDesktopNavItem = (item: NavItem) => {
     const targetHref = withAlunoParam(item.href)
-    const isActive = isRouteActive(item.href)
+    const isActive = item.isActiveOverride ?? isRouteActive(item.href)
     const meta = getPortalMeta(item.href, {
       isStaff,
       isFamilyReadOnly: effectiveResponsibleReadOnly,
     })
-    const tokens = ACCENT_TOKENS[meta.accent]
-    const badgeCount = getBadgeCount(meta.badgeKey)
+    const accent = item.accent ?? meta.accent
+    const subtitle = item.subtitle ?? meta.subtitle
+    const tokens = ACCENT_TOKENS[accent]
+    const badgeKey = item.badgeKey ?? meta.badgeKey
+    const badgeCount = item.badgeCountOverride ?? getBadgeCount(badgeKey)
+
+    const desktopBadgeClass =
+      badgeKey === 'openRooms'
+        ? 'bg-rose-500/25 border-rose-400/60 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.35)]'
+        : badgeKey === 'claimableMissions' || badgeKey === 'snakeRooms'
+          ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+          : badgeKey === 'snakeMissions'
+            ? 'bg-amber-500/25 border-amber-400/60 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
+            : 'bg-fuchsia-500/25 border-fuchsia-400/60 text-fuchsia-200 shadow-[0_0_12px_rgba(217,70,239,0.35)]'
+
+    const desktopBadgeDotClass =
+      badgeKey === 'openRooms'
+        ? 'bg-rose-400'
+        : badgeKey === 'claimableMissions' || badgeKey === 'snakeRooms'
+          ? 'bg-emerald-400'
+          : badgeKey === 'snakeMissions'
+            ? 'bg-amber-400'
+            : 'bg-fuchsia-400'
 
     return (
       <Link
-        key={item.href}
+        key={item.key || item.href}
         href={targetHref}
         aria-current={isActive ? 'page' : undefined}
         aria-label={collapsed ? item.label : undefined}
-        onClick={() => playSfx.click()}
+        onClick={e => {
+          if (item.onClickOverride) {
+            item.onClickOverride(e)
+            return
+          }
+          playSfx.click()
+          if (item.href === '/impacto-play') {
+            clearActiveGameContext()
+          }
+        }}
         onMouseEnter={e => {
           if (!collapsed) return
           const rect = e.currentTarget.getBoundingClientRect()
           setCollapsedTooltip({
             label: item.label,
-            subtitle: meta.subtitle,
+            subtitle,
             badgeCount,
-            badgeKey: meta.badgeKey,
+            badgeKey,
             top: rect.top + rect.height / 2,
             left: rect.right + 12,
           })
@@ -879,9 +1211,9 @@ export function SidebarImpactoPlay() {
           const rect = e.currentTarget.getBoundingClientRect()
           setCollapsedTooltip({
             label: item.label,
-            subtitle: meta.subtitle,
+            subtitle,
             badgeCount,
-            badgeKey: meta.badgeKey,
+            badgeKey,
             top: rect.top + rect.height / 2,
             left: rect.right + 12,
           })
@@ -889,14 +1221,16 @@ export function SidebarImpactoPlay() {
         onMouseLeave={() => setCollapsedTooltip(null)}
         onBlur={() => setCollapsedTooltip(null)}
         className={cn(
-          'play-deck-item group relative flex items-center gap-3 rounded-2xl transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300',
+          'play-deck-item group relative flex items-center gap-3 rounded-2xl transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300',
           collapsed ? 'justify-center p-2.5' : 'px-3 py-2.5',
-          isActive
-            ? 'text-white'
-            : 'text-slate-300/85 hover:text-white hover:bg-white/[0.045] border border-transparent'
+          item.featured
+            ? 'play-power-sheen bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 border border-emerald-100/80 shadow-[0_12px_28px_-8px_rgba(34,211,238,0.72)] active:scale-[0.98]'
+            : isActive
+              ? 'text-white'
+              : 'text-slate-300/85 hover:text-white hover:bg-white/[0.045] border border-transparent'
         )}
       >
-        {isActive && (
+        {isActive && !item.featured && (
           <motion.span
             layoutId="play-sidebar-active-pill"
             transition={reducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 420, damping: 32 }}
@@ -925,23 +1259,21 @@ export function SidebarImpactoPlay() {
         <span
           className={cn(
             'relative z-10 w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-6',
-            isActive
-              ? cn(tokens.iconBoxActive, tokens.iconTextActive)
-              : 'bg-white/[0.04] border-white/10 text-slate-400 group-hover:text-white group-hover:border-white/20'
+            item.featured
+              ? 'bg-slate-950/15 border-slate-950/15 text-slate-950 shadow-inner'
+              : isActive
+                ? cn(tokens.iconBoxActive, tokens.iconTextActive)
+                : 'bg-white/[0.04] border-white/10 text-slate-400 group-hover:text-white group-hover:border-white/20'
           )}
         >
           {item.icon}
           {collapsed && badgeCount > 0 && (
             <span
-              aria-label={getBadgeDescription(meta.badgeKey, badgeCount)}
-              title={getBadgeDescription(meta.badgeKey, badgeCount)}
+              aria-label={getBadgeDescription(badgeKey, badgeCount)}
+              title={getBadgeDescription(badgeKey, badgeCount)}
               className={cn(
                 'play-badge-trim absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[9px] font-black flex items-center justify-center border shadow tabular-nums',
-                meta.badgeKey === 'openRooms'
-                  ? 'bg-rose-500 border-rose-200/70 text-white'
-                  : meta.badgeKey === 'claimableMissions'
-                    ? 'bg-emerald-500 border-emerald-200/70 text-slate-950'
-                    : 'bg-fuchsia-500 border-fuchsia-200/70 text-white'
+                getMobileBadgeToneClass(badgeKey)
               )}
             >
               {formatBadgeCount(badgeCount)}
@@ -951,40 +1283,53 @@ export function SidebarImpactoPlay() {
 
         {!collapsed && (
           <span className="relative z-10 flex-1 min-w-0">
-            <span className="block text-[13px] font-extrabold leading-tight truncate">{item.label}</span>
             <span
               className={cn(
-                'block text-[10px] font-semibold leading-tight truncate mt-0.5',
-                isActive ? 'text-slate-200/85' : 'text-slate-400/85'
+                'block text-[13px] leading-tight truncate',
+                item.featured ? 'font-black text-slate-950' : 'font-extrabold'
               )}
             >
-              {meta.subtitle}
+              {item.label}
             </span>
+            <span
+              className={cn(
+                'block text-[10px] leading-tight truncate mt-0.5',
+                item.featured
+                  ? 'font-bold text-slate-900/80'
+                  : isActive
+                    ? 'font-semibold text-slate-200/85'
+                    : 'font-semibold text-slate-400/85'
+              )}
+            >
+              {subtitle}
+            </span>
+          </span>
+        )}
+
+        {!collapsed && item.featured && (
+          <span className="relative z-10 shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/20 border border-slate-950/15 text-[9px] font-black uppercase tracking-wider text-slate-950">
+            <span
+              aria-hidden="true"
+              className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-pulse shrink-0"
+            />
+            <span>{item.isBusy ? '...' : 'Jogar'}</span>
           </span>
         )}
 
         {!collapsed && badgeCount > 0 && (
           <span
-            aria-label={getBadgeDescription(meta.badgeKey, badgeCount)}
-            title={getBadgeDescription(meta.badgeKey, badgeCount)}
+            aria-label={getBadgeDescription(badgeKey, badgeCount)}
+            title={getBadgeDescription(badgeKey, badgeCount)}
             className={cn(
               'play-badge-trim relative z-10 shrink-0 inline-flex items-center justify-center gap-1.5 min-w-[22px] h-[22px] px-2 rounded-full text-[10px] font-black tabular-nums border',
-              meta.badgeKey === 'openRooms'
-                ? 'bg-rose-500/25 border-rose-400/60 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.35)]'
-                : meta.badgeKey === 'claimableMissions'
-                  ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
-                  : 'bg-fuchsia-500/25 border-fuchsia-400/60 text-fuchsia-200 shadow-[0_0_12px_rgba(217,70,239,0.35)]'
+              desktopBadgeClass
             )}
           >
             <span
               aria-hidden="true"
               className={cn(
                 'w-1.5 h-1.5 rounded-full animate-pulse shrink-0',
-                meta.badgeKey === 'openRooms'
-                  ? 'bg-rose-400'
-                  : meta.badgeKey === 'claimableMissions'
-                    ? 'bg-emerald-400'
-                    : 'bg-fuchsia-400'
+                desktopBadgeDotClass
               )}
             />
             <span>{formatBadgeCount(badgeCount)}</span>
@@ -1054,7 +1399,10 @@ export function SidebarImpactoPlay() {
           <div className={cn('border-b border-white/8 flex items-center justify-between gap-2.5', collapsed ? 'p-3.5 justify-center' : 'px-4 py-4')}>
             <Link
               href={withAlunoParam('/impacto-play')}
-              onClick={() => playSfx.click()}
+              onClick={() => {
+                playSfx.click()
+                clearActiveGameContext()
+              }}
               className="group flex items-center gap-3 min-w-0 focus-visible:outline-2 focus-visible:outline-cyan-300 rounded-2xl"
             >
               <div className="relative w-11 h-11 rounded-2xl p-[1.5px] shrink-0 overflow-hidden shadow-lg shadow-violet-600/35">
@@ -1208,6 +1556,32 @@ export function SidebarImpactoPlay() {
               <div className="space-y-1">{primarySectionItems.map(renderDesktopNavItem)}</div>
             </div>
 
+            {quizNavItems.length > 0 && (
+              <div>
+                {!collapsed ? (
+                  <div className="px-2 pb-1.5 pt-1 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400/80">
+                    Impacto - Quiz
+                  </div>
+                ) : (
+                  <div aria-hidden="true" className="mx-3 my-2 h-px bg-white/10" />
+                )}
+                <div className="space-y-1">{quizNavItems.map(renderDesktopNavItem)}</div>
+              </div>
+            )}
+
+            {snakeNavItems.length > 0 && (
+              <div>
+                {!collapsed ? (
+                  <div className="px-2 pb-1.5 pt-1 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400/80">
+                    IMPACTO - Snake
+                  </div>
+                ) : (
+                  <div aria-hidden="true" className="mx-3 my-2 h-px bg-white/10" />
+                )}
+                <div className="space-y-1">{snakeNavItems.map(renderDesktopNavItem)}</div>
+              </div>
+            )}
+
             {secondarySectionItems.length > 0 && (
               <div>
                 {!collapsed ? (
@@ -1357,9 +1731,12 @@ export function SidebarImpactoPlay() {
                   'play-badge-trim px-1.5 py-0.5 rounded-full border text-[10px] font-black tabular-nums',
                   collapsedTooltip.badgeKey === 'openRooms'
                     ? 'bg-rose-500/25 border-rose-400/50 text-rose-200'
-                    : collapsedTooltip.badgeKey === 'claimableMissions'
+                    : collapsedTooltip.badgeKey === 'claimableMissions' ||
+                        collapsedTooltip.badgeKey === 'snakeRooms'
                       ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
-                      : 'bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-200'
+                      : collapsedTooltip.badgeKey === 'snakeMissions'
+                        ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
+                        : 'bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-200'
                 )}
               >
                 {formatBadgeCount(collapsedTooltip.badgeCount)}

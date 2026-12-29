@@ -3,6 +3,7 @@ import { applyRewardMultiplier, calcScaledDuelRewards, getEffectiveRewardMultipl
 import { getImpactoPlayConfig } from './playConfigServer'
 import { applyMidasCoinBonus, isPassiveAllowedInMode } from './passivePowers'
 import { loadPlayerPassivesBatch } from './passivePowersServer'
+import { recordQuizMatchStats } from './quizStatsServer'
 import { awardPlayProgress } from './serverAuth'
 import type { PlayAnswerData } from './types'
 
@@ -39,7 +40,7 @@ export async function finalizeLiveRoomRewards(roomId: string) {
     : new Map()
 
   await Promise.all(
-    players.map((p, i) => {
+    players.map(async (p, i) => {
       const ansArr: PlayAnswerData[] = Array.isArray(p.answer_data) ? p.answer_data : []
       const correctCount = ansArr.filter(a => a.isCorrect).length
       const hasForfeit = Boolean(p.has_forfeit)
@@ -75,14 +76,32 @@ export async function finalizeLiveRoomRewards(roomId: string) {
           ? applyMidasCoinBonus(rawCoins, playerPassives, cfg.rules.passivePowerEffects).finalCoins
           : 0
 
-      return awardPlayProgress(p.player_id, {
+      await awardPlayProgress(p.player_id, {
         xpToAdd: xp,
         coinsToAdd: coins,
         correctCount,
         isWin: isWinner,
+        isPerfectMatch:
+          !hasForfeit && Number(room.total_questions || 0) >= 5 && correctCount >= Number(room.total_questions || 0),
         duelCompleted: true,
         duelMode: 'realtime',
         applyStreakBonus: true,
+      })
+
+      return recordQuizMatchStats(sb, {
+        playerId: String(p.player_id),
+        matchId: String(room.id),
+        mode: 'realtime',
+        isWin: isWinner,
+        isDraw: !hasForfeit && isDraw && Number(p.detailed_score || 0) === topScore,
+        isLoss: !isWinner && !(isDraw && Number(p.detailed_score || 0) === topScore),
+        xpAwarded: xp,
+        coinsAwarded: coins,
+        correctCount,
+        questionsCount: Number(room.total_questions || ansArr.length || 8),
+        detailedScore: Number(p.detailed_score || 0),
+        powersUsedCount: ansArr.filter(a => Boolean(a?.powerUsed)).length,
+        playTimeSeconds: Math.round(ansArr.reduce((s, a) => s + Math.max(0, Number(a?.timeUsed || 0)), 0)),
       })
     })
   )

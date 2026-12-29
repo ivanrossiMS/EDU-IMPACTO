@@ -191,7 +191,7 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
                 <span>{stageRarityMeta.symbol}</span>
                 <span>{stageRarityMeta.label}</span>
               </span>
-              <TierBadge wins={profile.duel_wins || 0} size="xs" />
+              <TierBadge wins={profile.total_wins ?? profile.duel_wins ?? 0} size="xs" />
             </div>
             <h2 className="text-xl font-black text-white play-display leading-tight">
               {currentAvatarItem?.name || 'Capy Clássica'}

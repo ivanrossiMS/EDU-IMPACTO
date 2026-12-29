@@ -148,10 +148,7 @@ export function DuelHistoryDetailView({
 
   if (inProgressSummary) {
     const themeObj = PLAY_THEMES.find(t => t.id === inProgressSummary.theme) || PLAY_THEMES[0]
-    const duelHref =
-      inProgressSummary.mode === 'solo'
-        ? withPlayContext('/impacto-play/solo', alunoId)
-        : withPlayContext(`/impacto-play/duelos/${duelId}`, alunoId)
+    const duelHref = withPlayContext(`/impacto-play/duelos/${duelId}`, alunoId)
 
     return (
       <div className="play-card rounded-3xl p-8 sm:p-10 text-center space-y-5 max-w-lg mx-auto mt-8 border border-amber-400/35">
@@ -174,12 +171,14 @@ export function DuelHistoryDetailView({
           >
             <ArrowLeft size={14} /> {backLabel}
           </Link>
-          <Link
-            href={duelHref}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-xs font-black inline-flex items-center gap-1.5"
-          >
-            <Zap size={14} /> Ir para a Partida
-          </Link>
+          {inProgressSummary.mode !== 'solo' && (
+            <Link
+              href={duelHref}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-xs font-black inline-flex items-center gap-1.5"
+            >
+              <Zap size={14} /> Ir para a Partida
+            </Link>
+          )}
         </div>
       </div>
     )

@@ -6,6 +6,7 @@ import {
   getCachedTurmasAndGrupos,
 } from '@/lib/server/turmasGruposCache'
 import { isAlunoCursandoTurma } from '@/lib/studentTurmaUtils'
+import { selectActiveMissionsForPeriod } from './achievementsEngine'
 import { getImpactoPlayConfig } from './playConfigServer'
 import { getBoostEventStatus, type ImpactoPlayConfig, type PlayPushConfig } from './playConfig'
 import { getPlayPushOptOutsMap, isAnyIdentifierOptedOut } from './pushPreferences'
@@ -929,8 +930,9 @@ export async function runImpactoPlayDailyReminders(options?: {
     sb.from('play_student_missions').select('player_id, mission_id, period_key, current_count, completed_at, claimed_at'),
   ])
 
+  const rotatedMissions = selectActiveMissionsForPeriod(activeMissions || [])
   const periodKeysByMission = new Map<string, { target: number; periodKey: string }>()
-  for (const m of activeMissions || []) {
+  for (const m of rotatedMissions) {
     periodKeysByMission.set(m.id, {
       target: Math.max(1, Number(m.target_count || 1)),
       periodKey: getPeriodKey(m.type),
@@ -942,7 +944,7 @@ export async function runImpactoPlayDailyReminders(options?: {
     if (sm.claimed_at) continue
     const meta = periodKeysByMission.get(sm.mission_id)
     if (!meta || sm.period_key !== meta.periodKey) continue
-    const isDone = Boolean(sm.completed_at) || Number(sm.current_count || 0) >= meta.target
+    const isDone = Number(sm.current_count || 0) >= meta.target
     if (isDone) {
       claimableByPlayer.set(sm.player_id, (claimableByPlayer.get(sm.player_id) || 0) + 1)
     }
@@ -1012,5 +1014,47 @@ export async function runImpactoPlayDailyReminders(options?: {
     date: todayStr,
     missionsNotified,
     streaksNotified,
+  }
+}
+
+/**
+ * 8. Duelo 1v1 do IMPACTO - Snake criado para um aluno específico.
+ */
+export async function notifySnakeDuelCreated(params: {
+  room: any
+  challengerName: string
+  challengedId: string
+  challengedName?: string
+}): Promise<void> {
+  try {
+    const { room, challengerName, challengedId, challengedName } = params
+    if (!room?.id || !challengedId) return
+
+    const cfg = await getImpactoPlayConfig()
+    if (!cfg.push.enabled || !cfg.push.duelsEnabled || !cfg.rules.snakeEnabled) return
+
+    const sb = getAdminClient()
+    const challengerFirst = getFirstName(challengerName)
+    const challengedFirst = getFirstName(challengedName, 'Estudante')
+    const url = `/impacto-play/snake/${encodeURIComponent(String(room.id))}?mode=duelo_1v1&alunoId=${encodeURIComponent(challengedId)}`
+
+    await sendToStudentAndOptionalGuardian({
+      sb,
+      cfg,
+      studentId: String(challengedId),
+      studentTitle: `🐍⚔️ Duelo 1x1 Snake de ${challengerFirst}!`,
+      studentBody: `${challengerFirst} te desafiou no IMPACTO - Snake! Toque para aceitar e entrar na arena.`,
+      guardianTitle: `🐍 ${challengedFirst} recebeu um Duelo Snake!`,
+      guardianBody: `${challengerFirst} convidou ${challengedFirst} para um Duelo 1x1 no IMPACTO - Snake.`,
+      url,
+      collapseKey: `play_snake_duel_${room.id}`,
+      ttl: 1800,
+      buttons: [{ id: 'accept_snake_duel', text: '⚔️ Aceitar Duelo', url }],
+      data: { snake_room_id: String(room.id), mode: 'duelo_1v1' },
+      dedupType: 'impacto_play_snake_duel_created',
+      dedupItemId: `play_snake_duel_${room.id}_${challengedId}`,
+    })
+  } catch (err) {
+    console.warn('[PlayPush] notifySnakeDuelCreated warning:', err)
   }
 }

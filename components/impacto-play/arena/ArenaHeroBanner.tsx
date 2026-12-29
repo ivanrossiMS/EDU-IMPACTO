@@ -265,7 +265,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-black text-white truncate">{profile.display_name}</div>
                     <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                      <TierBadge wins={profile.duel_wins || 0} size="xs" />
+                      <TierBadge wins={me?.tierInfo?.totalWins ?? profile.duel_wins ?? 0} size="xs" />
                       <span className="px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 text-[10px] font-black tabular-nums">
                         Nív. {profile.level || 1}
                       </span>

@@ -3,7 +3,7 @@ import type { PassivePowerId } from './passivePowers'
 export const PLAY_HUD_REFRESH_EVENT = 'impacto-play:refresh-hud'
 export const PLAY_LEVEL_UP_EVENT = 'impacto-play:level-up'
 
-export type LevelUpSource = 'solo' | 'duel' | 'mission' | 'arena' | 'achievement' | 'sync' | 'preview'
+export type LevelUpSource = 'solo' | 'duel' | 'mission' | 'arena' | 'snake' | 'achievement' | 'sync' | 'preview'
 
 export interface LevelUpAvatarSnapshot {
   avatarUrl?: string | null

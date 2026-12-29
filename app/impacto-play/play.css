@@ -1602,14 +1602,16 @@ dialog.play-levelup-dialog::backdrop {
 dialog.play-crate-dialog {
   max-width: none;
   max-height: none;
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
   margin: 0;
   padding: 0;
   border: none;
   background: transparent;
   color: inherit;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   opacity: 0;
   transition:
     opacity 0.28s ease-out,
@@ -1774,5 +1776,374 @@ dialog.play-crate-dialog::backdrop {
 
   .play-scroll-arrow-nudge-left {
     animation: playScrollNudgeLeft 1.25s ease-in-out infinite;
+  }
+}
+
+/* Full-screen Cinematic Reward & Achievement Top-Layer <dialog> */
+dialog.play-reward-dialog {
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.24s ease-out,
+    display 0.24s,
+    overlay 0.24s;
+  transition-behavior: allow-discrete;
+}
+
+dialog.play-reward-dialog[open] {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.play-reward-dialog[open] {
+    opacity: 0;
+  }
+}
+
+dialog.play-reward-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.play-reward-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition:
+    opacity 0.24s ease-out,
+    display 0.24s,
+    overlay 0.24s;
+  transition-behavior: allow-discrete;
+}
+
+@keyframes playRewardImpactShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  14% { transform: translate3d(-5px, 3px, 0); }
+  28% { transform: translate3d(5px, -3px, 0); }
+  44% { transform: translate3d(-3px, -2px, 0); }
+  62% { transform: translate3d(3px, 2px, 0); }
+  82% { transform: translate3d(-1px, 1px, 0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .play-reward-impact-shake {
+    animation: playRewardImpactShake 0.44s cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.play-reward-dialog {
+    transition-duration: 0.12s;
+  }
+
+  dialog.play-reward-dialog::backdrop {
+    transition-duration: 0.12s;
+  }
+}
+
+.play-reward-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.play-reward-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+  border-radius: 9999px;
+}
+
+.play-reward-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 9999px;
+}
+
+/* Snake Match Finish Hero — Modern Web Guidance gradient interpolation, container queries & modal containment */
+:root {
+  --in-oklab: ;
+  --in-oklch: ;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+    --in-oklch: in oklch;
+  }
+}
+
+dialog.play-snake-finish-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+dialog.play-snake-finish-dialog[open] {
+  display: block;
+}
+
+dialog.play-snake-finish-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.play-snake-finish-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(2, 6, 23, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.play-snake-finish-hero {
+  container: finish-hero / inline-size;
+  background-color: rgba(15, 23, 42, 0.92);
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    color-mix(in oklab, var(--finish-accent, #facc15) 14%, rgba(15, 23, 42, 0.92)) 0%,
+    rgba(10, 17, 38, 0.9) 52%,
+    color-mix(in oklab, var(--finish-secondary, #22d3ee) 14%, rgba(15, 23, 42, 0.92)) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.16);
+  border-color: color-mix(in oklab, var(--finish-accent, #facc15) 36%, rgba(255, 255, 255, 0.14));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 18px 46px -20px color-mix(in oklab, var(--finish-accent, #facc15) 55%, transparent);
+}
+
+.play-snake-finish-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.85rem;
+}
+
+.play-snake-finish-avatar {
+  inline-size: 7rem;
+  block-size: 7rem;
+  border-radius: 1.75rem;
+}
+
+.play-snake-finish-meta {
+  justify-content: center;
+}
+
+.play-snake-player-row {
+  justify-content: center;
+}
+
+.play-snake-finish-title {
+  font-size: clamp(1.55rem, 5vw, 2.35rem);
+  line-height: 1.04;
+}
+
+@supports (font-size: 1cqi) {
+  .play-snake-finish-title {
+    font-size: clamp(1.55rem, 4.3cqi, 2.35rem);
+  }
+}
+
+/* Media query fallback for pre-container-query browsers */
+@media (min-width: 640px) {
+  .play-snake-finish-grid {
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    gap: 1.5rem;
+  }
+
+  .play-snake-finish-avatar {
+    inline-size: 10.75rem;
+    block-size: 10.75rem;
+    border-radius: 2.5rem;
+  }
+
+  .play-snake-finish-meta {
+    justify-content: flex-start;
+  }
+
+  .play-snake-player-row {
+    justify-content: space-between;
+  }
+}
+
+@supports (container-type: inline-size) {
+  @media (min-width: 640px) {
+    .play-snake-finish-grid {
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 1.15rem;
+    }
+
+    .play-snake-finish-avatar {
+      inline-size: 9.25rem;
+      block-size: 9.25rem;
+      border-radius: 2.25rem;
+    }
+
+    .play-snake-finish-meta {
+      justify-content: center;
+    }
+
+    .play-snake-player-row {
+      justify-content: center;
+    }
+  }
+
+  @container finish-hero (min-width: 550px) {
+    .play-snake-finish-grid {
+      flex-direction: row;
+      align-items: center;
+      text-align: left;
+      gap: 1.5rem;
+    }
+
+    .play-snake-finish-avatar {
+      inline-size: 10.75rem;
+      block-size: 10.75rem;
+      border-radius: 2.5rem;
+    }
+
+    .play-snake-finish-meta {
+      justify-content: flex-start;
+    }
+
+    .play-snake-player-row {
+      justify-content: space-between;
+    }
+  }
+}
+
+@keyframes playSnakeBadgeFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-5deg);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(5deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .play-snake-crest-float {
+    animation: playSnakeBadgeFloat 3.2s ease-in-out infinite;
+  }
+}
+
+/* Hub Game Portal Animated Icons — compositor-only motion respecting prefers-reduced-motion */
+@keyframes playQuizOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes playQuizBoltPulse {
+  0%, 100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.07) translate3d(0, -1px, 0);
+  }
+}
+
+@keyframes playQuizAuraBreath {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.58;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.92;
+  }
+}
+
+@keyframes playQuizNodeFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) scale(1.18);
+    opacity: 1;
+  }
+}
+
+@keyframes playIconSheenSweep {
+  0%, 62% {
+    transform: translate3d(-140%, -40%, 0) rotate(24deg);
+    opacity: 0;
+  }
+  74% {
+    opacity: 0.38;
+  }
+  90%, 100% {
+    transform: translate3d(140%, 40%, 0) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+.play-icon-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .play-quiz-orbit {
+    animation: playQuizOrbitSpin 10s linear infinite;
+  }
+
+  .play-quiz-bolt {
+    animation: playQuizBoltPulse 2.6s ease-in-out infinite;
+  }
+
+  .play-quiz-aura {
+    animation: playQuizAuraBreath 2.8s ease-in-out infinite;
+  }
+
+  .play-quiz-node-1 {
+    animation: playQuizNodeFloat 2.8s ease-in-out infinite;
+  }
+
+  .play-quiz-node-2 {
+    animation: playQuizNodeFloat 2.8s ease-in-out 0.7s infinite;
+  }
+
+  .play-quiz-node-3 {
+    animation: playQuizNodeFloat 2.8s ease-in-out 1.4s infinite;
+  }
+
+  .play-quiz-node-4 {
+    animation: playQuizNodeFloat 2.8s ease-in-out 2.1s infinite;
+  }
+
+  .play-icon-sheen {
+    animation: playIconSheenSweep 5.5s ease-in-out infinite;
   }
 }

@@ -420,4 +420,56 @@ export const playSfx = {
     sweepTone(380, 110, 0.28, 'triangle', 0.1, 0)
     void triggerHaptic('warning')
   },
+  rewardAnticipation(isEpic = false) {
+    // Vault lock unlatch + rising crystalline anticipation riser
+    sweepTone(185, 540, 0.42, 'triangle', 0.08, 0)
+    tone(523.25, 0.09, 'sine', 0.08, 0.05)
+    tone(659.25, 0.09, 'sine', 0.08, 0.15)
+    tone(783.99, 0.11, 'sine', 0.09, 0.25)
+    tone(isEpic ? 987.77 : 880, 0.15, 'triangle', 0.09, 0.35)
+    void triggerHaptic('impactLight')
+  },
+  rewardBurst(opts?: { isEpic?: boolean; hasCoins?: boolean; hasXp?: boolean }) {
+    const isEpic = Boolean(opts?.isEpic)
+    const hasCoins = Boolean(opts?.hasCoins)
+    // Punchy chest-burst sub-drop + celebratory major-9 fanfare + golden coin chimes
+    sweepTone(155, 42, 0.28, 'sine', 0.19, 0)
+    const fanfare = isEpic
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0]
+      : [523.25, 659.25, 783.99, 1046.5, 1318.51]
+    fanfare.forEach((freq, idx) => {
+      tone(freq, idx === fanfare.length - 1 ? 0.32 : 0.18, 'triangle', 0.12, 0.03 + idx * 0.052)
+    })
+    if (hasCoins) {
+      tone(1760.0, 0.1, 'sine', 0.065, 0.18)
+      tone(2093.0, 0.12, 'sine', 0.065, 0.24)
+      tone(2637.02, 0.18, 'sine', 0.055, 0.31)
+    }
+    void triggerHaptic('impactHeavy')
+    setTimeout(() => void triggerHaptic('success'), 240)
+  },
+  achievementFanfare(count = 1) {
+    // Majestic trophy spotlight chord + sparkling crystalline cascade
+    sweepTone(132, 52, 0.26, 'triangle', 0.15, 0)
+    const notes = [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+    notes.forEach((freq, idx) => {
+      tone(freq, idx >= 5 ? 0.34 : 0.2, 'triangle', 0.115, 0.02 + idx * 0.055)
+    })
+    if (count > 1) {
+      tone(1760.0, 0.16, 'sine', 0.06, 0.38)
+      tone(1975.53, 0.16, 'sine', 0.06, 0.44)
+      tone(2093.0, 0.26, 'sine', 0.07, 0.5)
+    }
+    void triggerHaptic('impactHeavy')
+    setTimeout(() => void triggerHaptic('success'), 280)
+  },
+  celebrationPop(combo = 1) {
+    // Interactive firework / coin-pop chime in bright ascending pentatonic scale
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51]
+    const base = scale[(Math.max(1, combo) - 1) % scale.length]
+    sweepTone(260, 88, 0.085, 'sine', 0.07, 0)
+    tone(base, 0.14, 'triangle', 0.1, 0.01)
+    tone(base * 1.5, 0.16, 'sine', 0.06, 0.045)
+    void triggerHaptic('impactLight')
+  },
 }

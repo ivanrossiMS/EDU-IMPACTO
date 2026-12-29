@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { DIFFICULTY_META, MODE_META } from '@/components/impacto-play/arena/types'
 import { PLAY_THEMES, type PlayDifficulty, type PlayRoomMode } from '@/lib/impacto-play/types'
+import { getMissionProgressState, getMissionTypeMeta } from '@/lib/impacto-play/missionUtils'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
@@ -52,18 +53,15 @@ export const HubActivityPanels: React.FC<HubActivityPanelsProps> = ({
 
   // Prioritize claimable missions first, then incomplete, then already claimed
   const sortedMissions = [...missions].sort((a, b) => {
-    const aReady = (a.current_count || 0) >= (a.target_count || 1) && !a.claimed_at
-    const bReady = (b.current_count || 0) >= (b.target_count || 1) && !b.claimed_at
-    if (aReady !== bReady) return aReady ? -1 : 1
-    const aClaimed = Boolean(a.claimed_at)
-    const bClaimed = Boolean(b.claimed_at)
-    if (aClaimed !== bClaimed) return aClaimed ? 1 : -1
-    return 0
+    const sa = getMissionProgressState(a)
+    const sb = getMissionProgressState(b)
+    const rankA = sa.claimed ? 2 : sa.claimable ? 0 : 1
+    const rankB = sb.claimed ? 2 : sb.claimable ? 0 : 1
+    if (rankA !== rankB) return rankA - rankB
+    return sb.pct - sa.pct
   })
 
-  const claimableCount = missions.filter(
-    m => (m.current_count || 0) >= (m.target_count || 1) && !m.claimed_at
-  ).length
+  const claimableCount = missions.filter(m => getMissionProgressState(m).claimable).length
 
   // Show unlocked trophies and closest-to-unlock trophies
   const featuredAchievements = [...achievements]
@@ -77,140 +75,13 @@ export const HubActivityPanels: React.FC<HubActivityPanelsProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {/* Row 1: Missões Ativas + Salas Públicas Abertas */}
+      {/* Row 1: Salas Públicas Abertas + Missões Ativas */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        {/* Left: Missões Ativas com Resgate Direto */}
+        {/* Salas Públicas Abertas */}
         <motion.div
           initial={reducedMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, delay: 0.14 }}
-          className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4 border border-white/14"
-        >
-          <div className="flex items-center justify-between gap-2 flex-nowrap">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
-                <Target size={18} aria-hidden="true" />
-              </div>
-              <h2 className="text-base sm:text-lg font-black text-white play-display flex items-center gap-2 whitespace-nowrap">
-                <span>Missões Ativas</span>
-                {claimableCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[10px] font-black whitespace-nowrap shrink-0">
-                    {claimableCount} pronta{claimableCount === 1 ? '' : 's'}!
-                  </span>
-                )}
-              </h2>
-            </div>
-
-            <Link
-              href={withAlunoParam('/impacto-play/missoes')}
-              onClick={() => playSfx.click()}
-              className="text-xs font-black text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            >
-              <span>Ver todas</span>
-              <ArrowRight size={13} aria-hidden="true" />
-            </Link>
-          </div>
-
-          {sortedMissions.length === 0 ? (
-            <div className="rounded-2xl play-subcard p-8 text-center text-sm text-slate-300">
-              Nenhuma missão ativa no momento.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {sortedMissions.slice(0, 3).map(m => {
-                const target = Math.max(1, Number(m.target_count || 1))
-                const current = Math.min(Number(m.current_count || 0), target)
-                const pct = Math.min(100, Math.round((current / target) * 100))
-                const isCompleted = current >= target
-                const isClaimed = Boolean(m.claimed_at)
-                const isClaimable = isCompleted && !isClaimed
-                const isBusy = claimingMissionId === m.id
-
-                return (
-                  <div
-                    key={m.id}
-                    className={cn(
-                      'p-3 sm:p-4 rounded-2xl border transition-all space-y-2.5 sm:space-y-3',
-                      isClaimable
-                        ? 'bg-gradient-to-r from-emerald-500/18 via-cyan-500/10 to-slate-950/85 border-emerald-400/55 shadow-[0_10px_28px_-14px_rgba(16,185,129,0.6)]'
-                        : isClaimed
-                          ? 'play-subcard border-emerald-400/20 opacity-85'
-                          : 'play-subcard'
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={cn(
-                            'px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border whitespace-nowrap shrink-0',
-                            m.type === 'weekly'
-                              ? 'bg-violet-500/20 border-violet-400/35 text-violet-200'
-                              : 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
-                          )}
-                        >
-                          {m.type === 'weekly' ? 'Semanal' : 'Diária'}
-                        </span>
-                        <span className="text-xs sm:text-sm font-extrabold text-white leading-snug truncate">
-                          {m.title}
-                        </span>
-                      </div>
-
-                      <span className="px-2 py-0.5 rounded-lg bg-amber-500/12 border border-amber-400/25 text-[11px] font-black text-amber-200 whitespace-nowrap shrink-0 tabular-nums">
-                        +{m.reward_xp} XP • +{m.reward_coins} 🪙
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap min-[380px]:flex-nowrap items-center gap-2.5 sm:gap-3">
-                      <div className="flex-1 min-w-[100px] h-2.5 bg-white/10 rounded-full overflow-hidden">
-                        <motion.div
-                          initial={reducedMotion ? false : { width: 0 }}
-                          animate={{ width: `${Math.max(pct > 0 ? 4 : 0, pct)}%` }}
-                          transition={{ duration: 0.6 }}
-                          className={cn(
-                            'h-full rounded-full',
-                            isCompleted
-                              ? 'bg-gradient-to-r from-emerald-400 to-cyan-400'
-                              : 'bg-gradient-to-r from-violet-500 to-cyan-400'
-                          )}
-                        />
-                      </div>
-
-                      <span className="text-xs font-black text-slate-100 tabular-nums whitespace-nowrap shrink-0">
-                        {current}/{target}
-                      </span>
-
-                      {isClaimable ? (
-                        <button
-                          type="button"
-                          disabled={Boolean(claimingMissionId)}
-                          onClick={() => onClaimMission(m.id)}
-                          className="play-power-sheen px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 hover:brightness-110 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-                        >
-                          {isBusy ? (
-                            <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Gift size={13} aria-hidden="true" />
-                          )}
-                          <span>{isBusy ? 'Resgatando...' : 'Resgatar'}</span>
-                        </button>
-                      ) : isClaimed ? (
-                        <span className="px-2.5 py-1 rounded-xl bg-emerald-500/18 border border-emerald-400/35 text-emerald-200 text-[11px] font-black inline-flex items-center gap-1 whitespace-nowrap shrink-0">
-                          <CheckCircle2 size={12} aria-hidden="true" /> Resgatada
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </motion.div>
-
-        {/* Right: Salas Públicas Abertas */}
-        <motion.div
-          initial={reducedMotion ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.18 }}
           className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4 border border-white/14 flex flex-col justify-between"
         >
           <div className="space-y-4">
@@ -346,6 +217,130 @@ export const HubActivityPanels: React.FC<HubActivityPanelsProps> = ({
               </div>
             )}
           </div>
+        </motion.div>
+
+        {/* Missões Ativas com Resgate Direto */}
+        <motion.div
+          initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.18 }}
+          className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-3.5 sm:space-y-4 border border-white/14"
+        >
+          <div className="flex items-center justify-between gap-2 flex-nowrap">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
+                <Target size={18} aria-hidden="true" />
+              </div>
+              <h2 className="text-base sm:text-lg font-black text-white play-display flex items-center gap-2 whitespace-nowrap">
+                <span>Missões Ativas</span>
+                {claimableCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[10px] font-black whitespace-nowrap shrink-0">
+                    {claimableCount} pronta{claimableCount === 1 ? '' : 's'}!
+                  </span>
+                )}
+              </h2>
+            </div>
+
+            <Link
+              href={withAlunoParam('/impacto-play/missoes')}
+              onClick={() => playSfx.click()}
+              className="text-xs font-black text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <span>Ver todas</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          </div>
+
+          {sortedMissions.length === 0 ? (
+            <div className="rounded-2xl play-subcard p-8 text-center text-sm text-slate-300">
+              Nenhuma missão ativa no momento.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {sortedMissions.slice(0, 3).map(m => {
+                const st = getMissionProgressState(m)
+                const typeMeta = getMissionTypeMeta(m.type)
+                const isCompleted = st.completed
+                const isClaimed = st.claimed
+                const isClaimable = st.claimable
+                const isBusy = claimingMissionId === m.id
+
+                return (
+                  <div
+                    key={m.id}
+                    className={cn(
+                      'p-3 sm:p-4 rounded-2xl border transition-all space-y-2.5 sm:space-y-3',
+                      isClaimable
+                        ? 'bg-gradient-to-r from-emerald-500/18 via-cyan-500/10 to-slate-950/85 border-emerald-400/55 shadow-[0_10px_28px_-14px_rgba(16,185,129,0.6)]'
+                        : isClaimed
+                          ? 'play-subcard border-emerald-400/20 opacity-85'
+                          : 'play-subcard'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={cn(
+                            'px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border whitespace-nowrap shrink-0',
+                            typeMeta.badgeClass
+                          )}
+                        >
+                          {typeMeta.label}
+                        </span>
+                        <span className="text-xs sm:text-sm font-extrabold text-white leading-snug truncate">
+                          {m.title}
+                        </span>
+                      </div>
+
+                      <span className="px-2 py-0.5 rounded-lg bg-amber-500/12 border border-amber-400/25 text-[11px] font-black text-amber-200 whitespace-nowrap shrink-0 tabular-nums">
+                        +{m.reward_xp} XP • +{m.reward_coins} 🪙
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap min-[380px]:flex-nowrap items-center gap-2.5 sm:gap-3">
+                      <div className="flex-1 min-w-[100px] h-2.5 bg-white/10 rounded-full overflow-hidden">
+                        <motion.div
+                          initial={reducedMotion ? false : { width: 0 }}
+                          animate={{ width: `${Math.max(st.pct > 0 ? 4 : 0, st.pct)}%` }}
+                          transition={{ duration: 0.6 }}
+                          className={cn(
+                            'h-full rounded-full',
+                            isCompleted
+                              ? 'bg-gradient-to-r from-emerald-400 to-cyan-400'
+                              : 'bg-gradient-to-r from-violet-500 to-cyan-400'
+                          )}
+                        />
+                      </div>
+
+                      <span className="text-xs font-black text-slate-100 tabular-nums whitespace-nowrap shrink-0">
+                        {st.current}/{st.target}
+                      </span>
+
+                      {isClaimable ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(claimingMissionId)}
+                          onClick={() => onClaimMission(m.id)}
+                          className="play-power-sheen px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 hover:brightness-110 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                        >
+                          {isBusy ? (
+                            <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Gift size={13} aria-hidden="true" />
+                          )}
+                          <span>{isBusy ? 'Resgatando...' : 'Resgatar'}</span>
+                        </button>
+                      ) : isClaimed ? (
+                        <span className="px-2.5 py-1 rounded-xl bg-emerald-500/18 border border-emerald-400/35 text-emerald-200 text-[11px] font-black inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                          <CheckCircle2 size={12} aria-hidden="true" /> Resgatada
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </motion.div>
       </section>
 

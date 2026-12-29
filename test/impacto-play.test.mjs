@@ -1604,10 +1604,10 @@ test('Configurações Admin Impacto Play: ajuste percentual de XP e Moedas, even
   assert.equal(soloMultNoEvent.coinsNetPct, -40)
 
   const soloScaled = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, cfg)
-  // Base 6/8 solo: 65 + 6*22 = 197 XP -> * 1.5 = 295.5 -> 296 XP
-  // Base coins: 18 + 6*4 = 42 -> * 0.6 = 25.2 -> 25 moedas
-  assert.equal(soloScaled.xpEarned, 296)
-  assert.equal(soloScaled.coinsEarned, 25)
+  // Base 6/8 solo: 50 + 6*20 = 170 XP -> * 1.5 = 255 XP
+  // Base coins: 14 + 6*4 = 38 -> * 0.6 = 22.8 -> 23 moedas
+  assert.equal(soloScaled.xpEarned, 255)
+  assert.equal(soloScaled.coinsEarned, 23)
 
   // Pausa total (-100% -> 0x)
   const pausedCfg = createDefaultImpactoPlayConfig()

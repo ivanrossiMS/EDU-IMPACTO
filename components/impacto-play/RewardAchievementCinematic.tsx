@@ -1,21 +1,36 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
+import {
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+  useTransform,
+} from 'framer-motion'
 import {
   ArrowRight,
+  Award,
   CheckCircle2,
   Coins,
+  Crown,
+  Flame,
   Gift,
-  Rocket,
+  RotateCcw,
   Sparkles,
+  Star,
   Trophy,
   X,
   Zap,
 } from 'lucide-react'
-import { AnimatedNumber } from '@/components/impacto-play/DuelResultCinematic'
-import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
+import { playSfx } from '@/lib/impacto-play/soundEffects'
+import {
+  CinematicRewardCanvas,
+  type RewardBurstKind,
+  type RewardBurstRequest,
+} from '@/components/impacto-play/CinematicRewardCanvas'
 
 export interface CelebratedMissionClaim {
   id?: string
@@ -40,706 +55,1328 @@ export interface CelebratedAchievement {
 }
 
 export interface RewardCelebrationPayload {
+  pending?: boolean
   missionClaim?: CelebratedMissionClaim | null
   achievements?: CelebratedAchievement[]
 }
-
-const CATEGORY_META: Record<string, { label: string; pillClass: string }> = {
-  questoes: {
-    label: '🧠 Questões',
-    pillClass: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200',
-  },
-  materias: {
-    label: '📚 Matérias',
-    pillClass: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200',
-  },
-  duelos: {
-    label: '⚔️ Duelos',
-    pillClass: 'bg-rose-500/20 border-rose-400/45 text-rose-200',
-  },
-  nivel: {
-    label: '✨ Nível',
-    pillClass: 'bg-violet-500/20 border-violet-400/45 text-violet-200',
-  },
-  xp: {
-    label: '✨ XP',
-    pillClass: 'bg-violet-500/20 border-violet-400/45 text-violet-200',
-  },
-  streak: {
-    label: '🔥 Sequência',
-    pillClass: 'bg-orange-500/20 border-orange-400/45 text-orange-200',
-  },
-  avatar: {
-    label: '🎭 Avatar & Loja',
-    pillClass: 'bg-pink-500/20 border-pink-400/45 text-pink-200',
-  },
-  missoes: {
-    label: '🎯 Missões',
-    pillClass: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200',
-  },
-  moedas: {
-    label: '🪙 Moedas',
-    pillClass: 'bg-amber-500/20 border-amber-400/45 text-amber-200',
-  },
-  ranking: {
-    label: '👑 Ranking',
-    pillClass: 'bg-yellow-500/20 border-yellow-400/45 text-yellow-200',
-  },
-  geral: {
-    label: '🚀 Geral',
-    pillClass: 'bg-sky-500/20 border-sky-400/45 text-sky-200',
-  },
-  supremo: {
-    label: '🏆 Supremo',
-    pillClass: 'bg-amber-500/25 border-amber-300/60 text-amber-100',
-  },
-}
-
-const MISSION_THEMES: Record<
-  string,
-  {
-    badge: string
-    accentHex: string
-    secondaryHex: string
-    glowRgba: string
-    titleGradient: string
-    backdropRadial: string
-    pillClass: string
-  }
-> = {
-  daily: {
-    badge: '⚡ Missão Diária',
-    accentHex: '#22d3ee',
-    secondaryHex: '#34d399',
-    glowRgba: 'rgba(34, 211, 238, 0.58)',
-    titleGradient: 'from-emerald-200 via-cyan-200 to-teal-300',
-    backdropRadial:
-      'radial-gradient(circle at 50% 44%, rgba(6,182,212,0.28) 0%, rgba(16,185,129,0.12) 34%, rgba(2,6,23,0.95) 74%)',
-    pillClass: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200',
-  },
-  weekly: {
-    badge: '🔥 Missão Semanal',
-    accentHex: '#a78bfa',
-    secondaryHex: '#f472b6',
-    glowRgba: 'rgba(167, 139, 250, 0.62)',
-    titleGradient: 'from-violet-200 via-fuchsia-200 to-cyan-300',
-    backdropRadial:
-      'radial-gradient(circle at 50% 44%, rgba(139,92,246,0.3) 0%, rgba(236,72,153,0.12) 35%, rgba(2,6,23,0.95) 74%)',
-    pillClass: 'bg-violet-500/25 border-violet-400/50 text-violet-200',
-  },
-  epic: {
-    badge: '👑 Missão Épica',
-    accentHex: '#fbbf24',
-    secondaryHex: '#fb923c',
-    glowRgba: 'rgba(251, 191, 36, 0.66)',
-    titleGradient: 'from-amber-200 via-yellow-200 to-orange-400',
-    backdropRadial:
-      'radial-gradient(circle at 50% 44%, rgba(245,158,11,0.3) 0%, rgba(168,85,247,0.14) 36%, rgba(2,6,23,0.95) 74%)',
-    pillClass: 'bg-amber-500/25 border-amber-400/55 text-amber-200',
-  },
-}
-
-const ACHIEVEMENT_THEME = {
-  accentHex: '#fbbf24',
-  secondaryHex: '#38bdf8',
-  glowRgba: 'rgba(251, 191, 36, 0.68)',
-  titleGradient: 'from-amber-200 via-yellow-200 to-cyan-300',
-  backdropRadial:
-    'radial-gradient(circle at 50% 42%, rgba(245,158,11,0.3) 0%, rgba(139,92,246,0.16) 36%, rgba(2,6,23,0.96) 74%)',
-}
-
-// Precomputed radial burst particles (compositor-only transform + opacity)
-const BURST_PARTICLES = Array.from({ length: 24 }, (_, i) => {
-  const angle = ((i * 15 - 172) * Math.PI) / 180
-  const dist = 24 + (i % 5) * 9
-  const colors = ['#facc15', '#22d3ee', '#f472b6', '#a78bfa', '#34d399', '#fb923c']
-  const shapes = ['ribbon', 'orb', 'spark'] as const
-  return {
-    id: i,
-    tx: Math.round(Math.cos(angle) * dist),
-    ty: Math.round(Math.sin(angle) * dist),
-    rot: (i % 2 === 0 ? 1 : -1) * (150 + i * 28),
-    color: colors[i % colors.length],
-    shape: shapes[i % shapes.length],
-    delay: (i % 6) * 0.035,
-  }
-})
 
 export interface RewardAchievementCinematicProps {
   payload: RewardCelebrationPayload | null
   onDismiss: () => void
 }
 
+type StageKind = 'mission' | 'achievement'
+type ActPhase = 'charge' | 'burst' | 'showcase'
+
+interface ThemePalette {
+  kicker: string
+  chargeLabel: string
+  borderClass: string
+  badgeClass: string
+  titleGradient: string
+  accentHex: string
+  secondaryHex: string
+  tertiaryHex: string
+  glowRgba: string
+  backdropRadial: string
+  particleColors: string[]
+}
+
+function getMissionTheme(type?: string, isBatch?: boolean): ThemePalette {
+  if (isBatch) {
+    return {
+      kicker: 'Mega Pacote Cósmico',
+      chargeLabel: 'Abrindo Pacote Completo de Missões...',
+      borderClass: 'border-amber-300/65',
+      badgeClass: 'bg-gradient-to-r from-amber-500/25 via-fuchsia-500/25 to-cyan-500/25 border-amber-300/55 text-amber-100',
+      titleGradient: 'from-amber-200 via-yellow-100 to-cyan-200',
+      accentHex: '#fbbf24',
+      secondaryHex: '#22d3ee',
+      tertiaryHex: '#e879f9',
+      glowRgba: 'rgba(251, 191, 36, 0.5)',
+      backdropRadial:
+        'radial-gradient(circle at 50% 38%, rgba(251,191,36,0.22), rgba(168,85,247,0.2) 34%, rgba(34,211,238,0.12) 56%, rgba(2,6,23,0.95) 84%)',
+      particleColors: ['#fbbf24', '#fef08a', '#22d3ee', '#e879f9', '#34d399', '#ffffff'],
+    }
+  }
+  if (type === 'epic') {
+    return {
+      kicker: 'Missão Épica',
+      chargeLabel: 'Quebrando Selo Épico...',
+      borderClass: 'border-fuchsia-400/65',
+      badgeClass: 'bg-fuchsia-500/22 border-fuchsia-300/50 text-fuchsia-100',
+      titleGradient: 'from-fuchsia-200 via-amber-200 to-violet-200',
+      accentHex: '#e879f9',
+      secondaryHex: '#fbbf24',
+      tertiaryHex: '#a855f7',
+      glowRgba: 'rgba(232, 121, 249, 0.48)',
+      backdropRadial:
+        'radial-gradient(circle at 50% 38%, rgba(217,70,239,0.24), rgba(139,92,246,0.22) 38%, rgba(2,6,23,0.96) 80%)',
+      particleColors: ['#e879f9', '#fbbf24', '#a855f7', '#f472b6', '#fef08a', '#ffffff'],
+    }
+  }
+  if (type === 'weekly') {
+    return {
+      kicker: 'Missão Semanal',
+      chargeLabel: 'Liberando Recompensa Semanal...',
+      borderClass: 'border-emerald-400/60',
+      badgeClass: 'bg-emerald-500/22 border-emerald-300/50 text-emerald-100',
+      titleGradient: 'from-emerald-200 via-teal-100 to-amber-200',
+      accentHex: '#34d399',
+      secondaryHex: '#fbbf24',
+      tertiaryHex: '#2dd4bf',
+      glowRgba: 'rgba(52, 211, 153, 0.44)',
+      backdropRadial:
+        'radial-gradient(circle at 50% 38%, rgba(16,185,129,0.24), rgba(20,184,166,0.18) 38%, rgba(2,6,23,0.96) 80%)',
+      particleColors: ['#34d399', '#6ee7b7', '#fbbf24', '#2dd4bf', '#ffffff'],
+    }
+  }
+  return {
+    kicker: 'Missão Diária',
+    chargeLabel: 'Coletando Bônus Diário...',
+    borderClass: 'border-cyan-400/60',
+    badgeClass: 'bg-cyan-500/22 border-cyan-300/50 text-cyan-100',
+    titleGradient: 'from-cyan-200 via-sky-100 to-amber-200',
+    accentHex: '#22d3ee',
+    secondaryHex: '#fbbf24',
+    tertiaryHex: '#818cf8',
+    glowRgba: 'rgba(34, 211, 238, 0.44)',
+    backdropRadial:
+      'radial-gradient(circle at 50% 38%, rgba(6,182,212,0.24), rgba(59,130,246,0.18) 38%, rgba(2,6,23,0.96) 80%)',
+    particleColors: ['#22d3ee', '#7dd3fc', '#fbbf24', '#818cf8', '#ffffff'],
+  }
+}
+
+function getAchievementTheme(category?: string, isMulti = false): ThemePalette {
+  if (isMulti) {
+    return {
+      kicker: 'Galeria Lendária',
+      chargeLabel: 'Reunindo Coleção de Troféus...',
+      borderClass: 'border-amber-300/65',
+      badgeClass: 'bg-amber-500/22 border-amber-300/55 text-amber-100',
+      titleGradient: 'from-amber-200 via-yellow-100 to-orange-200',
+      accentHex: '#fbbf24',
+      secondaryHex: '#f97316',
+      tertiaryHex: '#e879f9',
+      glowRgba: 'rgba(251, 191, 36, 0.48)',
+      backdropRadial:
+        'radial-gradient(circle at 50% 35%, rgba(245,158,11,0.26), rgba(168,85,247,0.16) 42%, rgba(2,6,23,0.96) 82%)',
+      particleColors: ['#fbbf24', '#fde047', '#f97316', '#e879f9', '#38bdf8', '#ffffff'],
+    }
+  }
+  switch (category) {
+    case 'snake':
+      return {
+        kicker: 'Arena Snake',
+        chargeLabel: 'Forjando Insígnia da Arena...',
+        borderClass: 'border-emerald-400/65',
+        badgeClass: 'bg-emerald-500/22 border-emerald-300/55 text-emerald-100',
+        titleGradient: 'from-emerald-200 via-lime-200 to-amber-200',
+        accentHex: '#34d399',
+        secondaryHex: '#a3e635',
+        tertiaryHex: '#fbbf24',
+        glowRgba: 'rgba(52, 211, 153, 0.46)',
+        backdropRadial:
+          'radial-gradient(circle at 50% 36%, rgba(16,185,129,0.25), rgba(132,204,22,0.15) 40%, rgba(2,6,23,0.96) 82%)',
+        particleColors: ['#34d399', '#a3e635', '#fbbf24', '#2dd4bf', '#ffffff'],
+      }
+    case 'duelos':
+      return {
+        kicker: 'Glória nos Duelos',
+        chargeLabel: 'Consagrando Vitória de Duelo...',
+        borderClass: 'border-rose-400/65',
+        badgeClass: 'bg-rose-500/22 border-rose-300/55 text-rose-100',
+        titleGradient: 'from-rose-200 via-amber-200 to-orange-200',
+        accentHex: '#fb7185',
+        secondaryHex: '#fbbf24',
+        tertiaryHex: '#f97316',
+        glowRgba: 'rgba(251, 113, 133, 0.46)',
+        backdropRadial:
+          'radial-gradient(circle at 50% 36%, rgba(244,63,94,0.24), rgba(245,158,11,0.16) 40%, rgba(2,6,23,0.96) 82%)',
+        particleColors: ['#fb7185', '#fbbf24', '#f97316', '#fde047', '#ffffff'],
+      }
+    case 'questoes':
+    case 'materias':
+      return {
+        kicker: 'Sabedoria Acadêmica',
+        chargeLabel: 'Registrando Feito de Conhecimento...',
+        borderClass: 'border-sky-400/65',
+        badgeClass: 'bg-sky-500/22 border-sky-300/55 text-sky-100',
+        titleGradient: 'from-sky-200 via-cyan-100 to-amber-200',
+        accentHex: '#38bdf8',
+        secondaryHex: '#fbbf24',
+        tertiaryHex: '#818cf8',
+        glowRgba: 'rgba(56, 189, 248, 0.46)',
+        backdropRadial:
+          'radial-gradient(circle at 50% 36%, rgba(14,165,233,0.24), rgba(99,102,241,0.18) 40%, rgba(2,6,23,0.96) 82%)',
+        particleColors: ['#38bdf8', '#22d3ee', '#fbbf24', '#818cf8', '#ffffff'],
+      }
+    case 'supremo':
+    case 'streak':
+      return {
+        kicker: 'Conquista Suprema',
+        chargeLabel: 'Coroando Marco Histórico...',
+        borderClass: 'border-violet-400/70',
+        badgeClass: 'bg-violet-500/25 border-violet-300/60 text-violet-100',
+        titleGradient: 'from-amber-200 via-fuchsia-200 to-violet-200',
+        accentHex: '#c084fc',
+        secondaryHex: '#fbbf24',
+        tertiaryHex: '#f472b6',
+        glowRgba: 'rgba(192, 132, 252, 0.5)',
+        backdropRadial:
+          'radial-gradient(circle at 50% 36%, rgba(168,85,247,0.28), rgba(245,158,11,0.18) 40%, rgba(2,6,23,0.96) 82%)',
+        particleColors: ['#c084fc', '#fbbf24', '#f472b6', '#fde047', '#ffffff'],
+      }
+    default:
+      return {
+        kicker: 'Troféu Oficial',
+        chargeLabel: 'Desbloqueando Nova Conquista...',
+        borderClass: 'border-amber-400/65',
+        badgeClass: 'bg-amber-500/22 border-amber-300/55 text-amber-100',
+        titleGradient: 'from-amber-200 via-yellow-100 to-orange-200',
+        accentHex: '#fbbf24',
+        secondaryHex: '#fb923c',
+        tertiaryHex: '#fde047',
+        glowRgba: 'rgba(251, 191, 36, 0.48)',
+        backdropRadial:
+          'radial-gradient(circle at 50% 36%, rgba(245,158,11,0.25), rgba(234,88,12,0.16) 40%, rgba(2,6,23,0.96) 82%)',
+        particleColors: ['#fbbf24', '#fde047', '#fb923c', '#38bdf8', '#ffffff'],
+      }
+  }
+}
+
+interface RarityInfo {
+  label: string
+  pillClass: string
+}
+
+function getAchievementRarity(ach: CelebratedAchievement): RarityInfo {
+  const xp = Number(ach.reward_xp || 0)
+  if (ach.category === 'supremo' || xp >= 250) {
+    return {
+      label: 'LENDÁRIA',
+      pillClass: 'bg-gradient-to-r from-amber-400/25 via-fuchsia-500/25 to-violet-500/25 border-amber-300/65 text-amber-100',
+    }
+  }
+  if (xp >= 120) {
+    return {
+      label: 'ÉPICA',
+      pillClass: 'bg-fuchsia-500/22 border-fuchsia-300/55 text-fuchsia-100',
+    }
+  }
+  if (xp >= 60) {
+    return {
+      label: 'RARA',
+      pillClass: 'bg-sky-500/22 border-sky-300/55 text-sky-100',
+    }
+  }
+  return {
+    label: 'OFICIAL',
+    pillClass: 'bg-emerald-500/20 border-emerald-300/45 text-emerald-100',
+  }
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  geral: 'Geral',
+  questoes: 'Questões',
+  materias: 'Matérias',
+  duelos: 'Duelos',
+  streak: 'Ofensiva',
+  xp: 'XP & Evolução',
+  moedas: 'Tesouro',
+  nivel: 'Patentes',
+  avatar: 'Estilo & Avatar',
+  ranking: 'Ranking',
+  missoes: 'Missões',
+  cross_game: 'Multi-Jogos',
+  snake: 'Arena Snake',
+  supremo: 'Supremo',
+}
+
+function getMissionFunFlavor(claim: CelebratedMissionClaim, isBatch: boolean): string {
+  if (isBatch) {
+    return 'Combo devastador! Todo o pacote de recompensas já brilha na sua conta.'
+  }
+  if (claim.type === 'epic') {
+    return 'Feito lendário registrado! Poucos jogadores chegam tão longe com tanta categoria.'
+  }
+  if (claim.type === 'weekly') {
+    return 'Disciplina de campeão! A sua semana no Impacto Play acaba de render ouro.'
+  }
+  return 'Missão cumprida com estilo! Continue nesse ritmo para liberar ainda mais troféus.'
+}
+
+const AnimatedCounter: React.FC<{ to: number; reducedMotion: boolean }> = ({ to, reducedMotion }) => {
+  const [val, setVal] = useState(reducedMotion ? to : 0)
+
+  useEffect(() => {
+    if (reducedMotion || to <= 0) {
+      setVal(to)
+      return
+    }
+    let raf = 0
+    const duration = Math.min(1150, Math.max(460, 420 + Math.sqrt(to) * 24))
+    const start = performance.now()
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / duration)
+      const eased = 1 - Math.pow(1 - t, 3.2)
+      setVal(Math.round(to * eased))
+      if (t < 1) {
+        raf = requestAnimationFrame(step)
+      }
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [to, reducedMotion])
+
+  return <span className="tabular-nums">{val.toLocaleString('pt-BR')}</span>
+}
+
 export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProps> = ({
   payload,
   onDismiss,
 }) => {
-  const reducedMotion = useReducedMotion()
-  const closeBtnRef = useRef<HTMLButtonElement>(null)
+  const reducedMotion = Boolean(useReducedMotion())
+  const dialogRef = useRef<HTMLDialogElement | null>(null)
+  const primaryBtnRef = useRef<HTMLButtonElement | null>(null)
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const burstSeqRef = useRef(0)
 
-  const missionClaim = payload?.missionClaim ?? null
-  const achievements = useMemo(() => payload?.achievements ?? [], [payload])
-  const hasMission = Boolean(missionClaim)
+  const isPending = Boolean(payload?.pending)
+  const hasMission = Boolean(payload?.missionClaim)
+  const achievements = useMemo(() => payload?.achievements || [], [payload?.achievements])
   const hasAchievements = achievements.length > 0
-  const isOpen = hasMission || hasAchievements
+  const isOpen = Boolean(payload && (hasMission || hasAchievements))
 
-  const [stage, setStage] = useState<'mission' | 'achievement'>('mission')
+  const [stage, setStage] = useState<StageKind>('mission')
+  const [act, setAct] = useState<ActPhase>(reducedMotion && !isPending ? 'showcase' : 'charge')
+  const [shakeTick, setShakeTick] = useState(0)
+  const [tapCombo, setTapCombo] = useState(0)
+  const [bursts, setBursts] = useState<RewardBurstRequest[]>([])
 
-  // Reset stage whenever a new payload arrives
-  useEffect(() => {
-    if (!payload) return
-    if (payload.missionClaim) {
-      setStage('mission')
-      playSfx.rewardClaim()
-    } else if (payload.achievements && payload.achievements.length > 0) {
-      setStage('achievement')
-      playSfx.achievementUnlock()
+  const pendingRef = useRef(isPending)
+  pendingRef.current = isPending
+  const chargeReadyRef = useRef(false)
+  const burstFiredRef = useRef(false)
+  const prevSessionKeyRef = useRef<string | null>(null)
+
+  // 3D holographic pointer-tracking stage tilt
+  const mouseX = useMotionValue(0)
+  const mouseY = useMotionValue(0)
+  const smoothX = useSpring(mouseX, { stiffness: 145, damping: 18 })
+  const smoothY = useSpring(mouseY, { stiffness: 145, damping: 18 })
+  const rotateY = useTransform(smoothX, [-0.5, 0.5], [-6.5, 6.5])
+  const rotateX = useTransform(smoothY, [-0.5, 0.5], [5.5, -5.5])
+
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach(t => clearTimeout(t))
+    timersRef.current = []
+  }, [])
+
+  const pushBurst = useCallback(
+    (req: Omit<RewardBurstRequest, 'id'>) => {
+      if (reducedMotion) return
+      burstSeqRef.current += 1
+      const id = burstSeqRef.current
+      setBursts(prev => [...prev.slice(-28), { ...req, id }])
+    },
+    [reducedMotion]
+  )
+
+  const claim = payload?.missionClaim
+  const isBatchClaim = Boolean(
+    claim?.id === 'claim-all' || (claim?.id && claim.id.startsWith('batch-'))
+  )
+
+  const theme = useMemo(() => {
+    if (stage === 'mission' && claim) {
+      return getMissionTheme(claim.type, isBatchClaim)
     }
-  }, [payload])
+    return getAchievementTheme(achievements[0]?.category, achievements.length > 1)
+  }, [stage, claim, isBatchClaim, achievements])
 
-  const handleAdvanceOrClose = useCallback(() => {
-    if (stage === 'mission' && hasAchievements) {
-      setStage('achievement')
-      playSfx.achievementUnlock()
+  const fireStageGrandFinale = useCallback(
+    (targetStage: StageKind, targetTheme: ThemePalette) => {
+      const hasCoins =
+        targetStage === 'mission'
+          ? (claim?.rewardCoins ?? 0) > 0
+          : achievements.some(a => (a.reward_coins ?? 0) > 0)
+      const hasXp =
+        targetStage === 'mission'
+          ? (claim?.rewardXp ?? 0) > 0
+          : achievements.some(a => (a.reward_xp ?? 0) > 0)
+
+      setAct('burst')
+      setShakeTick(s => s + 1)
+
+      if (targetStage === 'mission') {
+        playSfx.rewardBurst({
+          isEpic: claim?.type === 'epic' || isBatchClaim,
+          hasCoins,
+          hasXp,
+        })
+      } else {
+        playSfx.achievementFanfare(achievements.length)
+      }
+
+      if (!reducedMotion) {
+        // Center explosive nova burst
+        pushBurst({
+          kind: 'radial',
+          xRatio: 0.5,
+          yRatio: 0.44,
+          count: 115,
+          power: 1.18,
+          colors: targetTheme.particleColors,
+          includeCoins: hasCoins,
+          includeXpOrbs: hasXp,
+        })
+        // Corner confetti cannons
+        pushBurst({
+          kind: 'cannon',
+          xRatio: 0.06,
+          yRatio: 0.94,
+          angleRad: -Math.PI / 3.1,
+          spreadRad: 0.56,
+          count: 42,
+          power: 1.14,
+          colors: targetTheme.particleColors,
+          includeCoins: hasCoins,
+        })
+        pushBurst({
+          kind: 'cannon',
+          xRatio: 0.94,
+          yRatio: 0.94,
+          angleRad: -(2.1 * Math.PI) / 3.1,
+          spreadRad: 0.56,
+          count: 42,
+          power: 1.14,
+          colors: targetTheme.particleColors,
+          includeCoins: hasCoins,
+        })
+        // Skyrocket fireworks in upper corners
+        pushBurst({
+          kind: 'firework',
+          xRatio: 0.18,
+          yRatio: 0.22,
+          count: 1,
+          colors: targetTheme.particleColors,
+        })
+        pushBurst({
+          kind: 'firework',
+          xRatio: 0.82,
+          yRatio: 0.2,
+          count: 1,
+          colors: targetTheme.particleColors,
+        })
+      }
+
+      const tShowcase = setTimeout(() => {
+        setAct('showcase')
+        requestAnimationFrame(() => {
+          primaryBtnRef.current?.focus({ preventScroll: true })
+        })
+        if (!reducedMotion && hasCoins) {
+          pushBurst({
+            kind: 'coins',
+            xRatio: 0.5,
+            yRatio: 0.42,
+            count: 26,
+            power: 0.85,
+            colors: ['#fbbf24', '#fef08a'],
+          })
+        }
+      }, reducedMotion ? 0 : 620)
+      timersRef.current.push(tShowcase)
+    },
+    [achievements, claim, isBatchClaim, pushBurst, reducedMotion]
+  )
+
+  const fireStageGrandFinaleRef = useRef(fireStageGrandFinale)
+  fireStageGrandFinaleRef.current = fireStageGrandFinale
+
+  const resolveThemeForStage = useCallback(
+    (targetStage: StageKind) =>
+      targetStage === 'mission' && claim
+        ? getMissionTheme(claim.type, isBatchClaim)
+        : getAchievementTheme(achievements[0]?.category, achievements.length > 1),
+    [achievements, claim, isBatchClaim]
+  )
+
+  const runStageChoreography = useCallback(
+    (targetStage: StageKind, withAnticipation: boolean) => {
+      clearTimers()
+      setStage(targetStage)
+      setTapCombo(0)
+      setBursts([])
+      chargeReadyRef.current = !withAnticipation
+      burstFiredRef.current = false
+
+      const nextTheme = resolveThemeForStage(targetStage)
+
+      if (reducedMotion) {
+        if (pendingRef.current) {
+          setAct('charge')
+          return
+        }
+        burstFiredRef.current = true
+        setAct('showcase')
+        if (targetStage === 'mission') {
+          playSfx.rewardBurst({
+            isEpic: claim?.type === 'epic' || isBatchClaim,
+            hasCoins: (claim?.rewardCoins ?? 0) > 0,
+            hasXp: (claim?.rewardXp ?? 0) > 0,
+          })
+        } else {
+          playSfx.achievementFanfare(achievements.length)
+        }
+        return
+      }
+
+      if (!withAnticipation) {
+        if (pendingRef.current) {
+          chargeReadyRef.current = true
+          setAct('charge')
+          return
+        }
+        burstFiredRef.current = true
+        fireStageGrandFinaleRef.current(targetStage, nextTheme)
+        return
+      }
+
+      setAct('charge')
+      playSfx.rewardAnticipation(
+        targetStage === 'mission'
+          ? claim?.type === 'epic' || isBatchClaim
+          : achievements.length > 1 || achievements.some(a => (a.reward_xp ?? 0) >= 120)
+      )
+
+      const minChargeMs = targetStage === 'mission' ? 380 : 340
+      const tBurst = setTimeout(() => {
+        chargeReadyRef.current = true
+        if (!pendingRef.current && !burstFiredRef.current) {
+          burstFiredRef.current = true
+          fireStageGrandFinaleRef.current(targetStage, resolveThemeForStage(targetStage))
+        }
+      }, minChargeMs)
+      timersRef.current.push(tBurst)
+    },
+    [achievements, claim, clearTimers, isBatchClaim, reducedMotion, resolveThemeForStage]
+  )
+
+  const sessionKey = isOpen
+    ? hasMission
+      ? `mission:${claim?.id || claim?.title || 'single'}`
+      : `ach:${achievements.map(a => a.id).join(',')}`
+    : null
+
+  // Open/close Top-Layer <dialog> and start initial choreography only on open or new sessionKey
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+
+    if (isOpen && sessionKey) {
+      if (!dialog.open) {
+        try {
+          dialog.showModal()
+        } catch {}
+      }
+      if (prevSessionKeyRef.current !== sessionKey) {
+        prevSessionKeyRef.current = sessionKey
+        const initialStage: StageKind = hasMission ? 'mission' : 'achievement'
+        runStageChoreography(initialStage, true)
+        const focusTimer = setTimeout(() => {
+          primaryBtnRef.current?.focus({ preventScroll: true })
+        }, 120)
+        timersRef.current.push(focusTimer)
+      }
+    } else {
+      prevSessionKeyRef.current = null
+      chargeReadyRef.current = false
+      burstFiredRef.current = false
+      clearTimers()
+      setAct(reducedMotion ? 'showcase' : 'charge')
+      if (dialog.open) {
+        dialog.close()
+      }
+    }
+  }, [isOpen, sessionKey, hasMission, clearTimers, reducedMotion, runStageChoreography])
+
+  // Clear timers on unmount
+  useEffect(() => clearTimers, [clearTimers])
+
+  // When an optimistic pending claim resolves from the server, release the burst immediately if charge min time elapsed
+  useEffect(() => {
+    if (!isOpen || isPending || burstFiredRef.current) return
+    if (reducedMotion) {
+      burstFiredRef.current = true
+      setAct('showcase')
+      if (stage === 'mission') {
+        playSfx.rewardBurst({
+          isEpic: claim?.type === 'epic' || isBatchClaim,
+          hasCoins: (claim?.rewardCoins ?? 0) > 0,
+          hasXp: (claim?.rewardXp ?? 0) > 0,
+        })
+      } else {
+        playSfx.achievementFanfare(achievements.length)
+      }
       return
     }
+    if (chargeReadyRef.current) {
+      burstFiredRef.current = true
+      fireStageGrandFinaleRef.current(stage, resolveThemeForStage(stage))
+    }
+  }, [isOpen, isPending, reducedMotion, stage, claim, isBatchClaim, achievements, resolveThemeForStage])
+
+  const dismissAll = useCallback(() => {
+    clearTimers()
     playSfx.click()
     onDismiss()
-  }, [hasAchievements, onDismiss, stage])
+  }, [clearTimers, onDismiss])
 
-  // Focus primary CTA for screen-reader / keyboard accessibility (no auto-dismiss)
-  useEffect(() => {
-    if (!isOpen) return
-    const t = setTimeout(() => {
-      closeBtnRef.current?.focus({ preventScroll: true })
-    }, 60)
-    return () => {
-      clearTimeout(t)
+  const handleAdvanceOrClose = useCallback(() => {
+    if (act === 'charge') {
+      // Allow impatient click to jump straight into the explosion!
+      runStageChoreography(stage, false)
+      return
     }
-  }, [isOpen, stage])
+    if (stage === 'mission' && hasAchievements) {
+      runStageChoreography('achievement', false)
+      return
+    }
+    dismissAll()
+  }, [act, dismissAll, hasAchievements, runStageChoreography, stage])
 
-  const missionTheme =
-    MISSION_THEMES[missionClaim?.type || 'daily'] || MISSION_THEMES.daily
-  const activeTheme = stage === 'mission' ? missionTheme : ACHIEVEMENT_THEME
+  const handleReplay = () => {
+    if (reducedMotion) return
+    playSfx.click()
+    runStageChoreography(stage, true)
+  }
 
-  const totalAchievementXp = useMemo(
-    () => achievements.reduce((sum, a) => sum + Number(a.reward_xp || 0), 0),
+  const spawnInteractiveBurst = (
+    clientX: number,
+    clientY: number,
+    kind: RewardBurstKind = 'radial',
+    includeCoins = false
+  ) => {
+    if (reducedMotion) return
+    const xRatio = Math.min(0.95, Math.max(0.05, clientX / Math.max(1, window.innerWidth)))
+    const yRatio = Math.min(0.95, Math.max(0.05, clientY / Math.max(1, window.innerHeight)))
+    setTapCombo(c => {
+      const next = c + 1
+      playSfx.celebrationPop(next)
+      return next
+    })
+    pushBurst({
+      kind,
+      xRatio,
+      yRatio,
+      count: kind === 'coins' ? 22 : 34,
+      power: 0.78,
+      colors: theme.particleColors,
+      includeCoins: includeCoins || tapCombo % 2 === 0,
+      includeXpOrbs: tapCombo % 2 === 1,
+    })
+  }
+
+  const handleBackdropTap = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isOpen || reducedMotion) return
+    if ((e.target as HTMLElement).closest('button, a, [data-no-backdrop-tap="true"]')) return
+    if (act === 'charge') {
+      runStageChoreography(stage, false)
+      return
+    }
+    spawnInteractiveBurst(e.clientX, e.clientY, 'radial', true)
+  }
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (reducedMotion) return
+    const w = Math.max(1, window.innerWidth)
+    const h = Math.max(1, window.innerHeight)
+    mouseX.set(e.clientX / w - 0.5)
+    mouseY.set(e.clientY / h - 0.5)
+  }
+
+  const totalAchXp = useMemo(
+    () => achievements.reduce((acc, a) => acc + Number(a.reward_xp || 0), 0),
     [achievements]
   )
-  const totalAchievementCoins = useMemo(
-    () => achievements.reduce((sum, a) => sum + Number(a.reward_coins || 0), 0),
+  const totalAchCoins = useMemo(
+    () => achievements.reduce((acc, a) => acc + Number(a.reward_coins || 0), 0),
     [achievements]
   )
 
   return (
-    <AnimatePresence>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="reward-cinematic-title"
+      onClose={() => {
+        if (dialogRef.current) dialogRef.current.returnValue = ''
+        if (isOpen) dismissAll()
+      }}
+      className="play-reward-dialog"
+    >
       {isOpen && (
-        <motion.div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reward-cinematic-title"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: reducedMotion ? 0.14 : 0.28 }}
-          className="fixed inset-0 z-[995] flex items-center justify-center p-3.5 sm:p-6 overflow-hidden select-none"
-          style={{
-            background: activeTheme.backdropRadial,
-            backdropFilter: 'blur(16px)',
-            WebkitBackdropFilter: 'blur(16px)',
-          }}
+        <div
+          key={`${stage}-${shakeTick}`}
+          onPointerDown={handleBackdropTap}
+          onPointerMove={handlePointerMove}
+          className={cn(
+            'relative w-full h-full flex items-center justify-center p-3.5 sm:p-6 overflow-hidden select-none',
+            !reducedMotion && act !== 'charge' && 'play-reward-impact-shake'
+          )}
+          style={{ background: theme.backdropRadial }}
         >
-          {/* Cinema Letterbox Framing Bars */}
+          {/* 60fps Canvas 2D Physics Layer (Fireworks, Coins, XP Orbs, Confetti & Ripples) */}
+          <CinematicRewardCanvas
+            active={!reducedMotion && act !== 'charge'}
+            bursts={bursts}
+            ambientColors={theme.particleColors}
+            enableAmbient={act === 'showcase'}
+          />
+
+          {/* Cinema Letterbox Top/Bottom Vignette Framing */}
           {!reducedMotion && (
             <>
               <motion.div
                 initial={{ scaleY: 0 }}
                 animate={{ scaleY: 1 }}
-                exit={{ scaleY: 0 }}
                 transition={{ duration: 0.34, ease: 'easeOut' }}
-                className="fixed top-0 inset-x-0 h-7 sm:h-10 bg-slate-950/92 origin-top border-b border-white/10 pointer-events-none"
-              />
+                className="fixed top-0 inset-x-0 h-6 sm:h-9 bg-slate-950/90 origin-top border-b border-white/10 pointer-events-none z-10 flex items-center justify-between px-4 sm:px-6 text-[10px] font-black uppercase tracking-[0.22em] text-slate-400"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles size={11} style={{ color: theme.accentHex }} aria-hidden="true" />
+                  Impacto Play • Celebração Oficial
+                </span>
+                <span className="hidden sm:inline text-slate-500">
+                  {stage === 'mission' ? theme.kicker : `${achievements.length} Conquista${achievements.length > 1 ? 's' : ''}`}
+                </span>
+              </motion.div>
               <motion.div
                 initial={{ scaleY: 0 }}
                 animate={{ scaleY: 1 }}
-                exit={{ scaleY: 0 }}
                 transition={{ duration: 0.34, ease: 'easeOut' }}
-                className="fixed bottom-0 inset-x-0 h-7 sm:h-10 bg-slate-950/92 origin-bottom border-t border-white/10 pointer-events-none"
-              />
+                className="fixed bottom-0 inset-x-0 h-6 sm:h-9 bg-slate-950/90 origin-bottom border-t border-white/10 pointer-events-none z-10 flex items-center justify-center px-4 text-[10px] font-bold tracking-wide text-slate-400"
+              >
+                {tapCombo >= 1 ? (
+                  <span className="inline-flex items-center gap-1.5 text-amber-300 font-black uppercase tracking-[0.18em]">
+                    <Flame size={11} aria-hidden="true" />
+                    Combo Festa x{tapCombo}!
+                  </span>
+                ) : (
+                  <span>Toque em qualquer lugar da tela para soltar fogos & moedas</span>
+                )}
+              </motion.div>
             </>
           )}
 
-          {/* Volumetric Rotating God-Rays */}
-          {!reducedMotion && (
+          {/* Volumetric Rotating Fullscreen God-Rays */}
+          {!reducedMotion && act !== 'charge' && (
             <motion.div
-              key={`rays-${stage}`}
-              initial={{ opacity: 0, scale: 0.65, rotate: 0 }}
-              animate={{ opacity: [0, 0.72, 0.38], scale: 1.35, rotate: 46 }}
-              transition={{ duration: 2.6, ease: 'easeOut' }}
-              className="absolute w-[145vmax] h-[145vmax] pointer-events-none"
+              key={`rays-${stage}-${shakeTick}`}
+              initial={{ opacity: 0, scale: 0.52, rotate: 0 }}
+              animate={{ opacity: [0, 0.78, 0.42], scale: 1.5, rotate: 58 }}
+              transition={{ duration: 3.6, ease: 'easeOut' }}
+              className="absolute w-[155vmax] h-[155vmax] pointer-events-none"
               style={{
-                background: `repeating-conic-gradient(from 0deg, ${activeTheme.accentHex}34 0deg 8deg, transparent 8deg 24deg)`,
-                maskImage: 'radial-gradient(circle, black 8%, transparent 64%)',
-                WebkitMaskImage: 'radial-gradient(circle, black 8%, transparent 64%)',
+                background: `repeating-conic-gradient(from 0deg, ${theme.accentHex}30 0deg 6deg, transparent 6deg 20deg)`,
+                maskImage: 'radial-gradient(circle, black 8%, transparent 66%)',
+                WebkitMaskImage: 'radial-gradient(circle, black 8%, transparent 66%)',
               }}
             />
           )}
 
-          {/* Dual Expanding Shockwave Rings */}
+          {/* Radial Center Impact Flash */}
+          {!reducedMotion && act === 'burst' && (
+            <motion.div
+              key={`flash-${stage}-${shakeTick}`}
+              initial={{ opacity: 0.65, scale: 0.4 }}
+              animate={{ opacity: 0, scale: 2.4 }}
+              transition={{ duration: 0.58, ease: 'easeOut' }}
+              className="fixed inset-0 pointer-events-none z-10"
+              style={{
+                background: `radial-gradient(circle, rgba(255,255,255,0.45) 0%, ${theme.accentHex}44 30%, transparent 65%)`,
+              }}
+            />
+          )}
+
+          {/* Concentric Expanding Shockwave Rings */}
           {!reducedMotion &&
-            [0, 0.2].map((delay, i) => (
+            act !== 'charge' &&
+            [0, 0.14, 0.28].map((delay, idx) => (
               <motion.div
-                key={`ring-${stage}-${i}`}
-                initial={{ scale: 0.2, opacity: 0.88 }}
-                animate={{ scale: 4.1, opacity: 0 }}
-                transition={{ duration: 1.55, delay, ease: 'easeOut' }}
-                className="absolute w-72 h-72 rounded-full border-2 pointer-events-none"
+                key={`shock-${stage}-${shakeTick}-${idx}`}
+                initial={{ scale: 0.18, opacity: 0.9 }}
+                animate={{ scale: 4.4, opacity: 0 }}
+                transition={{ duration: 1.45, delay, ease: 'easeOut' }}
+                className="absolute w-64 h-64 rounded-full border-2 pointer-events-none"
                 style={{
-                  borderColor: i === 0 ? activeTheme.accentHex : activeTheme.secondaryHex,
-                  boxShadow: `0 0 70px 12px ${activeTheme.glowRgba}`,
+                  borderColor:
+                    idx === 0
+                      ? theme.accentHex
+                      : idx === 1
+                        ? theme.secondaryHex
+                        : theme.tertiaryHex,
+                  boxShadow: `0 0 55px 8px ${theme.glowRgba}`,
                 }}
               />
             ))}
 
-          {/* Multi-Shape Festive Confetti & Energy Sparks */}
+          {/* Supersonic Twin Light Streaks */}
           {!reducedMotion &&
-            BURST_PARTICLES.map(p => (
+            act !== 'charge' &&
+            [20, 80].map((topPct, idx) => (
               <motion.div
-                key={`spark-${stage}-${p.id}`}
-                initial={{ x: 0, y: 0, scale: 0.3, opacity: 0, rotate: 0 }}
-                animate={{
-                  x: `${p.tx}vw`,
-                  y: `${p.ty}vh`,
-                  scale: 1.15,
-                  opacity: [0, 1, 0.9, 0],
-                  rotate: p.rot,
-                }}
-                transition={{ duration: 1.95, delay: p.delay, ease: 'easeOut' }}
-                className={cn(
-                  'absolute pointer-events-none',
-                  p.shape === 'orb'
-                    ? 'w-2.5 h-2.5 rounded-full'
-                    : p.shape === 'spark'
-                      ? 'w-3 h-3 rotate-45 rounded-[2px]'
-                      : 'w-2.5 h-5 rounded-sm'
-                )}
-                style={{
-                  backgroundColor: p.color,
-                  boxShadow: `0 0 12px ${p.color}`,
-                }}
-              />
-            ))}
-
-          {/* Twin High-Velocity Horizontal Energy Beams */}
-          {!reducedMotion &&
-            [20, 80].map((topPct, i) => (
-              <motion.div
-                key={`beam-${stage}-${i}`}
-                initial={{ x: i === 0 ? '-65vw' : '115vw', opacity: 0 }}
-                animate={{ x: i === 0 ? '115vw' : '-65vw', opacity: [0, 0.82, 0] }}
-                transition={{ duration: 1.2, delay: 0.08 * i, ease: 'easeOut' }}
+                key={`beam-${stage}-${shakeTick}-${idx}`}
+                initial={{ x: idx === 0 ? '-65vw' : '115vw', opacity: 0 }}
+                animate={{ x: idx === 0 ? '115vw' : '-65vw', opacity: [0, 0.85, 0] }}
+                transition={{ duration: 1.05, delay: 0.05 * idx, ease: 'easeOut' }}
                 className="absolute h-0.5 w-80 pointer-events-none rounded-full"
                 style={{
                   top: `${topPct}vh`,
-                  background: `linear-gradient(90deg, transparent, ${activeTheme.accentHex}, #ffffff, ${activeTheme.secondaryHex}, transparent)`,
-                  boxShadow: `0 0 22px ${activeTheme.glowRgba}`,
+                  background: `linear-gradient(90deg, transparent, ${theme.accentHex}, #ffffff, ${theme.secondaryHex}, transparent)`,
+                  boxShadow: `0 0 22px ${theme.glowRgba}`,
                 }}
               />
             ))}
 
-          {/* Central Organized Stage Card */}
+          {/* ACT 1: ANTICIPATION / VAULT UNLOCK OVERDRIVE */}
           <AnimatePresence mode="wait">
-            {stage === 'mission' && missionClaim ? (
+            {act === 'charge' ? (
               <motion.div
-                key="stage-mission"
-                initial={{
-                  scale: reducedMotion ? 1 : 0.76,
-                  y: reducedMotion ? 0 : 28,
-                  opacity: 0,
-                }}
-                animate={{ scale: 1, y: 0, opacity: 1 }}
-                exit={{ scale: reducedMotion ? 1 : 0.92, opacity: 0 }}
-                transition={
-                  reducedMotion
-                    ? { duration: 0.14 }
-                    : { type: 'spring', stiffness: 280, damping: 22 }
-                }
-                className="play-power-sheen relative z-10 w-full max-w-xl rounded-[2rem] sm:rounded-[2.4rem] border-2 bg-slate-950/92 p-5 sm:p-8 text-center space-y-5 backdrop-blur-2xl overflow-hidden"
-                style={{
-                  borderColor: `${missionTheme.accentHex}99`,
-                  boxShadow: `0 0 90px 14px ${missionTheme.glowRgba}, 0 32px 72px rgba(0,0,0,0.86)`,
-                }}
+                key={`act-charge-${stage}`}
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.24 }}
+                transition={{ duration: 0.22 }}
+                className="relative z-30 w-full max-w-md rounded-3xl bg-slate-950/92 border border-white/20 p-6 sm:p-8 text-center space-y-5 backdrop-blur-2xl shadow-[0_0_90px_rgba(251,191,36,0.28)]"
               >
-                {/* Top Bar: Mission Type + Close */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-black uppercase tracking-wider',
-                        missionTheme.pillClass
-                      )}
-                    >
-                      {missionTheme.badge}
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black uppercase tracking-wider text-emerald-200">
-                      <CheckCircle2 size={12} aria-hidden="true" /> Resgatada
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleAdvanceOrClose}
-                    aria-label="Fechar celebração"
-                    className="p-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
+                <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/8 border border-white/15 text-[11px] font-black uppercase tracking-[0.22em] text-amber-200">
+                  <Sparkles size={13} className="text-amber-300" aria-hidden="true" />
+                  {theme.kicker}
                 </div>
 
-                {/* Kinetic Hero Gift Emblem */}
-                <div className="flex justify-center py-1">
-                  <div className="relative flex items-center justify-center">
-                    {!reducedMotion && (
-                      <>
-                        <div
-                          className="play-spin-slow absolute w-32 h-32 rounded-full opacity-55"
-                          style={{
-                            background: `conic-gradient(from 0deg, transparent, ${missionTheme.accentHex}, transparent, ${missionTheme.secondaryHex}, transparent)`,
-                          }}
-                        />
-                        <div
-                          className="play-spin-reverse absolute w-24 h-24 rounded-full opacity-40"
-                          style={{
-                            background: `conic-gradient(from 90deg, transparent, #ffffff, transparent, ${missionTheme.accentHex}, transparent)`,
-                          }}
-                        />
-                      </>
-                    )}
+                <div className="relative mx-auto w-24 h-24 rounded-3xl bg-slate-900 border-2 border-amber-300/60 flex items-center justify-center shadow-2xl">
+                  <span
+                    aria-hidden="true"
+                    className="play-spin-slow absolute -inset-3 rounded-full border-2 border-dashed border-amber-300/45"
+                  />
+                  {stage === 'mission' ? (
+                    <Gift size={42} className="text-amber-300 drop-shadow-[0_0_18px_rgba(251,191,36,0.85)]" />
+                  ) : (
+                    <Trophy size={42} className="text-amber-300 drop-shadow-[0_0_18px_rgba(251,191,36,0.85)]" />
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  <h1
+                    id="reward-cinematic-title"
+                    className="text-xl sm:text-2xl font-black text-white play-display tracking-tight"
+                  >
+                    {theme.chargeLabel}
+                  </h1>
+                  <div className="relative h-3.5 w-full rounded-full bg-slate-900 border border-white/15 overflow-hidden p-0.5">
                     <motion.div
-                      initial={{ scale: reducedMotion ? 1 : 0.4, rotate: reducedMotion ? 0 : -18 }}
-                      animate={{ scale: 1, rotate: 0 }}
-                      transition={
-                        reducedMotion
-                          ? { duration: 0.1 }
-                          : { type: 'spring', stiffness: 360, damping: 16, delay: 0.08 }
-                      }
-                      className="relative z-10 w-22 h-22 sm:w-24 sm:h-24 rounded-3xl border-2 bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 flex items-center justify-center shadow-2xl"
+                      initial={{ scaleX: 0.42 }}
+                      animate={{ scaleX: isPending ? 0.88 : 1 }}
+                      transition={{ duration: 0.36, ease: [0.2, 0.88, 0.3, 1] }}
+                      className="h-full w-full origin-left rounded-full relative overflow-hidden"
                       style={{
-                        borderColor: missionTheme.accentHex,
-                        boxShadow: `0 0 38px ${missionTheme.glowRgba}`,
+                        background: `linear-gradient(90deg, ${theme.accentHex}, ${theme.secondaryHex}, ${theme.tertiaryHex})`,
                       }}
                     >
-                      <Gift
-                        size={42}
-                        className="text-amber-300 drop-shadow-[0_4px_14px_rgba(251,191,36,0.55)]"
+                      <span
                         aria-hidden="true"
+                        className="play-xp-plasma absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/75 to-transparent"
                       />
                     </motion.div>
                   </div>
                 </div>
 
-                {/* Headline & Mission Info */}
-                <div className="space-y-2.5">
-                  <h2
-                    id="reward-cinematic-title"
-                    className={cn(
-                      'text-2xl sm:text-4xl font-black uppercase tracking-tight play-display bg-gradient-to-r bg-clip-text text-transparent',
-                      missionTheme.titleGradient
-                    )}
-                  >
-                    Recompensa Resgatada!
-                  </h2>
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  onClick={handleAdvanceOrClose}
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-400 hover:text-white transition-colors cursor-pointer"
+                >
+                  {isPending ? 'Confirmando recompensa...' : 'Toque para acelerar →'}
+                </button>
+              </motion.div>
+            ) : stage === 'mission' && claim ? (
+              /* ACT 2 & 3 — MISSION CLAIM HERO VAULT SHOWCASE */
+              <motion.div
+                key={`mission-showcase-${shakeTick}`}
+                initial={{ opacity: 0, scale: reducedMotion ? 0.98 : 0.72, y: reducedMotion ? 0 : 26 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0.16 }
+                    : { type: 'spring', stiffness: 265, damping: 18 }
+                }
+                style={reducedMotion ? undefined : { rotateX, rotateY, transformPerspective: 1150 }}
+                className={cn(
+                  'play-power-sheen relative z-30 w-full max-w-2xl rounded-[2.2rem] sm:rounded-[2.6rem] border-2 bg-slate-950/90 p-5 sm:p-8 text-center space-y-5 backdrop-blur-2xl overflow-hidden',
+                  theme.borderClass
+                )}
+              >
+                {/* Luminous inner halo */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-[2.2rem] sm:rounded-[2.6rem]"
+                  style={{
+                    boxShadow: `inset 0 0 48px ${theme.accentHex}26, 0 0 110px 14px ${theme.glowRgba}`,
+                  }}
+                />
 
-                  <div className="rounded-2xl bg-white/[0.045] border border-white/12 px-4 py-3 space-y-1 text-center">
-                    <div className="text-sm sm:text-base font-black text-white">
-                      {missionClaim.title}
-                    </div>
-                    {missionClaim.description && (
-                      <p className="text-xs text-slate-300 leading-relaxed">
-                        {missionClaim.description}
-                      </p>
+                {/* Top Control Strip */}
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border text-[11px] font-black uppercase tracking-[0.2em]',
+                        theme.badgeClass
+                      )}
+                    >
+                      <CheckCircle2 size={13} aria-hidden="true" />
+                      <span>{theme.kicker}</span>
+                    </span>
+
+                    {claim.leveledUp && (
+                      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/60 text-[11px] font-black text-amber-100">
+                        <Crown size={12} aria-hidden="true" />
+                        Nív. {claim.oldLevel ?? '?'} → {claim.newLevel ?? '?'}!
+                      </span>
                     )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {!reducedMotion && (
+                      <button
+                        type="button"
+                        onClick={handleReplay}
+                        aria-label="Rever animação de recompensa"
+                        title="Rever animação"
+                        className="p-2 rounded-xl bg-white/8 hover:bg-white/16 border border-white/12 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                      >
+                        <RotateCcw size={15} aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={dismissAll}
+                      aria-label="Fechar comemoração"
+                      className="p-2 rounded-xl bg-white/8 hover:bg-white/16 border border-white/12 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <X size={16} aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
-                {/* Reward Vault Grid */}
-                <div className="grid grid-cols-2 gap-3">
-                  <motion.div
-                    initial={{ y: reducedMotion ? 0 : 14, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={{ delay: reducedMotion ? 0 : 0.16, duration: 0.35 }}
-                    className="rounded-2xl bg-gradient-to-br from-cyan-500/20 via-violet-500/12 to-slate-900/90 border border-cyan-400/45 p-3.5 sm:p-4 flex flex-col items-center gap-1 shadow-[0_10px_28px_-12px_rgba(34,211,238,0.45)]"
-                  >
-                    <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-cyan-200">
-                      <Zap size={12} aria-hidden="true" /> Experiência
-                    </span>
-                    <span className="text-2xl sm:text-3xl font-black text-white tabular-nums play-display">
-                      +<AnimatedNumber to={missionClaim.rewardXp} /> XP
-                    </span>
-                  </motion.div>
+                {/* Floating 3D Emblem Stage */}
+                <div className="relative z-10 flex flex-col items-center pt-1">
+                  <div className="relative flex items-center justify-center">
+                    {!reducedMotion && (
+                      <>
+                        <div
+                          className="play-spin-slow absolute w-40 h-40 sm:w-44 sm:h-44 rounded-full opacity-55"
+                          style={{
+                            background: `conic-gradient(from 0deg, transparent, ${theme.accentHex}, transparent, ${theme.secondaryHex}, transparent)`,
+                          }}
+                        />
+                        <div
+                          className="play-spin-reverse absolute w-32 h-32 sm:w-36 sm:h-36 rounded-full opacity-40"
+                          style={{
+                            background: `conic-gradient(from 90deg, transparent, #ffffff, transparent, ${theme.tertiaryHex}, transparent)`,
+                          }}
+                        />
+                      </>
+                    )}
 
-                  <motion.div
-                    initial={{ y: reducedMotion ? 0 : 14, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={{ delay: reducedMotion ? 0 : 0.24, duration: 0.35 }}
-                    className="rounded-2xl bg-gradient-to-br from-amber-500/22 via-orange-500/12 to-slate-900/90 border border-amber-400/50 p-3.5 sm:p-4 flex flex-col items-center gap-1 shadow-[0_10px_28px_-12px_rgba(251,191,36,0.45)]"
-                  >
-                    <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-amber-200">
-                      <Coins size={12} aria-hidden="true" /> Moedas
-                    </span>
-                    <span className="text-2xl sm:text-3xl font-black text-amber-300 tabular-nums play-display">
-                      +<AnimatedNumber to={missionClaim.rewardCoins} /> 🪙
-                    </span>
-                  </motion.div>
+                    <motion.div
+                      initial={{ scale: reducedMotion ? 1 : 0.68, rotate: reducedMotion ? 0 : -12 }}
+                      animate={{ scale: 1, rotate: 0 }}
+                      transition={
+                        reducedMotion
+                          ? { duration: 0.1 }
+                          : { type: 'spring', stiffness: 360, damping: 14 }
+                      }
+                      className="relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-[1.8rem] border-2 bg-slate-950/95 flex items-center justify-center shadow-2xl"
+                      style={{
+                        borderColor: theme.accentHex,
+                        boxShadow: `0 0 48px ${theme.glowRgba}, inset 0 1px 0 rgba(255,255,255,0.28)`,
+                      }}
+                    >
+                      {isBatchClaim ? (
+                        <Crown
+                          size={48}
+                          className="text-amber-300 drop-shadow-[0_6px_16px_rgba(251,191,36,0.75)]"
+                          aria-hidden="true"
+                        />
+                      ) : claim.type === 'epic' ? (
+                        <Flame
+                          size={48}
+                          className="text-fuchsia-300 drop-shadow-[0_6px_16px_rgba(232,121,249,0.75)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Gift
+                          size={46}
+                          className="text-cyan-200 drop-shadow-[0_6px_16px_rgba(34,211,238,0.75)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </motion.div>
+                  </div>
                 </div>
 
-                {/* Level Up Callout */}
-                {missionClaim.leveledUp && (
-                  <motion.div
-                    initial={{ scale: reducedMotion ? 1 : 0.85, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={{ delay: reducedMotion ? 0 : 0.32, type: 'spring', stiffness: 300, damping: 20 }}
-                    className="rounded-2xl bg-gradient-to-r from-emerald-500/25 via-cyan-500/20 to-violet-500/25 border border-emerald-400/55 px-4 py-2.5 flex items-center justify-center gap-2.5"
+                {/* Headline & Mission Details */}
+                <div className="relative z-10 space-y-2">
+                  <h1
+                    id="reward-cinematic-title"
+                    className={cn(
+                      'text-3xl sm:text-5xl font-black uppercase tracking-tight play-display bg-gradient-to-r bg-clip-text text-transparent',
+                      theme.titleGradient
+                    )}
                   >
-                    <Rocket size={18} className="text-emerald-300 shrink-0" aria-hidden="true" />
-                    <span className="text-xs sm:text-sm font-black text-white">
-                      LEVEL UP!{' '}
-                      <span className="text-emerald-300">
-                        Nível {missionClaim.oldLevel ?? Math.max(1, (missionClaim.newLevel || 2) - 1)} → Nível{' '}
-                        {missionClaim.newLevel}
-                      </span>
-                    </span>
-                  </motion.div>
-                )}
+                    Recompensa Resgatada!
+                  </h1>
+                  <p className="text-base sm:text-xl font-black text-white leading-snug">
+                    {claim.title}
+                  </p>
+                  {claim.description && (
+                    <p className="text-xs sm:text-sm font-medium text-slate-300 max-w-lg mx-auto">
+                      {claim.description}
+                    </p>
+                  )}
+                  <p className="text-[11px] sm:text-xs font-semibold text-amber-200/85 max-w-md mx-auto">
+                    {getMissionFunFlavor(claim, isBatchClaim)}
+                  </p>
+                </div>
 
-                {/* Linked Achievement Teaser */}
-                {hasAchievements && (
-                  <motion.div
-                    initial={{ opacity: 0, y: reducedMotion ? 0 : 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: reducedMotion ? 0 : 0.36 }}
-                    className="rounded-2xl bg-amber-500/18 border border-amber-400/45 px-4 py-2.5 flex items-center justify-center gap-2 text-xs font-black text-amber-200"
-                  >
-                    <Trophy size={15} className="text-amber-300 shrink-0" aria-hidden="true" />
-                    <span>
-                      +{achievements.length}{' '}
-                      {achievements.length === 1
-                        ? 'Conquista desbloqueada com este resgate!'
-                        : 'Conquistas desbloqueadas com este resgate!'}
-                    </span>
-                  </motion.div>
-                )}
+                {/* Interactive Animated Reward Loot Pods */}
+                <div
+                  className={cn(
+                    'relative z-10 grid gap-3 sm:gap-4 max-w-lg mx-auto',
+                    claim.rewardXp > 0 && claim.rewardCoins > 0 ? 'grid-cols-2' : 'grid-cols-1 max-w-xs'
+                  )}
+                >
+                  {claim.rewardXp > 0 && (
+                    <motion.button
+                      type="button"
+                      onClick={e => spawnInteractiveBurst(e.clientX, e.clientY, 'radial', false)}
+                      whileHover={reducedMotion ? undefined : { scale: 1.03, y: -2 }}
+                      whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                      className="group relative rounded-2xl border border-cyan-400/45 bg-gradient-to-br from-cyan-500/20 via-sky-500/12 to-slate-900/90 p-4 sm:p-5 text-left shadow-[0_0_32px_rgba(34,211,238,0.18)] cursor-pointer overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-200">
+                          Experiência
+                        </span>
+                        <Zap size={16} className="text-cyan-300 group-hover:scale-110 transition-transform" aria-hidden="true" />
+                      </div>
+                      <div className="text-2xl sm:text-4xl font-black text-white play-display leading-none">
+                        +<AnimatedCounter to={claim.rewardXp} reducedMotion={reducedMotion} />
+                        <span className="ml-1.5 text-sm sm:text-base font-extrabold text-cyan-300">XP</span>
+                      </div>
+                    </motion.button>
+                  )}
+
+                  {claim.rewardCoins > 0 && (
+                    <motion.button
+                      type="button"
+                      onClick={e => spawnInteractiveBurst(e.clientX, e.clientY, 'coins', true)}
+                      whileHover={reducedMotion ? undefined : { scale: 1.03, y: -2 }}
+                      whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                      className="group relative rounded-2xl border border-amber-400/50 bg-gradient-to-br from-amber-500/22 via-orange-500/12 to-slate-900/90 p-4 sm:p-5 text-left shadow-[0_0_32px_rgba(251,191,36,0.2)] cursor-pointer overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-200">
+                          Moedas Impacto
+                        </span>
+                        <Coins size={16} className="text-amber-300 group-hover:scale-110 transition-transform" aria-hidden="true" />
+                      </div>
+                      <div className="text-2xl sm:text-4xl font-black text-amber-100 play-display leading-none">
+                        +<AnimatedCounter to={claim.rewardCoins} reducedMotion={reducedMotion} />
+                      </div>
+                    </motion.button>
+                  )}
+                </div>
 
                 {/* Footer CTA */}
-                <div className="pt-1 flex flex-col items-center gap-2">
+                <div className="relative z-10 pt-1 flex flex-col items-center gap-2.5">
                   <button
-                    ref={closeBtnRef}
+                    ref={primaryBtnRef}
                     type="button"
+                    autoFocus
                     onClick={handleAdvanceOrClose}
-                    className="play-power-sheen w-full sm:w-auto min-w-[210px] px-7 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 via-cyan-500 to-violet-500 hover:brightness-110 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 shadow-xl cursor-pointer transition-all"
+                    className="play-power-sheen w-full sm:w-auto min-w-[240px] px-8 py-3.5 rounded-2xl font-black text-sm sm:text-base text-slate-950 inline-flex items-center justify-center gap-2 shadow-2xl cursor-pointer transition-transform active:scale-95 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
+                    style={{
+                      background: `linear-gradient(135deg, ${theme.accentHex}, ${theme.secondaryHex})`,
+                    }}
                   >
-                    <span>
-                      {hasAchievements
-                        ? achievements.length === 1
-                          ? 'Revelar Conquista!'
-                          : `Revelar ${achievements.length} Conquistas!`
-                        : 'Continuar'}
-                    </span>
                     {hasAchievements ? (
-                      <ArrowRight size={16} aria-hidden="true" />
+                      <>
+                        <Trophy size={17} aria-hidden="true" />
+                        <span>
+                          Revelar {achievements.length}{' '}
+                          {achievements.length === 1 ? 'Conquista!' : 'Conquistas!'}
+                        </span>
+                        <ArrowRight size={17} aria-hidden="true" />
+                      </>
                     ) : (
-                      <Sparkles size={16} aria-hidden="true" />
+                      <>
+                        <Sparkles size={17} aria-hidden="true" />
+                        <span>Continuar Aventura</span>
+                        <ArrowRight size={17} aria-hidden="true" />
+                      </>
                     )}
                   </button>
+
+                  {hasAchievements && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-200">
+                      <Star size={12} className="text-amber-300" aria-hidden="true" />
+                      +{achievements.length}{' '}
+                      {achievements.length === 1
+                        ? 'nova conquista aguardando para ser revelada!'
+                        : 'novas conquistas aguardando na galeria!'}
+                    </span>
+                  )}
                 </div>
               </motion.div>
             ) : (
+              /* ACT 2 & 3 — ACHIEVEMENT UNLOCK SPOTLIGHT OR MULTI-TROPHY COLLECTION */
               <motion.div
-                key="stage-achievement"
-                initial={{
-                  scale: reducedMotion ? 1 : 0.76,
-                  y: reducedMotion ? 0 : 28,
-                  opacity: 0,
-                }}
-                animate={{ scale: 1, y: 0, opacity: 1 }}
-                exit={{ scale: reducedMotion ? 1 : 0.92, opacity: 0 }}
+                key={`ach-showcase-${shakeTick}-${achievements.length}`}
+                initial={{ opacity: 0, scale: reducedMotion ? 0.98 : 0.74, y: reducedMotion ? 0 : 24 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
                 transition={
                   reducedMotion
-                    ? { duration: 0.14 }
-                    : { type: 'spring', stiffness: 280, damping: 22 }
+                    ? { duration: 0.16 }
+                    : { type: 'spring', stiffness: 260, damping: 18 }
                 }
+                style={reducedMotion ? undefined : { rotateX, rotateY, transformPerspective: 1150 }}
                 className={cn(
-                  'play-power-sheen relative z-10 w-full rounded-[2rem] sm:rounded-[2.4rem] border-2 bg-slate-950/92 p-5 sm:p-8 text-center space-y-5 backdrop-blur-2xl overflow-hidden',
-                  achievements.length > 1 ? 'max-w-2xl' : 'max-w-xl'
+                  'play-power-sheen relative z-30 w-full rounded-[2.2rem] sm:rounded-[2.6rem] border-2 bg-slate-950/90 p-5 sm:p-8 text-center space-y-5 backdrop-blur-2xl overflow-hidden',
+                  achievements.length > 1 ? 'max-w-4xl' : 'max-w-2xl',
+                  theme.borderClass
                 )}
-                style={{
-                  borderColor: 'rgba(251, 191, 36, 0.72)',
-                  boxShadow: `0 0 95px 16px ${ACHIEVEMENT_THEME.glowRgba}, 0 32px 72px rgba(0,0,0,0.88)`,
-                }}
               >
-                {/* Top Bar */}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full border border-amber-400/55 bg-amber-500/20 text-[11px] font-black uppercase tracking-[0.2em] text-amber-200">
-                    <Trophy size={13} className="text-amber-300" aria-hidden="true" />
-                    <span>
-                      {achievements.length === 1
-                        ? 'Conquista Desbloqueada!'
-                        : `${achievements.length} Conquistas Desbloqueadas!`}
-                    </span>
-                  </span>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-[2.2rem] sm:rounded-[2.6rem]"
+                  style={{
+                    boxShadow: `inset 0 0 48px ${theme.accentHex}26, 0 0 110px 14px ${theme.glowRgba}`,
+                  }}
+                />
 
-                  <button
-                    type="button"
-                    onClick={onDismiss}
-                    aria-label="Fechar conquista"
-                    className="p-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-slate-300 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
+                {/* Top Control Strip */}
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full border text-[11px] font-black uppercase tracking-[0.2em]',
+                        theme.badgeClass
+                      )}
+                    >
+                      <Trophy size={13} aria-hidden="true" />
+                      <span>
+                        {achievements.length === 1
+                          ? CATEGORY_LABELS[achievements[0].category || ''] || theme.kicker
+                          : `${achievements.length} Conquistas Épicas`}
+                      </span>
+                    </span>
+
+                    {achievements.length === 1 && (
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 px-3 py-1 rounded-full border text-[10px] font-black uppercase tracking-wider',
+                          getAchievementRarity(achievements[0]).pillClass
+                        )}
+                      >
+                        <Star size={11} aria-hidden="true" />
+                        {getAchievementRarity(achievements[0]).label}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {!reducedMotion && (
+                      <button
+                        type="button"
+                        onClick={handleReplay}
+                        aria-label="Rever animação de conquista"
+                        title="Rever animação"
+                        className="p-2 rounded-xl bg-white/8 hover:bg-white/16 border border-white/12 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                      >
+                        <RotateCcw size={15} aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={dismissAll}
+                      aria-label="Fechar conquista"
+                      className="p-2 rounded-xl bg-white/8 hover:bg-white/16 border border-white/12 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <X size={16} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
 
-                {achievements.length === 1 && achievements[0] ? (
-                  /* ── SINGLE ACHIEVEMENT HERO SPOTLIGHT ── */
-                  (() => {
-                    const ach = achievements[0]
-                    const catMeta =
-                      CATEGORY_META[ach.category || 'geral'] || CATEGORY_META.geral
-                    return (
-                      <>
-                        <div className="flex justify-center py-2">
-                          <div className="relative flex items-center justify-center">
-                            {!reducedMotion && (
-                              <>
-                                <div
-                                  className="play-spin-slow absolute w-36 h-36 rounded-full opacity-60"
-                                  style={{
-                                    background:
-                                      'conic-gradient(from 0deg, transparent, #fbbf24, transparent, #38bdf8, transparent)',
-                                  }}
-                                />
-                                <div
-                                  className="play-spin-reverse absolute w-28 h-28 rounded-full opacity-45"
-                                  style={{
-                                    background:
-                                      'conic-gradient(from 120deg, transparent, #ffffff, transparent, #a78bfa, transparent)',
-                                  }}
-                                />
-                              </>
-                            )}
-                            <motion.div
-                              initial={{ scale: reducedMotion ? 1 : 0.35, rotate: reducedMotion ? 0 : -16 }}
-                              animate={{ scale: 1, rotate: 0 }}
-                              transition={
-                                reducedMotion
-                                  ? { duration: 0.1 }
-                                  : { type: 'spring', stiffness: 340, damping: 16, delay: 0.08 }
-                              }
-                              className="relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-[1.75rem] border-2 border-amber-300/80 bg-gradient-to-br from-amber-500/25 via-slate-900 to-violet-900/50 flex items-center justify-center text-5xl sm:text-6xl shadow-[0_0_48px_rgba(251,191,36,0.5)]"
-                            >
-                              {ach.icon || '🏆'}
-                            </motion.div>
-                          </div>
-                        </div>
-
-                        <div className="space-y-2.5">
-                          <span
-                            className={cn(
-                              'inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider',
-                              catMeta.pillClass
-                            )}
-                          >
-                            {catMeta.label}
-                          </span>
-
-                          <h2
-                            id="reward-cinematic-title"
-                            className={cn(
-                              'text-2xl sm:text-4xl font-black tracking-tight play-display bg-gradient-to-r bg-clip-text text-transparent',
-                              ACHIEVEMENT_THEME.titleGradient
-                            )}
-                          >
-                            {ach.title}
-                          </h2>
-
-                          {ach.description && (
-                            <p className="text-xs sm:text-sm text-slate-200 max-w-md mx-auto leading-relaxed font-medium">
-                              {ach.description}
-                            </p>
-                          )}
-                        </div>
-
-                        {((ach.reward_xp || 0) > 0 || (ach.reward_coins || 0) > 0) && (
-                          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                            {(ach.reward_xp || 0) > 0 && (
-                              <span className="px-4 py-2 rounded-2xl bg-cyan-500/20 border border-cyan-400/50 text-sm font-black text-cyan-200 inline-flex items-center gap-1.5 shadow-lg">
-                                <Zap size={15} aria-hidden="true" />
-                                +<AnimatedNumber to={Number(ach.reward_xp)} /> XP
-                              </span>
-                            )}
-                            {(ach.reward_coins || 0) > 0 && (
-                              <span className="px-4 py-2 rounded-2xl bg-amber-500/22 border border-amber-400/55 text-sm font-black text-amber-200 inline-flex items-center gap-1.5 shadow-lg">
-                                <Coins size={15} aria-hidden="true" />
-                                +<AnimatedNumber to={Number(ach.reward_coins)} /> moedas
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    )
-                  })()
-                ) : (
-                  /* ── MULTI-ACHIEVEMENT ORGANIZED SHOWCASE GRID ── */
+                {achievements.length === 1 ? (
+                  /* SINGLE TROPHY SPOTLIGHT */
                   <>
-                    <div className="space-y-2">
-                      <h2
+                    <div className="relative z-10 flex flex-col items-center pt-1">
+                      <div className="relative flex items-center justify-center">
+                        {!reducedMotion && (
+                          <>
+                            <div
+                              className="play-spin-slow absolute w-44 h-44 sm:w-48 sm:h-48 rounded-full opacity-55"
+                              style={{
+                                background: `conic-gradient(from 0deg, transparent, ${theme.accentHex}, transparent, ${theme.secondaryHex}, transparent)`,
+                              }}
+                            />
+                            <div
+                              className="play-spin-reverse absolute w-36 h-36 sm:w-40 sm:h-40 rounded-full opacity-40"
+                              style={{
+                                background: `conic-gradient(from 120deg, transparent, #ffffff, transparent, ${theme.tertiaryHex}, transparent)`,
+                              }}
+                            />
+                          </>
+                        )}
+
+                        <motion.button
+                          type="button"
+                          onClick={e => spawnInteractiveBurst(e.clientX, e.clientY, 'radial', true)}
+                          initial={{ scale: reducedMotion ? 1 : 0.62, y: reducedMotion ? 0 : -14 }}
+                          animate={{ scale: 1, y: 0 }}
+                          whileHover={reducedMotion ? undefined : { scale: 1.07 }}
+                          whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                          transition={
+                            reducedMotion
+                              ? { duration: 0.1 }
+                              : { type: 'spring', stiffness: 340, damping: 14 }
+                          }
+                          aria-label={`Troféu ${achievements[0].title}`}
+                          className="relative z-10 w-28 h-28 sm:w-32 sm:h-32 rounded-[2rem] border-2 bg-slate-950/95 flex items-center justify-center shadow-2xl cursor-pointer"
+                          style={{
+                            borderColor: theme.accentHex,
+                            boxShadow: `0 0 54px ${theme.glowRgba}, inset 0 1px 0 rgba(255,255,255,0.28)`,
+                          }}
+                        >
+                          <span className="text-5xl sm:text-6xl leading-none drop-shadow-[0_10px_24px_rgba(251,191,36,0.55)]">
+                            {achievements[0].icon || '🏆'}
+                          </span>
+                        </motion.button>
+                      </div>
+                    </div>
+
+                    <div className="relative z-10 space-y-2">
+                      <h1
                         id="reward-cinematic-title"
                         className={cn(
-                          'text-2xl sm:text-3xl font-black uppercase tracking-tight play-display bg-gradient-to-r bg-clip-text text-transparent',
-                          ACHIEVEMENT_THEME.titleGradient
+                          'text-3xl sm:text-5xl font-black uppercase tracking-tight play-display bg-gradient-to-r bg-clip-text text-transparent',
+                          theme.titleGradient
+                        )}
+                      >
+                        Conquista Desbloqueada!
+                      </h1>
+                      <p className="text-lg sm:text-2xl font-black text-white leading-tight">
+                        {achievements[0].title}
+                      </p>
+                      {achievements[0].description && (
+                        <p className="text-xs sm:text-sm font-medium text-slate-300 max-w-lg mx-auto leading-relaxed">
+                          {achievements[0].description}
+                        </p>
+                      )}
+                      <p className="text-[11px] font-semibold text-amber-200/80">
+                        Eternizada para sempre no seu Mural de Conquistas!
+                      </p>
+                    </div>
+
+                    {((achievements[0].reward_xp || 0) > 0 || (achievements[0].reward_coins || 0) > 0) && (
+                      <div className="relative z-10 flex items-center justify-center gap-3 flex-wrap pt-1">
+                        {(achievements[0].reward_xp || 0) > 0 && (
+                          <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-cyan-500/18 border border-cyan-400/45 text-cyan-200 font-black text-sm shadow-[0_0_24px_rgba(34,211,238,0.18)]">
+                            <Zap size={15} aria-hidden="true" />+
+                            <AnimatedCounter to={achievements[0].reward_xp || 0} reducedMotion={reducedMotion} /> XP
+                          </span>
+                        )}
+                        {(achievements[0].reward_coins || 0) > 0 && (
+                          <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-amber-500/20 border border-amber-400/50 text-amber-200 font-black text-sm shadow-[0_0_24px_rgba(251,191,36,0.2)]">
+                            <Coins size={15} aria-hidden="true" />+
+                            <AnimatedCounter to={achievements[0].reward_coins || 0} reducedMotion={reducedMotion} />{' '}
+                            Moedas
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  /* MULTI-TROPHY WALL */
+                  <>
+                    <div className="relative z-10 space-y-2.5">
+                      <div className="flex items-center justify-center gap-2">
+                        <Award size={32} className="text-amber-300 drop-shadow-[0_0_16px_rgba(251,191,36,0.75)]" aria-hidden="true" />
+                      </div>
+                      <h1
+                        id="reward-cinematic-title"
+                        className={cn(
+                          'text-3xl sm:text-5xl font-black uppercase tracking-tight play-display bg-gradient-to-r bg-clip-text text-transparent',
+                          theme.titleGradient
                         )}
                       >
                         Nova Coleção de Troféus!
-                      </h2>
-                      {(totalAchievementXp > 0 || totalAchievementCoins > 0) && (
-                        <div className="inline-flex flex-wrap items-center justify-center gap-2.5 px-4 py-1.5 rounded-2xl bg-white/[0.06] border border-white/15 text-xs font-black">
-                          <span className="text-slate-300">Bônus Total:</span>
-                          {totalAchievementXp > 0 && (
-                            <span className="text-cyan-300 inline-flex items-center gap-1">
-                              <Zap size={13} aria-hidden="true" /> +
-                              <AnimatedNumber to={totalAchievementXp} /> XP
+                      </h1>
+                      <p className="text-xs sm:text-sm font-semibold text-slate-300">
+                        Toque em qualquer troféu abaixo para estourar fogos extras na coleção!
+                      </p>
+
+                      {(totalAchXp > 0 || totalAchCoins > 0) && (
+                        <div className="inline-flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                          {totalAchXp > 0 && (
+                            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-cyan-500/18 border border-cyan-400/45 text-xs font-black text-cyan-200">
+                              <Zap size={13} aria-hidden="true" />
+                              Total +<AnimatedCounter to={totalAchXp} reducedMotion={reducedMotion} /> XP
                             </span>
                           )}
-                          {totalAchievementCoins > 0 && (
-                            <span className="text-amber-300 inline-flex items-center gap-1">
-                              <Coins size={13} aria-hidden="true" /> +
-                              <AnimatedNumber to={totalAchievementCoins} /> moedas
+                          {totalAchCoins > 0 && (
+                            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-xs font-black text-amber-200">
+                              <Coins size={13} aria-hidden="true" />
+                              Total +<AnimatedCounter to={totalAchCoins} reducedMotion={reducedMotion} /> Moedas
                             </span>
                           )}
                         </div>
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[42vh] overflow-y-auto pr-1 text-left">
+                    <div
+                      className={cn(
+                        'relative z-10 play-reward-scroll grid gap-3 text-left max-h-[44dvh] overflow-y-auto pr-1 py-1',
+                        achievements.length === 2
+                          ? 'grid-cols-1 sm:grid-cols-2 max-w-2xl mx-auto'
+                          : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                      )}
+                    >
                       {achievements.map((ach, idx) => {
-                        const catMeta =
-                          CATEGORY_META[ach.category || 'geral'] || CATEGORY_META.geral
+                        const rarity = getAchievementRarity(ach)
                         return (
-                          <motion.div
+                          <motion.button
                             key={ach.id}
-                            initial={{
-                              opacity: 0,
-                              y: reducedMotion ? 0 : 16,
-                              scale: reducedMotion ? 1 : 0.94,
-                            }}
+                            type="button"
+                            onClick={e => spawnInteractiveBurst(e.clientX, e.clientY, 'radial', true)}
+                            initial={{ opacity: 0, y: reducedMotion ? 0 : 18, scale: reducedMotion ? 1 : 0.9 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
+                            whileHover={reducedMotion ? undefined : { scale: 1.03, y: -2 }}
+                            whileTap={reducedMotion ? undefined : { scale: 0.97 }}
                             transition={{
-                              delay: reducedMotion ? 0 : Math.min(idx * 0.08, 0.5),
-                              duration: reducedMotion ? 0.1 : 0.35,
-                              ease: 'easeOut',
+                              delay: reducedMotion ? 0 : Math.min(0.45, idx * 0.07),
+                              type: 'spring',
+                              stiffness: 300,
+                              damping: 20,
                             }}
-                            className="rounded-2xl bg-gradient-to-br from-amber-500/14 via-slate-900/90 to-violet-500/10 border border-amber-400/45 p-3.5 flex items-start gap-3"
+                            className="group relative rounded-2xl border border-amber-400/40 bg-gradient-to-br from-slate-900/95 via-slate-900/90 to-amber-500/12 p-3.5 flex items-start gap-3 text-left shadow-lg hover:border-amber-300/80 transition-colors cursor-pointer"
                           >
-                            <div className="w-11 h-11 rounded-xl bg-amber-500/20 border border-amber-300/45 flex items-center justify-center text-2xl shrink-0">
+                            <div className="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-300/45 flex items-center justify-center text-2xl shrink-0 group-hover:scale-110 transition-transform shadow-inner">
                               {ach.icon || '🏆'}
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
@@ -747,26 +1384,26 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
                                 <span
                                   className={cn(
                                     'px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-wider',
-                                    catMeta.pillClass
+                                    rarity.pillClass
                                   )}
                                 >
-                                  {catMeta.label}
+                                  {rarity.label}
                                 </span>
-                                <CheckCircle2
-                                  size={13}
-                                  className="text-emerald-400 shrink-0"
-                                  aria-hidden="true"
-                                />
+                                {ach.category && (
+                                  <span className="text-[10px] font-bold text-slate-400 truncate">
+                                    {CATEGORY_LABELS[ach.category] || ach.category}
+                                  </span>
+                                )}
                               </div>
-                              <div className="text-xs sm:text-sm font-black text-white leading-snug">
+                              <p className="font-black text-white text-sm leading-tight truncate">
                                 {ach.title}
-                              </div>
+                              </p>
                               {ach.description && (
-                                <p className="text-[11px] text-slate-300 leading-snug line-clamp-2">
+                                <p className="text-[11px] text-slate-300 line-clamp-2 leading-snug">
                                   {ach.description}
                                 </p>
                               )}
-                              <div className="flex items-center gap-2 pt-0.5 text-[10px] font-black">
+                              <div className="flex items-center gap-2.5 pt-0.5 text-[11px] font-extrabold">
                                 {(ach.reward_xp || 0) > 0 && (
                                   <span className="text-cyan-300">+{ach.reward_xp} XP</span>
                                 )}
@@ -775,7 +1412,7 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
                                 )}
                               </div>
                             </div>
-                          </motion.div>
+                          </motion.button>
                         )
                       })}
                     </div>
@@ -783,23 +1420,29 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
                 )}
 
                 {/* Footer CTA */}
-                <div className="pt-1 flex flex-col items-center gap-2">
+                <div className="relative z-10 pt-1 flex flex-col items-center gap-2">
                   <button
-                    ref={closeBtnRef}
+                    ref={primaryBtnRef}
                     type="button"
+                    autoFocus
                     onClick={handleAdvanceOrClose}
-                    className="play-power-sheen w-full sm:w-auto min-w-[210px] px-7 py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-400 to-yellow-300 hover:brightness-110 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 shadow-xl cursor-pointer transition-all"
+                    className="play-power-sheen w-full sm:w-auto min-w-[230px] px-8 py-3.5 rounded-2xl font-black text-sm sm:text-base text-slate-950 inline-flex items-center justify-center gap-2 shadow-2xl cursor-pointer transition-transform active:scale-95 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
+                    style={{
+                      background: `linear-gradient(135deg, ${theme.accentHex}, ${theme.secondaryHex})`,
+                    }}
                   >
-                    <Sparkles size={16} aria-hidden="true" />
+                    <Sparkles size={17} aria-hidden="true" />
                     <span>Continuar</span>
-                    <ArrowRight size={16} aria-hidden="true" />
+                    <ArrowRight size={17} aria-hidden="true" />
                   </button>
                 </div>
               </motion.div>
             )}
           </AnimatePresence>
-        </motion.div>
+        </div>
       )}
-    </AnimatePresence>
+    </dialog>
   )
 }
+
+export default RewardAchievementCinematic

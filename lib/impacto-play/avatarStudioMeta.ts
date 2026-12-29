@@ -30,6 +30,8 @@ export interface AvatarProfile {
   coins: number
   streak?: number
   duel_wins: number
+  snake_wins?: number
+  total_wins?: number
   selected_avatar_url: string
   selected_background_url?: string | null
   selected_border_url?: string | null

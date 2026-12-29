@@ -143,6 +143,7 @@ const SOURCE_LABELS: Record<LevelUpSource, string> = {
   duel: '⚔️ Duelo na Arena',
   mission: '🎯 Missão Concluída',
   arena: '🏟️ Sala ao Vivo',
+  snake: '🐍 Snake Arena',
   achievement: '🏆 Conquista Épica',
   sync: '✨ Evolução de XP',
   preview: '🎬 Prévia Cinemática',

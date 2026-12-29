@@ -221,7 +221,7 @@ test('VFX cinematográfico, SFX, PowerDeck, APIs e telas de Solo/Duelos/Arena in
   const overlay = readSrc('components/impacto-play/PowerEffectsOverlay.tsx')
   assert.match(overlay, /case 'dupla_escolha'/)
   assert.match(overlay, /case 'bomba_relogio'/)
-  assert.match(overlay, /DETONAÇÃO \+300 PTS!/)
+  assert.match(overlay, /DETONAÇÃO \+(?:300|\{detonatePoints\}) PTS!/)
   assert.match(overlay, /doubleChoiceActive/)
   assert.match(overlay, /timeBombState/)
 

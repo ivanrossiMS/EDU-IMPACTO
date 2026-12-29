@@ -88,6 +88,8 @@ export interface PlayGameplayRulesConfig {
   duelsEnabled: boolean
   liveRoomsStudentCreateEnabled: boolean
   liveRoomsJoinEnabled: boolean
+  snakeEnabled: boolean
+  snakeBotsEnabled: boolean
   avatarShopEnabled: boolean
   rankingEnabled: boolean
   showCoinsInRanking: boolean
@@ -433,6 +435,8 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       duelsEnabled: true,
       liveRoomsStudentCreateEnabled: true,
       liveRoomsJoinEnabled: true,
+      snakeEnabled: true,
+      snakeBotsEnabled: true,
       avatarShopEnabled: true,
       rankingEnabled: true,
       showCoinsInRanking: true,
@@ -651,6 +655,8 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       duelsEnabled: rawRules.duelsEnabled !== false,
       liveRoomsStudentCreateEnabled: rawRules.liveRoomsStudentCreateEnabled !== false,
       liveRoomsJoinEnabled: rawRules.liveRoomsJoinEnabled !== false,
+      snakeEnabled: rawRules.snakeEnabled !== false,
+      snakeBotsEnabled: rawRules.snakeBotsEnabled !== false,
       avatarShopEnabled: rawRules.avatarShopEnabled !== false,
       rankingEnabled: rawRules.rankingEnabled !== false,
       showCoinsInRanking: rawRules.showCoinsInRanking !== false,
@@ -780,12 +786,14 @@ export function getEffectiveRewardMultipliers(
 
 export function getCrateRewardMultipliers(
   config: ImpactoPlayConfig,
-  crateSource: 'solo' | 'duel' | 'arena' | 'pirate',
+  crateSource: 'solo' | 'duel' | 'arena' | 'pirate' | 'snake',
   nowMs = Date.now()
 ): EffectiveSourceMultiplier {
   if (crateSource === 'solo') return getEffectiveRewardMultipliers(config, 'solo', nowMs)
   if (crateSource === 'duel') return getEffectiveRewardMultipliers(config, 'duels', nowMs)
-  if (crateSource === 'arena') return getEffectiveRewardMultipliers(config, 'live', nowMs)
+  if (crateSource === 'arena' || crateSource === 'snake') {
+    return getEffectiveRewardMultipliers(config, 'live', nowMs)
+  }
 
   // Baú Pirata pode surgir em qualquer modo: aplica ajuste global + evento ativo (se houver)
   const evStatus = getBoostEventStatus(config, nowMs)

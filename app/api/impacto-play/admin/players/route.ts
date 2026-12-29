@@ -7,6 +7,9 @@ import { getImpactoPlayConfig, getPlayAdminAuditLogs, recordPlayAdminAudit } fro
 import { notifyBatchTurmaBonus } from '@/lib/impacto-play/pushEngine'
 import { isStudentAccessBlocked } from '@/lib/server/studentStatusHelper'
 import { clearPlayerPassives, loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
+import { createEmptyQuizStats, loadAllQuizStatsMap } from '@/lib/impacto-play/quizStatsServer'
+import { createEmptySnakeStats, loadAllSnakeStatsMap } from '@/lib/impacto-play/snake/snakeStatsServer'
+import { getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
 export const dynamic = 'force-dynamic'
@@ -42,9 +45,12 @@ export async function GET(request: Request) {
       { count: totalDuelsCount },
       { count: finishedRoomsCount },
       { count: activeRoomsCount },
+      snakeMatchesCountRes,
+      activeSnakeRoomsCountRes,
       { count: aiCacheHitsCount },
       { count: aiCallsCount },
       auditLogs,
+      snakeStatsMap,
     ] = await Promise.all([
       sb
         .from('play_profiles')
@@ -62,6 +68,15 @@ export async function GET(request: Request) {
       sb.from('play_live_rooms').select('id', { count: 'exact', head: true }).eq('status', 'finished'),
       sb.from('play_live_rooms').select('id', { count: 'exact', head: true }).neq('status', 'finished'),
       sb
+        .from('play_snake_match_players')
+        .select('id', { count: 'exact', head: true })
+        .then((r: any) => r, () => ({ count: 0 })),
+      sb
+        .from('play_snake_rooms')
+        .select('id', { count: 'exact', head: true })
+        .in('status', ['waiting', 'starting', 'playing'])
+        .then((r: any) => r, () => ({ count: 0 })),
+      sb
         .from('play_ai_logs')
         .select('id', { count: 'exact', head: true })
         .eq('feature', 'match_questions')
@@ -72,6 +87,7 @@ export async function GET(request: Request) {
         .eq('feature', 'generate_questions')
         .eq('success', true),
       getPlayAdminAuditLogs(40),
+      loadAllSnakeStatsMap(sb),
     ])
 
     const list = Array.isArray(profiles) ? profiles : []
@@ -103,16 +119,29 @@ export async function GET(request: Request) {
     }
 
     const pagePlayers = filtered.slice(0, 60)
-    const passivesMap = await loadPlayerPassivesBatch(
-      sb,
-      pagePlayers.map(p => String(p.player_id))
+    const [passivesMap, quizStatsMap] = await Promise.all([
+      loadPlayerPassivesBatch(sb, pagePlayers.map(p => String(p.player_id))),
+      loadAllQuizStatsMap(sb, pagePlayers),
+    ])
+
+    const snakeMatchesFromMap = Array.from(snakeStatsMap.values()).reduce(
+      (sum, s) => sum + Number(s.matchesPlayed || 0),
+      0
     )
 
     return NextResponse.json({
-      players: pagePlayers.map(p => ({
-        ...p,
-        equipped_passive_powers: passivesMap.get(String(p.player_id)) || [],
-      })),
+      players: pagePlayers.map(p => {
+        const pid = String(p.player_id)
+        const sStats = snakeStatsMap.get(pid) || createEmptySnakeStats()
+        const qStats = quizStatsMap.get(pid) || createEmptyQuizStats()
+        return {
+          ...p,
+          total_wins: getTotalCompetitiveWins(p.duel_wins, sStats.wins),
+          quiz_stats: qStats,
+          snake_stats: sStats,
+          equipped_passive_powers: passivesMap.get(pid) || [],
+        }
+      }),
       totalMatched: filtered.length,
       turmas: turmaNames,
       auditLogs,
@@ -123,6 +152,8 @@ export async function GET(request: Request) {
         completedDuels: totalDuelsCount ?? 0,
         finishedLiveRooms: finishedRoomsCount ?? 0,
         activeLiveRooms: activeRoomsCount ?? 0,
+        completedSnakeMatches: Math.max(Number(snakeMatchesCountRes?.count || 0), snakeMatchesFromMap),
+        activeSnakeRooms: Number(activeSnakeRoomsCountRes?.count || 0),
         aiCacheHits: aiCacheHitsCount ?? 0,
         aiCalls: aiCallsCount ?? 0,
       },
@@ -246,7 +277,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Somente perfis de estudantes podem ser zerados.' }, { status: 400 })
       }
 
-      // 1. Limpar histórico de questões, inventário da loja, missões, conquistas e participações ao vivo
+      // 1. Limpar histórico de questões, inventário da loja, missões, conquistas, Quiz, Snake e Caixas
       await Promise.all([
         clearPlayerPassives(sb, playerId),
         sb.from('play_student_question_history').delete().eq('player_id', playerId),
@@ -263,6 +294,41 @@ export async function POST(request: Request) {
           .delete()
           .eq('host_player_id', playerId)
           .eq('host_role', 'student'),
+        sb
+          .from('play_player_game_stats')
+          .delete()
+          .eq('player_id', playerId)
+          .then(() => undefined, () => undefined),
+        sb
+          .from('play_snake_match_players')
+          .delete()
+          .eq('player_id', playerId)
+          .then(() => undefined, () => undefined),
+        sb
+          .from('play_snake_rooms')
+          .delete()
+          .eq('host_player_id', playerId)
+          .eq('host_role', 'student')
+          .then(() => undefined, () => undefined),
+        sb
+          .from('configuracoes')
+          .delete()
+          .in('chave', [
+            `snake_player_stats_${playerId}`,
+            `quiz_player_stats_${playerId}`,
+            `snake_cosmetics_${playerId}`,
+          ])
+          .then(() => undefined, () => undefined),
+        sb
+          .from('configuracoes')
+          .delete()
+          .like('chave', `play_snake_match_receipt:${playerId}:%`)
+          .then(() => undefined, () => undefined),
+        sb
+          .from('configuracoes')
+          .delete()
+          .like('chave', `play_crate:${playerId}:%`)
+          .then(() => undefined, () => undefined),
       ])
 
       // 2. Re-vincular apenas os itens iniciais gratuitos que ainda existam no catálogo
@@ -302,30 +368,49 @@ export async function POST(request: Request) {
         }
       }
 
-      // 3. Zerar completamente o perfil do aluno para o marco inicial
+      // 3. Zerar completamente o perfil do aluno para o marco inicial (Quiz + Snake)
       const starterCoins = grantStarterCoins ? Math.max(0, Number(cfg.firstLoginCoins || 0)) : 0
-      const { data: resetProfile, error: resetErr } = await sb
+      const baseResetPatch: Record<string, any> = {
+        level: 1,
+        xp: 0,
+        coins: starterCoins,
+        streak: 0,
+        best_streak: 0,
+        duel_wins: 0,
+        duels_played: 0,
+        solo_duels_today: 0,
+        solo_duels_date: '',
+        last_study_date: null,
+        selected_avatar_url: fallbackAvatarUrl,
+        selected_background_url: null,
+        selected_border_url: null,
+        equipped_sticker_urls: [],
+        updated_at: new Date().toISOString(),
+      }
+      const snakeResetPatch: Record<string, any> = {
+        ...baseResetPatch,
+        selected_snake_skin_id: 'aurora_cyber',
+        selected_snake_head_id: 'classic',
+        selected_snake_hat_id: 'none',
+        selected_snake_trail_id: 'neon_sparks',
+        snake_unlocked_cosmetics: ['aurora_cyber', 'pearl_lunar', 'classic', 'capybara', 'none', 'neon_sparks'],
+      }
+      let { data: resetProfile, error: resetErr } = await sb
         .from('play_profiles')
-        .update({
-          level: 1,
-          xp: 0,
-          coins: starterCoins,
-          streak: 0,
-          best_streak: 0,
-          duel_wins: 0,
-          duels_played: 0,
-          solo_duels_today: 0,
-          solo_duels_date: '',
-          last_study_date: null,
-          selected_avatar_url: fallbackAvatarUrl,
-          selected_background_url: null,
-          selected_border_url: null,
-          equipped_sticker_urls: [],
-          updated_at: new Date().toISOString(),
-        })
+        .update(snakeResetPatch)
         .eq('player_id', playerId)
         .select('*')
         .single()
+      if (resetErr) {
+        const retry = await sb
+          .from('play_profiles')
+          .update(baseResetPatch)
+          .eq('player_id', playerId)
+          .select('*')
+          .single()
+        resetProfile = retry.data
+        resetErr = retry.error
+      }
 
       if (resetErr) throw resetErr
 

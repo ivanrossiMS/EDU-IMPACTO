@@ -463,7 +463,10 @@ export function createInitialPassiveMatchState(): PassiveMatchRuntimeState {
   }
 }
 
-export function normalizePassiveMatchState(raw: unknown): PassiveMatchRuntimeState {
+export function normalizePassiveMatchState(
+  raw: unknown,
+  maxPirateTarget: number = PIRATE_TREASURE_TARGET
+): PassiveMatchRuntimeState {
   const def = createInitialPassiveMatchState()
   if (!raw || typeof raw !== 'object') return def
   const s = raw as Record<string, unknown>
@@ -501,7 +504,10 @@ export function normalizePassiveMatchState(raw: unknown): PassiveMatchRuntimeSta
     pirateTreasureStatus,
     pirateTreasureHits: Math.max(
       0,
-      Math.min(PASSIVE_POWER_EFFECT_BOUNDS.tesouroPirataTarget.max, Math.round(Number(s.pirateTreasureHits || 0)))
+      Math.min(
+        Math.max(PIRATE_TREASURE_TARGET, Math.round(maxPirateTarget || PIRATE_TREASURE_TARGET)),
+        Math.round(Number(s.pirateTreasureHits || 0))
+      )
     ),
   }
 }

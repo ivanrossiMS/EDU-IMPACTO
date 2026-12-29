@@ -1,10 +1,15 @@
-import { getCachedMissionsCatalog } from './achievementsEngine'
+import {
+  getCachedMissionsCatalog,
+  selectActiveMissionsForPeriod,
+} from './achievementsEngine'
+import { getMissionProgressState } from './missionUtils'
 import { loadPlayerPassivesBatch } from './passivePowersServer'
 import { capEquippedStickers, type ImpactoPlayConfig } from './playConfig'
 import { getImpactoPlayConfig } from './playConfigServer'
 import { loadMatchPowerConfigsBatch } from './powerConfig'
 import { sanitizeRoomForClient } from './roomBalancing'
 import { getPeriodKey, type PlayActorContext } from './serverAuth'
+import { isSnakeRoomVisibleToActor, pruneAndEnrichSnakeRooms } from './snake/snakeRoomServer'
 
 const WAITING_ROOM_TTL_MS = 45 * 60 * 1000
 const ACTIVE_ROOM_TTL_MS = 2 * 60 * 60 * 1000
@@ -17,8 +22,10 @@ const gBadges = globalThis as unknown as {
 
 export interface PlaySidebarBadgeCounts {
   openRoomsCount: number
+  openSnakeRoomsCount?: number
   pendingDuelsCount: number
   claimableMissionsCount: number
+  claimableSnakeMissionsCount?: number
   totalPendingCount: number
 }
 
@@ -226,18 +233,29 @@ export async function getPlaySidebarBadgeCounts(
   }
 
   if (actor.isStaff) {
-    const rooms = options?.visibleRooms ?? (await getVisibleLiveRoomsForActor(sb, actor))
+    const [rooms, snakeRoomsRes] = await Promise.all([
+      options?.visibleRooms ? Promise.resolve(options.visibleRooms) : getVisibleLiveRoomsForActor(sb, actor),
+      sb
+        .from('play_snake_rooms')
+        .select('id, status')
+        .in('status', ['waiting', 'playing'])
+        .limit(30)
+        .then((r: any) => r, () => ({ data: [] })),
+    ])
     const openRoomsCount = rooms.filter(r => isLiveRoomActionableForActor(r, actor, cfg)).length
+    const openSnakeRoomsCount = Array.isArray(snakeRoomsRes?.data) ? snakeRoomsRes.data.length : 0
     return {
       openRoomsCount,
+      openSnakeRoomsCount,
       pendingDuelsCount: 0,
       claimableMissionsCount: 0,
+      claimableSnakeMissionsCount: 0,
       totalPendingCount: openRoomsCount,
       guardianDisabledByAdmin: false,
     }
   }
 
-  const [rooms, duelsRes, missionsCatalog, studentMissionsRes] = await Promise.all([
+  const [rooms, duelsRes, missionsCatalog, studentMissionsRes, snakeRoomsRes] = await Promise.all([
     options?.visibleRooms ? Promise.resolve(options.visibleRooms) : getVisibleLiveRoomsForActor(sb, actor),
     sb
       .from('play_duels')
@@ -252,32 +270,59 @@ export async function getPlaySidebarBadgeCounts(
           .from('play_student_missions')
           .select('mission_id, period_key, current_count, completed_at, claimed_at')
           .eq('player_id', actor.playerId),
+    sb
+      .from('play_snake_rooms')
+      .select('*')
+      .in('status', ['waiting', 'playing'])
+      .order('created_at', { ascending: false })
+      .limit(24)
+      .then((r: any) => r, () => ({ data: [] })),
   ])
 
   const openRoomsCount = rooms.filter(r => isLiveRoomActionableForActor(r, actor, cfg)).length
+  const enrichedSnakeRooms = await pruneAndEnrichSnakeRooms(
+    sb,
+    Array.isArray(snakeRoomsRes?.data) ? snakeRoomsRes.data : []
+  )
+  const openSnakeRoomsCount = enrichedSnakeRooms.filter(r => isSnakeRoomVisibleToActor(r, actor)).length
   const pendingDuelsCount = (duelsRes?.data || []).filter((d: any) =>
     isDuelPendingForPlayer(d, actor.playerId)
   ).length
 
   const studentMissions = studentMissionsRes?.data || []
+  const effectiveMissions = options?.missions
+    ? options.missions
+    : selectActiveMissionsForPeriod(missionsCatalog || [])
   let claimableMissionsCount = 0
-  for (const m of missionsCatalog || []) {
+  let claimableSnakeMissionsCount = 0
+  for (const m of effectiveMissions) {
     if (m.is_active === false) continue
     const pKey = getPeriodKey(m.type)
     const prog = studentMissions.find(
       (sm: any) => sm.mission_id === m.id && sm.period_key === pKey
     )
     if (!prog || prog.claimed_at) continue
-    const target = Math.max(1, Number(m.target_count || 1))
-    const isDone = Boolean(prog.completed_at) || Number(prog.current_count || 0) >= target
-    if (isDone) claimableMissionsCount++
+    const state = getMissionProgressState({
+      current_count: prog.current_count,
+      target_count: m.target_count,
+      completed_at: prog.completed_at,
+      claimed_at: prog.claimed_at,
+    })
+    if (state.claimable) {
+      claimableMissionsCount++
+      if (m.game_id === 'snake' || m.game_id === 'global') {
+        claimableSnakeMissionsCount++
+      }
+    }
   }
 
   const totalPendingCount = openRoomsCount + pendingDuelsCount + claimableMissionsCount
   return {
     openRoomsCount,
+    openSnakeRoomsCount,
     pendingDuelsCount,
     claimableMissionsCount,
+    claimableSnakeMissionsCount,
     totalPendingCount,
     guardianDisabledByAdmin: false,
   }

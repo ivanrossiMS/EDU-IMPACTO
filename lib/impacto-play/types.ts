@@ -107,6 +107,8 @@ export interface PlayAvatarCompose {
   passivePowers?: PassivePowerId[]
 }
 
+export type PlayGameId = 'quiz' | 'snake'
+
 export interface PlayProfile {
   player_id: string
   role: 'student' | 'teacher' | 'admin'
@@ -128,6 +130,11 @@ export interface PlayProfile {
   equipped_sticker_urls?: string[]
   equipped_passive_powers?: PassivePowerId[]
   sound_enabled?: boolean
+  selected_snake_skin_id?: string | null
+  selected_snake_head_id?: string | null
+  selected_snake_hat_id?: string | null
+  selected_snake_trail_id?: string | null
+  snake_unlocked_cosmetics?: string[] | null
 }
 
 export interface PlayLiveRoom {
@@ -379,6 +386,10 @@ export const PLAY_TIERS: PlayTierInfo[] = [
   { id: 'mestre', name: 'Mestre', emoji: '👑', minWins: 175, maxWins: 299, gradient: 'from-purple-500 to-violet-700', text: 'text-purple-300', border: 'border-purple-500/50', glow: 'rgba(168,85,247,0.55)', bg: 'rgba(88,28,135,0.25)', motText: 'Mestre absoluto!' },
   { id: 'grao_mestre', name: 'Grão-Mestre', emoji: '⚔️', minWins: 300, maxWins: Infinity, gradient: 'from-red-600 via-orange-500 to-yellow-400', text: 'text-orange-300', border: 'border-red-500/50', glow: 'rgba(239,68,68,0.60)', bg: 'rgba(127,29,29,0.25)', motText: 'O ápice da arena!' },
 ]
+
+export function getTotalCompetitiveWins(quizWins?: number | null, snakeWins?: number | null): number {
+  return Math.max(0, Number(quizWins || 0)) + Math.max(0, Number(snakeWins || 0))
+}
 
 export function getTierByWins(totalWins: number) {
   let tier = PLAY_TIERS[0]

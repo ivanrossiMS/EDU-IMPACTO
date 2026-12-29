@@ -32,6 +32,7 @@ interface StudentHubHeroProps {
     xpNextLevel: number
     percentage: number
   }
+  totalWins?: number
   unlockedAchievementsCount: number
   totalAchievementsCount: number
   pinInput: string
@@ -50,6 +51,7 @@ function formatStreakLabel(streak: number) {
 export const StudentHubHero: React.FC<StudentHubHeroProps> = ({
   profile,
   levelProgress,
+  totalWins,
   unlockedAchievementsCount,
   totalAchievementsCount,
   pinInput,
@@ -152,7 +154,7 @@ export const StudentHubHero: React.FC<StudentHubHeroProps> = ({
                 title="Ver todos os Tiers e Níveis"
                 className="inline-flex items-center gap-1 rounded-xl cursor-pointer hover:brightness-110 hover:-translate-y-0.5 transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400"
               >
-                <TierBadge wins={profile.duel_wins || 0} size="sm" />
+                <TierBadge wins={totalWins ?? profile.duel_wins ?? 0} size="sm" />
               </button>
 
               <span className="px-3 py-1 rounded-xl bg-orange-500/18 border border-orange-400/40 text-orange-200 text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">

@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
-import { ensurePlayCatalogSeeded, syncAndEvaluateAchievements } from '@/lib/impacto-play/achievementsEngine'
+import {
+  getCachedMissionsCatalog,
+  getMissionDifficultyTier,
+  inferPlayCatalogGameId,
+  selectActiveMissionsForPeriod,
+  syncAndEvaluateAchievements,
+} from '@/lib/impacto-play/achievementsEngine'
 import {
   ensurePlayProfile,
   getPeriodKey,
@@ -19,10 +25,17 @@ import {
   getEffectiveRewardMultipliers,
 } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { getMissionProgressState } from '@/lib/impacto-play/missionUtils'
 import { getLevelProgress } from '@/lib/impacto-play/rewards'
 import { getPlaySidebarBadgeCounts, getVisibleLiveRoomsForActor } from '@/lib/impacto-play/sidebarBadges'
 import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
-import { getTierByWins } from '@/lib/impacto-play/types'
+import { getPlayerQuizStats } from '@/lib/impacto-play/quizStatsServer'
+import {
+  getPlayerSnakeStats,
+  loadSnakeCosmeticsSafe,
+} from '@/lib/impacto-play/snake/snakeStatsServer'
+import { isSnakeRoomVisibleToActor, pruneAndEnrichSnakeRooms } from '@/lib/impacto-play/snake/snakeRoomServer'
+import { getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,18 +78,28 @@ export async function GET(request: Request) {
     }
 
     if (actor.isStaff) {
-      const [enrichedOpenRooms, { count: activeQuestionsCount }] = await Promise.all([
+      const [enrichedOpenRooms, { count: activeQuestionsCount }, openSnakeRoomsRes] = await Promise.all([
         getVisibleLiveRoomsForActor(sb, actor, { includePowerConfig: true, limit: 24 }),
         sb
           .from('play_question_bank')
           .select('id', { count: 'exact', head: true })
           .eq('is_active', true),
+        sb
+          .from('play_snake_rooms')
+          .select('*')
+          .in('status', ['waiting', 'playing'])
+          .order('created_at', { ascending: false })
+          .limit(20)
+          .then((r: any) => r, () => ({ data: [] })),
       ])
 
-      const sidebarCounts = await getPlaySidebarBadgeCounts(sb, actor, {
-        cfg,
-        visibleRooms: enrichedOpenRooms,
-      })
+      const [sidebarCounts, openSnakeRooms] = await Promise.all([
+        getPlaySidebarBadgeCounts(sb, actor, {
+          cfg,
+          visibleRooms: enrichedOpenRooms,
+        }),
+        pruneAndEnrichSnakeRooms(sb, openSnakeRoomsRes?.data || []),
+      ])
 
       const res = NextResponse.json(
         {
@@ -93,6 +116,7 @@ export async function GET(request: Request) {
           newlyUnlockedAchievementIds: [],
           recentDuels: [],
           openRooms: enrichedOpenRooms,
+          openSnakeRooms,
           sidebarCounts,
         },
         { headers: NO_CACHE_HEADERS }
@@ -119,24 +143,27 @@ export async function GET(request: Request) {
     }
 
     const baseProfile = await ensurePlayProfile(actor)
-    await ensurePlayCatalogSeeded(sb)
 
     const achMult = getEffectiveRewardMultipliers(cfg, 'achievements')
     const missionMult = getEffectiveRewardMultipliers(cfg, 'missions')
 
     const [
       achResult,
-      { data: missions },
+      missions,
       { data: recentDuels },
       openRooms,
       passivesMap,
+      snakeStats,
+      quizStats,
+      snakeCosmeticsRes,
+      openSnakeRoomsRes,
     ] = await Promise.all([
       syncAndEvaluateAchievements(sb, actor.playerId, {
         readOnly: actor.isGuardianReadOnly || Boolean(actor.isMirrorSession),
         achievementMultipliers: achMult,
         prefetchedProfile: baseProfile,
       }),
-      sb.from('play_missions').select('*').eq('is_active', true),
+      getCachedMissionsCatalog(sb),
       sb
         .from('play_duels')
         .select('*')
@@ -148,9 +175,27 @@ export async function GET(request: Request) {
         passivePowersEnabled: cfg.rules.passivePowersEnabled,
         maxActive: cfg.rules.maxActivePassivePowers,
       }),
+      getPlayerSnakeStats(sb, actor.playerId),
+      getPlayerQuizStats(sb, actor.playerId, baseProfile),
+      loadSnakeCosmeticsSafe(sb, actor.playerId, baseProfile),
+      sb
+        .from('play_snake_rooms')
+        .select('*')
+        .in('status', ['waiting', 'playing'])
+        .order('created_at', { ascending: false })
+        .limit(24)
+        .then((r: any) => r, () => ({ data: [] })),
     ])
 
     const studentMissions = achResult.studentMissions || []
+    const rotatedCatalog = selectActiveMissionsForPeriod(missions || [])
+    const rotatedIdSet = new Set(rotatedCatalog.map((m: any) => m.id))
+    const visibleMissionsCatalog = (missions || []).filter((m: any) => {
+      if (rotatedIdSet.has(m.id)) return true
+      const pKey = getPeriodKey(m.type)
+      return studentMissions.some((sm: any) => sm.mission_id === m.id && sm.period_key === pKey)
+    })
+
     const baseOrAchProfile = achResult.updatedProfile || baseProfile
     const profile = {
       ...baseOrAchProfile,
@@ -159,34 +204,57 @@ export async function GET(request: Request) {
         cfg.rules.maxEquippedStickers
       ),
       equipped_passive_powers: passivesMap.get(actor.playerId) || [],
+      selected_snake_skin_id: snakeCosmeticsRes.cosmetics.skinId,
+      selected_snake_head_id: snakeCosmeticsRes.cosmetics.headId,
+      selected_snake_hat_id: snakeCosmeticsRes.cosmetics.hatId,
+      selected_snake_trail_id: snakeCosmeticsRes.cosmetics.trailId,
+      snake_unlocked_cosmetics: snakeCosmeticsRes.unlockedCosmetics,
     }
-    const sidebarCounts = await getPlaySidebarBadgeCounts(sb, actor, {
-      cfg,
-      visibleRooms: openRooms,
-      missions: missions || [],
-      studentMissions,
-    })
+    const [sidebarCounts, allSnakeRooms] = await Promise.all([
+      getPlaySidebarBadgeCounts(sb, actor, {
+        cfg,
+        visibleRooms: openRooms,
+        missions: visibleMissionsCatalog,
+        studentMissions,
+      }),
+      pruneAndEnrichSnakeRooms(sb, openSnakeRoomsRes?.data || []),
+    ])
+    const openSnakeRooms = allSnakeRooms.filter(r => isSnakeRoomVisibleToActor(r, actor))
 
-    const activeMissions = (missions || []).map((m: any) => {
+    const activeMissions = visibleMissionsCatalog.map((m: any) => {
       const pKey = getPeriodKey(m.type)
       const prog = studentMissions.find(
         (sm: any) => sm.mission_id === m.id && sm.period_key === pKey
       )
+      const mState = getMissionProgressState({
+        current_count: prog?.current_count,
+        target_count: m.target_count,
+        completed_at: prog?.completed_at,
+        claimed_at: prog?.claimed_at,
+      })
       return {
         ...m,
+        game_id: inferPlayCatalogGameId(m),
+        difficulty_tier: getMissionDifficultyTier(m),
         base_reward_xp: Number(m.reward_xp || 0),
         base_reward_coins: Number(m.reward_coins || 0),
         reward_xp: applyRewardMultiplier(Number(m.reward_xp || 0), missionMult.xpMultiplier),
         reward_coins: applyRewardMultiplier(Number(m.reward_coins || 0), missionMult.coinsMultiplier),
-        current_count: prog?.current_count || 0,
-        completed_at: prog?.completed_at || null,
+        current_count: mState.rawCurrent,
+        completed_at: mState.completed ? (prog?.completed_at || null) : null,
         claimed_at: prog?.claimed_at || null,
         period_key: pKey,
       }
     })
 
     const levelProgress = getLevelProgress(profile.xp || 0)
-    const tierInfo = getTierByWins(profile.duel_wins || 0)
+    const totalCompetitiveWins = getTotalCompetitiveWins(profile.duel_wins, snakeStats.wins)
+    const tierInfo = {
+      ...getTierByWins(totalCompetitiveWins),
+      totalWins: totalCompetitiveWins,
+      quizWins: Number(profile.duel_wins || 0),
+      snakeWins: Number(snakeStats.wins || 0),
+    }
 
     const res = NextResponse.json(
       {
@@ -200,6 +268,23 @@ export async function GET(request: Request) {
         newlyUnlockedAchievementIds: achResult.newlyUnlockedIds,
         recentDuels: recentDuels || [],
         openRooms,
+        openSnakeRooms,
+        snakeStats,
+        snakeCosmetics: snakeCosmeticsRes.cosmetics,
+        snakeUnlockedCosmetics: snakeCosmeticsRes.unlockedCosmetics,
+        quizStats: {
+          matchesPlayed: Math.max(Number(profile.duels_played || 0), quizStats.matchesPlayed),
+          competitiveMatches: quizStats.competitiveMatches,
+          wins: Math.max(Number(profile.duel_wins || 0), quizStats.wins),
+          losses: quizStats.losses,
+          draws: quizStats.draws,
+          xpEarned: quizStats.xpEarned,
+          correctTotal: quizStats.correctTotal,
+          questionsTotal: quizStats.questionsTotal,
+          accuracyPct: quizStats.accuracyPct,
+          bestScore: quizStats.bestScore,
+          winRate: quizStats.winRatePct,
+        },
         sidebarCounts,
       },
       { headers: NO_CACHE_HEADERS }
