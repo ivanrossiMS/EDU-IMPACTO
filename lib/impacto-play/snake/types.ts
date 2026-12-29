@@ -703,7 +703,7 @@ export interface SnakeLobbyState {
 
 export type SnakeBotDifficulty = 'easy' | 'medium' | 'hard'
 
-export const DEFAULT_SNAKE_BOT_DIFFICULTY: SnakeBotDifficulty = 'medium'
+export const DEFAULT_SNAKE_BOT_DIFFICULTY: SnakeBotDifficulty = 'easy'
 
 export interface SnakeBotDifficultyDef {
   id: SnakeBotDifficulty
@@ -744,8 +744,9 @@ export function normalizeSnakeBotDifficulty(raw?: unknown): SnakeBotDifficulty {
     .toLowerCase()
     .trim()
   if (val === 'easy' || val === 'facil') return 'easy'
+  if (val === 'medium' || val === 'medio') return 'medium'
   if (val === 'hard' || val === 'dificil') return 'hard'
-  return 'medium'
+  return DEFAULT_SNAKE_BOT_DIFFICULTY
 }
 
 export interface SnakeRoomConfig {

@@ -21,9 +21,9 @@ export const SNAKE_DUEL_WORLD_RADIUS = 2000
 export function getWorldRadiusForMode(mode: SnakeGameMode): number {
   return mode === 'duelo_1v1' ? SNAKE_DUEL_WORLD_RADIUS : SNAKE_WORLD_RADIUS
 }
-export const SNAKE_BASE_SPEED = 3.09375
-export const SNAKE_TURBO_SPEED = 5.56875
-export const SNAKE_PAD_BOOST_SPEED = 8.7
+export const SNAKE_BASE_SPEED = 2.165625
+export const SNAKE_TURBO_SPEED = 3.898125
+export const SNAKE_PAD_BOOST_SPEED = 6.09
 export const SNAKE_TURN_RATE = 0.148
 
 export function normalizeSnakeAngle(angle: number): number {
