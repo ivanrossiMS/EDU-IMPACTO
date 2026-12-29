@@ -7,7 +7,7 @@ import { requireStaff, resolveUserRole } from '@/lib/server/authGuard'
 import { sendAgendaPushNotification, getComentariosComunicadosConfig } from '@/lib/server/agendaNotifications'
 import { getResponsavelIdsForTargets, getStudentTargetsForComunicados, checkResponsavelRelationship, cleanEntityPrefix } from '@/lib/server/notificationHelper'
 import { deleteStorageFilesByUrls } from '@/lib/upload/storageServer'
-import { isAlunoCursandoTurma, getAlunoTodasTurmasEGruposComHistorico, canStudentReceiveTurmaContent, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils'
+import { isAlunoCursandoTurma, getAlunoTodasTurmasEGruposComHistorico, getAlunoVinculosComPeriodo, canStudentReceiveTurmaContent, canStudentViewComunicado, resolveTurmaForGrupo } from '@/lib/studentTurmaUtils'
 import { formatFriendlyStudentName } from '@/lib/studentNameHelper'
 import { getCachedTurmasAndGrupos, getCachedEquipes, getCachedSystemUsers } from '@/lib/server/turmasGruposCache'
 import { sanitizeAutorizacaoForViewer } from '@/lib/autorizacoes/autorizacaoUtils'
@@ -256,6 +256,12 @@ export async function GET(request: Request) {
   // ── Resolução paralela de turma, grupos, vínculo IDOR e data de acesso ────
   let resolvedTurmas: string[] = [];
   if (turmaId) resolvedTurmas.push(turmaId);
+  const queryTurmaNamesSet = new Set<string>();
+  const queryTurmaIdsSet = new Set<string>();
+  const queryYearTodosSet = new Set<string>();
+  const studentCustomGroupNames = new Set<string>();
+  const studentCustomGroupIds = new Set<string>();
+  const studentGroupsIds: string[] = [];
   let studentGroups: string[] = [];
   const isAdminScopeRequest = (scopeParam === 'admin' || scopeParam === 'true') && isAdmin;
   // Só consulta getLoggedUserAccessStartDate quando NÃO há alunoId (pois quando há alunoId, a data vem do próprio aluno)
@@ -268,7 +274,7 @@ export async function GET(request: Request) {
     // Busca validação IDOR, dados do aluno e turmas/grupos em PARALELO (economiza 1 roundtrip inteiro ao banco)
     const [isOwner, alunoRes, { allTurmas, allGrupos }] = await Promise.all([
       isFamilyOrStudent ? checkResponsavelRelationship(checkId, alunoId, user.email) : Promise.resolve(true),
-      supabase.from('alunos').select('id, turma, created_at, dados').eq('id', alunoId).maybeSingle(),
+      supabase.from('alunos').select('id, turma, created_at, updated_at, dados').eq('id', alunoId).maybeSingle(),
       getCachedTurmasAndGrupos()
     ]);
 
@@ -281,6 +287,15 @@ export async function GET(request: Request) {
     allTurmasForFilter = allTurmas;
 
     if (alunoData) {
+      const vinculos = getAlunoVinculosComPeriodo(alunoData, undefined, allTurmas);
+      vinculos.forEach(v => {
+        if (v.turmaNome) queryTurmaNamesSet.add(String(v.turmaNome).trim());
+        if (v.turmaId) queryTurmaIdsSet.add(String(v.turmaId).trim());
+        if (v.anoLetivo && /^\d{4}$/.test(String(v.anoLetivo).trim())) {
+          queryYearTodosSet.add(String(v.anoLetivo).trim());
+        }
+      });
+
       // 1. Resolver todas as turmas que o aluno está cursando ou já cursou (histórico completo)
       const todasTurmasEGrupos = getAlunoTodasTurmasEGruposComHistorico(alunoData, allTurmas, allGrupos);
       todasTurmasEGrupos.forEach(item => {
@@ -290,15 +305,43 @@ export async function GET(request: Request) {
       });
 
       allTurmas.forEach((t: any) => {
-        if (isAlunoCursandoTurma(alunoData, t, t.ano)) {
-          if (t.nome && !resolvedTurmas.includes(t.nome)) resolvedTurmas.push(t.nome);
-          if (t.id && !resolvedTurmas.includes(String(t.id))) resolvedTurmas.push(String(t.id));
-          if (t.codigo && !resolvedTurmas.includes(String(t.codigo))) resolvedTurmas.push(String(t.codigo));
+        if (isAlunoCursandoTurma(alunoData, t, t.ano, allTurmas)) {
+          if (t.nome) {
+            if (!resolvedTurmas.includes(t.nome)) resolvedTurmas.push(t.nome);
+            queryTurmaNamesSet.add(String(t.nome).trim());
+          }
+          if (t.id != null) {
+            const tIdStr = String(t.id).trim();
+            if (!resolvedTurmas.includes(tIdStr)) resolvedTurmas.push(tIdStr);
+            queryTurmaIdsSet.add(tIdStr);
+          }
+          if (t.codigo) {
+            const tCodStr = String(t.codigo).trim();
+            if (!resolvedTurmas.includes(tCodStr)) resolvedTurmas.push(tCodStr);
+            queryTurmaIdsSet.add(tCodStr);
+          }
+          if (t.ano && /^\d{4}$/.test(String(t.ano).trim())) {
+            queryYearTodosSet.add(String(t.ano).trim());
+          }
         }
       });
 
-      if (alunoData.turma && !resolvedTurmas.includes(alunoData.turma)) {
-        resolvedTurmas.push(alunoData.turma);
+      // Também incluir nomes/IDs das turmas históricas cadastradas em allTurmas (para compatibilidade com nome legado)
+      vinculos.forEach(v => {
+        if (!v.turmaId) return;
+        const tObj = allTurmas.find((t: any) => t && (String(t.id) === String(v.turmaId) || (t.codigo && String(t.codigo) === String(v.turmaId))));
+        if (tObj) {
+          if (tObj.nome) queryTurmaNamesSet.add(String(tObj.nome).trim());
+          if (tObj.id != null) queryTurmaIdsSet.add(String(tObj.id).trim());
+          if (tObj.codigo) queryTurmaIdsSet.add(String(tObj.codigo).trim());
+        }
+      });
+
+      if (alunoData.turma) {
+        const rawTurmaStr = String(alunoData.turma).trim();
+        if (!resolvedTurmas.includes(rawTurmaStr)) resolvedTurmas.push(rawTurmaStr);
+        queryTurmaIdsSet.add(rawTurmaStr);
+        queryTurmaNamesSet.add(rawTurmaStr);
       }
 
       // 2. Resolver data de acesso inicial do aluno na instituição (o mais antigo entre matrícula, criação e vínculos)
@@ -306,7 +349,7 @@ export async function GET(request: Request) {
       const hist = (alunoData as any).historicoTurmas || alunoData.dados?.historicoTurmas;
       if (Array.isArray(hist) && hist.length > 0) {
         hist.forEach((h: any) => {
-          const hStart = h.dataInicio || h.dataEntrada || h.created_at;
+          const hStart = h.dataInicio || h.dataEntrada || h.dataIngresso || h.created_at;
           if (hStart) {
             if (!earliestDateStr || new Date(hStart).getTime() < new Date(earliestDateStr).getTime()) {
               earliestDateStr = hStart;
@@ -324,19 +367,49 @@ export async function GET(request: Request) {
         accessStartDate = null;
       }
 
-      // 3. Resolver grupos do aluno em agenda_grupos
+      // 3. Resolver grupos do aluno em agenda_grupos (distinguindo grupos personalizados de grupos sincronizados de turmas)
       const cleanId = alunoId.replace(/^(a_|_ALU)/, '');
+      const studentYears = new Set(vinculos.map(v => String(v.anoLetivo || '').trim()).filter(Boolean));
       allGrupos.forEach((g: any) => {
-        const gAlunosIds = g.alunosIds || g.dados?.alunosIds || [];
-        const isMember = gAlunosIds.some((aId: string) => String(aId).replace(/^(a_|_ALU)/, '') === cleanId);
+        let gAlunosIds = g.alunosIds || g.dados?.alunosIds || [];
+        if (typeof gAlunosIds === 'string') {
+          try { gAlunosIds = JSON.parse(gAlunosIds); } catch { gAlunosIds = []; }
+        }
+        const isMember = (Array.isArray(gAlunosIds) ? gAlunosIds : []).some(
+          (aId: any) => String(aId).replace(/^(a_|_ALU)/, '') === cleanId
+        );
 
+        const gSyncRaw = String(g.dados?.syncId || g.syncId || '').trim();
+        const isSyncedGroup = Boolean(gSyncRaw || String(g.id || '').startsWith('sync-'));
         const gTurmaRef = resolveTurmaForGrupo(g, allTurmas);
-        const isCursandoGrupo = gTurmaRef ? isAlunoCursandoTurma(alunoData, gTurmaRef, g.dados?.ano || g.ano || gTurmaRef.ano, allTurmas) : false;
+        const gAno = String(g.dados?.ano || g.ano || gTurmaRef?.ano || '').trim();
+        const isCursandoGrupo = gTurmaRef ? isAlunoCursandoTurma(alunoData, gTurmaRef, gAno || undefined, allTurmas) : false;
+        const isHistoricalSyncedGroup = Boolean(
+          (isSyncedGroup || gTurmaRef) &&
+          vinculos.some(v =>
+            (gSyncRaw && (gSyncRaw === `sync-${v.turmaId}` || gSyncRaw.replace(/^sync-/, '') === String(v.turmaId))) ||
+            (gTurmaRef && String(gTurmaRef.id) === String(v.turmaId))
+          )
+        );
 
-        if (isMember || isCursandoGrupo) {
-          const gNome = g.nome || g.dados?.nome;
+        const gNome = g.nome || g.dados?.nome;
+        const gIdStr = g.id != null ? String(g.id).trim() : '';
+
+        // Grupo personalizado (não vinculado a uma turma acadêmica)
+        if (isMember && !isSyncedGroup && !gTurmaRef) {
+          const yearOk = !gAno || studentYears.size === 0 || studentYears.has(gAno);
+          if (yearOk) {
+            if (gNome) studentCustomGroupNames.add(String(gNome).trim());
+            if (gIdStr) studentCustomGroupIds.add(gIdStr);
+          }
+        }
+
+        if (isMember || isCursandoGrupo || isHistoricalSyncedGroup) {
           if (gNome && !studentGroups.includes(gNome)) {
             studentGroups.push(gNome);
+          }
+          if (gIdStr && !studentGroupsIds.includes(gIdStr)) {
+            studentGroupsIds.push(gIdStr);
           }
         }
       });
@@ -353,36 +426,298 @@ export async function GET(request: Request) {
 
   // Evita COUNT(*) exato em toda a tabela no feed infinito de alunos/colaboradores (só calcula count exato no painel Admin)
   const needsExactCount = isAdminScopeRequest || searchParams.get('include_count') === 'true';
-  let query = needsExactCount
-    ? supabase.from('comunicados').select('*', { count: 'exact' })
-    : supabase.from('comunicados').select('*');
 
-  if (accessStartDate) {
-    const cappedMs = Math.min(accessStartDate.getTime(), Date.now());
-    const adjustedStartDate = new Date(cappedMs - 60000); // 1 min buffer para clock skew
-    query = query.gte('data', adjustedStartDate.toISOString());
-  }
-  
-  if (turmaId || alunoId) {
-    const conditions = [`destino.eq.todos`];
-    const uniqueTurmas = Array.from(new Set(resolvedTurmas.filter(Boolean)));
-    uniqueTurmas.forEach(tName => {
-      conditions.push(`dados->turmas.cs.["${tName}"]`);
-    });
-    
-    studentGroups.forEach(gNome => {
-      conditions.push(`dados->grupos.cs.["${gNome}"]`);
-    });
-    if (alunoId) {
-      conditions.push(`dados->alunosIds.cs.["${alunoId}"]`);
-      conditions.push(`dados->alunosIds.cs.["a_${alunoId}"]`);
-      conditions.push(`dados->alunosIds.cs.["_ALU${alunoId}"]`);
+  const dateParam = searchParams.get('date') || searchParams.get('data_dia');
+  const commentedIdsForFilter = temComentariosParam === 'true' ? await resolveCommentedComunicadoIds() : null;
+
+  const applyCommonQueryFilters = (q: any) => {
+    if (accessStartDate) {
+      const cappedMs = Math.min(accessStartDate.getTime(), Date.now());
+      const adjustedStartDate = new Date(cappedMs - 60000); // 1 min buffer para clock skew
+      q = q.gte('data', adjustedStartDate.toISOString());
     }
-    query = query.or(conditions.join(','));
-  } else if ((scopeParam === 'admin' || scopeParam === 'true') && isAdmin) {
-    // Escopo Administrativo Geral (/agenda-digital/admin/comunicados):
-    // Administradores Master / Direção visualizam todos os comunicados da instituição para fins de gestão/auditoria.
-  } else if (!isFamilyOrStudent) {
+
+    if (sinceParam) {
+      q = q.gt('created_at', sinceParam);
+    }
+
+    // Filtros adicionais: autor, cargo, status, busca
+    if (autorParam || autorIdParam) {
+      const authorConds: string[] = [];
+      if (autorIdParam) {
+        const cleanId = String(autorIdParam).replace(/[^a-zA-Z0-9_-]/g, '').trim();
+        if (cleanId) {
+          authorConds.push(`dados->>autorId.eq."${cleanId}"`);
+          authorConds.push(`dados->>autorId.eq."f_${cleanId}"`);
+        }
+      }
+      if (autorParam) {
+        const cleanName = autorParam.trim().replace(/["\\]/g, '');
+        if (cleanName) {
+          authorConds.push(`autor.ilike."%${cleanName}%"`);
+        }
+      }
+      if (authorConds.length > 0) {
+        q = q.or(authorConds.join(','));
+      }
+    }
+
+    if (cargoParam && cargoParam.trim()) {
+      const cleanCargo = cargoParam.trim().replace(/["\\]/g, '');
+      if (cleanCargo) {
+        q = q.ilike('dados->>autorCargo', `%${cleanCargo}%`);
+      }
+    }
+
+    if (statusParam && statusParam.trim()) {
+      const s = statusParam.trim().toLowerCase();
+      if (s === 'enviado') {
+        q = q.or('dados->>status.eq.enviado,dados->>status.is.null');
+      } else if (s === 'agendado') {
+        q = q.eq('dados->>status', 'agendado');
+      } else if (s === 'rascunho') {
+        q = q.eq('dados->>status', 'rascunho');
+      }
+    }
+
+    if (searchParam && searchParam.trim()) {
+      const s = searchParam.trim().replace(/[%_",()\\]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (s) {
+        q = q.or(`titulo.ilike.%${s}%,texto.ilike.%${s}%,dados->>conteudo.ilike.%${s}%`);
+      }
+    }
+
+    if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam.trim())) {
+      const dStr = dateParam.trim();
+      const startRange = `${dStr}T00:00:00.000Z`;
+      const nextDay = new Date(`${dStr}T12:00:00Z`);
+      nextDay.setDate(nextDay.getDate() + 1);
+      const yNext = nextDay.getFullYear();
+      const mNext = String(nextDay.getMonth() + 1).padStart(2, '0');
+      const dNext = String(nextDay.getDate()).padStart(2, '0');
+      const endRange = `${yNext}-${mNext}-${dNext}T04:59:59.999Z`;
+      q = q.gte('data', startRange).lte('data', endRange);
+    }
+
+    if (tipoParam === 'relatorio' || filtroRelatorioParam === 'true') {
+      q = q.or('id.like.AD-COM-REL-%,dados->>tipo.eq.relatorio,titulo.ilike.%relat%');
+    }
+
+    if (commentedIdsForFilter !== null) {
+      if (commentedIdsForFilter.length > 0) {
+        q = q.in('id', commentedIdsForFilter);
+      } else {
+        q = q.eq('id', '__nenhum_comunicado_com_comentario__');
+      }
+    }
+
+    return q;
+  };
+
+  let data: any[] | null = null;
+  let error: any = null;
+  let count: number | null = null;
+  let hasMoreForClient: boolean | null = null;
+
+  if (alunoId && !idParam) {
+    const cleanAlunoId = String(alunoId).replace(/^(a_|_ALU)/, '').trim();
+    const esc = (v: string) => v.replace(/["\\]/g, '');
+
+    const nonRelConditionsSet = new Set<string>([
+      'destino.eq.todos',
+      'dados->turmas.cs.["Todos"]',
+      'dados->turmas.cs.["todos"]',
+      'dados->turmas.cs.["TODOS"]',
+      'dados->turmas.cs.["Toda a escola"]',
+      'dados->turmas.cs.["Toda a Escola"]',
+    ]);
+
+    queryYearTodosSet.forEach(anoStr => {
+      nonRelConditionsSet.add(`dados->turmas.cs.["TODOS:${esc(anoStr)}"]`);
+      nonRelConditionsSet.add(`dados->turmas.cs.["todos:${esc(anoStr)}"]`);
+    });
+
+    queryTurmaNamesSet.forEach(tName => {
+      if (tName) nonRelConditionsSet.add(`dados->turmas.cs.["${esc(tName)}"]`);
+    });
+
+    queryTurmaIdsSet.forEach(tId => {
+      if (!tId) return;
+      const cleanTId = tId.replace(/^(?:t_|g_|sync-)+/i, '').trim();
+      nonRelConditionsSet.add(`dados->turmasIds.cs.["${esc(tId)}"]`);
+      if (cleanTId) {
+        nonRelConditionsSet.add(`dados->turmasIds.cs.["${esc(cleanTId)}"]`);
+        if (/^\d+$/.test(cleanTId)) {
+          nonRelConditionsSet.add(`dados->turmasIds.cs.["t_${cleanTId}"]`);
+        }
+      }
+      nonRelConditionsSet.add(`dados->turmas.cs.["${esc(tId)}"]`);
+    });
+
+    studentGroups.forEach(gNome => {
+      if (gNome) nonRelConditionsSet.add(`dados->grupos.cs.["${esc(gNome)}"]`);
+    });
+
+    studentGroupsIds.forEach(gId => {
+      if (!gId) return;
+      const cleanGId = gId.replace(/^(?:t_|g_|sync-)+/i, '').trim();
+      nonRelConditionsSet.add(`dados->gruposIds.cs.["${esc(gId)}"]`);
+      if (cleanGId) {
+        nonRelConditionsSet.add(`dados->gruposIds.cs.["${esc(cleanGId)}"]`);
+      }
+    });
+
+    if (cleanAlunoId) {
+      nonRelConditionsSet.add(`dados->alunosIds.cs.["${esc(cleanAlunoId)}"]`);
+      nonRelConditionsSet.add(`dados->alunosIds.cs.["a_${esc(cleanAlunoId)}"]`);
+      nonRelConditionsSet.add(`dados->alunosIds.cs.["_ALU${esc(cleanAlunoId)}"]`);
+    }
+
+    const nonRelOrFilter = Array.from(nonRelConditionsSet).join(',');
+    const metaSelect = 'id, data, destino, created_at, autor, turmas:dados->turmas, turmasIds:dados->turmasIds, grupos:dados->grupos, gruposIds:dados->gruposIds, alunosIds:dados->alunosIds, status:dados->>status, dataEnvio:dados->>dataEnvio, dados_destino:dados->>destino';
+
+    const fetchAllNonRelMeta = async () => {
+      const collected: any[] = [];
+      const batchSize = 1000;
+      for (let batchIdx = 0; batchIdx < 5; batchIdx++) {
+        let q = supabase
+          .from('comunicados')
+          .select(metaSelect)
+          .or(nonRelOrFilter)
+          .not('id', 'like', 'AD-COM-REL-COLAB-%')
+          .not('id', 'like', 'AD-COM-REL-TURMA-%')
+          .not('id', 'like', 'AD-COM-REL-STU-%')
+          .neq('destino', 'interno')
+          .neq('destino', 'funcionarios');
+        q = applyCommonQueryFilters(q);
+        q = q
+          .order('data', { ascending: false })
+          .order('id', { ascending: false })
+          .range(batchIdx * batchSize, (batchIdx + 1) * batchSize - 1);
+        const { data: batchData, error: batchErr } = await q;
+        if (batchErr) return { data: null, error: batchErr };
+        if (batchData && batchData.length > 0) collected.push(...batchData);
+        if (!batchData || batchData.length < batchSize) break;
+      }
+      return { data: collected, error: null };
+    };
+
+    const stuContainsQuery = applyCommonQueryFilters(
+      supabase
+        .from('comunicados')
+        .select(metaSelect)
+        .like('id', 'AD-COM-REL-STU-%')
+        .contains('dados', { alunosIds: [cleanAlunoId] })
+    )
+      .order('data', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1000);
+
+    const stuIdLikeQuery = applyCommonQueryFilters(
+      supabase
+        .from('comunicados')
+        .select('id, data, destino, created_at, autor, status:dados->>status, dataEnvio:dados->>dataEnvio, alunosIds:dados->alunosIds')
+        .like('id', `AD-COM-REL-STU-%-${cleanAlunoId}-%`)
+    )
+      .order('data', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1000);
+
+    const [nonRelRes, stuContainsRes, stuIdLikeRes] = await Promise.all([
+      fetchAllNonRelMeta(),
+      stuContainsQuery,
+      stuIdLikeQuery,
+    ]);
+
+    if (nonRelRes.error) {
+      error = nonRelRes.error;
+    } else if (stuContainsRes.error) {
+      error = stuContainsRes.error;
+    } else {
+      const mergedById = new Map<string, any>();
+      for (const row of (nonRelRes.data || [])) {
+        if (row?.id) mergedById.set(String(row.id), row);
+      }
+      for (const row of (stuContainsRes.data || [])) {
+        if (row?.id) mergedById.set(String(row.id), row);
+      }
+      for (const row of (stuIdLikeRes.data || [])) {
+        if (row?.id && !mergedById.has(String(row.id))) {
+          mergedById.set(String(row.id), row);
+        }
+      }
+
+      const sortedMeta = Array.from(mergedById.values()).sort((a, b) => {
+        const ta = a.data ? new Date(a.data).getTime() : 0;
+        const tb = b.data ? new Date(b.data).getTime() : 0;
+        if (tb !== ta) return tb - ta;
+        return String(b.id).localeCompare(String(a.id));
+      });
+
+      const allowDraftsOrScheduled = Boolean(statusParam && statusParam.trim().toLowerCase() !== 'enviado');
+      const validMeta = sortedMeta.filter(m =>
+        canStudentViewComunicado({
+          comunicado: m,
+          aluno: alunoDataForFilter,
+          cleanAlunoId,
+          turmasList: allTurmasForFilter,
+          studentCustomGroupNames,
+          studentCustomGroupIds,
+          allowDraftsOrScheduled,
+        })
+      );
+
+      const reqLimit = limitParam ? (parseInt(limitParam, 10) || 5) : 30;
+      const reqOffset = (limitParam && offsetParam) ? (parseInt(offsetParam, 10) || 0) : 0;
+
+      count = validMeta.length;
+      hasMoreForClient = validMeta.length > reqOffset + reqLimit;
+      const pageMeta = validMeta.slice(reqOffset, reqOffset + reqLimit);
+      const pageIds = pageMeta.map(m => String(m.id));
+
+      if (pageIds.length > 0) {
+        const fullRowsMap = new Map<string, any>();
+        const FETCH_CHUNK = 80;
+        for (let i = 0; i < pageIds.length; i += FETCH_CHUNK) {
+          const chunk = pageIds.slice(i, i + FETCH_CHUNK);
+          const { data: chunkRows, error: chunkErr } = await supabase
+            .from('comunicados')
+            .select('*')
+            .in('id', chunk);
+          if (chunkErr) {
+            error = chunkErr;
+            break;
+          }
+          for (const r of (chunkRows || [])) {
+            if (r?.id) fullRowsMap.set(String(r.id), r);
+          }
+        }
+        if (!error) {
+          data = pageIds.map(pid => fullRowsMap.get(pid)).filter(Boolean);
+        }
+      } else {
+        data = [];
+      }
+    }
+  } else {
+    let query = needsExactCount
+      ? supabase.from('comunicados').select('*', { count: 'exact' })
+      : supabase.from('comunicados').select('*');
+
+    if (turmaId) {
+      const conditions = [`destino.eq.todos`];
+      const uniqueTurmas = Array.from(new Set(resolvedTurmas.filter(Boolean)));
+      uniqueTurmas.forEach(tName => {
+        conditions.push(`dados->turmas.cs.["${tName}"]`);
+      });
+      studentGroups.forEach(gNome => {
+        conditions.push(`dados->grupos.cs.["${gNome}"]`);
+      });
+      query = query.or(conditions.join(','));
+    } else if ((scopeParam === 'admin' || scopeParam === 'true') && isAdmin) {
+      // Escopo Administrativo Geral (/agenda-digital/admin/comunicados):
+      // Administradores Master / Direção visualizam todos os comunicados da instituição para fins de gestão/auditoria.
+    } else if (!isFamilyOrStudent) {
     // Feed do Colaborador (inclui Administrador Master acessando a agenda de colaborador):
     // O Administrador Master não recebe tudo no feed; apenas o que foi MARCADO diretamente
     // (colaboradoresIds, funcionariosIds), o que ele próprio criou (autorId), seus grupos/turmas, ou destino === 'todos'.
@@ -529,12 +864,10 @@ export async function GET(request: Request) {
     query = query.or(Array.from(colaboradorConditionsSet).join(','));
   }
   
+  query = applyCommonQueryFilters(query);
+
   if (idParam) {
     query = query.eq('id', idParam);
-  }
-  
-  if (sinceParam) {
-    query = query.gt('created_at', sinceParam);
   }
 
   // Ocultar envios individuais de relatorios para admins e colaboradores no feed (eles veem apenas o resumo/pai)
@@ -550,84 +883,10 @@ export async function GET(request: Request) {
     query = query.neq('destino', 'funcionarios');
   }
 
-  // Filtros adicionais: autor, cargo, status, busca
-  if (autorParam || autorIdParam) {
-    const authorConds: string[] = [];
-    if (autorIdParam) {
-      const cleanId = String(autorIdParam).replace(/[^a-zA-Z0-9_-]/g, '').trim();
-      if (cleanId) {
-        authorConds.push(`dados->>autorId.eq."${cleanId}"`);
-        authorConds.push(`dados->>autorId.eq."f_${cleanId}"`);
-      }
-    }
-    if (autorParam) {
-      const cleanName = autorParam.trim().replace(/["\\]/g, '');
-      if (cleanName) {
-        authorConds.push(`autor.ilike."%${cleanName}%"`);
-      }
-    }
-    if (authorConds.length > 0) {
-      query = query.or(authorConds.join(','));
-    }
-  }
-
-  if (cargoParam && cargoParam.trim()) {
-    const cleanCargo = cargoParam.trim().replace(/["\\]/g, '');
-    if (cleanCargo) {
-      query = query.ilike('dados->>autorCargo', `%${cleanCargo}%`);
-    }
-  }
-
-  if (statusParam && statusParam.trim()) {
-    const s = statusParam.trim().toLowerCase();
-    if (s === 'enviado') {
-      query = query.or('dados->>status.eq.enviado,dados->>status.is.null');
-    } else if (s === 'agendado') {
-      query = query.eq('dados->>status', 'agendado');
-    } else if (s === 'rascunho') {
-      query = query.eq('dados->>status', 'rascunho');
-    }
-  }
-
-  if (searchParam && searchParam.trim()) {
-    const s = searchParam.trim().replace(/[%_",()\\]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (s) {
-      query = query.or(`titulo.ilike.%${s}%,texto.ilike.%${s}%,dados->>conteudo.ilike.%${s}%`);
-    }
-  }
-
-  const dateParam = searchParams.get('date') || searchParams.get('data_dia');
-  if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam.trim())) {
-    const dStr = dateParam.trim();
-    const startRange = `${dStr}T00:00:00.000Z`;
-    const nextDay = new Date(`${dStr}T12:00:00Z`);
-    nextDay.setDate(nextDay.getDate() + 1);
-    const yNext = nextDay.getFullYear();
-    const mNext = String(nextDay.getMonth() + 1).padStart(2, '0');
-    const dNext = String(nextDay.getDate()).padStart(2, '0');
-    const endRange = `${yNext}-${mNext}-${dNext}T04:59:59.999Z`;
-    query = query.gte('data', startRange).lte('data', endRange);
-  }
-
   // No escopo administrativo (/agenda-digital/admin/comunicados), ocultar cópias individuais de alunos (STU) do Feed
   // para que a paginação não seja consumida por cópias de alunos, preservando as cópias de resumo (COLAB / TURMA)
   if (scopeParam === 'admin' || scopeParam === 'true') {
     query = query.not('id', 'like', 'AD-COM-REL-STU-%');
-  }
-
-  // Filtro por relatórios: se tipo=relatorio ou filtro_relatorio=true
-  if (tipoParam === 'relatorio' || filtroRelatorioParam === 'true') {
-    query = query.or('id.like.AD-COM-REL-%,dados->>tipo.eq.relatorio,titulo.ilike.%relat%');
-  }
-
-  // Filtro por comentários/conversas
-  if (temComentariosParam === 'true') {
-    const allCommentedIds = await resolveCommentedComunicadoIds();
-    if (allCommentedIds.length > 0) {
-      query = query.in('id', allCommentedIds);
-    } else {
-      query = query.eq('id', '__nenhum_comunicado_com_comentario__');
-    }
   }
   
   query = query.order('data', { ascending: false }).order('id', { ascending: false });
@@ -640,58 +899,29 @@ export async function GET(request: Request) {
      query = query.limit(30);
   }
 
-  let { data, error, count } = await query;
+  const singleRes = await query;
+  data = singleRes.data;
+  error = singleRes.error;
+  count = singleRes.count;
+  }
+
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  // Blindagem rigorosa para comunicados do aluno:
-  // 1. Relatórios individuais (AD-COM-REL-STU-): apenas do próprio aluno
-  // 2. Comunicados direcionados a turmas/grupos: respeitar o período de matrícula (canStudentReceiveTurmaContent)
-  //    - Da turma anterior: o que o aluno recebeu enquanto esteve lá permanece visível.
-  //    - Da turma nova: apenas comunicados enviados a partir da entrada do aluno.
-  if (alunoId && data) {
-    const cleanCurrentAlunoId = String(alunoId).replace(/^(a_|_ALU)/, '');
-    data = data.filter((c: any) => {
-      const cId = String(c.id || '');
-      const cAlunos = [
-        ...(c.alunosIds || []),
-        ...(c.dados?.alunosIds || [])
-      ].map((id: any) => String(id).replace(/^(a_|_ALU)/, ''));
-
-      // Se for relatório individual, só exibe se for do próprio aluno
-      if (cId.startsWith('AD-COM-REL-STU-')) {
-        return cAlunos.includes(cleanCurrentAlunoId);
-      }
-
-      // Se o aluno foi marcado diretamente como destinatário do comunicado
-      if (cAlunos.includes(cleanCurrentAlunoId)) {
-        return true;
-      }
-
-      // Se for comunicado universal para toda a escola
-      if (c.destino === 'todos' || c.dados?.destino === 'todos') {
-        return true;
-      }
-
-      // Se foi enviado para turmas ou grupos específicos e temos os dados do aluno para validar período
-      if (alunoDataForFilter) {
-        const targetTurmasAndGroups = [
-          ...(c.turmas || []),
-          ...(c.dados?.turmas || []),
-          ...(c.grupos || []),
-          ...(c.dados?.grupos || [])
-        ].filter(Boolean);
-
-        if (targetTurmasAndGroups.length > 0) {
-          const cDate = c.data || c.dataEnvio || c.created_at || c.dados?.dataEnvio;
-          const canViewAny = targetTurmasAndGroups.some((tRef: any) => 
-            canStudentReceiveTurmaContent(alunoDataForFilter, tRef, cDate, allTurmasForFilter)
-          );
-          return canViewAny;
-        }
-      }
-
-      return true;
-    });
+  // Blindagem rigorosa para comunicados do aluno (quando consultado por ?id=...):
+  if (alunoId && idParam && data) {
+    const cleanCurrentAlunoId = String(alunoId).replace(/^(a_|_ALU)/, '').trim();
+    const allowDraftsOrScheduled = Boolean(statusParam && statusParam.trim().toLowerCase() !== 'enviado');
+    data = data.filter((c: any) =>
+      canStudentViewComunicado({
+        comunicado: c,
+        aluno: alunoDataForFilter,
+        cleanAlunoId: cleanCurrentAlunoId,
+        turmasList: allTurmasForFilter,
+        studentCustomGroupNames,
+        studentCustomGroupIds,
+        allowDraftsOrScheduled,
+      })
+    );
   }
 
   const itemIds = data ? data.map((d: any) => String(d.id)) : [];
@@ -1591,6 +1821,7 @@ export async function GET(request: Request) {
     headers: {
       'Cache-Control': 'private, max-age=5, stale-while-revalidate=15',
       'X-Total-Count': String(count ?? filtered.length),
+      ...(hasMoreForClient !== null ? { 'X-Has-More': hasMoreForClient ? 'true' : 'false' } : {}),
     },
   })
 }

@@ -80,6 +80,7 @@ interface SnakeMatchFinishCinematicProps {
   finalLeaderboard: SnakeFinalLeaderboardEntry[]
   teamStandings?: SnakeTeamStanding[]
   crateEligible?: boolean
+  crateChancePct?: number | null
   crateTier?: CrateTier | null
   crateClaimedReward?: CrateApiPayload | null
   onOpenCrate?: () => void
@@ -427,6 +428,7 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
   finalLeaderboard,
   teamStandings = [],
   crateEligible = false,
+  crateChancePct = null,
   crateTier = null,
   crateClaimedReward = null,
   onOpenCrate,
@@ -955,8 +957,11 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
 
           {!isReadOnly && !submittingFinish && rewardsLoaded && !crateEligible && (
             <div className="relative z-10 rounded-2xl border border-white/10 bg-slate-900/60 px-3.5 py-2.5 flex items-center justify-center gap-2 text-[11px] font-bold text-slate-300">
-              <span aria-hidden="true">🔒</span>
-              <span>Caixa de Recompensa exclusiva para o vencedor da partida.</span>
+              <span aria-hidden="true">🎲</span>
+              <span>
+                Caixa de Recompensa não sorteada nesta partida
+                {typeof crateChancePct === 'number' ? ` (${crateChancePct}% de chance)` : ''}. Continue jogando!
+              </span>
             </div>
           )}
 

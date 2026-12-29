@@ -1325,10 +1325,16 @@ export default function AlunosPage() {
 
     setFormData(prev => {
       const newHist = [...prev.historicoTurmas]
+      const prevEntry = newHist[editingMatriculaIndex] || {}
+      const ingressoChanged = matriculaModalData.dataIngresso && matriculaModalData.dataIngresso !== prevEntry.dataIngresso
+      const syncedDataInicio = ingressoChanged && /^\d{4}-\d{2}-\d{2}/.test(String(matriculaModalData.dataIngresso))
+        ? new Date(`${String(matriculaModalData.dataIngresso).slice(0, 10)}T00:00:00.000Z`).toISOString()
+        : prevEntry.dataInicio
       newHist[editingMatriculaIndex] = {
-        ...newHist[editingMatriculaIndex],
+        ...prevEntry,
         ...matriculaModalData,
-        status: matriculaModalData.situacao || newHist[editingMatriculaIndex].status || 'Cursando',
+        ...(syncedDataInicio ? { dataInicio: syncedDataInicio } : {}),
+        status: matriculaModalData.situacao || prevEntry.status || 'Cursando',
         updatedAt: new Date().toISOString()
       }
       return { ...prev, historicoTurmas: newHist }
@@ -2265,12 +2271,14 @@ export default function AlunosPage() {
           const tObj = todasTurmas.find((t: any) => String(t.id) === String(h.serieTurma || h.turma || aluno.turma));
           const resolvedSerie = h.serie || aluno.serie || aluno.dados?.serie || tObj?.serie || tObj?.dados?.serie || '';
           const resolvedSegmento = h.segmento || aluno.segmento || aluno.dados?.segmento || tObj?.segmento || tObj?.dados?.segmento || '';
+          const hasExplicitIntegral = typeof h.isIntegralIntermediario === 'boolean' || Boolean(String(h.modalidade || '').trim()) || Boolean(String(h.turno || '').trim());
           const hIntegral = Boolean(
             h.isIntegralIntermediario === true || 
             String(h.modalidade || '').toUpperCase().includes('INTEGRAL') || 
             String(h.modalidade || '').toUpperCase().includes('INTERMEDI') ||
             String(h.turno || '').toUpperCase().includes('INTEGRAL') ||
-            String(h.turno || '').toUpperCase().includes('INTERMEDI')
+            String(h.turno || '').toUpperCase().includes('INTERMEDI') ||
+            (!hasExplicitIntegral && rawList.length === 1 && isIntegralFallback)
           );
           return {
             ...h,

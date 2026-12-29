@@ -3,12 +3,14 @@ import assert from 'node:assert/strict'
 import {
   buildTurmaPostgrestOrClauses,
   canStudentReceiveTurmaContent,
+  canStudentViewComunicado,
   canStudentViewMomento,
   doesBirthdayCandidateMatchUltimaTurma,
   getAlunoNomesUltimaTurma,
   getAlunoTodasTurmasEGrupos,
   getAlunoTodasTurmasEGruposComHistorico,
   getAlunoTurmasEGruposUltimaVinculacao,
+  getAlunoVinculosComPeriodo,
   isAlunoCursandoTurma,
   isCalendarEventVisibleToStudent,
   isTurmaIntegral,
@@ -786,6 +788,214 @@ test('Calendário e Aniversariantes: exibir e filtrar apenas pela última turma 
     assert.equal(
       doesBirthdayCandidateMatchUltimaTurma({ id: '5004', turmasIds: ['106'], gruposIds: [], anoLetivo: '2026', turma: '106', turmaNome: '6º ANO A - MATUTINO' }, aluno4697, turmas, grupos),
       false
+    )
+  })
+})
+
+test('Comunicados: preservação do histórico após mudança de ano letivo e turma', async (t) => {
+  const turmas = [
+    { id: '6188', nome: '4º ANO A - MATUTINO', codigo: '6188', ano: 2026, serie: '4º ANO', turno: 'Matutino', dados: { segmento: 'Ensino Fundamental I' } },
+    { id: '4389', nome: '4º ANO A - MATUTINO', codigo: '4389', ano: 2027, serie: '4º ANO', turno: 'Matutino', dados: { segmento: 'Ensino Fundamental I' } },
+    { id: '2493', nome: '4º ANO D - INTEGRAL/INTERMEDIÁRIO', codigo: '2493', ano: 2026, serie: '4º ANO', turno: 'Integral/Intermediário', dados: { segmento: 'Ensino Fundamental I' } },
+    { id: '3675', nome: '6º ANO A - MATUTINO', codigo: '3675', ano: 2026, serie: '6º Ano', turno: 'Matutino', dados: { segmento: 'Ensino Fundamental II' } },
+    { id: '9457', nome: '6º ANO A - MATUTINO', codigo: '9457', ano: 2027, serie: '6º Ano', turno: 'Matutino', dados: { segmento: 'Ensino Fundamental II' } },
+    { id: '1503', nome: '1ª SÉRIE - ENSINO MÉDIO', codigo: '1503', ano: 2027, serie: '1ª Série', turno: 'Matutino', dados: { segmento: 'Ensino Médio' } },
+    { id: '9424', nome: '1ª SÉRIE - ENSINO MÉDIO', codigo: '9424', ano: 2026, serie: '1ª Série', turno: 'Matutino', dados: { segmento: 'Ensino Médio' } },
+  ]
+
+  // Cenário real: aluna com created_at em maio/2026, vínculo 2026 com HIST id de agosto/2026 sem dataInicio,
+  // e mudança para 6º ANO A (2027) em 22/12/2026 com isIntegralIntermediario=true apenas em 2027.
+  const cecilia = {
+    id: '4697',
+    nome: 'Cecília Graziela Marinho Fonseca',
+    status: 'matriculado',
+    turma: '9457',
+    created_at: '2026-05-17T19:51:55.030103+00:00',
+    dados: {
+      anoLetivo: '2027',
+      isIntegralIntermediario: true,
+      historicoTurmas: [
+        {
+          id: 'HIST-1797977453171',
+          serie: '1ª Série',
+          status: 'Anterior',
+          dataFim: '2026-12-22T22:10:54.171Z',
+          turmaId: '1503',
+          segmento: 'Ensino Médio',
+          anoLetivo: '2027',
+          dataSaida: '2026-12-22T22:10:54.171Z',
+          dataInicio: '2026-05-17T19:51:55.030103+00:00',
+          modalidade: 'INTEGRAL/INTERMEDIÁRIO',
+          serieTurma: '1503',
+          isIntegralIntermediario: true,
+        },
+        {
+          id: 'HIST-1785960304601-3hsi', // timestamp de 05/08/2026 (migração) sem dataInicio explícita
+          serie: '4º ANO',
+          status: 'Anterior',
+          dataFim: '2026-12-22T22:06:56.552Z',
+          segmento: 'Ensino Fundamental I',
+          anoLetivo: '2026',
+          dataSaida: '2026-12-22T22:06:56.552Z',
+          modalidade: '',
+          serieTurma: '6188',
+          isIntegralIntermediario: false,
+        },
+        {
+          id: 'HIST-1797977195638',
+          serie: '6º Ano',
+          status: 'Cursando',
+          dataFim: null,
+          segmento: 'Ensino Fundamental II',
+          anoLetivo: '2027',
+          dataSaida: null,
+          dataInicio: '2026-12-22T22:06:56.552Z',
+          modalidade: 'INTEGRAL/INTERMEDIÁRIO',
+          serieTurma: '9457',
+          isIntegralIntermediario: true,
+        },
+      ],
+    },
+  }
+
+  await t.test('getAlunoVinculosComPeriodo usa created_at quando vínculo inicial não tem dataInicio e ID HIST é posterior', () => {
+    const vinculos = getAlunoVinculosComPeriodo(cecilia, undefined, turmas)
+    const v4Ano = vinculos.find(v => v.turmaId === '6188')
+    assert.ok(v4Ano)
+    assert.equal(v4Ano.dataInicio, '2026-05-17T19:51:55.030Z')
+    assert.equal(v4Ano.dataFim, '2026-12-22T22:06:56.552Z')
+  })
+
+  await t.test('isAlunoCursandoTurma não vaza isIntegralIntermediario de 2027 para vínculo 2026 explicitamente false', () => {
+    assert.equal(isAlunoCursandoTurma(cecilia, turmas[0], 2026, turmas), true)
+    assert.equal(isAlunoCursandoTurma(cecilia, turmas[2], 2026, turmas), false)
+  })
+
+  await t.test('canStudentViewComunicado mantém comunicados da turma anterior (inclusive antes do timestamp HIST) e bloqueia homônimas de 2026', () => {
+    // Comunicado da turma anterior em junho/2026 (antes do HIST-1785960304601 de agosto/2026, depois do created_at de maio/2026)
+    const com4AnoJunho = {
+      id: 'COM-4ANO-JUN',
+      data: '2026-06-15T14:00:00.000Z',
+      destino: 'selecionados',
+      turmas: ['4º ANO A - MATUTINO'],
+      turmasIds: [],
+      status: 'enviado',
+    }
+    assert.equal(
+      canStudentViewComunicado({ comunicado: com4AnoJunho, aluno: cecilia, cleanAlunoId: '4697', turmasList: turmas }),
+      true
+    )
+
+    // Comunicado da turma anterior em novembro/2026
+    const com4AnoNov = {
+      id: 'COM-4ANO-NOV',
+      data: '2026-11-12T18:39:51.434Z',
+      destino: 'selecionados',
+      turmas: ['4º ANO A - MATUTINO'],
+      turmasIds: [],
+      status: 'enviado',
+    }
+    assert.equal(
+      canStudentViewComunicado({ comunicado: com4AnoNov, aluno: cecilia, cleanAlunoId: '4697', turmasList: turmas }),
+      true
+    )
+
+    // Comunicado legado de 6º ANO A em 2026 (turma homônima do ano anterior que ela NÃO cursou)
+    const com6Ano2026 = {
+      id: 'COM-6ANO-2026',
+      data: '2026-12-11T20:48:03.291Z',
+      destino: 'selecionados',
+      turmas: ['6º ANO A - MATUTINO'],
+      turmasIds: [],
+      status: 'enviado',
+    }
+    assert.equal(
+      canStudentViewComunicado({ comunicado: com6Ano2026, aluno: cecilia, cleanAlunoId: '4697', turmasList: turmas }),
+      false
+    )
+
+    // Comunicado de dezembro/2026 direcionado explicitamente à nova turma de 2027 (turmasIds: ['9457']) após entrada em 22/12
+    const com6Ano2027PosEntrada = {
+      id: 'COM-6ANO-2027-NEW',
+      data: '2026-12-23T14:00:00.000Z',
+      destino: 'selecionados',
+      turmas: ['6º ANO A - MATUTINO'],
+      turmasIds: ['9457'],
+      status: 'enviado',
+    }
+    assert.equal(
+      canStudentViewComunicado({ comunicado: com6Ano2027PosEntrada, aluno: cecilia, cleanAlunoId: '4697', turmasList: turmas }),
+      true
+    )
+
+    // Relatório individual STU da própria aluna vs de outro aluno
+    assert.equal(
+      canStudentViewComunicado({
+        comunicado: { id: 'AD-COM-REL-STU-1790115098531-4697-qt557', data: '2026-09-22T22:11:38Z', alunosIds: ['4697'], status: 'enviado' },
+        aluno: cecilia,
+        cleanAlunoId: '4697',
+        turmasList: turmas,
+      }),
+      true
+    )
+    assert.equal(
+      canStudentViewComunicado({
+        comunicado: { id: 'AD-COM-REL-STU-1790115098531-9999-abcde', data: '2026-09-22T22:11:38Z', alunosIds: ['9999'], status: 'enviado' },
+        aluno: cecilia,
+        cleanAlunoId: '4697',
+        turmasList: turmas,
+      }),
+      false
+    )
+
+    // Grupo personalizado (ex: Ballet) em que a aluna participa
+    assert.equal(
+      canStudentViewComunicado({
+        comunicado: { id: 'COM-BALLET', data: '2026-10-10T12:00:00Z', destino: 'selecionados', grupos: ['Ballet'], status: 'enviado' },
+        aluno: cecilia,
+        cleanAlunoId: '4697',
+        turmasList: turmas,
+        studentCustomGroupNames: ['Ballet'],
+      }),
+      true
+    )
+
+    // Rascunho/agendado e interno continuam ocultos para aluno/família
+    assert.equal(
+      canStudentViewComunicado({
+        comunicado: { id: 'COM-DRAFT', data: '2026-11-10T12:00:00Z', destino: 'todos', status: 'rascunho' },
+        aluno: cecilia,
+        cleanAlunoId: '4697',
+        turmasList: turmas,
+      }),
+      false
+    )
+    assert.equal(
+      canStudentViewComunicado({
+        comunicado: { id: 'COM-INTERNO', data: '2026-11-10T12:00:00Z', destino: 'interno', status: 'enviado' },
+        aluno: cecilia,
+        cleanAlunoId: '4697',
+        turmasList: turmas,
+      }),
+      false
+    )
+  })
+
+  await t.test('canStudentReceiveTurmaContent preserva histórico mesmo quando entrada anterior não possui dataFim', () => {
+    const alunoSemDataFim = {
+      id: '777',
+      turma: '9457',
+      created_at: '2026-02-01T10:00:00.000Z',
+      dados: {
+        historicoTurmas: [
+          { serieTurma: '6188', anoLetivo: '2026', status: 'Anterior', dataInicio: '2026-02-01T10:00:00.000Z' },
+          { serieTurma: '9457', anoLetivo: '2027', status: 'Cursando', dataInicio: '2026-12-26T10:00:00.000Z' },
+        ],
+      },
+    }
+    assert.equal(
+      canStudentReceiveTurmaContent(alunoSemDataFim, '4º ANO A - MATUTINO', '2026-09-15T12:00:00.000Z', turmas),
+      true
     )
   })
 })

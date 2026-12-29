@@ -16,9 +16,13 @@ import { resolveRoomWinners } from '../lib/impacto-play/roomHistory.ts'
 import { PLAY_AVATAR_CATALOG_SEEDS } from '../lib/impacto-play/avatarCatalogSeed.ts'
 import { PASSIVE_POWER_IDS } from '../lib/impacto-play/passivePowers.ts'
 import {
+  DEFAULT_CRATE_DROP_CHANCE_PCT,
   createDefaultImpactoPlayConfig,
   getCrateRewardMultipliers,
+  normalizeImpactoPlayConfig,
+  buildPublicPlayConfigSummary,
 } from '../lib/impacto-play/playConfig.ts'
+import { resolveOrRollCrateDrop } from '../lib/impacto-play/rewardCrateServer.ts'
 
 const ALL_CATALOG_IDS = new Set(PLAY_AVATAR_CATALOG_SEEDS.map(i => i.id))
 const ALL_PASSIVE_IDS = new Set(PASSIVE_POWER_IDS)
@@ -386,36 +390,143 @@ test('resolveRoomWinners identifies exclusive 1v1/classroom winners, 2v2 winning
   assert.equal(res2v2Draw.teamSummary?.winningTeam, 'draw')
 })
 
-test('Quiz and Snake server/UI files enforce win-only reward crates while preserving Pirate passive crate', () => {
+test('rewardCrateChancePct defaults to 20%, clamps between 0 and 100, and exposes summary', () => {
+  const def = createDefaultImpactoPlayConfig()
+  assert.equal(DEFAULT_CRATE_DROP_CHANCE_PCT, 20)
+  assert.equal(def.rewardCrateChancePct, 20)
+  assert.equal(buildPublicPlayConfigSummary(def, false).rewardCrateChancePct, 20)
+
+  const clampedLow = normalizeImpactoPlayConfig({ rewardCrateChancePct: -35 })
+  assert.equal(clampedLow.rewardCrateChancePct, 0)
+
+  const clampedHigh = normalizeImpactoPlayConfig({ rewardCrateChancePct: 180 })
+  assert.equal(clampedHigh.rewardCrateChancePct, 100)
+
+  const custom = normalizeImpactoPlayConfig({ rewardCrateChancePct: 37.6 })
+  assert.equal(custom.rewardCrateChancePct, 38)
+})
+
+test('resolveOrRollCrateDrop rolls idempotently per player and match for 0%, 100%, and persisted rolls', async () => {
+  const store = new Map()
+  const makeMockSb = () => ({
+    from: () => ({
+      select: () => ({
+        in: async (_col, keys) => ({
+          data: keys
+            .filter(k => store.has(k))
+            .map(k => ({ chave: k, valor: store.get(k) })),
+        }),
+        eq: (_col, key) => ({
+          maybeSingle: async () => ({
+            data: store.has(key) ? { valor: store.get(key) } : null,
+          }),
+        }),
+      }),
+      insert: async row => {
+        if (store.has(row.chave)) {
+          return { error: { message: 'duplicate' } }
+        }
+        store.set(row.chave, row.valor)
+        return { error: null }
+      },
+    }),
+  })
+  const sb = makeMockSb()
+
+  const never = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p1',
+    source: 'solo',
+    matchId: 'm0',
+    chancePct: 0,
+  })
+  assert.equal(never.eligible, false)
+  assert.equal(never.chancePct, 0)
+  assert.equal(never.alreadyRolled, false)
+
+  // Subsequent check preserves persisted false even if config later becomes 100%
+  const persistedFalse = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p1',
+    source: 'solo',
+    matchId: 'm0',
+    chancePct: 100,
+  })
+  assert.equal(persistedFalse.eligible, false)
+  assert.equal(persistedFalse.alreadyRolled, true)
+
+  const always = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p1',
+    source: 'duel',
+    matchId: 'm100',
+    chancePct: 100,
+  })
+  assert.equal(always.eligible, true)
+  assert.equal(always.chancePct, 100)
+
+  // Legacy/already-claimed crate always counts as eligible
+  store.set('play_crate:p1:arena:m_claimed', { winner: { id: 'xp-common-50' } })
+  const claimed = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p1',
+    source: 'arena',
+    matchId: 'm_claimed',
+    chancePct: 0,
+  })
+  assert.equal(claimed.eligible, true)
+  assert.equal(claimed.alreadyClaimed, true)
+})
+
+test('Quiz, Snake, and Admin settings enforce % crate drops on any match while preserving Pirate passive crate', () => {
   const read = rel => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8')
 
   const crateApi = read('app/api/impacto-play/reward-crate/route.ts')
-  assert.match(crateApi, /isSoloCrateVictory\(correctCount, totalQuestions\)/)
-  assert.match(crateApi, /duel\.winner_id !== actor\.playerId/)
-  assert.match(crateApi, /resolveRoomWinners\(sorted, room\.mode\)/)
-  assert.match(crateApi, /if \(!isWinner \|\| \(receipt && receipt\.crateEligible === false\)\)/)
+  assert.match(crateApi, /resolveOrRollCrateDrop\(/)
+  assert.doesNotMatch(crateApi, /duel\.winner_id !== actor\.playerId/)
+  assert.doesNotMatch(crateApi, /if \(!isSoloCrateVictory\(correctCount, totalQuestions\)\)/)
   assert.match(crateApi, /hasPirateTreasureUnlock\(sb, actor\.playerId, matchId\)/)
 
+  const soloAnswerApi = read('app/api/impacto-play/solo/answer/route.ts')
+  assert.match(soloAnswerApi, /resolveOrRollCrateDrop/)
+  assert.match(soloAnswerApi, /crateEligible:\s*crateDrop\.eligible/)
+
+  const duelApi = read('app/api/impacto-play/duels/[duelId]/route.ts')
+  assert.match(duelApi, /resolveOrRollCrateDrop/)
+  assert.match(duelApi, /crateEligible:\s*duelCrateDrop\?\.eligible/)
+
+  const roomApi = read('app/api/impacto-play/rooms/[roomId]/route.ts')
+  assert.match(roomApi, /resolveOrRollCrateDrop/)
+  assert.match(roomApi, /myCrateEligible/)
+
   const snakeStats = read('lib/impacto-play/snake/snakeStatsServer.ts')
-  assert.match(snakeStats, /const crateEligible = effectiveIsWinner/)
+  assert.match(snakeStats, /resolveOrRollCrateDrop/)
+  assert.match(snakeStats, /const crateEligible = crateDrop\.eligible/)
 
   const snakeFinishApi = read('app/api/impacto-play/snake/matches/finish/route.ts')
   assert.doesNotMatch(snakeFinishApi, /alreadyRecorded:\s*true[\s\S]*crateEligible:\s*true/)
+  assert.doesNotMatch(snakeFinishApi, /receiptVal\?\.crateEligible && receiptVal\?\.isWinner/)
 
   const snakeClient = read('components/impacto-play/snake/SnakeArenaClient.tsx')
   assert.match(snakeClient, /survivalEliminatedRankRef/)
   assert.match(snakeClient, /hasTeamDraw/)
   assert.match(snakeClient, /hasIndividualTopTie/)
+  assert.doesNotMatch(snakeClient, /isWinner:\s*isCrateEligible/)
 
   const snakeCinematic = read('components/impacto-play/snake/SnakeMatchFinishCinematic.tsx')
   assert.doesNotMatch(snakeCinematic, /Boolean\(summary\.isWinner\) \|\| (?:rank|summary\.finalRank) === 1/)
 
   const duelPage = read('app/impacto-play/duelos/[duelId]/page.tsx')
-  assert.match(duelPage, /isCompleted && won && !isReadOnly/)
+  assert.match(duelPage, /canClaimDuelCrate/)
 
   const arenaPage = read('app/impacto-play/arena/[roomId]/page.tsx')
   assert.match(arenaPage, /canClaimArenaCrate/)
+  assert.match(arenaPage, /roomCrateEligible/)
 
   const soloPage = read('app/impacto-play/solo/page.tsx')
-  assert.match(soloPage, /duelId && wonSolo/)
+  assert.match(soloPage, /canClaimSoloCrate/)
+
+  const economyTab = read('components/impacto-play/admin/EconomySettingsTab.tsx')
+  assert.match(economyTab, /rewardCrateChancePct/)
+  assert.match(economyTab, /play-crate-chance-slider/)
 })

@@ -809,4 +809,62 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   assert.match(rendererSrc, /SNAKE_POWER_RADII\.vampireBite/)
   assert.match(rendererSrc, /SNAKE_POWER_RADII\.magnet/)
   assert.match(rendererSrc, /FORA DA ZONA/)
+  assert.match(rendererSrc, /touchSteer\.alpha/)
+  assert.equal(arenaSrc.includes('joystickBaseRef'), false)
+  assert.equal(arenaSrc.includes('handleJoystickMove'), false)
+  assert.match(arenaSrc, /beginTouchSteer/)
+  assert.match(arenaSrc, /updateTouchSteer/)
+  assert.match(arenaSrc, /endTouchSteer/)
+  assert.match(arenaSrc, /computeDirectSteerAngle/)
+})
+
+test('IMPACTO Snake: controle direto por toque/deslize na tela (sem joystick) e flick preservado', async () => {
+  const {
+    TOUCH_STEER_HEAD_DEADZONE_PX,
+    beginTouchSteer,
+    computeDirectSteerAngle,
+    createTouchSteerState,
+    endTouchSteer,
+    stepTouchSteerVisual,
+    updateTouchSteer,
+  } = await import('../lib/impacto-play/snake/touchSteer.ts')
+
+  const steer = createTouchSteerState()
+  assert.equal(steer.active, false)
+  assert.equal(steer.pendingX, null)
+  assert.equal(steer.pendingY, null)
+
+  // Toque direto em qualquer posição da tela guia na direção relativa à cabeça da cobra
+  beginTouchSteer(steer, 7, 500, 300)
+  assert.equal(steer.active, true)
+  assert.equal(steer.pointerId, 7)
+  assert.equal(computeDirectSteerAngle(500, 300, 500, 300), null)
+  assert.equal(
+    computeDirectSteerAngle(500 + TOUCH_STEER_HEAD_DEADZONE_PX, 300, 500, 300),
+    null
+  )
+  assert.ok(Math.abs((computeDirectSteerAngle(500, 120, 500, 300) ?? 99) + Math.PI / 2) < 1e-6)
+
+  // Deslize contínuo atualiza a posição alvo em 360° sem âncora oculta
+  updateTouchSteer(steer, 260, 300) // esquerda (PI)
+  const leftAng = computeDirectSteerAngle(steer.knobX, steer.knobY, 500, 300)
+  assert.ok(leftAng !== null && Math.abs(Math.abs(leftAng) - Math.PI) < 1e-6)
+
+  updateTouchSteer(steer, 500, 480) // baixo (+PI/2)
+  const downAng = computeDirectSteerAngle(steer.knobX, steer.knobY, 500, 300)
+  assert.ok(downAng !== null && Math.abs(downAng - Math.PI / 2) < 1e-6)
+
+  // Visual fade-in / fade-out e toque rápido preservado via pendingX/pendingY após soltar
+  stepTouchSteerVisual(steer, 1)
+  assert.ok(steer.alpha > 0.25)
+  endTouchSteer(steer)
+  assert.equal(steer.active, false)
+  assert.equal(steer.pointerId, null)
+  assert.equal(steer.pendingX, 500)
+  assert.equal(steer.pendingY, 480)
+  for (let i = 0; i < 10; i++) stepTouchSteerVisual(steer, 1)
+  assert.equal(steer.alpha, 0)
+
+  const countdownSrc = readRepo('components/impacto-play/snake/SnakeStartCountdownCinematic.tsx')
+  assert.equal(countdownSrc.toLowerCase().includes('joystick'), false)
 })

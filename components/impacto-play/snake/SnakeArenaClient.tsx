@@ -98,6 +98,15 @@ import {
   getTrailParticleSpec,
   renderSnakeArena,
 } from '@/lib/impacto-play/snake/renderer'
+import {
+  beginTouchSteer,
+  computeDirectSteerAngle,
+  createTouchSteerState,
+  endTouchSteer,
+  stepTouchSteerVisual,
+  updateTouchSteer,
+  type TouchSteerState,
+} from '@/lib/impacto-play/snake/touchSteer'
 import { SnakeRealtimeBridge, type SnakeRemoteStatePacket } from '@/lib/impacto-play/snake/realtime'
 import { snakeSfx } from '@/lib/impacto-play/snake/soundEffects'
 import { isPlayMuted, setPlayMuted } from '@/lib/impacto-play/soundEffects'
@@ -256,6 +265,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 }) => {
   const router = useRouter()
   const { withPlayContext } = usePlayContextParams()
+  const arenaRootRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
@@ -327,6 +337,11 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   const [submittingFinish, setSubmittingFinish] = useState(false)
   const [startingPlayAgain, setStartingPlayAgain] = useState(false)
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
+  const leaveConfirmRef = useRef(false)
+  const [showTouchHint, setShowTouchHint] = useState(false)
+  const touchHintShownRef = useRef(false)
+  const touchHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const turboPointerIdRef = useRef<number | null>(null)
   const [mobileLeaderboardExpanded, setMobileLeaderboardExpanded] = useState(false)
   const [finalLeaderboard, setFinalLeaderboard] = useState<SnakeFinalLeaderboardEntry[]>([])
   const [finalTeamStandings, setFinalTeamStandings] = useState<SnakeTeamStanding[]>([])
@@ -342,6 +357,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     summary: SnakeMatchResultSummary
     unlockedAchievements: CelebratedAchievement[]
     crateEligible?: boolean
+    crateChancePct?: number | null
     crateTier?: CrateTier | null
     crateMatchId?: string
   } | null>(null)
@@ -374,8 +390,45 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const crateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const crateAutoOpenedRef = useRef(false)
-  const joystickBaseRef = useRef<HTMLDivElement | null>(null)
-  const [joyOffset, setJoyOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+
+  const dismissTouchHint = useCallback(() => {
+    if (touchHintTimerRef.current) {
+      clearTimeout(touchHintTimerRef.current)
+      touchHintTimerRef.current = null
+    }
+    setShowTouchHint(false)
+  }, [])
+
+  useEffect(() => {
+    leaveConfirmRef.current = leaveConfirmOpen
+    if (leaveConfirmOpen && worldRef.current) {
+      endTouchSteer(worldRef.current.touchSteer)
+      worldRef.current.turboRequested = false
+      turboPointerIdRef.current = null
+    }
+  }, [leaveConfirmOpen])
+
+  useEffect(() => {
+    if (introCountdownActive || matchFinished || player.isStaffSpectator || touchHintShownRef.current) {
+      return
+    }
+    const isTouchCapable =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)')?.matches || navigator.maxTouchPoints > 0)
+    if (!isTouchCapable) return
+    touchHintShownRef.current = true
+    setShowTouchHint(true)
+    touchHintTimerRef.current = setTimeout(() => {
+      setShowTouchHint(false)
+      touchHintTimerRef.current = null
+    }, 4200)
+    return () => {
+      if (touchHintTimerRef.current) {
+        clearTimeout(touchHintTimerRef.current)
+        touchHintTimerRef.current = null
+      }
+    }
+  }, [introCountdownActive, matchFinished, player.isStaffSpectator])
 
   const mutedToggle = useCallback(() => {
     const next = !isPlayMuted()
@@ -451,6 +504,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     pointerActive: boolean
     pointerScreenX: number
     pointerScreenY: number
+    touchSteer: TouchSteerState
     turboRequested: boolean
     turboEnergy: number
     turboCooldownTicks: number
@@ -513,6 +567,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       world.finished = true
       world.turboRequested = false
       world.pointerActive = false
+      endTouchSteer(world.touchSteer)
+      turboPointerIdRef.current = null
       world.localSnake.boost = false
       if (rafIdRef.current) {
         cancelAnimationFrame(rafIdRef.current)
@@ -683,10 +739,17 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             ? json.newlyUnlockedAchievementDetails
             : []
           const isCrateEligible = Boolean(json?.crateEligible)
+          const resolvedCrateChancePct =
+            typeof json?.crateChancePct === 'number' ? json.crateChancePct : null
           const resolvedCrateTier = (json?.crateTier as CrateTier | null) || null
           const resolvedCrateMatchId = String(json?.crateMatchId || room.id)
 
-          const effectiveSummary = res.ok ? { ...summary, isWinner: isCrateEligible } : summary
+          const effectiveSummary = res.ok
+            ? {
+                ...summary,
+                isWinner: typeof json?.isWinner === 'boolean' ? json.isWinner : summary.isWinner,
+              }
+            : summary
 
           setFinishResult({
             xpAwarded: Number(json?.xpAwarded || 0),
@@ -697,6 +760,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             summary: effectiveSummary,
             unlockedAchievements: details,
             crateEligible: isCrateEligible,
+            crateChancePct: resolvedCrateChancePct,
             crateTier: resolvedCrateTier,
             crateMatchId: resolvedCrateMatchId,
           })
@@ -776,6 +840,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       world.finished = true
       world.turboRequested = false
       world.pointerActive = false
+      endTouchSteer(world.touchSteer)
+      turboPointerIdRef.current = null
     }
     if (rafIdRef.current) {
       cancelAnimationFrame(rafIdRef.current)
@@ -1427,6 +1493,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       pointerActive: false,
       pointerScreenX: window.innerWidth * 0.7,
       pointerScreenY: window.innerHeight * 0.5,
+      touchSteer: createTouchSteerState(),
       turboRequested: false,
       turboEnergy: 100,
       turboCooldownTicks: 0,
@@ -1912,25 +1979,92 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       }
     }
 
-    const onMouseMove = (e: MouseEvent) => {
+    const arenaRoot = arenaRootRef.current
+
+    const onPointerDown = (e: PointerEvent) => {
       const w = worldRef.current
+      if (!w || w.finished || introCountdownRef.current || leaveConfirmRef.current) return
+      const targetEl = e.target instanceof Element ? e.target : null
+      if (targetEl?.closest('button, a, input, select, textarea, dialog, [role="dialog"], [role="button"]')) {
+        return
+      }
+
+      if (e.pointerType === 'mouse') {
+        w.pointerActive = true
+        w.pointerScreenX = e.clientX
+        w.pointerScreenY = e.clientY
+        if (!player.isStaffSpectator && (e.button === 0 || e.button === 2)) {
+          w.turboRequested = true
+        }
+        return
+      }
+
+      if (player.isStaffSpectator) return
+      // Keep primary steering finger uninterrupted if a second stray touch hits the arena
+      if (w.touchSteer.active && w.touchSteer.pointerId !== null && w.touchSteer.pointerId !== e.pointerId) {
+        return
+      }
+      w.pointerActive = false
+      beginTouchSteer(w.touchSteer, e.pointerId, e.clientX, e.clientY)
+      dismissTouchHint()
+      try {
+        arenaRoot?.setPointerCapture(e.pointerId)
+      } catch {
+        // Ignore synthetic/unsupported pointer capture errors
+      }
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      const w = worldRef.current
+      if (!w || w.finished) return
+
+      if (e.pointerType === 'mouse') {
+        if (w.touchSteer.active || leaveConfirmRef.current) return
+        w.pointerActive = true
+        w.pointerScreenX = e.clientX
+        w.pointerScreenY = e.clientY
+        return
+      }
+
+      if (!w.touchSteer.active || w.touchSteer.pointerId !== e.pointerId) return
+      updateTouchSteer(w.touchSteer, e.clientX, e.clientY)
+    }
+
+    const onPointerUpOrCancel = (e: PointerEvent) => {
+      const w = worldRef.current
+      if (turboPointerIdRef.current !== null && e.pointerId === turboPointerIdRef.current) {
+        turboPointerIdRef.current = null
+        if (w) w.turboRequested = false
+      }
       if (!w) return
-      w.pointerActive = true
-      w.pointerScreenX = e.clientX
-      w.pointerScreenY = e.clientY
+      if (e.pointerType === 'mouse') {
+        w.turboRequested = false
+        return
+      }
+      if (w.touchSteer.pointerId === e.pointerId) {
+        endTouchSteer(w.touchSteer)
+        try {
+          if (arenaRoot?.hasPointerCapture?.(e.pointerId)) {
+            arenaRoot.releasePointerCapture(e.pointerId)
+          }
+        } catch {
+          // Ignore release errors when pointer already ended
+        }
+      }
     }
-    const onMouseDown = (e: MouseEvent) => {
+
+    const onWindowBlurOrHidden = () => {
+      if (document.visibilityState === 'visible' && document.hasFocus()) return
       const w = worldRef.current
-      if (!w || introCountdownRef.current) return
-      if (e.button === 0 || e.button === 2) w.turboRequested = true
+      turboPointerIdRef.current = null
+      if (!w) return
+      w.turboRequested = false
+      endTouchSteer(w.touchSteer)
     }
-    const onMouseUp = () => {
-      const w = worldRef.current
-      if (w) w.turboRequested = false
-    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       const w = worldRef.current
-      if (!w || w.finished || introCountdownRef.current) return
+      if (!w || w.finished || introCountdownRef.current || leaveConfirmRef.current) return
       if (e.code === 'Space' || e.key === 'Shift' || e.key === 'w' || e.key === 'W') {
         w.turboRequested = true
       }
@@ -1943,9 +2077,13 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       }
     }
 
-    canvas.addEventListener('mousemove', onMouseMove)
-    canvas.addEventListener('mousedown', onMouseDown)
-    window.addEventListener('mouseup', onMouseUp)
+    const pointerDownTarget: HTMLElement = arenaRoot || canvas
+    pointerDownTarget.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointermove', onPointerMove, { passive: true })
+    window.addEventListener('pointerup', onPointerUpOrCancel)
+    window.addEventListener('pointercancel', onPointerUpOrCancel)
+    window.addEventListener('blur', onWindowBlurOrHidden)
+    document.addEventListener('visibilitychange', onWindowBlurOrHidden)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
 
@@ -2249,12 +2387,40 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       w.turboCooldownTicks = turboRes.cooldownTicks
       w.localSnake.boost = turboRes.isBoosting
 
-      // Local mouse angle (skipped briefly during wall rebound so bounce completes cleanly)
-      if (w.pointerActive && w.localSnake.alive && (w.localSnake.wallBounceTicks || 0) === 0) {
-        const dx = w.pointerScreenX - window.innerWidth / 2
-        const dy = w.pointerScreenY - window.innerHeight / 2
-        if (Math.hypot(dx, dy) > 12) {
-          w.localSnake.targetAngle = Math.atan2(dy, dx)
+      // Local steering angle toward touch/mouse position relative to the snake head on screen
+      // (skipped briefly during wall rebound so bounce completes cleanly)
+      if (w.localSnake.alive && (w.localSnake.wallBounceTicks || 0) === 0) {
+        const snakeScreenX = window.innerWidth / 2 + (w.localSnake.x - w.camX) * w.camZoom
+        const snakeScreenY = window.innerHeight / 2 + (w.localSnake.y - w.camY) * w.camZoom
+        if (w.touchSteer.active) {
+          const ang = computeDirectSteerAngle(
+            w.touchSteer.knobX,
+            w.touchSteer.knobY,
+            snakeScreenX,
+            snakeScreenY
+          )
+          if (ang !== null) w.localSnake.targetAngle = ang
+          w.touchSteer.pendingX = null
+          w.touchSteer.pendingY = null
+        } else if (w.touchSteer.pendingX !== null && w.touchSteer.pendingY !== null) {
+          const ang = computeDirectSteerAngle(
+            w.touchSteer.pendingX,
+            w.touchSteer.pendingY,
+            snakeScreenX,
+            snakeScreenY
+          )
+          if (ang !== null) w.localSnake.targetAngle = ang
+          w.touchSteer.pendingX = null
+          w.touchSteer.pendingY = null
+        } else if (w.pointerActive) {
+          const ang = computeDirectSteerAngle(
+            w.pointerScreenX,
+            w.pointerScreenY,
+            snakeScreenX,
+            snakeScreenY,
+            12
+          )
+          if (ang !== null) w.localSnake.targetAngle = ang
         }
       }
 
@@ -3550,6 +3716,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
       const w = worldRef.current
       if (w) {
+        stepTouchSteerVisual(w.touchSteer, elapsed / FIXED_STEP_MS)
         renderSnakeArena({
           ctx,
           miniCtx,
@@ -3588,6 +3755,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           screenParticles: w.screenParticles,
           localBoosting: w.localSnake.boost,
           showRivalCompass: room.mode === 'duelo_1v1',
+          touchSteer: w.touchSteer,
         })
       }
 
@@ -3605,9 +3773,12 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = 0
       }
-      canvas.removeEventListener('mousemove', onMouseMove)
-      canvas.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('mouseup', onMouseUp)
+      pointerDownTarget.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUpOrCancel)
+      window.removeEventListener('pointercancel', onPointerUpOrCancel)
+      window.removeEventListener('blur', onWindowBlurOrHidden)
+      document.removeEventListener('visibilitychange', onWindowBlurOrHidden)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('resize', resize)
@@ -3615,29 +3786,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
       if (crateTimerRef.current) clearTimeout(crateTimerRef.current)
+      if (touchHintTimerRef.current) clearTimeout(touchHintTimerRef.current)
     }
-  }, [activatePowerNow, botDifficulty, botProfile, cosmetics, finalizeMatch, matchDurationSec, modeMeta.friendlyFireOff, modeMeta.teamBased, player, powerPool, pushKillFeed, pushToast, room, triggerEventFlash])
-
-  // Virtual Joystick pointer handlers
-  const handleJoystickMove = (clientX: number, clientY: number) => {
-    const el = joystickBaseRef.current
-    const w = worldRef.current
-    if (!el || !w) return
-    const rect = el.getBoundingClientRect()
-    const cx = rect.left + rect.width / 2
-    const cy = rect.top + rect.height / 2
-    const dx = clientX - cx
-    const dy = clientY - cy
-    const maxR = 42
-    const dist = Math.hypot(dx, dy)
-    const clamped = Math.min(maxR, dist)
-    const ang = Math.atan2(dy, dx)
-    setJoyOffset({ x: Math.cos(ang) * clamped, y: Math.sin(ang) * clamped })
-    if (dist > 6) {
-      w.pointerActive = false
-      w.localSnake.targetAngle = ang
-    }
-  }
+  }, [activatePowerNow, botDifficulty, botProfile, cosmetics, dismissTouchHint, finalizeMatch, matchDurationSec, modeMeta.friendlyFireOff, modeMeta.teamBased, player, powerPool, pushKillFeed, pushToast, room, triggerEventFlash])
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60)
@@ -3691,9 +3842,11 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
   return (
     <div
+      ref={arenaRootRef}
+      style={!matchFinished ? { WebkitUserSelect: 'none', WebkitTouchCallout: 'none' } : undefined}
       className={cn(
         'relative w-full h-[100dvh] overflow-hidden bg-slate-950 select-none',
-        matchFinished ? 'touch-auto' : 'touch-none'
+        matchFinished ? 'touch-auto' : 'touch-none overscroll-none'
       )}
     >
       {/* Main 60FPS Arena Canvas */}
@@ -4126,27 +4279,20 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         </div>
       </div>
 
-      {/* Bottom-Left: Touch Analog Joystick */}
-      {!player.isStaffSpectator && !introCountdownActive && (
-        <div
-          ref={joystickBaseRef}
-          onPointerDown={e => {
-            ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-            handleJoystickMove(e.clientX, e.clientY)
-          }}
-          onPointerMove={e => {
-            if (e.buttons > 0) handleJoystickMove(e.clientX, e.clientY)
-          }}
-          onPointerUp={() => setJoyOffset({ x: 0, y: 0 })}
-          onPointerCancel={() => setJoyOffset({ x: 0, y: 0 })}
-          className="fixed bottom-[max(1rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] left-[max(1rem,env(safe-area-inset-left,0px))] md:bottom-5 md:left-5 z-30 w-24 h-24 rounded-full bg-slate-950/45 border border-white/15 backdrop-blur-md flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
-        >
-          <div
-            className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-400 to-indigo-500 shadow-[0_0_20px_rgba(34,211,238,0.5)] border border-white/40 transition-transform duration-75"
-            style={{ transform: `translate(${joyOffset.x}px, ${joyOffset.y}px)` }}
-          />
-        </div>
-      )}
+      {/* Ephemeral First-Touch Slide Hint (auto-dismisses on first touch or after 4.2s) */}
+      <AnimatePresence>
+        {showTouchHint && !player.isStaffSpectator && !introCountdownActive && !matchFinished && hudState.alive && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.22 }}
+            className="pointer-events-none fixed bottom-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+0.85rem))] left-1/2 -translate-x-1/2 z-20 rounded-full bg-slate-950/80 border border-cyan-400/35 px-3.5 py-1.5 text-[11px] font-bold text-cyan-100 backdrop-blur-md shadow-[0_8px_24px_rgba(2,6,23,0.75)] whitespace-nowrap"
+          >
+            👆 Toque ou deslize na tela para guiar
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Bottom-Right: Strategic Turbo Button with 6s Cooldown Ring */}
       {!player.isStaffSpectator && !matchFinished && !introCountdownActive && (
@@ -4158,23 +4304,44 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                 ? `Turbo em recarga (${hudState.turboCooldownSec} segundos)`
                 : 'Ativar turbo'
             }
-            disabled={turboOverheated && hudState.activePower !== 'turbo'}
-            onPointerDown={() => {
+            aria-disabled={turboOverheated && hudState.activePower !== 'turbo'}
+            onClick={e => {
+              if (turboOverheated && hudState.activePower !== 'turbo') e.preventDefault()
+            }}
+            onPointerDown={e => {
+              e.stopPropagation()
+              if (turboOverheated && hudState.activePower !== 'turbo') return
+              turboPointerIdRef.current = e.pointerId
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId)
+              } catch {
+                // Ignore unsupported pointer capture
+              }
               if (worldRef.current) worldRef.current.turboRequested = true
             }}
-            onPointerUp={() => {
-              if (worldRef.current) worldRef.current.turboRequested = false
+            onPointerUp={e => {
+              e.stopPropagation()
+              if (turboPointerIdRef.current === null || turboPointerIdRef.current === e.pointerId) {
+                turboPointerIdRef.current = null
+                if (worldRef.current) worldRef.current.turboRequested = false
+              }
             }}
-            onPointerLeave={() => {
-              if (worldRef.current) worldRef.current.turboRequested = false
+            onPointerCancel={e => {
+              if (turboPointerIdRef.current === null || turboPointerIdRef.current === e.pointerId) {
+                turboPointerIdRef.current = null
+                if (worldRef.current) worldRef.current.turboRequested = false
+              }
             }}
-            onPointerCancel={() => {
-              if (worldRef.current) worldRef.current.turboRequested = false
+            onLostPointerCapture={e => {
+              if (turboPointerIdRef.current === e.pointerId) {
+                turboPointerIdRef.current = null
+                if (worldRef.current) worldRef.current.turboRequested = false
+              }
             }}
             className={cn(
               'relative w-20 h-20 rounded-full flex flex-col items-center justify-center shadow-2xl cursor-pointer touch-none select-none transition-transform active:scale-95',
               turboOverheated && hudState.activePower !== 'turbo'
-                ? 'bg-slate-900/90 border border-rose-400/50 cursor-not-allowed'
+                ? 'bg-slate-900/90 border border-rose-400/50 cursor-not-allowed opacity-85'
                 : hudState.isBoosting
                   ? 'bg-cyan-500/35 border border-cyan-300 shadow-[0_0_32px_rgba(34,211,238,0.65)] scale-105'
                   : 'bg-slate-950/82 border border-cyan-400/45 hover:bg-slate-900'
@@ -4320,6 +4487,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           finalLeaderboard={finalLeaderboard}
           teamStandings={finalTeamStandings}
           crateEligible={Boolean(finishResult?.crateEligible)}
+          crateChancePct={finishResult?.crateChancePct ?? null}
           crateTier={finishResult?.crateTier || null}
           crateClaimedReward={crateClaimedPayload}
           onOpenCrate={() => {

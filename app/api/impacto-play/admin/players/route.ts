@@ -329,6 +329,11 @@ export async function POST(request: Request) {
           .delete()
           .like('chave', `play_crate:${playerId}:%`)
           .then(() => undefined, () => undefined),
+        sb
+          .from('configuracoes')
+          .delete()
+          .like('chave', `play_crate_roll:${playerId}:%`)
+          .then(() => undefined, () => undefined),
       ])
 
       // 2. Re-vincular apenas os itens iniciais gratuitos que ainda existam no catálogo

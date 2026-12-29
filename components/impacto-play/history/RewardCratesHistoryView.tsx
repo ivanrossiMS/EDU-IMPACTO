@@ -241,7 +241,7 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
           <div className="space-y-1 max-w-md mx-auto">
             <h3 className="text-lg font-black text-white play-display">Nenhuma caixa aberta ainda</h3>
             <p className="text-xs sm:text-sm text-slate-300">
-              Vença partidas nos Duelos, Arena Ao Vivo, Snake ou atinja ≥ 70% no Treino Solo para girar a roleta e colecionar Capivaras, Stickers, Fundos, Molduras, Poderes Passivos, XP e Moedas!
+              Jogue partidas no Treino Solo, Duelos, Arena Ao Vivo ou Snake — cada partida concluída tem chance de sortear uma Caixa de Recompensa para colecionar Capivaras, Stickers, Fundos, Molduras, Poderes Passivos, XP e Moedas!
             </p>
           </div>
           {!effectiveReadOnly && (

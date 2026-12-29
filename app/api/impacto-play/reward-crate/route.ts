@@ -6,12 +6,11 @@ import {
   buildRouletteStrip,
   CRATE_TIER_META,
   evaluateCrateTier,
-  isSoloCrateVictory,
   rollCrateReward,
-  SOLO_CRATE_WIN_MIN_ACCURACY_PCT,
   type CrateMatchOutcome,
   type CrateSourceMode,
 } from '@/lib/impacto-play/rewardCrate'
+import { makeCrateClaimKey, resolveOrRollCrateDrop } from '@/lib/impacto-play/rewardCrateServer'
 import { resolveRoomWinners } from '@/lib/impacto-play/roomHistory'
 import { PASSIVE_POWERS_LIST } from '@/lib/impacto-play/passivePowers'
 import { getPassivePowerDynamicCopy } from '@/lib/impacto-play/powerEffects'
@@ -25,10 +24,6 @@ import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import type { PlayAnswerData } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
-
-function makeClaimKey(playerId: string, source: CrateSourceMode, matchId: string) {
-  return `play_crate:${playerId}:${source}:${matchId}`
-}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -152,7 +147,7 @@ export async function POST(request: Request) {
     }
 
     const sb = getAdminClient()
-    const claimKey = makeClaimKey(actor.playerId, source, matchId)
+    const claimKey = makeCrateClaimKey(actor.playerId, source, matchId)
 
     // Idempotência: se a caixa desta partida já foi aberta/gerada, retorna o mesmo resultado
     const { data: existingClaim } = await sb
@@ -246,11 +241,26 @@ export async function POST(request: Request) {
       }
 
       const isWinner = Boolean(resolved.isWinner ?? resolved.is_winner)
-      if (!isWinner || (receipt && receipt.crateEligible === false)) {
+      if (receipt && receipt.crateEligible === false) {
         return NextResponse.json(
-          { error: 'A Caixa de Recompensa no Snake é exclusiva para quem vence a partida!' },
+          { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${cfg.rewardCrateChancePct}% de chance).` },
           { status: 403 }
         )
+      }
+      if (!receipt || typeof receipt.crateEligible !== 'boolean') {
+        const drop = await resolveOrRollCrateDrop({
+          sb,
+          playerId: actor.playerId,
+          source: 'snake',
+          matchId,
+          chancePct: cfg.rewardCrateChancePct,
+        })
+        if (!drop.eligible) {
+          return NextResponse.json(
+            { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).` },
+            { status: 403 }
+          )
+        }
       }
 
       const finalRank = Math.max(1, Number(resolved.finalRank ?? resolved.final_rank ?? 1))
@@ -261,7 +271,7 @@ export async function POST(request: Request) {
       const durationSeconds = Math.max(10, Number(resolved.durationSeconds ?? resolved.duration_seconds ?? 60))
       const finalScore = Math.max(0, Number(resolved.finalScore ?? resolved.final_score ?? maxMass))
 
-      outcome = 'victory'
+      outcome = isWinner ? 'victory' : finalRank <= 3 ? 'podium' : 'defeat'
       correctCount = 1
       totalQuestions = 1
       detailedScore = finalScore
@@ -371,30 +381,31 @@ export async function POST(request: Request) {
         isChallenger ? duel.challenger_detailed_score || 0 : duel.challenged_detailed_score || 0
       )
 
+      const drop = await resolveOrRollCrateDrop({
+        sb,
+        playerId: actor.playerId,
+        source,
+        matchId,
+        chancePct: cfg.rewardCrateChancePct,
+      })
+      if (!drop.eligible) {
+        return NextResponse.json(
+          {
+            error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).`,
+          },
+          { status: 403 }
+        )
+      }
+
       if (source === 'solo') {
-        if (!isSoloCrateVictory(correctCount, totalQuestions)) {
-          return NextResponse.json(
-            {
-              error: `No Treino Solo, a Caixa de Recompensa é concedida apenas ao vencer o desafio (mínimo de ${SOLO_CRATE_WIN_MIN_ACCURACY_PCT}% de acertos).`,
-            },
-            { status: 403 }
-          )
-        }
         outcome = 'solo'
       } else {
-        if (duel.winner_id === 'draw') {
-          return NextResponse.json(
-            { error: 'Empates não concedem Caixa de Recompensa. Vença o duelo para ganhar sua caixa!' },
-            { status: 403 }
-          )
-        }
-        if (duel.winner_id !== actor.playerId) {
-          return NextResponse.json(
-            { error: 'Apenas o vencedor do duelo ganha a Caixa de Recompensa.' },
-            { status: 403 }
-          )
-        }
-        outcome = 'victory'
+        outcome =
+          duel.winner_id === actor.playerId
+            ? 'victory'
+            : duel.winner_id === 'draw'
+              ? 'draw'
+              : 'defeat'
       }
     } else {
       // arena (1v1, 2v2, classroom)
@@ -425,9 +436,19 @@ export async function POST(request: Request) {
           { status: 403 }
         )
       }
-      if (sorted.length <= 1) {
+
+      const drop = await resolveOrRollCrateDrop({
+        sb,
+        playerId: actor.playerId,
+        source: 'arena',
+        matchId,
+        chancePct: cfg.rewardCrateChancePct,
+      })
+      if (!drop.eligible) {
         return NextResponse.json(
-          { error: 'É necessário vencer adversários na Arena para ganhar a Caixa de Recompensa.' },
+          {
+            error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).`,
+          },
           { status: 403 }
         )
       }
@@ -438,40 +459,28 @@ export async function POST(request: Request) {
         sorted.some((p: any) => (p.team || 'A') === 'A') &&
         sorted.some((p: any) => (p.team || 'A') === 'B')
 
-      if (hasTeamOpposition) {
-        if (teamSummary?.winningTeam === 'draw') {
-          return NextResponse.json(
-            { error: 'Empates não concedem Caixa de Recompensa. Vença a partida na Arena para ganhar sua caixa!' },
-            { status: 403 }
+      const iWon = hasTeamOpposition
+        ? Boolean(
+            teamSummary?.winningTeam &&
+              teamSummary.winningTeam !== 'draw' &&
+              teamSummary.winningTeam === (meRow.team || 'A')
           )
-        }
-        if (!teamSummary?.winningTeam || teamSummary.winningTeam !== (meRow.team || 'A')) {
-          return NextResponse.json(
-            { error: 'Apenas a equipe vencedora ganha a Caixa de Recompensa na Arena 2v2.' },
-            { status: 403 }
-          )
-        }
-      } else {
-        if (isDraw) {
-          return NextResponse.json(
-            { error: 'Empates não concedem Caixa de Recompensa. Vença a partida na Arena para ganhar sua caixa!' },
-            { status: 403 }
-          )
-        }
-        if (!winners.some(w => w.playerId === actor.playerId)) {
-          return NextResponse.json(
-            { error: 'Apenas o vencedor da partida na Arena ganha a Caixa de Recompensa.' },
-            { status: 403 }
-          )
-        }
-      }
+        : Boolean(!isDraw && winners.some(w => w.playerId === actor.playerId))
+      const isMatchDraw = hasTeamOpposition ? teamSummary?.winningTeam === 'draw' : isDraw
+      const myRank = sorted.findIndex((p: any) => p.player_id === actor.playerId) + 1
 
       const ansArr: PlayAnswerData[] = Array.isArray(meRow.answer_data) ? meRow.answer_data : []
       correctCount = ansArr.filter(a => a.isCorrect).length
       totalQuestions = Math.max(1, Number(room.total_questions || ansArr.length || 5))
       detailedScore = Number(meRow.detailed_score || 0)
       difficulty = String(room.difficulty || 'medium')
-      outcome = 'victory'
+      outcome = iWon
+        ? 'victory'
+        : isMatchDraw
+          ? 'draw'
+          : myRank >= 1 && myRank <= 3 && sorted.length >= 3
+            ? 'podium'
+            : 'defeat'
     }
 
     const [{ data: catalog }, { data: ownedRows }] = await Promise.all([

@@ -30,6 +30,7 @@ export async function POST(request: Request) {
       newlyUnlockedAchievements: [],
       newlyUnlockedAchievementDetails: [],
       crateEligible: false,
+      crateChancePct: null,
     })
   }
 
@@ -70,7 +71,7 @@ export async function POST(request: Request) {
           .then((r: any) => r, () => ({ data: null }))
         const receiptVal =
           receiptRow?.valor && typeof receiptRow.valor === 'object' ? (receiptRow.valor as any) : null
-        const eligible = Boolean(receiptVal?.crateEligible && receiptVal?.isWinner)
+        const eligible = Boolean(receiptVal?.crateEligible)
         return NextResponse.json({
           success: true,
           alreadyRecorded: true,
@@ -79,7 +80,9 @@ export async function POST(request: Request) {
           leveledUp: false,
           newlyUnlockedAchievements: [],
           newlyUnlockedAchievementDetails: [],
+          isWinner: Boolean(receiptVal?.isWinner),
           crateEligible: eligible,
+          crateChancePct: typeof receiptVal?.crateChancePct === 'number' ? receiptVal.crateChancePct : null,
           crateTier: eligible ? receiptVal?.crateTier || null : null,
           crateMatchId: String(summary.roomId),
         })

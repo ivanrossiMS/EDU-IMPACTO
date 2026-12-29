@@ -7,6 +7,10 @@ import {
   Coins,
   Flame,
   Gamepad2,
+  Gift,
+  Minus,
+  Plus,
+  RotateCcw,
   ShoppingBag,
   Sparkles,
   Swords,
@@ -17,7 +21,10 @@ import {
   Zap,
 } from 'lucide-react'
 import {
+  DEFAULT_CRATE_DROP_CHANCE_PCT,
+  MAX_CRATE_DROP_CHANCE_PCT,
   MAX_SHOP_ADJUST_PCT,
+  MIN_CRATE_DROP_CHANCE_PCT,
   MIN_SHOP_ADJUST_PCT,
   PLAY_REWARD_SOURCES,
   buildAdjustedRewardsPreview,
@@ -180,6 +187,170 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
               accentColor="#f472b6"
               onChange={next => onChange(prev => ({ ...prev, shopPriceAdjustPct: next }))}
             />
+
+            {/* Chance de Caixa de Recompensas em Qualquer Partida */}
+            {(() => {
+              const crateChance = Math.min(
+                MAX_CRATE_DROP_CHANCE_PCT,
+                Math.max(
+                  MIN_CRATE_DROP_CHANCE_PCT,
+                  Math.round(Number(config.rewardCrateChancePct ?? DEFAULT_CRATE_DROP_CHANCE_PCT))
+                )
+              )
+              const setCrateChance = (nextVal: number) => {
+                if (!Number.isFinite(nextVal)) return
+                const clamped = Math.min(
+                  MAX_CRATE_DROP_CHANCE_PCT,
+                  Math.max(MIN_CRATE_DROP_CHANCE_PCT, Math.round(nextVal))
+                )
+                onChange(prev => ({ ...prev, rewardCrateChancePct: clamped }))
+              }
+              const crateFillColor =
+                crateChance === 0 ? '#94a3b8' : crateChance >= 50 ? '#34d399' : '#f59e0b'
+              return (
+                <div className="play-subcard rounded-2xl border border-amber-400/25 p-4 sm:p-5 space-y-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <label htmlFor="play-crate-chance-slider" className="text-sm font-black text-white flex items-center gap-2">
+                        <Gift size={15} className="text-amber-300 shrink-0" />
+                        <span>Chance de Caixa de Recompensas por Partida (%)</span>
+                      </label>
+                      <p className="text-[11px] text-slate-300 leading-snug">
+                        Porcentagem de chance de sortear uma Caixa de Recompensa ao finalizar qualquer partida (Treino Solo, Duelos 1v1, Arena Ao Vivo e IMPACTO - Snake), vencendo ou não. Padrão: {DEFAULT_CRATE_DROP_CHANCE_PCT}%.
+                      </p>
+                    </div>
+
+                    <span
+                      className={`px-2.5 py-1 rounded-xl border text-[11px] font-black tabular-nums ${
+                        crateChance === 0
+                          ? 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+                          : crateChance === DEFAULT_CRATE_DROP_CHANCE_PCT
+                            ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                            : 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                      }`}
+                    >
+                      {crateChance === 0
+                        ? '0% (Desativado)'
+                        : crateChance === 100
+                          ? '100% (Toda partida)'
+                          : crateChance === DEFAULT_CRATE_DROP_CHANCE_PCT
+                            ? `${crateChance}% (Padrão)`
+                            : `${crateChance}% por partida`}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div className="flex-1 min-w-0">
+                      <input
+                        id="play-crate-chance-slider"
+                        type="range"
+                        min={MIN_CRATE_DROP_CHANCE_PCT}
+                        max={MAX_CRATE_DROP_CHANCE_PCT}
+                        step={1}
+                        value={crateChance}
+                        aria-valuetext={`${crateChance}% por partida`}
+                        onChange={e => setCrateChance(Number(e.target.value))}
+                        className="play-range-slider"
+                        style={
+                          {
+                            '--slider-fill-color': crateFillColor,
+                            '--slider-progress': `${crateChance}%`,
+                          } as React.CSSProperties
+                        }
+                      />
+                      <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 -mt-1 tabular-nums">
+                        <span>0% (Nunca)</span>
+                        <span>{DEFAULT_CRATE_DROP_CHANCE_PCT}% (Padrão)</span>
+                        <span>100% (Sempre)</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setCrateChance(crateChance - 5)}
+                        disabled={crateChance <= MIN_CRATE_DROP_CHANCE_PCT}
+                        aria-label="Diminuir 5% na chance de caixa de recompensas"
+                        className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
+                        title="-5%"
+                      >
+                        <Minus size={14} />
+                      </button>
+
+                      <div className="relative">
+                        <label htmlFor="play-crate-chance-number" className="sr-only">
+                          Porcentagem de chance de caixa de recompensas por partida
+                        </label>
+                        <input
+                          id="play-crate-chance-number"
+                          type="number"
+                          min={MIN_CRATE_DROP_CHANCE_PCT}
+                          max={MAX_CRATE_DROP_CHANCE_PCT}
+                          step={1}
+                          value={crateChance}
+                          onChange={e => setCrateChance(Number(e.target.value))}
+                          className="w-20 h-9 rounded-xl px-2.5 pr-6 text-center text-xs font-black tabular-nums focus:outline-none focus:border-amber-400"
+                        />
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-black text-slate-400">
+                          %
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setCrateChance(crateChance + 5)}
+                        disabled={crateChance >= MAX_CRATE_DROP_CHANCE_PCT}
+                        aria-label="Aumentar 5% na chance de caixa de recompensas"
+                        className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40 transition-colors"
+                        title="+5%"
+                      >
+                        <Plus size={14} />
+                      </button>
+
+                      {crateChance !== DEFAULT_CRATE_DROP_CHANCE_PCT && (
+                        <button
+                          type="button"
+                          onClick={() => setCrateChance(DEFAULT_CRATE_DROP_CHANCE_PCT)}
+                          aria-label={`Restaurar chance padrão de ${DEFAULT_CRATE_DROP_CHANCE_PCT}%`}
+                          title={`Voltar ao padrão (${DEFAULT_CRATE_DROP_CHANCE_PCT}%)`}
+                          className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[0, 10, 20, 35, 50, 75, 100].map(preset => {
+                      const active = crateChance === preset
+                      const pLabel =
+                        preset === 0
+                          ? '0% Desativado'
+                          : preset === DEFAULT_CRATE_DROP_CHANCE_PCT
+                            ? `${preset}% Padrão`
+                            : preset === 100
+                              ? '100% Sempre'
+                              : `${preset}%`
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setCrateChance(preset)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border cursor-pointer transition-colors tabular-nums ${
+                            active
+                              ? 'bg-amber-500/25 border-amber-400/70 text-white'
+                              : 'bg-white/[0.04] hover:bg-white/10 border-white/10 text-slate-300'
+                          }`}
+                        >
+                          {pLabel}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </section>
 
@@ -736,6 +907,21 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
               </div>
               <div className="text-[11px] text-slate-400">
                 Ajuste Loja: <strong className="text-white">{formatAdjustmentLabel(config.shopPriceAdjustPct)}</strong>
+              </div>
+            </div>
+
+            <div className="play-subcard rounded-2xl p-3.5 space-y-1.5">
+              <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+                <Gift size={13} /> Caixas de Recompensa
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300">Sorteio em qualquer partida:</span>
+                <span className="text-xs font-black text-white tabular-nums">
+                  {config.rewardCrateChancePct ?? DEFAULT_CRATE_DROP_CHANCE_PCT}%
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Aplica-se a Treino Solo, Duelos 1v1, Arena Ao Vivo e Snake.
               </div>
             </div>
           </div>

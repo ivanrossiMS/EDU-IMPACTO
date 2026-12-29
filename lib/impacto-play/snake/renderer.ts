@@ -35,6 +35,7 @@ import {
   type SnakeVampireBeam,
   type SnakeWormhole,
 } from './physics'
+import { type TouchSteerState } from './touchSteer'
 
 const hexRgbCache = new Map<string, [number, number, number]>()
 const avatarImgCache = new Map<string, HTMLImageElement | null>()
@@ -998,6 +999,7 @@ export interface RenderArenaParams {
   screenParticles: SnakeParticle[]
   localBoosting: boolean
   showRivalCompass?: boolean
+  touchSteer?: TouchSteerState | null
 }
 
 export function renderSnakeArena(params: RenderArenaParams) {
@@ -1039,6 +1041,7 @@ export function renderSnakeArena(params: RenderArenaParams) {
     screenParticles,
     localBoosting,
     showRivalCompass = false,
+    touchSteer = null,
   } = params
 
   // 1. Ultra-modern faded gradient + drifting parallax nebulas
@@ -1640,6 +1643,28 @@ export function renderSnakeArena(params: RenderArenaParams) {
         ctx.restore()
       }
     }
+  }
+
+  // Ultra-discreet fingertip micro-glint (zero joystick clutter, unobstructed arena view)
+  if (touchSteer && touchSteer.alpha > 0.01) {
+    const fx = touchSteer.knobX
+    const fy = touchSteer.knobY
+
+    ctx.save()
+    ctx.globalAlpha = touchSteer.alpha * 0.34
+    ctx.beginPath()
+    ctx.arc(fx, fy, 6, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.22)'
+    ctx.fill()
+    ctx.lineWidth = 1
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.5)'
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.arc(fx, fy, 2, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)'
+    ctx.fill()
+    ctx.restore()
   }
 
   // Minimap

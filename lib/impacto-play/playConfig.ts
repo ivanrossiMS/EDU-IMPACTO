@@ -45,6 +45,9 @@ export const MAX_EQUIPPED_STICKERS = 8
 export const DEFAULT_EQUIPPED_STICKERS = 3
 export const MIN_PASSIVE_PRICE_COINS = 0
 export const MAX_PASSIVE_PRICE_COINS = 10000
+export const MIN_CRATE_DROP_CHANCE_PCT = 0
+export const MAX_CRATE_DROP_CHANCE_PCT = 100
+export const DEFAULT_CRATE_DROP_CHANCE_PCT = 20
 
 export function createDefaultPowerCosts(): Record<PlayPowerType, number> {
   const costs = {} as Record<PlayPowerType, number>
@@ -368,6 +371,7 @@ export interface ImpactoPlayConfig {
   classroomPodium2ndPct: number
   classroomPodium3rdPct: number
   forfeitXp: number
+  rewardCrateChancePct: number
   event: PlayBoostEventConfig
   rules: PlayGameplayRulesConfig
   push: PlayPushConfig
@@ -421,6 +425,7 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
     classroomPodium2ndPct: 75,
     classroomPodium3rdPct: 55,
     forfeitXp: 10,
+    rewardCrateChancePct: DEFAULT_CRATE_DROP_CHANCE_PCT,
     event: {
       enabled: false,
       name: 'Semana Turbo de Estudos',
@@ -636,6 +641,12 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
     classroomPodium2ndPct: clampInt(src.classroomPodium2ndPct, 0, 100, def.classroomPodium2ndPct),
     classroomPodium3rdPct: clampInt(src.classroomPodium3rdPct, 0, 100, def.classroomPodium3rdPct),
     forfeitXp: clampInt(src.forfeitXp, 0, 100, def.forfeitXp),
+    rewardCrateChancePct: clampInt(
+      src.rewardCrateChancePct,
+      MIN_CRATE_DROP_CHANCE_PCT,
+      MAX_CRATE_DROP_CHANCE_PCT,
+      def.rewardCrateChancePct
+    ),
     event: {
       enabled: Boolean(rawEvent.enabled),
       name: String(rawEvent.name ?? def.event.name).trim().slice(0, 60) || def.event.name,
@@ -1003,6 +1014,7 @@ export function buildPublicPlayConfigSummary(
     shopPriceAdjustPct: config.shopPriceAdjustPct,
     firstLoginCoins: config.firstLoginCoins,
     soloDailyLimit: config.soloDailyLimit,
+    rewardCrateChancePct: config.rewardCrateChancePct,
     event: {
       ...config.event,
       active: evStatus.active,

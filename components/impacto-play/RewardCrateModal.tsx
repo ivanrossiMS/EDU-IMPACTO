@@ -523,9 +523,9 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                   {source === 'pirate'
                     ? 'Você acertou 3 questões seguidas com o Tesouro Pirata! Gire a roleta e descubra seu saque dos mares!'
                     : source === 'solo'
-                      ? 'Vitória no Treino Solo! Jogue Duelos e Arena para desbloquear Caixas Ouro e Diamante!'
+                      ? 'Caixa sorteada no Treino Solo! Jogue Duelos e Arena para desbloquear Caixas Ouro e Diamante!'
                       : source === 'snake'
-                        ? `${tierMeta.tagline} • Vitória conquistada na arena Snake!`
+                        ? `${tierMeta.tagline} • ${payload.outcome === 'victory' ? 'Vitória conquistada na arena Snake!' : 'Caixa sorteada na arena Snake!'}`
                         : tierMeta.tagline}
                 </p>
               </div>

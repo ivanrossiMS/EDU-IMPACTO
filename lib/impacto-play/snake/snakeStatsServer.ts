@@ -3,6 +3,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { applyRewardMultiplier, getEffectiveRewardMultipliers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import { evaluateCrateTier } from '@/lib/impacto-play/rewardCrate'
+import { resolveOrRollCrateDrop } from '@/lib/impacto-play/rewardCrateServer'
 import { awardPlayProgress, getPeriodKey } from '@/lib/impacto-play/serverAuth'
 import {
   getActiveMissionIdSetForPeriod,
@@ -608,10 +609,21 @@ export async function recordSnakeMatchOutcome(params: {
   })
 
   // Server-authoritative Reward Crate eligibility & tier preview for Snake match end:
-  // ONLY winners earn a reward crate (no crate on losses, ties, or early exits).
-  const crateEligible = effectiveIsWinner
+  // Configurable % drop chance on any finished match (regardless of win/loss, excluding early exits).
+  const canRollSnakeCrate = !summary.earlyExit || countsAsCompletedMatch
+  const crateDrop = canRollSnakeCrate
+    ? await resolveOrRollCrateDrop({
+        sb,
+        playerId,
+        source: 'snake',
+        matchId: String(summary.roomId),
+        chancePct: cfg.rewardCrateChancePct,
+      })
+    : { eligible: false, chancePct: cfg.rewardCrateChancePct, alreadyClaimed: false, alreadyRolled: false }
+
+  const crateEligible = crateDrop.eligible
   const finalRank = Math.max(1, Number(summary.finalRank || 1))
-  const crateOutcome = effectiveIsWinner ? 'victory' : 'defeat'
+  const crateOutcome = effectiveIsWinner ? 'victory' : finalRank <= 3 ? 'podium' : 'defeat'
   const playerLevel = Number(progressRes?.profile?.level || 1)
   const crateEval = evaluateCrateTier({
     source: 'snake',
@@ -652,6 +664,7 @@ export async function recordSnakeMatchOutcome(params: {
           durationSeconds: safeDuration,
           finalScore: safeScore,
           crateEligible,
+          crateChancePct: crateDrop.chancePct,
           crateTier: crateEligible ? crateEval.tier : null,
           recordedAt: new Date().toISOString(),
         },
@@ -671,7 +684,9 @@ export async function recordSnakeMatchOutcome(params: {
     newlyUnlockedAchievements: progressRes?.newlyUnlockedAchievements || [],
     newlyUnlockedAchievementDetails: progressRes?.newlyUnlockedAchievementDetails || [],
     snakeStats: nextStats,
+    isWinner: effectiveIsWinner,
     crateEligible,
+    crateChancePct: crateDrop.chancePct,
     crateTier: crateEligible ? crateEval.tier : null,
     crateMatchId: String(summary.roomId),
   }

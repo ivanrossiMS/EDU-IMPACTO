@@ -237,6 +237,8 @@ export default function LiveRoomPage() {
   const roomCinematicPlayedRef = useRef(false)
   const [showCrateModal, setShowCrateModal] = useState(false)
   const crateAutoOpenedRef = useRef(false)
+  const [roomCrateEligible, setRoomCrateEligible] = useState(false)
+  const [roomCrateChancePct, setRoomCrateChancePct] = useState<number | null>(null)
   const initialMyLevelRef = useRef<number | null>(null)
   const myLatestTelemetryRef = useRef<{ level: number; xp: number; coins: number; duelWins: number } | null>(null)
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
@@ -293,6 +295,12 @@ export default function LiveRoomPage() {
       setQuestions(json.questions || [])
       setHasReserve(Boolean(json.hasReserve))
       setDistribution(json.answerDistribution || {})
+      if (typeof json.myCrateEligible === 'boolean') {
+        setRoomCrateEligible(json.myCrateEligible)
+      }
+      if (typeof json.myCrateChancePct === 'number') {
+        setRoomCrateChancePct(json.myCrateChancePct)
+      }
       const isClassroomMode = json.room?.mode === 'classroom'
       const nextActivePassives: PassivePowerId[] =
         !isClassroomMode && Array.isArray(json.myActivePassives) ? json.myActivePassives : []
@@ -1401,7 +1409,9 @@ export default function LiveRoomPage() {
             resolvedTeamSummary.winningTeam === (meRowFinished.team || 'A')
           : !resolvedIsDraw && resolvedWinners.some(w => w.playerId === myPlayerId))
     )
-    const canClaimArenaCrate = Boolean(!isHost && !isStaffViewer && !meRowFinished?.has_forfeit && iWon)
+    const canClaimArenaCrate = Boolean(
+      !isHost && !isStaffViewer && meRowFinished && !meRowFinished.has_forfeit && roomCrateEligible
+    )
     return (
       <div className="min-h-screen flex items-center justify-center p-4 sm:p-8">
         <DuelResultCinematic
@@ -1508,11 +1518,16 @@ export default function LiveRoomPage() {
                   <Gift size={12} className="text-amber-300" /> Caixa da Arena
                 </button>
               )}
-              {!isHost && !isStaffViewer && !iWon && (
-                <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 inline-flex items-center gap-1">
-                  🔒 Caixa: só na vitória
-                </span>
-              )}
+              {!isHost &&
+                !isStaffViewer &&
+                meRowFinished &&
+                !meRowFinished.has_forfeit &&
+                !canClaimArenaCrate &&
+                roomCrateChancePct !== null && (
+                  <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 inline-flex items-center gap-1">
+                    🎲 Caixa não sorteada ({roomCrateChancePct}% de chance)
+                  </span>
+                )}
               <button
                 type="button"
                 onClick={() => setShowRoomCinematic(true)}

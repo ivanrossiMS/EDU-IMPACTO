@@ -166,7 +166,11 @@ function TurnDuelGameInner() {
     newLevel?: number
     totalXp?: number
     newlyUnlockedAchievementDetails?: CelebratedAchievement[]
+    crateEligible?: boolean
+    crateChancePct?: number
   } | null>(null)
+  const [duelCrateEligible, setDuelCrateEligible] = useState(false)
+  const [duelCrateChancePct, setDuelCrateChancePct] = useState<number | null>(null)
   const [achievementCelebration, setAchievementCelebration] = useState<RewardCelebrationPayload | null>(null)
   const achievementsShownRef = useRef(false)
   const [showCrateModal, setShowCrateModal] = useState(false)
@@ -331,6 +335,12 @@ function TurnDuelGameInner() {
     setChallengerProfile(json.challengerProfile || null)
     setChallengedProfile(json.challengedProfile || null)
     setRewardsConfig(json.rewards || null)
+    if (typeof json.crateEligible === 'boolean') {
+      setDuelCrateEligible(json.crateEligible)
+    }
+    if (typeof json.crateChancePct === 'number') {
+      setDuelCrateChancePct(json.crateChancePct)
+    }
     if (Array.isArray(json.activePassives)) {
       setActivePassives(json.activePassives)
     }
@@ -792,7 +802,15 @@ function TurnDuelGameInner() {
             auto_balance_grade: json.duel.auto_balance_grade ?? prev?.auto_balance_grade,
           }))
         }
-        if (json.myRewardSummary) setMyRewardSummary(json.myRewardSummary)
+        if (json.myRewardSummary) {
+          setMyRewardSummary(json.myRewardSummary)
+          if (typeof json.myRewardSummary.crateEligible === 'boolean') {
+            setDuelCrateEligible(json.myRewardSummary.crateEligible)
+          }
+          if (typeof json.myRewardSummary.crateChancePct === 'number') {
+            setDuelCrateChancePct(json.myRewardSummary.crateChancePct)
+          }
+        }
 
         setQuestionStatuses(prev => {
           const next = [...prev]
@@ -1258,6 +1276,10 @@ function TurnDuelGameInner() {
     const isCompleted = duel.status === 'completed'
     const won = duel.winner_id === myPlayerId
     const draw = duel.winner_id === 'draw'
+    const canClaimDuelCrate = Boolean(
+      isCompleted && !isReadOnly && (myRewardSummary?.crateEligible ?? duelCrateEligible)
+    )
+    const effectiveCrateChancePct = myRewardSummary?.crateChancePct ?? duelCrateChancePct
 
     const cAns: PlayAnswerData[] = Array.isArray(duel.challenger_answer_data) ? duel.challenger_answer_data : []
     const dAns: PlayAnswerData[] = Array.isArray(duel.challenged_answer_data) ? duel.challenged_answer_data : []
@@ -1403,7 +1425,7 @@ function TurnDuelGameInner() {
           onDismiss={() => {
             setResultCinematic(null)
             const openDuelCrateIfPending = () => {
-              if (isCompleted && won && !isReadOnly && !crateAutoOpenedRef.current) {
+              if (canClaimDuelCrate && !crateAutoOpenedRef.current) {
                 crateAutoOpenedRef.current = true
                 setShowCrateModal(true)
               }
@@ -1447,7 +1469,7 @@ function TurnDuelGameInner() {
             }
           }}
         />
-        {isCompleted && won && !isReadOnly && (
+        {canClaimDuelCrate && (
           <RewardCrateModal
             open={showCrateModal}
             source="duel"
@@ -1468,7 +1490,7 @@ function TurnDuelGameInner() {
           payload={achievementCelebration}
           onDismiss={() => {
             setAchievementCelebration(null)
-            if (isCompleted && won && !isReadOnly && !crateAutoOpenedRef.current) {
+            if (canClaimDuelCrate && !crateAutoOpenedRef.current) {
               crateAutoOpenedRef.current = true
               setShowCrateModal(true)
             }
@@ -1522,7 +1544,7 @@ function TurnDuelGameInner() {
                     🏴‍☠️ Abrir Baú Pirata
                   </button>
                 )}
-              {isCompleted && won && !isReadOnly && (
+              {canClaimDuelCrate && (
                 <button
                   type="button"
                   onClick={() => setShowCrateModal(true)}
@@ -1531,9 +1553,9 @@ function TurnDuelGameInner() {
                   <Gift size={12} className="text-amber-300" /> Caixa do Duelo
                 </button>
               )}
-              {isCompleted && !won && !isReadOnly && (
+              {isCompleted && !isReadOnly && !canClaimDuelCrate && effectiveCrateChancePct !== null && (
                 <span className="px-2.5 py-1 rounded-[10px] bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 inline-flex items-center gap-1">
-                  🔒 Caixa: só na vitória
+                  🎲 Caixa não sorteada ({effectiveCrateChancePct}% de chance)
                 </span>
               )}
               <span

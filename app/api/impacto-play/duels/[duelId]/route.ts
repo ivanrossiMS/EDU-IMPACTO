@@ -4,6 +4,7 @@ import { awardPlayProgress, ensurePlayProfileExists, resolvePlayActor } from '@/
 import { calcEnergyGain, calcQuestionScore, computeRestorableFenixStreak, MAX_ENERGY } from '@/lib/impacto-play/scoring'
 import { calcScaledDuelRewards, capEquippedStickers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { resolveOrRollCrateDrop } from '@/lib/impacto-play/rewardCrateServer'
 import { notifyDuelTurnOrCompleted } from '@/lib/impacto-play/pushEngine'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
@@ -188,6 +189,14 @@ async function applyCompletedDuelRewards(params: {
   const myReward = myIsChallenger ? cReward : dReward
   const myProg = myIsChallenger ? cProg : dProg
 
+  const crateDrop = await resolveOrRollCrateDrop({
+    sb,
+    playerId: actorPlayerId,
+    source: 'duel',
+    matchId: String(duel.id),
+    chancePct: cfg.rewardCrateChancePct,
+  })
+
   return {
     winnerId,
     completedAt: new Date().toISOString(),
@@ -199,6 +208,8 @@ async function applyCompletedDuelRewards(params: {
       newLevel: myProg?.newLevel || 1,
       totalXp: myProg?.profile?.xp,
       newlyUnlockedAchievementDetails: myProg?.newlyUnlockedAchievementDetails || [],
+      crateEligible: crateDrop.eligible,
+      crateChancePct: crateDrop.chancePct,
     },
   }
 }
@@ -270,6 +281,22 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       ? normalizeTimeBombState(myTimeBombState, cfg.rules.powerEffects)
       : null
 
+    const duelCrateDrop =
+      isCompleted &&
+      isParticipant &&
+      !actor.isStaff &&
+      !actor.isGuardianReadOnly &&
+      !actor.isMirrorSession &&
+      duel.mode !== 'solo'
+        ? await resolveOrRollCrateDrop({
+            sb,
+            playerId: actor.playerId,
+            source: 'duel',
+            matchId: String(duel.id),
+            chancePct: cfg.rewardCrateChancePct,
+          })
+        : null
+
     return NextResponse.json({
       duel: {
         ...duel,
@@ -313,6 +340,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       powerEffects: cfg.rules.powerEffects,
       passivePowerEffects: cfg.rules.passivePowerEffects,
       rewards: calcScaledDuelRewards(duel.difficulty, mainLimit, cfg, 'duels'),
+      crateEligible: duelCrateDrop?.eligible ?? false,
+      crateChancePct: duelCrateDrop?.chancePct ?? cfg.rewardCrateChancePct,
     })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Erro ao carregar duelo.' }, { status: 500 })

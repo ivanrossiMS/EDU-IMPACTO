@@ -40,7 +40,7 @@ import {
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber, DuelResultCinematic } from '@/components/impacto-play/DuelResultCinematic'
 import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
-import { isSoloCrateVictory, SOLO_CRATE_WIN_MIN_ACCURACY_PCT } from '@/lib/impacto-play/rewardCrate'
+import { isSoloCrateVictory } from '@/lib/impacto-play/rewardCrate'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -233,6 +233,8 @@ function SoloPlayPageInner() {
     newLevel?: number
     totalXp?: number
     newlyUnlockedAchievementDetails?: CelebratedAchievement[]
+    crateEligible?: boolean
+    crateChancePct?: number
   } | null>(null)
   const [showSoloCinematic, setShowSoloCinematic] = useState(false)
   const [showCrateModal, setShowCrateModal] = useState(false)
@@ -1403,6 +1405,7 @@ function SoloPlayPageInner() {
   if (phase === 'result') {
     const accuracy = questions.length > 0 ? Math.round((totalCorrect / questions.length) * 100) : 0
     const wonSolo = isSoloCrateVictory(totalCorrect, questions.length)
+    const canClaimSoloCrate = Boolean(duelId && finalSummary?.crateEligible)
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
         <DuelResultCinematic
@@ -1431,7 +1434,7 @@ function SoloPlayPageInner() {
           onDismiss={() => {
             setShowSoloCinematic(false)
             const openSoloCrateIfPending = () => {
-              if (duelId && wonSolo && !crateAutoOpenedRef.current) {
+              if (canClaimSoloCrate && !crateAutoOpenedRef.current) {
                 crateAutoOpenedRef.current = true
                 setShowCrateModal(true)
               }
@@ -1475,7 +1478,7 @@ function SoloPlayPageInner() {
             }
           }}
         />
-        {duelId && wonSolo && (
+        {canClaimSoloCrate && duelId && (
           <RewardCrateModal
             open={showCrateModal}
             source="solo"
@@ -1496,7 +1499,7 @@ function SoloPlayPageInner() {
           payload={achievementCelebration}
           onDismiss={() => {
             setAchievementCelebration(null)
-            if (duelId && wonSolo && !crateAutoOpenedRef.current) {
+            if (canClaimSoloCrate && !crateAutoOpenedRef.current) {
               crateAutoOpenedRef.current = true
               setShowCrateModal(true)
             }
@@ -1524,7 +1527,7 @@ function SoloPlayPageInner() {
                     🏴‍☠️ Abrir Baú Pirata
                   </button>
                 )}
-              {duelId && wonSolo && (
+              {canClaimSoloCrate && (
                 <button
                   type="button"
                   onClick={() => setShowCrateModal(true)}
@@ -1533,9 +1536,9 @@ function SoloPlayPageInner() {
                   <Gift size={12} className="text-amber-300" /> Caixa da Partida
                 </button>
               )}
-              {duelId && !wonSolo && (
+              {duelId && finalSummary && !canClaimSoloCrate && (
                 <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 inline-flex items-center gap-1">
-                  🔒 Caixa: acerte ≥ {SOLO_CRATE_WIN_MIN_ACCURACY_PCT}%
+                  🎲 Caixa não sorteada ({finalSummary.crateChancePct ?? 20}% de chance)
                 </span>
               )}
               <button

@@ -132,7 +132,29 @@ export function getAlunoVinculosComPeriodo(aluno: any, anoLetivo?: string | numb
       const isLast = i === activeList.length - 1
       const isCursando = isLast && entry.status !== 'Inativo' && entry.status !== 'Anterior' && entry.status !== 'Transferido'
 
-      let tStart: number | null = parseTs(entry.dataInicio || entry.dataEntrada || entry.data || entry.created_at || entry.id)
+      const explicitStart = parseTs(entry.dataInicio || entry.dataEntrada || entry.dataIngresso || entry.data || entry.created_at)
+      const entryAnoNum = Number(String(entry.anoLetivo || entry.ano || '').trim())
+      const hasEarlierVinculo = activeList.some((other: any, oIdx: number) => {
+        if (!other || oIdx === i) return false
+        const oAnoStr = String(other.anoLetivo || other.ano || '').trim()
+        const oAnoNum = Number(oAnoStr)
+        if (!isNaN(entryAnoNum) && !isNaN(oAnoNum) && entryAnoNum > 0 && oAnoNum > 0) {
+          if (oAnoNum < entryAnoNum) return true
+          if (oAnoNum === entryAnoNum && oIdx < i) return true
+          return false
+        }
+        return oIdx < i
+      })
+      const idTs = parseTs(entry.id)
+      const matriculaTs = parseTs(aluno.dados?.data_matricula || aluno.dados?.data_ingresso || aluno.created_at)
+      let tStart: number | null = explicitStart
+      if (!tStart) {
+        if (!hasEarlierVinculo && matriculaTs) {
+          tStart = idTs ? Math.min(idTs, matriculaTs) : matriculaTs
+        } else {
+          tStart = idTs
+        }
+      }
       let tEnd: number | null = parseTs(entry.dataFim || entry.dataSaida || entry.dataTransferencia)
 
       if (!isCursando && !tEnd) {
@@ -140,17 +162,23 @@ export function getAlunoVinculosComPeriodo(aluno: any, anoLetivo?: string | numb
         // A data de término é o início da próxima turma ou ID da próxima turma
         if (i + 1 < activeList.length) {
           const nextEntry = activeList[i + 1]
-          tEnd = parseTs(nextEntry.dataInicio || nextEntry.dataEntrada || nextEntry.created_at || nextEntry.id)
+          tEnd = parseTs(nextEntry.dataInicio || nextEntry.dataEntrada || nextEntry.dataIngresso || nextEntry.created_at || nextEntry.id)
         }
         if (!tEnd && aluno.updated_at) {
           tEnd = parseTs(aluno.updated_at)
+        }
+        if (!tEnd) {
+          const fallbackAno = String(entry.anoLetivo || entry.ano || '').trim()
+          if (/^\d{4}$/.test(fallbackAno)) {
+            tEnd = parseTs(`${fallbackAno}-12-31T23:59:59.999Z`)
+          }
         }
       }
 
       if (isCursando) {
         tEnd = null // Cursando não tem dataFim
         if (!tStart) {
-          tStart = parseTs(entry.id) || parseTs(aluno.dados?.data_matricula) || parseTs(aluno.created_at)
+          tStart = idTs || matriculaTs
         }
       }
 
@@ -371,20 +399,31 @@ export function canStudentReceiveTurmaContent(
       }
     }
 
+    const getStartOfDayUtcMs = (isoOrDate: string): number => {
+      const d = new Date(isoOrDate)
+      if (isNaN(d.getTime())) return 0
+      d.setUTCHours(0, 0, 0, 0)
+      return d.getTime()
+    }
+
     if (v.isCursando) {
       // Turma atual/cursando: tudo enviado a partir da data de ingresso
       if (!v.dataInicio) return true
-      const startDay = new Date(v.dataInicio)
-      startDay.setHours(0, 0, 0, 0)
-      if (cTime >= startDay.getTime()) {
+      const startDay = getStartOfDayUtcMs(v.dataInicio)
+      if (cTime >= startDay) {
         return true
       }
     } else {
       // Turma anterior (histórico): o que o aluno recebeu enquanto esteve na turma permanece!
+      const startDay = v.dataInicio ? getStartOfDayUtcMs(v.dataInicio) : 0
       if (v.dataFim) {
         const endGrace = new Date(v.dataFim).getTime() + (5 * 60 * 1000) // 5 min tolerância
-        const startDay = v.dataInicio ? new Date(v.dataInicio).setHours(0, 0, 0, 0) : 0
         if (cTime <= endGrace && (startDay === 0 || cTime >= startDay)) {
+          return true
+        }
+      } else if (startDay === 0 || cTime >= startDay) {
+        const vAno = String(v.anoLetivo || '').trim()
+        if (!vAno || vAno === contentYearStr) {
           return true
         }
       }
@@ -604,15 +643,21 @@ export function isAlunoCursandoTurma(aluno: any, turmaRef: any, anoLetivo?: stri
       }
 
       // b) Modalidade / Turno Integral: o aluno precisa ser Integral no vínculo ativo deste ano letivo
+      const hasExplicitIntegralOnVinculo =
+        typeof v.isIntegralIntermediario === 'boolean' ||
+        String(v.modalidade || '').trim() !== '' ||
+        String(v.turno || '').trim() !== ''
       const isVinculoIntegral = Boolean(
         v.isIntegralIntermediario === true ||
         String(v.modalidade || '').toUpperCase().includes('INTEGRAL') ||
         String(v.modalidade || '').toUpperCase().includes('INTERMEDIARIO') ||
         String(v.turno || '').toLowerCase().includes('integral') ||
         String(v.turno || '').toLowerCase().includes('intermediario') ||
-        aluno.isIntegralIntermediario === true ||
-        aluno.dados?.isIntegralIntermediario === true ||
-        String(aluno.modalidade || aluno.dados?.modalidade || '').toUpperCase().includes('INTEGRAL')
+        (!hasExplicitIntegralOnVinculo && (
+          aluno.isIntegralIntermediario === true ||
+          aluno.dados?.isIntegralIntermediario === true ||
+          String(aluno.modalidade || aluno.dados?.modalidade || '').toUpperCase().includes('INTEGRAL')
+        ))
       )
 
       if (!isVinculoIntegral) continue
@@ -2715,6 +2760,147 @@ export function doesBirthdayCandidateMatchUltimaTurma(
   const turmaNome = String(candidate.turma_nome || candidate.turmaNome || '').trim()
   if (rawTurma && isTargetMatchUltimaTurma(rawTurma, targetAluno, turmas, grupos, candAno || undefined)) return true
   if (turmaNome && isTargetMatchUltimaTurma(turmaNome, targetAluno, turmas, grupos, candAno || undefined)) return true
+  return false
+}
+
+export interface CanStudentViewComunicadoParams {
+  comunicado: any
+  aluno: any
+  cleanAlunoId: string
+  turmasList?: any[]
+  studentCustomGroupNames?: Set<string> | string[]
+  studentCustomGroupIds?: Set<string> | string[]
+  allowDraftsOrScheduled?: boolean
+}
+
+/**
+ * Avalia se um comunicado deve ser exibido no feed do aluno/responsável:
+ * - Bloqueia comunicados internos, de funcionários, relatórios COLAB/TURMA e relatórios STU de outros alunos.
+ * - Preserva todos os comunicados da turma anterior (do período em que o aluno esteve nela) e da turma atual
+ *   (a partir da data de entrada do aluno), evitando colisões entre turmas homônimas de anos letivos distintos.
+ * - Suporta turmasIds explícitos (preferencial), nomes de turmas legados, grupos personalizados e TODOS / TODOS:ANO.
+ */
+export function canStudentViewComunicado({
+  comunicado: c,
+  aluno,
+  cleanAlunoId,
+  turmasList = [],
+  studentCustomGroupNames = [],
+  studentCustomGroupIds = [],
+  allowDraftsOrScheduled = false,
+}: CanStudentViewComunicadoParams): boolean {
+  if (!c) return false
+  const cId = String(c.id || '')
+  const d = c.dados && typeof c.dados === 'object' ? c.dados : {}
+
+  // 1. Ocultar relatórios consolidados (COLAB/TURMA) e comunicados internos/funcionários
+  if (cId.startsWith('AD-COM-REL-COLAB-') || cId.startsWith('AD-COM-REL-TURMA-')) return false
+  const destinoRaw = String(c.destino || d.destino || c.dados_destino || '').trim().toLowerCase()
+  if (destinoRaw === 'interno' || destinoRaw === 'funcionarios') return false
+
+  // 2. Ocultar rascunhos/agendados no feed do aluno/família
+  const statusRaw = String(c.status ?? d.status ?? c.dados_status ?? '').trim().toLowerCase()
+  if (!allowDraftsOrScheduled && statusRaw && statusRaw !== 'enviado') return false
+
+  const cleanStudentKey = (val: any) => String(val || '').replace(/^(a_|_ALU)/, '').trim()
+  const cAlunos = [
+    ...(Array.isArray(c.alunosIds) ? c.alunosIds : []),
+    ...(Array.isArray(d.alunosIds) ? d.alunosIds : []),
+  ].map(cleanStudentKey).filter(Boolean)
+
+  // 3. Relatório individual (AD-COM-REL-STU-): apenas se pertencer ao próprio aluno
+  if (cId.startsWith('AD-COM-REL-STU-')) {
+    if (cAlunos.includes(cleanAlunoId)) return true
+    const stuIdMatch = cId.match(/^AD-COM-REL-STU-\d+-([^-]+)-/)
+    return Boolean(stuIdMatch && cleanStudentKey(stuIdMatch[1]) === cleanAlunoId)
+  }
+
+  // 4. Aluno marcado diretamente como destinatário
+  if (cAlunos.includes(cleanAlunoId)) {
+    return true
+  }
+
+  const cTurmas = [
+    ...(Array.isArray(c.turmas) ? c.turmas : []),
+    ...(Array.isArray(d.turmas) ? d.turmas : []),
+  ].filter(Boolean)
+  const cTurmasIds = Array.from(new Set([
+    ...(Array.isArray(c.turmasIds) ? c.turmasIds : []),
+    ...(Array.isArray(d.turmasIds) ? d.turmasIds : []),
+  ].map(id => String(id).replace(/^(?:t_|g_|sync-)+/i, '').trim()).filter(Boolean)))
+  const cGrupos = [
+    ...(Array.isArray(c.grupos) ? c.grupos : []),
+    ...(Array.isArray(d.grupos) ? d.grupos : []),
+  ].filter(Boolean)
+  const cGruposIds = Array.from(new Set([
+    ...(Array.isArray(c.gruposIds) ? c.gruposIds : []),
+    ...(Array.isArray(d.gruposIds) ? d.gruposIds : []),
+  ].map(id => String(id).replace(/^(?:t_|g_|sync-)+/i, '').trim()).filter(Boolean)))
+
+  // 5. Comunicado universal para toda a escola ou por ano (TODOS / TODOS:ANO)
+  const todosAnoTarget = cTurmas.find((t: any) => String(t).trim().toLowerCase().startsWith('todos:'))
+  if (todosAnoTarget) {
+    const targetAno = String(todosAnoTarget).split(':')[1]?.trim()
+    if (targetAno && aluno) {
+      const vinculos = getAlunoVinculosComPeriodo(aluno, undefined, turmasList)
+      const hasYearVinculo = vinculos.some(v => String(v.anoLetivo || '').trim() === targetAno)
+      const hasCursandoInYear = Array.isArray(turmasList) && turmasList.some(
+        t => t && String(t.ano || t.anoLetivo || '').trim() === targetAno && isAlunoCursandoTurma(aluno, t, targetAno, turmasList)
+      )
+      return hasYearVinculo || hasCursandoInYear
+    }
+    return true
+  }
+
+  const isGlobal = destinoRaw === 'todos' || cTurmas.some((t: any) =>
+    ['todos', 'toda a escola', 'todas', 'todas as turmas', 'institucional'].includes(String(t).trim().toLowerCase())
+  )
+  if (isGlobal) {
+    return true
+  }
+
+  // 6. Grupos personalizados (não sincronizados com turma acadêmica) em que o aluno é membro
+  const customNamesNorm = new Set(
+    (Array.isArray(studentCustomGroupNames) ? studentCustomGroupNames : Array.from(studentCustomGroupNames))
+      .map(n => normalizeTurmaText(n))
+      .filter(Boolean)
+  )
+  const customIdsClean = new Set(
+    (Array.isArray(studentCustomGroupIds) ? studentCustomGroupIds : Array.from(studentCustomGroupIds))
+      .map(id => String(id).replace(/^(?:t_|g_|sync-)+/i, '').trim().toLowerCase())
+      .filter(Boolean)
+  )
+  if (customIdsClean.size > 0 && cGruposIds.some(gid => customIdsClean.has(gid.toLowerCase()))) {
+    return true
+  }
+  if (customNamesNorm.size > 0 && [...cGrupos, ...cTurmas].some(g => customNamesNorm.has(normalizeTurmaText(g)))) {
+    return true
+  }
+
+  // 7. Validação de turmas/grupos por período de matrícula (canStudentReceiveTurmaContent)
+  const cDate = c.data || c.dataEnvio || d.dataEnvio || c.created_at
+  if (!aluno) {
+    return cTurmasIds.length > 0 || cTurmas.length > 0 || cGrupos.length > 0 || cGruposIds.length > 0
+  }
+
+  if (cTurmasIds.length > 0) {
+    if (cTurmasIds.some(tid => canStudentReceiveTurmaContent(aluno, tid, cDate, turmasList))) {
+      return true
+    }
+    const groupTargets = [...cGrupos, ...cGruposIds].filter(Boolean)
+    if (groupTargets.length > 0) {
+      return groupTargets.some((gRef: any) => canStudentReceiveTurmaContent(aluno, gRef, cDate, turmasList))
+    }
+    return false
+  }
+
+  const targetTurmasAndGroups = [...cTurmas, ...cGrupos, ...cGruposIds].filter(Boolean)
+  if (targetTurmasAndGroups.length > 0) {
+    return targetTurmasAndGroups.some((tRef: any) =>
+      canStudentReceiveTurmaContent(aluno, tRef, cDate, turmasList)
+    )
+  }
+
   return false
 }
 

@@ -4,6 +4,7 @@ import { awardPlayProgress, getPeriodKey, resolvePlayActor } from '@/lib/impacto
 import { calcEnergyGain, calcQuestionScore, computeRestorableFenixStreak, MAX_ENERGY } from '@/lib/impacto-play/scoring'
 import { calcScaledSoloRewards } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { resolveOrRollCrateDrop } from '@/lib/impacto-play/rewardCrateServer'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { recordQuestionOutcome } from '@/lib/impacto-play/historyRecorder'
 import { recordQuizMatchStats } from '@/lib/impacto-play/quizStatsServer'
@@ -620,6 +621,8 @@ export async function POST(request: Request) {
       totalXp?: number
       limitReached?: boolean
       newlyUnlockedAchievementDetails?: any[]
+      crateEligible?: boolean
+      crateChancePct?: number
     } | null = null
 
     if (isCompleted && duel.status !== 'completed') {
@@ -673,7 +676,7 @@ export async function POST(request: Request) {
           .eq('id', duelId),
       ])
 
-      const [progResult] = await Promise.all([
+      const [progResult, , crateDrop] = await Promise.all([
         awardPlayProgress(actor.playerId, {
           xpToAdd: xpEarned,
           coinsToAdd: coinsEarned,
@@ -695,6 +698,13 @@ export async function POST(request: Request) {
           powersUsedCount: nextAnswers.filter(a => Boolean(a.powerUsed)).length,
           playTimeSeconds: Math.round(nextAnswers.reduce((s, a) => s + Math.max(0, Number(a.timeUsed || 0)), 0)),
         }),
+        resolveOrRollCrateDrop({
+          sb,
+          playerId: actor.playerId,
+          source: 'solo',
+          matchId: String(duelId),
+          chancePct: cfg.rewardCrateChancePct,
+        }),
       ])
 
       rewardSummary = {
@@ -706,6 +716,8 @@ export async function POST(request: Request) {
         totalXp: progResult?.profile?.xp,
         limitReached: !withinDailyCap,
         newlyUnlockedAchievementDetails: progResult?.newlyUnlockedAchievementDetails || [],
+        crateEligible: crateDrop.eligible,
+        crateChancePct: crateDrop.chancePct,
       }
     } else if (!alreadyAnswered) {
       await Promise.all([

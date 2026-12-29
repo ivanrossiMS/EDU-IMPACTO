@@ -4,6 +4,7 @@ import { resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { sanitizeQuestionForClient } from '@/lib/impacto-play/questionEngine'
 import { loadMatchPowerConfig } from '@/lib/impacto-play/powerConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { resolveOrRollCrateDrop } from '@/lib/impacto-play/rewardCrateServer'
 import { isPassiveAllowedInMode } from '@/lib/impacto-play/passivePowers'
 import { loadMatchPassiveRuntime } from '@/lib/impacto-play/passivePowersServer'
 import { loadTimeBombRuntime } from '@/lib/impacto-play/timeBombServer'
@@ -149,6 +150,24 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       }
     })
 
+    const meRowInRoom = finalPlayers.find((p: any) => p.player_id === actor.playerId)
+    const arenaCrateDrop =
+      room.status === 'finished' &&
+      !isHost &&
+      !actor.isStaff &&
+      !actor.isGuardianReadOnly &&
+      !actor.isMirrorSession &&
+      meRowInRoom &&
+      !meRowInRoom.has_forfeit
+        ? await resolveOrRollCrateDrop({
+            sb,
+            playerId: actor.playerId,
+            source: 'arena',
+            matchId: String(room.id),
+            chancePct: cfg.rewardCrateChancePct,
+          })
+        : null
+
     return NextResponse.json({
       room: sanitizeRoomForClient({
         ...room,
@@ -174,6 +193,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       powerCosts: cfg.rules.powerCosts,
       powerEffects: cfg.rules.powerEffects,
       passivePowerEffects: cfg.rules.passivePowerEffects,
+      myCrateEligible: arenaCrateDrop?.eligible ?? false,
+      myCrateChancePct: arenaCrateDrop?.chancePct ?? cfg.rewardCrateChancePct,
       serverNow: new Date().toISOString(),
     })
   } catch (err: any) {

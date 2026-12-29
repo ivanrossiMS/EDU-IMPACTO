@@ -1969,11 +1969,23 @@ export async function PUT(request: Request) {
 
     const prevTurma = existingStudent?.turma || existingStudent?.dados?.turma
     const newTurma = row.turma
+    const existingHistList: any[] = Array.isArray(existingStudent?.dados?.historicoTurmas)
+      ? existingStudent.dados.historicoTurmas
+      : []
     let currentHist: any[] = Array.isArray(row.dados?.historicoTurmas)
       ? [...row.dados.historicoTurmas]
-      : (Array.isArray(existingStudent?.dados?.historicoTurmas) ? [...existingStudent.dados.historicoTurmas] : [])
+      : [...existingHistList]
 
     const nowIso = new Date().toISOString()
+    const resolveDataInicioFromEntry = (entry: any, fallbackIso?: string | null) => {
+      if (entry?.dataInicio) return entry.dataInicio
+      if (entry?.dataEntrada) return entry.dataEntrada
+      if (entry?.dataIngresso && /^\d{4}-\d{2}-\d{2}/.test(String(entry.dataIngresso))) {
+        return new Date(`${String(entry.dataIngresso).slice(0, 10)}T00:00:00.000Z`).toISOString()
+      }
+      return fallbackIso || undefined
+    }
+    const earliestMatriculaFallback = existingStudent?.dados?.data_matricula || existingStudent?.dados?.data_ingresso || existingStudent?.created_at || null
 
     if (prevTurma && newTurma && String(prevTurma).trim() !== String(newTurma).trim()) {
       // Verificar se a turma anterior já está no histórico
@@ -1982,29 +1994,41 @@ export async function PUT(request: Request) {
       )
 
       if (!hasPrevInHist) {
+        const existingPrevHist = existingHistList.find((h: any) =>
+          String(h?.serieTurma || h?.turma || h?.turmaId || '').trim() === String(prevTurma).trim()
+        )
+        const prevStart = resolveDataInicioFromEntry(existingPrevHist, earliestMatriculaFallback || nowIso) || nowIso
         // Preserva a turma anterior com status Anterior e dataSaida
         const prevVinculo = {
-          id: `HIST-${Date.now() - 1000}`,
+          id: existingPrevHist?.id || `HIST-${Date.now() - 1000}`,
           serieTurma: String(prevTurma).trim(),
           turmaId: String(prevTurma).trim(),
-          serie: existingStudent?.serie || existingStudent?.dados?.serie || '',
-          segmento: existingStudent?.dados?.segmento || '',
-          anoLetivo: existingStudent?.dados?.anoLetivo || row.dados?.anoLetivo || new Date().getFullYear().toString(),
+          serie: existingPrevHist?.serie || existingStudent?.serie || existingStudent?.dados?.serie || '',
+          segmento: existingPrevHist?.segmento || existingStudent?.dados?.segmento || '',
+          anoLetivo: existingPrevHist?.anoLetivo || existingPrevHist?.ano || existingStudent?.dados?.anoLetivo || row.dados?.anoLetivo || new Date().getFullYear().toString(),
           status: 'Anterior',
-          dataInicio: existingStudent?.dados?.data_matricula || existingStudent?.created_at || nowIso,
+          dataInicio: prevStart,
           dataSaida: nowIso,
           dataFim: nowIso,
-          isIntegralIntermediario: Boolean(existingStudent?.dados?.isIntegralIntermediario)
+          modalidade: existingPrevHist?.modalidade ?? existingStudent?.dados?.modalidade ?? '',
+          isIntegralIntermediario: existingPrevHist
+            ? Boolean(existingPrevHist.isIntegralIntermediario || String(existingPrevHist.modalidade || '').toUpperCase().includes('INTEGRAL'))
+            : Boolean(existingStudent?.dados?.isIntegralIntermediario)
         }
-        currentHist = [prevVinculo, ...currentHist]
+        if (currentHist.length > 0) {
+          currentHist = [...currentHist.slice(0, -1), prevVinculo, currentHist[currentHist.length - 1]]
+        } else {
+          currentHist = [prevVinculo]
+        }
       } else {
         // Garante que a turma anterior tenha dataSaida e status Anterior
-        currentHist = currentHist.map((h: any) => {
+        currentHist = currentHist.map((h: any, idx: number) => {
           const isPrev = String(h.serieTurma || h.turma || '').trim() === String(prevTurma).trim()
           if (isPrev) {
             return {
               ...h,
               status: 'Anterior',
+              dataInicio: resolveDataInicioFromEntry(h, idx === 0 ? earliestMatriculaFallback : undefined),
               dataSaida: h.dataSaida || h.dataFim || nowIso,
               dataFim: h.dataFim || h.dataSaida || nowIso
             }
@@ -2034,7 +2058,7 @@ export async function PUT(request: Request) {
         currentHist[currentHist.length - 1] = {
           ...lastEntry,
           status: 'Cursando',
-          dataInicio: lastEntry.dataInicio || nowIso,
+          dataInicio: resolveDataInicioFromEntry(lastEntry, nowIso) || nowIso,
           dataFim: null,
           dataSaida: null
         }
@@ -2047,6 +2071,7 @@ export async function PUT(request: Request) {
           return {
             ...h,
             status: 'Cursando',
+            dataInicio: resolveDataInicioFromEntry(h, idx === 0 ? earliestMatriculaFallback : undefined),
             dataFim: null,
             dataSaida: null
           }
@@ -2054,6 +2079,7 @@ export async function PUT(request: Request) {
           return {
             ...h,
             status: 'Anterior',
+            dataInicio: resolveDataInicioFromEntry(h, idx === 0 ? earliestMatriculaFallback : undefined),
             dataSaida: h.dataSaida || h.dataFim || (currentHist[idx + 1]?.dataInicio || nowIso),
             dataFim: h.dataFim || h.dataSaida || (currentHist[idx + 1]?.dataInicio || nowIso)
           }
@@ -2495,14 +2521,16 @@ export async function PUT(request: Request) {
             const gNome = String(gDados.nome || '').trim()
             const gAno = String(gDados.ano || '').trim()
 
+            const turmaRef = resolveTurmaForGrupo({ id: group.id, ...gDados }, allTurmas || [], gAno)
+            const isTurmaBoundGroup = Boolean(turmaRef || gSyncId || String(group.id).startsWith('sync-'))
+            if (!isTurmaBoundGroup) {
+              // Preservar grupos personalizados manuais (ex: Ballet, Futsal)
+              continue
+            }
+
             let isCursando = false
-            if (!studentIsInactive) {
-              const turmaRef = resolveTurmaForGrupo({ id: group.id, ...gDados }, allTurmas || [], gAno)
-              if (turmaRef) {
-                isCursando = isAlunoCursandoTurma(savedStudent, turmaRef, gAno || turmaRef.ano, allTurmas || [])
-              } else if (!gSyncId && !String(group.id).startsWith('sync-') && gNome) {
-                isCursando = isAlunoCursandoTurma(savedStudent, { id: group.id, nome: gNome, ano: gAno }, gAno || undefined, allTurmas || [])
-              }
+            if (!studentIsInactive && turmaRef) {
+              isCursando = isAlunoCursandoTurma(savedStudent, turmaRef, gAno || turmaRef.ano, allTurmas || [])
             }
 
             let updatedIds = [...gAlunosIds]
@@ -2513,7 +2541,7 @@ export async function PUT(request: Request) {
                 updatedIds.push(studentId)
                 changed = true
               }
-            } else if (gSyncId || gNome) {
+            } else {
               // Se o grupo é de uma turma específica e o aluno NÃO é cursando nela (ex: histórico anterior)
               if (updatedIds.includes(studentId)) {
                 updatedIds = updatedIds.filter(id => id !== studentId)

@@ -110,7 +110,7 @@ const BEAT_THEMES: Record<number, BeatTheme> = {
       'radial-gradient(circle at 50% 48%, rgba(245,158,11,0.38) 0%, rgba(249,115,22,0.18) 42%, transparent 74%)',
     kicker: 'MIRA TRAVADA',
     headline: 'Foco Total no Bote!',
-    subline: 'Posicione o mouse ou joystick na sua rota inicial',
+    subline: 'Mire com o mouse ou deslize na tela na sua rota inicial',
     pillClass: 'border-amber-400/65 bg-amber-500/22 text-amber-100',
   },
   1: {
@@ -529,8 +529,13 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
           animate={{ opacity: 1 }}
           exit={
             reducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, scale: 1.09, transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] } }
+              ? { opacity: 0, pointerEvents: 'none' }
+              : {
+                  opacity: 0,
+                  scale: 1.09,
+                  pointerEvents: 'none',
+                  transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
+                }
           }
           transition={{ duration: 0.2 }}
           className="fixed inset-0 z-[95] flex flex-col items-center justify-between overflow-hidden bg-[#020614]/[0.86] backdrop-blur-xl select-none px-4 py-8 sm:py-12"
@@ -1031,7 +1036,7 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
             ) : (
               <>
                 <span className="inline-flex items-center gap-1 text-cyan-200">
-                  🎯 Mouse ou Joystick para guiar
+                  🎯 Mouse ou deslize na tela para guiar
                 </span>
                 <span aria-hidden="true" className="text-slate-600">•</span>
                 <span className="inline-flex items-center gap-1 text-amber-200">
