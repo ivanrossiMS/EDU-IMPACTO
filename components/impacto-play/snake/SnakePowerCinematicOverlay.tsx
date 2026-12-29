@@ -56,7 +56,7 @@ const SHORT_POWER_CUES: Record<SnakePowerId, string> = {
   bomb_trail: 'Solta micro-bombas explosivas pela cauda',
   vampire_bite: 'Drena massa de rivais próximos em tempo real',
   prism_wall: 'Cristaliza rastro em barreira sólida',
-  black_hole: 'Vórtice gravitacional puxa orbes e rivais',
+  black_hole: 'Vórtice suga orbes e pontos do corpo rival',
   chrono_field: 'Bolha temporal desacelera inimigos em 55%',
   midas_touch: 'Orbes de Ouro 2,5× e chuva de moedas',
   stealth_cloak: 'Camuflagem 88% e invisível no minimapa',
@@ -76,7 +76,7 @@ const WARP_STREAKS = Array.from({ length: 12 }, (_, i) => ({
   delay: (i % 4) * 0.14,
 }))
 
-export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProps> = ({
+export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProps> = React.memo(({
   activePower,
   powerRemainingMs,
   powerActivationSeq = 0,
@@ -201,9 +201,9 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
             className="absolute inset-x-0 top-[22%] flex flex-col items-center justify-center px-4"
           >
             <div
-              className="rounded-3xl px-6 py-3 backdrop-blur-xl border-2 shadow-2xl flex items-center gap-3"
+              className="rounded-3xl px-6 py-3 border-2 shadow-2xl flex items-center gap-3"
               style={{
-                background: `linear-gradient(135deg, rgba(2,6,23,0.9), ${eventFlash.color}2e)`,
+                background: `linear-gradient(135deg, rgba(2,6,23,0.95), ${eventFlash.color}36)`,
                 borderColor: `${eventFlash.color}cc`,
                 boxShadow: `0 0 55px ${eventFlash.color}66`,
               }}
@@ -482,7 +482,7 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
       </AnimatePresence>
 
       {/* 3. Simplified, Modern & High-Visibility Power HUD (above thumb controls on mobile; below center clock on md+) */}
-      <div className="absolute bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+6.5rem)] md:bottom-auto md:top-3.5 left-1/2 -translate-x-1/2 md:pt-[76px] flex flex-col items-center gap-2 px-3 w-full max-w-sm md:max-w-md">
+      <div className="absolute bottom-[calc(max(1rem,env(safe-area-inset-bottom,0px))+6.5rem)] md:bottom-auto md:top-3.5 left-1/2 -translate-x-1/2 [@media(min-width:768px)_and_(min-height:521px)]:pt-[76px] [@media(min-width:768px)_and_(max-height:520px)]:pt-[50px] flex flex-col items-center gap-2 [@media(max-height:520px)]:gap-1 px-3 w-full max-w-sm [@media(min-width:768px)_and_(min-height:521px)]:max-w-md [@media(min-width:768px)_and_(max-height:520px)]:max-w-xs">
         {/* Weather Mutator & Kill-Streak Chips */}
         <div className="flex flex-wrap items-center justify-center gap-1.5">
           {weatherMeta && weatherRemainingSec > 0 && (
@@ -490,7 +490,7 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              className="rounded-full bg-slate-950/88 backdrop-blur-xl border px-3 py-1 shadow-lg flex items-center gap-1.5"
+              className="rounded-full bg-slate-950/92 border px-3 py-1 shadow-lg flex items-center gap-1.5"
               style={{
                 borderColor: `${weatherMeta.color}99`,
                 boxShadow: `0 0 18px ${weatherMeta.color}44`,
@@ -523,7 +523,7 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.95 }}
               transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-              className="w-full rounded-2xl bg-slate-950/90 backdrop-blur-xl border-2 px-3 py-2 md:px-3.5 md:py-2.5 shadow-2xl overflow-hidden relative"
+              className="w-full rounded-2xl bg-slate-950/94 border-2 px-3 py-2 md:px-3.5 md:py-2.5 shadow-2xl overflow-hidden relative"
               style={{
                 borderColor: `${activeMeta.color}bb`,
                 boxShadow: `0 14px 38px -10px ${activeMeta.color}88, inset 0 1px 0 rgba(255,255,255,0.18)`,
@@ -586,12 +586,12 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
                 </div>
               </div>
 
-              {/* Smooth Full-Width Live Countdown Bar */}
+              {/* Smooth Full-Width Live Countdown Bar (GPU transform scaleX) */}
               <div className="relative z-10 mt-2 h-1.5 w-full rounded-full bg-white/12 overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-[width] duration-150 ease-linear"
+                  className="h-full w-full origin-left rounded-full transition-transform duration-150 ease-linear"
                   style={{
-                    width: `${pct}%`,
+                    transform: `scaleX(${pct / 100})`,
                     background: `linear-gradient(90deg, ${activeMeta.color}, ${activeMeta.secondaryColor}, #ffffff)`,
                     boxShadow: `0 0 12px ${activeMeta.color}`,
                   }}
@@ -610,7 +610,7 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.95 }}
               transition={{ duration: 0.2 }}
-              className="max-w-sm rounded-full bg-slate-950/86 backdrop-blur-xl border px-3.5 py-1.5 shadow-xl flex items-center gap-2"
+              className="max-w-sm rounded-full bg-slate-950/92 border px-3.5 py-1.5 shadow-xl flex items-center gap-2"
               style={{ borderColor: `${toast.color}77` }}
             >
               <span className="text-sm shrink-0">{toast.icon}</span>
@@ -621,4 +621,4 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
       </div>
     </div>
   )
-}
+})

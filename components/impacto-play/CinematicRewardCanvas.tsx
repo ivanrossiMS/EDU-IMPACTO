@@ -79,6 +79,7 @@ export const CinematicRewardCanvas: React.FC<{
   const ripplesRef = useRef<Ripple[]>([])
   const processedIdsRef = useRef<Set<number>>(new Set())
   const rafRef = useRef<number | null>(null)
+  const wakeLoopRef = useRef<(() => void) | null>(null)
   const ambientColorsRef = useRef<string[]>(ambientColors || ['#fbbf24', '#38bdf8', '#c084fc', '#34d399'])
   const enableAmbientRef = useRef<boolean>(enableAmbient)
 
@@ -90,6 +91,7 @@ export const CinematicRewardCanvas: React.FC<{
 
   useEffect(() => {
     enableAmbientRef.current = enableAmbient
+    if (enableAmbient) wakeLoopRef.current?.()
   }, [enableAmbient])
 
   // Enqueue bursts without restarting the canvas RAF loop
@@ -231,6 +233,9 @@ export const CinematicRewardCanvas: React.FC<{
         })
       }
     }
+    if (particlesRef.current.length > 0 || ripplesRef.current.length > 0) {
+      wakeLoopRef.current?.()
+    }
   }, [active, bursts])
 
   useEffect(() => {
@@ -306,8 +311,7 @@ export const CinematicRewardCanvas: React.FC<{
 
     const tick = (now: number) => {
       if (document.hidden) {
-        lastTime = now
-        rafRef.current = requestAnimationFrame(tick)
+        rafRef.current = null
         return
       }
 
@@ -395,12 +399,14 @@ export const CinematicRewardCanvas: React.FC<{
             list.splice(i, 1)
             continue
           }
-          // Glowing rocket head + warm trail
+          // Glowing rocket head + warm trail (soft outer bloom replaces expensive shadowBlur)
           ctx.save()
-          ctx.globalAlpha = 0.9
+          ctx.globalAlpha = 0.28
           ctx.fillStyle = p.color
-          ctx.shadowColor = p.color
-          ctx.shadowBlur = 14
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, p.size * 2.2, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.globalAlpha = 0.92
           ctx.beginPath()
           ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2)
           ctx.fill()
@@ -452,8 +458,11 @@ export const CinematicRewardCanvas: React.FC<{
         } else if (p.kind === 'xp') {
           ctx.rotate(p.rot * 0.4)
           ctx.fillStyle = '#22d3ee'
-          ctx.shadowColor = '#22d3ee'
-          ctx.shadowBlur = 10
+          ctx.globalAlpha = p.alpha * 0.28
+          ctx.beginPath()
+          ctx.arc(0, 0, p.size * 1.45, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.globalAlpha = p.alpha
           ctx.beginPath()
           ctx.moveTo(0, -p.size * 1.2)
           ctx.lineTo(p.size * 0.85, 0)
@@ -464,13 +473,19 @@ export const CinematicRewardCanvas: React.FC<{
         } else if (p.kind === 'star') {
           ctx.rotate(p.rot)
           ctx.fillStyle = p.color
-          ctx.shadowColor = p.color
-          ctx.shadowBlur = 10
+          ctx.globalAlpha = p.alpha * 0.26
+          ctx.beginPath()
+          ctx.arc(0, 0, p.size * 1.35, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.globalAlpha = p.alpha
           drawFourPointStar(ctx, p.size)
         } else {
           ctx.fillStyle = p.color
-          ctx.shadowColor = p.color
-          ctx.shadowBlur = 8
+          ctx.globalAlpha = p.alpha * 0.26
+          ctx.beginPath()
+          ctx.arc(0, 0, p.size * 1.85, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.globalAlpha = p.alpha
           ctx.beginPath()
           ctx.arc(0, 0, p.size, 0, Math.PI * 2)
           ctx.fill()
@@ -479,13 +494,43 @@ export const CinematicRewardCanvas: React.FC<{
         ctx.restore()
       }
 
-      rafRef.current = requestAnimationFrame(tick)
+      if (
+        particlesRef.current.length > 0 ||
+        ripplesRef.current.length > 0 ||
+        enableAmbientRef.current
+      ) {
+        rafRef.current = requestAnimationFrame(tick)
+      } else {
+        rafRef.current = null
+      }
     }
 
-    rafRef.current = requestAnimationFrame(tick)
+    const wakeLoop = () => {
+      if (
+        !document.hidden &&
+        rafRef.current === null &&
+        (particlesRef.current.length > 0 || ripplesRef.current.length > 0 || enableAmbientRef.current)
+      ) {
+        lastTime = performance.now()
+        rafRef.current = requestAnimationFrame(tick)
+      }
+    }
+    wakeLoopRef.current = wakeLoop
+
+    const onVisibility = () => {
+      if (!document.hidden) wakeLoop()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    wakeLoop()
 
     return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+      wakeLoopRef.current = null
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
       window.removeEventListener('resize', resize)
       particlesRef.current = []
       ripplesRef.current = []

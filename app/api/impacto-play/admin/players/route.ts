@@ -9,6 +9,7 @@ import { isStudentAccessBlocked } from '@/lib/server/studentStatusHelper'
 import { clearPlayerPassives, loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { createEmptyQuizStats, loadAllQuizStatsMap } from '@/lib/impacto-play/quizStatsServer'
 import { createEmptySnakeStats, loadAllSnakeStatsMap } from '@/lib/impacto-play/snake/snakeStatsServer'
+import { readVirtualSnakeRooms, writeVirtualSnakeRooms } from '@/lib/impacto-play/snake/snakeRoomServer'
 import { getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 import { getCachedTurmasAndGrupos } from '@/lib/server/turmasGruposCache'
 
@@ -616,30 +617,69 @@ export async function POST(request: Request) {
     }
 
     if (action === 'close_stale_rooms') {
-      const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString()
-      const { data: stale } = await sb
-        .from('play_live_rooms')
-        .select('id')
-        .neq('status', 'finished')
-        .lt('created_at', cutoff)
+      const cutoffMs = Date.now() - 30 * 60 * 1000
+      const cutoff = new Date(cutoffMs).toISOString()
 
-      const staleIds = (stale || []).map((r: any) => r.id)
-      if (staleIds.length > 0) {
-        await sb
+      const [{ data: staleLive }, staleSnakeRes, virtualSnakeRooms] = await Promise.all([
+        sb
           .from('play_live_rooms')
-          .update({ status: 'finished' })
-          .in('id', staleIds)
+          .select('id')
+          .neq('status', 'finished')
+          .lt('created_at', cutoff),
+        sb
+          .from('play_snake_rooms')
+          .select('id')
+          .in('status', ['waiting', 'starting', 'playing'])
+          .lt('created_at', cutoff)
+          .then((r: any) => r, () => ({ data: [] })),
+        readVirtualSnakeRooms(sb).catch(() => []),
+      ])
+
+      const staleLiveIds = (staleLive || []).map((r: any) => r.id)
+      if (staleLiveIds.length > 0) {
+        await sb.from('play_live_rooms').update({ status: 'finished' }).in('id', staleLiveIds)
       }
+
+      const staleSnakeIds = (staleSnakeRes?.data || []).map((r: any) => r.id)
+      if (staleSnakeIds.length > 0) {
+        await sb
+          .from('play_snake_rooms')
+          .update({ status: 'finished' })
+          .in('id', staleSnakeIds)
+          .then(() => undefined, () => undefined)
+      }
+
+      const activeVirtual = (virtualSnakeRooms || []).filter((r: any) => {
+        const createdMs = Date.parse(String(r?.created_at || ''))
+        return Number.isNaN(createdMs) || createdMs >= cutoffMs
+      })
+      const closedVirtualCount = Math.max(0, (virtualSnakeRooms || []).length - activeVirtual.length)
+      if (closedVirtualCount > 0) {
+        await writeVirtualSnakeRooms(sb, activeVirtual).catch(() => undefined)
+      }
+
+      const closedSnakeCount = staleSnakeIds.length + closedVirtualCount
+      const closedCount = staleLiveIds.length + closedSnakeCount
 
       const auditLogs = await recordPlayAdminAudit({
         adminId: actor.playerId,
         adminName: actor.displayName,
         action: 'close_stale_rooms',
-        summary: `Encerrou ${staleIds.length} sala(s) ao vivo inativa(s) há mais de 30 min.`,
-        details: { closedCount: staleIds.length },
+        summary: `Encerrou ${closedCount} sala(s) inativa(s) há mais de 30 min (${staleLiveIds.length} Quiz • ${closedSnakeCount} Snake).`,
+        details: {
+          closedCount,
+          closedLiveCount: staleLiveIds.length,
+          closedSnakeCount,
+        },
       })
 
-      return NextResponse.json({ success: true, closedCount: staleIds.length, auditLogs })
+      return NextResponse.json({
+        success: true,
+        closedCount,
+        closedLiveCount: staleLiveIds.length,
+        closedSnakeCount,
+        auditLogs,
+      })
     }
 
     return NextResponse.json({ error: 'Ação administrativa inválida.' }, { status: 400 })

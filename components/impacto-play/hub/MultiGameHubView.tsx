@@ -52,6 +52,7 @@ interface MultiGameHubViewProps {
   snakeCosmetics?: SnakeCosmeticsSelection | null
   unlockedSnakeCosmeticsCount?: number
   openQuizRoomsCount?: number
+  snakeEnabled?: boolean
   activeEvent?: any
   claimingMissionId: string | null
   claimingAllMissions: boolean
@@ -73,6 +74,7 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
   snakeCosmetics,
   unlockedSnakeCosmeticsCount = 6,
   openQuizRoomsCount = 0,
+  snakeEnabled = true,
   activeEvent,
   claimingMissionId,
   claimingAllMissions,
@@ -402,7 +404,12 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
           <Link
             href={withAlunoParam('/impacto-play/snake')}
             onClick={() => playSfx.click()}
-            className="group play-card rounded-3xl p-6 border border-emerald-400/35 hover:border-emerald-300/80 bg-gradient-to-br from-emerald-500/20 via-cyan-950/40 to-slate-950 flex flex-col justify-between gap-5 relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-[0_18px_48px_-14px_rgba(16,185,129,0.45)]"
+            className={cn(
+              'group play-card rounded-3xl p-6 border flex flex-col justify-between gap-5 relative overflow-hidden transition-all',
+              snakeEnabled
+                ? 'border-emerald-400/35 hover:border-emerald-300/80 bg-gradient-to-br from-emerald-500/20 via-cyan-950/40 to-slate-950 hover:-translate-y-0.5 hover:shadow-[0_18px_48px_-14px_rgba(16,185,129,0.45)]'
+                : 'border-white/15 bg-slate-950/75 opacity-80'
+            )}
           >
             <div
               aria-hidden="true"
@@ -413,9 +420,15 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
                 <span className="rounded-full bg-emerald-500/25 border border-emerald-400/50 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-200">
                   Arena Arcade Multiplayer
                 </span>
-                <span className="hidden sm:inline-flex rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[10px] font-black text-cyan-200">
-                  7 Modos · 11 Poderes 10s
-                </span>
+                {!snakeEnabled ? (
+                  <span className="rounded-full bg-rose-500/20 border border-rose-400/45 px-2.5 py-0.5 text-[10px] font-black text-rose-200">
+                    Pausado pela escola
+                  </span>
+                ) : (
+                  <span className="hidden sm:inline-flex rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[10px] font-black text-cyan-200">
+                    7 Modos · 19 Poderes
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-4">

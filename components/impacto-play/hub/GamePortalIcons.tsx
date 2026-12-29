@@ -43,7 +43,7 @@ export const SnakeGameIcon: React.FC<GamePortalIconProps> = ({ size = 'lg', clas
     if (!ctx) return
 
     const LOGICAL = 64
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
     canvas.width = Math.round(LOGICAL * dpr)
     canvas.height = Math.round(LOGICAL * dpr)
 
@@ -58,32 +58,74 @@ export const SnakeGameIcon: React.FC<GamePortalIconProps> = ({ size = 'lg', clas
       y: 32 + 12.2 * Math.sin(2 * u),
     })
 
-    const drawScene = (elapsedSec: number) => {
-      ctx.save()
-      ctx.scale(dpr, dpr)
-      ctx.clearRect(0, 0, LOGICAL, LOGICAL)
-
-      // 1. Arena backdrop + radial glow
-      const bg = ctx.createRadialGradient(32, 32, 4, 32, 32, 44)
+    // Pre-render static backdrop + cyber grid once into offscreen canvas
+    const bgCanvas = document.createElement('canvas')
+    bgCanvas.width = canvas.width
+    bgCanvas.height = canvas.height
+    const bgCtx = bgCanvas.getContext('2d')
+    if (bgCtx) {
+      bgCtx.scale(dpr, dpr)
+      const bg = bgCtx.createRadialGradient(32, 32, 4, 32, 32, 44)
       bg.addColorStop(0, '#0d2247')
       bg.addColorStop(0.65, '#071128')
       bg.addColorStop(1, '#030714')
-      ctx.fillStyle = bg
-      ctx.fillRect(0, 0, LOGICAL, LOGICAL)
+      bgCtx.fillStyle = bg
+      bgCtx.fillRect(0, 0, LOGICAL, LOGICAL)
 
-      // Subtle arena cyber grid
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.08)'
-      ctx.lineWidth = 0.75
+      bgCtx.strokeStyle = 'rgba(34, 211, 238, 0.08)'
+      bgCtx.lineWidth = 0.75
       for (let p = 12; p < LOGICAL; p += 12) {
-        ctx.beginPath()
-        ctx.moveTo(p, 0)
-        ctx.lineTo(p, LOGICAL)
-        ctx.stroke()
-        ctx.beginPath()
-        ctx.moveTo(0, p)
-        ctx.lineTo(LOGICAL, p)
-        ctx.stroke()
+        bgCtx.beginPath()
+        bgCtx.moveTo(p, 0)
+        bgCtx.lineTo(p, LOGICAL)
+        bgCtx.stroke()
+        bgCtx.beginPath()
+        bgCtx.moveTo(0, p)
+        bgCtx.lineTo(LOGICAL, p)
+        bgCtx.stroke()
       }
+    }
+
+    // Pre-render quantized 3D sphere stamps so we never call createRadialGradient 15x per frame
+    const STAMP_STEPS = 12
+    const STAMP_R = 14
+    const STAMP_SIZE = STAMP_R * 2 + 4
+    const segmentStamps: HTMLCanvasElement[] = []
+    for (let k = 0; k < STAMP_STEPS; k++) {
+      const waveT = k / (STAMP_STEPS - 1)
+      const bodyTone = lerpHex('#34d399', '#06b6d4', waveT)
+      const sc = document.createElement('canvas')
+      sc.width = STAMP_SIZE
+      sc.height = STAMP_SIZE
+      const sctx = sc.getContext('2d')
+      if (sctx) {
+        const cx = STAMP_SIZE / 2
+        const cy = STAMP_SIZE / 2
+        const grad = sctx.createRadialGradient(
+          cx - STAMP_R * 0.32,
+          cy - STAMP_R * 0.34,
+          STAMP_R * 0.08,
+          cx,
+          cy,
+          STAMP_R
+        )
+        grad.addColorStop(0, '#ecfeff')
+        grad.addColorStop(0.32, bodyTone)
+        grad.addColorStop(1, '#064e3b')
+        sctx.beginPath()
+        sctx.arc(cx, cy, STAMP_R, 0, Math.PI * 2)
+        sctx.fillStyle = grad
+        sctx.fill()
+      }
+      segmentStamps.push(sc)
+    }
+
+    const drawScene = (elapsedSec: number) => {
+      ctx.save()
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(bgCanvas, 0, 0)
+      ctx.scale(dpr, dpr)
 
       const phase = 1.05 + elapsedSec * 1.45
 
@@ -155,24 +197,13 @@ export const SnakeGameIcon: React.FC<GamePortalIconProps> = ({ size = 'lg', clas
         ctx.fill()
 
         const waveT = 0.5 + 0.5 * Math.sin(i * 0.42 - elapsedSec * 4.5)
-        const bodyTone = lerpHex('#34d399', '#06b6d4', waveT)
-
-        const grad = ctx.createRadialGradient(
-          s.x - sr * 0.32,
-          s.y - sr * 0.34,
-          sr * 0.08,
-          s.x,
-          s.y,
-          sr
-        )
-        grad.addColorStop(0, '#ecfeff')
-        grad.addColorStop(0.32, bodyTone)
-        grad.addColorStop(1, '#064e3b')
-
-        ctx.beginPath()
-        ctx.arc(s.x, s.y, sr, 0, Math.PI * 2)
-        ctx.fillStyle = grad
-        ctx.fill()
+        const stampIdx = Math.min(STAMP_STEPS - 1, Math.max(0, Math.round(waveT * (STAMP_STEPS - 1))))
+        const stamp = segmentStamps[stampIdx]
+        if (stamp) {
+          const drawScale = sr / STAMP_R
+          const drawSize = STAMP_SIZE * drawScale
+          ctx.drawImage(stamp, s.x - drawSize / 2, s.y - drawSize / 2, drawSize, drawSize)
+        }
 
         // Dorsal neon accent dots
         if (i > 1 && i < segs.length - 2 && i % 3 === 0) {
@@ -249,17 +280,56 @@ export const SnakeGameIcon: React.FC<GamePortalIconProps> = ({ size = 'lg', clas
     if (reducedMotion) return
 
     let rafId = 0
+    let inView = true
     const start = performance.now()
     const tick = (now: number) => {
-      if (!document.hidden) {
-        drawScene((now - start) / 1000)
+      if (!inView || document.hidden) {
+        rafId = 0
+        return
       }
+      drawScene((now - start) / 1000)
       rafId = requestAnimationFrame(tick)
     }
-    rafId = requestAnimationFrame(tick)
+
+    const startIfVisible = () => {
+      if (inView && !document.hidden && !rafId) {
+        rafId = requestAnimationFrame(tick)
+      }
+    }
+
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            entries => {
+              inView = entries.some(e => e.isIntersecting)
+              if (inView) {
+                startIfVisible()
+              } else if (rafId) {
+                cancelAnimationFrame(rafId)
+                rafId = 0
+              }
+            },
+            { rootMargin: '80px' }
+          )
+        : null
+    io?.observe(canvas)
+
+    const onVisibility = () => {
+      if (document.hidden && rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      } else if (!document.hidden) {
+        startIfVisible()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    startIfVisible()
 
     return () => {
-      cancelAnimationFrame(rafId)
+      io?.disconnect()
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (rafId) cancelAnimationFrame(rafId)
     }
   }, [reducedMotion])
 

@@ -120,6 +120,8 @@ function SoloPlayPageInner() {
   const [qIdx, setQIdx] = useState(0)
   const [questionDuration, setQuestionDuration] = useState(TIME_PER_QUESTION)
   const [timeLeft, setTimeLeft] = useState(TIME_PER_QUESTION)
+  const timeLeftRef = useRef(timeLeft)
+  timeLeftRef.current = timeLeft
   const [maxTimerDisplay, setMaxTimerDisplay] = useState(TIME_PER_QUESTION)
   const [answered, setAnswered] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -535,7 +537,7 @@ function SoloPlayPageInner() {
       }
       const timeUsed = isTimeoutSkip
         ? questionDuration
-        : Math.max(1, Math.min(questionDuration, maxTimerDisplay - timeLeft))
+        : Math.max(1, Math.min(questionDuration, maxTimerDisplay - timeLeftRef.current))
       const effectiveDoubleChoice = !isTimeoutSkip && doubleChoiceActive
       const effectiveOptionIds = effectiveDoubleChoice
         ? (overrideOptionIds && overrideOptionIds.length > 0 ? overrideOptionIds : doubleChoicePicks)
@@ -727,7 +729,6 @@ function SoloPlayPageInner() {
       qIdx,
       alunoId,
       withPlayContext,
-      timeLeft,
       duelId,
       streak,
       energy,
@@ -855,6 +856,7 @@ function SoloPlayPageInner() {
     triggerPassiveVfx,
   ])
 
+  const hasTimeRemaining = timeLeft > 0
   useEffect(() => {
     if (
       phase !== 'game' ||
@@ -866,15 +868,19 @@ function SoloPlayPageInner() {
       powerBusy ||
       submitting ||
       showPirateCrateModal ||
-      timeLeft <= 0
+      !hasTimeRemaining
     ) {
       return
     }
     clearTimer()
     timerRef.current = setInterval(() => {
       setTimeLeft(prev => {
-        if (prev <= 11 && prev > 1) playSfx.tick(prev <= 6)
-        return Math.max(0, prev - 1)
+        if (prev <= 1) {
+          clearTimer()
+          return 0
+        }
+        if (prev <= 11) playSfx.tick(prev <= 6)
+        return prev - 1
       })
     }, 1000)
     return clearTimer
@@ -889,7 +895,7 @@ function SoloPlayPageInner() {
     powerBusy,
     submitting,
     showPirateCrateModal,
-    timeLeft,
+    hasTimeRemaining,
     clearTimer,
   ])
 

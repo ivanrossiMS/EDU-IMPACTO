@@ -39,6 +39,7 @@ interface SnakeStudioStageProps {
   bestMass: number
   isReadOnly: boolean
   busyCombo: boolean
+  pausedExternal?: boolean
   onRandomize: () => void
   onResetDraft: () => void
   onOpenShowcase: () => void
@@ -59,6 +60,7 @@ export const SnakeStudioStage: React.FC<SnakeStudioStageProps> = ({
   bestMass,
   isReadOnly,
   busyCombo,
+  pausedExternal = false,
   onRandomize,
   onResetDraft,
   onOpenShowcase,
@@ -135,12 +137,14 @@ export const SnakeStudioStage: React.FC<SnakeStudioStageProps> = ({
 
           {/* Live Snake Arena Viewport + Volumetric Aura + Pedestal */}
           <div className="relative flex flex-col items-center">
-            {!reducedMotion && (
+            {!reducedMotion && !pausedExternal && (
               <div
                 aria-hidden="true"
-                className="play-spin-slow absolute -top-2 w-60 h-60 rounded-full opacity-35 blur-xl pointer-events-none"
+                className="play-spin-slow absolute -top-2 w-60 h-60 rounded-full opacity-35 pointer-events-none"
                 style={{
-                  background: `conic-gradient(from 0deg, transparent, ${stageRarityMeta.auraHex}77, transparent, ${stageRarityMeta.secondaryHex}66, transparent)`,
+                  background: `conic-gradient(from 0deg, transparent, ${stageRarityMeta.auraHex}66, transparent, ${stageRarityMeta.secondaryHex}55, transparent)`,
+                  maskImage: 'radial-gradient(circle, black 35%, transparent 72%)',
+                  WebkitMaskImage: 'radial-gradient(circle, black 35%, transparent 72%)',
                 }}
               />
             )}
@@ -151,7 +155,7 @@ export const SnakeStudioStage: React.FC<SnakeStudioStageProps> = ({
                 avatarUrl={avatarUrl}
                 mass={previewMass}
                 turbo={turboPreview}
-                paused={paused}
+                paused={paused || pausedExternal}
                 width={540}
                 height={240}
                 className="w-full h-44 sm:h-48 object-cover"

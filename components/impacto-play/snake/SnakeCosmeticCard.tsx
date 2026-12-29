@@ -19,6 +19,7 @@ interface SnakeCosmeticCardProps {
   isEquipped: boolean
   isPreviewed: boolean
   isReadOnly: boolean
+  shopEnabled?: boolean
   canAfford: boolean
   busy: boolean
   index?: number
@@ -28,7 +29,7 @@ interface SnakeCosmeticCardProps {
   onRequestBuy: (item: SnakeCatalogItem) => void
 }
 
-export const SnakeCosmeticCard: React.FC<SnakeCosmeticCardProps> = ({
+export const SnakeCosmeticCard: React.FC<SnakeCosmeticCardProps> = React.memo(({
   item,
   avatarUrl,
   activeSkinId,
@@ -36,6 +37,7 @@ export const SnakeCosmeticCard: React.FC<SnakeCosmeticCardProps> = ({
   isEquipped,
   isPreviewed,
   isReadOnly,
+  shopEnabled = true,
   canAfford,
   busy,
   index = 0,
@@ -74,11 +76,11 @@ export const SnakeCosmeticCard: React.FC<SnakeCosmeticCardProps> = ({
         {/* Top Row: Optional Pattern / Trail Swatches (left) + Rarity Pill (right) */}
         <div className="absolute top-1.5 inset-x-1.5 z-10 flex items-center justify-between gap-1 pointer-events-none">
           {item.category === 'skin' && item.skinDef ? (
-            <span className="min-w-0 truncate px-1.5 py-[3px] rounded-full bg-slate-950/75 border border-white/12 text-[8.5px] font-extrabold text-slate-200 leading-none backdrop-blur-sm">
+            <span className="min-w-0 truncate px-1.5 py-[3px] rounded-full bg-slate-950/88 border border-white/12 text-[8.5px] font-extrabold text-slate-200 leading-none">
               {getPatternLabel(item.skinDef.pattern)}
             </span>
           ) : item.category === 'trail' && item.colors ? (
-            <span className="inline-flex items-center gap-1 px-1.5 py-[4px] rounded-full bg-slate-950/75 border border-white/12 backdrop-blur-sm shrink-0">
+            <span className="inline-flex items-center gap-1 px-1.5 py-[4px] rounded-full bg-slate-950/88 border border-white/12 shrink-0">
               {item.colors.slice(0, 4).map(c => (
                 <span
                   key={c}
@@ -93,7 +95,7 @@ export const SnakeCosmeticCard: React.FC<SnakeCosmeticCardProps> = ({
 
           <span
             className={cn(
-              'shrink-0 inline-flex items-center gap-1 px-1.5 py-[3px] rounded-full border text-[8.5px] sm:text-[9px] font-extrabold uppercase tracking-wide leading-none backdrop-blur-sm',
+              'shrink-0 inline-flex items-center gap-1 px-1.5 py-[3px] rounded-full border text-[8.5px] sm:text-[9px] font-extrabold uppercase tracking-wide leading-none',
               rarity.pillClass
             )}
           >
@@ -184,6 +186,11 @@ export const SnakeCosmeticCard: React.FC<SnakeCosmeticCardProps> = ({
             <Sparkles size={13} />
             <span>{busy ? 'Aplicando...' : 'Equipar'}</span>
           </button>
+        ) : !shopEnabled ? (
+          <div className="w-full min-h-9 py-2 px-3 rounded-xl bg-rose-500/10 border border-rose-400/25 text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5">
+            <Lock size={12} className="shrink-0" />
+            <span className="truncate">Loja pausada ({item.priceCoins} 🪙)</span>
+          </div>
         ) : canAfford ? (
           <button
             type="button"
@@ -215,4 +222,4 @@ export const SnakeCosmeticCard: React.FC<SnakeCosmeticCardProps> = ({
       </footer>
     </motion.article>
   )
-}
+})

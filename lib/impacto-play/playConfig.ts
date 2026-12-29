@@ -10,17 +10,42 @@ import {
 } from './powerEffects'
 import { PLAY_REWARDS, calcDuelRewards, getStreakBonus } from './rewards'
 import { PLAY_POWERS, type PlayPowerType } from './types'
+import {
+  ALL_SNAKE_POWER_IDS,
+  DEFAULT_SNAKE_BOT_DIFFICULTY,
+  SNAKE_MODES,
+  SNAKE_POWER_BANNER_MS,
+  SNAKE_POWER_DURATION_MS,
+  normalizeSnakeBotDifficulty,
+  type SnakeBotDifficulty,
+  type SnakeGameMode,
+  type SnakePowerId,
+} from './snake/types'
 
-export type PlayRewardSource = 'solo' | 'duels' | 'live' | 'missions' | 'achievements' | 'streak'
+export type PlayRewardSource = 'solo' | 'duels' | 'live' | 'snake' | 'missions' | 'achievements' | 'streak'
 
 export const PLAY_REWARD_SOURCES: PlayRewardSource[] = [
   'solo',
   'duels',
   'live',
+  'snake',
   'missions',
   'achievements',
   'streak',
 ]
+
+export const ALL_SNAKE_GAME_MODES: SnakeGameMode[] = SNAKE_MODES.map(m => m.id)
+export const SNAKE_DURATION_OPTIONS_SEC = [120, 150, 180, 210, 240, 300, 420] as const
+export type SnakeDefaultDurationSec = (typeof SNAKE_DURATION_OPTIONS_SEC)[number]
+export const MIN_SNAKE_BOT_COUNT = 0
+export const MAX_SNAKE_BOT_COUNT = 18
+export const DEFAULT_SNAKE_BOT_COUNT = 10
+export const MIN_SNAKE_POWER_DURATION_MS = 4000
+export const MAX_SNAKE_POWER_DURATION_MS = 20000
+export const DEFAULT_SNAKE_POWER_DURATION_MS = SNAKE_POWER_DURATION_MS
+export const MIN_SNAKE_BANNER_DURATION_MS = 1500
+export const MAX_SNAKE_BANNER_DURATION_MS = 8000
+export const DEFAULT_SNAKE_BANNER_DURATION_MS = SNAKE_POWER_BANNER_MS
 
 export const MIN_REWARD_ADJUST_PCT = -100
 export const MAX_REWARD_ADJUST_PCT = 400
@@ -93,6 +118,20 @@ export interface PlayGameplayRulesConfig {
   liveRoomsJoinEnabled: boolean
   snakeEnabled: boolean
   snakeBotsEnabled: boolean
+  snakeAllowStudentCreateRoom: boolean
+  snakeAllowedModes: SnakeGameMode[]
+  snakePowersEnabled: boolean
+  snakeAllowedPowers: SnakePowerId[]
+  snakePowerDurationMs: number
+  snakePowerBannerDurationMs: number
+  snakeDefaultBotDifficulty: SnakeBotDifficulty
+  snakeDefaultBotCount: number
+  snakeDefaultDurationSec: SnakeDefaultDurationSec
+  snakeDefaultStartingMass: 160 | 320 | 550
+  snakeMinesEnabledByDefault: boolean
+  snakeWeathersEnabled: boolean
+  snakeShopEnabled: boolean
+  snakeShopPriceAdjustPct: number
   avatarShopEnabled: boolean
   rankingEnabled: boolean
   showCoinsInRanking: boolean
@@ -119,6 +158,7 @@ export interface PlayPushConfig {
   classroomRoomsEnabled: boolean
   pvpRoomJoinEnabled: boolean
   duelsEnabled: boolean
+  snakeDuelsEnabled: boolean
   missionsAndStreakEnabled: boolean
   eventsAndBonusesEnabled: boolean
   includeGuardians: boolean
@@ -413,6 +453,7 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       solo: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       duels: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       live: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+      snake: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       missions: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       achievements: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       streak: { xpAdjustPct: 0, coinsAdjustPct: 0 },
@@ -442,6 +483,20 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       liveRoomsJoinEnabled: true,
       snakeEnabled: true,
       snakeBotsEnabled: true,
+      snakeAllowStudentCreateRoom: true,
+      snakeAllowedModes: [...ALL_SNAKE_GAME_MODES],
+      snakePowersEnabled: true,
+      snakeAllowedPowers: [...ALL_SNAKE_POWER_IDS],
+      snakePowerDurationMs: DEFAULT_SNAKE_POWER_DURATION_MS,
+      snakePowerBannerDurationMs: DEFAULT_SNAKE_BANNER_DURATION_MS,
+      snakeDefaultBotDifficulty: DEFAULT_SNAKE_BOT_DIFFICULTY,
+      snakeDefaultBotCount: DEFAULT_SNAKE_BOT_COUNT,
+      snakeDefaultDurationSec: 240,
+      snakeDefaultStartingMass: 160,
+      snakeMinesEnabledByDefault: true,
+      snakeWeathersEnabled: true,
+      snakeShopEnabled: true,
+      snakeShopPriceAdjustPct: 0,
       avatarShopEnabled: true,
       rankingEnabled: true,
       showCoinsInRanking: true,
@@ -467,6 +522,7 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       classroomRoomsEnabled: true,
       pvpRoomJoinEnabled: true,
       duelsEnabled: true,
+      snakeDuelsEnabled: true,
       missionsAndStreakEnabled: true,
       eventsAndBonusesEnabled: true,
       includeGuardians: true,
@@ -586,6 +642,37 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
   const defaultTimePerQuestion: 15 | 20 | 30 | 45 | 60 =
     rawTime === 15 || rawTime === 20 || rawTime === 45 || rawTime === 60 ? rawTime : 30
 
+  const snakeAllowedModesRaw: SnakeGameMode[] = Array.isArray(rawRules.snakeAllowedModes)
+    ? Array.from(
+        new Set(
+          rawRules.snakeAllowedModes
+            .map((m: unknown) => String(m) as SnakeGameMode)
+            .filter((m: SnakeGameMode) => ALL_SNAKE_GAME_MODES.includes(m))
+        )
+      )
+    : [...ALL_SNAKE_GAME_MODES]
+
+  const snakeAllowedPowersRaw: SnakePowerId[] = Array.isArray(rawRules.snakeAllowedPowers)
+    ? Array.from(
+        new Set(
+          rawRules.snakeAllowedPowers
+            .map((p: unknown) => String(p) as SnakePowerId)
+            .filter((p: SnakePowerId) => ALL_SNAKE_POWER_IDS.includes(p))
+        )
+      )
+    : [...ALL_SNAKE_POWER_IDS]
+
+  const rawSnakeDur = Number(rawRules.snakeDefaultDurationSec)
+  const snakeDefaultDurationSec: SnakeDefaultDurationSec = (
+    SNAKE_DURATION_OPTIONS_SEC as readonly number[]
+  ).includes(rawSnakeDur)
+    ? (rawSnakeDur as SnakeDefaultDurationSec)
+    : 240
+
+  const rawSnakeMass = Number(rawRules.snakeDefaultStartingMass)
+  const snakeDefaultStartingMass: 160 | 320 | 550 =
+    rawSnakeMass === 320 || rawSnakeMass === 550 ? rawSnakeMass : 160
+
   const rawPowerCosts =
     rawRules.powerCosts && typeof rawRules.powerCosts === 'object'
       ? (rawRules.powerCosts as Record<string, unknown>)
@@ -668,6 +755,40 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       liveRoomsJoinEnabled: rawRules.liveRoomsJoinEnabled !== false,
       snakeEnabled: rawRules.snakeEnabled !== false,
       snakeBotsEnabled: rawRules.snakeBotsEnabled !== false,
+      snakeAllowStudentCreateRoom: rawRules.snakeAllowStudentCreateRoom !== false,
+      snakeAllowedModes: snakeAllowedModesRaw,
+      snakePowersEnabled: rawRules.snakePowersEnabled !== false,
+      snakeAllowedPowers: snakeAllowedPowersRaw,
+      snakePowerDurationMs: clampInt(
+        rawRules.snakePowerDurationMs,
+        MIN_SNAKE_POWER_DURATION_MS,
+        MAX_SNAKE_POWER_DURATION_MS,
+        def.rules.snakePowerDurationMs
+      ),
+      snakePowerBannerDurationMs: clampInt(
+        rawRules.snakePowerBannerDurationMs,
+        MIN_SNAKE_BANNER_DURATION_MS,
+        MAX_SNAKE_BANNER_DURATION_MS,
+        def.rules.snakePowerBannerDurationMs
+      ),
+      snakeDefaultBotDifficulty: normalizeSnakeBotDifficulty(rawRules.snakeDefaultBotDifficulty),
+      snakeDefaultBotCount: clampInt(
+        rawRules.snakeDefaultBotCount,
+        MIN_SNAKE_BOT_COUNT,
+        MAX_SNAKE_BOT_COUNT,
+        def.rules.snakeDefaultBotCount
+      ),
+      snakeDefaultDurationSec,
+      snakeDefaultStartingMass,
+      snakeMinesEnabledByDefault: rawRules.snakeMinesEnabledByDefault !== false,
+      snakeWeathersEnabled: rawRules.snakeWeathersEnabled !== false,
+      snakeShopEnabled: rawRules.snakeShopEnabled !== false,
+      snakeShopPriceAdjustPct: clampInt(
+        rawRules.snakeShopPriceAdjustPct,
+        MIN_SHOP_ADJUST_PCT,
+        MAX_SHOP_ADJUST_PCT,
+        def.rules.snakeShopPriceAdjustPct
+      ),
       avatarShopEnabled: rawRules.avatarShopEnabled !== false,
       rankingEnabled: rawRules.rankingEnabled !== false,
       showCoinsInRanking: rawRules.showCoinsInRanking !== false,
@@ -718,6 +839,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       classroomRoomsEnabled: rawPush.classroomRoomsEnabled !== false,
       pvpRoomJoinEnabled: rawPush.pvpRoomJoinEnabled !== false,
       duelsEnabled: rawPush.duelsEnabled !== false,
+      snakeDuelsEnabled: rawPush.snakeDuelsEnabled !== false,
       missionsAndStreakEnabled: rawPush.missionsAndStreakEnabled !== false,
       eventsAndBonusesEnabled: rawPush.eventsAndBonusesEnabled !== false,
       includeGuardians: rawPush.includeGuardians !== false,
@@ -802,9 +924,8 @@ export function getCrateRewardMultipliers(
 ): EffectiveSourceMultiplier {
   if (crateSource === 'solo') return getEffectiveRewardMultipliers(config, 'solo', nowMs)
   if (crateSource === 'duel') return getEffectiveRewardMultipliers(config, 'duels', nowMs)
-  if (crateSource === 'arena' || crateSource === 'snake') {
-    return getEffectiveRewardMultipliers(config, 'live', nowMs)
-  }
+  if (crateSource === 'arena') return getEffectiveRewardMultipliers(config, 'live', nowMs)
+  if (crateSource === 'snake') return getEffectiveRewardMultipliers(config, 'snake', nowMs)
 
   // Baú Pirata pode surgir em qualquer modo: aplica ajuste global + evento ativo (se houver)
   const evStatus = getBoostEventStatus(config, nowMs)
@@ -905,9 +1026,16 @@ export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = D
   const soloMult = getEffectiveRewardMultipliers(config, 'solo', nowMs)
   const duelMult = getEffectiveRewardMultipliers(config, 'duels', nowMs)
   const liveMult = getEffectiveRewardMultipliers(config, 'live', nowMs)
+  const snakeMult = getEffectiveRewardMultipliers(config, 'snake', nowMs)
   const missionMult = getEffectiveRewardMultipliers(config, 'missions', nowMs)
   const achMult = getEffectiveRewardMultipliers(config, 'achievements', nowMs)
   const streakMult = getEffectiveRewardMultipliers(config, 'streak', nowMs)
+
+  // Amostra realista do IMPACTO - Snake (partida de 2 min, 900 massa, 3 abates, 2 gemas, 1 mega núcleo)
+  const snakeBaseWinXp = 179
+  const snakeBaseWinCoins = 53
+  const snakeBasePartXp = 75
+  const snakeBasePartCoins = 23
 
   const soloBase6of8 = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, defaultCfg)
   const soloNew6of8 = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, config, nowMs)
@@ -933,6 +1061,7 @@ export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = D
       solo: soloMult,
       duels: duelMult,
       live: liveMult,
+      snake: snakeMult,
       missions: missionMult,
       achievements: achMult,
       streak: streakMult,
@@ -997,6 +1126,20 @@ export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = D
       baseSamplePrice: 200,
       currentSamplePrice: applyShopPriceMultiplier(200, config.shopPriceAdjustPct),
     },
+    snake: {
+      baseWinXp: snakeBaseWinXp,
+      winXp: applyRewardMultiplier(snakeBaseWinXp, snakeMult.xpMultiplier),
+      baseWinCoins: snakeBaseWinCoins,
+      winCoins: applyRewardMultiplier(snakeBaseWinCoins, snakeMult.coinsMultiplier),
+      baseParticipationXp: snakeBasePartXp,
+      participationXp: applyRewardMultiplier(snakeBasePartXp, snakeMult.xpMultiplier),
+      baseParticipationCoins: snakeBasePartCoins,
+      participationCoins: applyRewardMultiplier(snakeBasePartCoins, snakeMult.coinsMultiplier),
+    },
+    snakeShop: {
+      baseSamplePrice: 200,
+      currentSamplePrice: applyShopPriceMultiplier(200, config.rules.snakeShopPriceAdjustPct),
+    },
   }
 }
 
@@ -1034,6 +1177,8 @@ export function buildPublicPlayConfigSummary(
       duelLoseBaseXp: preview.duels.current.loseXP,
       streakMinXp: preview.streak.minXp,
       streakMaxXp: preview.streak.maxXp,
+      snakeWinSampleXp: preview.snake.winXp,
+      snakeWinSampleCoins: preview.snake.winCoins,
     },
   }
 }

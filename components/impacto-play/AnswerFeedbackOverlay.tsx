@@ -53,23 +53,30 @@ const CELEBRATION_SPARKS = Array.from({ length: 16 }, (_, i) => {
 
 const CountUp: React.FC<{ to: number }> = ({ to }) => {
   const reducedMotion = useReducedMotion()
-  const [val, setVal] = useState(0)
+  const spanRef = useRef<HTMLSpanElement | null>(null)
   useEffect(() => {
+    const el = spanRef.current
+    if (!el) return
     if (reducedMotion || to <= 0) {
-      setVal(to)
+      el.textContent = String(to)
       return
     }
-    let frame = 0
-    const total = 20
-    const timer = setInterval(() => {
-      frame++
-      const ease = 1 - Math.pow(1 - frame / total, 3)
-      setVal(Math.round(to * ease))
-      if (frame >= total) clearInterval(timer)
-    }, 25)
-    return () => clearInterval(timer)
+    const DURATION_MS = 500
+    const start = performance.now()
+    let rafId = 0
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - start) / DURATION_MS)
+      const ease = 1 - Math.pow(1 - progress, 3)
+      el.textContent = String(Math.round(to * ease))
+      if (progress < 1) {
+        rafId = requestAnimationFrame(step)
+      }
+    }
+    el.textContent = '0'
+    rafId = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(rafId)
   }, [to, reducedMotion])
-  return <>{val}</>
+  return <span ref={spanRef}>{reducedMotion || to <= 0 ? to : 0}</span>
 }
 
 const CONFIGS = {
@@ -179,7 +186,7 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
       {feedback && (
         <motion.div
           className="fixed inset-0 z-[999] flex items-center justify-center p-4 overflow-hidden"
-          style={{ background: cfg.backdrop, backdropFilter: 'blur(14px)' }}
+          style={{ background: cfg.backdrop, backdropFilter: 'blur(8px)' }}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -257,7 +264,7 @@ export const AnswerFeedbackOverlay: React.FC<AnswerFeedbackOverlayProps> = ({
               damping: 22,
               x: { type: 'tween', duration: 0.42, ease: 'easeInOut' },
             }}
-            className="play-power-sheen relative w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[2rem] p-6 sm:p-8 text-center border-2 bg-slate-950/92 shadow-2xl space-y-5 backdrop-blur-2xl"
+            className="play-power-sheen relative w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-[2rem] p-6 sm:p-8 text-center border-2 bg-slate-950/95 shadow-2xl space-y-5"
             style={{
               borderColor: `${cfg.accent}88`,
               boxShadow: `0 0 75px 12px ${cfg.accent}44, 0 28px 65px rgba(0,0,0,0.85)`,

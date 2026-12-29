@@ -1,3 +1,4 @@
+import { applyShopPriceMultiplier } from '@/lib/impacto-play/playConfig'
 import {
   DEFAULT_SNAKE_COSMETICS,
   SNAKE_HATS,
@@ -22,6 +23,7 @@ export interface SnakeCatalogItem {
   name: string
   description: string
   rarity: SnakeRarity
+  basePriceCoins: number
   priceCoins: number
   isFree: boolean
   emoji?: string
@@ -212,59 +214,77 @@ export function normalizeSnakeRarity(r?: string): SnakeRarity {
   return 'common'
 }
 
-export function buildSnakeCatalog(): SnakeCatalogItem[] {
-  const skins: SnakeCatalogItem[] = SNAKE_SKINS.map(s => ({
-    key: `skin:${s.id}`,
-    id: s.id,
-    category: 'skin',
-    name: s.name,
-    description: SKIN_DESCRIPTIONS[s.id] || `Padrão ${getPatternLabel(s.pattern)} para o corpo da sua cobra.`,
-    rarity: normalizeSnakeRarity(s.rarity),
-    priceCoins: Number(s.priceCoins || 0),
-    isFree: Boolean(s.isFree || s.priceCoins <= 0),
-    colors: [s.c1, s.c2, s.c3],
-    skinDef: s,
-  }))
+export function buildSnakeCatalog(shopPriceAdjustPct = 0): SnakeCatalogItem[] {
+  const resolvePrice = (rawPrice: unknown, isFreeFlag?: boolean) => {
+    const base = Math.max(0, Number(rawPrice || 0))
+    const free = Boolean(isFreeFlag || base <= 0)
+    return {
+      isFree: free,
+      basePriceCoins: free ? 0 : base,
+      priceCoins: free ? 0 : applyShopPriceMultiplier(base, shopPriceAdjustPct),
+    }
+  }
 
-  const heads: SnakeCatalogItem[] = SNAKE_HEADS.map(h => ({
-    key: `head:${h.id}`,
-    id: h.id,
-    category: 'head',
-    name: h.name,
-    description: h.desc,
-    rarity: normalizeSnakeRarity(h.rarity),
-    priceCoins: Number(h.priceCoins || 0),
-    isFree: Boolean(h.isFree || h.priceCoins <= 0),
-    emoji: h.emoji,
-    headDef: h,
-  }))
+  const skins: SnakeCatalogItem[] = SNAKE_SKINS.map(s => {
+    const pricing = resolvePrice(s.priceCoins, s.isFree)
+    return {
+      key: `skin:${s.id}`,
+      id: s.id,
+      category: 'skin',
+      name: s.name,
+      description: SKIN_DESCRIPTIONS[s.id] || `Padrão ${getPatternLabel(s.pattern)} para o corpo da sua cobra.`,
+      rarity: normalizeSnakeRarity(s.rarity),
+      ...pricing,
+      colors: [s.c1, s.c2, s.c3],
+      skinDef: s,
+    }
+  })
 
-  const hats: SnakeCatalogItem[] = SNAKE_HATS.map(h => ({
-    key: `hat:${h.id}`,
-    id: h.id,
-    category: 'hat',
-    name: h.name,
-    description: HAT_DESCRIPTIONS[h.id] || 'Acessório exclusivo exibido na cabeça da sua cobra.',
-    rarity: normalizeSnakeRarity(h.rarity),
-    priceCoins: Number(h.priceCoins || 0),
-    isFree: Boolean(h.isFree || h.priceCoins <= 0),
-    emoji: h.emoji,
-    hatDef: h,
-  }))
+  const heads: SnakeCatalogItem[] = SNAKE_HEADS.map(h => {
+    const pricing = resolvePrice(h.priceCoins, h.isFree)
+    return {
+      key: `head:${h.id}`,
+      id: h.id,
+      category: 'head',
+      name: h.name,
+      description: h.desc,
+      rarity: normalizeSnakeRarity(h.rarity),
+      ...pricing,
+      emoji: h.emoji,
+      headDef: h,
+    }
+  })
 
-  const trails: SnakeCatalogItem[] = SNAKE_TRAILS.map(t => ({
-    key: `trail:${t.id}`,
-    id: t.id,
-    category: 'trail',
-    name: t.name,
-    description: TRAIL_DESCRIPTIONS[t.id] || 'Efeito especial de partículas durante o Turbo na arena.',
-    rarity: normalizeSnakeRarity(t.rarity),
-    priceCoins: Number(t.priceCoins || 0),
-    isFree: Boolean(t.isFree || t.priceCoins <= 0),
-    emoji: t.emoji,
-    colors: t.colors,
-    trailDef: t,
-  }))
+  const hats: SnakeCatalogItem[] = SNAKE_HATS.map(h => {
+    const pricing = resolvePrice(h.priceCoins, h.isFree)
+    return {
+      key: `hat:${h.id}`,
+      id: h.id,
+      category: 'hat',
+      name: h.name,
+      description: HAT_DESCRIPTIONS[h.id] || 'Acessório exclusivo exibido na cabeça da sua cobra.',
+      rarity: normalizeSnakeRarity(h.rarity),
+      ...pricing,
+      emoji: h.emoji,
+      hatDef: h,
+    }
+  })
+
+  const trails: SnakeCatalogItem[] = SNAKE_TRAILS.map(t => {
+    const pricing = resolvePrice(t.priceCoins, t.isFree)
+    return {
+      key: `trail:${t.id}`,
+      id: t.id,
+      category: 'trail',
+      name: t.name,
+      description: TRAIL_DESCRIPTIONS[t.id] || 'Efeito especial de partículas durante o Turbo na arena.',
+      rarity: normalizeSnakeRarity(t.rarity),
+      ...pricing,
+      emoji: t.emoji,
+      colors: t.colors,
+      trailDef: t,
+    }
+  })
 
   return [...skins, ...heads, ...hats, ...trails]
 }

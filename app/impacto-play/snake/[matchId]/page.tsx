@@ -30,6 +30,13 @@ function SnakeMatchInner() {
     lobbyState: SnakeLobbyState | null
     sessionToken: string | null
     cosmetics: SnakeCosmeticsSelection
+    runtimeRules?: {
+      powerDurationMs?: number
+      powerBannerDurationMs?: number
+      weathersEnabled?: boolean
+      powersEnabled?: boolean
+      allowedPowers?: string[]
+    } | null
     player: {
       playerId: string
       displayName: string
@@ -88,6 +95,7 @@ function SnakeMatchInner() {
                   lobbyState: json.lobbyState || null,
                   sessionToken: initialTokenRef.current || json.sessionToken || null,
                   cosmetics: json.cosmetics || DEFAULT_SNAKE_COSMETICS,
+                  runtimeRules: json.snakeRuntimeRules || null,
                   player: json.player
                     ? { ...json.player, team: json.player.team ?? json.team ?? null }
                     : {
@@ -127,6 +135,7 @@ function SnakeMatchInner() {
             lobbyState: json.lobbyState || null,
             sessionToken: initialTokenRef.current || json.sessionToken || null,
             cosmetics: json.cosmetics || DEFAULT_SNAKE_COSMETICS,
+            runtimeRules: json.snakeRuntimeRules || null,
             player: json.player
               ? { ...json.player, team: json.player.team ?? json.team ?? null }
               : {
@@ -234,8 +243,11 @@ function SnakeMatchInner() {
       allowedPowers={
         Array.isArray(readyData.room?.allowed_powers)
           ? readyData.room.allowed_powers
-          : readyData.room?.room_config?.allowedPowers
+          : Array.isArray(readyData.room?.room_config?.allowedPowers)
+            ? readyData.room.room_config.allowedPowers
+            : (readyData.runtimeRules?.allowedPowers as any)
       }
+      runtimeRules={readyData.runtimeRules || undefined}
       lobbyHref={withPlayContext('/impacto-play/snake')}
     />
   )

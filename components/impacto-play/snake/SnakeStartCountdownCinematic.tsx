@@ -326,9 +326,20 @@ const HeroSnakeShowcaseCanvas: React.FC<{
       drawFrame(dtSec, true)
       if (!document.hidden) raf = requestAnimationFrame(tick)
     }
+    const onVisibility = () => {
+      cancelAnimationFrame(raf)
+      if (!document.hidden) {
+        lastTs = performance.now()
+        raf = requestAnimationFrame(tick)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     raf = requestAnimationFrame(tick)
 
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [avatarUrl, cosmetics, reducedMotion, resolvedSkin])
 
   return (
@@ -368,7 +379,8 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
 }) => {
   const reducedMotion = Boolean(useReducedMotion())
   const [step, setStep] = useState<number>(6)
-  const [arcProgress, setArcProgress] = useState<number>(1)
+  const arcCircleRef = useRef<SVGCircleElement | null>(null)
+  const snakeHeadGroupRef = useRef<SVGGElement | null>(null)
   const onCompleteRef = useRef(onComplete)
   onCompleteRef.current = onComplete
   const completedRef = useRef(false)
@@ -377,7 +389,9 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
     if (!active) return
     completedRef.current = false
     setStep(6)
-    setArcProgress(1)
+    if (arcCircleRef.current) {
+      arcCircleRef.current.style.strokeDashoffset = '0'
+    }
     snakeSfx.countdownWarmup()
 
     const totalCountdownMs = COUNTDOWN_SECONDS * STEP_DURATION_MS
@@ -387,7 +401,19 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
     const updateArc = (now: number) => {
       const elapsed = now - arcStartTs
       const nextProgress = Math.max(0, 1 - elapsed / totalCountdownMs)
-      setArcProgress(nextProgress)
+      if (arcCircleRef.current) {
+        arcCircleRef.current.style.strokeDashoffset = String(REACTOR_CIRCUMFERENCE * (1 - nextProgress))
+      }
+      if (snakeHeadGroupRef.current) {
+        const deg = -90 + (1 - nextProgress) * 360
+        const rad = (deg * Math.PI) / 180
+        const hx = 100 + REACTOR_RADIUS * Math.cos(rad)
+        const hy = 100 + REACTOR_RADIUS * Math.sin(rad)
+        snakeHeadGroupRef.current.setAttribute(
+          'transform',
+          `translate(${hx.toFixed(2)}, ${hy.toFixed(2)}) rotate(${(deg + 90).toFixed(2)})`
+        )
+      }
       if (elapsed < totalCountdownMs) {
         raf = requestAnimationFrame(updateArc)
       }
@@ -414,7 +440,9 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
     timers.push(
       setTimeout(() => {
         setStep(0)
-        setArcProgress(0)
+        if (arcCircleRef.current) {
+          arcCircleRef.current.style.strokeDashoffset = String(REACTOR_CIRCUMFERENCE)
+        }
         snakeSfx.countdownGo()
       }, goDelayMs)
     )
@@ -504,12 +532,6 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
       ? SNAKE_TEAM_META[player.team as SnakeTeamColor]
       : null
 
-  // Angle of the glowing cyber-snake head riding the depleting countdown arc
-  const snakeHeadAngleDeg = -90 + (1 - arcProgress) * 360
-  const snakeHeadAngleRad = (snakeHeadAngleDeg * Math.PI) / 180
-  const snakeHeadX = 100 + REACTOR_RADIUS * Math.cos(snakeHeadAngleRad)
-  const snakeHeadY = 100 + REACTOR_RADIUS * Math.sin(snakeHeadAngleRad)
-
   return (
     <AnimatePresence>
       {active && (
@@ -538,7 +560,7 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
                 }
           }
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[95] flex flex-col items-center justify-between overflow-hidden bg-[#020614]/[0.86] backdrop-blur-xl select-none px-4 py-8 sm:py-12"
+          className="fixed inset-0 z-[95] flex flex-col items-center justify-between overflow-y-auto overscroll-contain bg-[#020614]/[0.94] select-none px-4 py-8 sm:py-12 [@media(max-height:540px)]:py-3"
         >
           {/* Cyber-Hex Atmospheric Backdrop & Beat Spotlight */}
           <div aria-hidden="true" className="play-arena-grid-bg absolute inset-0 opacity-40" />
@@ -570,7 +592,7 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
                 animate={{ scaleY: 1 }}
                 exit={{ scaleY: 0 }}
                 transition={{ duration: 0.26, ease: 'easeOut' }}
-                className="fixed top-0 inset-x-0 h-6 sm:h-9 bg-black/92 origin-top border-b border-white/12 pointer-events-none z-20"
+                className="fixed top-0 inset-x-0 h-6 sm:h-9 [@media(max-height:540px)]:hidden bg-black/92 origin-top border-b border-white/12 pointer-events-none z-20"
               />
               <motion.div
                 aria-hidden="true"
@@ -578,7 +600,7 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
                 animate={{ scaleY: 1 }}
                 exit={{ scaleY: 0 }}
                 transition={{ duration: 0.26, ease: 'easeOut' }}
-                className="fixed bottom-0 inset-x-0 h-6 sm:h-9 bg-black/92 origin-bottom border-t border-white/12 pointer-events-none z-20"
+                className="fixed bottom-0 inset-x-0 h-6 sm:h-9 [@media(max-height:540px)]:hidden bg-black/92 origin-bottom border-t border-white/12 pointer-events-none z-20"
               />
             </>
           )}
@@ -769,13 +791,13 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
           </motion.div>
 
           {/* CENTER HERO STAGE: Live Snake Preview + Serpent Coil Orbital Countdown */}
-          <div className="relative z-20 flex flex-col items-center text-center max-w-xl w-full gap-4 sm:gap-5 my-auto py-2">
+          <div className="relative z-20 flex flex-col items-center text-center max-w-xl w-full gap-4 sm:gap-5 [@media(max-height:540px)]:gap-2 my-auto py-2 [@media(max-height:540px)]:py-1">
             {/* Player Pilot Pill + Live Equipped Snake Canvas */}
             <motion.div
               initial={reducedMotion ? false : { opacity: 0, scale: 0.92, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-              className="flex flex-col items-center gap-2.5"
+              className="flex flex-col items-center gap-2.5 [@media(max-height:540px)]:gap-1.5"
             >
               <div className="inline-flex items-center gap-2.5 rounded-full bg-slate-950/85 border border-white/15 pl-1.5 pr-3.5 py-1 shadow-xl">
                 <AvatarComposer
@@ -817,7 +839,7 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
             </motion.div>
 
             {/* Serpent Coil Orbital Reactor */}
-            <div className="relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center">
+            <div className="relative w-48 h-48 sm:w-56 sm:h-56 [@media(max-height:540px)]:w-32 [@media(max-height:540px)]:h-32 flex items-center justify-center">
               {/* Outer spinning dashed cyber halo */}
               {!reducedMotion && (
                 <div
@@ -867,6 +889,7 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
                   strokeWidth="9"
                 />
                 <circle
+                  ref={arcCircleRef}
                   cx="100"
                   cy="100"
                   r={REACTOR_RADIUS}
@@ -875,16 +898,14 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
                   strokeWidth="9"
                   strokeLinecap="round"
                   strokeDasharray={REACTOR_CIRCUMFERENCE}
-                  strokeDashoffset={REACTOR_CIRCUMFERENCE * (1 - arcProgress)}
+                  strokeDashoffset={0}
                   transform="rotate(-90 100 100)"
-                  style={{
-                    filter: `drop-shadow(0 0 12px ${theme.glowRgba})`,
-                  }}
                 />
                 {/* Stylized Cyber-Snake Head riding the leading tip of the arc */}
                 {step >= 1 && step <= COUNTDOWN_SECONDS && (
                   <g
-                    transform={`translate(${snakeHeadX}, ${snakeHeadY}) rotate(${snakeHeadAngleDeg + 90})`}
+                    ref={snakeHeadGroupRef}
+                    transform={`translate(100, ${(100 - REACTOR_RADIUS).toFixed(2)}) rotate(0)`}
                   >
                     {/* Flickering forked tongue */}
                     <path
@@ -903,7 +924,6 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
                       fill={theme.accentHex}
                       stroke="#ffffff"
                       strokeWidth="1.6"
-                      style={{ filter: `drop-shadow(0 0 8px ${theme.glowRgba})` }}
                     />
                     {/* Glowing twin eyes */}
                     <circle cx="3" cy="-3" r="1.8" fill="#020617" />
@@ -918,8 +938,10 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
               <div className="relative z-10 flex items-center justify-center w-full h-full">
                 <div
                   aria-hidden="true"
-                  className="absolute w-28 h-28 rounded-full blur-2xl opacity-50 transition-colors duration-300"
-                  style={{ backgroundColor: theme.accentHex }}
+                  className="absolute w-36 h-36 rounded-full opacity-45 transition-colors duration-300"
+                  style={{
+                    background: `radial-gradient(circle, ${theme.accentHex} 0%, transparent 70%)`,
+                  }}
                 />
                 <AnimatePresence mode="popLayout">
                   {step > COUNTDOWN_SECONDS ? (
@@ -960,7 +982,7 @@ export const SnakeStartCountdownCinematic: React.FC<SnakeStartCountdownCinematic
                           ? { duration: 0.14 }
                           : { type: 'spring', stiffness: 420, damping: 22 }
                       }
-                      className="relative text-[5.25rem] sm:text-[6.25rem] font-black play-display tabular-nums leading-none text-white"
+                      className="relative text-[5.25rem] sm:text-[6.25rem] [@media(max-height:540px)]:text-[3.25rem] font-black play-display tabular-nums leading-none text-white"
                       style={{
                         textShadow: `0 0 32px ${theme.glowRgba}, 0 0 12px ${theme.accentHex}, 0 6px 18px rgba(0,0,0,0.85)`,
                       }}

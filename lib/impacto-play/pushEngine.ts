@@ -1031,7 +1031,7 @@ export async function notifySnakeDuelCreated(params: {
     if (!room?.id || !challengedId) return
 
     const cfg = await getImpactoPlayConfig()
-    if (!cfg.push.enabled || !cfg.push.duelsEnabled || !cfg.rules.snakeEnabled) return
+    if (!cfg.push.enabled || !cfg.push.snakeDuelsEnabled || !cfg.rules.snakeEnabled) return
 
     const sb = getAdminClient()
     const challengerFirst = getFirstName(challengerName)

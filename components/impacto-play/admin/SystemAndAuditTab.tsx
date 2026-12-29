@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react'
 import Link from 'next/link'
-import { Activity, Cpu, History, Library, Loader2, RefreshCw, ShieldAlert, Sparkles, Swords, Tv, Users } from 'lucide-react'
+import { Activity, Cpu, Gamepad2, History, Library, Loader2, RefreshCw, ShieldAlert, Sparkles, Swords, Tv, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import type { PlayAdminAuditEntry } from '@/lib/impacto-play/playConfig'
@@ -144,7 +144,7 @@ export const SystemAndAuditTab: React.FC<SystemAndAuditTabProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
           <button
             type="button"
             disabled={syncingLevels}
@@ -155,7 +155,7 @@ export const SystemAndAuditTab: React.FC<SystemAndAuditTabProps> = ({
               {syncingLevels ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
               <span>Sincronizar Níveis (XP)</span>
             </div>
-            <p className="text-[11px] text-slate-400">Recalcula o nível de todos os estudantes com base no XP atual.</p>
+            <p className="text-[11px] text-slate-400">Recalcula o nível de todos os estudantes com base no XP unificado.</p>
           </button>
 
           <button
@@ -168,7 +168,7 @@ export const SystemAndAuditTab: React.FC<SystemAndAuditTabProps> = ({
               {closingRooms ? <Loader2 size={14} className="animate-spin" /> : <ShieldAlert size={14} />}
               <span>Limpar Salas Travadas</span>
             </div>
-            <p className="text-[11px] text-slate-400">Encerra salas abertas há mais de 30 minutos sem conclusão.</p>
+            <p className="text-[11px] text-slate-400">Encerra salas Quiz e Snake abertas há mais de 30 min sem conclusão.</p>
           </button>
 
           <Link
@@ -179,7 +179,7 @@ export const SystemAndAuditTab: React.FC<SystemAndAuditTabProps> = ({
               <Sparkles size={14} />
               <span>Banco de Questões</span>
             </div>
-            <p className="text-[11px] text-slate-400">Revisar, editar ou gerar novas questões com IA BNCC.</p>
+            <p className="text-[11px] text-slate-400">Revisar, editar ou gerar questões com IA BNCC (Quiz).</p>
           </Link>
 
           <Link
@@ -188,9 +188,20 @@ export const SystemAndAuditTab: React.FC<SystemAndAuditTabProps> = ({
           >
             <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
               <Tv size={14} />
-              <span>Estúdio do Professor</span>
+              <span>Estúdio Quiz</span>
             </div>
             <p className="text-[11px] text-slate-400">Abrir Arena Kahoot da turma ou importar de Simulados.</p>
+          </Link>
+
+          <Link
+            href="/impacto-play/snake"
+            className="play-subcard hover:border-emerald-400/45 rounded-2xl p-3 sm:p-4 text-left space-y-1 sm:space-y-1.5 transition-colors"
+          >
+            <div className="text-xs font-black text-emerald-200 flex items-center gap-1.5">
+              <Gamepad2 size={14} />
+              <span>Arena Snake (Lousa)</span>
+            </div>
+            <p className="text-[11px] text-slate-400">Abrir salas do IMPACTO - Snake ou acompanhar partidas ao vivo.</p>
           </Link>
         </div>
       </section>

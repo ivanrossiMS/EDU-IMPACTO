@@ -25,6 +25,27 @@ export interface SnakeRemoteStatePacket {
   ts: number
 }
 
+export interface SnakeCompactStatePacket {
+  id: string
+  name?: string
+  level?: number
+  turma?: string
+  team?: string
+  avatarUrl?: string
+  cosmetics?: SnakeCosmeticsSelection
+  x: number
+  y: number
+  angle: number
+  mass: number
+  boost: boolean
+  alive: boolean
+  kills: number
+  score: number
+  activePower: SnakePowerId | null
+  frozen: boolean
+  ts: number
+}
+
 export interface SnakeKillBroadcast {
   killerId: string
   killerName: string
@@ -63,6 +84,17 @@ export interface SnakeRealtimeClientOptions {
 export class SnakeRealtimeBridge {
   private channel: RealtimeChannel | null = null
   private lastPresenceIds = new Set<string>()
+  private readonly remoteMetaCache = new Map<
+    string,
+    {
+      name: string
+      level: number
+      turma?: string
+      team?: string
+      avatarUrl?: string
+      cosmetics: SnakeCosmeticsSelection
+    }
+  >()
   private readonly opts: SnakeRealtimeClientOptions
 
   constructor(opts: SnakeRealtimeClientOptions) {
@@ -80,7 +112,39 @@ export class SnakeRealtimeBridge {
 
     ch.on('broadcast', { event: 'snake_state' }, ({ payload }) => {
       if (!payload || payload.id === this.opts.playerId) return
-      this.opts.onRemoteState(payload as SnakeRemoteStatePacket)
+      const raw = payload as SnakeCompactStatePacket
+      const cached = this.remoteMetaCache.get(raw.id)
+      if (raw.name && raw.cosmetics) {
+        this.remoteMetaCache.set(raw.id, {
+          name: raw.name,
+          level: raw.level ?? 1,
+          turma: raw.turma,
+          team: raw.team,
+          avatarUrl: raw.avatarUrl,
+          cosmetics: raw.cosmetics,
+        })
+      }
+      const hydrated: SnakeRemoteStatePacket = {
+        id: raw.id,
+        name: raw.name || cached?.name || 'Jogador',
+        level: raw.level ?? cached?.level ?? 1,
+        turma: raw.turma ?? cached?.turma,
+        team: raw.team ?? cached?.team,
+        avatarUrl: raw.avatarUrl ?? cached?.avatarUrl,
+        cosmetics: raw.cosmetics || cached?.cosmetics || this.opts.playerMeta.cosmetics,
+        x: raw.x,
+        y: raw.y,
+        angle: raw.angle,
+        mass: raw.mass,
+        boost: raw.boost,
+        alive: raw.alive,
+        kills: raw.kills,
+        score: raw.score,
+        activePower: raw.activePower,
+        frozen: raw.frozen,
+        ts: raw.ts,
+      }
+      this.opts.onRemoteState(hydrated)
     })
 
     ch.on('broadcast', { event: 'snake_kill' }, ({ payload }) => {
@@ -94,10 +158,24 @@ export class SnakeRealtimeBridge {
     })
 
     ch.on('presence', { event: 'sync' }, () => {
-      const state = ch.presenceState()
+      const state = ch.presenceState() as Record<string, Array<Record<string, any>>>
       const currentIds = new Set(Object.keys(state))
+      for (const pid of currentIds) {
+        const meta = state[pid]?.[0]
+        if (meta && pid !== this.opts.playerId && meta.name && meta.cosmetics) {
+          this.remoteMetaCache.set(pid, {
+            name: String(meta.name),
+            level: Number(meta.level || 1),
+            turma: meta.turma,
+            team: meta.team,
+            avatarUrl: meta.avatarUrl,
+            cosmetics: meta.cosmetics as SnakeCosmeticsSelection,
+          })
+        }
+      }
       for (const prevId of this.lastPresenceIds) {
         if (!currentIds.has(prevId) && prevId !== this.opts.playerId) {
+          this.remoteMetaCache.delete(prevId)
           this.opts.onLeavePlayer?.(prevId)
         }
       }
@@ -118,7 +196,7 @@ export class SnakeRealtimeBridge {
     this.channel = ch
   }
 
-  broadcastState(packet: SnakeRemoteStatePacket): void {
+  broadcastState(packet: SnakeCompactStatePacket): void {
     if (!this.channel) return
     void this.channel.send({
       type: 'broadcast',

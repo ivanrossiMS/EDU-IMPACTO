@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
+import { applyShopPriceMultiplier } from '@/lib/impacto-play/playConfig'
+import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import {
   SNAKE_HATS,
   SNAKE_HEADS,
@@ -48,9 +50,16 @@ export async function POST(request: Request) {
     const action = String(body?.action || 'single')
 
     const sb = getAdminClient()
-    const profile = await ensurePlayProfile(actor)
+    const [profile, cfg] = await Promise.all([
+      ensurePlayProfile(actor),
+      getImpactoPlayConfig(),
+    ])
     const currentState = await loadSnakeCosmeticsSafe(sb, actor.playerId, profile)
     const unlockedSet = new Set(currentState.unlockedCosmetics)
+    const snakeShopEnabled = cfg.rules.snakeShopEnabled !== false
+    const snakeShopPriceAdjustPct = Number(cfg.rules.snakeShopPriceAdjustPct || 0)
+    const effectivePrice = (basePrice: number) =>
+      basePrice <= 0 ? 0 : applyShopPriceMultiplier(basePrice, snakeShopPriceAdjustPct)
 
     let remainingCoins = Number(profile.coins || 0)
     const nextCosmetics = { ...currentState.cosmetics }
@@ -81,6 +90,12 @@ export async function POST(request: Request) {
       for (const item of resolvedByCategory.values()) {
         const isUnlocked = unlockedSet.has(item.id) || item.price <= 0
         if (!isUnlocked) {
+          if (!snakeShopEnabled) {
+            return NextResponse.json(
+              { error: 'A loja da Garagem Snake está temporariamente pausada pela escola.' },
+              { status: 403 }
+            )
+          }
           if (!autoBuy) {
             return NextResponse.json(
               { error: `O item "${item.name}" ainda está bloqueado.` },
@@ -90,8 +105,9 @@ export async function POST(request: Request) {
           const dedupKey = `${item.category}:${item.id}`
           if (!seenPurchaseKeys.has(dedupKey)) {
             seenPurchaseKeys.add(dedupKey)
-            itemsToPurchase.push(item)
-            totalCost += item.price
+            const finalPrice = effectivePrice(item.price)
+            itemsToPurchase.push({ ...item, price: finalPrice })
+            totalCost += finalPrice
           }
         }
       }
@@ -172,16 +188,23 @@ export async function POST(request: Request) {
     }
 
     const isUnlocked = unlockedSet.has(item.id) || item.price <= 0
+    const finalItemPrice = effectivePrice(item.price)
     let purchasedNow = false
 
     if (!isUnlocked) {
-      if (remainingCoins < item.price) {
+      if (!snakeShopEnabled) {
         return NextResponse.json(
-          { error: `Moedas insuficientes. Você tem ${remainingCoins} moedas e precisa de ${item.price}.` },
+          { error: 'A loja da Garagem Snake está temporariamente pausada pela escola.' },
+          { status: 403 }
+        )
+      }
+      if (remainingCoins < finalItemPrice) {
+        return NextResponse.json(
+          { error: `Moedas insuficientes. Você tem ${remainingCoins} moedas e precisa de ${finalItemPrice}.` },
           { status: 400 }
         )
       }
-      remainingCoins -= item.price
+      remainingCoins -= finalItemPrice
       unlockedSet.add(item.id)
       purchasedNow = true
     }

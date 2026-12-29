@@ -199,7 +199,9 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
   const [phase, setPhase] = useState<CratePhase>('loading')
   const [payload, setPayload] = useState<CrateApiPayload | null>(null)
   const [errorMsg, setErrorMsg] = useState<string>('')
-  const [needlePulse, setNeedlePulse] = useState(false)
+  const needleTopRef = useRef<HTMLDivElement>(null)
+  const needleBottomRef = useRef<HTMLDivElement>(null)
+  const needlePulsePhaseRef = useRef(false)
   const [equipping, setEquipping] = useState(false)
   const [equipped, setEquipped] = useState(false)
 
@@ -335,7 +337,10 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
       if (currentCardIdx !== lastTickIdxRef.current && currentCardIdx >= 0) {
         lastTickIdxRef.current = currentCardIdx
         playSfx.crateTick(t)
-        setNeedlePulse(p => !p)
+        needlePulsePhaseRef.current = !needlePulsePhaseRef.current
+        const scaleStyle = needlePulsePhaseRef.current ? 'scale(1.12)' : 'scale(1)'
+        if (needleTopRef.current) needleTopRef.current.style.transform = scaleStyle
+        if (needleBottomRef.current) needleBottomRef.current.style.transform = scaleStyle
       }
 
       if (t < 1) {
@@ -458,7 +463,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
           }}
         />
 
-        <div className="relative z-10 my-auto w-full max-w-3xl rounded-[1.5rem] sm:rounded-[2rem] border border-white/15 bg-slate-950/90 backdrop-blur-2xl shadow-[0_24px_90px_rgba(0,0,0,0.85)] overflow-hidden p-4 sm:p-8 text-center">
+        <div className="relative z-10 my-auto w-full max-w-3xl rounded-[1.5rem] sm:rounded-[2rem] border border-white/15 bg-slate-950/94 shadow-[0_24px_90px_rgba(0,0,0,0.85)] overflow-hidden p-4 sm:p-8 text-center">
           {/* Top Bar */}
           <div className="flex items-center justify-between gap-3 mb-5">
             <div className="flex items-center gap-2">
@@ -587,15 +592,13 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                 {/* Center Selector Needle */}
                 <div className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center justify-between">
                   <div
-                    className={`w-0 h-0 border-l-[10px] border-l-transparent border-r-[10px] border-r-transparent border-t-[14px] border-t-amber-400 drop-shadow-[0_0_10px_rgba(250,204,21,0.95)] transition-transform duration-75 ${
-                      needlePulse ? 'scale-110' : 'scale-100'
-                    }`}
+                    ref={needleTopRef}
+                    className="w-0 h-0 border-l-[10px] border-l-transparent border-r-[10px] border-r-transparent border-t-[14px] border-t-amber-400 drop-shadow-[0_0_10px_rgba(250,204,21,0.95)] transition-transform duration-75"
                   />
                   <div className="w-0.5 flex-1 bg-gradient-to-b from-amber-400 via-yellow-200 to-amber-400 shadow-[0_0_16px_rgba(250,204,21,0.95)]" />
                   <div
-                    className={`w-0 h-0 border-l-[10px] border-l-transparent border-r-[10px] border-r-transparent border-b-[14px] border-b-amber-400 drop-shadow-[0_0_10px_rgba(250,204,21,0.95)] transition-transform duration-75 ${
-                      needlePulse ? 'scale-110' : 'scale-100'
-                    }`}
+                    ref={needleBottomRef}
+                    className="w-0 h-0 border-l-[10px] border-l-transparent border-r-[10px] border-r-transparent border-b-[14px] border-b-amber-400 drop-shadow-[0_0_10px_rgba(250,204,21,0.95)] transition-transform duration-75"
                   />
                 </div>
 

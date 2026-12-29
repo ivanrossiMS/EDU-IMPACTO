@@ -350,7 +350,7 @@ export async function recordSnakeMatchOutcome(params: {
   sessionVerified: boolean
 }) {
   const sb = getAdminClient()
-  const cfg = await getImpactoPlayConfig()
+  const cfg = await getImpactoPlayConfig({ bypassCache: true })
   const { playerId, summary } = params
 
   // Anti-cheat & minimum valid match validation
@@ -405,9 +405,9 @@ export async function recordSnakeMatchOutcome(params: {
           )
         )
 
-  const liveMult = getEffectiveRewardMultipliers(cfg, 'live')
-  const xpAwarded = applyRewardMultiplier(rawXp, liveMult.xpMultiplier)
-  const coinsAwarded = applyRewardMultiplier(rawCoins, liveMult.coinsMultiplier)
+  const snakeMult = getEffectiveRewardMultipliers(cfg, 'snake')
+  const xpAwarded = applyRewardMultiplier(rawXp, snakeMult.xpMultiplier)
+  const coinsAwarded = applyRewardMultiplier(rawCoins, snakeMult.coinsMultiplier)
 
   // 1. Insert match record (graceful fallback if SQL migration hasn't run yet)
   const isUuidRoom =

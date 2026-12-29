@@ -90,6 +90,14 @@ interface SnakeCreateRoomDialogProps {
   isStaff?: boolean
   defaultTurma?: string
   defaultBotsEnabled?: boolean
+  defaultBotDifficulty?: SnakeBotDifficulty
+  defaultBotCount?: number
+  defaultDurationSec?: number
+  defaultStartingMass?: 160 | 320 | 550
+  defaultMinesEnabled?: boolean
+  powersAllowed?: boolean
+  allowedModes?: SnakeGameMode[]
+  allowedPowerIds?: SnakePowerId[]
   onClose: () => void
   onSubmit: (payload: SnakeCreateRoomPayload) => Promise<void> | void
 }
@@ -270,6 +278,14 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
   isStaff = false,
   defaultTurma = '',
   defaultBotsEnabled = true,
+  defaultBotDifficulty = DEFAULT_SNAKE_BOT_DIFFICULTY,
+  defaultBotCount = 10,
+  defaultDurationSec = 240,
+  defaultStartingMass = 160,
+  defaultMinesEnabled = true,
+  powersAllowed = true,
+  allowedModes,
+  allowedPowerIds,
   onClose,
   onSubmit,
 }) => {
@@ -294,7 +310,33 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
   const botsLabelId = useId()
   const powerPickerId = useId()
 
-  const defaultMode = SNAKE_MODES[0]
+  const availableModes = useMemo(
+    () =>
+      !isStaff && Array.isArray(allowedModes) && allowedModes.length > 0
+        ? SNAKE_MODES.filter(m => allowedModes.includes(m.id))
+        : SNAKE_MODES,
+    [isStaff, allowedModes]
+  )
+  const modeSelectOptions = useMemo<PlaySelectOption<SnakeGameMode>[]>(
+    () =>
+      availableModes.map(m => ({
+        value: m.id,
+        label: m.name,
+        emoji: m.emoji,
+        color: m.accentColor,
+        badge: m.shortTag,
+      })),
+    [availableModes]
+  )
+  const availablePowerIds = useMemo<SnakePowerId[]>(
+    () =>
+      !isStaff && Array.isArray(allowedPowerIds) && allowedPowerIds.length > 0
+        ? allowedPowerIds
+        : [...ALL_SNAKE_POWER_IDS],
+    [isStaff, allowedPowerIds]
+  )
+
+  const defaultMode = availableModes[0] || SNAKE_MODES[0]
   const [mode, setMode] = useState<SnakeGameMode>(defaultMode.id)
   const [title, setTitle] = useState('')
   const [turmaNome, setTurmaNome] = useState(defaultTurma)
@@ -315,19 +357,19 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
   const [activeTeams, setActiveTeams] = useState<SnakeTeamColor[]>([...SNAKE_TEAM_COLORS])
 
   const [isPrivate, setIsPrivate] = useState(false)
-  const [durationSeconds, setDurationSeconds] = useState<number>(defaultMode.defaultDurationSec)
+  const [durationSeconds, setDurationSeconds] = useState<number>(defaultDurationSec || defaultMode.defaultDurationSec)
   const [maxPlayers, setMaxPlayers] = useState<number>(defaultMode.maxPlayers)
-  const [botCount, setBotCount] = useState<number>(defaultBotsEnabled ? 10 : 0)
-  const [botDifficulty, setBotDifficulty] = useState<SnakeBotDifficulty>(DEFAULT_SNAKE_BOT_DIFFICULTY)
+  const [botCount, setBotCount] = useState<number>(defaultBotsEnabled ? defaultBotCount : 0)
+  const [botDifficulty, setBotDifficulty] = useState<SnakeBotDifficulty>(defaultBotDifficulty)
   const [bonusDensity, setBonusDensity] = useState<'normal' | 'frenzy'>('normal')
-  const [minesEnabled, setMinesEnabled] = useState<boolean>(true)
-  const [powersEnabled, setPowersEnabled] = useState<boolean>(true)
-  const [allowedPowers, setAllowedPowers] = useState<SnakePowerId[]>([...ALL_SNAKE_POWER_IDS])
+  const [minesEnabled, setMinesEnabled] = useState<boolean>(defaultMinesEnabled)
+  const [powersEnabled, setPowersEnabled] = useState<boolean>(powersAllowed || isStaff)
+  const [allowedPowers, setAllowedPowers] = useState<SnakePowerId[]>(availablePowerIds)
   const [showPowerPicker, setShowPowerPicker] = useState(false)
 
   useEffect(() => {
     if (!open) return
-    const initialMode = SNAKE_MODES[0]
+    const initialMode = availableModes[0] || SNAKE_MODES[0]
     setMode(initialMode.id)
     setTitle('')
     setTurmaNome(defaultTurma)
@@ -339,21 +381,33 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
     setDuelOpponentError(null)
     setActiveTeams([...SNAKE_TEAM_COLORS])
     setIsPrivate(false)
-    setDurationSeconds(initialMode.defaultDurationSec)
+    setDurationSeconds(defaultDurationSec || initialMode.defaultDurationSec)
     setMaxPlayers(initialMode.maxPlayers)
-    setBotCount(defaultBotsEnabled ? 10 : 0)
-    setBotDifficulty(DEFAULT_SNAKE_BOT_DIFFICULTY)
-    setBonusDensity('normal')
-    setMinesEnabled(true)
-    setPowersEnabled(true)
-    setAllowedPowers([...ALL_SNAKE_POWER_IDS])
+    setBotCount(defaultBotsEnabled ? defaultBotCount : 0)
+    setBotDifficulty(defaultBotDifficulty)
+    setBonusDensity(initialMode.id === 'chuva_bonus' ? 'frenzy' : 'normal')
+    setMinesEnabled(defaultMinesEnabled)
+    setPowersEnabled(powersAllowed || isStaff)
+    setAllowedPowers(availablePowerIds)
     setShowPowerPicker(false)
     setOpenSelectKey(null)
-  }, [open, defaultTurma, defaultBotsEnabled])
+  }, [
+    open,
+    defaultTurma,
+    defaultBotsEnabled,
+    defaultBotDifficulty,
+    defaultBotCount,
+    defaultDurationSec,
+    defaultMinesEnabled,
+    powersAllowed,
+    isStaff,
+    availableModes,
+    availablePowerIds,
+  ])
 
-  // Load school turmas when opening or entering batalha_turmas
+  // Load school turmas once and reuse across dialog openings
   useEffect(() => {
-    if (!open) return
+    if (!open || turmasCatalog.length > 0) return
     let cancelled = false
     setLoadingTurmas(true)
     apiFetch(withPlayContext('/api/impacto-play/snake/turmas'), { cache: 'no-store' })
@@ -373,7 +427,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
     return () => {
       cancelled = true
     }
-  }, [open, isStaff, withPlayContext])
+  }, [open, turmasCatalog.length, isStaff, withPlayContext])
 
   // Load classmates & debounced search when mode is duelo_1v1
   useEffect(() => {
@@ -538,7 +592,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
       botDifficulty,
       allowedPowers: powersEnabled ? allowedPowers : [],
       roomConfig: {
-        startingMass: 160,
+        startingMass: defaultStartingMass,
         botCount: effectiveBotCount,
         botDifficulty,
         bonusDensity: isFrenzyActive ? 'frenzy' : 'normal',
@@ -614,7 +668,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                   autoFocus
                   value={mode}
                   onValueChange={handleSelectMode}
-                  options={MODE_SELECT_OPTIONS}
+                  options={modeSelectOptions}
                   portalContainer={portalContainer}
                   onOpenChange={handleDropdownOpenChange('mode')}
                 />
@@ -1078,13 +1132,16 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                 <div>
                   <SnakeOptionSwitchRow
                     icon={<Zap size={15} className={powersEnabled ? 'text-amber-300' : 'text-slate-400'} />}
-                    title="Poderes especiais (10s)"
+                    title="Poderes especiais"
                     description={
-                      powersEnabled
-                        ? `${allowedPowers.length} de ${ALL_SNAKE_POWER_IDS.length} poderes ativos na arena`
-                        : 'Desativados — partida clássica sem poderes'
+                      !powersAllowed && !isStaff
+                        ? 'Desativados pela coordenação neste momento'
+                        : powersEnabled
+                          ? `${allowedPowers.length} de ${availablePowerIds.length} poderes ativos na arena`
+                          : 'Desativados — partida clássica sem poderes'
                     }
                     checked={powersEnabled}
+                    disabled={!powersAllowed && !isStaff}
                     onColorClass="bg-amber-400"
                     onChange={checked => {
                       setPowersEnabled(checked)
@@ -1120,17 +1177,18 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                           type="button"
                           onClick={() => {
                             playSfx.click()
-                            setAllowedPowers([...ALL_SNAKE_POWER_IDS])
+                            setAllowedPowers([...availablePowerIds])
                           }}
                           className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-slate-200 cursor-pointer transition-colors"
                         >
-                          Todos ({ALL_SNAKE_POWER_IDS.length})
+                          Todos ({availablePowerIds.length})
                         </button>
                         <button
                           type="button"
                           onClick={() => {
                             playSfx.click()
-                            setAllowedPowers([...ATTACK_POWERS])
+                            const next = ATTACK_POWERS.filter(p => availablePowerIds.includes(p))
+                            if (next.length > 0) setAllowedPowers(next)
                           }}
                           className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-rose-200 cursor-pointer transition-colors"
                         >
@@ -1140,7 +1198,8 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                           type="button"
                           onClick={() => {
                             playSfx.click()
-                            setAllowedPowers([...MOBILITY_POWERS])
+                            const next = MOBILITY_POWERS.filter(p => availablePowerIds.includes(p))
+                            if (next.length > 0) setAllowedPowers(next)
                           }}
                           className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-cyan-200 cursor-pointer transition-colors"
                         >
@@ -1149,7 +1208,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                        {ALL_SNAKE_POWER_IDS.map(pid => {
+                        {availablePowerIds.map(pid => {
                           const p = SNAKE_POWERS[pid]
                           const active = allowedPowers.includes(pid)
                           return (

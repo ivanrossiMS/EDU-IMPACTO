@@ -27,7 +27,6 @@ import {
   History,
   Eye,
   Play,
-  Plus,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
@@ -70,7 +69,6 @@ import {
 import {
   SNAKE_LOBBY_SYNC_EVENT,
   SNAKE_LOBBY_TABS,
-  dispatchSnakeCreateRoomOpen,
   dispatchSnakeQuickPlay,
   dispatchSnakeTabSelect,
   getSnakeLobbyTabSubtitle,
@@ -356,6 +354,8 @@ export function SidebarImpactoPlay() {
     [currentUser, alunoParam, isFamily, guardianPlayMode, effectiveRejectedMirror, playCtx.isMirror, playCtx.mirrorMode, playCtx.mirrorResponsavelId]
   )
 
+  const lastAlunoParamSyncRef = useRef<string | null>(alunoParam)
+
   useEffect(() => {
     const prevPath = prevPathnameRef.current
     prevPathnameRef.current = pathname
@@ -369,6 +369,8 @@ export function SidebarImpactoPlay() {
   }, [fetchTelemetry, pathname])
 
   useEffect(() => {
+    if (lastAlunoParamSyncRef.current === alunoParam) return
+    lastAlunoParamSyncRef.current = alunoParam
     setTelemetry(null)
     lastTelemetryFetchRef.current = { at: 0, key: '' }
     void fetchTelemetry(true)
@@ -392,14 +394,14 @@ export function SidebarImpactoPlay() {
       .subscribe()
 
     const onWindowFocus = () => {
-      if (document.visibilityState === 'hidden') return
+      if (document.hidden || document.visibilityState === 'hidden') return
       if (Date.now() - lastTelemetryFetchRef.current.at > 8000) {
         void fetchTelemetry(true)
       }
     }
 
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (!document.hidden && document.visibilityState === 'visible') {
         void fetchTelemetry(true)
       }
     }, 25_000)
@@ -682,22 +684,25 @@ export function SidebarImpactoPlay() {
 
   const buildSnakeTabNavItem = (tab: (typeof SNAKE_LOBBY_TABS)[number]): NavItem => {
     const isHomeTab = tab.id === 'jogar'
+    const isRoomsTab = tab.id === 'salas'
     return {
       key: `snake:${tab.id}`,
-      label: isHomeTab ? 'Início' : tab.title,
-      shortLabel: isHomeTab ? 'Início' : tab.shortLabel,
+      label: isHomeTab ? 'Início' : isRoomsTab ? 'Salas' : tab.title,
+      shortLabel: isHomeTab ? 'Início' : isRoomsTab ? 'Salas' : tab.shortLabel,
       href: `/impacto-play/snake?tab=${tab.id}`,
       icon: <SnakeTabIcon tabId={tab.id} size={19} />,
       subtitle: isHomeTab
-        ? snakeOpenRoomsCount > 0
-          ? `${snakeOpenRoomsCount} ${snakeOpenRoomsCount === 1 ? 'sala aberta agora' : 'salas abertas agora'}`
-          : 'Salas ao vivo & resumo'
-        : getSnakeLobbyTabSubtitle(tab, {
-            openRoomsCount: snakeOpenRoomsCount,
-          }),
+        ? 'Prévia e desempenho'
+        : isRoomsTab
+          ? snakeOpenRoomsCount > 0
+            ? `${snakeOpenRoomsCount} ${snakeOpenRoomsCount === 1 ? 'sala aberta agora' : 'salas abertas agora'}`
+            : 'Arena, PIN e criar sala'
+          : getSnakeLobbyTabSubtitle(tab, {
+              openRoomsCount: snakeOpenRoomsCount,
+            }),
       accent: tab.accent,
-      badgeKey: isHomeTab ? 'snakeRooms' : undefined,
-      badgeCountOverride: isHomeTab ? snakeOpenRoomsCount : 0,
+      badgeKey: isRoomsTab ? 'snakeRooms' : undefined,
+      badgeCountOverride: isRoomsTab ? snakeOpenRoomsCount : 0,
       isActiveOverride: isSnakeLobby && activeSnakeTab === tab.id,
       onClickOverride: e => {
         if (isSnakeLobby) {
@@ -712,12 +717,15 @@ export function SidebarImpactoPlay() {
   }
 
   const snakeSidebarTabs = SNAKE_LOBBY_TABS.filter(tab => tab.id !== 'missoes')
-  const salasTab = snakeSidebarTabs.find(tab => tab.id === 'jogar')
-  const otherSnakeTabs = snakeSidebarTabs.filter(tab => tab.id !== 'jogar')
+  const homeSnakeTab = snakeSidebarTabs.find(tab => tab.id === 'jogar')
+  const salasSnakeTab = snakeSidebarTabs.find(tab => tab.id === 'salas')
+  const otherSnakeTabs = snakeSidebarTabs.filter(
+    tab => tab.id !== 'jogar' && tab.id !== 'salas'
+  )
 
   const snakeNavItems: NavItem[] = showSnakeNav
     ? [
-        ...(salasTab ? [buildSnakeTabNavItem(salasTab)] : []),
+        ...(homeSnakeTab ? [buildSnakeTabNavItem(homeSnakeTab)] : []),
         {
           key: 'snake:quick-play',
           label: snakeLobbyMeta.quickPlayLoading ? 'Conectando...' : 'Partida Rápida',
@@ -744,25 +752,7 @@ export function SidebarImpactoPlay() {
             }
           },
         },
-        {
-          key: 'snake:create',
-          label: isStaff ? 'Abrir Sala na Lousa' : 'Criar Sala',
-          shortLabel: 'Criar Sala',
-          href: '/impacto-play/snake?create=1',
-          icon: <Plus size={19} />,
-          subtitle: 'Configurar partida',
-          accent: 'fuchsia',
-          isActiveOverride: false,
-          onClickOverride: e => {
-            if (isSnakeLobby) {
-              e.preventDefault()
-              playSfx.click()
-              dispatchSnakeCreateRoomOpen()
-            } else {
-              playSfx.click()
-            }
-          },
-        },
+        ...(salasSnakeTab ? [buildSnakeTabNavItem(salasSnakeTab)] : []),
         ...otherSnakeTabs.map(buildSnakeTabNavItem),
       ]
     : []

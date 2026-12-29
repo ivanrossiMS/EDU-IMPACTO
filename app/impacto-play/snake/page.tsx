@@ -19,15 +19,11 @@ import {
   Lock,
   Pause,
   Play,
-  Plus,
-  RefreshCw,
-  SlidersHorizontal,
   Sparkles,
   Target,
   Trophy,
   Tv,
   Users,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
@@ -37,7 +33,6 @@ import {
   ALL_SNAKE_POWER_IDS,
   DEFAULT_SNAKE_BOT_DIFFICULTY,
   DEFAULT_SNAKE_COSMETICS,
-  SNAKE_BOT_DIFFICULTIES,
   SNAKE_HATS,
   SNAKE_HEADS,
   SNAKE_MODES,
@@ -49,11 +44,8 @@ import {
   type SnakeCosmeticCategory,
   type SnakeCosmeticsSelection,
   type SnakeGameMode,
+  type SnakePowerId,
 } from '@/lib/impacto-play/snake/types'
-import {
-  PlaySegmentedControl,
-  type PlaySegmentedOption,
-} from '@/components/impacto-play/PlayFormControls'
 import {
   getSnakeWidthRadius,
   getSnakeWidthScale,
@@ -97,6 +89,7 @@ import {
 } from '@/lib/impacto-play/snake/lobbyTabs'
 import { SnakeTabIcon } from '@/components/impacto-play/snake/SnakeTabIcon'
 import { SnakeGarageSection } from '@/components/impacto-play/snake/SnakeGarageSection'
+import { SnakeRoomsTabPanel } from '@/components/impacto-play/snake/SnakeRoomsTabPanel'
 import {
   SnakeCreateRoomDialog,
   type SnakeCreateRoomPayload,
@@ -106,11 +99,24 @@ import { cn } from '@/lib/utils'
 type LobbyTab = SnakeLobbyTab
 type CosmeticTab = SnakeCosmeticCategory
 
-const QUICK_BOT_DIFFICULTY_OPTIONS: PlaySegmentedOption<SnakeBotDifficulty>[] = [
-  { value: 'easy', label: 'Fácil', dotColor: '#34d399' },
-  { value: 'medium', label: 'Médio', dotColor: '#fbbf24' },
-  { value: 'hard', label: 'Difícil', dotColor: '#fb7185' },
-]
+function computeRoomEndsAtMs(room: any): number | null {
+  if (!room || room.status === 'finished') return null
+  if (room.ended_at) {
+    const explicitEnded = Date.parse(String(room.ended_at))
+    if (Number.isFinite(explicitEnded)) return explicitEnded
+  }
+  if (room.ends_at) {
+    const parsedEnds = Date.parse(String(room.ends_at))
+    if (Number.isFinite(parsedEnds)) return parsedEnds
+  }
+  if (room.started_at && Number(room.duration_seconds) > 0) {
+    const parsedStart = Date.parse(String(room.started_at))
+    if (Number.isFinite(parsedStart)) {
+      return parsedStart + Number(room.duration_seconds) * 1000
+    }
+  }
+  return null
+}
 
 const ARENA_ELEMENTS = [
   { icon: '👾', title: 'Mega Núcleo Errante', desc: 'Viaja pelo centro da arena. Devore para ganhar +60 de massa calibrada, largura e Turbo 100%.' },
@@ -118,7 +124,7 @@ const ARENA_ELEMENTS = [
   { icon: '⚡', title: 'Esteiras Hiper-Turbo', desc: 'Corredores luminosos de alta velocidade para manobras rápidas e interceptações.' },
   { icon: '🪩', title: 'Pilares Rebatedores', desc: 'Estilo pinball: ricocheteie em alta velocidade com faíscas e recarregue +14% de Turbo.' },
   { icon: '☣️', title: 'Nuvens Ácidas Móveis', desc: 'Drenam massa ao entrar, mas escondem Gemas Tóxicas Lendárias (+48 massa / +160 pts)!' },
-  { icon: '🪙', title: 'Capy Dourada (Chefe)', desc: 'Cobra chefe fugitiva que solta orbes dourados ao correr — derrube para ganhar um Jackpot!' },
+  { icon: '👑', title: 'Chefão Blindado', desc: 'Cobra chefe ultra moderna e fugitiva que solta moedas ao correr — trombe nela várias vezes (Turbo dá dano 2×) para estourar em Jackpot!' },
   { icon: '❤️‍🔥', title: 'Núcleos de Cobra', desc: 'Titãs abatidos deixam um coração pulsante com massa concentrada para disputar.' },
   { icon: '🌌', title: 'Mutadores Cósmicos', desc: 'A cada ~42s a arena muda de clima: Apagão Neon, Gravidade Zero, Super Turbo ou Febre de Gemas!' },
   { icon: '☄️', title: 'Cometa Dourado', desc: 'Chove periodicamente na arena garantindo +90 pontos e salto rápido de tamanho.' },
@@ -139,8 +145,9 @@ function SnakeLobbyInner() {
   const [loading, setLoading] = useState(true)
   const [meData, setMeData] = useState<any>(null)
   const [rooms, setRooms] = useState<any[]>([])
-  const [nowMs, setNowMs] = useState<number>(() => Date.now())
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0)
+  const lastLoadAtRef = useRef(0)
+  const roomsReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [cosmetics, setCosmetics] = useState<SnakeCosmeticsSelection>(DEFAULT_SNAKE_COSMETICS)
   const [unlockedSet, setUnlockedSet] = useState<Set<string>>(
     () => new Set(['aurora_cyber', 'pearl_lunar', 'classic', 'capybara', 'none', 'neon_sparks'])
@@ -155,6 +162,7 @@ function SnakeLobbyInner() {
   )
   const [showTiersModal, setShowTiersModal] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [refreshingRooms, setRefreshingRooms] = useState(false)
   const [celebrationQueue, setCelebrationQueue] = useState<RewardCelebrationPayload[]>([])
   const [snakeMissionFilter, setSnakeMissionFilter] = useState<'all' | 'claimable' | 'daily' | 'weekly' | 'epic' | 'claimed'>('all')
   const [showClaimedSnakeMissions, setShowClaimedSnakeMissions] = useState(false)
@@ -178,6 +186,7 @@ function SnakeLobbyInner() {
   const pinInputRef = useRef<HTMLInputElement | null>(null)
   const tabRefs = useRef<Record<LobbyTab, HTMLButtonElement | null>>({
     jogar: null,
+    salas: null,
     personalizar: null,
     poderes: null,
     missoes: null,
@@ -186,12 +195,32 @@ function SnakeLobbyInner() {
   const tablistId = useId()
   const sizeSliderId = useId()
   const staffPinInputId = useId()
-  const lobbyPinInputId = useId()
-  const lobbyPinHeadingId = useId()
-  const lobbyPinHintId = useId()
-  const lobbyPinErrorId = useId()
+
+  const loadRoomsOnly = useCallback(async (opts?: { manual?: boolean }) => {
+    if (opts?.manual) setRefreshingRooms(true)
+    try {
+      const roomsRes = await apiFetch(withPlayContext('/api/impacto-play/snake/rooms'), { cache: 'no-store' })
+      if (!roomsRes.ok) return
+      const rJson = await roomsRes.json()
+      const list = Array.isArray(rJson?.rooms) ? rJson.rooms : []
+      const sampleServerNow = list.find((item: any) =>
+        Number.isFinite(Number(item?.server_now_ms))
+      )?.server_now_ms
+      if (Number.isFinite(Number(sampleServerNow))) {
+        setServerOffsetMs(Number(sampleServerNow) - Date.now())
+      }
+      setRooms(list)
+    } catch {
+      if (opts?.manual) {
+        toast.error('Não foi possível atualizar as salas abertas.')
+      }
+    } finally {
+      if (opts?.manual) setRefreshingRooms(false)
+    }
+  }, [withPlayContext])
 
   const loadData = useCallback(async () => {
+    lastLoadAtRef.current = Date.now()
     try {
       const [meRes, roomsRes] = await Promise.all([
         apiFetch(withPlayContext('/api/impacto-play/me'), { cache: 'no-store' }),
@@ -200,6 +229,11 @@ function SnakeLobbyInner() {
       if (meRes.ok) {
         const json = await meRes.json()
         setMeData(json)
+        if (json?.playConfigSummary?.rules?.snakeDefaultBotDifficulty) {
+          setQuickBotDifficulty(
+            normalizeSnakeBotDifficulty(json.playConfigSummary.rules.snakeDefaultBotDifficulty)
+          )
+        }
         if (json?.snakeCosmetics) setCosmetics(json.snakeCosmetics)
         if (Array.isArray(json?.snakeUnlockedCosmetics)) {
           setUnlockedSet(new Set(json.snakeUnlockedCosmetics.map(String)))
@@ -214,7 +248,6 @@ function SnakeLobbyInner() {
         if (Number.isFinite(Number(sampleServerNow))) {
           setServerOffsetMs(Number(sampleServerNow) - Date.now())
         }
-        setNowMs(Date.now())
         setRooms(list)
       }
     } catch {
@@ -227,73 +260,54 @@ function SnakeLobbyInner() {
   useEffect(() => {
     void loadData()
     const onChange = () => void loadData()
-    const onFocus = () => void loadData()
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void loadData()
-      }
+    const onFocusOrVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - lastLoadAtRef.current < 2000) return
+      void loadData()
+    }
+    const scheduleRoomsRefresh = () => {
+      if (roomsReloadTimerRef.current) clearTimeout(roomsReloadTimerRef.current)
+      roomsReloadTimerRef.current = setTimeout(() => {
+        void loadRoomsOnly()
+      }, 350)
     }
     window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, onChange)
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onFocusOrVisible)
+    document.addEventListener('visibilitychange', onFocusOrVisible)
 
     const channel = supabase
       .channel('snake_lobby_rooms_live')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'play_snake_rooms' },
-        () => {
-          void loadData()
-        }
+        scheduleRoomsRefresh
       )
       .subscribe()
 
     return () => {
+      if (roomsReloadTimerRef.current) clearTimeout(roomsReloadTimerRef.current)
       window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onChange)
-      window.removeEventListener('focus', onFocus)
-      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onFocusOrVisible)
+      document.removeEventListener('visibilitychange', onFocusOrVisible)
       void supabase.removeChannel(channel)
     }
-  }, [loadData])
-
-  useEffect(() => {
-    if (rooms.length === 0) return
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now())
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [rooms.length])
+  }, [loadData, loadRoomsOnly])
 
   const visibleRooms = useMemo(() => {
-    const adjustedNowMs = nowMs + serverOffsetMs
+    const adjustedNowMs = Date.now() + serverOffsetMs
     return rooms
       .map(r => {
         if (!r || r.status === 'finished') return null
-        if (r.ended_at) {
-          const explicitEnded = Date.parse(String(r.ended_at))
-          if (Number.isFinite(explicitEnded) && explicitEnded <= adjustedNowMs) {
-            return null
-          }
+        const endsAtMs = computeRoomEndsAtMs(r)
+        if (endsAtMs !== null && endsAtMs <= adjustedNowMs) {
+          return null
         }
-        let endsAtMs: number | null = null
-        if (r.ends_at) {
-          const parsedEnds = Date.parse(String(r.ends_at))
-          if (Number.isFinite(parsedEnds)) endsAtMs = parsedEnds
-        } else if (r.started_at && Number(r.duration_seconds) > 0) {
-          const parsedStart = Date.parse(String(r.started_at))
-          if (Number.isFinite(parsedStart)) {
-            endsAtMs = parsedStart + Number(r.duration_seconds) * 1000
-          }
-        }
-        if (endsAtMs !== null) {
-          const remaining = Math.max(0, Math.ceil((endsAtMs - adjustedNowMs) / 1000))
-          if (remaining <= 0) return null
-          return { ...r, _remainingSeconds: remaining as number | null }
-        }
-        return { ...r, _remainingSeconds: null as number | null }
+        const remainingSeconds =
+          endsAtMs !== null ? Math.max(0, Math.ceil((endsAtMs - adjustedNowMs) / 1000)) : null
+        return { ...r, _endsAtMs: endsAtMs, _remainingSeconds: remainingSeconds }
       })
       .filter((r): r is any => r !== null)
-  }, [rooms, nowMs, serverOffsetMs])
+  }, [rooms, serverOffsetMs])
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
@@ -434,11 +448,14 @@ function SnakeLobbyInner() {
       )
     }
 
+    const effectivePreviewPaused =
+      previewPaused || activeTab !== 'jogar' || createDialogOpen || showTiersModal
+
     const tick = (nowTs: number) => {
       const dtSec = Math.min(0.05, Math.max(0, (nowTs - lastTs) / 1000))
       lastTs = nowTs
       drawFrame(dtSec, true)
-      if (!previewPaused && inView && !document.hidden) {
+      if (!effectivePreviewPaused && inView && !document.hidden) {
         raf = requestAnimationFrame(tick)
       }
     }
@@ -446,7 +463,7 @@ function SnakeLobbyInner() {
     const startLoop = () => {
       cancelAnimationFrame(raf)
       lastTs = performance.now()
-      if (previewPaused) {
+      if (effectivePreviewPaused) {
         drawFrame(0, false)
         return
       }
@@ -462,7 +479,7 @@ function SnakeLobbyInner() {
         ? new IntersectionObserver(
             entries => {
               inView = entries.some(e => e.isIntersecting)
-              if (inView && !previewPaused && !document.hidden) {
+              if (inView && !effectivePreviewPaused && !document.hidden) {
                 startLoop()
               } else {
                 cancelAnimationFrame(raf)
@@ -474,7 +491,7 @@ function SnakeLobbyInner() {
     observer?.observe(canvas)
 
     const onVisibility = () => {
-      if (!document.hidden && inView && !previewPaused) {
+      if (!document.hidden && inView && !effectivePreviewPaused) {
         startLoop()
       } else {
         cancelAnimationFrame(raf)
@@ -488,7 +505,7 @@ function SnakeLobbyInner() {
       observer?.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [cosmetics, meData?.profile?.selected_avatar_url, previewMass, previewPaused])
+  }, [cosmetics, meData?.profile?.selected_avatar_url, previewMass, previewPaused, activeTab, createDialogOpen, showTiersModal])
 
   const handleCosmeticsUpdated = useCallback(
     (next: {
@@ -784,6 +801,19 @@ function SnakeLobbyInner() {
   const actor = meData?.actor
   const isReadOnly = Boolean(actor?.isStaff || actor?.isGuardianReadOnly || actor?.isMirrorSession)
   const coins = Number(profile?.coins || 0)
+  const playRules = meData?.playConfigSummary?.rules || {}
+  const snakeEnabledForStudent = Boolean(actor?.isStaff) || playRules.snakeEnabled !== false
+  const snakeCanCreateRoom = Boolean(actor?.isStaff) || playRules.snakeAllowStudentCreateRoom !== false
+  const snakeAllowedModes: SnakeGameMode[] = Array.isArray(playRules.snakeAllowedModes)
+    ? playRules.snakeAllowedModes
+    : SNAKE_MODES.map(m => m.id)
+  const snakeBotsAllowed = Boolean(actor?.isStaff) || playRules.snakeBotsEnabled !== false
+  const snakePowersAllowed = Boolean(actor?.isStaff) || playRules.snakePowersEnabled !== false
+  const snakeAllowedPowers: SnakePowerId[] = Array.isArray(playRules.snakeAllowedPowers)
+    ? playRules.snakeAllowedPowers
+    : ALL_SNAKE_POWER_IDS
+  const snakeShopEnabled = playRules.snakeShopEnabled !== false
+  const snakeShopPriceAdjustPct = Number(playRules.snakeShopPriceAdjustPct || 0)
 
   const snakeMissions = useMemo(
     () =>
@@ -983,6 +1013,24 @@ function SnakeLobbyInner() {
     )
   }
 
+  if (!snakeEnabledForStudent) {
+    return (
+      <div className="max-w-lg mx-auto my-12 play-card rounded-3xl p-8 text-center space-y-4 border border-white/15">
+        <div className="text-4xl">🐍</div>
+        <h1 className="text-2xl font-black text-white play-display">IMPACTO - Snake Pausado</h1>
+        <p className="text-sm text-slate-300 leading-relaxed">
+          O jogo IMPACTO - Snake foi temporariamente pausado pela coordenação da escola. Você continua podendo jogar o Impacto - Quiz e personalizar seu perfil normalmente!
+        </p>
+        <Link
+          href={withPlayContext('/impacto-play')}
+          className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-cyan-500 px-5 py-3 text-sm font-black text-white"
+        >
+          <ArrowLeft size={16} /> Voltar ao Hub dos Jogos
+        </Link>
+      </div>
+    )
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-6">
       {/* Top Bar: Título limpo à esquerda + navegação organizada à direita */}
@@ -1013,19 +1061,22 @@ function SnakeLobbyInner() {
 
       {/* Hero Principal do Jogador ou Banner Professor/Lousa */}
       {profile ? (
-        <SnakeHubHero
-          profile={profile}
-          levelProgress={levelProgress}
-          snakeStats={snakeStats}
-          totalWins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
-          unlockedAchievementsCount={unlockedSnakeAchievementsCount}
-          totalAchievementsCount={snakeAchievements.length}
-          onOpenTiersModal={() => setShowTiersModal(true)}
-          onOpenSnakeShop={() => jumpToTab('personalizar')}
-          onOpenCareerStats={() => jumpToTab('jogar')}
-          onOpenMissions={() => jumpToTab('missoes')}
-          withAlunoParam={withPlayContext}
-        />
+        activeTab !== 'personalizar' &&
+        activeTab !== 'poderes' && (
+          <SnakeHubHero
+            profile={profile}
+            levelProgress={levelProgress}
+            snakeStats={snakeStats}
+            totalWins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
+            unlockedAchievementsCount={unlockedSnakeAchievementsCount}
+            totalAchievementsCount={snakeAchievements.length}
+            onOpenTiersModal={() => setShowTiersModal(true)}
+            onOpenSnakeShop={() => jumpToTab('personalizar')}
+            onOpenCareerStats={() => jumpToTab('jogar')}
+            onOpenMissions={() => jumpToTab('missoes')}
+            withAlunoParam={withPlayContext}
+          />
+        )
       ) : (
         <section
           aria-label="Painel do professor na arena Snake"
@@ -1042,6 +1093,7 @@ function SnakeLobbyInner() {
               Abra salas personalizadas para projetar na lousa ou entre com o PIN para acompanhar uma partida ao vivo.
             </p>
           </div>
+          {activeTab !== 'salas' && (
           <form
             onSubmit={e => {
               e.preventDefault()
@@ -1073,10 +1125,12 @@ function SnakeLobbyInner() {
               </button>
             </div>
           </form>
+          )}
         </section>
       )}
 
-      {/* Stage: Pré-Visualização ao Vivo + Entrada Instantânea (com Entrada por PIN para alunos) */}
+      {/* Stage (apenas na aba Início): Pré-Visualização ao Vivo + Acesso Rápido */}
+      {activeTab === 'jogar' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         <section
           aria-labelledby="snake-preview-title"
@@ -1141,7 +1195,7 @@ function SnakeLobbyInner() {
           </div>
         </section>
 
-        {/* Right Card: Entrada Instantânea limpa e focada (Partida Rápida + Sala Personalizada + PIN + Loadout) */}
+        {/* Right Card: Acesso rápido limpo (Arena Global + Salas + Loadout) */}
         <section
           aria-labelledby="snake-instant-entry-title"
           className="lg:col-span-5 play-card rounded-3xl p-5 sm:p-6 border border-white/12 flex flex-col justify-between gap-4"
@@ -1151,7 +1205,7 @@ function SnakeLobbyInner() {
               <div className="space-y-0.5">
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-emerald-300">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-                  Entrada Instantânea
+                  Acesso Rápido
                 </span>
                 <h2 id="snake-instant-entry-title" className="text-lg font-black text-white play-display">
                   Começar Partida
@@ -1160,7 +1214,7 @@ function SnakeLobbyInner() {
               {visibleRooms.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => jumpToTab('jogar')}
+                  onClick={() => jumpToTab('salas')}
                   className="rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 px-2.5 py-1 text-[11px] font-black text-emerald-200 tabular-nums shrink-0 cursor-pointer transition"
                 >
                   {visibleRooms.length} {visibleRooms.length === 1 ? 'sala aberta' : 'salas abertas'}
@@ -1168,7 +1222,7 @@ function SnakeLobbyInner() {
               )}
             </div>
 
-            {/* 1. Ação Principal */}
+            {/* 1. Partida Rápida */}
             <button
               type="button"
               disabled={busyAction !== null}
@@ -1195,166 +1249,33 @@ function SnakeLobbyInner() {
               />
             </button>
 
-            {/* Dificuldade dos Bots na Partida Rápida */}
-            <div className="rounded-2xl bg-white/[0.035] border border-white/10 p-3 space-y-1.5">
-              <PlaySegmentedControl
-                label="Dificuldade dos bots"
-                size="sm"
-                value={quickBotDifficulty}
-                onChange={setQuickBotDifficulty}
-                options={QUICK_BOT_DIFFICULTY_OPTIONS}
-              />
-              <p className="text-[11px] text-slate-400 leading-snug">
-                {SNAKE_BOT_DIFFICULTIES[quickBotDifficulty].description}
-              </p>
-            </div>
-
-            {/* 2. Ação Secundária: Criar Sala Personalizada */}
+            {/* 2. Atalho direto para a aba Salas (PIN, Criar Sala e Salas Ao Vivo) */}
             <button
               type="button"
-              disabled={busyAction !== null}
-              onClick={() => setCreateDialogOpen(true)}
-              className="group w-full min-h-[58px] rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/12 hover:border-violet-400/45 px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300"
+              onClick={() => {
+                playSfx.click()
+                jumpToTab('salas')
+              }}
+              className="group w-full min-h-[60px] rounded-2xl bg-white/[0.045] hover:bg-white/[0.09] border border-white/12 hover:border-fuchsia-400/45 px-4 py-3.5 flex items-center justify-between gap-3 text-left cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fuchsia-300"
             >
               <span className="flex items-center gap-3 min-w-0">
-                <span className="w-10 h-10 rounded-xl bg-violet-500/18 border border-violet-400/35 text-violet-300 flex items-center justify-center shrink-0">
-                  {actor?.isStaff ? <Tv size={18} aria-hidden="true" /> : <SlidersHorizontal size={18} aria-hidden="true" />}
+                <span className="w-10 h-10 rounded-xl bg-fuchsia-500/18 border border-fuchsia-400/35 text-fuchsia-300 flex items-center justify-center shrink-0">
+                  <Users size={18} aria-hidden="true" />
                 </span>
                 <span className="min-w-0">
                   <span className="block text-sm font-black text-white truncate">
-                    {actor?.isStaff ? 'Abrir Sala na Lousa' : 'Criar Sala Personalizada'}
+                    Salas & Partidas
                   </span>
                   <span className="block text-[11px] font-medium text-slate-400 truncate">
-                    7 modos, duração, bots e poderes
+                    Entrar com PIN, criar sala ou ver salas ao vivo
                   </span>
                 </span>
               </span>
-              <span className="inline-flex items-center gap-1 rounded-xl bg-violet-500/18 border border-violet-400/30 px-2.5 py-1.5 text-[11px] font-black text-violet-200 group-hover:bg-violet-500/28 shrink-0 transition">
-                Configurar <ChevronRight size={13} aria-hidden="true" />
+              <span className="inline-flex items-center gap-1 rounded-xl bg-fuchsia-500/18 border border-fuchsia-400/30 px-2.5 py-1.5 text-[11px] font-black text-fuchsia-200 group-hover:bg-fuchsia-500/28 shrink-0 transition">
+                {visibleRooms.length > 0 ? `${visibleRooms.length} ao vivo` : 'Abrir'}
+                <ChevronRight size={13} aria-hidden="true" />
               </span>
             </button>
-
-            {/* 3. Ação Rápida: Entrar com PIN (para alunos, sem duplicar com o banner da lousa) */}
-            {profile && (
-              <form
-                onSubmit={handlePinSubmit}
-                noValidate
-                aria-labelledby={lobbyPinHeadingId}
-                className={cn(
-                  'rounded-2xl bg-white/[0.04] border p-3 sm:p-3.5 space-y-2 transition-colors',
-                  pinError
-                    ? 'border-rose-400/65 bg-rose-500/[0.05]'
-                    : cleanPin.length === 6
-                      ? 'border-cyan-400/50 bg-cyan-500/[0.04]'
-                      : 'border-white/12 focus-within:border-cyan-400/45'
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor={lobbyPinInputId}
-                    id={lobbyPinHeadingId}
-                    className="inline-flex items-center gap-2 text-xs sm:text-[13px] font-black text-white cursor-pointer"
-                  >
-                    <span className="w-6 h-6 rounded-lg bg-cyan-500/18 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shrink-0">
-                      <KeyRound size={13} aria-hidden="true" />
-                    </span>
-                    <span>Entrar com PIN</span>
-                  </label>
-                  <span
-                    id={lobbyPinHintId}
-                    className="text-[11px] font-bold tabular-nums text-slate-400"
-                  >
-                    {cleanPin.length === 6 ? (
-                      <span className="text-emerald-300">✓ 6 dígitos</span>
-                    ) : (
-                      '6 dígitos'
-                    )}
-                  </span>
-                </div>
-
-                <div
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-xl bg-slate-950/80 border p-1 transition-all focus-within:ring-2 focus-within:ring-cyan-400/20',
-                    pinError
-                      ? 'border-rose-400/70'
-                      : cleanPin.length === 6
-                        ? 'border-cyan-400/60'
-                        : 'border-white/12 focus-within:border-cyan-400/60'
-                  )}
-                >
-                  <div className="relative flex-1 min-w-0">
-                    <input
-                      ref={pinInputRef}
-                      id={lobbyPinInputId}
-                      name="snake_room_pin"
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="one-time-code"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      enterKeyHint="go"
-                      maxLength={6}
-                      disabled={busyAction !== null && busyAction !== 'pin'}
-                      value={cleanPin}
-                      onChange={e => {
-                        const next = e.target.value.replace(/\D/g, '').slice(0, 6)
-                        setPinInput(next)
-                        if (pinError) setPinError(null)
-                      }}
-                      onBlur={() => {
-                        if (cleanPin.length > 0 && cleanPin.length < 6) {
-                          setPinError('Código incompleto — digite os 6 dígitos do PIN.')
-                        }
-                      }}
-                      aria-invalid={pinError ? 'true' : 'false'}
-                      aria-describedby={pinError ? `${lobbyPinHintId} ${lobbyPinErrorId}` : lobbyPinHintId}
-                      placeholder="Ex: 482910"
-                      className="w-full min-h-[44px] bg-transparent pl-3 pr-10 text-center font-mono text-base font-black tracking-[0.24em] text-white placeholder:font-sans placeholder:text-xs placeholder:font-semibold placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none disabled:opacity-50"
-                    />
-                    {cleanPin.length > 0 && busyAction !== 'pin' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPinInput('')
-                          setPinError(null)
-                          pinInputRef.current?.focus()
-                        }}
-                        aria-label="Limpar código PIN"
-                        className="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300"
-                      >
-                        <X size={14} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={busyAction !== null}
-                    className="min-h-[44px] px-3.5 sm:px-4 rounded-lg bg-cyan-500/22 hover:bg-cyan-500/35 border border-cyan-400/45 text-xs font-black text-cyan-100 inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
-                  >
-                    {busyAction === 'pin' ? (
-                      <>
-                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                        <span>Entrando...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Entrar</span>
-                        <ArrowRight size={14} aria-hidden="true" />
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {pinError && (
-                  <p id={lobbyPinErrorId} role="status" aria-live="polite" className="text-[11px] font-bold text-rose-300">
-                    {pinError}
-                  </p>
-                )}
-              </form>
-            )}
           </div>
 
           {/* 3. Resumo Compacto do Equipamento da Cobra */}
@@ -1396,6 +1317,7 @@ function SnakeLobbyInner() {
           </div>
         </section>
       </div>
+      )}
 
       {/* Navigation Tabs — Modern Animated Command Dock (Desktop/Tablet; on Mobile lives in the Sidebar) */}
       {(() => {
@@ -1408,7 +1330,7 @@ function SnakeLobbyInner() {
           subtitle: getSnakeLobbyTabSubtitle(tab, lobbyMeta),
           icon: <SnakeTabIcon tabId={tab.id} size={18} />,
           badge:
-            tab.id === 'jogar' && visibleRooms.length > 0
+            tab.id === 'salas' && visibleRooms.length > 0
               ? ({ count: visibleRooms.length, tone: 'live' } as const)
               : tab.id === 'missoes' && claimableSnakeMissions.length > 0
                 ? ({ count: claimableSnakeMissions.length, tone: 'reward' } as const)
@@ -1439,7 +1361,7 @@ function SnakeLobbyInner() {
             ref={tabsSectionRef}
             role="tablist"
             aria-label="Seções do IMPACTO - Snake"
-            className="hidden md:grid md:grid-cols-2 lg:grid-cols-4 gap-2.5 p-2 rounded-3xl bg-slate-950/75 border border-white/14 shadow-[0_16px_40px_-18px_rgba(0,0,0,0.85)] backdrop-blur-xl scroll-mt-4"
+            className="hidden md:grid md:grid-cols-3 lg:grid-cols-5 gap-2.5 p-2 rounded-3xl bg-slate-950/75 border border-white/14 shadow-[0_16px_40px_-18px_rgba(0,0,0,0.85)] backdrop-blur-xl scroll-mt-4"
           >
             {lobbyTabs.map((tab, idx) => {
               const isActive = activeTab === tab.id
@@ -1554,7 +1476,7 @@ function SnakeLobbyInner() {
 
       <div ref={tabPanelAnchorRef} className="scroll-mt-4" />
 
-      {/* TAB 1: Salas Ao Vivo + Resumo de Carreira (Sem os 7 cards de modo espalhados!) */}
+      {/* TAB 1: Início & Resumo de Carreira */}
       {activeTab === 'jogar' && (
         <motion.div
           key="snake-panel-jogar"
@@ -1566,156 +1488,24 @@ function SnakeLobbyInner() {
           transition={{ duration: 0.22 }}
           className="space-y-6"
         >
-          {/* Open Live Rooms */}
-          <div className="play-card rounded-3xl p-5 sm:p-6 border border-white/12 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-black text-white flex items-center gap-2">
-                  <Users size={17} className="text-cyan-300" /> Salas Ao Vivo Abertas ({visibleRooms.length})
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Entre em uma sala aberta ou configure uma nova partida personalizada.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateDialogOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500/25 hover:bg-violet-500/38 border border-violet-400/45 px-3.5 py-2 text-xs font-black text-violet-100 cursor-pointer transition"
-                >
-                  <Plus size={14} /> {actor?.isStaff ? 'Abrir na Lousa' : 'Criar Sala'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void loadData()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 text-xs font-bold text-slate-200 cursor-pointer"
-                >
-                  <RefreshCw size={13} /> Atualizar
-                </button>
-              </div>
-            </div>
-
-            {visibleRooms.some(r => r.isInvitedDuel) && (
-              <div className="space-y-2">
-                {visibleRooms
-                  .filter(r => r.isInvitedDuel)
-                  .map(r => (
-                    <div
-                      key={`invite-${r.id}`}
-                      className="rounded-2xl bg-gradient-to-r from-rose-500/20 via-orange-500/15 to-amber-500/15 border border-rose-400/50 p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg"
-                    >
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-rose-200">
-                          ⚔️ Duelo 1×1 Exclusivo para Você!
-                        </div>
-                        <div className="text-sm font-black text-white truncate">
-                          {r.host_name} desafiou você para um Duelo 1×1 no IMPACTO - Snake
-                        </div>
-                        <div className="text-[11px] text-slate-300">
-                          {r.title || 'Duelo 1×1'} • PIN <strong className="text-amber-300">{r.code}</strong>
-                        </div>
-                      </div>
-                      <Link
-                        href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=duelo_1v1`)}
-                        className="rounded-xl bg-gradient-to-r from-rose-500 to-orange-500 hover:brightness-110 text-white font-black px-4 py-2.5 text-xs shrink-0 shadow"
-                      >
-                        Aceitar Duelo 1×1 →
-                      </Link>
-                    </div>
-                  ))}
-              </div>
-            )}
-
-            {visibleRooms.length === 0 ? (
-              <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="space-y-1 text-center sm:text-left">
-                  <div className="text-sm font-black text-white">Nenhuma sala aberta neste instante</div>
-                  <p className="text-xs text-slate-400">
-                    Clique em <strong>Criar Sala</strong> para escolher modo, tempo e poderes ou use <strong>Partida Rápida</strong> acima!
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCreateDialogOpen(true)}
-                  className="rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:brightness-110 text-white font-black px-4 py-2.5 text-xs cursor-pointer shrink-0 shadow"
-                >
-                  Configurar & Criar Sala →
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {visibleRooms.map(r => {
-                  const m = SNAKE_MODES.find(x => x.id === r.mode) || SNAKE_MODES[0]
-                  const rem = typeof r._remainingSeconds === 'number' ? r._remainingSeconds : null
-                  const isWaitingLobby = r.status === 'waiting'
-                  return (
-                    <div
-                      key={r.id}
-                      className={cn(
-                        'rounded-2xl bg-slate-950/75 border p-4 flex items-center justify-between gap-3',
-                        r.isInvitedDuel ? 'border-rose-400/50' : 'border-white/12'
-                      )}
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-base">{m.emoji}</span>
-                          <span className="text-xs font-black text-white truncate">{r.title || m.name}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-1.5">
-                          <span>{m.name}</span>
-                          {r.mode === 'batalha_turmas' && r.turma_nome && (
-                            <span className="rounded-full bg-violet-500/20 border border-violet-400/35 px-2 py-0.5 text-[10px] font-bold text-violet-200">
-                              {r.turma_nome}
-                            </span>
-                          )}
-                          {r.allow_bots !== false &&
-                            (r.room_config?.botCount === undefined || Number(r.room_config.botCount) > 0) && (
-                              <span className="rounded-full bg-slate-800/90 border border-white/12 px-2 py-0.5 text-[10px] font-bold text-slate-200">
-                                🤖 {SNAKE_BOT_DIFFICULTIES[normalizeSnakeBotDifficulty(r.room_config?.botDifficulty)].label}
-                              </span>
-                            )}
-                          {isWaitingLobby && (
-                            <span className="rounded-full bg-amber-500/20 border border-amber-400/35 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                              {r.mode === 'equipes' ? 'Montando Times' : 'Aguardando'}
-                            </span>
-                          )}
-                          <span>•</span>
-                          <span>PIN <strong className="text-amber-300">{r.code}</strong></span>
-                          {rem !== null && !isWaitingLobby ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 text-[10px] font-black text-emerald-200 tabular-nums">
-                              ⏱ {String(Math.floor(rem / 60)).padStart(2, '0')}:
-                              {String(rem % 60).padStart(2, '0')}
-                            </span>
-                          ) : (
-                            r.duration_seconds && (
-                              <>
-                                <span>•</span>
-                                <span>{Math.round(Number(r.duration_seconds) / 60)}m</span>
-                              </>
-                            )
-                          )}
-                        </div>
-                        <div className="text-[10px] text-slate-500 truncate">Host: {r.host_name}</div>
-                      </div>
-                      <Link
-                        href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=${encodeURIComponent(r.mode)}`)}
-                        className="rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 px-3.5 py-2 text-xs font-black text-cyan-100 shrink-0"
-                      >
-                        {isWaitingLobby && r.mode === 'equipes' ? 'Lobby' : 'Entrar'}
-                      </Link>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-
           {/* Career Summary Bar */}
-          {snakeStats && (
+          {snakeStats ? (
             <div className="play-card rounded-3xl p-5 border border-white/12 space-y-3">
-              <h3 className="text-sm font-black text-white flex items-center gap-2">
-                <Trophy size={15} className="text-amber-300" /> Seu Desempenho no IMPACTO - Snake
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-white flex items-center gap-2">
+                  <Trophy size={15} className="text-amber-300" /> Seu Desempenho no IMPACTO - Snake
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSfx.click()
+                    jumpToTab('salas')
+                  }}
+                  className="text-xs font-black text-fuchsia-300 hover:text-fuchsia-200 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  Ver salas & PIN <ChevronRight size={13} aria-hidden="true" />
+                </button>
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 <div className="play-subcard rounded-2xl p-3 text-center">
                   <div className="text-[10px] font-bold text-slate-400">Partidas</div>
@@ -1743,7 +1533,64 @@ function SnakeLobbyInner() {
                 </div>
               </div>
             </div>
+          ) : (
+            <div className="play-card rounded-3xl p-5 border border-white/12 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-black text-white">Pronto para comandar a arena?</h3>
+                <p className="text-xs text-slate-400">
+                  Abra a aba Salas para criar partidas personalizadas, entrar por PIN ou acompanhar salas ao vivo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playSfx.click()
+                  jumpToTab('salas')
+                }}
+                className="rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/32 border border-fuchsia-400/45 px-4 py-2 text-xs font-black text-fuchsia-100 cursor-pointer transition"
+              >
+                Abrir Salas →
+              </button>
+            </div>
           )}
+        </motion.div>
+      )}
+
+      {/* TAB 2: Salas (Arena Global + Dificuldade + PIN + Criar Sala + Salas Ao Vivo Abertas) */}
+      {activeTab === 'salas' && (
+        <motion.div
+          key="snake-panel-salas"
+          role="tabpanel"
+          id={`${tablistId}-panel-salas`}
+          aria-labelledby={`${tablistId}-tab-salas`}
+          initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22 }}
+        >
+          <SnakeRoomsTabPanel
+            isStaff={Boolean(actor?.isStaff)}
+            hasProfile={Boolean(profile)}
+            canCreateRoom={snakeCanCreateRoom}
+            onQuickPlay={() => void handleQuickPlay('arena_global')}
+            onOpenCreateRoom={() => setCreateDialogOpen(true)}
+            pinInput={pinInput}
+            onPinChange={setPinInput}
+            pinError={pinError}
+            onClearPinError={() => setPinError(null)}
+            onValidatePinBlur={() => {
+              if (cleanPin.length > 0 && cleanPin.length < 6) {
+                setPinError('Código incompleto — digite os 6 dígitos do PIN.')
+              }
+            }}
+            onSubmitPin={handlePinSubmit}
+            pinInputRef={pinInputRef}
+            busyAction={busyAction}
+            visibleRooms={visibleRooms}
+            serverOffsetMs={serverOffsetMs}
+            refreshingRooms={refreshingRooms}
+            onRefreshRooms={() => void loadRoomsOnly({ manual: true })}
+            withPlayContext={withPlayContext}
+          />
         </motion.div>
       )}
 
@@ -1770,6 +1617,8 @@ function SnakeLobbyInner() {
             bestMass={Number(snakeStats?.bestMass || 0)}
             avatarUrl={profile?.selected_avatar_url || '/play/avatars/default-impacto.png'}
             isReadOnly={isReadOnly}
+            shopEnabled={snakeShopEnabled}
+            shopPriceAdjustPct={snakeShopPriceAdjustPct}
             onCosmeticsUpdated={handleCosmeticsUpdated}
             onGoToMissions={() => jumpToTab('missoes')}
           />
@@ -2121,7 +1970,19 @@ function SnakeLobbyInner() {
         creating={busyAction === 'create'}
         isStaff={Boolean(actor?.isStaff)}
         defaultTurma={actor?.turma || profile?.turma || ''}
-        defaultBotsEnabled={meData?.playConfigSummary?.rules?.snakeBotsEnabled !== false}
+        defaultBotsEnabled={snakeBotsAllowed}
+        defaultBotDifficulty={normalizeSnakeBotDifficulty(playRules.snakeDefaultBotDifficulty)}
+        defaultBotCount={Number(playRules.snakeDefaultBotCount ?? 10)}
+        defaultDurationSec={Number(playRules.snakeDefaultDurationSec ?? 240)}
+        defaultStartingMass={
+          playRules.snakeDefaultStartingMass === 320 || playRules.snakeDefaultStartingMass === 550
+            ? playRules.snakeDefaultStartingMass
+            : 160
+        }
+        defaultMinesEnabled={playRules.snakeMinesEnabledByDefault !== false}
+        powersAllowed={snakePowersAllowed}
+        allowedModes={snakeAllowedModes}
+        allowedPowerIds={snakeAllowedPowers}
         onClose={() => setCreateDialogOpen(false)}
         onSubmit={handleCreateRoom}
       />

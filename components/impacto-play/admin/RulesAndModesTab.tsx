@@ -1,7 +1,7 @@
 'use client'
 
-import React from 'react'
-import { Bell, Clock, Eye, Lock, Minus, Moon, Plus, RotateCcw, ShieldCheck, Sliders, Sparkles, Swords, Timer, Trophy, Tv, Users, Zap } from 'lucide-react'
+import React, { useState } from 'react'
+import { Bell, Bot, Clock, Eye, Gamepad2, Lock, Minus, Moon, Plus, RotateCcw, Shield, ShieldCheck, Sliders, Sparkles, Swords, Timer, Trophy, Tv, Users, Zap } from 'lucide-react'
 import { ALL_PLAY_POWER_IDS, sortPowersByEnergy } from '@/lib/impacto-play/powerConfig'
 import { PASSIVE_POWERS_LIST, type PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import {
@@ -18,11 +18,24 @@ import {
 } from '@/lib/impacto-play/powerEffects'
 import { PLAY_POWERS, type PlayPowerType } from '@/lib/impacto-play/types'
 import {
+  ALL_SNAKE_POWER_IDS,
+  SNAKE_BOT_DIFFICULTIES,
+  SNAKE_MODES,
+  SNAKE_POWERS,
+  type SnakeBotDifficulty,
+  type SnakeGameMode,
+  type SnakePowerId,
+} from '@/lib/impacto-play/snake/types'
+import {
+  ALL_SNAKE_GAME_MODES,
   DEFAULT_EQUIPPED_STICKERS,
   DEFAULT_PASSIVE_ANIMATION_MS,
   DEFAULT_PASSIVE_SLOTS,
   DEFAULT_POWERS_PER_MATCH,
   DEFAULT_POWER_ANIMATION_MS,
+  DEFAULT_SNAKE_BANNER_DURATION_MS,
+  DEFAULT_SNAKE_BOT_COUNT,
+  DEFAULT_SNAKE_POWER_DURATION_MS,
   MAX_EQUIPPED_STICKERS,
   MAX_PASSIVE_ANIMATION_MS,
   MAX_PASSIVE_PRICE_COINS,
@@ -30,6 +43,9 @@ import {
   MAX_POWERS_PER_MATCH_LIMIT,
   MAX_POWER_ANIMATION_MS,
   MAX_POWER_ENERGY_COST,
+  MAX_SNAKE_BANNER_DURATION_MS,
+  MAX_SNAKE_BOT_COUNT,
+  MAX_SNAKE_POWER_DURATION_MS,
   MIN_EQUIPPED_STICKERS,
   MIN_PASSIVE_ANIMATION_MS,
   MIN_PASSIVE_PRICE_COINS,
@@ -37,10 +53,15 @@ import {
   MIN_POWERS_PER_MATCH,
   MIN_POWER_ANIMATION_MS,
   MIN_POWER_ENERGY_COST,
+  MIN_SNAKE_BANNER_DURATION_MS,
+  MIN_SNAKE_BOT_COUNT,
+  MIN_SNAKE_POWER_DURATION_MS,
+  SNAKE_DURATION_OPTIONS_SEC,
   applyShopPriceMultiplier,
   createDefaultPassivePowerPrices,
   createDefaultPowerCosts,
   type ImpactoPlayConfig,
+  type SnakeDefaultDurationSec,
 } from '@/lib/impacto-play/playConfig'
 import { cn } from '@/lib/utils'
 
@@ -370,6 +391,33 @@ const PASSIVE_POWER_EFFECT_FIELDS: Partial<
   tesouro_pirata: [{ key: 'tesouroPirataTarget', label: 'Sequência', unit: 'acertos' }],
 }
 
+type RulesScope = 'all' | 'quiz' | 'snake' | 'account' | 'push'
+
+const SNAKE_MOBILITY_POWER_IDS: SnakePowerId[] = [
+  'shield',
+  'turbo',
+  'magnet',
+  'ghost',
+  'teleport',
+  'second_chance',
+  'chrono_field',
+  'midas_touch',
+  'stealth_cloak',
+]
+
+const SNAKE_COMBAT_POWER_IDS: SnakePowerId[] = [
+  'freeze',
+  'split',
+  'hurricane',
+  'phoenix',
+  'dominance',
+  'lightning_dash',
+  'bomb_trail',
+  'vampire_bite',
+  'prism_wall',
+  'black_hole',
+]
+
 interface RulesAndModesTabProps {
   config: ImpactoPlayConfig
   onChange: (updater: (prev: ImpactoPlayConfig) => ImpactoPlayConfig) => void
@@ -377,6 +425,28 @@ interface RulesAndModesTabProps {
 
 export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onChange }) => {
   const { rules, push } = config
+  const [scope, setScope] = useState<RulesScope>('all')
+
+  const showQuiz = scope === 'all' || scope === 'quiz'
+  const showSnake = scope === 'all' || scope === 'snake'
+  const showAccount = scope === 'all' || scope === 'account'
+  const showPush = scope === 'all' || scope === 'push'
+
+  const toggleSnakeMode = (modeId: SnakeGameMode) => {
+    const exists = rules.snakeAllowedModes.includes(modeId)
+    const next = exists
+      ? rules.snakeAllowedModes.filter(m => m !== modeId)
+      : [...rules.snakeAllowedModes, modeId]
+    updateRule('snakeAllowedModes', next)
+  }
+
+  const toggleSnakePower = (pid: SnakePowerId) => {
+    const exists = rules.snakeAllowedPowers.includes(pid)
+    const next = exists
+      ? rules.snakeAllowedPowers.filter(p => p !== pid)
+      : [...rules.snakeAllowedPowers, pid]
+    updateRule('snakeAllowedPowers', next)
+  }
 
   const updateRule = <K extends keyof ImpactoPlayConfig['rules']>(
     key: K,
@@ -492,87 +562,190 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
       | 'liveRoomsJoinEnabled'
       | 'snakeEnabled'
       | 'snakeBotsEnabled'
+      | 'snakeAllowStudentCreateRoom'
+      | 'snakeShopEnabled'
       | 'avatarShopEnabled'
       | 'rankingEnabled'
       | 'showCoinsInRanking'
       | 'guardianAccessEnabled'
       | 'restrictDuelsToSameGrade'
     >
+    scope: 'quiz' | 'snake' | 'account'
+    scopeLabel: string
+    scopeBadgeClass: string
     title: string
     desc: string
     icon: React.ReactNode
   }> = [
     {
       key: 'soloEnabled',
+      scope: 'quiz',
+      scopeLabel: 'Quiz',
+      scopeBadgeClass: 'bg-violet-500/20 border-violet-400/35 text-violet-200',
       title: 'Treino Solo Adaptativo',
       desc: 'Permite aos alunos praticar sozinhos contra o cronômetro.',
       icon: <Zap size={16} className="text-cyan-300" />,
     },
     {
       key: 'duelsEnabled',
+      scope: 'quiz',
+      scopeLabel: 'Quiz',
+      scopeBadgeClass: 'bg-violet-500/20 border-violet-400/35 text-violet-200',
       title: 'Duelos 1v1 por Turno',
       desc: 'Permite que alunos desafiem colegas em batalhas assíncronas.',
       icon: <Swords size={16} className="text-rose-300" />,
     },
     {
       key: 'liveRoomsStudentCreateEnabled',
+      scope: 'quiz',
+      scopeLabel: 'Quiz',
+      scopeBadgeClass: 'bg-violet-500/20 border-violet-400/35 text-violet-200',
       title: 'Alunos Criarem Salas Ao Vivo',
       desc: 'Se desativado, alunos só entram em salas abertas pelo professor (via PIN).',
       icon: <Sparkles size={16} className="text-violet-300" />,
     },
     {
       key: 'liveRoomsJoinEnabled',
+      scope: 'quiz',
+      scopeLabel: 'Quiz',
+      scopeBadgeClass: 'bg-violet-500/20 border-violet-400/35 text-violet-200',
       title: 'Entrada em Salas Ao Vivo',
       desc: 'Libera entrada por PIN ou lobby em salas ao vivo abertas.',
       icon: <Users size={16} className="text-indigo-300" />,
     },
     {
+      key: 'restrictDuelsToSameGrade',
+      scope: 'quiz',
+      scopeLabel: 'Quiz & Snake',
+      scopeBadgeClass: 'bg-violet-500/20 border-violet-400/35 text-violet-200',
+      title: 'Restringir Duelos 1v1 à Mesma Série',
+      desc: 'Quando ativo, alunos só podem desafiar colegas da mesma série ou turma (Quiz e Snake).',
+      icon: <Lock size={16} className="text-orange-300" />,
+    },
+    {
       key: 'snakeEnabled',
+      scope: 'snake',
+      scopeLabel: 'Snake',
+      scopeBadgeClass: 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200',
       title: 'Arena IMPACTO - Snake',
       desc: 'Libera o jogo arcade multiplayer IMPACTO - Snake (7 modos, poderes e ranking integrado).',
-      icon: <Zap size={16} className="text-emerald-300" />,
+      icon: <Gamepad2 size={16} className="text-emerald-300" />,
     },
     {
       key: 'snakeBotsEnabled',
+      scope: 'snake',
+      scopeLabel: 'Snake',
+      scopeBadgeClass: 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200',
       title: 'Bots Inteligentes no IMPACTO - Snake',
       desc: 'Mantém a arena Snake sempre dinâmica preenchendo vagas com bots quando houver poucos alunos online.',
-      icon: <Sparkles size={16} className="text-cyan-300" />,
+      icon: <Bot size={16} className="text-cyan-300" />,
+    },
+    {
+      key: 'snakeAllowStudentCreateRoom',
+      scope: 'snake',
+      scopeLabel: 'Snake',
+      scopeBadgeClass: 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200',
+      title: 'Alunos Criarem Salas no Snake',
+      desc: 'Se desativado, alunos jogam Partida Rápida ou entram por PIN em salas criadas por professores.',
+      icon: <Sliders size={16} className="text-emerald-200" />,
+    },
+    {
+      key: 'snakeShopEnabled',
+      scope: 'snake',
+      scopeLabel: 'Snake',
+      scopeBadgeClass: 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200',
+      title: 'Compras na Garagem Snake',
+      desc: 'Permite comprar novas Skins 3D, Cabeças, Acessórios e Rastros Turbo no Snake.',
+      icon: <Sparkles size={16} className="text-teal-300" />,
     },
     {
       key: 'avatarShopEnabled',
+      scope: 'account',
+      scopeLabel: 'Conta',
+      scopeBadgeClass: 'bg-cyan-500/20 border-cyan-400/35 text-cyan-200',
       title: 'Compras na Loja de Capivaras',
       desc: 'Permite gastar moedas em novos avatares, fundos, bordas e stickers.',
       icon: <ShieldCheck size={16} className="text-pink-300" />,
     },
     {
       key: 'rankingEnabled',
+      scope: 'account',
+      scopeLabel: 'Conta',
+      scopeBadgeClass: 'bg-cyan-500/20 border-cyan-400/35 text-cyan-200',
       title: 'Ranking Escolar para Alunos',
-      desc: 'Exibe o ranking geral e batalha de turmas para estudantes e famílias.',
+      desc: 'Exibe o ranking geral (Quiz + Snake) e batalha de turmas para estudantes e famílias.',
       icon: <Trophy size={16} className="text-amber-300" />,
     },
     {
       key: 'showCoinsInRanking',
+      scope: 'account',
+      scopeLabel: 'Conta',
+      scopeBadgeClass: 'bg-cyan-500/20 border-cyan-400/35 text-cyan-200',
       title: 'Exibir Moedas nos Dados do Ranking',
       desc: 'Desative se preferir manter o saldo de moedas privado de cada estudante.',
       icon: <Eye size={16} className="text-emerald-300" />,
     },
     {
       key: 'guardianAccessEnabled',
+      scope: 'account',
+      scopeLabel: 'Conta',
+      scopeBadgeClass: 'bg-cyan-500/20 border-cyan-400/35 text-cyan-200',
       title: 'Acompanhamento dos Responsáveis',
       desc: 'Permite aos pais visualizar a evolução dos filhos no Impacto Play.',
       icon: <Users size={16} className="text-cyan-200" />,
     },
-    {
-      key: 'restrictDuelsToSameGrade',
-      title: 'Restringir Duelos 1v1 à Mesma Série',
-      desc: 'Quando ativo, alunos só podem desafiar colegas da mesma série ou turma.',
-      icon: <Lock size={16} className="text-orange-300" />,
-    },
   ]
+
+  const filteredModeToggles = modeToggles.filter(item =>
+    scope === 'all' ? true : item.scope === scope
+  )
 
   return (
     <div className="space-y-6">
+      {/* Scope Filter Bar */}
+      <div className="play-card rounded-2xl p-3 sm:p-4 border border-white/12 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar regras por jogo">
+          {(
+            [
+              { id: 'all', label: '🌐 Visão Completa' },
+              { id: 'quiz', label: '⚡ Impacto - Quiz' },
+              { id: 'snake', label: '🐍 IMPACTO - Snake' },
+              { id: 'account', label: '🛡️ Conta, Stickers & Passivos' },
+              { id: 'push', label: '🔔 Notificações Push' },
+            ] as Array<{ id: RulesScope; label: string }>
+          ).map(opt => {
+            const active = scope === opt.id
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setScope(opt.id)}
+                className={cn(
+                  'px-3 py-2 rounded-xl text-xs font-black border cursor-pointer transition-colors',
+                  active
+                    ? 'bg-violet-500/25 border-violet-400/60 text-white shadow-sm'
+                    : 'bg-slate-950/60 border-white/10 text-slate-300 hover:text-white hover:bg-white/5'
+                )}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-violet-500/15 border border-violet-400/35 text-violet-200 tabular-nums">
+            ⚡ Quiz: {rules.allowStudentPowers ? `${rules.allowedPowers.length}/${ALL_PLAY_POWER_IDS.length} poderes` : 'Poderes OFF'}
+          </span>
+          <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 tabular-nums">
+            🐍 Snake: {rules.snakeEnabled ? `${rules.snakeAllowedModes.length}/7 modos • ${rules.snakePowersEnabled ? `${rules.snakeAllowedPowers.length}/19 poderes` : 'Poderes OFF'}` : 'Pausado'}
+          </span>
+        </div>
+      </div>
+
       {/* Feature Access Toggles */}
+      {scope !== 'push' && (
       <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4">
         <div>
           <h2 className="text-lg font-black text-white play-display flex items-center gap-2">
@@ -580,12 +753,12 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             Modos, Visibilidade &amp; Regras de Acesso
           </h2>
           <p className="text-xs text-slate-300 mt-0.5">
-            Controle em tempo real quais funcionalidades ficam liberadas para estudantes e famílias. Professores e administradores mantêm acesso docente completo.
+            Controle em tempo real quais jogos e funcionalidades ficam liberados para estudantes e famílias. Professores e administradores mantêm acesso docente completo.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
-          {modeToggles.map(item => {
+          {filteredModeToggles.map(item => {
             const checked = Boolean(rules[item.key])
             return (
               <label
@@ -598,9 +771,12 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                 )}
               >
                 <div className="space-y-1 min-w-0">
-                  <div className="text-xs font-black text-white flex items-center gap-1.5">
+                  <div className="text-xs font-black text-white flex items-center gap-1.5 flex-wrap">
                     {item.icon}
                     <span>{item.title}</span>
+                    <span className={cn('px-1.5 py-0.5 rounded-full border text-[9px] font-black', item.scopeBadgeClass)}>
+                      {item.scopeLabel}
+                    </span>
                   </div>
                   <p className="text-[11px] text-slate-300 leading-snug">{item.desc}</p>
                 </div>
@@ -615,8 +791,10 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
           })}
         </div>
       </section>
+      )}
 
-      {/* Powers Governance */}
+      {/* Powers Governance (Quiz) */}
+      {showQuiz && (
       <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -906,7 +1084,7 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
         {/* Power Animation Duration */}
         <AnimationDurationCard
           idPrefix="play-power-anim"
-          title="Duração da Animação dos Poderes"
+          title="Duração da Animação dos Poderes (Quiz)"
           description="Define por quanto tempo o card cinemático e os efeitos visuais ficam na tela ao ativar um poder (Treino Solo, Duelos 1v1 e Salas Ao Vivo)."
           valueMs={rules.powerAnimationDurationMs}
           defaultMs={DEFAULT_POWER_ANIMATION_MS}
@@ -917,8 +1095,458 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
           onChangeMs={nextMs => updateRule('powerAnimationDurationMs', nextMs)}
         />
       </section>
+      )}
+
+      {/* Default Match Parameters (Quiz) */}
+      {showQuiz && (
+      <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 className="text-lg font-black text-white play-display">Padrões Iniciais das Partidas — Impacto - Quiz</h2>
+          <p className="text-xs text-slate-300 mt-0.5">
+            Valores pré-selecionados quando o aluno inicia Treino Solo ou cria uma Sala Ao Vivo.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="play-subcard rounded-2xl p-4 space-y-2">
+            <label htmlFor="play-default-qcount" className="text-xs font-black text-white block">
+              Quantidade Padrão de Questões
+            </label>
+            <select
+              id="play-default-qcount"
+              value={rules.defaultQuestionCount}
+              onChange={e => updateRule('defaultQuestionCount', Number(e.target.value) as 5 | 8 | 10)}
+              className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold"
+            >
+              <option value={5}>5 questões (Rápida)</option>
+              <option value={8}>8 questões (Equilibrada)</option>
+              <option value={10}>10 questões (Completa)</option>
+            </select>
+          </div>
+
+          <div className="play-subcard rounded-2xl p-4 space-y-2">
+            <label htmlFor="play-default-time" className="text-xs font-black text-white block">
+              Tempo Padrão por Questão
+            </label>
+            <select
+              id="play-default-time"
+              value={rules.defaultTimePerQuestion}
+              onChange={e => updateRule('defaultTimePerQuestion', Number(e.target.value) as 15 | 20 | 30 | 45 | 60)}
+              className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold"
+            >
+              <option value={15}>15 segundos (Turbo)</option>
+              <option value={20}>20 segundos (Ágil)</option>
+              <option value={30}>30 segundos (Padrão)</option>
+              <option value={45}>45 segundos (Reflexivo)</option>
+              <option value={60}>60 segundos (Avançado)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+      )}
+
+      {/* IMPACTO - Snake Full Governance */}
+      {showSnake && (
+      <section className="play-card rounded-3xl p-5 sm:p-6 space-y-5 border border-emerald-400/25">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-white play-display flex items-center gap-2">
+              <Gamepad2 size={18} className="text-emerald-300" />
+              Regras, Modos &amp; Poderes — IMPACTO - Snake
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Gerencie os 7 modos do Snake, dificuldade e quantidade padrão de bots, mutadores cósmicos, minas e os 19 poderes de arena.
+            </p>
+          </div>
+
+          <span
+            className={cn(
+              'px-3 py-1 rounded-full border text-xs font-black',
+              rules.snakeEnabled
+                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                : 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+            )}
+          >
+            {rules.snakeEnabled ? '● Jogo Liberado' : 'Pausado para Alunos'}
+          </span>
+        </div>
+
+        {/* 7 Snake Modes */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-white">Modos Liberados para Alunos ({rules.snakeAllowedModes.length}/7)</h3>
+              <p className="text-[11px] text-slate-400">
+                Selecione quais modos aparecem para criação de salas e partida rápida dos estudantes.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => updateRule('snakeAllowedModes', [...ALL_SNAKE_GAME_MODES])}
+                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer"
+              >
+                Todos (7)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateRule(
+                    'snakeAllowedModes',
+                    ALL_SNAKE_GAME_MODES.filter(m => m !== 'duelo_1v1')
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer"
+              >
+                Sem Duelo 1×1
+              </button>
+              <button
+                type="button"
+                onClick={() => updateRule('snakeAllowedModes', ['arena_global', 'batalha_turmas', 'equipes'])}
+                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-[11px] font-bold text-slate-200 cursor-pointer"
+              >
+                Somente Coletivos
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {SNAKE_MODES.map(m => {
+              const active = rules.snakeAllowedModes.includes(m.id)
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleSnakeMode(m.id)}
+                  className={cn(
+                    'rounded-2xl p-3 border text-left transition-all cursor-pointer space-y-1',
+                    active
+                      ? 'bg-emerald-500/18 border-emerald-400/50 text-white'
+                      : 'bg-slate-950/60 border-white/10 text-slate-400 opacity-75'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-white flex items-center gap-1.5">
+                      <span>{m.emoji}</span>
+                      <span>{m.name}</span>
+                    </span>
+                    <span
+                      className={cn(
+                        'text-[10px] font-black px-1.5 py-0.5 rounded-md border',
+                        active
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-white/5 border-white/10 text-slate-400'
+                      )}
+                    >
+                      {active ? 'Ativo' : 'Off'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug line-clamp-2">{m.rulesSummary}</p>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Bots & Match Defaults */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="play-subcard rounded-2xl p-4 space-y-2">
+            <label htmlFor="play-snake-bot-diff" className="text-xs font-black text-white block">
+              Dificuldade Padrão dos Bots
+            </label>
+            <select
+              id="play-snake-bot-diff"
+              value={rules.snakeDefaultBotDifficulty}
+              onChange={e => updateRule('snakeDefaultBotDifficulty', e.target.value as SnakeBotDifficulty)}
+              className="w-full rounded-xl px-3 py-2 text-xs font-bold"
+            >
+              {(['easy', 'medium', 'hard'] as SnakeBotDifficulty[]).map(d => (
+                <option key={d} value={d}>
+                  {SNAKE_BOT_DIFFICULTIES[d].emoji} {SNAKE_BOT_DIFFICULTIES[d].label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] text-slate-400 leading-snug">
+              Usado na Partida Rápida e como padrão ao criar novas salas.
+            </p>
+          </div>
+
+          <div className="play-subcard rounded-2xl p-4 space-y-2">
+            <label htmlFor="play-snake-bot-count" className="text-xs font-black text-white block">
+              Bots Padrão por Sala ({rules.snakeDefaultBotCount})
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!rules.snakeBotsEnabled || rules.snakeDefaultBotCount <= MIN_SNAKE_BOT_COUNT}
+                onClick={() =>
+                  updateRule('snakeDefaultBotCount', Math.max(MIN_SNAKE_BOT_COUNT, rules.snakeDefaultBotCount - 1))
+                }
+                aria-label="Diminuir bots padrão do Snake"
+                className="w-8 h-8 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Minus size={13} />
+              </button>
+              <input
+                id="play-snake-bot-count"
+                type="number"
+                min={MIN_SNAKE_BOT_COUNT}
+                max={MAX_SNAKE_BOT_COUNT}
+                disabled={!rules.snakeBotsEnabled}
+                value={rules.snakeDefaultBotCount}
+                onChange={e => {
+                  const v = Number(e.target.value)
+                  if (Number.isFinite(v)) {
+                    updateRule(
+                      'snakeDefaultBotCount',
+                      Math.min(MAX_SNAKE_BOT_COUNT, Math.max(MIN_SNAKE_BOT_COUNT, Math.round(v)))
+                    )
+                  }
+                }}
+                className="w-16 h-8 rounded-lg bg-slate-950/90 border border-white/15 text-center text-xs font-black text-white tabular-nums disabled:opacity-45"
+              />
+              <button
+                type="button"
+                disabled={!rules.snakeBotsEnabled || rules.snakeDefaultBotCount >= MAX_SNAKE_BOT_COUNT}
+                onClick={() =>
+                  updateRule('snakeDefaultBotCount', Math.min(MAX_SNAKE_BOT_COUNT, rules.snakeDefaultBotCount + 1))
+                }
+                aria-label="Aumentar bots padrão do Snake"
+                className="w-8 h-8 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <Plus size={13} />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {[0, 4, 8, DEFAULT_SNAKE_BOT_COUNT, 14].map(n => (
+                <button
+                  key={n}
+                  type="button"
+                  disabled={!rules.snakeBotsEnabled}
+                  onClick={() => updateRule('snakeDefaultBotCount', n)}
+                  className={cn(
+                    'px-2 py-0.5 rounded-md text-[10px] font-black border cursor-pointer disabled:opacity-40',
+                    rules.snakeDefaultBotCount === n
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100'
+                      : 'bg-slate-900/70 border-white/10 text-slate-300'
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="play-subcard rounded-2xl p-4 space-y-2">
+            <label htmlFor="play-snake-duration" className="text-xs font-black text-white block">
+              Duração Padrão da Partida
+            </label>
+            <select
+              id="play-snake-duration"
+              value={rules.snakeDefaultDurationSec}
+              onChange={e => updateRule('snakeDefaultDurationSec', Number(e.target.value) as SnakeDefaultDurationSec)}
+              className="w-full rounded-xl px-3 py-2 text-xs font-bold"
+            >
+              {SNAKE_DURATION_OPTIONS_SEC.map(sec => (
+                <option key={sec} value={sec}>
+                  {Math.floor(sec / 60)} min {sec % 60 > 0 ? `${sec % 60}s` : ''} {sec === 240 ? '(Padrão)' : ''}
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] text-slate-400 leading-snug">
+              Tempo padrão aplicado em Partida Rápida e criação de salas.
+            </p>
+          </div>
+
+          <div className="play-subcard rounded-2xl p-4 space-y-2">
+            <label htmlFor="play-snake-mass" className="text-xs font-black text-white block">
+              Massa Inicial Padrão
+            </label>
+            <select
+              id="play-snake-mass"
+              value={rules.snakeDefaultStartingMass}
+              onChange={e => updateRule('snakeDefaultStartingMass', Number(e.target.value) as 160 | 320 | 550)}
+              className="w-full rounded-xl px-3 py-2 text-xs font-bold"
+            >
+              <option value={160}>160 massa (Clássico)</option>
+              <option value={320}>320 massa (Intermediário)</option>
+              <option value={550}>550 massa (Gigante Inicial)</option>
+            </select>
+            <p className="text-[10px] text-slate-400 leading-snug">
+              Tamanho inicial das cobras ao entrar na arena.
+            </p>
+          </div>
+        </div>
+
+        {/* Arena Physics / Mutators Toggles */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label className="play-subcard rounded-2xl p-4 border border-white/12 flex items-start justify-between gap-3 cursor-pointer">
+            <div className="space-y-1">
+              <div className="text-xs font-black text-white flex items-center gap-1.5">
+                <Shield size={15} className="text-cyan-300" />
+                <span>Minas Elétricas Ativadas por Padrão</span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Habilita obstáculos elétricos na arena Snake (destrutíveis com Escudo para bônus).
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={rules.snakeMinesEnabledByDefault}
+              onChange={e => updateRule('snakeMinesEnabledByDefault', e.target.checked)}
+              className="w-4 h-4 mt-0.5 accent-cyan-400 cursor-pointer"
+            />
+          </label>
+
+          <label className="play-subcard rounded-2xl p-4 border border-white/12 flex items-start justify-between gap-3 cursor-pointer">
+            <div className="space-y-1">
+              <div className="text-xs font-black text-white flex items-center gap-1.5">
+                <Sparkles size={15} className="text-violet-300" />
+                <span>Mutadores Cósmicos (Climas da Arena)</span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Ativa eventos climáticos periódicos: Apagão Neon, Gravidade Zero, Super Turbo e Febre de Gemas.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={rules.snakeWeathersEnabled}
+              onChange={e => updateRule('snakeWeathersEnabled', e.target.checked)}
+              className="w-4 h-4 mt-0.5 accent-violet-400 cursor-pointer"
+            />
+          </label>
+        </div>
+
+        {/* 19 Snake Powers Governance */}
+        <div className="rounded-2xl bg-slate-950/50 border border-white/10 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <Zap size={16} className="text-amber-300" />
+                Poderes de Arena no IMPACTO - Snake ({rules.snakeAllowedPowers.length}/{ALL_SNAKE_POWER_IDS.length})
+              </h3>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Controle se alunos podem usar poderes no Snake e quais dos 19 poderes aparecem nas cápsulas da arena.
+              </p>
+            </div>
+
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/15 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rules.snakePowersEnabled}
+                onChange={e => updateRule('snakePowersEnabled', e.target.checked)}
+                className="w-4 h-4 accent-emerald-400 cursor-pointer"
+              />
+              <span className="text-xs font-black text-white">Liberar Poderes no Snake</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => updateRule('snakeAllowedPowers', [...ALL_SNAKE_POWER_IDS])}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+            >
+              Selecionar Todos ({ALL_SNAKE_POWER_IDS.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => updateRule('snakeAllowedPowers', [...SNAKE_MOBILITY_POWER_IDS])}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-cyan-200 cursor-pointer"
+            >
+              Mobilidade &amp; Defesa ({SNAKE_MOBILITY_POWER_IDS.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => updateRule('snakeAllowedPowers', [...SNAKE_COMBAT_POWER_IDS])}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-rose-200 cursor-pointer"
+            >
+              Combate &amp; Caça ({SNAKE_COMBAT_POWER_IDS.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => updateRule('snakeAllowedPowers', [])}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/15 border border-white/15 text-xs font-bold text-slate-300 cursor-pointer"
+            >
+              Desmarcar Todos
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {ALL_SNAKE_POWER_IDS.map(pid => {
+              const p = SNAKE_POWERS[pid]
+              const selected = rules.snakeAllowedPowers.includes(pid)
+              return (
+                <button
+                  key={pid}
+                  type="button"
+                  disabled={!rules.snakePowersEnabled}
+                  aria-pressed={selected}
+                  onClick={() => toggleSnakePower(pid)}
+                  className={cn(
+                    'rounded-2xl p-2.5 border text-left transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed space-y-1',
+                    selected && rules.snakePowersEnabled
+                      ? 'bg-emerald-500/15 border-emerald-400/45 text-white'
+                      : 'bg-slate-950/70 border-white/10 text-slate-400'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-black text-white truncate">
+                      {p.icon} {p.shortName}
+                    </span>
+                    <span
+                      className={cn(
+                        'text-[10px] font-black px-1.5 py-0.5 rounded-md border shrink-0',
+                        selected && rules.snakePowersEnabled
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-white/5 border-white/10 text-slate-400'
+                      )}
+                    >
+                      {selected && rules.snakePowersEnabled ? 'Ativo' : 'Off'}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-300 leading-snug line-clamp-2">{p.description}</p>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <AnimationDurationCard
+              idPrefix="play-snake-power-dur"
+              title="Duração Ativa dos Poderes (Snake)"
+              description="Tempo que cada poder (Escudo, Turbo, Buraco Negro, etc.) permanece ativo na arena do IMPACTO - Snake."
+              valueMs={rules.snakePowerDurationMs}
+              defaultMs={DEFAULT_SNAKE_POWER_DURATION_MS}
+              minMs={MIN_SNAKE_POWER_DURATION_MS}
+              maxMs={MAX_SNAKE_POWER_DURATION_MS}
+              presetsMs={[6000, 8000, 10000, 12000, 15000, 20000]}
+              accent="cyan"
+              disabled={!rules.snakePowersEnabled}
+              onChangeMs={nextMs => updateRule('snakePowerDurationMs', nextMs)}
+            />
+
+            <AnimationDurationCard
+              idPrefix="play-snake-banner-dur"
+              title="Duração do Banner Discreto (Snake)"
+              description="Tempo em que o aviso compacto do poder ativado fica visível no topo da arena Snake."
+              valueMs={rules.snakePowerBannerDurationMs}
+              defaultMs={DEFAULT_SNAKE_BANNER_DURATION_MS}
+              minMs={MIN_SNAKE_BANNER_DURATION_MS}
+              maxMs={MAX_SNAKE_BANNER_DURATION_MS}
+              presetsMs={[2000, 3000, 4500, 6000, 8000]}
+              accent="amber"
+              disabled={!rules.snakePowersEnabled}
+              onChangeMs={nextMs => updateRule('snakePowerBannerDurationMs', nextMs)}
+            />
+          </div>
+        </div>
+      </section>
+      )}
 
       {/* Stickers Governance */}
+      {showAccount && (
       <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4 border border-cyan-400/20">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1019,8 +1647,10 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
           </div>
         </div>
       </section>
+      )}
 
       {/* Passive Legendary Powers Governance */}
+      {showAccount && (
       <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4 border border-amber-400/25">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1309,54 +1939,10 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
           })}
         </div>
       </section>
-
-      {/* Default Match Parameters */}
-      <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4">
-        <div>
-          <h2 className="text-lg font-black text-white play-display">Padrões Iniciais das Partidas</h2>
-          <p className="text-xs text-slate-300 mt-0.5">
-            Valores pré-selecionados quando o aluno inicia Treino Solo ou cria uma Sala Ao Vivo.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="play-subcard rounded-2xl p-4 space-y-2">
-            <label htmlFor="play-default-qcount" className="text-xs font-black text-white block">
-              Quantidade Padrão de Questões
-            </label>
-            <select
-              id="play-default-qcount"
-              value={rules.defaultQuestionCount}
-              onChange={e => updateRule('defaultQuestionCount', Number(e.target.value) as 5 | 8 | 10)}
-              className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold"
-            >
-              <option value={5}>5 questões (Rápida)</option>
-              <option value={8}>8 questões (Equilibrada)</option>
-              <option value={10}>10 questões (Completa)</option>
-            </select>
-          </div>
-
-          <div className="play-subcard rounded-2xl p-4 space-y-2">
-            <label htmlFor="play-default-time" className="text-xs font-black text-white block">
-              Tempo Padrão por Questão
-            </label>
-            <select
-              id="play-default-time"
-              value={rules.defaultTimePerQuestion}
-              onChange={e => updateRule('defaultTimePerQuestion', Number(e.target.value) as 15 | 20 | 30 | 45 | 60)}
-              className="w-full rounded-xl px-3.5 py-2.5 text-sm font-bold"
-            >
-              <option value={15}>15 segundos (Turbo)</option>
-              <option value={20}>20 segundos (Ágil)</option>
-              <option value={30}>30 segundos (Padrão)</option>
-              <option value={45}>45 segundos (Reflexivo)</option>
-              <option value={60}>60 segundos (Avançado)</option>
-            </select>
-          </div>
-        </div>
-      </section>
+      )}
 
       {/* OneSignal Push Notifications Governance */}
+      {showPush && (
       <section className="play-card rounded-3xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1397,9 +1983,15 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
               },
               {
                 key: 'duelsEnabled',
-                title: 'Duelos 1v1 (Convite, Turno e Placar)',
-                desc: 'Avisa novos desafios, quando for a vez de jogar e o resultado final.',
+                title: 'Duelos 1v1 Quiz (Convite, Turno e Placar)',
+                desc: 'Avisa novos desafios no Impacto - Quiz, quando for a vez de jogar e o resultado final.',
                 icon: <Swords size={16} className="text-fuchsia-300" />,
+              },
+              {
+                key: 'snakeDuelsEnabled',
+                title: 'Duelos 1×1 no IMPACTO - Snake',
+                desc: 'Notifica o aluno desafiado quando um colega cria um Duelo 1×1 exclusivo no Snake.',
+                icon: <Gamepad2 size={16} className="text-emerald-300" />,
               },
               {
                 key: 'missionsAndStreakEnabled',
@@ -1495,6 +2087,7 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
           </div>
         </div>
       </section>
+      )}
     </div>
   )
 }

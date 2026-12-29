@@ -22,7 +22,11 @@ import {
   normalizeImpactoPlayConfig,
   buildPublicPlayConfigSummary,
 } from '../lib/impacto-play/playConfig.ts'
-import { resolveOrRollCrateDrop } from '../lib/impacto-play/rewardCrateServer.ts'
+import {
+  computeEffectiveCrateChancePct,
+  makeCratePityKey,
+  resolveOrRollCrateDrop,
+} from '../lib/impacto-play/rewardCrateServer.ts'
 
 const ALL_CATALOG_IDS = new Set(PLAY_AVATAR_CATALOG_SEEDS.map(i => i.id))
 const ALL_PASSIVE_IDS = new Set(PASSIVE_POWER_IDS)
@@ -302,7 +306,7 @@ test('Snake matches evaluate crate tiers fairly from Wood to Diamond and roll un
   assert.equal(snakeDiamond.tier, 'diamond')
 
   const cfg = createDefaultImpactoPlayConfig()
-  cfg.modes.live.xpAdjustPct = 25
+  cfg.modes.snake.xpAdjustPct = 25
   const mults = getCrateRewardMultipliers(cfg, 'snake')
   assert.equal(mults.xpMultiplier, 1.25)
 
@@ -498,10 +502,13 @@ test('Quiz, Snake, and Admin settings enforce % crate drops on any match while p
   const roomApi = read('app/api/impacto-play/rooms/[roomId]/route.ts')
   assert.match(roomApi, /resolveOrRollCrateDrop/)
   assert.match(roomApi, /myCrateEligible/)
+  assert.match(roomApi, /isClassroomHost/)
+  assert.doesNotMatch(roomApi, /room\.status === 'finished' &&\s*!isHost &&/)
 
   const snakeStats = read('lib/impacto-play/snake/snakeStatsServer.ts')
   assert.match(snakeStats, /resolveOrRollCrateDrop/)
   assert.match(snakeStats, /const crateEligible = crateDrop\.eligible/)
+  assert.match(snakeStats, /getImpactoPlayConfig\(\{\s*bypassCache:\s*true\s*\}\)/)
 
   const snakeFinishApi = read('app/api/impacto-play/snake/matches/finish/route.ts')
   assert.doesNotMatch(snakeFinishApi, /alreadyRecorded:\s*true[\s\S]*crateEligible:\s*true/)
@@ -522,6 +529,8 @@ test('Quiz, Snake, and Admin settings enforce % crate drops on any match while p
   const arenaPage = read('app/impacto-play/arena/[roomId]/page.tsx')
   assert.match(arenaPage, /canClaimArenaCrate/)
   assert.match(arenaPage, /roomCrateEligible/)
+  assert.match(arenaPage, /isClassroomHost/)
+  assert.doesNotMatch(arenaPage, /canClaimArenaCrate = Boolean\(\s*!isHost &&/)
 
   const soloPage = read('app/impacto-play/solo/page.tsx')
   assert.match(soloPage, /canClaimSoloCrate/)
@@ -529,4 +538,78 @@ test('Quiz, Snake, and Admin settings enforce % crate drops on any match while p
   const economyTab = read('components/impacto-play/admin/EconomySettingsTab.tsx')
   assert.match(economyTab, /rewardCrateChancePct/)
   assert.match(economyTab, /play-crate-chance-slider/)
+})
+
+test('computeEffectiveCrateChancePct and pity counter prevent unlucky streaks across modes while respecting 0% and 100%', async () => {
+  assert.equal(computeEffectiveCrateChancePct(0, 0), 0)
+  assert.equal(computeEffectiveCrateChancePct(0, 10), 0)
+  assert.equal(computeEffectiveCrateChancePct(100, 0), 100)
+
+  // At 60%: 1st try is 60%, after 1 miss guaranteed 100%
+  assert.equal(computeEffectiveCrateChancePct(60, 0), 60)
+  assert.equal(computeEffectiveCrateChancePct(60, 1), 100)
+
+  // At 35%: 1st try 35%, 2nd escalated, 3rd (after 2 misses) guaranteed 100%
+  assert.equal(computeEffectiveCrateChancePct(35, 0), 35)
+  assert.ok(computeEffectiveCrateChancePct(35, 1) > 35)
+  assert.equal(computeEffectiveCrateChancePct(35, 2), 100)
+
+  // At 20%: guaranteed by 5th match (after 4 misses)
+  assert.equal(computeEffectiveCrateChancePct(20, 0), 20)
+  assert.equal(computeEffectiveCrateChancePct(20, 4), 100)
+
+  // Simulated pity flow across mixed modes using upsert-capable mock store
+  const store = new Map()
+  const sb = {
+    from: () => ({
+      select: () => ({
+        in: async (_col, keys) => ({
+          data: keys
+            .filter(k => store.has(k))
+            .map(k => ({ chave: k, valor: store.get(k) })),
+        }),
+        eq: (_col, key) => ({
+          maybeSingle: async () => ({
+            data: store.has(key) ? { valor: store.get(key) } : null,
+          }),
+        }),
+      }),
+      insert: async row => {
+        if (store.has(row.chave)) return { error: { message: 'duplicate' } }
+        store.set(row.chave, row.valor)
+        return { error: null }
+      },
+      upsert: async row => {
+        store.set(row.chave, row.valor)
+        return { error: null }
+      },
+    }),
+  }
+
+  // Seed 1 prior miss at 60%: next match across ANY mode must guarantee a crate and reset pity to 0
+  const pityKey = makeCratePityKey('p_streak')
+  store.set(pityKey, { misses: 1 })
+
+  const guaranteed = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p_streak',
+    source: 'snake',
+    matchId: 'm_pity_1',
+    chancePct: 60,
+  })
+  assert.equal(guaranteed.eligible, true)
+  assert.equal(guaranteed.effectiveChancePct, 100)
+  assert.equal(store.get(pityKey)?.misses, 0)
+
+  // Re-reading the same matchId must remain idempotent and not change pity
+  const rerun = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p_streak',
+    source: 'snake',
+    matchId: 'm_pity_1',
+    chancePct: 60,
+  })
+  assert.equal(rerun.eligible, true)
+  assert.equal(rerun.alreadyRolled, true)
+  assert.equal(store.get(pityKey)?.misses, 0)
 })

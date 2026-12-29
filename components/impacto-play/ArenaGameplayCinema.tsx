@@ -83,30 +83,32 @@ export const ArenaAmbientBackdrop: React.FC<{
         <div className="play-arena-grid-bg absolute inset-0 opacity-30" />
 
         <div
-          className={`play-aurora-orb absolute -top-28 -left-24 w-[420px] h-[420px] rounded-full blur-[120px] transition-colors duration-700 ${
-            frozen
-              ? 'bg-sky-500/30'
+          className="play-aurora-orb absolute -top-40 -left-36 w-[560px] h-[560px] rounded-full transition-opacity duration-700"
+          style={{
+            background: frozen
+              ? 'radial-gradient(circle, rgba(14,165,233,0.3) 0%, rgba(14,165,233,0.1) 42%, transparent 70%)'
               : revealed
                 ? correctReveal
-                  ? 'bg-emerald-500/28'
-                  : 'bg-violet-600/28'
+                  ? 'radial-gradient(circle, rgba(16,185,129,0.28) 0%, rgba(16,185,129,0.09) 42%, transparent 70%)'
+                  : 'radial-gradient(circle, rgba(124,58,237,0.28) 0%, rgba(124,58,237,0.09) 42%, transparent 70%)'
                 : isUrgent
-                  ? 'bg-rose-600/32'
-                  : 'bg-violet-600/24'
-          }`}
+                  ? 'radial-gradient(circle, rgba(225,29,72,0.32) 0%, rgba(225,29,72,0.1) 42%, transparent 70%)'
+                  : 'radial-gradient(circle, rgba(124,58,237,0.24) 0%, rgba(124,58,237,0.08) 42%, transparent 70%)',
+          }}
         />
         <div
-          className={`play-aurora-orb-delayed absolute -bottom-28 -right-20 w-[440px] h-[440px] rounded-full blur-[130px] transition-colors duration-700 ${
-            frozen
-              ? 'bg-cyan-400/26'
+          className="play-aurora-orb-delayed absolute -bottom-40 -right-32 w-[580px] h-[580px] rounded-full transition-opacity duration-700"
+          style={{
+            background: frozen
+              ? 'radial-gradient(circle, rgba(34,211,238,0.26) 0%, rgba(34,211,238,0.08) 42%, transparent 70%)'
               : revealed
                 ? correctReveal
-                  ? 'bg-cyan-400/24'
-                  : 'bg-pink-500/24'
+                  ? 'radial-gradient(circle, rgba(34,211,238,0.24) 0%, rgba(34,211,238,0.08) 42%, transparent 70%)'
+                  : 'radial-gradient(circle, rgba(236,72,153,0.24) 0%, rgba(236,72,153,0.08) 42%, transparent 70%)'
                 : isUrgent
-                  ? 'bg-amber-500/26'
-                  : 'bg-cyan-500/20'
-          }`}
+                  ? 'radial-gradient(circle, rgba(245,158,11,0.26) 0%, rgba(245,158,11,0.08) 42%, transparent 70%)'
+                  : 'radial-gradient(circle, rgba(6,182,212,0.2) 0%, rgba(6,182,212,0.06) 42%, transparent 70%)',
+          }}
         />
       </div>
 
@@ -158,7 +160,7 @@ export const ArenaAmbientBackdrop: React.FC<{
             {/* Outer-edge volumetric rotating spotlight beams (masked clear in center) */}
             {!reducedMotion && (
               <div
-                className="play-spin-slow absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[150vmax] h-[150vmax]"
+                className="play-spin-slow absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(140vmax,1100px)] h-[min(140vmax,1100px)]"
                 style={{
                   opacity: isCritical ? 0.42 : 0.28,
                   background: isCritical
@@ -421,7 +423,7 @@ export const QuestionIntroSplash: React.FC<{
           animate={{ opacity: 1 }}
           exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.04 }}
           transition={{ duration: 0.22, ease: 'easeOut' }}
-          className={`fixed inset-0 z-[98] flex flex-col items-center justify-center overflow-hidden bg-[#040714]/[0.97] backdrop-blur-2xl select-none p-4 sm:p-8 ${
+          className={`fixed inset-0 z-[98] flex flex-col items-center justify-center overflow-hidden bg-[#040714]/[0.97] select-none p-4 sm:p-8 ${
             visible ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
@@ -439,7 +441,7 @@ export const QuestionIntroSplash: React.FC<{
           {!reducedMotion && (
             <div
               aria-hidden="true"
-              className="play-spin-slow absolute w-[150vmax] h-[150vmax] pointer-events-none opacity-45"
+              className="play-spin-slow absolute w-[min(140vmax,1100px)] h-[min(140vmax,1100px)] pointer-events-none opacity-45"
               style={{
                 background: `repeating-conic-gradient(from 0deg, ${stepTheme.accentHex}24 0deg 7deg, transparent 7deg 24deg)`,
                 maskImage: 'radial-gradient(circle, black 8%, transparent 62%)',
@@ -511,7 +513,7 @@ export const QuestionIntroSplash: React.FC<{
                       ease: 'easeInOut',
                     }
               }
-              className={`fixed w-10 h-10 sm:w-14 sm:h-14 rounded-2xl border backdrop-blur-md flex items-center justify-center text-lg sm:text-2xl font-black shadow-lg pointer-events-none ${item.cls}`}
+              className={`fixed w-10 h-10 sm:w-14 sm:h-14 rounded-2xl border flex items-center justify-center text-lg sm:text-2xl font-black shadow-lg pointer-events-none ${item.cls}`}
             >
               {item.glyph}
             </motion.div>
@@ -940,9 +942,7 @@ export const KineticOptionTile: React.FC<KineticOptionTileProps> = ({
       }
       whileHover={!disabled && !blocked && !reducedMotion ? { y: -3, scale: 1.015 } : undefined}
       whileTap={!disabled && !blocked && !reducedMotion ? { scale: 0.96, y: 2 } : undefined}
-      className={`play-opt-${idx % 5} play-opt-tile ${
-        !disabled && !blocked && !showResult ? 'play-power-sheen' : ''
-      } ${spanOdd ? 'sm:col-span-2' : ''} ${stateOverlay} rounded-2xl p-4 sm:p-5 text-left text-white font-bold flex items-center gap-3.5`}
+      className={`play-opt-${idx % 5} play-opt-tile ${spanOdd ? 'sm:col-span-2' : ''} ${stateOverlay} rounded-2xl p-4 sm:p-5 text-left text-white font-bold flex items-center gap-3.5`}
     >
       {/* Expanding shockwave burst when selected */}
       {showSelectionPulse && (

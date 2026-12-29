@@ -1,9 +1,10 @@
 import type { PlayPortalAccent } from '@/components/impacto-play/sidebar/playSidebarConfig'
 
-export type SnakeLobbyTab = 'jogar' | 'personalizar' | 'poderes' | 'missoes'
+export type SnakeLobbyTab = 'jogar' | 'salas' | 'personalizar' | 'poderes' | 'missoes'
 
 export const SNAKE_LOBBY_TAB_IDS: readonly SnakeLobbyTab[] = [
   'jogar',
+  'salas',
   'personalizar',
   'poderes',
   'missoes',
@@ -26,9 +27,9 @@ export interface SnakeLobbyTabConfig {
 export const SNAKE_LOBBY_TABS: readonly SnakeLobbyTabConfig[] = [
   {
     id: 'jogar',
-    title: 'Salas Ao Vivo & Resumo',
-    shortLabel: 'Salas',
-    defaultSubtitle: 'Partidas e recordes',
+    title: 'Início & Carreira',
+    shortLabel: 'Início',
+    defaultSubtitle: 'Visão geral e recordes',
     accent: 'emerald',
     activeBg: 'bg-gradient-to-br from-emerald-500/32 via-cyan-500/24 to-teal-500/18',
     activeBorder: 'border-emerald-400/75',
@@ -37,6 +38,20 @@ export const SNAKE_LOBBY_TABS: readonly SnakeLobbyTabConfig[] = [
       'bg-gradient-to-r from-emerald-300 via-cyan-300 to-teal-300 shadow-[0_0_12px_rgba(52,211,153,0.9)]',
     iconWrapActive: 'bg-emerald-400/25 border-emerald-300/60 text-emerald-200',
     iconWrapIdle: 'bg-emerald-500/14 border-emerald-400/30 text-emerald-300',
+  },
+  {
+    id: 'salas',
+    title: 'Salas & Partidas',
+    shortLabel: 'Salas',
+    defaultSubtitle: 'Arena, PIN e salas ao vivo',
+    accent: 'fuchsia',
+    activeBg: 'bg-gradient-to-br from-fuchsia-500/32 via-violet-500/24 to-purple-500/18',
+    activeBorder: 'border-fuchsia-400/75',
+    activeGlow: 'shadow-[0_12px_30px_-10px_rgba(217,70,239,0.55)]',
+    activeBar:
+      'bg-gradient-to-r from-fuchsia-300 via-violet-300 to-pink-300 shadow-[0_0_12px_rgba(232,121,249,0.9)]',
+    iconWrapActive: 'bg-fuchsia-400/25 border-fuchsia-300/60 text-fuchsia-200',
+    iconWrapIdle: 'bg-fuchsia-500/14 border-fuchsia-400/30 text-fuchsia-300',
   },
   {
     id: 'personalizar',
@@ -100,7 +115,13 @@ export const SNAKE_CREATE_ROOM_OPEN_EVENT = 'impacto-play:snake-create-room-open
 export const SNAKE_QUICK_PLAY_EVENT = 'impacto-play:snake-quick-play'
 
 export function normalizeSnakeLobbyTab(raw: string | null | undefined): SnakeLobbyTab {
-  if (raw === 'personalizar' || raw === 'poderes' || raw === 'missoes' || raw === 'jogar') {
+  if (
+    raw === 'salas' ||
+    raw === 'personalizar' ||
+    raw === 'poderes' ||
+    raw === 'missoes' ||
+    raw === 'jogar'
+  ) {
     return raw
   }
   return 'jogar'
@@ -112,7 +133,7 @@ export function getSnakeLobbyTabSubtitle(
 ): string {
   const openRooms = Number(meta?.openRoomsCount || 0)
   const claimable = Number(meta?.claimableMissionsCount || 0)
-  if (tab.id === 'jogar' && openRooms > 0) {
+  if (tab.id === 'salas' && openRooms > 0) {
     return `${openRooms} ${openRooms === 1 ? 'sala aberta agora' : 'salas abertas agora'}`
   }
   if (tab.id === 'missoes' && claimable > 0) {

@@ -9,8 +9,10 @@ import {
   type SnakeTrailEffectId,
 } from './types'
 import {
+  GOLDEN_PINATA_MAX_HP,
   SNAKE_POWER_RADII,
   SNAKE_WORLD_RADIUS,
+  getSnakeSegmentCount,
   getSnakeSegments,
   getSnakeWidthRadius,
   type SnakeAcidCloud,
@@ -20,6 +22,7 @@ import {
   type SnakeBumperPillar,
   type SnakeElectricMine,
   type SnakeEntity,
+  type SnakeFloatingText,
   type SnakeFoodOrb,
   type SnakeFrenzyZone,
   type SnakeHeartLoot,
@@ -39,6 +42,227 @@ import { type TouchSteerState } from './touchSteer'
 
 const hexRgbCache = new Map<string, [number, number, number]>()
 const avatarImgCache = new Map<string, HTMLImageElement | null>()
+
+// ── Offscreen Sprite Caches (eliminate per-frame radial gradients & emoji text rasterization) ──
+const SEGMENT_STAMP_SIZE = 128
+const SEGMENT_STAMP_RADIUS = 44
+const SEGMENT_STAMP_CX = 60
+const SEGMENT_STAMP_CY = 56
+const segmentStampCache = new Map<string, HTMLCanvasElement>()
+
+const ORB_SPRITE_SIZE = 96
+const ORB_SPRITE_RADIUS = 20
+const orbSpriteCache = new Map<string, HTMLCanvasElement>()
+
+const nebulaSpriteCache = new Map<string, HTMLCanvasElement>()
+const bumperCoreCache = new Map<string, HTMLCanvasElement>()
+const emojiDiscCache = new Map<string, HTMLCanvasElement>()
+let acidCloudSpriteCache: HTMLCanvasElement | null = null
+
+let cachedBgKey = ''
+let cachedBgGrad: CanvasGradient | null = null
+
+const snakeLayoutScratch: { segs: { x: number; y: number }[]; r: number } = { segs: [], r: 18 }
+
+function pruneMapIfNeeded<K, V>(map: Map<K, V>, maxSize: number) {
+  if (map.size <= maxSize) return
+  const firstKey = map.keys().next().value
+  if (firstKey !== undefined) map.delete(firstKey)
+}
+
+function getSegmentSphereStamp(
+  cacheKey: string,
+  hi: string,
+  tone: string,
+  rim: string
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const hit = segmentStampCache.get(cacheKey)
+  if (hit) return hit
+
+  const off = document.createElement('canvas')
+  off.width = SEGMENT_STAMP_SIZE
+  off.height = SEGMENT_STAMP_SIZE
+  const ox = off.getContext('2d')
+  if (!ox) return null
+
+  const r = SEGMENT_STAMP_RADIUS
+  const cx = SEGMENT_STAMP_CX
+  const cy = SEGMENT_STAMP_CY
+
+  // Ground drop shadow
+  ox.beginPath()
+  ox.arc(cx + r * 0.18, cy + r * 0.26, r * 1.02, 0, Math.PI * 2)
+  ox.fillStyle = 'rgba(3, 7, 18, 0.34)'
+  ox.fill()
+
+  // 3-stop sculpted sphere radial gradient
+  const grad = ox.createRadialGradient(cx - r * 0.3, cy - r * 0.34, r * 0.1, cx, cy, r)
+  grad.addColorStop(0, hi)
+  grad.addColorStop(0.32, tone)
+  grad.addColorStop(1, rim)
+  ox.beginPath()
+  ox.arc(cx, cy, r, 0, Math.PI * 2)
+  ox.fillStyle = grad
+  ox.fill()
+
+  pruneMapIfNeeded(segmentStampCache, 420)
+  segmentStampCache.set(cacheKey, off)
+  return off
+}
+
+function getOrbSprite(color: string): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const hit = orbSpriteCache.get(color)
+  if (hit) return hit
+
+  const off = document.createElement('canvas')
+  off.width = ORB_SPRITE_SIZE
+  off.height = ORB_SPRITE_SIZE
+  const ox = off.getContext('2d')
+  if (!ox) return null
+
+  const half = ORB_SPRITE_SIZE / 2
+  const r = ORB_SPRITE_RADIUS
+
+  ox.beginPath()
+  ox.arc(half, half, r * 2.15, 0, Math.PI * 2)
+  ox.fillStyle = `${color}28`
+  ox.fill()
+
+  const og = ox.createRadialGradient(half - r * 0.3, half - r * 0.3, 1, half, half, r)
+  og.addColorStop(0, '#ffffff')
+  og.addColorStop(0.5, color)
+  og.addColorStop(1, `${color}cc`)
+  ox.beginPath()
+  ox.arc(half, half, r, 0, Math.PI * 2)
+  ox.fillStyle = og
+  ox.fill()
+
+  pruneMapIfNeeded(orbSpriteCache, 64)
+  orbSpriteCache.set(color, off)
+  return off
+}
+
+function getNebulaSprite(color: string): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const hit = nebulaSpriteCache.get(color)
+  if (hit) return hit
+
+  const size = 256
+  const half = size / 2
+  const off = document.createElement('canvas')
+  off.width = size
+  off.height = size
+  const ox = off.getContext('2d')
+  if (!ox) return null
+
+  const ng = ox.createRadialGradient(half, half, 4, half, half, half)
+  ng.addColorStop(0, color)
+  ng.addColorStop(1, 'rgba(0,0,0,0)')
+  ox.fillStyle = ng
+  ox.fillRect(0, 0, size, size)
+
+  nebulaSpriteCache.set(color, off)
+  return off
+}
+
+function getAcidCloudSprite(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  if (acidCloudSpriteCache) return acidCloudSpriteCache
+
+  const size = 256
+  const half = size / 2
+  const off = document.createElement('canvas')
+  off.width = size
+  off.height = size
+  const ox = off.getContext('2d')
+  if (!ox) return null
+
+  const ag = ox.createRadialGradient(half, half, half * 0.15, half, half, half)
+  ag.addColorStop(0, 'rgba(132, 204, 22, 0.28)')
+  ag.addColorStop(0.65, 'rgba(16, 185, 129, 0.16)')
+  ag.addColorStop(1, 'rgba(16, 185, 129, 0)')
+  ox.fillStyle = ag
+  ox.beginPath()
+  ox.arc(half, half, half, 0, Math.PI * 2)
+  ox.fill()
+
+  acidCloudSpriteCache = off
+  return off
+}
+
+function getBumperCoreSprite(color: string): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const hit = bumperCoreCache.get(color)
+  if (hit) return hit
+
+  const size = 128
+  const half = size / 2
+  const r = 54
+  const off = document.createElement('canvas')
+  off.width = size
+  off.height = size
+  const ox = off.getContext('2d')
+  if (!ox) return null
+
+  const bgGrad = ox.createRadialGradient(half - r * 0.25, half - r * 0.25, 4, half, half, r)
+  bgGrad.addColorStop(0, '#ffffff')
+  bgGrad.addColorStop(0.4, color)
+  bgGrad.addColorStop(1, '#0f172a')
+  ox.beginPath()
+  ox.arc(half, half, r, 0, Math.PI * 2)
+  ox.fillStyle = bgGrad
+  ox.fill()
+
+  ox.font = '32px sans-serif'
+  ox.textAlign = 'center'
+  ox.textBaseline = 'middle'
+  ox.fillText('⚡', half, half)
+
+  pruneMapIfNeeded(bumperCoreCache, 32)
+  bumperCoreCache.set(color, off)
+  return off
+}
+
+function getEmojiDiscSprite(
+  key: string,
+  fillStyle: string,
+  strokeStyle: string,
+  lineWidth: number,
+  emoji: string,
+  emojiFontPx: number
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const hit = emojiDiscCache.get(key)
+  if (hit) return hit
+
+  const size = 128
+  const half = size / 2
+  const r = 52
+  const off = document.createElement('canvas')
+  off.width = size
+  off.height = size
+  const ox = off.getContext('2d')
+  if (!ox) return null
+
+  ox.beginPath()
+  ox.arc(half, half, r, 0, Math.PI * 2)
+  ox.fillStyle = fillStyle
+  ox.fill()
+  ox.lineWidth = lineWidth * (r / 36)
+  ox.strokeStyle = strokeStyle
+  ox.stroke()
+
+  ox.font = `${Math.round(emojiFontPx * (r / 36))}px sans-serif`
+  ox.textAlign = 'center'
+  ox.textBaseline = 'middle'
+  ox.fillText(emoji, half, half)
+
+  pruneMapIfNeeded(emojiDiscCache, 96)
+  emojiDiscCache.set(key, off)
+  return off
+}
 
 function hexToRgb(hex: string): [number, number, number] {
   const hit = hexRgbCache.get(hex)
@@ -158,20 +382,28 @@ export function drawUltraModernSnake(
     | 'isCrownedLeader'
     | 'isClone'
     | 'isGoldenPinata'
+    | 'pinataHp'
+    | 'pinataMaxHp'
+    | 'pinataHitFlashTicks'
     | 'killStreak'
     | 'team'
   >,
   frame: number,
   boostActive: boolean,
-  options?: { overrideSegs?: { x: number; y: number }[]; overrideRadius?: number }
+  options?: {
+    overrideSegs?: { x: number; y: number }[]
+    overrideRadius?: number
+    viewBounds?: { minX: number; maxX: number; minY: number; maxY: number }
+  }
 ) {
   const layout = options?.overrideSegs
     ? { segs: options.overrideSegs, r: options.overrideRadius ?? 18 }
-    : getSnakeSegments(snake)
+    : getSnakeSegments(snake, snakeLayoutScratch)
 
   const { segs, r: baseR } = layout
   if (segs.length === 0) return
 
+  const viewBounds = options?.viewBounds
   const isGhost = snake.activePower === 'ghost' || Boolean(snake.isClone)
   const isStealth = snake.activePower === 'stealth_cloak'
   const isDominance = snake.activePower === 'dominance'
@@ -179,11 +411,18 @@ export function drawUltraModernSnake(
   const isChronoSlow = (snake.chronoSlowTicks || 0) > 0
   const isShocked = (snake.shockedTicks || 0) > 0
   const isPinata = Boolean(snake.isGoldenPinata)
+  const pinataHitFlash = isPinata ? snake.pinataHitFlashTicks || 0 : 0
+  const pinataHpRatio = isPinata
+    ? Math.max(0, Math.min(1, (snake.pinataHp ?? GOLDEN_PINATA_MAX_HP) / Math.max(1, snake.pinataMaxHp ?? GOLDEN_PINATA_MAX_HP)))
+    : 1
   const drawSkin: SnakeSkinDef = isDominance || isPinata
     ? SNAKE_SKINS.find(s => s.id === 'imperial_crown') || snake.skin
     : snake.skin
 
   ctx.save()
+  if (pinataHitFlash > 0) {
+    ctx.translate(Math.sin(frame * 2.5) * 4, Math.cos(frame * 3.1) * 3)
+  }
   if (isStealth) {
     ctx.globalAlpha = 'isLocal' in snake && (snake as SnakeEntity).isLocal ? 0.34 : 0.12
   } else if (isGhost) {
@@ -193,18 +432,31 @@ export function drawUltraModernSnake(
     ctx.globalAlpha = 0.72
   }
 
-  // Kill-streak fiery bounty aura
-  if ((snake.killStreak || 0) >= 3 && segs.length > 2) {
-    ctx.save()
+  const traceSmoothSpine = (maxGap: number) => {
     ctx.beginPath()
     ctx.moveTo(segs[0].x, segs[0].y)
-    for (let i = 2; i < segs.length; i += 2) ctx.lineTo(segs[i].x, segs[i].y)
+    let prev = segs[0]
+    for (let i = 1; i < segs.length; i++) {
+      const cur = segs[i]
+      const dx = cur.x - prev.x
+      const dy = cur.y - prev.y
+      if (dx * dx + dy * dy > maxGap * maxGap) {
+        ctx.moveTo(cur.x, cur.y)
+      } else {
+        ctx.lineTo(cur.x, cur.y)
+      }
+      prev = cur
+    }
+  }
+
+  // Kill-streak fiery bounty aura
+  if ((snake.killStreak || 0) >= 3 && segs.length > 2) {
+    traceSmoothSpine(baseR * 2.8)
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
     ctx.lineWidth = baseR * 3.3
-    ctx.strokeStyle = `rgba(251, 146, 60, ${0.18 + Math.sin(frame * 0.22) * 0.08})`
+    ctx.strokeStyle = `rgba(251, 146, 60, ${(0.18 + Math.sin(frame * 0.22) * 0.08).toFixed(2)})`
     ctx.stroke()
-    ctx.restore()
   }
 
   // Team ring highlight when in team mode
@@ -219,29 +471,50 @@ export function drawUltraModernSnake(
             ? '#facc15'
             : null
 
-  // 1. Soft Neon Underglow Spine
+  // 1. Soft Neon Underglow Spine (Chefão gets dual-layer armored plasma aura!)
   if (segs.length > 2) {
-    ctx.save()
-    ctx.beginPath()
-    ctx.moveTo(segs[0].x, segs[0].y)
-    for (let i = 2; i < segs.length; i += 2) ctx.lineTo(segs[i].x, segs[i].y)
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    ctx.lineWidth = baseR * (boostActive ? 2.95 : 2.38)
-    ctx.strokeStyle = isFrozen
-      ? 'rgba(125, 211, 252, 0.22)'
-      : isShocked
-        ? 'rgba(253, 224, 71, 0.32)'
-        : isChronoSlow
-          ? 'rgba(34, 211, 238, 0.28)'
-          : teamGlow
-            ? `${teamGlow}35`
-            : `${drawSkin.c1}${boostActive ? '4c' : '22'}`
-    ctx.stroke()
-    ctx.restore()
+    if (isPinata) {
+      const auraPulse = 0.5 + 0.5 * Math.sin(frame * 0.18)
+      const bossAuraColor =
+        pinataHitFlash > 0
+          ? 'rgba(255, 255, 255, 0.55)'
+          : pinataHpRatio <= 0.35
+            ? `rgba(244, 63, 94, ${(0.28 + auraPulse * 0.18).toFixed(2)})`
+            : `rgba(250, 204, 21, ${(0.24 + auraPulse * 0.16).toFixed(2)})`
+      traceSmoothSpine(baseR * 2.8)
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = baseR * 3.65
+      ctx.strokeStyle = bossAuraColor
+      ctx.stroke()
+
+      traceSmoothSpine(baseR * 2.8)
+      ctx.lineWidth = baseR * 1.45
+      ctx.strokeStyle = pinataHpRatio <= 0.35 ? 'rgba(251, 146, 60, 0.45)' : 'rgba(56, 189, 248, 0.32)'
+      ctx.stroke()
+    } else {
+      traceSmoothSpine(baseR * 2.8)
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = baseR * (boostActive ? 2.95 : 2.38)
+      ctx.strokeStyle = isFrozen
+        ? 'rgba(125, 211, 252, 0.22)'
+        : isShocked
+          ? 'rgba(253, 224, 71, 0.32)'
+          : isChronoSlow
+            ? 'rgba(34, 211, 238, 0.28)'
+            : teamGlow
+              ? `${teamGlow}35`
+              : `${drawSkin.c1}${boostActive ? '4c' : '22'}`
+      ctx.stroke()
+    }
   }
 
-  // 2. Sculpted Overlapping 3D Spheres + Tapered Tail + Gulp Wave
+  const prismPhase = boostActive ? Math.floor(frame / 3) : 0
+  const wavePhase = boostActive ? frame * 0.38 : frame * 0.05
+  const pattern = drawSkin.pattern
+
+  // 2. Sculpted Overlapping 3D Spheres + Tapered Tail + Gulp Wave (pre-baked sprite blitting)
   for (let i = segs.length - 1; i >= 0; i--) {
     const s = segs[i]
     const prog = i / Math.max(1, segs.length - 1)
@@ -254,69 +527,193 @@ export function drawUltraModernSnake(
       }
     }
     const sr = (i === 0 ? baseR * 1.13 : baseR * taper) * gulp
-
-    // Ground drop shadow
-    ctx.beginPath()
-    ctx.arc(s.x + sr * 0.18, s.y + sr * 0.26, sr * 1.02, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(3, 7, 18, 0.34)'
-    ctx.fill()
-
-    // Segment tone
-    let bodyTone: string
-    if (isFrozen) {
-      bodyTone = '#7dd3fc'
-    } else if (drawSkin.pattern === 'prism') {
-      bodyTone = PRISM_PALETTE[(i + (boostActive ? Math.floor(frame / 3) : 0)) % PRISM_PALETTE.length]
-    } else {
-      const waveT = 0.5 + 0.5 * Math.sin(i * 0.35 - (boostActive ? frame * 0.38 : frame * 0.05))
-      bodyTone = lerpColor(drawSkin.c1, drawSkin.c2, waveT)
+    if (
+      viewBounds &&
+      (s.x + sr * 1.5 < viewBounds.minX ||
+        s.x - sr * 1.5 > viewBounds.maxX ||
+        s.y + sr * 1.5 < viewBounds.minY ||
+        s.y - sr * 1.5 > viewBounds.maxY)
+    ) {
+      continue
     }
 
-    const grad = ctx.createRadialGradient(s.x - sr * 0.3, s.y - sr * 0.34, sr * 0.1, s.x, s.y, sr)
-    grad.addColorStop(0, isFrozen ? '#f0f9ff' : drawSkin.hi)
-    grad.addColorStop(0.32, bodyTone)
-    grad.addColorStop(1, isFrozen ? '#0369a1' : drawSkin.rim)
+    if (isPinata) {
+      // Ultra-modern Cyber-Boss Exo-Armor Plates, Swept-Back Fins & Plasma Core
+      const prevSeg = i > 0 ? segs[i - 1] : null
+      const segAng = prevSeg
+        ? Math.atan2(prevSeg.y - s.y, prevSeg.x - s.x)
+        : snake.angle
+      const coreColor =
+        pinataHitFlash > 0
+          ? '#ffffff'
+          : pinataHpRatio <= 0.35
+            ? '#fb7185'
+            : pinataHpRatio <= 0.65
+              ? '#fb923c'
+              : '#facc15'
+      const accentColor = pinataHpRatio <= 0.35 ? '#fde047' : '#38bdf8'
+      const corePulse = 0.5 + 0.5 * Math.sin(frame * 0.22 - i * 0.45)
 
-    ctx.beginPath()
-    ctx.arc(s.x, s.y, sr, 0, Math.PI * 2)
-    ctx.fillStyle = grad
-    ctx.fill()
+      ctx.save()
+      ctx.translate(s.x, s.y)
+      ctx.rotate(segAng)
+
+      // Tail plasma exhaust jet on final segment
+      if (i === segs.length - 1) {
+        const flameLen = sr * (1.7 + corePulse * 0.9)
+        ctx.beginPath()
+        ctx.moveTo(-sr * 0.5, -sr * 0.42)
+        ctx.lineTo(-sr * 0.5 - flameLen, 0)
+        ctx.lineTo(-sr * 0.5, sr * 0.42)
+        ctx.closePath()
+        ctx.fillStyle = `${accentColor}aa`
+        ctx.fill()
+      }
+
+      // Swept-back cyber thruster fins on alternating armor plates
+      if (i > 0 && i < segs.length - 1 && i % 2 === 0) {
+        const finSpan = sr * (1.46 + corePulse * 0.14)
+        ;[-1, 1].forEach(side => {
+          ctx.beginPath()
+          ctx.moveTo(sr * 0.45, side * sr * 0.55)
+          ctx.lineTo(-sr * 0.48, side * finSpan)
+          ctx.lineTo(-sr * 0.92, side * sr * 0.78)
+          ctx.lineTo(-sr * 0.35, side * sr * 0.45)
+          ctx.closePath()
+          ctx.fillStyle = '#0f172a'
+          ctx.fill()
+          ctx.lineWidth = Math.max(1.5, sr * 0.1)
+          ctx.strokeStyle = coreColor
+          ctx.stroke()
+        })
+      }
+
+      // Octagonal / Chamfered Titanium-Obsidian Armor Plate
+      const ar = sr * 1.06
+      ctx.beginPath()
+      ctx.moveTo(ar * 0.95, -ar * 0.42)
+      ctx.lineTo(ar * 0.42, -ar * 0.96)
+      ctx.lineTo(-ar * 0.62, -ar * 0.86)
+      ctx.lineTo(-ar * 0.95, 0)
+      ctx.lineTo(-ar * 0.62, ar * 0.86)
+      ctx.lineTo(ar * 0.42, ar * 0.96)
+      ctx.lineTo(ar * 0.95, ar * 0.42)
+      ctx.closePath()
+      ctx.fillStyle = pinataHitFlash > 0 ? '#fef9c3' : i % 2 === 0 ? '#0b1120' : '#1e1b4b'
+      ctx.fill()
+      ctx.lineWidth = Math.max(2, sr * 0.14)
+      ctx.strokeStyle = coreColor
+      ctx.stroke()
+
+      // Glowing Dorsal Plasma Core Diamond
+      const dSize = ar * (0.42 + corePulse * 0.12)
+      ctx.beginPath()
+      ctx.moveTo(dSize, 0)
+      ctx.lineTo(0, dSize * 0.74)
+      ctx.lineTo(-dSize, 0)
+      ctx.lineTo(0, -dSize * 0.74)
+      ctx.closePath()
+      ctx.fillStyle = i % 3 === 0 ? accentColor : coreColor
+      ctx.fill()
+
+      ctx.restore()
+      continue
+    }
+
+    let stamp: HTMLCanvasElement | null = null
+    if (isFrozen) {
+      stamp = getSegmentSphereStamp('frozen', '#f0f9ff', '#7dd3fc', '#0369a1')
+    } else if (pattern === 'prism') {
+      const pIdx = (i + prismPhase) % PRISM_PALETTE.length
+      stamp = getSegmentSphereStamp(
+        `prism:${drawSkin.id}:${pIdx}`,
+        drawSkin.hi,
+        PRISM_PALETTE[pIdx],
+        drawSkin.rim
+      )
+    } else {
+      const waveT = 0.5 + 0.5 * Math.sin(i * 0.35 - wavePhase)
+      const bucket = Math.round(waveT * 15)
+      stamp = getSegmentSphereStamp(
+        `${drawSkin.id}:${bucket}`,
+        drawSkin.hi,
+        lerpColor(drawSkin.c1, drawSkin.c2, bucket / 15),
+        drawSkin.rim
+      )
+    }
+
+    if (stamp) {
+      const scale = sr / SEGMENT_STAMP_RADIUS
+      const drawSize = SEGMENT_STAMP_SIZE * scale
+      ctx.drawImage(
+        stamp,
+        s.x - SEGMENT_STAMP_CX * scale,
+        s.y - SEGMENT_STAMP_CY * scale,
+        drawSize,
+        drawSize
+      )
+    } else {
+      ctx.beginPath()
+      ctx.arc(s.x + sr * 0.18, s.y + sr * 0.26, sr * 1.02, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(3, 7, 18, 0.34)'
+      ctx.fill()
+
+      let bodyTone: string
+      if (isFrozen) {
+        bodyTone = '#7dd3fc'
+      } else if (pattern === 'prism') {
+        bodyTone = PRISM_PALETTE[(i + prismPhase) % PRISM_PALETTE.length]
+      } else {
+        const waveT = 0.5 + 0.5 * Math.sin(i * 0.35 - wavePhase)
+        bodyTone = lerpColor(drawSkin.c1, drawSkin.c2, waveT)
+      }
+
+      const grad = ctx.createRadialGradient(s.x - sr * 0.3, s.y - sr * 0.34, sr * 0.1, s.x, s.y, sr)
+      grad.addColorStop(0, isFrozen ? '#f0f9ff' : drawSkin.hi)
+      grad.addColorStop(0.32, bodyTone)
+      grad.addColorStop(1, isFrozen ? '#0369a1' : drawSkin.rim)
+
+      ctx.beginPath()
+      ctx.arc(s.x, s.y, sr, 0, Math.PI * 2)
+      ctx.fillStyle = grad
+      ctx.fill()
+    }
 
     // Dorsal Skin Patterns (static + live frame-animated patterns!)
     if (i > 1 && i < segs.length - 2) {
-      if ((drawSkin.pattern === 'chevron' || drawSkin.pattern === 'flame') && i % 3 === 0) {
-        const pulse = drawSkin.pattern === 'flame' ? 0.38 + 0.1 * Math.sin(frame * 0.18 + i) : 0.44
+      if ((pattern === 'chevron' || pattern === 'flame') && i % 3 === 0) {
+        const pulse = pattern === 'flame' ? 0.38 + 0.1 * Math.sin(frame * 0.18 + i) : 0.44
         ctx.beginPath()
         ctx.arc(s.x, s.y, sr * pulse, 0, Math.PI * 2)
         ctx.fillStyle = `${drawSkin.c3}cc`
         ctx.fill()
-      } else if (drawSkin.pattern === 'stars' && i % 4 === 0) {
+      } else if (pattern === 'stars' && i % 4 === 0) {
         const twinkle = 0.65 + 0.35 * Math.sin(frame * 0.14 + i * 1.7)
-        ctx.save()
-        ctx.globalAlpha *= twinkle
+        const prevAlpha = ctx.globalAlpha
+        ctx.globalAlpha = prevAlpha * twinkle
         ctx.beginPath()
         ctx.arc(s.x + Math.sin(i) * sr * 0.3, s.y + Math.cos(i) * sr * 0.3, sr * 0.2, 0, Math.PI * 2)
         ctx.fillStyle = '#ffffff'
         ctx.fill()
-        ctx.restore()
-      } else if (drawSkin.pattern === 'stripe' && i % 2 === 0) {
+        ctx.globalAlpha = prevAlpha
+      } else if (pattern === 'stripe' && i % 2 === 0) {
         ctx.beginPath()
         ctx.arc(s.x, s.y, sr * 0.52, 0, Math.PI * 2)
         ctx.fillStyle = `${drawSkin.c3}66`
         ctx.fill()
-      } else if (drawSkin.pattern === 'circuit' && i % 3 === 0) {
+      } else if (pattern === 'circuit' && i % 3 === 0) {
         ctx.beginPath()
         ctx.arc(s.x, s.y, sr * 0.58, 0, Math.PI * 2)
         ctx.strokeStyle = `${drawSkin.c3}aa`
         ctx.lineWidth = Math.max(1.5, sr * 0.1)
         ctx.stroke()
-      } else if (drawSkin.pattern === 'scales' && i % 2 === 0) {
+      } else if (pattern === 'scales' && i % 2 === 0) {
         ctx.beginPath()
         ctx.arc(s.x, s.y, sr * 0.72, -0.8, 0.8)
         ctx.strokeStyle = `${drawSkin.c3}88`
         ctx.lineWidth = Math.max(1.4, sr * 0.09)
         ctx.stroke()
-      } else if (drawSkin.pattern === 'aurora_wave') {
+      } else if (pattern === 'aurora_wave') {
         const wave = 0.5 + 0.5 * Math.sin(i * 0.52 - frame * (boostActive ? 0.28 : 0.11))
         if (wave > 0.35) {
           ctx.beginPath()
@@ -324,7 +721,7 @@ export function drawUltraModernSnake(
           ctx.fillStyle = `${drawSkin.c3}${Math.round(wave * 170).toString(16).padStart(2, '0')}`
           ctx.fill()
         }
-      } else if (drawSkin.pattern === 'cyber_pulse') {
+      } else if (pattern === 'cyber_pulse') {
         const pulseWave = ((frame * (boostActive ? 0.42 : 0.2) - i) % 7 + 7) % 7
         if (pulseWave < 1.8) {
           const intensity = 1 - pulseWave / 1.8
@@ -334,7 +731,7 @@ export function drawUltraModernSnake(
           ctx.lineWidth = Math.max(1.8, sr * 0.16 * intensity)
           ctx.stroke()
         }
-      } else if (drawSkin.pattern === 'matrix_rain' && i % 2 === 0) {
+      } else if (pattern === 'matrix_rain' && i % 2 === 0) {
         const bitOn = Math.sin(frame * 0.16 + i * 2.1) > -0.2
         if (bitOn) {
           ctx.fillStyle = `${drawSkin.c3}cc`
@@ -342,7 +739,7 @@ export function drawUltraModernSnake(
           const bh = sr * 0.58
           ctx.fillRect(s.x - bw * 0.5, s.y - bh * 0.5, bw, bh)
         }
-      } else if (drawSkin.pattern === 'plasma_core' && i % 3 === 0) {
+      } else if (pattern === 'plasma_core' && i % 3 === 0) {
         const orbA = frame * 0.12 + i
         ctx.beginPath()
         ctx.arc(s.x, s.y, sr * 0.34, 0, Math.PI * 2)
@@ -352,7 +749,7 @@ export function drawUltraModernSnake(
         ctx.arc(s.x + Math.cos(orbA) * sr * 0.62, s.y + Math.sin(orbA) * sr * 0.62, sr * 0.16, 0, Math.PI * 2)
         ctx.fillStyle = '#ffffff'
         ctx.fill()
-      } else if (drawSkin.pattern === 'diamond_holo' && i % 2 === 0) {
+      } else if (pattern === 'diamond_holo' && i % 2 === 0) {
         const spin = frame * 0.06 + i * 0.4
         ctx.save()
         ctx.translate(s.x, s.y)
@@ -370,7 +767,7 @@ export function drawUltraModernSnake(
         ctx.lineWidth = 1.1
         ctx.stroke()
         ctx.restore()
-      } else if (drawSkin.pattern === 'lava_crack') {
+      } else if (pattern === 'lava_crack') {
         const glow = 0.55 + 0.45 * Math.sin(frame * 0.13 + i * 0.9)
         ctx.beginPath()
         ctx.moveTo(s.x - sr * 0.55, s.y - sr * 0.25)
@@ -384,8 +781,187 @@ export function drawUltraModernSnake(
     }
   }
 
-  // 3. Customizable Head / Character (16 Character Heads + 16 Accessories!)
-  drawSnakeCharacterHead(ctx, snake, baseR * 1.13, frame, boostActive)
+  // 3. Customizable Head / Character (or Dedicated Ultra-Modern Boss Dreadnought Head!)
+  const headR = baseR * 1.13
+  if (
+    !viewBounds ||
+    (snake.x + headR * 2.8 >= viewBounds.minX &&
+      snake.x - headR * 2.8 <= viewBounds.maxX &&
+      snake.y + headR * 2.8 >= viewBounds.minY &&
+      snake.y - headR * 2.8 <= viewBounds.maxY)
+  ) {
+    if (isPinata) {
+      drawBossSnakeHead(ctx, snake, headR * 1.24, frame, pinataHpRatio, pinataHitFlash)
+    } else {
+      drawSnakeCharacterHead(ctx, snake, headR, frame, boostActive)
+    }
+  }
+  ctx.restore()
+}
+
+function drawBossSnakeHead(
+  ctx: CanvasRenderingContext2D,
+  snake: Pick<SnakeEntity, 'x' | 'y' | 'angle' | 'targetAngle'>,
+  hr: number,
+  frame: number,
+  hpRatio: number,
+  hitFlash: number
+) {
+  const pulse = 0.5 + 0.5 * Math.sin(frame * (hpRatio <= 0.4 ? 0.34 : 0.18))
+  const coreColor =
+    hitFlash > 0 ? '#ffffff' : hpRatio <= 0.35 ? '#fb7185' : hpRatio <= 0.65 ? '#fb923c' : '#facc15'
+  const visorColor = hpRatio <= 0.35 ? '#f43f5e' : '#38bdf8'
+
+  ctx.save()
+  ctx.translate(snake.x, snake.y)
+
+  // Outer dashed target ring + counter-rotating 4-bracket cyber lock-on reticle
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(0, 0, hr * (1.46 + pulse * 0.14), 0, Math.PI * 2)
+  ctx.setLineDash([8, 6])
+  ctx.lineDashOffset = -frame * 1.6
+  ctx.lineWidth = hitFlash > 0 ? 3.8 : 2.4
+  ctx.strokeStyle = coreColor
+  ctx.stroke()
+  ctx.setLineDash([])
+
+  ctx.rotate(frame * 0.03)
+  const lockR = hr * 1.24
+  ctx.strokeStyle = visorColor
+  ctx.lineWidth = 2.4
+  for (let qi = 0; qi < 4; qi++) {
+    const a = (qi * Math.PI) / 2 + Math.PI / 4
+    ctx.beginPath()
+    ctx.arc(0, 0, lockR, a - 0.22, a + 0.22)
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  // Oriented Boss Dreadnought Chassis
+  ctx.save()
+  ctx.rotate(snake.angle)
+
+  // Twin swept-back cyber-horns / mandible blades
+  ;[-1, 1].forEach(side => {
+    ctx.beginPath()
+    ctx.moveTo(hr * 0.15, side * hr * 0.72)
+    ctx.lineTo(-hr * 1.28, side * hr * 1.38)
+    ctx.lineTo(-hr * 0.78, side * hr * 0.62)
+    ctx.closePath()
+    ctx.fillStyle = '#0f172a'
+    ctx.fill()
+    ctx.lineWidth = 2.2
+    ctx.strokeStyle = coreColor
+    ctx.stroke()
+
+    // Glowing blade edge highlight
+    ctx.beginPath()
+    ctx.moveTo(hr * 0.05, side * hr * 0.78)
+    ctx.lineTo(-hr * 1.18, side * hr * 1.3)
+    ctx.strokeStyle = visorColor
+    ctx.lineWidth = 1.6
+    ctx.stroke()
+  })
+
+  // Armored angular dreadnought hull
+  ctx.beginPath()
+  ctx.moveTo(hr * 1.18, 0)
+  ctx.lineTo(hr * 0.56, -hr * 0.88)
+  ctx.lineTo(-hr * 0.58, -hr * 0.96)
+  ctx.lineTo(-hr * 1.02, -hr * 0.44)
+  ctx.lineTo(-hr * 1.02, hr * 0.44)
+  ctx.lineTo(-hr * 0.58, hr * 0.96)
+  ctx.lineTo(hr * 0.56, hr * 0.88)
+  ctx.closePath()
+  ctx.fillStyle = hitFlash > 0 ? '#fef08a' : '#090d1a'
+  ctx.fill()
+  ctx.lineWidth = 3
+  ctx.strokeStyle = coreColor
+  ctx.stroke()
+
+  // Inner metallic forehead shield bevel
+  ctx.beginPath()
+  ctx.moveTo(hr * 0.86, 0)
+  ctx.lineTo(hr * 0.25, -hr * 0.56)
+  ctx.lineTo(-hr * 0.48, -hr * 0.48)
+  ctx.lineTo(-hr * 0.48, hr * 0.48)
+  ctx.lineTo(hr * 0.25, hr * 0.56)
+  ctx.closePath()
+  ctx.fillStyle = '#1e1b4b'
+  ctx.fill()
+  ctx.lineWidth = 1.6
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)'
+  ctx.stroke()
+
+  // Hyper-Visor Slit with animated scanning core
+  ctx.beginPath()
+  ctx.moveTo(hr * 0.72, -hr * 0.46)
+  ctx.lineTo(hr * 0.95, 0)
+  ctx.lineTo(hr * 0.72, hr * 0.46)
+  ctx.lineTo(hr * 0.42, hr * 0.34)
+  ctx.lineTo(hr * 0.54, 0)
+  ctx.lineTo(hr * 0.42, -hr * 0.34)
+  ctx.closePath()
+  ctx.fillStyle = visorColor
+  ctx.fill()
+
+  const scanY = Math.sin(frame * 0.2) * hr * 0.24
+  ctx.beginPath()
+  ctx.arc(hr * 0.68, scanY, hr * 0.14, 0, Math.PI * 2)
+  ctx.fillStyle = '#ffffff'
+  ctx.fill()
+
+  // Forehead Reactor Gem
+  ctx.beginPath()
+  ctx.arc(-hr * 0.08, 0, hr * (0.24 + pulse * 0.05), 0, Math.PI * 2)
+  ctx.fillStyle = coreColor
+  ctx.fill()
+  ctx.strokeStyle = '#ffffff'
+  ctx.lineWidth = 1.4
+  ctx.stroke()
+  ctx.restore()
+
+  // Floating Cyber-Crown Hologram above Boss Head
+  const crownHover = Math.sin(frame * 0.14) * hr * 0.1
+  ctx.save()
+  ctx.translate(0, -hr * 1.18 + crownHover)
+  ctx.beginPath()
+  ctx.moveTo(-hr * 0.56, hr * 0.2)
+  ctx.lineTo(-hr * 0.64, -hr * 0.28)
+  ctx.lineTo(-hr * 0.22, -hr * 0.02)
+  ctx.lineTo(0, -hr * 0.5)
+  ctx.lineTo(hr * 0.22, -hr * 0.02)
+  ctx.lineTo(hr * 0.64, -hr * 0.28)
+  ctx.lineTo(hr * 0.56, hr * 0.2)
+  ctx.closePath()
+  ctx.fillStyle = coreColor
+  ctx.fill()
+  ctx.lineWidth = 2
+  ctx.strokeStyle = '#ffffff'
+  ctx.stroke()
+  ctx.restore()
+
+  // Impact Flash + Orbiting Stars when hit
+  if (hitFlash > 0) {
+    const flashAlpha = Math.min(0.75, hitFlash / 14)
+    ctx.beginPath()
+    ctx.arc(0, 0, hr * 1.35, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flashAlpha * 0.55).toFixed(2)})`
+    ctx.fill()
+
+    for (let si = 0; si < 3; si++) {
+      const sa = frame * 0.28 + (si * Math.PI * 2) / 3
+      const sx = Math.cos(sa) * hr * 1.68
+      const sy = Math.sin(sa) * hr * 1.68
+      ctx.font = `bold ${Math.round(hr * 0.7)}px sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillStyle = '#fef08a'
+      ctx.fillText('★', sx, sy)
+    }
+  }
+
   ctx.restore()
 }
 
@@ -994,6 +1570,7 @@ export interface RenderArenaParams {
   heartLoots?: SnakeHeartLoot[]
   vampireBeams?: SnakeVampireBeam[]
   shockwaveRings?: SnakeShockwaveRing[]
+  floatingTexts?: SnakeFloatingText[]
   weatherId?: SnakeArenaWeatherId
   particles: SnakeParticle[]
   screenParticles: SnakeParticle[]
@@ -1036,6 +1613,7 @@ export function renderSnakeArena(params: RenderArenaParams) {
     heartLoots = [],
     vampireBeams = [],
     shockwaveRings = [],
+    floatingTexts = [],
     weatherId = 'normal',
     particles,
     screenParticles,
@@ -1044,19 +1622,24 @@ export function renderSnakeArena(params: RenderArenaParams) {
     touchSteer = null,
   } = params
 
-  // 1. Ultra-modern faded gradient + drifting parallax nebulas
+  // 1. Ultra-modern faded gradient + drifting parallax nebulas (cached offscreen sprites)
   const isBlackout = weatherId === 'blackout_neon'
-  const bg = ctx.createLinearGradient(0, 0, VW, VH)
-  if (isBlackout) {
-    bg.addColorStop(0, '#02040a')
-    bg.addColorStop(0.5, '#050816')
-    bg.addColorStop(1, '#010206')
-  } else {
-    bg.addColorStop(0, '#081227')
-    bg.addColorStop(0.5, '#0e1f44')
-    bg.addColorStop(1, '#060c1d')
+  const bgKey = `${VW}:${VH}:${isBlackout ? 1 : 0}`
+  if (!cachedBgGrad || cachedBgKey !== bgKey) {
+    const bg = ctx.createLinearGradient(0, 0, VW, VH)
+    if (isBlackout) {
+      bg.addColorStop(0, '#02040a')
+      bg.addColorStop(0.5, '#050816')
+      bg.addColorStop(1, '#010206')
+    } else {
+      bg.addColorStop(0, '#081227')
+      bg.addColorStop(0.5, '#0e1f44')
+      bg.addColorStop(1, '#060c1d')
+    }
+    cachedBgGrad = bg
+    cachedBgKey = bgKey
   }
-  ctx.fillStyle = bg
+  ctx.fillStyle = cachedBgGrad
   ctx.fillRect(0, 0, VW, VH)
 
   const nebulas = [
@@ -1065,11 +1648,16 @@ export function renderSnakeArena(params: RenderArenaParams) {
     { x: VW * 0.52 - camX * 0.04, y: VH * 0.18 - camY * 0.04, r: 300, c: 'rgba(16, 185, 129, 0.07)' },
   ]
   for (const n of nebulas) {
-    const ng = ctx.createRadialGradient(n.x, n.y, 10, n.x, n.y, n.r)
-    ng.addColorStop(0, n.c)
-    ng.addColorStop(1, 'rgba(0,0,0,0)')
-    ctx.fillStyle = ng
-    ctx.fillRect(0, 0, VW, VH)
+    const sprite = getNebulaSprite(n.c)
+    if (sprite) {
+      ctx.drawImage(sprite, n.x - n.r, n.y - n.r, n.r * 2, n.r * 2)
+    } else {
+      const ng = ctx.createRadialGradient(n.x, n.y, 10, n.x, n.y, n.r)
+      ng.addColorStop(0, n.c)
+      ng.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = ng
+      ctx.fillRect(0, 0, VW, VH)
+    }
   }
 
   ctx.save()
@@ -1133,11 +1721,29 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.restore()
   }
 
-  const viewHalfW = VW / camZoom + 140
-  const viewHalfH = VH / camZoom + 140
+  const viewHalfW = (VW * 0.5) / camZoom + 180
+  const viewHalfH = (VH * 0.5) / camZoom + 180
+  const viewBounds = {
+    minX: camX - viewHalfW,
+    maxX: camX + viewHalfW,
+    minY: camY - viewHalfH,
+    maxY: camY + viewHalfH,
+  }
 
   // Hyper-Turbo Energy Lanes
   for (const lane of hyperLanes) {
+    const laneMinX = Math.min(lane.x1, lane.x2) - lane.width
+    const laneMaxX = Math.max(lane.x1, lane.x2) + lane.width
+    const laneMinY = Math.min(lane.y1, lane.y2) - lane.width
+    const laneMaxY = Math.max(lane.y1, lane.y2) + lane.width
+    if (
+      laneMaxX < viewBounds.minX ||
+      laneMinX > viewBounds.maxX ||
+      laneMaxY < viewBounds.minY ||
+      laneMinY > viewBounds.maxY
+    ) {
+      continue
+    }
     const laneAng = Math.atan2(lane.y2 - lane.y1, lane.x2 - lane.x1)
     const laneLen = Math.hypot(lane.x2 - lane.x1, lane.y2 - lane.y1)
     ctx.save()
@@ -1164,17 +1770,22 @@ export function renderSnakeArena(params: RenderArenaParams) {
   }
 
   // Drifting Acid Plasma Clouds (High-Risk Zones)
+  const acidSprite = getAcidCloudSprite()
   for (const ac of acidClouds) {
     if (Math.abs(ac.x - camX) > viewHalfW + ac.r || Math.abs(ac.y - camY) > viewHalfH + ac.r) continue
     const pulseR = ac.r + Math.sin(frame * 0.06 + ac.phase) * 10
-    const ag = ctx.createRadialGradient(ac.x, ac.y, pulseR * 0.15, ac.x, ac.y, pulseR)
-    ag.addColorStop(0, 'rgba(132, 204, 22, 0.28)')
-    ag.addColorStop(0.65, 'rgba(16, 185, 129, 0.16)')
-    ag.addColorStop(1, 'rgba(16, 185, 129, 0)')
-    ctx.beginPath()
-    ctx.arc(ac.x, ac.y, pulseR, 0, Math.PI * 2)
-    ctx.fillStyle = ag
-    ctx.fill()
+    if (acidSprite) {
+      ctx.drawImage(acidSprite, ac.x - pulseR, ac.y - pulseR, pulseR * 2, pulseR * 2)
+    } else {
+      const ag = ctx.createRadialGradient(ac.x, ac.y, pulseR * 0.15, ac.x, ac.y, pulseR)
+      ag.addColorStop(0, 'rgba(132, 204, 22, 0.28)')
+      ag.addColorStop(0.65, 'rgba(16, 185, 129, 0.16)')
+      ag.addColorStop(1, 'rgba(16, 185, 129, 0)')
+      ctx.beginPath()
+      ctx.arc(ac.x, ac.y, pulseR, 0, Math.PI * 2)
+      ctx.fillStyle = ag
+      ctx.fill()
+    }
     ctx.save()
     ctx.beginPath()
     ctx.arc(ac.x, ac.y, pulseR * 0.92, 0, Math.PI * 2)
@@ -1199,21 +1810,32 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.arc(bp.x, bp.y, br + 16, 0, Math.PI * 2)
     ctx.fillStyle = `${bp.color}24`
     ctx.fill()
-    const bgGrad = ctx.createRadialGradient(bp.x - br * 0.25, bp.y - br * 0.25, 4, bp.x, bp.y, br)
-    bgGrad.addColorStop(0, '#ffffff')
-    bgGrad.addColorStop(0.4, bp.color)
-    bgGrad.addColorStop(1, '#0f172a')
-    ctx.beginPath()
-    ctx.arc(bp.x, bp.y, br, 0, Math.PI * 2)
-    ctx.fillStyle = bgGrad
-    ctx.fill()
-    ctx.lineWidth = 3.5
-    ctx.strokeStyle = bp.pulseTicks > 0 ? '#ffffff' : bp.color
-    ctx.stroke()
-    ctx.font = '26px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('⚡', bp.x, bp.y)
+    const bumperCore = getBumperCoreSprite(bp.color)
+    if (bumperCore) {
+      const ds = (br / 54) * 128
+      ctx.drawImage(bumperCore, bp.x - ds * 0.5, bp.y - ds * 0.5, ds, ds)
+      ctx.beginPath()
+      ctx.arc(bp.x, bp.y, br, 0, Math.PI * 2)
+      ctx.lineWidth = 3.5
+      ctx.strokeStyle = bp.pulseTicks > 0 ? '#ffffff' : bp.color
+      ctx.stroke()
+    } else {
+      const bgGrad = ctx.createRadialGradient(bp.x - br * 0.25, bp.y - br * 0.25, 4, bp.x, bp.y, br)
+      bgGrad.addColorStop(0, '#ffffff')
+      bgGrad.addColorStop(0.4, bp.color)
+      bgGrad.addColorStop(1, '#0f172a')
+      ctx.beginPath()
+      ctx.arc(bp.x, bp.y, br, 0, Math.PI * 2)
+      ctx.fillStyle = bgGrad
+      ctx.fill()
+      ctx.lineWidth = 3.5
+      ctx.strokeStyle = bp.pulseTicks > 0 ? '#ffffff' : bp.color
+      ctx.stroke()
+      ctx.font = '26px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('⚡', bp.x, bp.y)
+    }
   }
 
   // Armored Vaults (Contested Multi-Hit Loot Cores)
@@ -1390,22 +2012,30 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.restore()
   }
 
-  // Common & Loot Orbs
-  for (const o of orbs) {
+  // Common & Loot Orbs (pre-baked sprite blitting)
+  for (let i = 0; i < orbs.length; i++) {
+    const o = orbs[i]
     if (Math.abs(o.x - camX) > viewHalfW || Math.abs(o.y - camY) > viewHalfH) continue
     const pulse = o.r + Math.sin(frame * 0.09 + o.phase) * 0.8
-    ctx.beginPath()
-    ctx.arc(o.x, o.y, pulse * 2.15, 0, Math.PI * 2)
-    ctx.fillStyle = `${o.color}28`
-    ctx.fill()
-    const og = ctx.createRadialGradient(o.x - pulse * 0.3, o.y - pulse * 0.3, 1, o.x, o.y, pulse)
-    og.addColorStop(0, '#ffffff')
-    og.addColorStop(0.5, o.color)
-    og.addColorStop(1, `${o.color}cc`)
-    ctx.beginPath()
-    ctx.arc(o.x, o.y, pulse, 0, Math.PI * 2)
-    ctx.fillStyle = og
-    ctx.fill()
+    const sprite = getOrbSprite(o.color)
+    if (sprite) {
+      const scale = pulse / ORB_SPRITE_RADIUS
+      const drawSize = ORB_SPRITE_SIZE * scale
+      ctx.drawImage(sprite, o.x - drawSize * 0.5, o.y - drawSize * 0.5, drawSize, drawSize)
+    } else {
+      ctx.beginPath()
+      ctx.arc(o.x, o.y, pulse * 2.15, 0, Math.PI * 2)
+      ctx.fillStyle = `${o.color}28`
+      ctx.fill()
+      const og = ctx.createRadialGradient(o.x - pulse * 0.3, o.y - pulse * 0.3, 1, o.x, o.y, pulse)
+      og.addColorStop(0, '#ffffff')
+      og.addColorStop(0.5, o.color)
+      og.addColorStop(1, `${o.color}cc`)
+      ctx.beginPath()
+      ctx.arc(o.x, o.y, pulse, 0, Math.PI * 2)
+      ctx.fillStyle = og
+      ctx.fill()
+    }
   }
 
   // Large Bonus Gems
@@ -1416,19 +2046,26 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.arc(g.x, g.y, pulse + 16, 0, Math.PI * 2)
     ctx.fillStyle = 'rgba(250, 204, 21, 0.16)'
     ctx.fill()
-    ctx.beginPath()
-    ctx.arc(g.x, g.y, pulse, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)'
-    ctx.fill()
-    ctx.lineWidth = 3
-    ctx.strokeStyle = '#facc15'
-    ctx.stroke()
-    ctx.font = '34px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(g.icon, g.x, g.y)
+    const gemCore = getEmojiDiscSprite(`gem:${g.icon}`, 'rgba(15, 23, 42, 0.84)', '#facc15', 3, g.icon, 34)
+    if (gemCore) {
+      const ds = (pulse / 52) * 128
+      ctx.drawImage(gemCore, g.x - ds * 0.5, g.y - ds * 0.5, ds, ds)
+    } else {
+      ctx.beginPath()
+      ctx.arc(g.x, g.y, pulse, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)'
+      ctx.fill()
+      ctx.lineWidth = 3
+      ctx.strokeStyle = '#facc15'
+      ctx.stroke()
+      ctx.font = '34px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(g.icon, g.x, g.y)
+    }
     ctx.font = 'bold 13px sans-serif'
     ctx.fillStyle = '#fde047'
+    ctx.textAlign = 'center'
     ctx.fillText(g.label, g.x, g.y + pulse + 16)
   }
 
@@ -1440,19 +2077,26 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.arc(mb.x, mb.y, pulse + 16, 0, Math.PI * 2)
     ctx.fillStyle = 'rgba(217, 70, 239, 0.18)'
     ctx.fill()
-    ctx.beginPath()
-    ctx.arc(mb.x, mb.y, pulse, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(30, 14, 48, 0.88)'
-    ctx.fill()
-    ctx.lineWidth = 3
-    ctx.strokeStyle = '#e879f9'
-    ctx.stroke()
-    ctx.font = '34px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('🎁', mb.x, mb.y)
+    const mbCore = getEmojiDiscSprite('mystery', 'rgba(30, 14, 48, 0.88)', '#e879f9', 3, '🎁', 34)
+    if (mbCore) {
+      const ds = (pulse / 52) * 128
+      ctx.drawImage(mbCore, mb.x - ds * 0.5, mb.y - ds * 0.5, ds, ds)
+    } else {
+      ctx.beginPath()
+      ctx.arc(mb.x, mb.y, pulse, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(30, 14, 48, 0.88)'
+      ctx.fill()
+      ctx.lineWidth = 3
+      ctx.strokeStyle = '#e879f9'
+      ctx.stroke()
+      ctx.font = '34px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('🎁', mb.x, mb.y)
+    }
     ctx.font = 'bold 12px sans-serif'
     ctx.fillStyle = '#f5d0fe'
+    ctx.textAlign = 'center'
     ctx.fillText('CAIXA BÔNUS', mb.x, mb.y + pulse + 15)
   }
 
@@ -1475,19 +2119,26 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.strokeStyle = meta.color
     ctx.stroke()
     ctx.restore()
-    ctx.beginPath()
-    ctx.arc(cap.x, cap.y, pulse, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(10, 18, 38, 0.9)'
-    ctx.fill()
-    ctx.lineWidth = 3.2
-    ctx.strokeStyle = meta.color
-    ctx.stroke()
-    ctx.font = '36px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(meta.icon, cap.x, cap.y)
+    const capCore = getEmojiDiscSprite(`power:${cap.powerId}`, 'rgba(10, 18, 38, 0.9)', meta.color, 3.2, meta.icon, 36)
+    if (capCore) {
+      const ds = (pulse / 52) * 128
+      ctx.drawImage(capCore, cap.x - ds * 0.5, cap.y - ds * 0.5, ds, ds)
+    } else {
+      ctx.beginPath()
+      ctx.arc(cap.x, cap.y, pulse, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(10, 18, 38, 0.9)'
+      ctx.fill()
+      ctx.lineWidth = 3.2
+      ctx.strokeStyle = meta.color
+      ctx.stroke()
+      ctx.font = '36px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(meta.icon, cap.x, cap.y)
+    }
     ctx.font = 'bold 13px sans-serif'
     ctx.fillStyle = meta.color
+    ctx.textAlign = 'center'
     ctx.fillText(meta.shortName.toUpperCase(), cap.x, cap.y + pulse + 16)
   }
 
@@ -1500,39 +2151,98 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.arc(mc.x, mc.y, mcPulse + 26, 0, Math.PI * 2)
     ctx.fillStyle = 'rgba(52, 211, 153, 0.2)'
     ctx.fill()
-    ctx.beginPath()
-    ctx.arc(mc.x, mc.y, mcPulse, 0, Math.PI * 2)
-    ctx.fillStyle = '#064e3b'
-    ctx.fill()
-    ctx.lineWidth = 4.2
-    ctx.strokeStyle = '#34d399'
-    ctx.stroke()
-    ctx.font = '46px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('👾', mc.x, mc.y)
+    const mcCore = getEmojiDiscSprite('megacore', '#064e3b', '#34d399', 4.2, '👾', 42)
+    if (mcCore) {
+      const ds = (mcPulse / 52) * 128
+      ctx.drawImage(mcCore, mc.x - ds * 0.5, mc.y - ds * 0.5, ds, ds)
+    } else {
+      ctx.beginPath()
+      ctx.arc(mc.x, mc.y, mcPulse, 0, Math.PI * 2)
+      ctx.fillStyle = '#064e3b'
+      ctx.fill()
+      ctx.lineWidth = 4.2
+      ctx.strokeStyle = '#34d399'
+      ctx.stroke()
+      ctx.font = '46px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('👾', mc.x, mc.y)
+    }
     ctx.font = 'bold 14px sans-serif'
     ctx.fillStyle = '#6ee7b7'
+    ctx.textAlign = 'center'
     ctx.fillText('MEGA +60', mc.x, mc.y + mcPulse + 18)
   }
 
-  // Remote / Bot Snakes
+  // Remote / Bot Snakes (frustum-culled per snake & per segment!)
   for (const rs of remoteSnakes) {
     if (!rs.alive) continue
-    drawSnakePowerFieldAura(ctx, rs, frame, true)
-    drawUltraModernSnake(ctx, rs, frame, rs.boost)
     const r = getSnakeWidthRadius(rs.mass)
+    const maxBodyReach = getSnakeSegmentCount(rs.mass) * r * 0.56 + 180
+    if (Math.abs(rs.x - camX) > viewHalfW + maxBodyReach || Math.abs(rs.y - camY) > viewHalfH + maxBodyReach) {
+      continue
+    }
+    const headInView =
+      Math.abs(rs.x - camX) <= viewHalfW + r * 3 &&
+      Math.abs(rs.y - camY) <= viewHalfH + r * 3
+    if (headInView) {
+      drawSnakePowerFieldAura(ctx, rs, frame, true)
+    }
+    drawUltraModernSnake(ctx, rs, frame, rs.boost, { viewBounds })
+    if (!headInView) continue
     const teamMeta = rs.team && (rs.team as SnakeTeamColor) in SNAKE_TEAM_META ? SNAKE_TEAM_META[rs.team as SnakeTeamColor] : null
     const teamPrefix = teamMeta ? `${teamMeta.emoji} ` : ''
     const streakPrefix = (rs.killStreak || 0) >= 3 ? `🔥 ` : ''
-    const pinataPrefix = rs.isGoldenPinata ? `🪙 ` : ''
     const turmaSuffix = !teamMeta && rs.turma ? ` [${rs.turma.split('•')[0].trim()}]` : ''
     ctx.save()
     if (rs.activePower === 'stealth_cloak') ctx.globalAlpha = 0.14
-    ctx.font = '600 14px sans-serif'
-    ctx.fillStyle = rs.isGoldenPinata ? '#fde047' : teamMeta ? teamMeta.color : 'rgba(255,255,255,0.9)'
-    ctx.textAlign = 'center'
-    ctx.fillText(`${pinataPrefix}${streakPrefix}${teamPrefix}Nv.${rs.level} ${rs.name}${turmaSuffix}`, rs.x, rs.y + r + 24)
+    if (rs.isGoldenPinata) {
+      const hp = Math.max(0, rs.pinataHp ?? GOLDEN_PINATA_MAX_HP)
+      const maxHp = Math.max(1, rs.pinataMaxHp ?? GOLDEN_PINATA_MAX_HP)
+      const hpRatio = hp / maxHp
+      const segW = maxHp > 8 ? 7 : 12
+      const segGap = maxHp > 8 ? 2 : 3
+      const barW = maxHp * segW + (maxHp - 1) * segGap
+      const barX = rs.x - barW / 2
+      const barY = rs.y - r * 2.3 - 22
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)'
+      drawRoundedRectPath(ctx, barX - 5, barY - 4, barW + 10, 16, 8)
+      ctx.fill()
+      ctx.strokeStyle = hpRatio <= 0.35 ? '#fb7185' : '#facc15'
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+
+      for (let pi = 0; pi < maxHp; pi++) {
+        const sx = barX + pi * (segW + segGap)
+        ctx.fillStyle =
+          pi < hp
+            ? hpRatio <= 0.35
+              ? '#fb7185'
+              : hpRatio <= 0.65
+                ? '#fb923c'
+                : '#facc15'
+            : 'rgba(255, 255, 255, 0.14)'
+        drawRoundedRectPath(ctx, sx, barY, segW, 8, 3)
+        ctx.fill()
+      }
+
+      const hintText =
+        hp === maxHp
+          ? ' • TROMBE NELE!'
+          : hp <= Math.max(2, Math.ceil(maxHp * 0.25))
+            ? ' • QUASE!'
+            : ''
+      ctx.font = '800 13px sans-serif'
+      ctx.fillStyle = '#fef08a'
+      ctx.textAlign = 'center'
+      ctx.fillText(`👑 CHEFÃO ${hp}/${maxHp}${hintText}`, rs.x, rs.y + r * 1.65 + 22)
+    } else {
+      ctx.font = '600 14px sans-serif'
+      ctx.fillStyle = teamMeta ? teamMeta.color : 'rgba(255,255,255,0.9)'
+      ctx.textAlign = 'center'
+      ctx.fillText(`${streakPrefix}${teamPrefix}Nv.${rs.level} ${rs.name}${turmaSuffix}`, rs.x, rs.y + r + 24)
+    }
     ctx.restore()
   }
 
@@ -1557,7 +2267,7 @@ export function renderSnakeArena(params: RenderArenaParams) {
     const localR = getSnakeWidthRadius(localSnake.mass)
     drawSnakePowerFieldAura(ctx, localSnake, frame, false)
 
-    drawUltraModernSnake(ctx, localSnake, frame, localBoosting)
+    drawUltraModernSnake(ctx, localSnake, frame, localBoosting, { viewBounds })
     ctx.font = '700 15px sans-serif'
     ctx.fillStyle = '#ffffff'
     ctx.textAlign = 'center'
@@ -1589,6 +2299,21 @@ export function renderSnakeArena(params: RenderArenaParams) {
       ctx.fillStyle = p.color
       ctx.fill()
     }
+  }
+  // World Floating Combat Texts (e.g. TROMBADA! -1 / JACKPOT!)
+  for (const ft of floatingTexts) {
+    if (!ft.active) continue
+    ctx.save()
+    ctx.globalAlpha = Math.max(0, Math.min(1, ft.life * 1.25))
+    ctx.font = `900 ${Math.round(17 * ft.scale)}px sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = 4.2
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.9)'
+    ctx.strokeText(ft.text, ft.x, ft.y)
+    ctx.fillStyle = ft.color
+    ctx.fillText(ft.text, ft.x, ft.y)
+    ctx.restore()
   }
   ctx.globalAlpha = 1
   ctx.restore()
@@ -1673,10 +2398,12 @@ export function renderSnakeArena(params: RenderArenaParams) {
     const center = M / 2
     const sc = (center - 6) / worldRadius
     miniCtx.clearRect(0, 0, M, M)
+    miniCtx.save()
     miniCtx.beginPath()
     miniCtx.arc(center, center, center - 2, 0, Math.PI * 2)
     miniCtx.fillStyle = 'rgba(6, 12, 28, 0.8)'
     miniCtx.fill()
+    miniCtx.clip()
 
     if (stormRadius < worldRadius - 20) {
       miniCtx.beginPath()
@@ -1704,13 +2431,18 @@ export function renderSnakeArena(params: RenderArenaParams) {
       miniCtx.fillStyle = '#fbbf24'
       miniCtx.fill()
     }
+    let hasGoldenPinata = false
     for (const rs of remoteSnakes) {
       if (!rs.alive) continue
+      if (rs.isGoldenPinata) {
+        hasGoldenPinata = true
+        continue
+      }
       if (rs.activePower === 'stealth_cloak') continue
       const teamMeta = rs.team && (rs.team as SnakeTeamColor) in SNAKE_TEAM_META ? SNAKE_TEAM_META[rs.team as SnakeTeamColor] : null
       miniCtx.beginPath()
-      miniCtx.arc(center + rs.x * sc, center + rs.y * sc, rs.isCrownedLeader || rs.isGoldenPinata ? 3.8 : 2.5, 0, Math.PI * 2)
-      miniCtx.fillStyle = rs.isGoldenPinata ? '#fef08a' : rs.isCrownedLeader ? '#facc15' : teamMeta ? teamMeta.color : rs.skin.c1
+      miniCtx.arc(center + rs.x * sc, center + rs.y * sc, rs.isCrownedLeader ? 3.8 : 2.5, 0, Math.PI * 2)
+      miniCtx.fillStyle = rs.isCrownedLeader ? '#facc15' : teamMeta ? teamMeta.color : rs.skin.c1
       miniCtx.fill()
     }
     if (localSnake.alive) {
@@ -1719,7 +2451,95 @@ export function renderSnakeArena(params: RenderArenaParams) {
       miniCtx.fillStyle = '#ffffff'
       miniCtx.fill()
     }
+    if (hasGoldenPinata) {
+      for (const rs of remoteSnakes) {
+        if (!rs.alive || !rs.isGoldenPinata) continue
+        drawMinimapGoldenPinata(miniCtx, center + rs.x * sc, center + rs.y * sc, frame)
+      }
+    }
+    miniCtx.restore()
   }
+}
+
+/**
+ * Renders the Golden Capybara boss beacon on the circular radar minimap
+ * with a wide pulsing halo, dual expanding sonar rings, high-contrast core, and rotating star gleam.
+ */
+export function drawMinimapGoldenPinata(
+  miniCtx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  frame: number
+) {
+  const pulse = 0.5 + 0.5 * Math.sin(frame * 0.22)
+  const coreR = 7.4 + pulse * 2.4
+  const haloR = 16 + pulse * 6
+
+  miniCtx.save()
+
+  const haloGrad = miniCtx.createRadialGradient(x, y, 2, x, y, haloR)
+  haloGrad.addColorStop(0, 'rgba(254, 240, 138, 0.85)')
+  haloGrad.addColorStop(0.45, 'rgba(250, 204, 21, 0.42)')
+  haloGrad.addColorStop(1, 'rgba(245, 158, 11, 0)')
+  miniCtx.beginPath()
+  miniCtx.arc(x, y, haloR, 0, Math.PI * 2)
+  miniCtx.fillStyle = haloGrad
+  miniCtx.fill()
+
+  for (let i = 0; i < 2; i++) {
+    const p = (frame * 0.04 + i * 0.5) % 1
+    const ringR = coreR + p * 18
+    const alpha = (1 - p) * 0.92
+    miniCtx.beginPath()
+    miniCtx.arc(x, y, ringR, 0, Math.PI * 2)
+    miniCtx.strokeStyle = `rgba(254, 240, 138, ${alpha.toFixed(2)})`
+    miniCtx.lineWidth = 2.4 - p * 1.4
+    miniCtx.stroke()
+  }
+
+  const coreGrad = miniCtx.createRadialGradient(
+    x - coreR * 0.28,
+    y - coreR * 0.28,
+    coreR * 0.12,
+    x,
+    y,
+    coreR
+  )
+  coreGrad.addColorStop(0, '#ffffff')
+  coreGrad.addColorStop(0.35, '#fef08a')
+  coreGrad.addColorStop(0.75, '#facc15')
+  coreGrad.addColorStop(1, '#d97706')
+
+  miniCtx.beginPath()
+  miniCtx.arc(x, y, coreR, 0, Math.PI * 2)
+  miniCtx.fillStyle = coreGrad
+  miniCtx.fill()
+  miniCtx.lineWidth = 2.2
+  miniCtx.strokeStyle = '#451a03'
+  miniCtx.stroke()
+
+  miniCtx.beginPath()
+  miniCtx.arc(x, y, coreR - 1.2, 0, Math.PI * 2)
+  miniCtx.lineWidth = 1.2
+  miniCtx.strokeStyle = '#fef9c3'
+  miniCtx.stroke()
+
+  miniCtx.translate(x, y)
+  miniCtx.rotate(frame * 0.05)
+  const outerSpark = coreR * 0.72
+  const innerSpark = coreR * 0.22
+  miniCtx.beginPath()
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? outerSpark : innerSpark
+    const a = (i * Math.PI) / 4
+    if (i === 0) miniCtx.moveTo(Math.cos(a) * r, Math.sin(a) * r)
+    else miniCtx.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+  }
+  miniCtx.closePath()
+  miniCtx.fillStyle = '#ffffff'
+  miniCtx.fill()
+
+  miniCtx.restore()
 }
 
 function drawSnakePowerFieldAura(

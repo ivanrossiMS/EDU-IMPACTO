@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ArrowUp, Eye, Filter, Target, Users } from 'lucide-react'
 import { toast } from 'sonner'
@@ -42,6 +42,8 @@ interface SnakeGarageSectionProps {
   bestMass: number
   avatarUrl?: string
   isReadOnly: boolean
+  shopEnabled?: boolean
+  shopPriceAdjustPct?: number
   onCosmeticsUpdated: (next: {
     cosmetics: SnakeCosmeticsSelection
     unlockedCosmetics: string[]
@@ -62,11 +64,13 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
   bestMass,
   avatarUrl,
   isReadOnly,
+  shopEnabled = true,
+  shopPriceAdjustPct = 0,
   onCosmeticsUpdated,
   onGoToMissions,
 }) => {
   const reducedMotion = useReducedMotion()
-  const catalog = useMemo(() => buildSnakeCatalog(), [])
+  const catalog = useMemo(() => buildSnakeCatalog(shopPriceAdjustPct), [shopPriceAdjustPct])
 
   const [category, setCategory] = useState<'all' | SnakeCosmeticCategory>(requestedCategory || 'all')
   const [rarityFilter, setRarityFilter] = useState<'all' | SnakeRarity>('all')
@@ -212,7 +216,7 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
     return next
   }, [draft, confirmItems])
 
-  const handlePreviewItem = (item: SnakeCatalogItem) => {
+  const handlePreviewItem = useCallback((item: SnakeCatalogItem) => {
     playSfx.click()
     setDraft(prev => {
       if (item.category === 'skin') return { ...prev, skinId: item.id }
@@ -220,9 +224,16 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
       if (item.category === 'hat') return { ...prev, hatId: item.id as any }
       return { ...prev, trailId: item.id as any }
     })
-  }
+  }, [])
 
-  const handleEquipSingle = async (item: SnakeCatalogItem) => {
+  const effectiveUnlockedRef = useRef(effectiveUnlockedSet)
+  effectiveUnlockedRef.current = effectiveUnlockedSet
+  const cosmeticsRef = useRef(cosmetics)
+  cosmeticsRef.current = cosmetics
+  const coinsRef = useRef(coins)
+  coinsRef.current = coins
+
+  const handleEquipSingle = useCallback(async (item: SnakeCatalogItem) => {
     if (isReadOnly) {
       toast.info('Modo somente leitura: alterações estão bloqueadas.')
       return
@@ -240,11 +251,11 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
         return
       }
       playSfx.power()
-      const nextCosmetics = json.cosmetics || cosmetics
+      const nextCosmetics = json.cosmetics || cosmeticsRef.current
       const nextUnlocked = Array.isArray(json.unlockedCosmetics)
         ? json.unlockedCosmetics.map(String)
-        : Array.from(effectiveUnlockedSet)
-      const nextCoins = Number(json.coins ?? coins)
+        : Array.from(effectiveUnlockedRef.current)
+      const nextCoins = Number(json.coins ?? coinsRef.current)
       setDraft(nextCosmetics)
       prevCosmeticsRef.current = nextCosmetics
       onCosmeticsUpdated({
@@ -259,22 +270,26 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
     } finally {
       setBusyKey(null)
     }
-  }
+  }, [isReadOnly, onCosmeticsUpdated])
 
-  const handleUnequipHat = async () => {
+  const handleUnequipHat = useCallback(async () => {
     const noneHat = catalog.find(c => c.category === 'hat' && c.id === 'none')
     if (noneHat) await handleEquipSingle(noneHat)
-  }
+  }, [catalog, handleEquipSingle])
 
-  const handleRequestBuySingle = (item: SnakeCatalogItem) => {
+  const handleRequestBuySingle = useCallback((item: SnakeCatalogItem) => {
     handlePreviewItem(item)
     if (isReadOnly) {
       toast.info('Modo somente leitura: você pode pré-visualizar itens, mas compras estão bloqueadas.')
       return
     }
+    if (!shopEnabled) {
+      toast.info('A loja da Garagem Snake está temporariamente pausada pela escola.')
+      return
+    }
     setConfirmComboMode(false)
     setConfirmItems([item])
-  }
+  }, [handlePreviewItem, isReadOnly, shopEnabled])
 
   const handleConfirmPurchase = async (autoEquip: boolean) => {
     if (confirmItems.length === 0) return
@@ -382,6 +397,10 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
       return
     }
     if (comboPlan.paidItems.length > 0) {
+      if (!shopEnabled) {
+        toast.info('A loja da Garagem Snake está temporariamente pausada pela escola.')
+        return
+      }
       playSfx.click()
       setConfirmComboMode(true)
       setConfirmItems(comboPlan.paidItems)
@@ -455,20 +474,43 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
       <header className="play-card rounded-3xl p-4 sm:p-5 relative overflow-hidden border border-white/15">
         <div
           aria-hidden="true"
-          className="absolute -top-24 -right-20 w-64 h-64 rounded-full bg-cyan-500/12 blur-3xl pointer-events-none"
+          className="absolute -top-24 -right-20 w-72 h-72 rounded-full pointer-events-none"
+          style={{ background: 'radial-gradient(circle, rgba(6,182,212,0.16) 0%, transparent 70%)' }}
         />
         <div
           aria-hidden="true"
-          className="absolute -bottom-24 -left-20 w-64 h-64 rounded-full bg-violet-500/12 blur-3xl pointer-events-none"
+          className="absolute -bottom-24 -left-20 w-72 h-72 rounded-full pointer-events-none"
+          style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.16) 0%, transparent 70%)' }}
         />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-2 min-w-0">
-            {isReadOnly && (
+            {(isReadOnly || shopPriceAdjustPct !== 0 || !shopEnabled) && (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[11px] font-black">
-                  <Users size={12} /> Modo Visualização (Compras Pausadas)
-                </span>
+                {isReadOnly && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[11px] font-black">
+                    <Users size={12} /> Modo Visualização (Compras Pausadas)
+                  </span>
+                )}
+                {shopPriceAdjustPct !== 0 && (
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-black',
+                      shopPriceAdjustPct < 0
+                        ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                        : 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                    )}
+                  >
+                    {shopPriceAdjustPct < 0
+                      ? `🏷️ Promoção na Garagem: ${shopPriceAdjustPct}%`
+                      : `🪙 Preços Ajustados: +${shopPriceAdjustPct}%`}
+                  </span>
+                )}
+                {!shopEnabled && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-black">
+                    Loja Snake pausada pela escola
+                  </span>
+                )}
               </div>
             )}
 
@@ -528,6 +570,7 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
           bestMass={bestMass}
           isReadOnly={isReadOnly}
           busyCombo={busyCombo}
+          pausedExternal={confirmItems.length > 0 || showcaseOpen || Boolean(celebrationPayload)}
           onRandomize={handleRandomize}
           onResetDraft={handleResetDraft}
           onOpenShowcase={() => {
@@ -682,11 +725,12 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
                           isEquipped={isItemEquipped(item)}
                           isPreviewed={isItemPreviewed(item)}
                           isReadOnly={isReadOnly}
+                          shopEnabled={shopEnabled}
                           canAfford={coins >= item.priceCoins}
                           busy={busyKey === item.key}
                           onPreview={handlePreviewItem}
-                          onEquip={it => void handleEquipSingle(it)}
-                          onUnequipHat={() => void handleUnequipHat()}
+                          onEquip={handleEquipSingle}
+                          onUnequipHat={handleUnequipHat}
                           onRequestBuy={handleRequestBuySingle}
                         />
                       ))}
@@ -707,11 +751,12 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
                     isEquipped={isItemEquipped(item)}
                     isPreviewed={isItemPreviewed(item)}
                     isReadOnly={isReadOnly}
+                    shopEnabled={shopEnabled}
                     canAfford={coins >= item.priceCoins}
                     busy={busyKey === item.key}
                     onPreview={handlePreviewItem}
-                    onEquip={it => void handleEquipSingle(it)}
-                    onUnequipHat={() => void handleUnequipHat()}
+                    onEquip={handleEquipSingle}
+                    onUnequipHat={handleUnequipHat}
                     onRequestBuy={handleRequestBuySingle}
                   />
                 ))}
@@ -734,6 +779,7 @@ export const SnakeGarageSection: React.FC<SnakeGarageSectionProps> = ({
                   cosmetics={draft}
                   avatarUrl={avatarUrl}
                   mass={260}
+                  paused
                   width={120}
                   height={90}
                   className="w-full h-full object-cover"

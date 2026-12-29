@@ -4,12 +4,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
+  Bot,
+  Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   Crown,
+  Eye,
   LogOut,
   Swords,
+  User,
   Volume2,
   VolumeX,
   Zap,
@@ -35,6 +41,7 @@ import {
   type SnakeTeamStanding,
 } from '@/lib/impacto-play/snake/types'
 import {
+  GOLDEN_PINATA_MAX_HP,
   SNAKE_BASE_SPEED,
   SNAKE_PAD_BOOST_SPEED,
   SNAKE_POWER_RADII,
@@ -57,13 +64,16 @@ import {
   getSnakeAttractRadius,
   getSnakeCameraZoom,
   getSnakeSegments,
+  pushSnakePathPoint,
   getSnakeWidthRadius,
   getSnakeWidthScale,
   getWorldRadiusForMode,
   isFriendlySnakePair,
+  normalizeSnakeAngle,
   pickRandomPower,
   resolveArenaWallBounce,
   resolveCircularBumperBounce,
+  resolvePinataRamBounce,
   stepTurboState,
   type SnakeAcidCloud,
   type SnakeArmoredVault,
@@ -72,6 +82,7 @@ import {
   type SnakeBumperPillar,
   type SnakeElectricMine,
   type SnakeEntity,
+  type SnakeFloatingText,
   type SnakeFoodOrb,
   type SnakeFrenzyZone,
   type SnakeHeartLoot,
@@ -131,6 +142,16 @@ import {
   type SnakeFinalLeaderboardEntry,
 } from '@/components/impacto-play/snake/SnakeMatchFinishCinematic'
 import { SnakeStartCountdownCinematic } from '@/components/impacto-play/snake/SnakeStartCountdownCinematic'
+import {
+  pickAdjacentSpectateTargetId,
+  resolveSpectateTarget,
+  type SpectatableSnakeSummary,
+} from '@/lib/impacto-play/snake/spectator'
+import {
+  resolveCanvasViewportMetrics,
+  syncCanvasToViewport,
+  type SnakeViewportMetrics,
+} from '@/lib/impacto-play/snake/viewport'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { cn } from '@/lib/utils'
 
@@ -173,6 +194,12 @@ interface SnakeArenaClientProps {
   }
   cosmetics: SnakeCosmeticsSelection
   allowedPowers?: SnakePowerId[]
+  runtimeRules?: {
+    powerDurationMs?: number
+    powerBannerDurationMs?: number
+    weathersEnabled?: boolean
+    powersEnabled?: boolean
+  }
   lobbyHref?: string
 }
 
@@ -261,6 +288,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   player,
   cosmetics,
   allowedPowers,
+  runtimeRules,
   lobbyHref = '/impacto-play/snake',
 }) => {
   const router = useRouter()
@@ -268,6 +296,13 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   const arenaRootRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const miniCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const viewportRef = useRef<SnakeViewportMetrics>(
+    resolveCanvasViewportMetrics({
+      windowInnerWidth: typeof window !== 'undefined' ? window.innerWidth : 1280,
+      windowInnerHeight: typeof window !== 'undefined' ? window.innerHeight : 720,
+      devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+    })
+  )
 
   const modeMeta = useMemo(
     () => SNAKE_MODES.find(m => m.id === room.mode) || SNAKE_MODES[0],
@@ -293,8 +328,19 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   }, [room.allow_bots, room.mode, roomCfg?.botCount, roomCfg?.invitedPlayerId])
   const startingMass =
     roomCfg?.startingMass === 320 || roomCfg?.startingMass === 550 ? roomCfg.startingMass : 160
+  const powerDurationMs = Math.max(
+    4000,
+    Math.min(20000, Number(runtimeRules?.powerDurationMs || SNAKE_POWER_DURATION_MS))
+  )
+  const powerBannerDurationMs = Math.max(
+    1500,
+    Math.min(8000, Number(runtimeRules?.powerBannerDurationMs || SNAKE_POWER_BANNER_MS))
+  )
+  const weathersEnabled = runtimeRules?.weathersEnabled !== false
   const powersEnabledInRoom =
-    roomCfg?.powersEnabled !== false && (!Array.isArray(allowedPowers) || allowedPowers.length > 0)
+    (player.isStaffSpectator || runtimeRules?.powersEnabled !== false) &&
+    roomCfg?.powersEnabled !== false &&
+    (!Array.isArray(allowedPowers) || allowedPowers.length > 0)
   const powerPool = useMemo(
     () => (allowedPowers && allowedPowers.length > 0 ? allowedPowers : ALL_SNAKE_POWER_IDS),
     [allowedPowers]
@@ -318,18 +364,49 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     activePower: null as SnakePowerId | null,
     powerRemainingMs: 0,
     alive: true,
+    spectatingId: '' as string,
     spectatingName: '' as string,
+    spectatingLevel: 1,
+    spectatingMass: startingMass,
+    spectatingWidthScale: getSnakeWidthScale(startingMass),
+    spectatingKills: 0,
+    spectatingRank: 1,
+    spectatingIsBot: false,
+    spectatingTurma: '' as string,
+    spectatingTeam: '' as string,
+    spectatingTurretColor: '#22d3ee',
     onlinePeers: 1,
     weatherId: 'normal' as SnakeArenaWeatherId,
     weatherRemainingSec: 0,
     killStreak: 0,
+    goldenPinataActive: false,
+    goldenPinataHp: 0,
+    goldenPinataMaxHp: GOLDEN_PINATA_MAX_HP,
   })
   const [powerActivationSeq, setPowerActivationSeq] = useState(0)
   const [weatherSeq, setWeatherSeq] = useState(0)
   const [eventFlash, setEventFlash] = useState<SnakeCinematicEventFlash | null>(null)
   const [leaderboard, setLeaderboard] = useState<
-    Array<{ id: string; name: string; level: number; mass: number; kills: number; isLocal: boolean; team?: string; turretColor: string }>
+    Array<{
+      id: string
+      name: string
+      level: number
+      mass: number
+      kills: number
+      isLocal: boolean
+      isBot: boolean
+      alive: boolean
+      turma?: string
+      team?: string
+      turretColor: string
+    }>
   >([])
+  const [spectatePlayers, setSpectatePlayers] = useState<SpectatableSnakeSummary[]>([])
+  const [spectateMenuOpen, setSpectateMenuOpen] = useState(false)
+  const spectateMenuOpenRef = useRef(false)
+  spectateMenuOpenRef.current = spectateMenuOpen
+  const spectateBarRef = useRef<HTMLDivElement | null>(null)
+  const spectateTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [teamBoard, setTeamBoard] = useState<Array<{ label: string; score: number; kills: number; color: string }>>([])
   const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([])
   const [powerToast, setPowerToast] = useState<SnakePowerToastState | null>(null)
@@ -460,6 +537,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         y: number
         angle: number
         path: Array<{ x: number; y: number }>
+        wasAlive: boolean
         lastSeen: number
       }
     >
@@ -483,6 +561,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     heartLoots: SnakeHeartLoot[]
     vampireBeams: SnakeVampireBeam[]
     shockwaveRings: SnakeShockwaveRing[]
+    floatingTexts: SnakeFloatingText[]
     weatherId: SnakeArenaWeatherId
     weatherEndFrame: number
     nextWeatherFrame: number
@@ -501,6 +580,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     camX: number
     camY: number
     camZoom: number
+    camShakeTicks: number
+    camShakeIntensity: number
     pointerActive: boolean
     pointerScreenX: number
     pointerScreenY: number
@@ -533,9 +614,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       setPowerToast({ id: `${Date.now()}-${Math.random()}`, ...payload })
       toastTimerRef.current = setTimeout(() => {
         setPowerToast(null)
-      }, SNAKE_POWER_BANNER_MS)
+      }, powerBannerDurationMs)
     },
-    []
+    [powerBannerDurationMs]
   )
 
   const triggerEventFlash = useCallback(
@@ -567,6 +648,15 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       world.finished = true
       world.turboRequested = false
       world.pointerActive = false
+      if (world.touchSteer.pointerId !== null) {
+        try {
+          if (arenaRootRef.current?.hasPointerCapture?.(world.touchSteer.pointerId)) {
+            arenaRootRef.current.releasePointerCapture(world.touchSteer.pointerId)
+          }
+        } catch {
+          // Ignore release errors when pointer already ended
+        }
+      }
       endTouchSteer(world.touchSteer)
       turboPointerIdRef.current = null
       world.localSnake.boost = false
@@ -840,6 +930,15 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       world.finished = true
       world.turboRequested = false
       world.pointerActive = false
+      if (world.touchSteer.pointerId !== null) {
+        try {
+          if (arenaRootRef.current?.hasPointerCapture?.(world.touchSteer.pointerId)) {
+            arenaRootRef.current.releasePointerCapture(world.touchSteer.pointerId)
+          }
+        } catch {
+          // Ignore release errors when pointer already ended
+        }
+      }
       endTouchSteer(world.touchSteer)
       turboPointerIdRef.current = null
     }
@@ -906,7 +1005,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       // Never activate a new power while another power is still active!
       if (ls.activePower && ls.powerTicks > 0) return
 
-      const frames = Math.round(SNAKE_POWER_DURATION_MS / (1000 / 60)) // 600 frames = 10s
+      const frames = Math.round(powerDurationMs / (1000 / 60))
 
       snakeSfx.power(powerId)
       world.powersUsedCount += 1
@@ -914,8 +1013,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       setPowerActivationSeq(seq => seq + 1)
 
       const spawnScreenBursts = (count: number, colors: string[], kind: 'dot' | 'streak' = 'dot') => {
-        const W = window.innerWidth
-        const H = window.innerHeight
+        const W = viewportRef.current.width || window.innerWidth
+        const H = viewportRef.current.height || window.innerHeight
         for (let i = 0; i < count; i++) {
           const sp = world.screenParticles.find(p => !p.active)
           if (!sp) break
@@ -1089,7 +1188,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         powerRemainingMs: Math.round((ls.powerTicks / 60) * 1000),
       }))
     },
-    []
+    [arenaWorldRadius, powerDurationMs]
   )
 
   // Initialize arena world + 60fps loop + Realtime
@@ -1101,16 +1200,82 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     if (!ctx) return
     const miniCtx = miniCanvasRef.current?.getContext('2d') || null
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
-    const resize = () => {
-      canvas.width = Math.floor(window.innerWidth * dpr)
-      canvas.height = Math.floor(window.innerHeight * dpr)
-      canvas.style.width = `${window.innerWidth}px`
-      canvas.style.height = `${window.innerHeight}px`
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    const arenaRoot = arenaRootRef.current
+    const rotationTimers = new Set<ReturnType<typeof setTimeout>>()
+    let orientationRafId = 0
+    let viewportSyncUntilTs = typeof performance !== 'undefined' ? performance.now() + 800 : 0
+
+    const syncCanvasViewport = (forceTransform = false): SnakeViewportMetrics => {
+      const prev = viewportRef.current
+      const result = syncCanvasToViewport(canvas, ctx, prev, arenaRoot, forceTransform)
+      viewportRef.current = result.metrics
+
+      if (result.resized) {
+        if (window.scrollX !== 0 || window.scrollY !== 0) {
+          window.scrollTo(0, 0)
+        }
+        const activeWorld = worldRef.current
+        if (activeWorld) {
+          if (result.orientationFlipped) {
+            activeWorld.touchSteer.pendingX = null
+            activeWorld.touchSteer.pendingY = null
+          }
+          if (!activeWorld.pointerActive) {
+            activeWorld.pointerScreenX = result.metrics.offsetLeft + result.metrics.width * 0.7
+            activeWorld.pointerScreenY = result.metrics.offsetTop + result.metrics.height * 0.5
+          }
+        }
+      }
+      return result.metrics
     }
-    resize()
-    window.addEventListener('resize', resize)
+
+    const handleViewportChange = () => {
+      viewportSyncUntilTs = performance.now() + 700
+      syncCanvasViewport(true)
+    }
+
+    const handleOrientationChange = () => {
+      viewportSyncUntilTs = performance.now() + 800
+      syncCanvasViewport(true)
+      if (orientationRafId) cancelAnimationFrame(orientationRafId)
+      orientationRafId = requestAnimationFrame(() => {
+        orientationRafId = 0
+        syncCanvasViewport(true)
+      })
+      for (const delayMs of [60, 180, 380]) {
+        const timerId = setTimeout(() => {
+          rotationTimers.delete(timerId)
+          syncCanvasViewport(true)
+        }, delayMs)
+        rotationTimers.add(timerId)
+      }
+    }
+
+    const handleVisibilityViewportSync = () => {
+      if (document.visibilityState === 'visible') {
+        handleOrientationChange()
+      }
+    }
+
+    syncCanvasViewport(true)
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            viewportSyncUntilTs = performance.now() + 500
+            syncCanvasViewport(true)
+          })
+        : null
+    resizeObserver?.observe(canvas)
+    if (arenaRoot) {
+      resizeObserver?.observe(arenaRoot)
+    }
+
+    window.addEventListener('resize', handleViewportChange)
+    window.addEventListener('orientationchange', handleOrientationChange)
+    window.addEventListener('pageshow', handleOrientationChange)
+    window.visualViewport?.addEventListener('resize', handleViewportChange)
+    document.addEventListener('visibilitychange', handleVisibilityViewportSync)
 
     const hexPattern = createFadedHexFloorPattern(ctx)
     const assignedTeam =
@@ -1130,10 +1295,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     const startPos = player.isStaffSpectator
       ? { x: 0, y: 0 }
       : randomArenaPoint(Math.min(arenaWorldRadius - 320, 900))
-    const initPath = Array.from({ length: 700 }, (_, k) => ({
-      x: startPos.x - Math.cos(startAngle) * k * 2,
-      y: startPos.y - Math.sin(startAngle) * k * 2,
-    }))
+    const initPath = buildSnakeTailPath(startPos.x, startPos.y, startAngle, startingMass, 140)
 
     const localSnake: SnakeEntity = {
       id: player.playerId,
@@ -1401,6 +1563,18 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       lineWidth: 4,
     }))
 
+    const floatingTexts: SnakeFloatingText[] = Array.from({ length: 24 }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vy: -1.4,
+      text: '',
+      color: '#fde047',
+      life: 0,
+      decay: 0.024,
+      scale: 1,
+    }))
+
     const botAiStates = new Map<string, BotAiState>()
     for (const b of bots) {
       botAiStates.set(b.id, createBotAiState(b.angle, b.blinkSeed))
@@ -1472,6 +1646,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       heartLoots: [],
       vampireBeams: [],
       shockwaveRings,
+      floatingTexts,
       weatherId: 'normal',
       weatherEndFrame: 0,
       nextWeatherFrame: 42 * 60,
@@ -1490,9 +1665,11 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       camX: startPos.x,
       camY: startPos.y,
       camZoom: 0.78,
+      camShakeTicks: 0,
+      camShakeIntensity: 0,
       pointerActive: false,
-      pointerScreenX: window.innerWidth * 0.7,
-      pointerScreenY: window.innerHeight * 0.5,
+      pointerScreenX: viewportRef.current.offsetLeft + viewportRef.current.width * 0.7,
+      pointerScreenY: viewportRef.current.offsetTop + viewportRef.current.height * 0.5,
       touchSteer: createTouchSteerState(),
       turboRequested: false,
       turboEnergy: 100,
@@ -1526,19 +1703,26 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         if (!w) return
         const existing = w.remotePlayers.get(packet.id)
         if (!existing) {
-          const path = Array.from({ length: 240 }, (_, k) => ({
-            x: packet.x - Math.cos(packet.angle) * k * 2,
-            y: packet.y - Math.sin(packet.angle) * k * 2,
-          }))
+          const path = buildSnakeTailPath(packet.x, packet.y, packet.angle, packet.mass, 140)
           w.remotePlayers.set(packet.id, {
             packet,
             x: packet.x,
             y: packet.y,
             angle: packet.angle,
             path,
+            wasAlive: packet.alive,
             lastSeen: Date.now(),
           })
         } else {
+          const respawned = !existing.wasAlive && packet.alive
+          const jumpedFar = Math.hypot(packet.x - existing.x, packet.y - existing.y) > 280
+          if (packet.alive && (respawned || jumpedFar)) {
+            existing.x = packet.x
+            existing.y = packet.y
+            existing.angle = packet.angle
+            existing.path = buildSnakeTailPath(packet.x, packet.y, packet.angle, packet.mass, 140)
+          }
+          existing.wasAlive = packet.alive
           existing.packet = packet
           existing.lastSeen = Date.now()
         }
@@ -1652,6 +1836,28 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         spawned++
         if (spawned >= count) break
       }
+    }
+
+    const emitFloatingText = (
+      x: number,
+      y: number,
+      text: string,
+      color = '#fde047',
+      scale = 1
+    ) => {
+      const w = worldRef.current
+      if (!w) return
+      const ft = w.floatingTexts.find(item => !item.active) || w.floatingTexts[0]
+      if (!ft) return
+      ft.active = true
+      ft.x = x
+      ft.y = y - 16
+      ft.vy = -1.35
+      ft.text = text
+      ft.color = color
+      ft.life = 1
+      ft.decay = 0.022
+      ft.scale = scale
     }
 
     const dropSnakeLoot = (victim: SnakeEntity) => {
@@ -1784,6 +1990,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               other.shockedTicks = Math.max(other.shockedTicks || 0, 45)
               other.x += (dx / d) * 38
               other.y += (dy / d) * 38
+              pushSnakePathPoint(other.path, other.x, other.y, other.mass)
             }
           }
         }
@@ -1841,8 +2048,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         if (wasCrowned) killer.regicides += 1
         const isMidasKill = killer.activePower === 'midas_touch'
         const bountyExtra = victimStreak >= 3 ? 120 : 0
-        const pinataExtra = wasPinata ? 250 : 0
-        const baseKillMass = wasPinata ? 75 : wasCrowned ? 50 : 22
+        const pinataExtra = wasPinata ? 400 : 0
+        const baseKillMass = wasPinata ? 100 : wasCrowned ? 50 : 22
         const bonusMass = Math.round(computeCalibratedMassGain(killer.mass, baseKillMass, isMidasKill ? 1.5 : 1))
         killer.mass += bonusMass
         killer.score += (wasCrowned ? 240 : 120) + bountyExtra + pinataExtra + (isMidasKill ? 100 : 0)
@@ -1867,9 +2074,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           snakeSfx.kill(wasCrowned || wasPinata)
           if (wasPinata) {
             triggerEventFlash({
-              headline: '🪙 CAPY DOURADA ABATIDA!',
+              headline: '👑 CHEFÃO DERROTADO!',
               subline: `+${bonusMass} massa & +${pinataExtra} pontos Jackpot!`,
-              icon: '🪙',
+              icon: '👑',
               color: '#facc15',
             })
           } else if (bountyExtra > 0) {
@@ -1882,18 +2089,18 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           }
           pushToast({
             headline: wasPinata
-              ? `🪙 JACKPOT! +${bonusMass} massa`
+              ? `👑 CHEFÃO JACKPOT! +${bonusMass} massa`
               : wasCrowned
                 ? `👑 REGICÍDIO! +${bonusMass} massa`
                 : `⚔️ Abate +${bonusMass} massa`,
             detail: `Você eliminou ${victim.name}! Sequência: ${killer.killStreak}×`,
-            icon: wasPinata ? '🪙' : wasCrowned ? '👑' : '💥',
+            icon: wasPinata || wasCrowned ? '👑' : '💥',
             color: wasPinata || wasCrowned ? '#facc15' : '#38bdf8',
           })
         }
         pushKillFeed(
           wasPinata
-            ? `🪙 ${killer.name} capturou a Capy Dourada!`
+            ? `👑 ${killer.name} estourou o Chefão na trombada!`
             : wasCrowned
               ? `👑 ${killer.name} destronou ${victim.name}!`
               : `⚔️ ${killer.name} eliminou ${victim.name}`,
@@ -1978,8 +2185,6 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         })
       }
     }
-
-    const arenaRoot = arenaRootRef.current
 
     const onPointerDown = (e: PointerEvent) => {
       const w = worldRef.current
@@ -2089,6 +2294,15 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
     const nearbyOrbsBuf: SnakeFoodOrb[] = []
     let latestRemoteSnakes: SnakeEntity[] = []
+    const allSimSnakesBuf: SnakeEntity[] = []
+    const allAiVisibleBuf: SnakeEntity[] = []
+    const simAndRemoteBodiesBuf: SnakeEntity[] = []
+    const remoteSnakeEntitiesBuf: SnakeEntity[] = []
+    const renderRemoteSnakesBuf: SnakeEntity[] = []
+    const snakeLayoutsMap = new Map<string, SnakeLayoutSnapshot>()
+    const snakeLayoutPool = new Map<string, SnakeLayoutSnapshot>()
+    let introRenderedOnce = false
+    let lastHudSignature = ''
     const FIXED_STEP_MS = 1000 / 60
     let lastFrameTime = performance.now() - FIXED_STEP_MS
     let accumulator = 0
@@ -2119,7 +2333,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       if (w.weatherId !== 'normal' && w.frame >= w.weatherEndFrame) {
         w.weatherId = 'normal'
       }
-      if (w.frame >= w.nextWeatherFrame && w.weatherId === 'normal') {
+      if (weathersEnabled && w.frame >= w.nextWeatherFrame && w.weatherId === 'normal') {
         const weatherPool: SnakeArenaWeatherId[] = ['blackout_neon', 'zero_gravity', 'super_turbo', 'gem_fever']
         const nextW = weatherPool[Math.floor(Math.random() * weatherPool.length)]
         w.weatherId = nextW
@@ -2146,11 +2360,15 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         const goldSkin = SNAKE_SKINS.find(s => s.id === 'imperial_crown') || SNAKE_SKINS[0]
         const pinataBot: SnakeEntity = {
           id: `pinata-${w.nextId++}`,
-          name: 'Capy Dourada (Chefe)',
+          name: 'Chefão',
           level: 30,
           isBot: true,
           isLocal: false,
           isGoldenPinata: true,
+          pinataHp: GOLDEN_PINATA_MAX_HP,
+          pinataMaxHp: GOLDEN_PINATA_MAX_HP,
+          pinataHitFlashTicks: 0,
+          pinataBumpCooldownTicks: 0,
           skin: goldSkin,
           cosmetics: { skinId: goldSkin.id, headId: 'capybara', hatId: 'crown', trailId: 'gold_coins' },
           x: pPt.x,
@@ -2160,13 +2378,10 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           mass: 420,
           alive: true,
           respawnTicks: 0,
-          spawnShieldTicks: 90,
+          spawnShieldTicks: 30,
           boost: false,
           padBoostTicks: 0,
-          path: Array.from({ length: 240 }, (_, k) => ({
-            x: pPt.x - Math.cos(pAngle) * k * 2,
-            y: pPt.y - Math.sin(pAngle) * k * 2,
-          })),
+          path: buildSnakeTailPath(pPt.x, pPt.y, pAngle, 420),
           gulpWave: 0,
           blinkSeed: 77,
           kills: 0,
@@ -2192,12 +2407,12 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         snakeSfx.pinataSpawn()
         emitShockwave(pPt.x, pPt.y, 260, '#facc15', 4.5)
         triggerEventFlash({
-          headline: '🪙 CAPY DOURADA APARECEU!',
-          subline: 'Cace e derrube para um Jackpot de +250 pts e +75 massa!',
-          icon: '🪙',
+          headline: '👑 CHEFÃO APARECEU!',
+          subline: 'Trombe no Chefão várias vezes para estourar! Turbo dá dano 2×!',
+          icon: '👑',
           color: '#facc15',
         })
-        pushKillFeed('🪙 Capy Dourada fugitiva entrou na arena!', '#facc15')
+        pushKillFeed('👑 O Chefão blindado entrou na arena — trombe para derrotar!', '#facc15')
       }
 
       // Drifting Acid Clouds + Legendary Toxic Gems inside them
@@ -2281,6 +2496,14 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         sw.life -= 0.045
         if (sw.life <= 0 || sw.r >= sw.maxR) sw.active = false
       }
+      for (const ft of w.floatingTexts) {
+        if (!ft.active) continue
+        ft.y += ft.vy
+        ft.vy *= 0.96
+        ft.life -= ft.decay
+        if (ft.life <= 0) ft.active = false
+      }
+      if (w.camShakeTicks > 0) w.camShakeTicks -= 1
       w.vampireBeams.length = 0
 
       // Storm contraction in Sobrevivência (gentler shrink + wider final safe zone)
@@ -2370,7 +2593,14 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
       // Build Spatial Hash Grid for O(1) orb queries
       w.orbGrid.clear()
-      for (let i = 0; i < w.orbs.length; i++) w.orbs[i] && w.orbGrid.insert(w.orbs[i])
+      for (let i = 0; i < w.orbs.length; i++) {
+        const orb = w.orbs[i]
+        if (!orb) continue
+        if (orb.sourceIgnoreTicks && orb.sourceIgnoreTicks > 0) {
+          orb.sourceIgnoreTicks -= 1
+        }
+        w.orbGrid.insert(orb)
+      }
 
       // Local turbo energy & cooldown update
       const turboRes = stepTurboState({
@@ -2390,8 +2620,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       // Local steering angle toward touch/mouse position relative to the snake head on screen
       // (skipped briefly during wall rebound so bounce completes cleanly)
       if (w.localSnake.alive && (w.localSnake.wallBounceTicks || 0) === 0) {
-        const snakeScreenX = window.innerWidth / 2 + (w.localSnake.x - w.camX) * w.camZoom
-        const snakeScreenY = window.innerHeight / 2 + (w.localSnake.y - w.camY) * w.camZoom
+        const vp = viewportRef.current
+        const snakeScreenX = vp.offsetLeft + vp.width / 2 + (w.localSnake.x - w.camX) * w.camZoom
+        const snakeScreenY = vp.offsetTop + vp.height / 2 + (w.localSnake.y - w.camY) * w.camZoom
         if (w.touchSteer.active) {
           const ang = computeDirectSteerAngle(
             w.touchSteer.knobX,
@@ -2424,14 +2655,29 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         }
       }
 
-      // Step all snakes (local + bots)
-      const allSimSnakes = [w.localSnake, ...w.bots]
-      const allAiVisibleSnakes = [...allSimSnakes, ...latestRemoteSnakes]
-      const snakeLayouts = new Map<string, SnakeLayoutSnapshot>()
+      // Step all snakes (local + bots) reusing persistent buffers
+      allSimSnakesBuf.length = 0
+      allSimSnakesBuf.push(w.localSnake)
+      for (let bi = 0; bi < w.bots.length; bi++) allSimSnakesBuf.push(w.bots[bi])
+      const allSimSnakes = allSimSnakesBuf
+
+      allAiVisibleBuf.length = 0
+      for (let i = 0; i < allSimSnakes.length; i++) allAiVisibleBuf.push(allSimSnakes[i])
+      for (let i = 0; i < latestRemoteSnakes.length; i++) allAiVisibleBuf.push(latestRemoteSnakes[i])
+      const allAiVisibleSnakes = allAiVisibleBuf
+
+      snakeLayoutsMap.clear()
+      const snakeLayouts = snakeLayoutsMap
       for (let i = 0; i < allAiVisibleSnakes.length; i++) {
         const sn = allAiVisibleSnakes[i]
         if (sn.alive) {
-          snakeLayouts.set(sn.id, getSnakeSegments(sn))
+          let pooled = snakeLayoutPool.get(sn.id)
+          if (!pooled) {
+            pooled = { segs: [], r: 18 }
+            snakeLayoutPool.set(sn.id, pooled)
+          }
+          getSnakeSegments(sn, pooled)
+          snakeLayouts.set(sn.id, pooled)
         }
       }
 
@@ -2468,6 +2714,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         if ((s.chronoSlowTicks || 0) > 0) s.chronoSlowTicks = (s.chronoSlowTicks || 0) - 1
         if ((s.shockedTicks || 0) > 0) s.shockedTicks = (s.shockedTicks || 0) - 1
         if ((s.wallBounceTicks || 0) > 0) s.wallBounceTicks = (s.wallBounceTicks || 0) - 1
+        if ((s.pinataHitFlashTicks || 0) > 0) s.pinataHitFlashTicks = (s.pinataHitFlashTicks || 0) - 1
+        if ((s.pinataBumpCooldownTicks || 0) > 0) s.pinataBumpCooldownTicks = (s.pinataBumpCooldownTicks || 0) - 1
         if (s.gulpWave > 0) s.gulpWave = Math.max(0, s.gulpWave - 0.045)
         if (s.powerTicks > 0) {
           s.powerTicks -= 1
@@ -2552,15 +2800,25 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               isTurmaMode: room.mode === 'batalha_turmas',
               normalizeTurma: normalizeSnakeTurma,
               outBeams: w.vampireBeams,
+              snakeLayouts,
             })
           } else if (s.activePower === 'black_hole') {
             applyBlackHolePull({
               caster: s,
-              targets: allSimSnakes,
-              stormRadius: w.stormRadius,
+              targets: s.isLocal ? allAiVisibleSnakes : allSimSnakes,
               friendlyFireOff: modeMeta.friendlyFireOff,
               isTurmaMode: room.mode === 'batalha_turmas',
               normalizeTurma: normalizeSnakeTurma,
+              snakeLayouts,
+              frame: w.frame,
+              outOrbs: w.orbs,
+              orbGrid: w.orbGrid,
+              allocateOrbId: () => w.nextId++,
+              outBeams: w.vampireBeams,
+              onOrbExtracted: (ox, oy, color) => {
+                emitWorldParticles(ox, oy, '#c084fc', 2, 'star')
+                emitWorldParticles(ox, oy, color, 1, 'orb')
+              },
             })
           } else if (s.activePower === 'chrono_field') {
             applyChronoFieldSlow({
@@ -2584,8 +2842,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             const pMeta = s.activePower ? SNAKE_POWERS[s.activePower] : null
             const sp = w.screenParticles.find(p => !p.active)
             if (sp && pMeta) {
-              const W = window.innerWidth
-              const H = window.innerHeight
+              const W = viewportRef.current.width
+              const H = viewportRef.current.height
               const isStreak =
                 s.activePower === 'turbo' ||
                 s.activePower === 'teleport' ||
@@ -2663,7 +2921,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               bot: s,
               state: aiState,
               frame: w.frame,
-              difficulty: s.isGoldenPinata ? 'medium' : botDifficulty,
+              difficulty: s.isGoldenPinata ? 'hard' : botDifficulty,
               worldRadius: arenaWorldRadius,
               stormRadius: w.stormRadius,
               allSnakes: allAiVisibleSnakes,
@@ -2701,7 +2959,11 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           s.activePower === 'chrono_field' || w.weatherId === 'zero_gravity'
             ? SNAKE_TURN_RATE * 1.18
             : SNAKE_TURN_RATE
-        const effectiveTurnRate = isRegularBot ? baseTurnRate * botProfile.turnRateMult : baseTurnRate
+        const effectiveTurnRate = isRegularBot
+          ? baseTurnRate * botProfile.turnRateMult
+          : s.isGoldenPinata
+            ? baseTurnRate * 1.18
+            : baseTurnRate
         s.angle += Math.max(-effectiveTurnRate, Math.min(effectiveTurnRate, diff))
 
         let speed =
@@ -2718,7 +2980,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         if ((s.shockedTicks || 0) > 0) speed *= 0.6
         if (s.activePower === 'dominance' || s.activePower === 'stealth_cloak') speed *= 1.15
         if (s.activePower === 'chrono_field') speed *= 1.1
-        if (s.isGoldenPinata) speed *= 1.25
+        if (s.isGoldenPinata) speed *= 1.18
         if (w.weatherId === 'zero_gravity') speed *= 1.18
 
         s.x += Math.cos(s.angle) * speed
@@ -2749,8 +3011,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           }
         }
 
-        s.path.unshift({ x: s.x, y: s.y })
-        if (s.path.length > 6500) s.path.length = 6500
+        pushSnakePathPoint(s.path, s.x, s.y, s.mass)
 
         // Trail sparks when boosting
         if ((s.boost || s.padBoostTicks > 0) && w.frame % 2 === 0 && s.path.length > 8) {
@@ -2778,6 +3039,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         const isMidas = s.activePower === 'midas_touch'
         for (let oi = 0; oi < nearOrbs.length; oi++) {
           const orb = nearOrbs[oi]
+          if (orb.sourceIgnoreTicks && orb.sourceIgnoreTicks > 0 && orb.sourceSnakeId === s.id) {
+            continue
+          }
           if (
             isMidas &&
             !orb.isLoot &&
@@ -2832,6 +3096,10 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             if (s.activePower === 'magnet' && dist > headR + 28) {
               orb.x += (-dy / dist) * 2.2
               orb.y += (dx / dist) * 2.2
+            } else if (s.activePower === 'black_hole' && dist > headR + 34) {
+              const swirl = Math.min(8.5, dist * 0.025)
+              orb.x += (-dy / dist) * swirl
+              orb.y += (dx / dist) * swirl
             }
           }
         }
@@ -2920,8 +3188,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               s.activePower === 'black_hole' ||
               s.activePower === 'dominance')
           ) {
-            hl.x += (s.x - hl.x) * 0.15
-            hl.y += (s.y - hl.y) * 0.15
+            const pullRate = s.activePower === 'black_hole' ? 0.22 : 0.15
+            hl.x += (s.x - hl.x) * pullRate
+            hl.y += (s.y - hl.y) * pullRate
           }
         }
 
@@ -3121,6 +3390,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             s.padBoostTicks = Math.max(s.padBoostTicks, 24)
             s.score += 18
             bp.pulseTicks = 12
+            pushSnakePathPoint(s.path, s.x, s.y, s.mass)
             emitWorldParticles(bRes.impactX, bRes.impactY, bp.color, 14, 'star')
             emitShockwave(bp.x, bp.y, bp.r + 95, bp.color, 3.5)
             if (s.isLocal) {
@@ -3161,6 +3431,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             s.angle = vRes.angle
             s.targetAngle = vRes.angle
             s.wallBounceTicks = 10
+            pushSnakePathPoint(s.path, s.x, s.y, s.mass)
             const dmg = s.boost || s.activePower === 'dominance' || s.shieldCharges > 0 ? 2 : 1
             av.hp -= dmg
             av.hitFlashTicks = 10
@@ -3286,23 +3557,32 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
       // Prune expired remote players (>4.5s) and interpolate smoothly at 60fps
       const now = Date.now()
-      const remoteSnakeEntities: SnakeEntity[] = []
+      remoteSnakeEntitiesBuf.length = 0
+      const remoteSnakeEntities = remoteSnakeEntitiesBuf
       for (const [rid, rState] of w.remotePlayers.entries()) {
         if (now - rState.lastSeen > 4500) {
           w.remotePlayers.delete(rid)
           continue
         }
         const pk = rState.packet
-        // Smoothly interpolate toward latest packet + dead-reckon slightly along heading
-        rState.x += (pk.x - rState.x) * 0.38
-        rState.y += (pk.y - rState.y) * 0.38
-        rState.angle = pk.angle
-        if (
-          rState.path.length === 0 ||
-          Math.hypot(rState.x - rState.path[0].x, rState.y - rState.path[0].y) >= 1.5
-        ) {
-          rState.path.unshift({ x: rState.x, y: rState.y })
-          if (rState.path.length > 1800) rState.path.length = 1800
+        if (pk.alive) {
+          const distToPacket = Math.hypot(pk.x - rState.x, pk.y - rState.y)
+          if (!rState.wasAlive || distToPacket > 280) {
+            rState.x = pk.x
+            rState.y = pk.y
+            rState.angle = pk.angle
+            rState.path = buildSnakeTailPath(pk.x, pk.y, pk.angle, pk.mass, 140)
+          } else {
+            rState.x += (pk.x - rState.x) * 0.38
+            rState.y += (pk.y - rState.y) * 0.38
+            rState.angle = normalizeSnakeAngle(
+              rState.angle + normalizeSnakeAngle(pk.angle - rState.angle) * 0.45
+            )
+            pushSnakePathPoint(rState.path, rState.x, rState.y, pk.mass)
+          }
+          rState.wasAlive = true
+        } else {
+          rState.wasAlive = false
         }
         const remoteTeam = pk.team as SnakeTeamColor | undefined
         const teamSkin =
@@ -3364,11 +3644,20 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         return false
       }
 
-      const simAndRemoteBodies = [...allSimSnakes, ...remoteSnakeEntities]
-      for (const rs of remoteSnakeEntities) {
-        if (rs.alive && !snakeLayouts.has(rs.id)) {
-          snakeLayouts.set(rs.id, getSnakeSegments(rs))
+      simAndRemoteBodiesBuf.length = 0
+      for (let i = 0; i < allSimSnakes.length; i++) simAndRemoteBodiesBuf.push(allSimSnakes[i])
+      for (let i = 0; i < remoteSnakeEntities.length; i++) simAndRemoteBodiesBuf.push(remoteSnakeEntities[i])
+      const simAndRemoteBodies = simAndRemoteBodiesBuf
+      for (let i = 0; i < simAndRemoteBodies.length; i++) {
+        const sn = simAndRemoteBodies[i]
+        if (!sn.alive) continue
+        let pooled = snakeLayoutPool.get(sn.id)
+        if (!pooled) {
+          pooled = { segs: [], r: 18 }
+          snakeLayoutPool.set(sn.id, pooled)
         }
+        getSnakeSegments(sn, pooled)
+        snakeLayouts.set(sn.id, pooled)
       }
 
       // Apply active remote PvP power fields onto localSnake so multiplayer opponents' powers work in real time
@@ -3400,11 +3689,50 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           applyBlackHolePull({
             caster: rs,
             targets: [w.localSnake],
-            stormRadius: w.stormRadius,
             friendlyFireOff: modeMeta.friendlyFireOff,
             isTurmaMode: room.mode === 'batalha_turmas',
             normalizeTurma: normalizeSnakeTurma,
+            snakeLayouts,
+            frame: w.frame,
+            outOrbs: w.orbs,
+            orbGrid: w.orbGrid,
+            allocateOrbId: () => w.nextId++,
+            outBeams: w.vampireBeams,
+            onOrbExtracted: (ox, oy, color) => {
+              emitWorldParticles(ox, oy, '#c084fc', 2, 'star')
+              emitWorldParticles(ox, oy, color, 1, 'orb')
+            },
           })
+          // Visually attract nearby orbs (including extracted points) into the remote player's Black Hole
+          const rsHeadR = getSnakeWidthRadius(rs.mass)
+          const rsNearOrbs = w.orbGrid.queryRadius(rs.x, rs.y, SNAKE_POWER_RADII.blackHoleAttract, nearbyOrbsBuf)
+          for (let oi = 0; oi < rsNearOrbs.length; oi++) {
+            const orb = rsNearOrbs[oi]
+            if (orb.sourceIgnoreTicks && orb.sourceIgnoreTicks > 0 && orb.sourceSnakeId === rs.id) {
+              continue
+            }
+            const dx = rs.x - orb.x
+            const dy = rs.y - orb.y
+            const dist = Math.hypot(dx, dy)
+            if (dist < rsHeadR + orb.r + 12) {
+              if (orb.isLoot) {
+                const idx = w.orbs.indexOf(orb)
+                if (idx >= 0) w.orbs.splice(idx, 1)
+              } else {
+                const p = randomArenaPoint(Math.max(300, w.stormRadius - 160))
+                orb.x = p.x
+                orb.y = p.y
+              }
+            } else if (dist < SNAKE_POWER_RADII.blackHoleAttract) {
+              orb.x += dx * 0.24
+              orb.y += dy * 0.24
+              if (dist > rsHeadR + 34) {
+                const swirl = Math.min(8.5, dist * 0.025)
+                orb.x += (-dy / dist) * swirl
+                orb.y += (dx / dist) * swirl
+              }
+            }
+          }
         } else if (rs.activePower === 'chrono_field') {
           applyChronoFieldSlow({
             caster: rs,
@@ -3430,6 +3758,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             isTurmaMode: room.mode === 'batalha_turmas',
             normalizeTurma: normalizeSnakeTurma,
             outBeams: w.vampireBeams,
+            snakeLayouts,
           })
         } else if (rs.activePower === 'prism_wall' && w.frame % 6 === 0 && rs.path.length > 18 && w.prismSegments.length < 200) {
           const headClearIdx = Math.min(
@@ -3483,16 +3812,292 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           emitWorldParticles(w.localSnake.x, w.localSnake.y, '#fde047', 10, 'bolt')
         }
       }
+      const applyPinataBump = (
+        attacker: SnakeEntity,
+        pinata: SnakeEntity,
+        segX: number,
+        segY: number,
+        segR: number
+      ) => {
+        if (!attacker.alive || !pinata.alive) return
+        const attackerHeadR = getSnakeWidthRadius(attacker.mass) * (attacker.isLocal ? 0.72 : 0.86)
+
+        if (pinata.spawnShieldTicks > 0) {
+          const bounceOnly = resolveCircularBumperBounce({
+            x: attacker.x,
+            y: attacker.y,
+            angle: attacker.angle,
+            centerX: segX,
+            centerY: segY,
+            obstacleRadius: segR,
+            headRadius: attackerHeadR,
+          })
+          if (bounceOnly.bounced) {
+            attacker.x = bounceOnly.x
+            attacker.y = bounceOnly.y
+            attacker.angle = bounceOnly.angle
+            attacker.targetAngle = bounceOnly.angle
+            attacker.wallBounceTicks = 8
+            attacker.pinataBumpCooldownTicks = 12
+            pushSnakePathPoint(attacker.path, attacker.x, attacker.y, attacker.mass)
+            emitWorldParticles(bounceOnly.impactX, bounceOnly.impactY, '#fde047', 6, 'star')
+            if (attacker.isLocal) {
+              emitFloatingText(bounceOnly.impactX, bounceOnly.impactY, '🛡️ AGUARDE!', '#fef08a', 0.9)
+            }
+          }
+          return
+        }
+
+        if ((attacker.pinataBumpCooldownTicks || 0) > 0) {
+          const sep = resolveCircularBumperBounce({
+            x: attacker.x,
+            y: attacker.y,
+            angle: attacker.angle,
+            centerX: segX,
+            centerY: segY,
+            obstacleRadius: segR,
+            headRadius: attackerHeadR,
+          })
+          if (sep.bounced) {
+            attacker.x = sep.x
+            attacker.y = sep.y
+            attacker.angle = sep.angle
+            attacker.targetAngle = sep.angle
+            attacker.wallBounceTicks = Math.max(attacker.wallBounceTicks || 0, 6)
+            pushSnakePathPoint(attacker.path, attacker.x, attacker.y, attacker.mass)
+          }
+          return
+        }
+
+        const isHeavy = Boolean(
+          attacker.boost ||
+            attacker.padBoostTicks > 0 ||
+            (attacker.dashTicks || 0) > 0 ||
+            attacker.activePower === 'dominance'
+        )
+        const maxHp = Math.max(1, pinata.pinataMaxHp ?? GOLDEN_PINATA_MAX_HP)
+        const curHp = Math.max(1, pinata.pinataHp ?? maxHp)
+
+        const ram = resolvePinataRamBounce({
+          attackerX: attacker.x,
+          attackerY: attacker.y,
+          attackerAngle: attacker.angle,
+          attackerHeadRadius: attackerHeadR,
+          attackerIsHeavy: isHeavy,
+          pinataX: pinata.x,
+          pinataY: pinata.y,
+          pinataAngle: pinata.angle,
+          pinataHp: curHp,
+          pinataMaxHp: maxHp,
+          impactSegX: segX,
+          impactSegY: segY,
+          impactSegRadius: segR,
+          stormRadius: w.stormRadius,
+        })
+        if (!ram.bounced) return
+
+        // Rebound attacker cleanly with juicy squash/stretch wave
+        attacker.x = ram.attackerX
+        attacker.y = ram.attackerY
+        attacker.angle = ram.attackerAngle
+        attacker.targetAngle = ram.attackerAngle
+        attacker.wallBounceTicks = 9
+        attacker.pinataBumpCooldownTicks = 18
+        attacker.gulpWave = Math.min(1, attacker.gulpWave + 0.7)
+        pushSnakePathPoint(attacker.path, attacker.x, attacker.y, attacker.mass)
+
+        // Knockback & hit flash on Capy Dourada
+        pinata.x = ram.pinataX
+        pinata.y = ram.pinataY
+        pinata.angle = ram.pinataAngle
+        pinata.targetAngle = ram.pinataAngle
+        pinata.wallBounceTicks = 7
+        pinata.pinataHitFlashTicks = 16
+        pinata.gulpWave = 1
+        pinata.pinataHp = ram.nextHp
+        pushSnakePathPoint(pinata.path, pinata.x, pinata.y, pinata.mass)
+
+        // Reward attacker for the ram + scatter piñata golden orbs!
+        const hitMassGain = computeCalibratedMassGain(attacker.mass, ram.heavy ? 16 : 10, 1)
+        attacker.mass += hitMassGain
+        attacker.score += ram.heavy ? 75 : 45
+        attacker.maxMass = Math.max(attacker.maxMass, attacker.mass)
+        attacker.maxWidthScale = Math.max(attacker.maxWidthScale, getSnakeWidthScale(attacker.mass))
+
+        const burstCoins = ram.heavy ? 6 : 4
+        for (let ci = 0; ci < burstCoins && w.orbs.length < 1560; ci++) {
+          const ang = (ci / burstCoins) * Math.PI * 2 + Math.random() * 0.5
+          const dist = 34 + Math.random() * 34
+          w.orbs.push({
+            id: w.nextId++,
+            x: ram.impactX + Math.cos(ang) * dist,
+            y: ram.impactY + Math.sin(ang) * dist,
+            r: ram.heavy ? 13 : 11.5,
+            color: '#facc15',
+            value: ram.heavy ? 15 : 11,
+            isLoot: true,
+            phase: ci * 0.7,
+          })
+        }
+
+        emitShockwave(
+          ram.impactX,
+          ram.impactY,
+          ram.heavy ? 225 : 165,
+          ram.heavy ? '#fb923c' : '#facc15',
+          ram.heavy ? 4.8 : 3.6
+        )
+        emitWorldParticles(ram.impactX, ram.impactY, '#facc15', ram.heavy ? 16 : 10, 'coin')
+        emitWorldParticles(ram.impactX, ram.impactY, '#ffffff', ram.heavy ? 9 : 5, 'star')
+
+        if (attacker.isLocal) {
+          if (w.turboCooldownTicks === 0) {
+            w.turboEnergy = Math.min(100, w.turboEnergy + 18)
+          }
+          w.camShakeTicks = ram.heavy ? 10 : 6
+          w.camShakeIntensity = ram.heavy ? 9 : 5
+          snakeSfx.pinataBump(ram.heavy, ram.nextHp / maxHp)
+          emitFloatingText(
+            ram.impactX,
+            ram.impactY,
+            ram.defeated
+              ? '👑 CHEFÃO ESTOUROU!!'
+              : ram.heavy
+                ? `⚡ SUPER TROMBADA! -${ram.damage}`
+                : `💥 TROMBADA! -${ram.damage}`,
+            ram.defeated ? '#facc15' : ram.heavy ? '#fb923c' : '#fef08a',
+            ram.defeated ? 1.35 : ram.heavy ? 1.18 : 1.0
+          )
+        } else {
+          emitFloatingText(
+            ram.impactX,
+            ram.impactY,
+            ram.defeated ? '🪙 ESTOUROU!!' : `💥 -${ram.damage}`,
+            '#fde047',
+            ram.defeated ? 1.2 : 0.92
+          )
+        }
+
+        if (ram.defeated) {
+          if (attacker.isLocal || Math.hypot(pinata.x - w.localSnake.x, pinata.y - w.localSnake.y) < 1200) {
+            snakeSfx.pinataBreak()
+          }
+          w.camShakeTicks = Math.max(w.camShakeTicks, 14)
+          w.camShakeIntensity = Math.max(w.camShakeIntensity, 12)
+          // Piñata explosion bonus golden gems around the crash site!
+          for (let gj = 0; gj < 3; gj++) {
+            const ang = (gj / 3) * Math.PI * 2 + 0.4
+            w.bonusGems.push({
+              id: w.nextId++,
+              x: pinata.x + Math.cos(ang) * 76,
+              y: pinata.y + Math.sin(ang) * 76,
+              r: 34,
+              icon: '👑',
+              label: '+30 CHEFÃO',
+              massValue: 30,
+              scoreValue: 90,
+              multiBonus: 1,
+              phase: gj,
+            })
+          }
+          handleElimination(pinata, attacker)
+        }
+      }
+
+      // Non-lethal Golden Capybara Piñata Ramming Loop (even snakes with spawn shield can ram her!)
       for (const a of allSimSnakes) {
-        if (!a.alive || a.spawnShieldTicks > 0 || a.activePower === 'ghost' || a.isClone) continue
+        if (!a.alive || a.isClone || a.isGoldenPinata || a.activePower === 'ghost') continue
+        const aLayout = snakeLayouts.get(a.id) || getSnakeSegments(a)
+        const aHeadR = a.isLocal ? aLayout.r * 0.72 : aLayout.r * 0.86
+        for (const b of w.bots) {
+          if (!b.alive || !b.isGoldenPinata) continue
+          const bLayout = snakeLayouts.get(b.id) || getSnakeSegments(b)
+          if (Math.hypot(a.x - b.x, a.y - b.y) > bLayout.segs.length * bLayout.r * 0.7 + 160) continue
+          const bumpDist = aHeadR + bLayout.r * 0.86
+          for (let si = 0; si < bLayout.segs.length; si++) {
+            const seg = bLayout.segs[si]
+            if (Math.hypot(a.x - seg.x, a.y - seg.y) < bumpDist) {
+              applyPinataBump(a, b, seg.x, seg.y, bLayout.r)
+              break
+            }
+          }
+        }
+      }
+
+      for (const a of allSimSnakes) {
+        if (!a.alive || a.activePower === 'ghost' || a.isClone) continue
+        if (!a.isGoldenPinata && a.spawnShieldTicks > 0) continue
         const aLayout = snakeLayouts.get(a.id) || getSnakeSegments(a)
         const aHeadR = a.isLocal ? aLayout.r * 0.68 : aLayout.r * 0.86
+
+        // Capy Dourada never dies to snake bodies — she bounces off them harmlessly if her head bumps a body
+        if (a.isGoldenPinata) {
+          for (const b of allSimSnakes) {
+            if (!b.alive || a.id === b.id || b.isClone || b.activePower === 'ghost' || b.isGoldenPinata) continue
+            const bLayout = snakeLayouts.get(b.id) || getSnakeSegments(b)
+            if (Math.hypot(a.x - b.x, a.y - b.y) > bLayout.segs.length * bLayout.r * 0.7 + 160) continue
+            const hitDist = aHeadR + bLayout.r * 0.82
+            for (let si = 1; si < bLayout.segs.length; si += 2) {
+              const seg = bLayout.segs[si]
+              if (Math.hypot(a.x - seg.x, a.y - seg.y) < hitDist) {
+                const bRes = resolveCircularBumperBounce({
+                  x: a.x,
+                  y: a.y,
+                  angle: a.angle,
+                  centerX: seg.x,
+                  centerY: seg.y,
+                  obstacleRadius: bLayout.r,
+                  headRadius: aHeadR,
+                })
+                if (bRes.bounced) {
+                  a.x = bRes.x
+                  a.y = bRes.y
+                  a.angle = bRes.angle
+                  a.targetAngle = bRes.angle
+                  a.wallBounceTicks = 8
+                  a.gulpWave = Math.min(1, a.gulpWave + 0.5)
+                  pushSnakePathPoint(a.path, a.x, a.y, a.mass)
+                  emitWorldParticles(bRes.impactX, bRes.impactY, '#fde047', 6, 'star')
+                }
+                break
+              }
+            }
+          }
+          // Bounce off Prism Walls cleanly instead of dying
+          if (w.prismSegments.length > 0) {
+            for (let pi = 0; pi < w.prismSegments.length; pi++) {
+              const ps = w.prismSegments[pi]
+              if (Math.hypot(a.x - ps.x, a.y - ps.y) < aHeadR + ps.r * 0.8) {
+                const pRes = resolveCircularBumperBounce({
+                  x: a.x,
+                  y: a.y,
+                  angle: a.angle,
+                  centerX: ps.x,
+                  centerY: ps.y,
+                  obstacleRadius: ps.r,
+                  headRadius: aHeadR,
+                })
+                if (pRes.bounced) {
+                  a.x = pRes.x
+                  a.y = pRes.y
+                  a.angle = pRes.angle
+                  a.targetAngle = pRes.angle
+                  a.wallBounceTicks = 8
+                  pushSnakePathPoint(a.path, a.x, a.y, a.mass)
+                  emitWorldParticles(pRes.impactX, pRes.impactY, '#2dd4bf', 8, 'crystal')
+                }
+                break
+              }
+            }
+          }
+          continue
+        }
 
         // Bots collide against local+bots; Local snake ALSO collides against real remote players!
         const candidateTargets = a.isLocal ? simAndRemoteBodies : allSimSnakes
         for (const b of candidateTargets) {
           if (!b.alive || a.id === b.id) continue
-          if (b.activePower === 'ghost' || b.isClone) continue
+          if (b.activePower === 'ghost' || b.isClone || b.isGoldenPinata) continue
           if (isFriendlyPair(a, b)) continue
 
           const bLayout = snakeLayouts.get(b.id) || getSnakeSegments(b)
@@ -3571,16 +4176,21 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         }
       }
 
-      // Broadcast local state at 20Hz
+      // Broadcast local state at 20Hz (compact deltas; full cosmetics every ~2s / 60 frames)
       if (w.frame % 3 === 0 && !player.isStaffSpectator) {
+        const includeMeta = w.frame % 60 === 0 || w.frame <= 6
         realtimeRef.current?.broadcastState({
           id: w.localSnake.id,
-          name: w.localSnake.name,
-          level: w.localSnake.level,
-          turma: w.localSnake.turma,
-          team: w.localSnake.team,
-          avatarUrl: w.localSnake.avatarUrl,
-          cosmetics,
+          ...(includeMeta
+            ? {
+                name: w.localSnake.name,
+                level: w.localSnake.level,
+                turma: w.localSnake.turma,
+                team: w.localSnake.team,
+                avatarUrl: w.localSnake.avatarUrl,
+                cosmetics,
+              }
+            : {}),
           x: Math.round(w.localSnake.x),
           y: Math.round(w.localSnake.y),
           angle: Number(w.localSnake.angle.toFixed(2)),
@@ -3611,21 +4221,33 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         if (sp.life <= 0) sp.active = false
       }
 
-      // Smooth camera tracking (follows local snake or top alive rival/bot when spectating)
-      const followSnake =
-        (w.localSnake.alive ? w.localSnake : null) ||
-        remoteSnakeEntities.find(r => r.alive) ||
-        w.bots.find(b => b.id === w.spectateTargetId && b.alive) ||
-        w.bots.find(b => b.alive) ||
-        w.localSnake
+      // Smooth camera tracking (follows local snake or selected/fallback alive rival/bot when spectating)
+      const followSnake = resolveSpectateTarget({
+        localSnake: w.localSnake,
+        spectateTargetId: w.spectateTargetId,
+        remoteSnakes: remoteSnakeEntities,
+        bots: w.bots,
+      })
+      if (!w.localSnake.alive && followSnake.id !== w.localSnake.id) {
+        const selectedTarget =
+          remoteSnakeEntities.find(r => r.id === w.spectateTargetId) ||
+          w.bots.find(b => b.id === w.spectateTargetId)
+        const targetGoneOrEliminated =
+          !w.spectateTargetId ||
+          !selectedTarget ||
+          (room.mode === 'sobrevivencia' && !selectedTarget.alive)
+        if (targetGoneOrEliminated) {
+          w.spectateTargetId = followSnake.id
+        }
+      }
       w.camX += (followSnake.x - w.camX) * 0.14
       w.camY += (followSnake.y - w.camY) * 0.14
       const desiredZoom = getSnakeCameraZoom(followSnake.mass, Boolean(followSnake.boost))
       w.camZoom += (desiredZoom - w.camZoom) * 0.05
-      latestRemoteSnakes = remoteSnakeEntities
-      latestRemoteSnakesRef.current = remoteSnakeEntities
+      latestRemoteSnakes = [...remoteSnakeEntities]
+      latestRemoteSnakesRef.current = latestRemoteSnakes
 
-      // Update React HUD every ~6 frames (~10Hz — smooth countdown bar & zero React jank)
+      // Update React HUD selectively (~10Hz only when values change; leaderboard at ~3.3Hz)
       if (w.frame % 6 === 0) {
         const racers = [
           ...(player.isStaffSpectator ? [] : [w.localSnake]),
@@ -3633,56 +4255,116 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           ...remoteSnakeEntities,
         ].sort((a, b) => (room.mode === 'contra_tempo' ? b.score - a.score : b.mass - a.mass))
         const myRank = Math.max(1, racers.findIndex(r => r.id === w.localSnake.id) + 1)
+        const spectatingId = !w.localSnake.alive && followSnake.id !== w.localSnake.id ? followSnake.id : ''
+        const spectatedRank = spectatingId
+          ? Math.max(1, racers.findIndex(r => r.id === spectatingId) + 1)
+          : myRank
 
-        setLeaderboard(
-          racers.slice(0, 5).map(r => ({
-            id: r.id,
-            name: r.name,
-            level: r.level,
-            mass: Math.round(r.mass),
-            kills: r.kills,
-            isLocal: r.id === w.localSnake.id,
-            team: r.team,
-            turretColor: r.skin.c1,
-          }))
-        )
-
-        if (modeMeta.teamBased) {
-          const standings = buildTeamStandings(room.mode, racers, w.localSnake)
-          setTeamBoard(
-            standings.slice(0, 4).map(st => ({
-              label: st.label,
-              score: st.score,
-              kills: st.kills,
-              color: st.color,
+        if (w.frame % 18 === 0) {
+          setLeaderboard(
+            racers.slice(0, 5).map(r => ({
+              id: r.id,
+              name: r.name,
+              level: r.level,
+              mass: Math.round(r.mass),
+              kills: r.kills,
+              isLocal: r.id === w.localSnake.id,
+              isBot: r.isBot,
+              alive: r.alive,
+              turma: r.turma,
+              team: r.team,
+              turretColor: r.skin.c1,
             }))
           )
+          if (modeMeta.teamBased) {
+            const standings = buildTeamStandings(room.mode, racers, w.localSnake)
+            setTeamBoard(
+              standings.slice(0, 4).map(st => ({
+                label: st.label,
+                score: st.score,
+                kills: st.kills,
+                color: st.color,
+              }))
+            )
+          }
         }
 
-        setHudState(prev => ({
-          ...prev,
-          mass: Math.round(w.localSnake.mass),
-          score: Math.round(w.localSnake.score),
-          widthScale: getSnakeWidthScale(w.localSnake.mass),
-          kills: w.localSnake.kills,
-          regicides: w.localSnake.regicides,
-          timeLeftSec,
-          elapsedSec,
-          stormPct: Math.max(18, Math.round((w.stormRadius / arenaWorldRadius) * 100)),
-          rank: myRank,
-          totalRacers: racers.length,
-          turboEnergy: Math.round(w.turboEnergy),
-          turboCooldownSec: Number((w.turboCooldownTicks / 60).toFixed(1)),
-          isBoosting: w.localSnake.boost,
-          activePower: w.localSnake.activePower,
-          powerRemainingMs: Math.round((w.localSnake.powerTicks / 60) * 1000),
-          alive: w.localSnake.alive,
-          spectatingName: !w.localSnake.alive ? followSnake.name : '',
-          weatherId: w.weatherId,
-          weatherRemainingSec:
-            w.weatherId !== 'normal' ? Math.max(0, Math.ceil((w.weatherEndFrame - w.frame) / 60)) : 0,
-          killStreak: w.localSnake.killStreak || 0,
-        }))
+        if (player.isStaffSpectator || !w.localSnake.alive || spectateMenuOpenRef.current) {
+          if (w.frame % 18 === 0 || spectateMenuOpenRef.current) {
+            setSpectatePlayers(
+              racers
+                .filter(r => r.id !== w.localSnake.id)
+                .map(r => ({
+                  id: r.id,
+                  name: r.name,
+                  level: r.level,
+                  mass: Math.round(r.mass),
+                  score: Math.round(r.score),
+                  kills: r.kills,
+                  isLocal: false,
+                  isBot: r.isBot,
+                  alive: r.alive,
+                  turma: r.turma,
+                  team: r.team,
+                  turretColor: r.skin.c1,
+                }))
+            )
+          }
+        }
+
+        const nextMass = Math.round(w.localSnake.mass)
+        const nextScore = Math.round(w.localSnake.score)
+        const nextTurbo = Math.round(w.turboEnergy)
+        const nextTurboCd = Number((w.turboCooldownTicks / 60).toFixed(1))
+        const nextPowerMs = Math.round((w.localSnake.powerTicks / 60) * 1000)
+        const nextWeatherSec =
+          w.weatherId !== 'normal' ? Math.max(0, Math.ceil((w.weatherEndFrame - w.frame) / 60)) : 0
+        const nextStormPct = Math.max(18, Math.round((w.stormRadius / arenaWorldRadius) * 100))
+        const activePinata = w.bots.find(b => b.alive && b.isGoldenPinata)
+        const goldenPinataActive = Boolean(activePinata)
+        const goldenPinataHp = activePinata ? Math.max(0, activePinata.pinataHp ?? GOLDEN_PINATA_MAX_HP) : 0
+        const goldenPinataMaxHp = activePinata ? Math.max(1, activePinata.pinataMaxHp ?? GOLDEN_PINATA_MAX_HP) : GOLDEN_PINATA_MAX_HP
+        const hudSig = `${nextMass}:${nextScore}:${w.localSnake.kills}:${timeLeftSec}:${elapsedSec}:${nextStormPct}:${myRank}:${racers.length}:${nextTurbo}:${nextTurboCd}:${w.localSnake.boost ? 1 : 0}:${w.localSnake.activePower || ''}:${Math.ceil(nextPowerMs / 250)}:${w.localSnake.alive ? 1 : 0}:${spectatingId}:${Math.round(followSnake.mass)}:${followSnake.kills}:${w.weatherId}:${nextWeatherSec}:${w.localSnake.killStreak || 0}:${goldenPinataActive ? 1 : 0}:${goldenPinataHp}`
+
+        if (hudSig !== lastHudSignature) {
+          lastHudSignature = hudSig
+          setHudState(prev => ({
+            ...prev,
+            mass: nextMass,
+            score: nextScore,
+            widthScale: getSnakeWidthScale(w.localSnake.mass),
+            kills: w.localSnake.kills,
+            regicides: w.localSnake.regicides,
+            timeLeftSec,
+            elapsedSec,
+            stormPct: nextStormPct,
+            rank: player.isStaffSpectator ? spectatedRank : myRank,
+            totalRacers: racers.length,
+            turboEnergy: nextTurbo,
+            turboCooldownSec: nextTurboCd,
+            isBoosting: w.localSnake.boost,
+            activePower: w.localSnake.activePower,
+            powerRemainingMs: nextPowerMs,
+            alive: w.localSnake.alive,
+            spectatingId,
+            spectatingName: !w.localSnake.alive ? followSnake.name : '',
+            spectatingLevel: Math.max(1, Number(followSnake.level || 1)),
+            spectatingMass: Math.round(followSnake.mass),
+            spectatingWidthScale: getSnakeWidthScale(followSnake.mass),
+            spectatingKills: followSnake.kills,
+            spectatingRank: spectatedRank,
+            spectatingIsBot: followSnake.isBot,
+            spectatingTurma: followSnake.turma || '',
+            spectatingTeam: followSnake.team || '',
+            spectatingTurretColor: followSnake.skin.c1,
+            weatherId: w.weatherId,
+            weatherRemainingSec: nextWeatherSec,
+            killStreak: w.localSnake.killStreak || 0,
+            goldenPinataActive,
+            goldenPinataHp,
+            goldenPinataMaxHp,
+          }))
+        }
       }
     }
 
@@ -3716,47 +4398,63 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
       const w = worldRef.current
       if (w) {
-        stepTouchSteerVisual(w.touchSteer, elapsed / FIXED_STEP_MS)
-        renderSnakeArena({
-          ctx,
-          miniCtx,
-          hexPattern,
-          width: window.innerWidth,
-          height: window.innerHeight,
-          camX: w.camX,
-          camY: w.camY,
-          camZoom: w.camZoom,
-          worldRadius: arenaWorldRadius,
-          stormRadius: w.stormRadius,
-          frame: w.frame,
-          localSnake: w.localSnake,
-          remoteSnakes: [...w.bots, ...latestRemoteSnakes],
-          orbs: w.orbs,
-          bonusGems: w.bonusGems,
-          powerCapsules: w.powerCapsules,
-          mysteryBoxes: w.mysteryBoxes,
-          boostPads: w.boostPads,
-          wormholes: w.wormholes,
-          mines: w.mines,
-          megaCore: w.megaCore,
-          megaCores: w.megaCores,
-          frenzyZone: w.frenzyZone,
-          hyperLanes: w.hyperLanes,
-          bumperPillars: w.bumperPillars,
-          acidClouds: w.acidClouds,
-          armoredVaults: w.armoredVaults,
-          trailBombs: w.trailBombs,
-          prismSegments: w.prismSegments,
-          heartLoots: w.heartLoots,
-          vampireBeams: w.vampireBeams,
-          shockwaveRings: w.shockwaveRings,
-          weatherId: w.weatherId,
-          particles: w.particles,
-          screenParticles: w.screenParticles,
-          localBoosting: w.localSnake.boost,
-          showRivalCompass: room.mode === 'duelo_1v1',
-          touchSteer: w.touchSteer,
-        })
+        const shouldRenderFrame =
+          !document.hidden && (!introCountdownRef.current || !introRenderedOnce)
+        if (shouldRenderFrame) {
+          if (introCountdownRef.current) introRenderedOnce = true
+          const activeVp =
+            nowTs < viewportSyncUntilTs || w.frame % 60 === 0
+              ? syncCanvasViewport()
+              : viewportRef.current
+          stepTouchSteerVisual(w.touchSteer, elapsed / FIXED_STEP_MS)
+          renderRemoteSnakesBuf.length = 0
+          for (let i = 0; i < w.bots.length; i++) renderRemoteSnakesBuf.push(w.bots[i])
+          for (let i = 0; i < latestRemoteSnakes.length; i++) renderRemoteSnakesBuf.push(latestRemoteSnakes[i])
+          const shakeFactor = w.camShakeTicks > 0 ? (w.camShakeTicks / 10) * w.camShakeIntensity : 0
+          const shakeX = shakeFactor > 0 ? (Math.random() - 0.5) * 2 * shakeFactor : 0
+          const shakeY = shakeFactor > 0 ? (Math.random() - 0.5) * 2 * shakeFactor : 0
+          renderSnakeArena({
+            ctx,
+            miniCtx,
+            hexPattern,
+            width: activeVp.width,
+            height: activeVp.height,
+            camX: w.camX + shakeX,
+            camY: w.camY + shakeY,
+            camZoom: w.camZoom,
+            worldRadius: arenaWorldRadius,
+            stormRadius: w.stormRadius,
+            frame: w.frame,
+            localSnake: w.localSnake,
+            remoteSnakes: renderRemoteSnakesBuf,
+            orbs: w.orbs,
+            bonusGems: w.bonusGems,
+            powerCapsules: w.powerCapsules,
+            mysteryBoxes: w.mysteryBoxes,
+            boostPads: w.boostPads,
+            wormholes: w.wormholes,
+            mines: w.mines,
+            megaCore: w.megaCore,
+            megaCores: w.megaCores,
+            frenzyZone: w.frenzyZone,
+            hyperLanes: w.hyperLanes,
+            bumperPillars: w.bumperPillars,
+            acidClouds: w.acidClouds,
+            armoredVaults: w.armoredVaults,
+            trailBombs: w.trailBombs,
+            prismSegments: w.prismSegments,
+            heartLoots: w.heartLoots,
+            vampireBeams: w.vampireBeams,
+            shockwaveRings: w.shockwaveRings,
+            floatingTexts: w.floatingTexts,
+            weatherId: w.weatherId,
+            particles: w.particles,
+            screenParticles: w.screenParticles,
+            localBoosting: w.localSnake.boost,
+            showRivalCompass: room.mode === 'duelo_1v1',
+            touchSteer: w.touchSteer,
+          })
+        }
       }
 
       if (w && !w.finished) {
@@ -3781,7 +4479,15 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       document.removeEventListener('visibilitychange', onWindowBlurOrHidden)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
-      window.removeEventListener('resize', resize)
+      resizeObserver?.disconnect()
+      window.removeEventListener('resize', handleViewportChange)
+      window.removeEventListener('orientationchange', handleOrientationChange)
+      window.removeEventListener('pageshow', handleOrientationChange)
+      window.visualViewport?.removeEventListener('resize', handleViewportChange)
+      document.removeEventListener('visibilitychange', handleVisibilityViewportSync)
+      if (orientationRafId) cancelAnimationFrame(orientationRafId)
+      rotationTimers.forEach(clearTimeout)
+      rotationTimers.clear()
       realtimeRef.current?.disconnect()
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
@@ -3832,6 +4538,115 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
       : 'bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-400'
 
+  const isSpectating = Boolean((player.isStaffSpectator || !hudState.alive) && !matchFinished)
+  const aliveSpectatePlayers = useMemo(
+    () => spectatePlayers.filter(p => p.alive),
+    [spectatePlayers]
+  )
+
+  const selectSpectateTarget = useCallback(
+    (targetId: string) => {
+      const w = worldRef.current
+      if (!w || !targetId) return
+      w.spectateTargetId = targetId
+      const matchedSummary = spectatePlayers.find(p => p.id === targetId)
+      const matchedRemote = w.remotePlayers.get(targetId)?.packet
+      const matchedBot = w.bots.find(b => b.id === targetId)
+      const targetName = matchedSummary?.name || matchedRemote?.name || matchedBot?.name
+      if (targetName) {
+        const mass = matchedSummary?.mass ?? Math.round(matchedRemote?.mass ?? matchedBot?.mass ?? startingMass)
+        const kills = matchedSummary?.kills ?? matchedRemote?.kills ?? matchedBot?.kills ?? 0
+        const level = matchedSummary?.level ?? matchedRemote?.level ?? matchedBot?.level ?? 1
+        const matchedRank = spectatePlayers.findIndex(p => p.id === targetId)
+        setHudState(prev => ({
+          ...prev,
+          rank: player.isStaffSpectator && matchedRank >= 0 ? matchedRank + 1 : prev.rank,
+          spectatingId: targetId,
+          spectatingName: targetName,
+          spectatingLevel: Math.max(1, Number(level || 1)),
+          spectatingMass: mass,
+          spectatingWidthScale: getSnakeWidthScale(mass),
+          spectatingKills: kills,
+          spectatingRank: matchedRank >= 0 ? matchedRank + 1 : prev.spectatingRank,
+          spectatingIsBot: matchedSummary?.isBot ?? Boolean(matchedBot),
+          spectatingTurma: matchedSummary?.turma || matchedRemote?.turma || matchedBot?.turma || '',
+          spectatingTeam: matchedSummary?.team || matchedRemote?.team || matchedBot?.team || '',
+          spectatingTurretColor:
+            matchedSummary?.turretColor || matchedBot?.skin.c1 || prev.spectatingTurretColor,
+        }))
+      }
+      setSpectateMenuOpen(false)
+    },
+    [player.isStaffSpectator, spectatePlayers, startingMass]
+  )
+
+  const cycleSpectateTarget = useCallback(
+    (direction: 1 | -1) => {
+      const w = worldRef.current
+      const currentId = hudState.spectatingId || w?.spectateTargetId || null
+      let candidates: Array<{ id: string; alive: boolean; isLocal?: boolean }> = spectatePlayers
+      if (candidates.length === 0 && w) {
+        const remotes = Array.from(w.remotePlayers.values()).map(r => ({
+          id: r.packet.id,
+          alive: r.packet.alive,
+          isLocal: false,
+        }))
+        const bots = w.bots
+          .filter(b => !b.isClone && !b.isGoldenPinata)
+          .map(b => ({ id: b.id, alive: b.alive, isLocal: false }))
+        candidates = [...remotes, ...bots]
+      }
+      const nextId = pickAdjacentSpectateTargetId(candidates, currentId, direction)
+      if (nextId) {
+        selectSpectateTarget(nextId)
+      }
+    },
+    [hudState.spectatingId, selectSpectateTarget, spectatePlayers]
+  )
+
+  useEffect(() => {
+    if (matchFinished || !isSpectating) {
+      setSpectateMenuOpen(false)
+    }
+  }, [isSpectating, matchFinished])
+
+  useEffect(() => {
+    if (!isSpectating || introCountdownActive || matchFinished) return
+
+    const onSpectatorPointerDown = (e: PointerEvent) => {
+      if (!spectateMenuOpen) return
+      const target = e.target instanceof Node ? e.target : null
+      if (target && spectateBarRef.current?.contains(target)) return
+      setSpectateMenuOpen(false)
+    }
+
+    const onSpectatorKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && spectateMenuOpen) {
+        e.preventDefault()
+        setSpectateMenuOpen(false)
+        spectateTriggerRef.current?.focus()
+        return
+      }
+      if (leaveConfirmRef.current || spectateMenuOpen) return
+      const activeTag = document.activeElement?.tagName?.toLowerCase()
+      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        cycleSpectateTarget(-1)
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        cycleSpectateTarget(1)
+      }
+    }
+
+    document.addEventListener('pointerdown', onSpectatorPointerDown)
+    window.addEventListener('keydown', onSpectatorKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onSpectatorPointerDown)
+      window.removeEventListener('keydown', onSpectatorKeyDown)
+    }
+  }, [cycleSpectateTarget, introCountdownActive, isSpectating, matchFinished, spectateMenuOpen])
+
   const handleLeaveClick = () => {
     if (player.isStaffSpectator) {
       handleLeaveRoomOnly()
@@ -3853,7 +4668,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       <canvas
         ref={canvasRef}
         onContextMenu={e => e.preventDefault()}
-        className="block w-full h-full cursor-crosshair touch-none"
+        className="absolute inset-0 block w-full h-full cursor-crosshair touch-none"
       />
 
       {/* Full-screen Power Cinematics + Modern Simplified Power HUD */}
@@ -3871,30 +4686,32 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       />
 
       {/* Full-Screen Cinematic Pre-Match Countdown (3 · 2 · 1 · VAI!) */}
-      <SnakeStartCountdownCinematic
-        active={introCountdownActive && !matchFinished}
-        modeMeta={modeMeta}
-        roomTitle={room.title}
-        roomCode={room.code}
-        botCount={effectiveBotCount}
-        botDifficultyLabel={SNAKE_BOT_DIFFICULTIES[botDifficulty]?.label}
-        powersEnabled={powersEnabledInRoom}
-        powerPool={powerPool}
-        player={player}
-        cosmetics={cosmetics}
-        onComplete={handleIntroCountdownComplete}
-      />
+      {introCountdownActive && !matchFinished && (
+        <SnakeStartCountdownCinematic
+          active
+          modeMeta={modeMeta}
+          roomTitle={room.title}
+          roomCode={room.code}
+          botCount={effectiveBotCount}
+          botDifficultyLabel={SNAKE_BOT_DIFFICULTIES[botDifficulty]?.label}
+          powersEnabled={powersEnabledInRoom}
+          powerPool={powerPool}
+          player={player}
+          cosmetics={cosmetics}
+          onComplete={handleIntroCountdownComplete}
+        />
+      )}
 
       {/* Unified Non-Overlapping Responsive Top HUD */}
       <div
         className={cn(
-          'fixed inset-x-0 top-0 z-30 pointer-events-none px-2.5 pt-[max(0.625rem,env(safe-area-inset-top,0px))] md:px-4 md:pt-3.5 transition-opacity duration-300',
+          'fixed inset-x-0 top-0 z-30 pointer-events-none pl-[max(0.625rem,env(safe-area-inset-left,0px))] pr-[max(0.625rem,env(safe-area-inset-right,0px))] pt-[max(0.625rem,env(safe-area-inset-top,0px))] md:pl-[max(1rem,env(safe-area-inset-left,0px))] md:pr-[max(1rem,env(safe-area-inset-right,0px))] md:pt-3.5 [@media(max-height:520px)]:pt-[max(0.45rem,env(safe-area-inset-top,0px))] transition-opacity duration-300',
           introCountdownActive && 'opacity-0'
         )}
       >
         <div className="mx-auto w-full grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,264px)_1fr_minmax(0,220px)] lg:grid-cols-[minmax(0,340px)_1fr_minmax(0,256px)] items-start gap-2 md:gap-3">
           {/* MOBILE ROW 1 (< md): Unified Command Bar (Identity + Clock + Controls) */}
-          <div className="col-span-full md:hidden pointer-events-auto relative overflow-hidden rounded-2xl bg-slate-950/88 backdrop-blur-2xl border border-white/15 px-2.5 py-2 shadow-[0_14px_34px_-10px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.14)]">
+          <div className="col-span-full md:hidden pointer-events-auto relative overflow-hidden rounded-2xl bg-slate-950/92 border border-white/15 px-2.5 py-2 shadow-[0_14px_34px_-10px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.14)]">
             <div
               aria-hidden="true"
               className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-cyan-400/80 via-violet-400/70 to-fuchsia-400/70"
@@ -3916,19 +4733,34 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                     {player.displayName}
                   </h2>
                   <div className="mt-0.5 flex items-center gap-1 flex-wrap">
-                    <span className="inline-flex items-center rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[9px] font-black px-1.5 py-0.5 leading-none">
-                      Nv.{player.level}
-                    </span>
-                    <span
-                      className={cn(
-                        'inline-flex items-center rounded-md px-1.5 py-0.5 text-[9px] font-black tabular-nums leading-none border',
-                        hudState.rank === 1
-                          ? 'bg-amber-400/20 text-amber-200 border-amber-300/45'
-                          : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35'
-                      )}
-                    >
-                      #{hudState.rank}/{hudState.totalRacers}
-                    </span>
+                    {player.isStaffSpectator ? (
+                      <>
+                        <span className="inline-flex items-center rounded-md bg-amber-400/20 border border-amber-300/45 text-amber-200 text-[9px] font-black px-1.5 py-0.5 leading-none">
+                          Espectador
+                        </span>
+                        {hudState.spectatingId && (
+                          <span className="inline-flex items-center rounded-md bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 text-[9px] font-black px-1.5 py-0.5 leading-none tabular-nums">
+                            #{hudState.spectatingRank}/{hudState.totalRacers}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[9px] font-black px-1.5 py-0.5 leading-none">
+                          Nv.{player.level}
+                        </span>
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-md px-1.5 py-0.5 text-[9px] font-black tabular-nums leading-none border',
+                            hudState.rank === 1
+                              ? 'bg-amber-400/20 text-amber-200 border-amber-300/45'
+                              : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35'
+                          )}
+                        >
+                          #{hudState.rank}/{hudState.totalRacers}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -3989,7 +4821,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           <div className="col-start-1 row-start-2 md:row-start-1 flex flex-col gap-1.5 md:gap-2 min-w-0">
             <article
               aria-label="Painel de status do jogador"
-              className="pointer-events-auto relative overflow-hidden rounded-2xl bg-slate-950/84 backdrop-blur-2xl border border-white/15 p-2 md:p-3 shadow-[0_18px_42px_-12px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.14)]"
+              className="pointer-events-auto relative overflow-hidden rounded-2xl bg-slate-950/90 border border-white/15 p-2 md:p-3 [@media(max-height:520px)]:p-2 shadow-[0_18px_42px_-12px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.14)]"
             >
               {/* Subtle luminous top accent edge */}
               <div
@@ -3998,14 +4830,14 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               />
 
               {/* Desktop Identity Header (hidden on mobile because Row 1 Command Bar displays it) */}
-              <header className="hidden md:flex items-center gap-2.5 mb-2.5 pb-2.5 border-b border-white/10">
+              <header className="hidden md:flex items-center gap-2.5 mb-2.5 pb-2.5 [@media(max-height:520px)]:mb-1.5 [@media(max-height:520px)]:pb-1.5 border-b border-white/10">
                 <div className="shrink-0 rounded-full p-0.5 bg-gradient-to-br from-cyan-400/70 via-sky-500/45 to-violet-500/70 shadow-[0_0_16px_rgba(34,211,238,0.28)]">
                   <AvatarComposer
                     avatarUrl={player.avatarUrl || '/play/avatars/default-impacto.png'}
                     backgroundUrl={player.backgroundUrl}
                     borderUrl={player.borderUrl}
                     size="sm"
-                    className="w-11 h-11"
+                    className="w-11 h-11 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8"
                   />
                 </div>
 
@@ -4014,23 +4846,46 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                     {player.displayName}
                   </h2>
                   <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                    <span className="inline-flex items-center rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[10px] font-black px-1.5 py-0.5 leading-none shadow-sm">
-                      Nv.{player.level}
-                    </span>
-                    <span
-                      className={cn(
-                        'inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums leading-none border',
-                        hudState.rank === 1
-                          ? 'bg-amber-400/20 text-amber-200 border-amber-300/45'
-                          : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35'
-                      )}
-                    >
-                      #{hudState.rank}/{hudState.totalRacers}
-                    </span>
-                    {player.turma && (
-                      <span className="hidden lg:inline-flex items-center rounded-md bg-white/[0.06] border border-white/10 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 leading-none truncate max-w-[92px]">
-                        {player.turma}
-                      </span>
+                    {player.isStaffSpectator ? (
+                      <>
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-400/20 border border-amber-300/45 text-amber-200 text-[10px] font-black px-1.5 py-0.5 leading-none">
+                          <Eye size={10} aria-hidden="true" />
+                          Docente / Espectador
+                        </span>
+                        {hudState.spectatingId && (
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums leading-none border',
+                              hudState.spectatingRank === 1
+                                ? 'bg-amber-400/20 text-amber-200 border-amber-300/45'
+                                : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35'
+                            )}
+                          >
+                            #{hudState.spectatingRank}/{hudState.totalRacers}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[10px] font-black px-1.5 py-0.5 leading-none shadow-sm">
+                          Nv.{player.level}
+                        </span>
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums leading-none border',
+                            hudState.rank === 1
+                              ? 'bg-amber-400/20 text-amber-200 border-amber-300/45'
+                              : 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35'
+                          )}
+                        >
+                          #{hudState.rank}/{hudState.totalRacers}
+                        </span>
+                        {player.turma && (
+                          <span className="hidden lg:inline-flex items-center rounded-md bg-white/[0.06] border border-white/10 px-1.5 py-0.5 text-[10px] font-bold text-slate-300 leading-none truncate max-w-[92px]">
+                            {player.turma}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -4078,6 +4933,21 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                 ) : null}
               </div>
 
+              {player.isStaffSpectator && hudState.spectatingName && (
+                <div className="hidden md:flex items-center justify-between gap-1.5 mb-1.5 text-[10px] font-bold text-amber-200/95">
+                  <span className="flex items-center gap-1.5 min-w-0 truncate">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ background: hudState.spectatingTurretColor }}
+                    />
+                    <span className="truncate">{hudState.spectatingName}</span>
+                  </span>
+                  <span className="text-[9px] font-black text-amber-300 shrink-0">
+                    Nv.{hudState.spectatingLevel}
+                  </span>
+                </div>
+              )}
+
               {/* 3-Metric Telemetry Grid */}
               <dl className="grid grid-cols-3 gap-1 md:gap-1.5">
                 <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-1.5 py-1 md:px-2.5 md:py-1.5 min-w-0">
@@ -4085,7 +4955,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                     Massa
                   </dt>
                   <dd className="mt-0.5 text-xs min-[400px]:text-sm font-black text-cyan-300 tabular-nums leading-tight truncate">
-                    {hudState.mass}
+                    {player.isStaffSpectator && hudState.spectatingId ? hudState.spectatingMass : hudState.mass}
                   </dd>
                 </div>
                 <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-1.5 py-1 md:px-2.5 md:py-1.5 min-w-0">
@@ -4093,7 +4963,10 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                     Largura
                   </dt>
                   <dd className="mt-0.5 text-xs min-[400px]:text-sm font-black text-violet-300 tabular-nums leading-tight truncate">
-                    {hudState.widthScale.toFixed(1)}×
+                    {(player.isStaffSpectator && hudState.spectatingId
+                      ? hudState.spectatingWidthScale
+                      : hudState.widthScale
+                    ).toFixed(1)}×
                   </dd>
                 </div>
                 <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-1.5 py-1 md:px-2.5 md:py-1.5 min-w-0">
@@ -4102,7 +4975,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                   </dt>
                   <dd className="mt-0.5 text-xs min-[400px]:text-sm font-black text-rose-300 tabular-nums leading-tight flex items-center gap-1 truncate">
                     <Swords size={11} aria-hidden="true" className="shrink-0" />
-                    <span>{hudState.kills}</span>
+                    <span>
+                      {player.isStaffSpectator && hudState.spectatingId ? hudState.spectatingKills : hudState.kills}
+                    </span>
                   </dd>
                 </div>
               </dl>
@@ -4115,8 +4990,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                   <div
                     key={kf.id}
                     className={cn(
-                      'rounded-xl bg-slate-950/78 backdrop-blur-xl border border-white/10 px-2 py-1 md:px-2.5 md:py-1.5 text-[10px] font-bold text-slate-100 w-full truncate shadow-lg',
-                      idx >= 2 && 'hidden md:block'
+                      'rounded-xl bg-slate-950/88 border border-white/10 px-2 py-1 md:px-2.5 md:py-1.5 text-[10px] font-bold text-slate-100 w-full truncate shadow-lg',
+                      idx >= 2 && 'hidden [@media(min-width:768px)_and_(min-height:521px)]:block'
                     )}
                     style={{ borderLeft: `3px solid ${kf.color}` }}
                   >
@@ -4136,11 +5011,11 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           >
             <div
               className={cn(
-                'relative overflow-hidden rounded-2xl bg-slate-950/88 backdrop-blur-2xl border px-4 py-2 shadow-2xl transition-colors duration-300',
+                'relative overflow-hidden rounded-2xl bg-slate-950/92 border px-4 py-2 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-1.5 shadow-2xl transition-colors duration-300',
                 clockAccentBorder
               )}
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 [@media(max-height:520px)]:gap-2">
                 <span className="hidden lg:inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] border border-white/10 px-2.5 py-1 text-[11px] font-black text-slate-100 shrink-0">
                   <span aria-hidden="true">{modeMeta.emoji}</span>
                   <span>{modeMeta.name}</span>
@@ -4156,7 +5031,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                       isFinalCountdown ? 'text-rose-300' : isWarningCountdown ? 'text-amber-300' : 'text-cyan-300'
                     )}
                   />
-                  <span className={cn('text-2xl font-black tracking-[0.06em] tabular-nums leading-none', clockTextClass)}>
+                  <span className={cn('text-2xl [@media(max-height:520px)]:text-lg font-black tracking-[0.06em] tabular-nums leading-none', clockTextClass)}>
                     {formatTimer(clockSeconds)}
                   </span>
                 </div>
@@ -4183,8 +5058,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           </div>
 
           {/* RIGHT COLUMN (Mobile Row 2 Right | Desktop Col 3 Row 1): Leaderboard + Minimap */}
-          <div className="col-start-2 row-start-2 md:col-start-3 md:row-start-1 md:justify-self-end flex flex-col items-end gap-2 md:gap-2.5 min-w-0">
-            <div className="pointer-events-auto w-[158px] min-[390px]:w-[178px] min-[430px]:w-[194px] md:w-full rounded-2xl bg-slate-950/84 backdrop-blur-2xl border border-white/15 p-2 md:p-3 shadow-[0_18px_42px_-12px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.14)] space-y-1.5">
+          <div className="col-start-2 row-start-2 md:col-start-3 md:row-start-1 md:justify-self-end flex flex-col items-end gap-2 md:gap-2.5 [@media(max-height:520px)]:gap-1.5 min-w-0">
+            <div className="pointer-events-auto w-[158px] min-[390px]:w-[178px] min-[430px]:w-[194px] md:w-full rounded-2xl bg-slate-950/90 border border-white/15 p-2 md:p-3 [@media(max-height:520px)]:p-2 shadow-[0_18px_42px_-12px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.14)] space-y-1.5 [@media(max-height:520px)]:space-y-1">
               <div className="flex items-center justify-between gap-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
                 <span className="flex items-center gap-1 min-w-0 truncate">
                   <Crown size={12} className="text-amber-300 shrink-0" aria-hidden="true" />
@@ -4201,7 +5076,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                     onClick={() => setMobileLeaderboardExpanded(v => !v)}
                     aria-expanded={mobileLeaderboardExpanded}
                     aria-label={mobileLeaderboardExpanded ? 'Mostrar menos posições no ranking' : 'Expandir ranking completo'}
-                    className="relative md:hidden w-7 h-7 -my-1 -mr-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-slate-200 flex items-center justify-center cursor-pointer transition after:content-[''] after:absolute after:-inset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                    className="relative flex [@media(min-width:768px)_and_(min-height:521px)]:hidden w-7 h-7 -my-1 -mr-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-slate-200 items-center justify-center cursor-pointer transition after:content-[''] after:absolute after:-inset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
                   >
                     {mobileLeaderboardExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                   </button>
@@ -4209,43 +5084,84 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               </div>
 
               <div className="space-y-1">
-                {leaderboard.map((entry, idx) => (
-                  <div
-                    key={entry.id}
-                    className={cn(
-                      'items-center justify-between gap-1.5 md:gap-2 rounded-lg px-1.5 py-0.5 md:px-2 md:py-1 text-[11px]',
-                      idx >= 3 && !mobileLeaderboardExpanded ? 'hidden md:flex' : 'flex',
-                      entry.isLocal
-                        ? 'bg-cyan-500/20 border border-cyan-400/40 text-white font-black'
-                        : 'text-slate-200'
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="w-3.5 md:w-4 text-[10px] font-black text-slate-400 tabular-nums shrink-0">
-                        {idx === 0 ? '👑' : `${idx + 1}.`}
-                      </span>
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ background: entry.turretColor }}
-                      />
-                      <span className="truncate">{entry.name}</span>
-                      <span className="hidden md:inline text-[9px] font-black text-amber-300/90 shrink-0">
-                        Nv.{entry.level}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 md:gap-1.5 shrink-0 tabular-nums text-[10px]">
-                      <span
+                {leaderboard.map((entry, idx) => {
+                  const isFollowed = isSpectating && entry.id === hudState.spectatingId
+                  const canSelectEntry = isSpectating && !entry.isLocal && entry.alive
+                  const rowContent = (
+                    <>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-3.5 md:w-4 text-[10px] font-black text-slate-400 tabular-nums shrink-0">
+                          {idx === 0 ? '👑' : `${idx + 1}.`}
+                        </span>
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ background: entry.turretColor }}
+                        />
+                        <span className="truncate">{entry.name}</span>
+                        <span className="hidden md:inline text-[9px] font-black text-amber-300/90 shrink-0">
+                          Nv.{entry.level}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 md:gap-1.5 shrink-0 tabular-nums text-[10px]">
+                        {isFollowed && (
+                          <Eye size={11} aria-hidden="true" className="text-amber-300 shrink-0" />
+                        )}
+                        <span
+                          className={cn(
+                            'text-rose-300 font-bold',
+                            mobileLeaderboardExpanded ? 'inline' : 'hidden md:inline'
+                          )}
+                        >
+                          {entry.kills}⚔
+                        </span>
+                        <span className="font-black text-cyan-200">{entry.mass}</span>
+                      </div>
+                    </>
+                  )
+
+                  if (isSpectating && !entry.isLocal) {
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        disabled={!canSelectEntry}
+                        aria-pressed={isFollowed}
+                        aria-label={`Acompanhar ${entry.name}`}
+                        onClick={() => canSelectEntry && selectSpectateTarget(entry.id)}
                         className={cn(
-                          'text-rose-300 font-bold',
-                          mobileLeaderboardExpanded ? 'inline' : 'hidden md:inline'
+                          'w-full min-h-[28px] [@media(max-height:520px)]:min-h-[22px] items-center justify-between gap-1.5 md:gap-2 rounded-lg px-1.5 py-0.5 md:px-2 md:py-1 [@media(max-height:520px)]:py-0.5 text-[11px] text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-300',
+                          idx >= 3 && !mobileLeaderboardExpanded
+                            ? 'hidden [@media(min-width:768px)_and_(min-height:521px)]:flex'
+                            : 'flex',
+                          isFollowed
+                            ? 'bg-amber-400/20 border border-amber-300/50 text-white font-black shadow-[0_0_16px_rgba(251,191,36,0.2)]'
+                            : canSelectEntry
+                              ? 'text-slate-200 hover:bg-white/[0.1] border border-transparent cursor-pointer'
+                              : 'text-slate-500 opacity-55 border border-transparent cursor-not-allowed'
                         )}
                       >
-                        {entry.kills}⚔
-                      </span>
-                      <span className="font-black text-cyan-200">{entry.mass}</span>
+                        {rowContent}
+                      </button>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={entry.id}
+                      className={cn(
+                        'items-center justify-between gap-1.5 md:gap-2 rounded-lg px-1.5 py-0.5 md:px-2 md:py-1 [@media(max-height:520px)]:py-0.5 text-[11px]',
+                        idx >= 3 && !mobileLeaderboardExpanded
+                          ? 'hidden [@media(min-width:768px)_and_(min-height:521px)]:flex'
+                          : 'flex',
+                        entry.isLocal
+                          ? 'bg-cyan-500/20 border border-cyan-400/40 text-white font-black'
+                          : 'text-slate-200'
+                      )}
+                    >
+                      {rowContent}
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
 
               {teamBoard.length > 0 && (
@@ -4267,13 +5183,31 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             </div>
 
             {/* Circular Radar Minimap (single mounted canvas across all viewports) */}
-            <div className="relative rounded-full p-1 bg-slate-950/84 backdrop-blur-xl border border-white/15 shadow-[0_12px_28px_-8px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.12)]">
+            <div
+              className={cn(
+                'relative rounded-full p-1 bg-slate-950/90 border transition-all duration-300',
+                hudState.goldenPinataActive
+                  ? 'border-amber-300/95 shadow-[0_0_26px_rgba(250,204,21,0.68),0_12px_28px_-8px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(254,240,138,0.45)]'
+                  : 'border-white/15 shadow-[0_12px_28px_-8px_rgba(2,6,23,0.9),inset_0_1px_0_rgba(255,255,255,0.12)]'
+              )}
+            >
+              {hudState.goldenPinataActive && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-0.5 rounded-full border border-amber-300/80 animate-pulse"
+                />
+              )}
               <canvas
                 ref={miniCanvasRef}
                 width={104}
                 height={104}
-                className="block rounded-full w-[76px] h-[76px] min-[400px]:w-[84px] min-[400px]:h-[84px] md:w-[104px] md:h-[104px]"
+                className="relative block rounded-full w-[76px] h-[76px] min-[400px]:w-[84px] min-[400px]:h-[84px] md:w-[104px] md:h-[104px] [@media(max-height:520px)]:w-[72px] [@media(max-height:520px)]:h-[72px]"
               />
+              {hudState.goldenPinataActive && (
+                <span className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 z-10 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 px-1.5 py-[1px] text-[8px] font-black uppercase tracking-wider text-slate-950 shadow-[0_0_12px_rgba(250,204,21,0.9)] animate-pulse">
+                  👑 CHEFÃO {hudState.goldenPinataHp}/{hudState.goldenPinataMaxHp}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -4287,7 +5221,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.22 }}
-            className="pointer-events-none fixed bottom-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+0.85rem))] left-1/2 -translate-x-1/2 z-20 rounded-full bg-slate-950/80 border border-cyan-400/35 px-3.5 py-1.5 text-[11px] font-bold text-cyan-100 backdrop-blur-md shadow-[0_8px_24px_rgba(2,6,23,0.75)] whitespace-nowrap"
+            className="pointer-events-none fixed bottom-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+0.85rem))] left-1/2 -translate-x-1/2 z-20 rounded-full bg-slate-950/90 border border-cyan-400/35 px-3.5 py-1.5 text-[11px] font-bold text-cyan-100 shadow-[0_8px_24px_rgba(2,6,23,0.75)] whitespace-nowrap"
           >
             👆 Toque ou deslize na tela para guiar
           </motion.div>
@@ -4296,7 +5230,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
       {/* Bottom-Right: Strategic Turbo Button with 6s Cooldown Ring */}
       {!player.isStaffSpectator && !matchFinished && !introCountdownActive && (
-        <div className="fixed bottom-[max(1rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] right-[max(1rem,env(safe-area-inset-right,0px))] md:bottom-5 md:right-5 z-30 flex items-end gap-3">
+        <div className="fixed bottom-[max(1rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] right-[max(1rem,env(safe-area-inset-right,0px))] md:bottom-5 md:right-[max(1.25rem,env(safe-area-inset-right,0px))] [@media(max-height:520px)]:bottom-[max(0.65rem,env(safe-area-inset-bottom,0px))] z-30 flex items-end gap-3">
           <button
             type="button"
             aria-label={
@@ -4339,7 +5273,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               }
             }}
             className={cn(
-              'relative w-20 h-20 rounded-full flex flex-col items-center justify-center shadow-2xl cursor-pointer touch-none select-none transition-transform active:scale-95',
+              'relative w-20 h-20 [@media(max-height:520px)]:w-16 [@media(max-height:520px)]:h-16 rounded-full flex flex-col items-center justify-center shadow-2xl cursor-pointer touch-none select-none transition-transform active:scale-95',
               turboOverheated && hudState.activePower !== 'turbo'
                 ? 'bg-slate-900/90 border border-rose-400/50 cursor-not-allowed opacity-85'
                 : hudState.isBoosting
@@ -4380,26 +5314,181 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         </div>
       )}
 
-      {/* Spectator / Staff Camera Chip */}
-      {(player.isStaffSpectator || (!hudState.alive && !matchFinished)) && (
-        <div className="fixed bottom-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-slate-950/90 border border-amber-400/45 px-4 py-2 text-xs font-black text-amber-200 shadow-xl whitespace-nowrap max-w-[calc(100vw-2rem)]">
-          <span className="truncate">👁️ Acompanhando: {hudState.spectatingName || 'Arena ao Vivo'}</span>
-          {survivalEliminatedRank !== null && !player.isStaffSpectator && (
+      {/* Spectator / Staff Camera Switcher Bar */}
+      {isSpectating && !introCountdownActive && (
+        <div
+          ref={spectateBarRef}
+          onPointerDown={e => e.stopPropagation()}
+          className="fixed bottom-[max(1.25rem,calc(env(safe-area-inset-bottom,0px)+0.65rem))] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center max-w-[calc(100vw-1.5rem)]"
+        >
+          <AnimatePresence>
+            {spectateMenuOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                transition={{ duration: 0.16 }}
+                className="mb-2.5 w-[min(23rem,calc(100vw-1.5rem))] rounded-2xl bg-slate-950/95 backdrop-blur-2xl border border-amber-400/40 shadow-[0_20px_50px_-10px_rgba(2,6,23,0.95)] overflow-hidden"
+              >
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/10">
+                  <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-200">
+                    <Eye size={13} aria-hidden="true" className="text-amber-300" />
+                    <span>Selecionar jogador</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-300 tabular-nums">
+                    {aliveSpectatePlayers.length} ativos
+                  </span>
+                </div>
+
+                <div
+                  role="listbox"
+                  aria-label="Jogadores disponíveis para acompanhar"
+                  className="max-h-[min(50dvh,20rem)] overflow-y-auto p-1.5 space-y-1"
+                >
+                  {spectatePlayers.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-xs font-semibold text-slate-400">
+                      Aguardando jogadores na arena...
+                    </div>
+                  ) : (
+                    spectatePlayers.map((entry, idx) => {
+                      const isFollowed = entry.id === hudState.spectatingId
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isFollowed}
+                          disabled={!entry.alive}
+                          onClick={() => entry.alive && selectSpectateTarget(entry.id)}
+                          className={cn(
+                            'w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-300',
+                            isFollowed
+                              ? 'bg-amber-400/20 border border-amber-300/55 text-white'
+                              : entry.alive
+                                ? 'hover:bg-white/[0.08] border border-transparent text-slate-100 cursor-pointer'
+                                : 'opacity-45 border border-transparent text-slate-400 cursor-not-allowed'
+                          )}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <span className="w-5 text-[10px] font-black text-slate-400 tabular-nums shrink-0">
+                              #{idx + 1}
+                            </span>
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ background: entry.turretColor }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-xs font-black truncate">{entry.name}</span>
+                                <span
+                                  className={cn(
+                                    'inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-black uppercase leading-none shrink-0',
+                                    entry.isBot
+                                      ? 'bg-slate-800 text-slate-300 border border-white/10'
+                                      : 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/35'
+                                  )}
+                                >
+                                  {entry.isBot ? (
+                                    <Bot size={9} aria-hidden="true" />
+                                  ) : (
+                                    <User size={9} aria-hidden="true" />
+                                  )}
+                                  {entry.isBot ? 'Bot' : 'Aluno'}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-400 tabular-nums">
+                                <span>Nv.{entry.level}</span>
+                                {entry.turma && <span className="truncate max-w-[110px]">{entry.turma}</span>}
+                                {!entry.alive && (
+                                  <span className="text-rose-300 font-bold">
+                                    {room.mode === 'sobrevivencia' ? 'Eliminado' : 'Renascendo...'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 tabular-nums text-[11px]">
+                            <span className="text-rose-300 font-bold">{entry.kills}⚔</span>
+                            <span className="font-black text-cyan-200">{entry.mass}</span>
+                            {isFollowed && (
+                              <Check size={14} aria-hidden="true" className="text-amber-300 shrink-0" />
+                            )}
+                          </div>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="flex items-center gap-1 rounded-full bg-slate-950/94 border border-amber-400/45 p-1 text-xs font-black text-amber-200 shadow-2xl max-w-full">
             <button
               type="button"
-              onClick={() =>
-                void finalizeMatch({
-                  isWinner: false,
-                  finalRank: survivalEliminatedRank,
-                  closeRoom: false,
-                  reason: 'survival_end',
-                })
-              }
-              className="rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 px-2.5 py-0.5 text-[10px] font-black cursor-pointer shrink-0"
+              disabled={aliveSpectatePlayers.length <= 1}
+              onClick={() => cycleSpectateTarget(-1)}
+              aria-label="Acompanhar jogador anterior"
+              title="Jogador anterior (seta esquerda)"
+              className="w-9 h-9 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:h-11 rounded-full flex items-center justify-center text-amber-200 hover:bg-amber-400/20 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-300"
             >
-              Ver Resultado
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
-          )}
+
+            <button
+              ref={spectateTriggerRef}
+              type="button"
+              aria-expanded={spectateMenuOpen}
+              aria-haspopup="listbox"
+              aria-label={`Acompanhando: ${hudState.spectatingName || 'Arena ao Vivo'} — selecionar outro jogador`}
+              onClick={() => setSpectateMenuOpen(v => !v)}
+              className="min-h-[36px] [@media(pointer:coarse)]:min-h-[44px] flex items-center gap-1.5 rounded-full px-2.5 py-1 hover:bg-amber-400/15 cursor-pointer transition min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-300"
+            >
+              <Eye size={14} aria-hidden="true" className="text-amber-300 shrink-0" />
+              <span className="truncate">
+                Acompanhando: {hudState.spectatingName || 'Arena ao Vivo'}
+              </span>
+              {hudState.spectatingId && (
+                <span className="hidden sm:inline-flex items-center rounded-full bg-amber-400/20 border border-amber-300/35 px-1.5 py-0.5 text-[10px] font-black text-amber-100 tabular-nums shrink-0">
+                  #{hudState.spectatingRank}/{hudState.totalRacers}
+                </span>
+              )}
+              {spectateMenuOpen ? (
+                <ChevronDown size={14} aria-hidden="true" className="text-amber-300 shrink-0" />
+              ) : (
+                <ChevronUp size={14} aria-hidden="true" className="text-amber-300 shrink-0" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={aliveSpectatePlayers.length <= 1}
+              onClick={() => cycleSpectateTarget(1)}
+              aria-label="Acompanhar próximo jogador"
+              title="Próximo jogador (seta direita)"
+              className="w-9 h-9 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:h-11 rounded-full flex items-center justify-center text-amber-200 hover:bg-amber-400/20 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-300"
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+
+            {survivalEliminatedRank !== null && !player.isStaffSpectator && (
+              <button
+                type="button"
+                onClick={() =>
+                  void finalizeMatch({
+                    isWinner: false,
+                    finalRank: survivalEliminatedRank,
+                    closeRoom: false,
+                    reason: 'survival_end',
+                  })
+                }
+                className="rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 px-3 py-1.5 text-[11px] font-black cursor-pointer shrink-0 mr-1"
+              >
+                Ver Resultado
+              </button>
+            )}
+          </div>
         </div>
       )}
 

@@ -37,8 +37,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}))
     const cfg = await getImpactoPlayConfig()
-    const snakeRules = (cfg as any).snakeRules
-    if (snakeRules?.enabled === false && !actor.isStaff) {
+    if (!cfg.rules.snakeEnabled && !actor.isStaff) {
       return NextResponse.json(
         { error: 'O jogo IMPACTO - Snake está temporariamente desativado pela coordenação.' },
         { status: 403 }
@@ -141,11 +140,32 @@ export async function POST(request: Request) {
           { status: 403 }
         )
       }
+      if (
+        !actor.isStaff &&
+        !code &&
+        !room.room_config?.invitedPlayerId &&
+        !cfg.rules.snakeAllowedModes.includes((room.mode || 'arena_global') as SnakeGameMode)
+      ) {
+        return NextResponse.json(
+          { error: 'Este modo do IMPACTO - Snake está temporariamente desativado pela coordenação.' },
+          { status: 403 }
+        )
+      }
     }
 
     if (!room) {
       const modeCfg = SNAKE_MODES.find(m => m.id === requestedMode) || SNAKE_MODES[0]
+      if (!actor.isStaff && !cfg.rules.snakeAllowedModes.includes(modeCfg.id)) {
+        return NextResponse.json(
+          { error: `O modo "${modeCfg.name}" está temporariamente desativado pela coordenação.` },
+          { status: 403 }
+        )
+      }
       const newCode = String(Math.floor(100000 + Math.random() * 900000))
+      const botsEnabled = actor.isStaff || cfg.rules.snakeBotsEnabled !== false
+      const defaultBotCount =
+        modeCfg.id === 'duelo_1v1' ? 1 : cfg.rules.snakeDefaultBotCount ?? 10
+      const powersAllowed = actor.isStaff || cfg.rules.snakePowersEnabled !== false
       const insertRow = {
         code: newCode,
         host_player_id: actor.playerId,
@@ -156,9 +176,14 @@ export async function POST(request: Request) {
         turma_nome: actor.turma || '',
         serie_nome: actor.serie || '',
         is_private: false,
-        allow_bots: snakeRules?.botsEnabled !== false,
+        allow_bots: botsEnabled && defaultBotCount > 0,
         max_players: modeCfg.id === 'duelo_1v1' ? 2 : modeCfg.maxPlayers || 20,
-        duration_seconds: modeCfg.defaultDurationSec,
+        duration_seconds: cfg.rules.snakeDefaultDurationSec || modeCfg.defaultDurationSec,
+        allowed_powers: powersAllowed
+          ? actor.isStaff
+            ? null
+            : cfg.rules.snakeAllowedPowers
+          : [],
         status: 'playing',
         started_at: new Date().toISOString(),
       }
@@ -178,9 +203,15 @@ export async function POST(request: Request) {
               created_at: new Date().toISOString(),
               virtual: true,
             }
-      const initialBotDifficulty = requestedDifficulty ?? DEFAULT_SNAKE_BOT_DIFFICULTY
+      const initialBotDifficulty =
+        requestedDifficulty ?? cfg.rules.snakeDefaultBotDifficulty ?? DEFAULT_SNAKE_BOT_DIFFICULTY
       const quickRoomConfig: Partial<SnakeRoomConfig> = {
+        startingMass: cfg.rules.snakeDefaultStartingMass || 160,
+        botCount: botsEnabled ? defaultBotCount : 0,
         botDifficulty: initialBotDifficulty,
+        powersEnabled: powersAllowed,
+        minesEnabled: cfg.rules.snakeMinesEnabledByDefault !== false,
+        allowedPowers: powersAllowed ? cfg.rules.snakeAllowedPowers : [],
         ...(modeCfg.id === 'batalha_turmas' && actor.turma ? { allowedTurmas: [actor.turma] } : {}),
       }
       room = { ...room, room_config: quickRoomConfig }
@@ -277,6 +308,13 @@ export async function POST(request: Request) {
       lobbyState,
       sessionToken,
       team,
+      snakeRuntimeRules: {
+        powerDurationMs: cfg.rules.snakePowerDurationMs,
+        powerBannerDurationMs: cfg.rules.snakePowerBannerDurationMs,
+        weathersEnabled: cfg.rules.snakeWeathersEnabled,
+        powersEnabled: cfg.rules.snakePowersEnabled,
+        allowedPowers: cfg.rules.snakeAllowedPowers,
+      },
       cosmetics: cosmeticsRes.cosmetics,
       unlockedCosmetics: cosmeticsRes.unlockedCosmetics,
       player: {

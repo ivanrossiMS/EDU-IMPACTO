@@ -259,6 +259,7 @@ export default function LiveRoomPage() {
   const timeoutFeedbackDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevRevealKeyRef = useRef<string>('')
   const prevTickSecRef = useRef<number>(-1)
+  const realtimeSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [completedIntroKey, setCompletedIntroKey] = useState<string | null>(null)
 
   const fetchRoomState = useCallback(async () => {
@@ -416,6 +417,13 @@ export default function LiveRoomPage() {
 
   useEffect(() => {
     fetchRoomState()
+    const scheduleFetch = () => {
+      if (realtimeSyncTimerRef.current) clearTimeout(realtimeSyncTimerRef.current)
+      realtimeSyncTimerRef.current = setTimeout(() => {
+        if (!document.hidden) void fetchRoomState()
+      }, 350)
+    }
+
     const ch = supabase
       .channel(`play_room_${roomId}`)
       .on(
@@ -430,24 +438,35 @@ export default function LiveRoomPage() {
             }
             return
           }
-          void fetchRoomState()
+          scheduleFetch()
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'play_live_players', filter: `room_id=eq.${roomId}` },
         () => {
-          void fetchRoomState()
+          scheduleFetch()
         }
       )
       .subscribe()
 
     const poll = setInterval(() => {
-      void fetchRoomState()
-    }, 3000)
+      if (!document.hidden) {
+        void fetchRoomState()
+      }
+    }, 6000)
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        void fetchRoomState()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
 
     return () => {
+      if (realtimeSyncTimerRef.current) clearTimeout(realtimeSyncTimerRef.current)
       clearInterval(poll)
+      document.removeEventListener('visibilitychange', onVisibility)
       void supabase.removeChannel(ch)
     }
   }, [roomId, fetchRoomState])
@@ -673,8 +692,9 @@ export default function LiveRoomPage() {
     if (isClockPaused) return
 
     timerRef.current = setInterval(() => {
-      setTimeLeft(computeNowRemaining())
-    }, 400)
+      const next = computeNowRemaining()
+      setTimeLeft(prev => (prev === next ? prev : next))
+    }, 1000)
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
@@ -1409,8 +1429,9 @@ export default function LiveRoomPage() {
             resolvedTeamSummary.winningTeam === (meRowFinished.team || 'A')
           : !resolvedIsDraw && resolvedWinners.some(w => w.playerId === myPlayerId))
     )
+    const isClassroomHost = room.mode === 'classroom' && isHost
     const canClaimArenaCrate = Boolean(
-      !isHost && !isStaffViewer && meRowFinished && !meRowFinished.has_forfeit && roomCrateEligible
+      !isClassroomHost && !isStaffViewer && meRowFinished && !meRowFinished.has_forfeit && roomCrateEligible
     )
     return (
       <div className="min-h-screen flex items-center justify-center p-4 sm:p-8">
@@ -1446,7 +1467,7 @@ export default function LiveRoomPage() {
                 setShowCrateModal(true)
               }
             }
-            if (!isHost && !isStaffViewer && latest && initial !== null && latest.level > initial) {
+            if (!isClassroomHost && !isStaffViewer && latest && initial !== null && latest.level > initial) {
               triggerLevelUpCinematic({
                 playerId: myPlayerId,
                 oldLevel: initial,
@@ -1471,7 +1492,7 @@ export default function LiveRoomPage() {
             onClose={handleCloseCrate}
           />
         )}
-        {!isHost &&
+        {!isClassroomHost &&
           !isStaffViewer &&
           !isClassroomRoom &&
           passiveState.pirateTreasureStatus === 'unlocked' &&
@@ -1495,7 +1516,7 @@ export default function LiveRoomPage() {
               🏆 Arena Finalizada
             </span>
             <div className="flex items-center gap-2 flex-wrap justify-end">
-              {!isHost &&
+              {!isClassroomHost &&
                 !isStaffViewer &&
                 !isClassroomRoom &&
                 passiveState.pirateTreasureStatus === 'unlocked' &&
@@ -1518,7 +1539,7 @@ export default function LiveRoomPage() {
                   <Gift size={12} className="text-amber-300" /> Caixa da Arena
                 </button>
               )}
-              {!isHost &&
+              {!isClassroomHost &&
                 !isStaffViewer &&
                 meRowFinished &&
                 !meRowFinished.has_forfeit &&

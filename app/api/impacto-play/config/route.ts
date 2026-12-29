@@ -82,9 +82,11 @@ export async function PUT(request: Request) {
     const preview = buildAdjustedRewardsPreview(saved)
     const eventStatus = getBoostEventStatus(saved)
 
+    const snakeXpPct = saved.modes.snake?.xpAdjustPct ?? 0
+    const snakeCoinsPct = saved.modes.snake?.coinsAdjustPct ?? 0
     const auditSummary = isReset
-      ? 'Restaurou todas as configurações do Impacto Play para o padrão de fábrica.'
-      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)} • Caixas/partida: ${saved.rewardCrateChancePct}% • Poderes/partida: máx ${saved.rules.maxPowersPerMatch} • Stickers: máx ${saved.rules.maxEquippedStickers} • Passivos: ${saved.rules.passivePowersEnabled ? `ON (máx ${saved.rules.maxActivePassivePowers})` : 'OFF'} • Animação poderes: ${(saved.rules.powerAnimationDurationMs / 1000).toFixed(1).replace('.0', '')}s • Animação passivos: ${(saved.rules.passiveAnimationDurationMs / 1000).toFixed(1).replace('.0', '')}s • IA: ${saved.aiBehavior.languageStyle}/${saved.aiBehavior.gradeAdaptationMode}${
+      ? 'Restaurou todas as configurações do Impacto Play (Quiz & Snake) para o padrão de fábrica.'
+      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja Capivaras: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)} • Loja Snake: ${formatAdjustmentLabel(saved.rules.snakeShopPriceAdjustPct)} • Snake (${saved.rules.snakeEnabled ? 'ON' : 'OFF'}, modos ${saved.rules.snakeAllowedModes.length}/7, poderes ${saved.rules.snakePowersEnabled ? saved.rules.snakeAllowedPowers.length : 0}/19, XP ${snakeXpPct >= 0 ? `+${snakeXpPct}%` : `${snakeXpPct}%`}, 🪙 ${snakeCoinsPct >= 0 ? `+${snakeCoinsPct}%` : `${snakeCoinsPct}%`}) • Caixas/partida: ${saved.rewardCrateChancePct}% • Poderes Quiz: máx ${saved.rules.maxPowersPerMatch} • Stickers: máx ${saved.rules.maxEquippedStickers} • Passivos: ${saved.rules.passivePowersEnabled ? `ON (máx ${saved.rules.maxActivePassivePowers})` : 'OFF'} • IA: ${saved.aiBehavior.languageStyle}/${saved.aiBehavior.gradeAdaptationMode}${
           saved.event.enabled ? ` • Evento: ${saved.event.name}` : ''
         }`
 
@@ -97,6 +99,17 @@ export async function PUT(request: Request) {
         xpAdjustPct: saved.xpAdjustPct,
         coinsAdjustPct: saved.coinsAdjustPct,
         shopPriceAdjustPct: saved.shopPriceAdjustPct,
+        snakeModeAdjust: saved.modes.snake,
+        snakeEnabled: saved.rules.snakeEnabled,
+        snakeBotsEnabled: saved.rules.snakeBotsEnabled,
+        snakeAllowStudentCreateRoom: saved.rules.snakeAllowStudentCreateRoom,
+        snakeAllowedModesCount: saved.rules.snakeAllowedModes.length,
+        snakePowersEnabled: saved.rules.snakePowersEnabled,
+        snakeAllowedPowersCount: saved.rules.snakeAllowedPowers.length,
+        snakePowerDurationMs: saved.rules.snakePowerDurationMs,
+        snakePowerBannerDurationMs: saved.rules.snakePowerBannerDurationMs,
+        snakeShopEnabled: saved.rules.snakeShopEnabled,
+        snakeShopPriceAdjustPct: saved.rules.snakeShopPriceAdjustPct,
         rewardCrateChancePct: saved.rewardCrateChancePct,
         maxPowersPerMatch: saved.rules.maxPowersPerMatch,
         maxEquippedStickers: saved.rules.maxEquippedStickers,

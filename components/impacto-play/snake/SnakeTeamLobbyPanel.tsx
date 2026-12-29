@@ -98,21 +98,25 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
   const [copiedPin, setCopiedPin] = useState(false)
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const startedFiredRef = useRef(false)
+  const lobbyStateRef = useRef(lobbyState)
+  lobbyStateRef.current = lobbyState
+  const onMatchStartedRef = useRef(onMatchStarted)
+  onMatchStartedRef.current = onMatchStarted
 
   const handleStartReceived = useCallback(
     (nextRoom: any, nextLobby?: SnakeLobbyState | null) => {
       if (startedFiredRef.current) return
       startedFiredRef.current = true
-      const stateToRead = nextLobby || lobbyState
+      const stateToRead = nextLobby || lobbyStateRef.current
       const myEntry = stateToRead.players.find(p => p.playerId === player.playerId)
       const assignedTeam =
         myEntry?.team ||
         (nextRoom?.room_config?.teamAssignments?.[player.playerId] as SnakeTeamColor | undefined) ||
         null
       playSfx.power()
-      onMatchStarted(nextRoom, assignedTeam)
+      onMatchStartedRef.current(nextRoom, assignedTeam)
     },
-    [lobbyState, onMatchStarted, player.playerId]
+    [player.playerId]
   )
 
   const syncLobbyFromServer = useCallback(async () => {
@@ -158,7 +162,7 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
         void ch.send({
           type: 'broadcast',
           event: 'lobby_update',
-          payload: { lobbyState },
+          payload: { lobbyState: lobbyStateRef.current },
         })
       }
     })
@@ -166,15 +170,15 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
     channelRef.current = ch
 
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
       void syncLobbyFromServer()
-    }, 3000)
+    }, 3500)
 
     return () => {
       window.clearInterval(timer)
       channelRef.current = null
       void supabase.removeChannel(ch)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.id, syncLobbyFromServer, handleStartReceived])
 
   const broadcastState = (nextLobby: SnakeLobbyState) => {
@@ -205,7 +209,6 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
       }
       if (json?.lobbyState) {
         setLobbyState(json.lobbyState)
-        broadcastState(json.lobbyState)
       }
       if (json?.botDifficulty) {
         const nextDiff = normalizeSnakeBotDifficulty(json.botDifficulty)
@@ -213,8 +216,10 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
         channelRef.current?.send({
           type: 'broadcast',
           event: 'lobby_update',
-          payload: { lobbyState: json?.lobbyState || lobbyState, botDifficulty: nextDiff },
+          payload: { lobbyState: json?.lobbyState || lobbyStateRef.current, botDifficulty: nextDiff },
         })
+      } else if (json?.lobbyState) {
+        broadcastState(json.lobbyState)
       }
       if (json?.room?.status === 'playing') {
         channelRef.current?.send({

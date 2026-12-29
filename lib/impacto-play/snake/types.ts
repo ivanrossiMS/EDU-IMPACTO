@@ -502,7 +502,7 @@ export const SNAKE_POWERS: Record<SnakePowerId, SnakePowerDef> = {
     icon: '🕳️',
     name: 'Buraco Negro',
     shortName: 'Buraco Negro',
-    description: 'Gera um vórtice gravitacional intenso que suga orbes, gemas e puxa cobras rivais por 10s!',
+    description: 'Gera um vórtice gravitacional que suga orbes, gemas e puxa os pontos do corpo dos oponentes por 10s!',
     durationMs: SNAKE_POWER_DURATION_MS,
     color: '#a855f7',
     secondaryColor: '#6366f1',

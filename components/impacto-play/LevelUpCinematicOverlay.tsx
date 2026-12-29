@@ -211,6 +211,7 @@ const ParticlePhysicsCanvas: React.FC<{
   const particlesRef = useRef<Particle[]>([])
   const lastHandledBurstIdRef = useRef<number>(0)
   const rafRef = useRef<number | null>(null)
+  const wakeLoopRef = useRef<(() => void) | null>(null)
 
   const spawnBurst = useCallback((w: number, h: number, req: BurstRequest) => {
     const originX = w * req.xRatio
@@ -283,6 +284,9 @@ const ParticlePhysicsCanvas: React.FC<{
         spawnBurst(w, h, b)
       }
     }
+    if (particlesRef.current.length > 0) {
+      wakeLoopRef.current?.()
+    }
   }, [active, bursts, spawnBurst])
 
   useEffect(() => {
@@ -294,8 +298,7 @@ const ParticlePhysicsCanvas: React.FC<{
     let lastTime = performance.now()
     const tick = (now: number) => {
       if (document.hidden) {
-        lastTime = now
-        rafRef.current = requestAnimationFrame(tick)
+        rafRef.current = null
         return
       }
 
@@ -359,12 +362,38 @@ const ParticlePhysicsCanvas: React.FC<{
         ctx.restore()
       }
 
-      rafRef.current = requestAnimationFrame(tick)
+      if (particlesRef.current.length > 0) {
+        rafRef.current = requestAnimationFrame(tick)
+      } else {
+        rafRef.current = null
+      }
     }
 
-    rafRef.current = requestAnimationFrame(tick)
+    const wakeLoop = () => {
+      if (!document.hidden && particlesRef.current.length > 0 && rafRef.current === null) {
+        lastTime = performance.now()
+        rafRef.current = requestAnimationFrame(tick)
+      }
+    }
+    wakeLoopRef.current = wakeLoop
+
+    const onVisibility = () => {
+      if (!document.hidden && particlesRef.current.length > 0) {
+        wakeLoop()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    if (particlesRef.current.length > 0) {
+      rafRef.current = requestAnimationFrame(tick)
+    }
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      wakeLoopRef.current = null
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
     }
   }, [active])
 
@@ -633,7 +662,7 @@ export const LevelUpCinematicOverlay: React.FC = () => {
               initial={{ opacity: 0, scale: 0.55, rotate: 0 }}
               animate={{ opacity: [0, 0.8, 0.42], scale: 1.45, rotate: 64 }}
               transition={{ duration: 3.4, ease: 'easeOut' }}
-              className="absolute w-[150vmax] h-[150vmax] pointer-events-none"
+              className="absolute w-[min(140vmax,1100px)] h-[min(140vmax,1100px)] pointer-events-none"
               style={{
                 background: `repeating-conic-gradient(from 0deg, ${theme.accentHex}34 0deg 7deg, transparent 7deg 22deg)`,
                 maskImage: 'radial-gradient(circle, black 10%, transparent 66%)',
@@ -686,7 +715,7 @@ export const LevelUpCinematicOverlay: React.FC = () => {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 1.25 }}
                 transition={{ duration: 0.25 }}
-                className="relative z-30 w-full max-w-md rounded-3xl bg-slate-950/90 border border-white/20 p-6 sm:p-7 text-center space-y-4 backdrop-blur-2xl shadow-[0_0_80px_rgba(34,211,238,0.28)]"
+                className="relative z-30 w-full max-w-md rounded-3xl bg-slate-950/94 border border-white/20 p-6 sm:p-7 text-center space-y-4 shadow-[0_0_80px_rgba(34,211,238,0.28)]"
               >
                 <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-400/45 text-[11px] font-black uppercase tracking-[0.22em] text-cyan-200">
                   <Zap size={13} className="text-amber-300" aria-hidden="true" />
@@ -727,7 +756,7 @@ export const LevelUpCinematicOverlay: React.FC = () => {
                     : { type: 'spring', stiffness: 260, damping: 18 }
                 }
                 style={reducedMotion ? undefined : { rotateX, rotateY, transformPerspective: 1100 }}
-                className="play-power-sheen relative z-30 w-full max-w-xl rounded-[2.2rem] sm:rounded-[2.6rem] border-2 bg-slate-950/88 p-5 sm:p-8 text-center space-y-5 backdrop-blur-2xl overflow-hidden"
+                className="play-power-sheen relative z-30 w-full max-w-xl rounded-[2.2rem] sm:rounded-[2.6rem] border-2 bg-slate-950/92 p-5 sm:p-8 text-center space-y-5 overflow-hidden"
               >
                 {/* Dynamic glowing border & subtle top sheen */}
                 <div

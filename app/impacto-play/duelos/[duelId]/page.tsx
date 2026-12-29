@@ -180,6 +180,8 @@ function TurnDuelGameInner() {
   const [qIdx, setQIdx] = useState(0)
   const [questionDuration, setQuestionDuration] = useState(TIME_PER_QUESTION)
   const [timeLeft, setTimeLeft] = useState(TIME_PER_QUESTION)
+  const timeLeftRef = useRef(timeLeft)
+  timeLeftRef.current = timeLeft
   const [maxTimeForQ, setMaxTimeForQ] = useState(TIME_PER_QUESTION)
   const [locked, setLocked] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -470,7 +472,9 @@ function TurnDuelGameInner() {
     if (!duel || duel.status === 'completed' || duel.status === 'declined') return
     if (!myTurnDone && !isReadOnly) return
     const poll = setInterval(() => {
-      void loadDuel(true, true)
+      if (!document.hidden) {
+        void loadDuel(true, true)
+      }
     }, 5000)
     return () => clearInterval(poll)
   }, [duel, isReadOnly, loadDuel, myTurnDone])
@@ -610,6 +614,7 @@ function TurnDuelGameInner() {
   ])
 
   // Question countdown timer (pauses on 5s intro, freeze, Zero Absoluto, power animations, feedback overlay, or lock)
+  const hasTimeLeft = timeLeft > 0
   useEffect(() => {
     if (timerRef.current) clearInterval(timerRef.current)
     const canTick =
@@ -627,13 +632,17 @@ function TurnDuelGameInner() {
       !powerBusy &&
       !showPirateCrateModal &&
       zeroAbsolutoSecondsLeft <= 0 &&
-      timeLeft > 0
+      hasTimeLeft
 
     if (!canTick) return
 
     timerRef.current = setInterval(() => {
       setTimeLeft(t => {
         const next = Math.max(0, t - 1)
+        if (next === 0 && timerRef.current) {
+          clearInterval(timerRef.current)
+          timerRef.current = null
+        }
         if (next > 0 && next <= 10) playSfx.tick(next <= 5)
         return next
       })
@@ -655,7 +664,8 @@ function TurnDuelGameInner() {
     loading,
     locked,
     myTurnDone,
-    timeLeft,
+    qIdx,
+    hasTimeLeft,
   ])
 
   const resetQuestionBuffs = useCallback(() => {
@@ -701,7 +711,7 @@ function TurnDuelGameInner() {
       const timeUsed =
         optionId === 'timeout_skip'
           ? questionDuration
-          : Math.max(1, Math.min(questionDuration, maxTimeForQ - timeLeft))
+          : Math.max(1, Math.min(questionDuration, maxTimeForQ - timeLeftRef.current))
       const effectiveDoubleChoice = !isTimeoutSkip && doubleChoiceActive
       const effectiveOptionIds = effectiveDoubleChoice
         ? (overrideOptionIds && overrideOptionIds.length > 0 ? overrideOptionIds : doubleChoicePicks)
@@ -903,7 +913,6 @@ function TurnDuelGameInner() {
       secondChanceArmed,
       shieldActive,
       streak,
-      timeLeft,
       totalCorrect,
       totalPoints,
       triggerPowerVfx,
@@ -1359,12 +1368,20 @@ function TurnDuelGameInner() {
         {/* Ambient Volumetric Cinema Spotlights */}
         <div className="pointer-events-none fixed inset-0 overflow-hidden -z-10">
           <div
-            className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full blur-[110px] opacity-30"
-            style={{ background: won ? 'rgba(250,204,21,0.4)' : 'rgba(34,211,238,0.35)' }}
+            className="absolute -top-36 -left-36 w-[560px] h-[560px] rounded-full opacity-35"
+            style={{
+              background: won
+                ? 'radial-gradient(circle, rgba(250,204,21,0.38) 0%, rgba(250,204,21,0.12) 42%, transparent 70%)'
+                : 'radial-gradient(circle, rgba(34,211,238,0.34) 0%, rgba(34,211,238,0.1) 42%, transparent 70%)',
+            }}
           />
           <div
-            className="absolute -bottom-24 -right-24 w-[440px] h-[440px] rounded-full blur-[120px] opacity-30"
-            style={{ background: won ? 'rgba(168,85,247,0.38)' : 'rgba(236,72,153,0.32)' }}
+            className="absolute -bottom-36 -right-36 w-[580px] h-[580px] rounded-full opacity-35"
+            style={{
+              background: won
+                ? 'radial-gradient(circle, rgba(168,85,247,0.36) 0%, rgba(168,85,247,0.1) 42%, transparent 70%)'
+                : 'radial-gradient(circle, rgba(236,72,153,0.32) 0%, rgba(236,72,153,0.09) 42%, transparent 70%)',
+            }}
           />
         </div>
 
@@ -1628,15 +1645,15 @@ function TurnDuelGameInner() {
         >
           {/* Decorative Corner Radial Sheen inside Stage */}
           <div
-            className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[520px] h-[220px] opacity-30 blur-3xl"
+            className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[560px] h-[280px] opacity-35"
             style={{
               background: isCompleted
                 ? won
-                  ? 'radial-gradient(circle, rgba(250,204,21,0.7), transparent 70%)'
+                  ? 'radial-gradient(ellipse at center, rgba(250,204,21,0.55) 0%, rgba(250,204,21,0.14) 45%, transparent 72%)'
                   : draw
-                    ? 'radial-gradient(circle, rgba(34,211,238,0.65), transparent 70%)'
-                    : 'radial-gradient(circle, rgba(167,139,250,0.6), transparent 70%)'
-                : 'radial-gradient(circle, rgba(56,189,248,0.55), transparent 70%)',
+                    ? 'radial-gradient(ellipse at center, rgba(34,211,238,0.5) 0%, rgba(34,211,238,0.14) 45%, transparent 72%)'
+                    : 'radial-gradient(ellipse at center, rgba(167,139,250,0.48) 0%, rgba(167,139,250,0.12) 45%, transparent 72%)'
+                : 'radial-gradient(ellipse at center, rgba(56,189,248,0.45) 0%, rgba(56,189,248,0.12) 45%, transparent 72%)',
             }}
           />
 

@@ -627,12 +627,33 @@ test('Sidebar game context persists across shared links and clears only on Hub J
   assert.match(sidebarSrc, /PLAY_ACTIVE_GAME_STORAGE_KEY/)
   assert.match(sidebarSrc, /clearActiveGameContext/)
   assert.match(sidebarSrc, /tab\.id !== 'missoes'/)
-  assert.match(sidebarSrc, /key: 'snake:create'/)
-  assert.match(sidebarSrc, /dispatchSnakeCreateRoomOpen/)
+  assert.equal(sidebarSrc.includes("key: 'snake:create'"), false)
+  assert.match(sidebarSrc, /isRoomsTab \? 'Salas'/)
+  assert.match(sidebarSrc, /tab\.id === 'salas'/)
+
+  const lobbyTabsMod = await import('../lib/impacto-play/snake/lobbyTabs.ts')
+  assert.ok(lobbyTabsMod.SNAKE_LOBBY_TAB_IDS.includes('salas'))
+  assert.equal(lobbyTabsMod.normalizeSnakeLobbyTab('salas'), 'salas')
 
   const snakePageSrc = readRepo('app/impacto-play/snake/page.tsx')
   assert.match(snakePageSrc, /SNAKE_CREATE_ROOM_OPEN_EVENT/)
   assert.match(snakePageSrc, /urlCreateParam/)
+  assert.match(snakePageSrc, /activeTab === 'salas'/)
+  assert.match(snakePageSrc, /<SnakeRoomsTabPanel/)
+  assert.ok(
+    snakePageSrc.indexOf("activeTab === 'jogar'") <
+      snakePageSrc.indexOf('aria-labelledby="snake-preview-title"'),
+    'Pré-visualização ao vivo deve aparecer apenas na aba Início (não em Salas)'
+  )
+
+  const roomsPanelSrc = readRepo('components/impacto-play/snake/SnakeRoomsTabPanel.tsx')
+  assert.match(roomsPanelSrc, /Salas Ao Vivo Abertas/)
+  assert.match(roomsPanelSrc, /Criar Sala/)
+  assert.match(roomsPanelSrc, /Entrar com PIN/)
+  assert.match(roomsPanelSrc, /Partida Rápida/)
+  assert.match(roomsPanelSrc, /grid-cols-3/)
+  assert.equal(roomsPanelSrc.includes('Jogar Arena Global'), false)
+  assert.equal(roomsPanelSrc.includes('Dificuldade dos bots'), false)
 })
 
 test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and arena wiring', () => {
@@ -730,20 +751,40 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   assert.ok(enemy.x > 430, 'Furacão Cósmico deve afastar rival menor dentro de 480px')
   assert.equal(allyTeam.x, 300)
 
-  // Buraco Negro pulls enemy at 460px (< 510) inward and respects allies
+  // Buraco Negro NÃO puxa o corpo/cabeça das cobras dentro de 510px, mas arranca pontos (orbes de comida) do oponente e respeita aliados
   enemy.x = 460
   enemy.y = 0
-  applyBlackHolePull({
+  enemy.path = buildSnakeTailPath(enemy.x, enemy.y, 0, enemy.mass, 120)
+  const enemyMassBeforeBH = enemy.mass
+  const enemyTailBeforeBH = { ...enemy.path[20] }
+  const bhOrbs = []
+  const bhBeams = []
+  const bhOrbGrid = new SpatialHashGrid(260)
+  const bhRes = applyBlackHolePull({
     caster,
     targets: [enemy, allyTeam, allyTurma],
-    stormRadius: SNAKE_WORLD_RADIUS,
     friendlyFireOff: true,
     isTurmaMode: true,
     normalizeTurma: normTurma,
+    frame: 0,
+    outOrbs: bhOrbs,
+    orbGrid: bhOrbGrid,
+    allocateOrbId: () => bhOrbs.length + 1,
+    outBeams: bhBeams,
   })
-  assert.ok(enemy.x < 460, 'Buraco Negro deve puxar rival dentro de 510px')
+  assert.equal(enemy.x, 460, 'Buraco Negro NÃO deve puxar a cabeça da cobra rival')
+  assert.equal(enemy.y, 0, 'Buraco Negro NÃO deve deslocar a cobra rival')
+  assert.deepEqual(enemy.path[20], enemyTailBeforeBH, 'Buraco Negro NÃO deve puxar nem deformar os pontos do corpo da cobra rival')
+  assert.ok(bhRes.extractedCount >= 1 && bhOrbs.length >= 1, 'Buraco Negro deve extrair orbes/pontos de comida do corpo do oponente dentro de 510px')
+  assert.ok(enemy.mass < enemyMassBeforeBH, 'Oponente deve perder massa proporcional aos pontos arrancados pelo Buraco Negro')
+  assert.equal(bhOrbs[0].isLoot, true)
+  assert.equal(bhOrbs[0].sourceSnakeId, enemy.id)
+  assert.ok(bhOrbs[0].sourceIgnoreTicks > 0, 'Orb extraído deve ter trava breve para a vítima não re-engolir imediatamente')
+  assert.ok(bhBeams.length >= 1 && bhBeams.every(b => b.color === '#a855f7'), 'Buraco Negro deve emitir feixes gravitacionais até os segmentos afetados')
   assert.equal(allyTeam.x, 300)
+  assert.equal(allyTeam.mass, 220)
   assert.equal(allyTurma.x, 300)
+  assert.equal(allyTurma.mass, 220)
 
   // Bolha Temporal slows enemy at 390px (< 435) and respects turma + team allies
   enemy.x = 390
@@ -773,10 +814,107 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
     normalizeTurma: normTurma,
     outBeams: beams,
   })
-  assert.equal(beams.length, 1)
+  assert.ok(beams.length >= 1)
   assert.ok(enemy.mass < beforeEnemyMass)
   assert.ok(caster.mass > beforeCasterMass)
   assert.equal(caster.maxMass, caster.mass)
+
+  // Sifão Vampírico & Buraco Negro também afetam qualquer segmento do corpo dentro da área, mesmo com a cabeça fora!
+  const bodyEnemy = createInitialBots(1, 'arena_global', SNAKE_WORLD_RADIUS)[0]
+  bodyEnemy.id = 'body-enemy'
+  bodyEnemy.team = 'vermelho'
+  bodyEnemy.turma = '9B'
+  bodyEnemy.mass = 900
+  bodyEnemy.spawnShieldTicks = 0
+  // Cabeça bem fora do raio de vampiro (353) e buraco negro (510), mas cauda estendida até perto de (180, 0)
+  bodyEnemy.x = 760
+  bodyEnemy.y = 0
+  bodyEnemy.angle = 0
+  bodyEnemy.path = buildSnakeTailPath(bodyEnemy.x, bodyEnemy.y, 0, bodyEnemy.mass, 400)
+  const bodySegs = getSnakeSegments(bodyEnemy).segs
+  assert.ok(
+    bodySegs.some(seg => Math.hypot(seg.x - caster.x, seg.y - caster.y) < SNAKE_POWER_RADII.vampireBite),
+    'Cauda do rival deve estar dentro do raio do Sifão Vampírico enquanto a cabeça está fora'
+  )
+  const bodyBeams = []
+  const bodyMassBefore = bodyEnemy.mass
+  applyVampireSiphon({
+    caster,
+    targets: [bodyEnemy],
+    friendlyFireOff: true,
+    isTurmaMode: false,
+    normalizeTurma: normTurma,
+    outBeams: bodyBeams,
+  })
+  assert.ok(bodyBeams.length >= 1, 'Sifão Vampírico deve conectar raios nos segmentos do corpo dentro do raio')
+  assert.ok(
+    bodyBeams.every(b => Math.hypot(b.fromX - caster.x, b.fromY - caster.y) <= SNAKE_POWER_RADII.vampireBite + 40),
+    'Raios devem partir dos segmentos dentro da área e não da cabeça distante'
+  )
+  assert.ok(bodyEnemy.mass < bodyMassBefore, 'Sifão Vampírico deve sugar massa mesmo quando só o corpo está na área')
+
+  const headXBeforePull = bodyEnemy.x
+  const tailPtBeforePull = { ...bodyEnemy.path[Math.min(bodyEnemy.path.length - 1, 80)] }
+  const bodyMassBeforeBH = bodyEnemy.mass
+  const bodyBhOrbs = []
+  const bodyBhBeams = []
+  const bodyBhGrid = new SpatialHashGrid(260)
+  const bodyBhRes = applyBlackHolePull({
+    caster,
+    targets: [bodyEnemy],
+    friendlyFireOff: true,
+    isTurmaMode: false,
+    normalizeTurma: normTurma,
+    frame: 0,
+    outOrbs: bodyBhOrbs,
+    orbGrid: bodyBhGrid,
+    allocateOrbId: () => bodyBhOrbs.length + 1,
+    outBeams: bodyBhBeams,
+  })
+  assert.equal(bodyEnemy.x, headXBeforePull, 'Buraco Negro NÃO deve puxar a cabeça do rival mesmo quando o corpo está dentro da área')
+  const tailPtAfterPull = bodyEnemy.path[Math.min(bodyEnemy.path.length - 1, 80)]
+  assert.deepEqual(
+    tailPtAfterPull,
+    tailPtBeforePull,
+    'Buraco Negro NÃO deve puxar os pontos do corpo da cobra para o centro'
+  )
+  assert.ok(bodyBhRes.extractedCount >= 1 && bodyBhOrbs.length >= 1, 'Buraco Negro deve arrancar comidas/pontos dos segmentos do corpo dentro do raio mesmo com a cabeça fora')
+  assert.ok(bodyEnemy.mass < bodyMassBeforeBH, 'Buraco Negro deve drenar massa ao arrancar pontos do corpo dentro da área')
+  assert.ok(
+    bodyBhOrbs.every(o => Math.hypot(o.x - caster.x, o.y - caster.y) <= SNAKE_POWER_RADII.blackHolePull + 80),
+    'Orbes arrancados devem surgir próximos aos segmentos do corpo dentro da área do Buraco Negro'
+  )
+  assert.ok(
+    bodyBhGrid.queryRadius(caster.x, caster.y, SNAKE_POWER_RADII.blackHoleAttract).length >= 1,
+    'Orbes arrancados devem ser inseridos no orbGrid para serem puxados imediatamente no mesmo frame'
+  )
+
+  // Respeita piso mínimo de massa (95): cobra no piso não perde massa extra nem gera orbes infinitos
+  const minMassEnemy = createInitialBots(1, 'arena_global', SNAKE_WORLD_RADIUS)[0]
+  minMassEnemy.id = 'min-mass-enemy'
+  minMassEnemy.team = 'vermelho'
+  minMassEnemy.turma = '9B'
+  minMassEnemy.mass = 95
+  minMassEnemy.spawnShieldTicks = 0
+  minMassEnemy.x = 220
+  minMassEnemy.y = 0
+  minMassEnemy.path = buildSnakeTailPath(minMassEnemy.x, minMassEnemy.y, 0, minMassEnemy.mass, 120)
+  const minOrbs = []
+  const minBeams = []
+  const minRes = applyBlackHolePull({
+    caster,
+    targets: [minMassEnemy],
+    friendlyFireOff: true,
+    isTurmaMode: false,
+    normalizeTurma: normTurma,
+    frame: 0,
+    outOrbs: minOrbs,
+    outBeams: minBeams,
+  })
+  assert.equal(minMassEnemy.mass, 95)
+  assert.equal(minRes.extractedCount, 0)
+  assert.equal(minOrbs.length, 0)
+  assert.equal(minBeams.length, 0)
 
   // 3. Tail path preservation on teleport/revive/wormhole for giant snakes
   const giantTailPath = buildSnakeTailPath(0, 0, 0, 4500)
@@ -792,6 +930,8 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   assert.match(arenaSrc, /orbQueryR/)
   assert.match(arenaSrc, /applyHurricanePush/)
   assert.match(arenaSrc, /applyBlackHolePull/)
+  assert.match(arenaSrc, /sourceIgnoreTicks/)
+  assert.match(arenaSrc, /outOrbs: w\.orbs/)
   assert.match(arenaSrc, /applyChronoFieldSlow/)
   assert.match(arenaSrc, /applyVampireSiphon/)
   assert.match(arenaSrc, /applyFreezeWave/)
@@ -867,4 +1007,152 @@ test('IMPACTO Snake: controle direto por toque/deslize na tela (sem joystick) e 
 
   const countdownSrc = readRepo('components/impacto-play/snake/SnakeStartCountdownCinematic.tsx')
   assert.equal(countdownSrc.toLowerCase().includes('joystick'), false)
+})
+
+test('IMPACTO Snake: Chefão aparece grande, pulsando e chamativo no minimapa', async () => {
+  const { drawMinimapGoldenPinata } = await import('../lib/impacto-play/snake/renderer.ts')
+
+  const makeMockMiniCtx = () => {
+    const arcs = []
+    const gradients = []
+    const rotations = []
+    return {
+      arcs,
+      gradients,
+      rotations,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      save() {},
+      restore() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      fill() {},
+      stroke() {},
+      translate() {},
+      rotate(angle) {
+        rotations.push(angle)
+      },
+      arc(x, y, r) {
+        arcs.push({ x, y, r })
+      },
+      createRadialGradient(x0, y0, r0, x1, y1, r1) {
+        const stops = []
+        gradients.push({ x0, y0, r0, x1, y1, r1, stops })
+        return {
+          addColorStop(offset, color) {
+            stops.push({ offset, color })
+          },
+        }
+      },
+    }
+  }
+
+  const ctxFrame0 = makeMockMiniCtx()
+  drawMinimapGoldenPinata(ctxFrame0, 62, 44, 0)
+  // Expect halo + 2 sonar ping rings + outer core + inner rim = 5 arcs
+  assert.equal(ctxFrame0.arcs.length, 5)
+  assert.equal(ctxFrame0.gradients.length, 2)
+  const radii0 = ctxFrame0.arcs.map(a => a.r)
+  // Core radius must be well above regular snake dot (2.5) and player dot (4)
+  assert.ok(radii0[3] >= 7, `Core radius deve ser grande (>=7), recebido ${radii0[3]}`)
+  // Halo and sonar rings expand well beyond core
+  assert.ok(radii0[0] >= 15, `Halo deve ser amplo (>=15), recebido ${radii0[0]}`)
+  assert.ok(radii0[2] > radii0[1], 'Segunda onda de sonar deve estar em fase diferente da primeira')
+
+  // Pulse & rotation advance over frames
+  const ctxFrame8 = makeMockMiniCtx()
+  drawMinimapGoldenPinata(ctxFrame8, 62, 44, 8)
+  const radii8 = ctxFrame8.arcs.map(a => a.r)
+  assert.notEqual(radii8[3], radii0[3], 'Raio do núcleo deve pulsar entre quadros')
+  assert.notEqual(ctxFrame8.rotations[0], ctxFrame0.rotations[0], 'Brilho central deve rotacionar')
+
+  const rendererSrc = readRepo('lib/impacto-play/snake/renderer.ts')
+  assert.match(rendererSrc, /drawMinimapGoldenPinata\(miniCtx, center \+ rs\.x \* sc, center \+ rs\.y \* sc, frame\)/)
+  const pinataDrawIdx = rendererSrc.indexOf('drawMinimapGoldenPinata(miniCtx')
+  const localDotIdx = rendererSrc.indexOf("miniCtx.fillStyle = '#ffffff'")
+  assert.ok(pinataDrawIdx > localDotIdx, 'Chefão deve ser desenhado por cima dos demais pontos no minimapa')
+
+  const arenaSrc = readRepo('components/impacto-play/snake/SnakeArenaClient.tsx')
+  assert.match(arenaSrc, /goldenPinataActive/)
+  assert.match(arenaSrc, /👑 CHEFÃO/)
+})
+
+test('IMPACTO Snake: Chefão é derrotado por múltiplas trombadas (sem matar quem bate) e tem modelo exclusivo', async () => {
+  const {
+    GOLDEN_PINATA_MAX_HP,
+    resolvePinataRamBounce,
+  } = await import('../lib/impacto-play/snake/physics.ts')
+
+  assert.ok(GOLDEN_PINATA_MAX_HP >= 12, 'Chefão deve exigir o dobro de trombadas (12 HP)')
+
+  // 1. Trombada normal causa 1 de dano, ricocheteia o atacante e empurra a Capy Dourada
+  const normalHit = resolvePinataRamBounce({
+    attackerX: 90,
+    attackerY: 0,
+    attackerAngle: 0,
+    attackerHeadRadius: 16,
+    attackerIsHeavy: false,
+    pinataX: 120,
+    pinataY: 0,
+    pinataAngle: 0.2,
+    pinataHp: GOLDEN_PINATA_MAX_HP,
+    pinataMaxHp: GOLDEN_PINATA_MAX_HP,
+    impactSegX: 112,
+    impactSegY: 0,
+    impactSegRadius: 20,
+    stormRadius: 3200,
+  })
+  assert.equal(normalHit.bounced, true)
+  assert.equal(normalHit.damage, 1)
+  assert.equal(normalHit.heavy, false)
+  assert.equal(normalHit.nextHp, GOLDEN_PINATA_MAX_HP - 1)
+  assert.equal(normalHit.defeated, false)
+  assert.ok(normalHit.attackerX < 90, 'Atacante deve ricochetear para trás na trombada')
+  assert.ok(normalHit.pinataX > 120, 'Capy Dourada deve ser empurrada pelo impacto')
+
+  // 2. Trombada com Turbo / Dash causa dano dobrado (2) e derrota quando HP chega a 0
+  const heavyKo = resolvePinataRamBounce({
+    attackerX: 100,
+    attackerY: 0,
+    attackerAngle: 0,
+    attackerHeadRadius: 16,
+    attackerIsHeavy: true,
+    pinataX: 122,
+    pinataY: 0,
+    pinataAngle: 0,
+    pinataHp: 2,
+    pinataMaxHp: GOLDEN_PINATA_MAX_HP,
+    impactSegX: 120,
+    impactSegY: 0,
+    impactSegRadius: 20,
+    stormRadius: 3200,
+  })
+  assert.equal(heavyKo.bounced, true)
+  assert.equal(heavyKo.damage, 2)
+  assert.equal(heavyKo.heavy, true)
+  assert.equal(heavyKo.nextHp, 0)
+  assert.equal(heavyKo.defeated, true)
+
+  // 3. Integração na arena, Bot AI, áudio e renderizador
+  const arenaSrc = readRepo('components/impacto-play/snake/SnakeArenaClient.tsx')
+  assert.match(arenaSrc, /resolvePinataRamBounce/)
+  assert.match(arenaSrc, /applyPinataBump/)
+  assert.match(arenaSrc, /if \(b\.activePower === 'ghost' \|\| b\.isClone \|\| b\.isGoldenPinata\) continue/)
+  assert.match(arenaSrc, /TROMBADA!/)
+
+  const botAiSrc = readRepo('lib/impacto-play/snake/botAi.ts')
+  assert.match(botAiSrc, /if \(other\.isGoldenPinata\) continue/)
+
+  const rendererSrc = readRepo('lib/impacto-play/snake/renderer.ts')
+  assert.match(rendererSrc, /pinataHitFlash/)
+  assert.match(rendererSrc, /drawBossSnakeHead/)
+  assert.match(rendererSrc, /👑 CHEFÃO/)
+  assert.match(rendererSrc, /floatingTexts/)
+
+  const sfxSrc = readRepo('lib/impacto-play/snake/soundEffects.ts')
+  assert.match(sfxSrc, /pinataBump\(/)
+  assert.match(sfxSrc, /pinataBreak\(/)
 })

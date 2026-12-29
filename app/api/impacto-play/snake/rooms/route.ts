@@ -74,10 +74,23 @@ export async function POST(request: Request) {
     const rawMode = String(body?.mode || 'arena_global') as SnakeGameMode
     const modeCfg = SNAKE_MODES.find(m => m.id === rawMode) || SNAKE_MODES[0]
 
-    const snakeRules = (cfg as any).snakeRules
-    if (snakeRules?.enabled === false && !actor.isStaff) {
+    if (!cfg.rules.snakeEnabled && !actor.isStaff) {
       return NextResponse.json(
         { error: 'O jogo IMPACTO - Snake está temporariamente desativado pela coordenação.' },
+        { status: 403 }
+      )
+    }
+
+    if (!actor.isStaff && !cfg.rules.snakeAllowStudentCreateRoom) {
+      return NextResponse.json(
+        { error: 'A criação de salas personalizadas no IMPACTO - Snake está restrita a professores.' },
+        { status: 403 }
+      )
+    }
+
+    if (!actor.isStaff && !cfg.rules.snakeAllowedModes.includes(modeCfg.id)) {
+      return NextResponse.json(
+        { error: `O modo "${modeCfg.name}" está temporariamente desativado pela coordenação.` },
         { status: 403 }
       )
     }
@@ -168,16 +181,21 @@ export async function POST(request: Request) {
 
     const durationSeconds = Math.max(
       60,
-      Math.min(600, Number(body?.durationSeconds || modeCfg.defaultDurationSec))
+      Math.min(
+        600,
+        Number(body?.durationSeconds || cfg.rules.snakeDefaultDurationSec || modeCfg.defaultDurationSec)
+      )
     )
     const defaultBotCount =
-      rawMode === 'duelo_1v1' ? (invitedPlayerId ? 0 : 1) : 10
+      rawMode === 'duelo_1v1' ? (invitedPlayerId ? 0 : 1) : cfg.rules.snakeDefaultBotCount ?? 10
     const requestedBotCount =
       rawCfg.botCount !== undefined ? Number(rawCfg.botCount) : defaultBotCount
+    const botsGloballyAllowed = actor.isStaff || cfg.rules.snakeBotsEnabled !== false
     const allowBots =
-      body?.allowBots !== undefined
+      botsGloballyAllowed &&
+      (body?.allowBots !== undefined
         ? Boolean(body.allowBots) && requestedBotCount > 0
-        : snakeRules?.botsEnabled !== false && requestedBotCount > 0
+        : requestedBotCount > 0)
 
     // Duelo 1v1 direcionado sempre é privado (visível apenas ao criador e ao desafiado)
     const isPrivate = rawMode === 'duelo_1v1' && invitedPlayerId ? true : Boolean(body?.isPrivate)
@@ -185,22 +203,40 @@ export async function POST(request: Request) {
       2,
       Math.min(40, Number(body?.maxPlayers || (rawMode === 'duelo_1v1' ? 2 : modeCfg.maxPlayers || 20)))
     )
-    const powersEnabled = rawCfg.powersEnabled !== false
-    const allowedPowers = Array.isArray(body?.allowedPowers)
+    const globalPowersAllowed = actor.isStaff || cfg.rules.snakePowersEnabled !== false
+    const powersEnabled = globalPowersAllowed && rawCfg.powersEnabled !== false
+    const globalAllowedSet = new Set(cfg.rules.snakeAllowedPowers || [])
+    const requestedAllowedPowers = Array.isArray(body?.allowedPowers)
       ? body.allowedPowers
       : Array.isArray(rawCfg.allowedPowers)
         ? rawCfg.allowedPowers
         : []
+    const allowedPowers = actor.isStaff
+      ? requestedAllowedPowers
+      : requestedAllowedPowers.length > 0
+        ? requestedAllowedPowers.filter((p: any) => globalAllowedSet.has(p))
+        : cfg.rules.snakeAllowedPowers
+
+    const defaultMass = cfg.rules.snakeDefaultStartingMass || 160
+    const effectiveStartingMass: 160 | 320 | 550 =
+      rawCfg.startingMass === 320 || rawCfg.startingMass === 550 || rawCfg.startingMass === 160
+        ? rawCfg.startingMass
+        : defaultMass
 
     const roomConfig: SnakeRoomConfig = {
-      startingMass: rawCfg.startingMass === 320 || rawCfg.startingMass === 550 ? rawCfg.startingMass : 160,
+      startingMass: effectiveStartingMass,
       botCount: allowBots
         ? Math.max(0, Math.min(18, Number.isFinite(requestedBotCount) ? requestedBotCount : defaultBotCount))
         : 0,
-      botDifficulty: normalizeSnakeBotDifficulty(rawCfg.botDifficulty ?? body?.botDifficulty),
+      botDifficulty: normalizeSnakeBotDifficulty(
+        rawCfg.botDifficulty ?? body?.botDifficulty ?? cfg.rules.snakeDefaultBotDifficulty
+      ),
       bonusDensity: rawCfg.bonusDensity === 'frenzy' || rawMode === 'chuva_bonus' ? 'frenzy' : 'normal',
       powersEnabled,
-      minesEnabled: rawCfg.minesEnabled !== false,
+      minesEnabled:
+        rawCfg.minesEnabled !== undefined
+          ? Boolean(rawCfg.minesEnabled)
+          : cfg.rules.snakeMinesEnabledByDefault !== false,
       allowedPowers: powersEnabled ? allowedPowers : [],
       ...(allowedTurmas.length > 0 ? { allowedTurmas } : {}),
       ...(invitedPlayerId ? { invitedPlayerId, invitedPlayerName } : {}),

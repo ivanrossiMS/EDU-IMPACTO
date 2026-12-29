@@ -96,7 +96,7 @@ async function applyCompletedDuelRewards(params: {
 }) {
   const { duel, cScore, dScore, cCorrect, dCorrect, actorPlayerId } = params
   const winnerId = cScore > dScore ? duel.challenger_id : dScore > cScore ? duel.challenged_id : 'draw'
-  const cfg = await getImpactoPlayConfig()
+  const cfg = await getImpactoPlayConfig({ bypassCache: true })
   const rewards = calcScaledDuelRewards(duel.difficulty, duel.question_count, cfg, 'duels')
   const sb = getAdminClient()
   const passivesMap = await loadPlayerPassivesBatch(
@@ -257,7 +257,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
     const [powerConfig, balanceMap, cfg, passivesMap, myPassiveRuntime, myTimeBombState] = await Promise.all([
       loadMatchPowerConfig(sb, duel, duel.mode || 'challenge'),
       loadDuelBalanceConfigsBatch(sb, [duel]),
-      getImpactoPlayConfig(),
+      getImpactoPlayConfig({ bypassCache: isCompleted }),
       loadPlayerPassivesBatch(sb, profileIds),
       !actor.isStaff && isParticipant
         ? loadMatchPassiveRuntime(sb, { matchId: duel.id, playerId: actor.playerId, mode: duel.mode || 'challenge' })

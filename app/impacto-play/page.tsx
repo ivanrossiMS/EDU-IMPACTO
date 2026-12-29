@@ -545,11 +545,19 @@ function ImpactoPlayHubInner() {
           <div aria-hidden="true" className="play-arena-grid-bg pointer-events-none absolute inset-0 opacity-20" />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full bg-cyan-500/12 blur-3xl"
+            className="pointer-events-none absolute -top-28 -right-28 w-80 h-80 rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(6,182,212,0.16) 0%, rgba(6,182,212,0.05) 45%, transparent 72%)',
+            }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -left-24 w-64 h-64 rounded-full bg-violet-600/14 blur-3xl"
+            className="pointer-events-none absolute -bottom-28 -left-28 w-80 h-80 rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(124,58,237,0.18) 0%, rgba(124,58,237,0.06) 45%, transparent 72%)',
+            }}
           />
 
           <div className="relative z-10 space-y-4">
@@ -1065,6 +1073,7 @@ function ImpactoPlayHubInner() {
             : 6
         }
         openQuizRoomsCount={openRoomsCount}
+        snakeEnabled={playConfigSummary?.rules?.snakeEnabled !== false}
         activeEvent={activeEvent}
         claimingMissionId={claimingMissionId}
         claimingAllMissions={claimingAllMissions}

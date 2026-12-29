@@ -45,42 +45,64 @@ const SOURCE_META: Array<{
   id: PlayRewardSource
   label: string
   subtitle: string
+  gameTag: string
+  gameBadgeClass: string
   icon: React.ReactNode
 }> = [
   {
     id: 'solo',
     label: 'Treino Solo',
     subtitle: 'Partida concluída, acertos e bônus 100%',
+    gameTag: 'Impacto - Quiz',
+    gameBadgeClass: 'bg-violet-500/15 border-violet-400/35 text-violet-200',
     icon: <Zap size={16} className="text-cyan-300" />,
   },
   {
     id: 'duels',
     label: 'Duelos 1v1 (Turno)',
     subtitle: 'Vitória, empate, participação e acertos',
+    gameTag: 'Impacto - Quiz',
+    gameBadgeClass: 'bg-violet-500/15 border-violet-400/35 text-violet-200',
     icon: <Swords size={16} className="text-rose-300" />,
   },
   {
     id: 'live',
     label: 'Salas Ao Vivo & Kahoot',
     subtitle: '1v1, 2v2 e Arena projetada em sala',
+    gameTag: 'Impacto - Quiz',
+    gameBadgeClass: 'bg-violet-500/15 border-violet-400/35 text-violet-200',
     icon: <Tv size={16} className="text-violet-300" />,
+  },
+  {
+    id: 'snake',
+    label: 'IMPACTO - Snake',
+    subtitle: 'Arena Global, Turmas, Sobrevivência, Duelo 1×1 e Equipes',
+    gameTag: 'IMPACTO - Snake',
+    gameBadgeClass: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200',
+    icon: <Gamepad2 size={16} className="text-emerald-300" />,
   },
   {
     id: 'missions',
     label: 'Missões Diárias & Épicas',
-    subtitle: 'Resgates no painel de Missões',
+    subtitle: 'Resgates no painel de Missões (Quiz & Snake)',
+    gameTag: 'Conta Unificada',
+    gameBadgeClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200',
     icon: <Target size={16} className="text-emerald-300" />,
   },
   {
     id: 'achievements',
     label: 'Conquistas & Troféus',
-    subtitle: 'Desbloqueios automáticos no Mural',
+    subtitle: 'Desbloqueios automáticos no Mural (Quiz & Snake)',
+    gameTag: 'Conta Unificada',
+    gameBadgeClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200',
     icon: <Award size={16} className="text-amber-300" />,
   },
   {
     id: 'streak',
     label: 'Ofensiva (Streak Diário)',
-    subtitle: 'Bônus de dias seguidos de estudo',
+    subtitle: 'Bônus de dias seguidos de atividade',
+    gameTag: 'Conta Unificada',
+    gameBadgeClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200',
     icon: <Flame size={16} className="text-orange-300" />,
   },
 ]
@@ -188,6 +210,22 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
               onChange={next => onChange(prev => ({ ...prev, shopPriceAdjustPct: next }))}
             />
 
+            <PercentageAdjustControl
+              label="Preços da Garagem & Loja Snake (%)"
+              description="Promoções (-50%) ou reajustes exclusivos para Skins 3D, Cabeças, Acessórios e Rastros do IMPACTO - Snake."
+              value={config.rules.snakeShopPriceAdjustPct}
+              min={MIN_SHOP_ADJUST_PCT}
+              max={MAX_SHOP_ADJUST_PCT}
+              presets={[-50, -30, -15, 0, 25, 50, 100]}
+              accentColor="#34d399"
+              onChange={next =>
+                onChange(prev => ({
+                  ...prev,
+                  rules: { ...prev.rules, snakeShopPriceAdjustPct: next },
+                }))
+              }
+            />
+
             {/* Chance de Caixa de Recompensas em Qualquer Partida */}
             {(() => {
               const crateChance = Math.min(
@@ -216,7 +254,7 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                         <span>Chance de Caixa de Recompensas por Partida (%)</span>
                       </label>
                       <p className="text-[11px] text-slate-300 leading-snug">
-                        Porcentagem de chance de sortear uma Caixa de Recompensa ao finalizar qualquer partida (Treino Solo, Duelos 1v1, Arena Ao Vivo e IMPACTO - Snake), vencendo ou não. Padrão: {DEFAULT_CRATE_DROP_CHANCE_PCT}%.
+                        Porcentagem de chance de sortear uma Caixa de Recompensa ao finalizar qualquer partida (Treino Solo, Duelos 1v1, Arena Ao Vivo e IMPACTO - Snake), vencendo ou não, com proteção automática contra sequências de azar. Padrão: {DEFAULT_CRATE_DROP_CHANCE_PCT}%.
                       </p>
                     </div>
 
@@ -575,7 +613,12 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                         {src.icon}
                       </div>
                       <div>
-                        <div className="text-sm font-black text-white">{src.label}</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-black text-white">{src.label}</span>
+                          <span className={`px-2 py-0.5 rounded-full border text-[10px] font-black ${src.gameBadgeClass}`}>
+                            {src.gameTag}
+                          </span>
+                        </div>
                         <div className="text-[11px] text-slate-400">{src.subtitle}</div>
                       </div>
                     </div>
@@ -870,6 +913,24 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
 
             <div className="play-subcard rounded-2xl p-3.5 space-y-2">
               <div className="text-xs font-black text-emerald-200 flex items-center gap-1.5">
+                <Gamepad2 size={13} /> IMPACTO - Snake (Partida 2 min)
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300">Vitória XP (3 abates):</span>
+                {formatDeltaBadge(preview.snake.baseWinXp, preview.snake.winXp, 'XP')}
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300">Vitória Moedas:</span>
+                {formatDeltaBadge(preview.snake.baseWinCoins, preview.snake.winCoins, '🪙')}
+              </div>
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-white/10">
+                <span className="text-slate-400">Participação:</span>
+                {formatDeltaBadge(preview.snake.baseParticipationXp, preview.snake.participationXp, 'XP')}
+              </div>
+            </div>
+
+            <div className="play-subcard rounded-2xl p-3.5 space-y-2">
+              <div className="text-xs font-black text-emerald-200 flex items-center gap-1.5">
                 <Target size={13} /> Missão Diária &amp; Conquista
               </div>
               <div className="flex items-center justify-between text-xs">
@@ -889,7 +950,7 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
             <div className="play-subcard rounded-2xl p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-black text-pink-200 flex items-center gap-1.5">
-                  <ShoppingBag size={13} /> Loja de Capivaras
+                  <ShoppingBag size={13} /> Lojas (Capivaras &amp; Snake)
                 </div>
                 {onOpenShopTab && (
                   <button
@@ -902,11 +963,15 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                 )}
               </div>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300">Item de 200 moedas:</span>
+                <span className="text-slate-300">Capivaras (item 200 🪙):</span>
                 {formatDeltaBadge(preview.shop.baseSamplePrice, preview.shop.currentSamplePrice, '🪙')}
               </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300">Garagem Snake (item 200 🪙):</span>
+                {formatDeltaBadge(preview.snakeShop.baseSamplePrice, preview.snakeShop.currentSamplePrice, '🪙')}
+              </div>
               <div className="text-[11px] text-slate-400">
-                Ajuste Loja: <strong className="text-white">{formatAdjustmentLabel(config.shopPriceAdjustPct)}</strong>
+                Capivaras: <strong className="text-white">{formatAdjustmentLabel(config.shopPriceAdjustPct)}</strong> • Snake: <strong className="text-white">{formatAdjustmentLabel(config.rules.snakeShopPriceAdjustPct)}</strong>
               </div>
             </div>
 

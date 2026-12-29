@@ -1,5 +1,5 @@
 import React from 'react'
-import { Gamepad2, Sparkles, Trophy, Zap } from 'lucide-react'
+import { Gamepad2, Sparkles, Trophy, Users, Zap } from 'lucide-react'
 import type { SnakeLobbyTab } from '@/lib/impacto-play/snake/lobbyTabs'
 
 interface SnakeTabIconProps {
@@ -16,6 +16,8 @@ export const SnakeTabIcon: React.FC<SnakeTabIconProps> = ({
   switch (tabId) {
     case 'jogar':
       return <Gamepad2 size={size} className={className} aria-hidden="true" />
+    case 'salas':
+      return <Users size={size} className={className} aria-hidden="true" />
     case 'personalizar':
       return <Sparkles size={size} className={className} aria-hidden="true" />
     case 'poderes':

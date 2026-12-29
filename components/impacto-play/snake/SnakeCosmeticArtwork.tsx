@@ -48,9 +48,7 @@ export const SnakeCosmeticArtwork: React.FC<SnakeCosmeticArtworkProps> = ({
 
     const W = 280
     const H = 210
-    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
-    canvas.width = Math.round(W * dpr)
-    canvas.height = Math.round(H * dpr)
+    const dpr = Math.min(1.5, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
 
     const prefersReduced =
       typeof window !== 'undefined' &&
@@ -58,8 +56,16 @@ export const SnakeCosmeticArtwork: React.FC<SnakeCosmeticArtworkProps> = ({
 
     let raf = 0
     let frameTick = 42
+    let hasRenderedOnce = false
+    let inView = typeof IntersectionObserver === 'undefined'
 
     const render = () => {
+      const targetW = Math.round(W * dpr)
+      const targetH = Math.round(H * dpr)
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW
+        canvas.height = targetH
+      }
       ctx.save()
       ctx.scale(dpr, dpr)
       ctx.clearRect(0, 0, W, H)
@@ -220,9 +226,13 @@ export const SnakeCosmeticArtwork: React.FC<SnakeCosmeticArtworkProps> = ({
           const spec = getTrailParticleSpec(item.id as any, i + Math.floor(frameTick / 4))
 
           ctx.save()
-          ctx.globalAlpha = Math.max(0.22, 0.95 - p * 0.68)
-          ctx.shadowColor = spec.color
-          ctx.shadowBlur = 12
+          const baseAlpha = Math.max(0.22, 0.95 - p * 0.68)
+          ctx.globalAlpha = baseAlpha * 0.24
+          ctx.beginPath()
+          ctx.arc(bx, by, pr * 2.1, 0, Math.PI * 2)
+          ctx.fillStyle = spec.color
+          ctx.fill()
+          ctx.globalAlpha = baseAlpha
           drawCustomParticleShape(ctx, bx, by, pr, spec.color, spec.shape, i * 0.7 + driftPhase * 2)
           ctx.restore()
         }
@@ -263,19 +273,29 @@ export const SnakeCosmeticArtwork: React.FC<SnakeCosmeticArtworkProps> = ({
       ctx.restore()
     }
 
-    render()
-
     let pollTimer: number | undefined
-    if (item.category === 'head' && item.id === 'capybara' && avatarUrl) {
-      const cached = getCachedAvatarImage(avatarUrl)
-      if (!cached || !cached.complete) {
-        pollTimer = window.setTimeout(render, 280)
+    const scheduleInitialRender = () => {
+      if (!hasRenderedOnce) {
+        hasRenderedOnce = true
+        render()
+        if (item.category === 'head' && item.id === 'capybara' && avatarUrl) {
+          const cached = getCachedAvatarImage(avatarUrl)
+          if (!cached || !cached.complete) {
+            pollTimer = window.setTimeout(render, 280)
+          }
+        }
       }
     }
 
-    if (animated && !prefersReduced) {
+    const startAnimLoop = () => {
+      if (!animated || prefersReduced || !inView || document.hidden) return
+      cancelAnimationFrame(raf)
       let lastTs = performance.now()
       const loop = (now: number) => {
+        if (!inView || document.hidden) {
+          raf = 0
+          return
+        }
         if (now - lastTs >= 33) {
           lastTs = now
           frameTick += 1
@@ -286,8 +306,33 @@ export const SnakeCosmeticArtwork: React.FC<SnakeCosmeticArtworkProps> = ({
       raf = requestAnimationFrame(loop)
     }
 
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            entries => {
+              inView = entries.some(e => e.isIntersecting)
+              if (inView) {
+                scheduleInitialRender()
+                startAnimLoop()
+              } else {
+                cancelAnimationFrame(raf)
+                raf = 0
+              }
+            },
+            { rootMargin: '180px' }
+          )
+        : null
+
+    if (observer) {
+      observer.observe(canvas)
+    } else {
+      scheduleInitialRender()
+      startAnimLoop()
+    }
+
     return () => {
       cancelAnimationFrame(raf)
+      observer?.disconnect()
       if (pollTimer) window.clearTimeout(pollTimer)
     }
   }, [item, avatarUrl, activeSkinId, animated])
@@ -446,9 +491,13 @@ export const SnakeLiveStageCanvas: React.FC<SnakeLiveStageCanvasProps> = ({
           continue
         }
         ctx.save()
-        ctx.globalAlpha = Math.max(0, p.life)
-        ctx.shadowColor = p.color
-        ctx.shadowBlur = turbo ? 12 : 6
+        const alpha = Math.max(0, p.life)
+        ctx.globalAlpha = alpha * (turbo ? 0.22 : 0.14)
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, p.r * (turbo ? 2.2 : 1.7), 0, Math.PI * 2)
+        ctx.fillStyle = p.color
+        ctx.fill()
+        ctx.globalAlpha = alpha
         drawCustomParticleShape(ctx, p.x, p.y, p.r, p.color, p.shape, p.rot)
         ctx.restore()
       }

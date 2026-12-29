@@ -453,7 +453,10 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
     if (open) {
       setActionsReady(false)
       if (!dlg.open) dlg.showModal()
-      // Focus non-button stage wrapper so holding Space/Enter (Turbo) at match end never auto-clicks CTA buttons
+      if (stageRef.current) {
+        stageRef.current.scrollTop = 0
+      }
+      // Focus non-button scroll container so holding Space/Enter (Turbo) at match end never auto-clicks CTA buttons
       stageRef.current?.focus({ preventScroll: true })
       const unlockTimer = setTimeout(() => setActionsReady(true), 850)
       return () => clearTimeout(unlockTimer)
@@ -490,8 +493,6 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
         className="pointer-events-none fixed inset-0 overflow-hidden flex items-center justify-center"
         style={{
           background: theme.backdrop,
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)',
         }}
       >
         {/* Rotating volumetric sunburst rays */}
@@ -500,7 +501,7 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
             initial={{ opacity: 0, scale: 0.7, rotate: 0 }}
             animate={{ opacity: [0, 0.7, 0.42], scale: 1.35, rotate: 52 }}
             transition={{ duration: 2.6, ease: 'easeOut' }}
-            className="w-[150vmax] h-[150vmax] shrink-0"
+            className="w-[min(140vmax,1100px)] h-[min(140vmax,1100px)] shrink-0"
             style={{
               background: `repeating-conic-gradient(from 0deg, ${theme.accent}2b 0deg 8deg, transparent 8deg 24deg)`,
               maskImage: 'radial-gradient(circle, black 10%, transparent 66%)',
@@ -541,19 +542,19 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
           ))}
       </div>
 
-      {/* Scrollable Cinematic Stage */}
+      {/* Dedicated Scroll Container (keeps <dialog> overflow:hidden so top-layer scroll works reliably on mobile & DevTools) */}
       <div
         ref={stageRef}
         tabIndex={-1}
-        className="relative z-10 min-h-full w-full flex flex-col items-center px-3 pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(2rem,env(safe-area-inset-bottom,0px))] sm:p-5 select-none outline-none touch-pan-y"
+        className="play-snake-finish-scroll relative z-10 h-full w-full overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y select-none outline-none"
       >
-
-        {/* Main Ultra-Modern Final Debrief Card */}
-        <motion.div
-          initial={reducedMotion ? false : { opacity: 0, scale: 0.9, y: 24 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-          className="relative z-10 my-auto w-full max-w-[52rem] rounded-[1.5rem] sm:rounded-[2rem] bg-slate-950/90 border-2 p-3.5 sm:p-6 shadow-[0_30px_90px_rgba(2,6,23,0.9)] space-y-3 sm:space-y-4 overflow-hidden"
+        <div className="min-h-full w-full flex flex-col items-center px-3 pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(2rem,env(safe-area-inset-bottom,0px))] sm:p-5">
+          {/* Main Ultra-Modern Final Debrief Card */}
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, scale: 0.9, y: 24 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 24 }}
+            className="relative z-10 my-auto w-full max-w-[52rem] shrink-0 rounded-[1.5rem] sm:rounded-[2rem] bg-slate-950/90 border-2 p-3.5 sm:p-6 shadow-[0_30px_90px_rgba(2,6,23,0.9)] space-y-3 sm:space-y-4 overflow-hidden"
           style={{
             borderColor: `${theme.accent}66`,
             boxShadow: `0 28px 90px -15px ${theme.accent}55, inset 0 1px 0 rgba(255,255,255,0.16)`,
@@ -562,8 +563,10 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
           {/* Ambient top aura */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-[32rem] h-56 rounded-full blur-3xl opacity-35"
-            style={{ background: `linear-gradient(90deg, ${theme.accent}, ${theme.secondary})` }}
+            className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[36rem] h-64 rounded-full opacity-35"
+            style={{
+              background: `radial-gradient(ellipse at center, ${theme.accent}99 0%, ${theme.secondary}55 45%, transparent 72%)`,
+            }}
           />
 
           {/* 1. Ultra-Modern Hero Champion Stage (Big Interactive Avatar + Telemetry + Live Snake Showcase) */}
@@ -590,9 +593,9 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
                 {/* Volumetric Aurora Glow Behind Avatar */}
                 <div
                   aria-hidden="true"
-                  className="play-pedestal-pulse pointer-events-none absolute -inset-3 rounded-[2.75rem] blur-2xl opacity-55"
+                  className="play-pedestal-pulse pointer-events-none absolute -inset-5 rounded-[3rem] opacity-55"
                   style={{
-                    background: `radial-gradient(circle, ${theme.accent}70 0%, ${theme.secondary}45 55%, transparent 78%)`,
+                    background: `radial-gradient(circle, ${theme.accent}66 0%, ${theme.secondary}38 48%, transparent 74%)`,
                   }}
                 />
 
@@ -1220,6 +1223,7 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
             </AnimatePresence>
           </div>
         </motion.div>
+        </div>
       </div>
     </dialog>
   )

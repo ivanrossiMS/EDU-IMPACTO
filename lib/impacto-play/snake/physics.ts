@@ -72,6 +72,10 @@ export interface SnakeEntity {
   isLocal: boolean
   isClone?: boolean
   isGoldenPinata?: boolean
+  pinataHp?: number
+  pinataMaxHp?: number
+  pinataHitFlashTicks?: number
+  pinataBumpCooldownTicks?: number
   isCrownedLeader?: boolean
   skin: SnakeSkinDef
   cosmetics: SnakeCosmeticsSelection
@@ -121,6 +125,8 @@ export interface SnakeFoodOrb {
   value: number
   isLoot: boolean
   phase: number
+  sourceSnakeId?: string
+  sourceIgnoreTicks?: number
 }
 
 export interface SnakeBonusGem {
@@ -319,6 +325,18 @@ export interface SnakeParticle {
   rot?: number
 }
 
+export interface SnakeFloatingText {
+  active: boolean
+  x: number
+  y: number
+  vy: number
+  text: string
+  color: string
+  life: number
+  decay: number
+  scale: number
+}
+
 export interface SnakeArenaEvent {
   type:
     | 'power_activated'
@@ -404,6 +422,115 @@ export function resolveCircularBumperBounce(params: {
     angle: nextAngle,
     impactX,
     impactY,
+  }
+}
+
+export const GOLDEN_PINATA_MAX_HP = 12
+
+/**
+ * Resolve colisão de trombada (ram/bump) contra a Capy Dourada:
+ * - Quem tromba NUNCA morre: ricocheteia elasticamente com impulso e empurra a Capy Dourada.
+ * - Turbo / Dash / Dominância aplicam golpe pesado (2 de dano em vez de 1).
+ */
+export function resolvePinataRamBounce(params: {
+  attackerX: number
+  attackerY: number
+  attackerAngle: number
+  attackerHeadRadius: number
+  attackerIsHeavy: boolean
+  pinataX: number
+  pinataY: number
+  pinataAngle: number
+  pinataHp: number
+  pinataMaxHp: number
+  impactSegX: number
+  impactSegY: number
+  impactSegRadius: number
+  stormRadius?: number
+}): {
+  bounced: boolean
+  attackerX: number
+  attackerY: number
+  attackerAngle: number
+  pinataX: number
+  pinataY: number
+  pinataAngle: number
+  impactX: number
+  impactY: number
+  damage: number
+  heavy: boolean
+  nextHp: number
+  defeated: boolean
+} {
+  const res = resolveCircularBumperBounce({
+    x: params.attackerX,
+    y: params.attackerY,
+    angle: params.attackerAngle,
+    centerX: params.impactSegX,
+    centerY: params.impactSegY,
+    obstacleRadius: params.impactSegRadius,
+    headRadius: params.attackerHeadRadius,
+  })
+
+  if (!res.bounced) {
+    return {
+      bounced: false,
+      attackerX: params.attackerX,
+      attackerY: params.attackerY,
+      attackerAngle: params.attackerAngle,
+      pinataX: params.pinataX,
+      pinataY: params.pinataY,
+      pinataAngle: params.pinataAngle,
+      impactX: params.impactSegX,
+      impactY: params.impactSegY,
+      damage: 0,
+      heavy: false,
+      nextHp: params.pinataHp,
+      defeated: false,
+    }
+  }
+
+  // Push Capy Dourada away from the impact vector so she jolts & scrambles in panic
+  const pushDx = params.pinataX - params.attackerX
+  const pushDy = params.pinataY - params.attackerY
+  const pushDist = Math.hypot(pushDx, pushDy) || 1
+  const nx = pushDx / pushDist
+  const ny = pushDy / pushDist
+  const knockDist = params.attackerIsHeavy ? 26 : 16
+  let nextPinataX = params.pinataX + nx * knockDist
+  let nextPinataY = params.pinataY + ny * knockDist
+
+  if (params.stormRadius && params.stormRadius > 120) {
+    const maxR = params.stormRadius - 48
+    const distFromCenter = Math.hypot(nextPinataX, nextPinataY)
+    if (distFromCenter > maxR && distFromCenter > 0) {
+      nextPinataX = (nextPinataX / distFromCenter) * maxR
+      nextPinataY = (nextPinataY / distFromCenter) * maxR
+    }
+  }
+
+  const awayAngle = Math.atan2(ny, nx)
+  const nextPinataAngle = normalizeSnakeAngle(
+    awayAngle + (Math.sin(params.attackerX * 0.1 + params.pinataY * 0.1) * 0.35)
+  )
+
+  const damage = params.attackerIsHeavy ? 2 : 1
+  const nextHp = Math.max(0, params.pinataHp - damage)
+
+  return {
+    bounced: true,
+    attackerX: res.x,
+    attackerY: res.y,
+    attackerAngle: res.angle,
+    pinataX: nextPinataX,
+    pinataY: nextPinataY,
+    pinataAngle: nextPinataAngle,
+    impactX: res.impactX,
+    impactY: res.impactY,
+    damage,
+    heavy: params.attackerIsHeavy,
+    nextHp,
+    defeated: nextHp <= 0,
   }
 }
 
@@ -541,27 +668,142 @@ export function resolveArenaWallBounce(params: {
   }
 }
 
-export function getSnakeSegments(snake: Pick<SnakeEntity, 'x' | 'y' | 'mass' | 'path'>): {
+export function getSnakeSegments(
+  snake: Pick<SnakeEntity, 'x' | 'y' | 'mass' | 'path'>,
+  out?: { segs: Vec2[]; r: number }
+): {
   segs: Vec2[]
   r: number
 } {
   const r = getSnakeWidthRadius(snake.mass)
   const count = getSnakeSegmentCount(snake.mass)
   const spacing = r * 0.52
-  const segs: Vec2[] = [{ x: snake.x, y: snake.y }]
-  let accum = 0
-  let last = snake.path[0] || { x: snake.x, y: snake.y }
+  const segs: Vec2[] = out ? out.segs : []
+  let segIdx = 0
 
-  for (let i = 1; i < snake.path.length && segs.length < count; i++) {
-    const cur = snake.path[i]
-    accum += Math.hypot(cur.x - last.x, cur.y - last.y)
-    if (accum >= spacing) {
-      segs.push(cur)
-      accum = Math.min(spacing * 0.45, accum - spacing)
+  const writeSeg = (sx: number, sy: number) => {
+    const slot = segs[segIdx]
+    if (slot) {
+      slot.x = sx
+      slot.y = sy
+    } else {
+      segs.push({ x: sx, y: sy })
     }
-    last = cur
+    segIdx += 1
+  }
+
+  writeSeg(snake.x, snake.y)
+
+  let prevX = snake.x
+  let prevY = snake.y
+  let nextDist = spacing
+
+  for (let i = 0; i < snake.path.length && segIdx < count; i++) {
+    const cur = snake.path[i]
+    const dx = cur.x - prevX
+    const dy = cur.y - prevY
+    const edgeLen = Math.hypot(dx, dy)
+    if (edgeLen > 1e-6) {
+      const ux = dx / edgeLen
+      const uy = dy / edgeLen
+      let traveled = 0
+      while (traveled + nextDist <= edgeLen && segIdx < count) {
+        traveled += nextDist
+        writeSeg(prevX + ux * traveled, prevY + uy * traveled)
+        nextDist = spacing
+      }
+      nextDist -= edgeLen - traveled
+    }
+    prevX = cur.x
+    prevY = cur.y
+  }
+
+  segs.length = segIdx
+  if (out) {
+    out.r = r
+    return out
   }
   return { segs, r }
+}
+
+/**
+ * Appends a snake head sample to `path` anchored against `path[1]` (never drifting `path[0]`),
+ * subdividing large continuous steps and recycling tail nodes to prevent per-frame allocations.
+ */
+export function pushSnakePathPoint(path: Vec2[], x: number, y: number, mass: number): void {
+  const r = getSnakeWidthRadius(mass)
+  const segCount = getSnakeSegmentCount(mass)
+  const minStep = Math.max(2, Math.min(7, r * 0.14))
+  const maxPoints = Math.min(
+    5600,
+    Math.max(200, Math.ceil((segCount * r * 0.65) / Math.min(minStep, 3.0)) + 60)
+  )
+
+  const head = path[0]
+  if (!head) {
+    path.push({ x, y })
+    return
+  }
+
+  if (path.length === 1) {
+    const dx = x - head.x
+    const dy = y - head.y
+    if (dx * dx + dy * dy > 1e-6) {
+      path.unshift({ x, y })
+    }
+    return
+  }
+
+  // Guard against un-rebuilt discontinuities: keep body attached rather than stretching across the arena
+  const hdx = x - head.x
+  const hdy = y - head.y
+  const headDistSq = hdx * hdx + hdy * hdy
+  if (headDistSq > 450 * 450) {
+    for (let i = 0; i < path.length; i++) {
+      path[i].x += hdx
+      path[i].y += hdy
+    }
+    return
+  }
+
+  // Anchor distance check against `path[1]` so `path[0]` stays within `minStep` of `path[1]`
+  const anchor = path[1]
+  const adx = x - anchor.x
+  const ady = y - anchor.y
+  if (adx * adx + ady * ady < minStep * minStep) {
+    head.x = x
+    head.y = y
+    return
+  }
+
+  const pushSample = (px: number, py: number) => {
+    let node: Vec2
+    if (path.length >= maxPoints) {
+      while (path.length > maxPoints) path.pop()
+      node = path.pop() || { x: px, y: py }
+      node.x = px
+      node.y = py
+    } else {
+      node = { x: px, y: py }
+    }
+    path.unshift(node)
+  }
+
+  // Subdivide rare multi-pixel jumps (bounces, knockbacks, lag catch-up) so curves stay smooth
+  const maxSubstep = 18
+  if (headDistSq > maxSubstep * maxSubstep) {
+    const headDist = Math.sqrt(headDistSq)
+    const steps = Math.min(24, Math.ceil(headDist / maxSubstep))
+    const startX = head.x
+    const startY = head.y
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps
+      pushSample(startX + hdx * t, startY + hdy * t)
+    }
+    return
+  }
+
+  pushSample(x, y)
 }
 
 /**
@@ -580,7 +822,13 @@ export class SpatialHashGrid<T extends { x: number; y: number }> {
   }
 
   clear(): void {
-    this.cells.clear()
+    if (this.cells.size > 600) {
+      this.cells.clear()
+      return
+    }
+    this.cells.forEach(bucket => {
+      bucket.length = 0
+    })
   }
 
   insert(item: T): void {
@@ -755,13 +1003,7 @@ export function createInitialBots(
     const skin = preferredSkin || SNAKE_SKINS[(i + 1) % SNAKE_SKINS.length]
     const mass = massRange.min + Math.floor(Math.random() * massRange.span)
     const startAngle = normalizeSnakeAngle(a + Math.PI)
-    const path: Vec2[] = []
-    for (let k = 0; k < 700; k++) {
-      path.push({
-        x: x - Math.cos(startAngle) * k * 2,
-        y: y - Math.sin(startAngle) * k * 2,
-      })
-    }
+    const path = buildSnakeTailPath(x, y, startAngle, mass, 120)
     const headChoices = [
       'classic',
       'capybara',
@@ -870,7 +1112,7 @@ export function buildSnakeTailPath(
   const segCount = getSnakeSegmentCount(mass)
   const step = Math.max(2, Math.min(7, r * 0.16))
   const totalLen = segCount * r * 0.56
-  const points = Math.min(1800, Math.max(minPoints, Math.ceil(totalLen / step) + 20))
+  const points = Math.min(3000, Math.max(minPoints, Math.ceil(totalLen / step) + 24))
   const cos = Math.cos(angle)
   const sin = Math.sin(angle)
   return Array.from({ length: points }, (_, k) => ({
@@ -946,34 +1188,182 @@ export function applyHurricanePush(params: {
       other.x += (dx / d) * push
       other.y += (dy / d) * push
       clampSnakeInsideBoundary(other, stormRadius)
+      pushSnakePathPoint(other.path, other.x, other.y, other.mass)
     }
   }
 }
 
+const BLACK_HOLE_MIN_MASS = 95
+const _blackHoleCaughtSegs: Vec2[] = []
+
+/**
+ * Buraco Negro: NÃO puxa o corpo nem a cabeça das cobras rivais;
+ * em vez disso, arranca pontos/orbes de comida diretamente dos segmentos do corpo
+ * dos oponentes dentro do raio e os lança na arena para serem sugados pelo vórtice.
+ */
 export function applyBlackHolePull(params: {
   caster: SnakeEntity
   targets: SnakeEntity[]
-  stormRadius: number
   friendlyFireOff: boolean
   isTurmaMode: boolean
   normalizeTurma: (raw?: string | null) => string
-}): void {
-  const { caster, targets, stormRadius, friendlyFireOff, isTurmaMode, normalizeTurma } = params
+  snakeLayouts?: Map<string, { segs: Vec2[]; r: number }>
+  frame?: number
+  outOrbs?: SnakeFoodOrb[]
+  orbGrid?: SpatialHashGrid<SnakeFoodOrb>
+  allocateOrbId?: () => number
+  maxOrbs?: number
+  outBeams?: SnakeVampireBeam[]
+  onOrbExtracted?: (x: number, y: number, color: string, source: SnakeEntity) => void
+  stormRadius?: number
+}): { extractedCount: number; extractedMass: number } {
+  const {
+    caster,
+    targets,
+    friendlyFireOff,
+    isTurmaMode,
+    normalizeTurma,
+    snakeLayouts,
+    frame = 0,
+    outOrbs,
+    orbGrid,
+    allocateOrbId,
+    maxOrbs = 1580,
+    outBeams,
+    onOrbExtracted,
+  } = params
+
   const radius = SNAKE_POWER_RADII.blackHolePull
+  const shouldExtract = frame % 5 === 0
+  let extractedCount = 0
+  let extractedMass = 0
+
   for (const other of targets) {
     if (!other.alive || other.id === caster.id || other.isClone) continue
     if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
     if (isFriendlySnakePair(caster, other, friendlyFireOff, isTurmaMode, normalizeTurma)) continue
-    const dx = caster.x - other.x
-    const dy = caster.y - other.y
-    const d = Math.hypot(dx, dy)
-    if (d > 40 && d < radius) {
-      const pullStrength = caster.isBot && other.isLocal ? 1.15 : 2.2
-      other.x += (dx / d) * pullStrength
-      other.y += (dy / d) * pullStrength
-      clampSnakeInsideBoundary(other, stormRadius)
+    if (other.mass <= BLACK_HOLE_MIN_MASS) continue
+
+    const layout = snakeLayouts?.get(other.id) ?? getSnakeSegments(other)
+    const segs = layout.segs
+    if (segs.length === 0) continue
+
+    const effRadius = radius + layout.r * 0.45
+    const maxReach = segs.length * layout.r * 0.65 + effRadius + 120
+    if (Math.hypot(caster.x - other.x, caster.y - other.y) > maxReach) continue
+
+    const step = segs.length > 60 ? 2 : 1
+    _blackHoleCaughtSegs.length = 0
+    let firstSeg: Vec2 | null = null
+    let lastSeg: Vec2 | null = null
+    let closestSeg: Vec2 | null = null
+    let closestDist = Infinity
+
+    for (let si = 0; si < segs.length; si += step) {
+      const seg = segs[si]
+      const d = Math.hypot(caster.x - seg.x, caster.y - seg.y)
+      if (d < effRadius) {
+        _blackHoleCaughtSegs.push(seg)
+        if (!firstSeg) firstSeg = seg
+        lastSeg = seg
+        if (d < closestDist) {
+          closestDist = d
+          closestSeg = seg
+        }
+      }
+    }
+
+    if (_blackHoleCaughtSegs.length === 0 || !closestSeg) continue
+
+    if (outBeams) {
+      const beamAnchors: Vec2[] = [closestSeg]
+      if (firstSeg && Math.hypot(firstSeg.x - closestSeg.x, firstSeg.y - closestSeg.y) > layout.r * 1.6) {
+        beamAnchors.push(firstSeg)
+      }
+      if (
+        lastSeg &&
+        Math.hypot(lastSeg.x - closestSeg.x, lastSeg.y - closestSeg.y) > layout.r * 1.6 &&
+        (!firstSeg || Math.hypot(lastSeg.x - firstSeg.x, lastSeg.y - firstSeg.y) > layout.r * 1.6)
+      ) {
+        beamAnchors.push(lastSeg)
+      }
+      for (let bi = 0; bi < beamAnchors.length; bi++) {
+        const anchor = beamAnchors[bi]
+        outBeams.push({
+          fromX: anchor.x,
+          fromY: anchor.y,
+          toX: caster.x,
+          toY: caster.y,
+          color: '#a855f7',
+        })
+      }
+    }
+
+    if (!shouldExtract) continue
+
+    const totalSampled = Math.max(1, Math.ceil(segs.length / step))
+    const coverage = Math.min(1, _blackHoleCaughtSegs.length / totalSampled)
+    const canDoubleExtract = _blackHoleCaughtSegs.length >= 5 && coverage >= 0.3 && other.mass > 140
+    const burstOrbs = canDoubleExtract ? 2 : 1
+    const baseDrain = (caster.isBot && other.isLocal ? 1.15 : 2.3) * (1 + coverage * 0.35)
+    const cycleTick = Math.floor(frame / 5)
+
+    for (let oi = 0; oi < burstOrbs; oi++) {
+      const available = Math.max(0, other.mass - BLACK_HOLE_MIN_MASS)
+      if (available <= 0.15) break
+      const drain = Math.min(baseDrain, available)
+      other.mass = Math.max(BLACK_HOLE_MIN_MASS, other.mass - drain)
+      extractedMass += drain
+      extractedCount += 1
+
+      const segCount = _blackHoleCaughtSegs.length
+      const pickIdx =
+        segCount > 1 && oi === 0
+          ? 1 + (cycleTick % (segCount - 1))
+          : (cycleTick + oi * Math.max(1, Math.floor(segCount / 2))) % segCount
+      const seg = _blackHoleCaughtSegs[pickIdx] || closestSeg
+
+      const toCasterX = caster.x - seg.x
+      const toCasterY = caster.y - seg.y
+      const toCasterDist = Math.hypot(toCasterX, toCasterY) || 1
+      const ux = toCasterX / toCasterDist
+      const uy = toCasterY / toCasterDist
+      const jitter = (oi === 0 ? 1 : -1) * Math.min(8, layout.r * 0.25)
+      const offsetDist = Math.min(toCasterDist * 0.35, Math.max(12, layout.r * 0.6))
+      const spawnX = seg.x + ux * offsetDist - uy * jitter
+      const spawnY = seg.y + uy * offsetDist + ux * jitter
+
+      const orbColor = other.isGoldenPinata
+        ? '#facc15'
+        : (cycleTick + oi) % 2 === 0
+          ? other.skin.c1
+          : other.skin.c3
+      const orbValue = Number(Math.max(2.6, Math.min(9.5, drain * 1.45)).toFixed(2))
+      const orbRadius = Math.max(8.8, Math.min(13.5, 8.2 + drain * 1.35))
+
+      if (outOrbs && outOrbs.length < maxOrbs) {
+        const orbId = allocateOrbId ? allocateOrbId() : Math.floor(frame * 100 + extractedCount)
+        const orb: SnakeFoodOrb = {
+          id: orbId,
+          x: spawnX,
+          y: spawnY,
+          r: orbRadius,
+          color: orbColor,
+          value: orbValue,
+          isLoot: true,
+          phase: ((frame + oi * 13) % 62) * 0.1,
+          sourceSnakeId: other.id,
+          sourceIgnoreTicks: 24,
+        }
+        outOrbs.push(orb)
+        orbGrid?.insert(orb)
+      }
+
+      onOrbExtracted?.(spawnX, spawnY, orbColor, other)
     }
   }
+
+  return { extractedCount, extractedMass }
 }
 
 export function applyChronoFieldSlow(params: {
@@ -1001,24 +1391,73 @@ export function applyVampireSiphon(params: {
   isTurmaMode: boolean
   normalizeTurma: (raw?: string | null) => string
   outBeams: SnakeVampireBeam[]
+  snakeLayouts?: Map<string, { segs: Vec2[]; r: number }>
 }): void {
-  const { caster, targets, friendlyFireOff, isTurmaMode, normalizeTurma, outBeams } = params
+  const { caster, targets, friendlyFireOff, isTurmaMode, normalizeTurma, outBeams, snakeLayouts } = params
   const radius = SNAKE_POWER_RADII.vampireBite
   for (const other of targets) {
     if (!other.alive || other.id === caster.id || other.isClone) continue
     if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
     if (isFriendlySnakePair(caster, other, friendlyFireOff, isTurmaMode, normalizeTurma)) continue
-    if (Math.hypot(other.x - caster.x, other.y - caster.y) < radius) {
-      const rawDrain = caster.isBot && other.isLocal ? 0.14 : 0.32
-      const drained = other.mass > 110 ? rawDrain : 0.06
-      other.mass = Math.max(95, other.mass - drained)
-      caster.mass += computeCalibratedMassGain(caster.mass, drained * 1.15, 1)
-      caster.score += 0.6
-      caster.maxMass = Math.max(caster.maxMass, caster.mass)
-      caster.maxWidthScale = Math.max(caster.maxWidthScale, getSnakeWidthScale(caster.mass))
+
+    const layout = snakeLayouts?.get(other.id) ?? getSnakeSegments(other)
+    const segs = layout.segs
+    const effRadius = radius + layout.r * 0.45
+    const maxReach = segs.length * layout.r * 0.65 + effRadius + 120
+    if (Math.hypot(other.x - caster.x, other.y - caster.y) > maxReach) continue
+
+    const step = segs.length > 60 ? 2 : 1
+    let inRangeCount = 0
+    let firstSeg: Vec2 | null = null
+    let lastSeg: Vec2 | null = null
+    let closestSeg: Vec2 | null = null
+    let closestDist = Infinity
+
+    for (let si = 0; si < segs.length; si += step) {
+      const seg = segs[si]
+      const d = Math.hypot(seg.x - caster.x, seg.y - caster.y)
+      if (d < effRadius) {
+        inRangeCount += 1
+        if (!firstSeg) firstSeg = seg
+        lastSeg = seg
+        if (d < closestDist) {
+          closestDist = d
+          closestSeg = seg
+        }
+      }
+    }
+
+    if (inRangeCount === 0 || !closestSeg) continue
+
+    const totalSampled = Math.max(1, Math.ceil(segs.length / step))
+    const coverage = Math.min(1, inRangeCount / totalSampled)
+    const coverageMult = 1 + coverage * 0.5
+    const rawDrain = (caster.isBot && other.isLocal ? 0.14 : 0.32) * coverageMult
+    const drained = other.mass > 110 ? rawDrain : 0.06
+    other.mass = Math.max(95, other.mass - drained)
+    caster.mass += computeCalibratedMassGain(caster.mass, drained * 1.15, 1)
+    caster.score += 0.6 * coverageMult
+    caster.maxMass = Math.max(caster.maxMass, caster.mass)
+    caster.maxWidthScale = Math.max(caster.maxWidthScale, getSnakeWidthScale(caster.mass))
+
+    // Emit siphon beams from up to 3 distinct body points inside the area of effect
+    const beamAnchors: Vec2[] = [closestSeg]
+    if (firstSeg && Math.hypot(firstSeg.x - closestSeg.x, firstSeg.y - closestSeg.y) > layout.r * 1.6) {
+      beamAnchors.push(firstSeg)
+    }
+    if (
+      lastSeg &&
+      Math.hypot(lastSeg.x - closestSeg.x, lastSeg.y - closestSeg.y) > layout.r * 1.6 &&
+      (!firstSeg || Math.hypot(lastSeg.x - firstSeg.x, lastSeg.y - firstSeg.y) > layout.r * 1.6)
+    ) {
+      beamAnchors.push(lastSeg)
+    }
+
+    for (let bi = 0; bi < beamAnchors.length; bi++) {
+      const anchor = beamAnchors[bi]
       outBeams.push({
-        fromX: other.x,
-        fromY: other.y,
+        fromX: anchor.x,
+        fromY: anchor.y,
         toX: caster.x,
         toY: caster.y,
         color: '#fb7185',

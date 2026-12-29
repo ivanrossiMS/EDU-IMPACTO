@@ -628,7 +628,7 @@ export async function POST(request: Request) {
     if (isCompleted && duel.status !== 'completed') {
       const [, cfg, { data: prof }] = await Promise.all([
         historyUpsertPromise,
-        getImpactoPlayConfig(),
+        getImpactoPlayConfig({ bypassCache: true }),
         sb
           .from('play_profiles')
           .select('solo_duels_today, solo_duels_date')
@@ -716,6 +716,27 @@ export async function POST(request: Request) {
         totalXp: progResult?.profile?.xp,
         limitReached: !withinDailyCap,
         newlyUnlockedAchievementDetails: progResult?.newlyUnlockedAchievementDetails || [],
+        crateEligible: crateDrop.eligible,
+        crateChancePct: crateDrop.chancePct,
+      }
+    } else if (isCompleted && duel.status === 'completed') {
+      const [, latestCfg] = await Promise.all([
+        historyUpsertPromise,
+        getImpactoPlayConfig({ bypassCache: true }),
+      ])
+      const crateDrop = await resolveOrRollCrateDrop({
+        sb,
+        playerId: actor.playerId,
+        source: 'solo',
+        matchId: String(duelId),
+        chancePct: latestCfg.rewardCrateChancePct,
+      })
+      rewardSummary = {
+        xpEarned: 0,
+        coinsEarned: 0,
+        leveledUp: false,
+        oldLevel: 1,
+        newLevel: 1,
         crateEligible: crateDrop.eligible,
         crateChancePct: crateDrop.chancePct,
       }

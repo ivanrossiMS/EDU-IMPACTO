@@ -296,19 +296,18 @@ export const PassiveSignatureEmblem: React.FC<PassiveSignatureEmblemProps> = ({
       )}
     >
       {/* Signature Outer Rotating / Pulsing Aura Halo */}
-      {!reducedMotion && (
+      {!reducedMotion && !isMini && (
         <motion.div
           aria-hidden="true"
           animate={choreo.badgePulseAnimate}
           transition={choreo.badgePulseTransition}
-          className={cn('absolute -inset-[3px] pointer-events-none', radiusCls)}
+          className={cn('absolute -inset-[2px] pointer-events-none', radiusCls)}
           style={{
             background:
               choreo.auraEffect === 'prism_halo'
                 ? 'conic-gradient(from 0deg, #f472b6, #facc15, #34d399, #38bdf8, #a78bfa, #f472b6)'
                 : `conic-gradient(from 0deg, ${def.color}cc, transparent 42%, ${def.secondaryColor}cc, transparent 85%, ${def.color}cc)`,
-            filter: isMini ? 'blur(2px)' : 'blur(3.5px)',
-            opacity: 0.85,
+            opacity: 0.78,
           }}
         />
       )}
@@ -635,7 +634,7 @@ interface PassiveHudBarProps {
   passivePowerEffects?: Partial<PassivePowerEffectsConfig>
 }
 
-export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
+export const PassiveHudBar: React.FC<PassiveHudBarProps> = React.memo(({
   activePassives,
   state,
   energy,
@@ -752,4 +751,4 @@ export const PassiveHudBar: React.FC<PassiveHudBarProps> = ({
       })}
     </div>
   )
-}
+})

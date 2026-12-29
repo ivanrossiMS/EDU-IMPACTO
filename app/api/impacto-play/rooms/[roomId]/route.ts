@@ -130,7 +130,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
 
     const [powerConfig, cfg, passiveRuntime, timeBombState] = await Promise.all([
       loadMatchPowerConfig(sb, room, room.mode),
-      getImpactoPlayConfig(),
+      getImpactoPlayConfig({ bypassCache: room.status === 'finished' }),
       !actor.isStaff && isPassiveAllowedInMode(room.mode)
         ? loadMatchPassiveRuntime(sb, { matchId: room.id, playerId: actor.playerId, mode: room.mode })
         : Promise.resolve({ activePassives: [], state: null }),
@@ -150,10 +150,11 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       }
     })
 
+    const isClassroomHost = room.mode === 'classroom' && isHost
     const meRowInRoom = finalPlayers.find((p: any) => p.player_id === actor.playerId)
     const arenaCrateDrop =
       room.status === 'finished' &&
-      !isHost &&
+      !isClassroomHost &&
       !actor.isStaff &&
       !actor.isGuardianReadOnly &&
       !actor.isMirrorSession &&

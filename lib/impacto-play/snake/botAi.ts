@@ -382,6 +382,8 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
         const other = allSnakes[i]
         if (!other.alive || other.id === bot.id || other.isClone) continue
         if (other.activePower === 'ghost') continue
+        // Golden Capybara is a ram-to-defeat piñata boss, never a lethal threat to other bots
+        if (other.isGoldenPinata) continue
         if (isFriendlySnake(bot, other, friendlyFireOff, isTurmaMode, normalizeTurma)) continue
 
         const layout = snakeLayouts.get(other.id)
@@ -505,7 +507,7 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
       }
     }
 
-    // Golden Piñata fugitive bot behavior: flee from nearby snakes!
+    // Golden Piñata fugitive bot behavior: flee aggressively from nearby snakes!
     if (bot.isGoldenPinata) {
       for (let i = 0; i < allSnakes.length; i++) {
         const s = allSnakes[i]
@@ -513,8 +515,8 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
         const dx = s.x - bot.x
         const dy = s.y - bot.y
         const d = Math.hypot(dx, dy)
-        if (d < 420 && d > 0.001) {
-          const w = (1 - d / 420) * 1.6
+        if (d < 480 && d > 0.001) {
+          const w = (1 - d / 480) * 1.85
           if (w > urgentThreatWeight) urgentThreatWeight = w
           repulseX -= (dx / d) * w
           repulseY -= (dy / d) * w
@@ -553,7 +555,9 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
         }
       }
       state.cachedEvasionAngle = bestAngle
-      state.cachedEvasionWantsTurbo = urgentThreatWeight > profile.turboEscapeThreshold && state.turboEnergy > 18
+      state.cachedEvasionWantsTurbo = bot.isGoldenPinata
+        ? urgentThreatWeight > 0.42 && state.turboEnergy > 24
+        : urgentThreatWeight > profile.turboEscapeThreshold && state.turboEnergy > 18
     } else {
       state.cachedEvasionAngle = null
       state.cachedEvasionWantsTurbo = false

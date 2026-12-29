@@ -165,7 +165,7 @@ export async function POST(request: Request) {
 
     const [profile, cfg, passiveData] = await Promise.all([
       ensurePlayProfile(actor),
-      getImpactoPlayConfig(),
+      getImpactoPlayConfig({ bypassCache: true }),
       getPlayerPassiveData(sb, actor.playerId, { bypassCache: true }),
       ensurePlayAvatarCatalogSeeded(sb),
     ])
