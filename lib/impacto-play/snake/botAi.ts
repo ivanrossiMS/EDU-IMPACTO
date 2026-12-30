@@ -844,6 +844,27 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
             considerTarget(ufo.x, ufo.y, 560, 780, true)
           }
         }
+
+        // Open Mystery Shells (rush pearl when open, step clear when closing!)
+        for (let i = 0; i < (arenaEvents.mysteryShells || []).length; i++) {
+          const sh = arenaEvents.mysteryShells[i]
+          if (sh.openRatio >= 0.65 && sh.pearlAvailable && sh.state !== 'closing') {
+            considerTarget(sh.x, sh.y, profile.id === 'easy' ? 420 : 760, 920, profile.id !== 'easy')
+          } else if (sh.state === 'closing' || (sh.state === 'open' && !sh.pearlAvailable)) {
+            const dShell = Math.hypot(sh.x - bot.x, sh.y - bot.y)
+            if (dShell < sh.r + headR + 55) {
+              nearbyThreats.push({ x: sh.x, y: sh.y, r: sh.r + 16, weight: 1.3 })
+            }
+          }
+        }
+
+        // Abductor UFO Drop Zones
+        for (let i = 0; i < (arenaEvents.abductorUfos || []).length; i++) {
+          const ab = arenaEvents.abductorUfos[i]
+          if (ab.state === 'depositing') {
+            considerTarget(ab.x, ab.y, 520, 820, false)
+          }
+        }
       }
 
       // Bumper Pillars slight nudge to avoid getting stuck straight on
@@ -901,7 +922,6 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
 
       // Orbs & Dead-Snake Loot Piles (uniformly sampled across grid results!)
       const searchR =
-        bot.activePower === 'hurricane' ||
         bot.activePower === 'magnet' ||
         bot.activePower === 'black_hole'
           ? profile.orbSearchRadius + 120

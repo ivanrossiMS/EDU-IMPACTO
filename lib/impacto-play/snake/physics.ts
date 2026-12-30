@@ -1452,9 +1452,6 @@ export function getSnakeAttractRadius(
       ? Math.round(overrides.blackHoleRadius * 1.12)
       : SNAKE_POWER_RADII.blackHoleAttract
   }
-  if (activePower === 'hurricane') {
-    return overrides?.hurricaneRadius ?? SNAKE_POWER_RADII.hurricane
-  }
   if (activePower === 'magnet') {
     return overrides?.magnetRadius ?? SNAKE_POWER_RADII.magnet
   }
@@ -1502,27 +1499,116 @@ export function applyHurricanePush(params: {
   isTurmaMode: boolean
   normalizeTurma: (raw?: string | null) => string
   radiusOverride?: number
-}): void {
-  const { caster, targets, stormRadius, friendlyFireOff, isTurmaMode, normalizeTurma, radiusOverride } = params
+  burstMult?: number
+  frame?: number
+  snakeLayouts?: Map<string, { segs: Vec2[]; r: number }>
+  trailBombs?: SnakeTrailBomb[]
+  onEnemyRepelled?: (enemy: SnakeEntity, ux: number, uy: number, force: number) => void
+}): number {
+  const {
+    caster,
+    targets,
+    stormRadius,
+    friendlyFireOff,
+    isTurmaMode,
+    normalizeTurma,
+    radiusOverride,
+    burstMult = 1,
+    frame = 0,
+    snakeLayouts,
+    trailBombs,
+    onEnemyRepelled,
+  } = params
   const radius = radiusOverride ?? SNAKE_POWER_RADII.hurricane
+  let repelledCount = 0
+
   for (const other of targets) {
     if (!other.alive || other.id === caster.id || other.isClone) continue
     if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
-    if (other.mass >= caster.mass) continue
     if (isFriendlySnakePair(caster, other, friendlyFireOff, isTurmaMode, normalizeTurma)) continue
+
     const dx = other.x - caster.x
     const dy = other.y - caster.y
-    const d = Math.hypot(dx, dy)
-    if (d > 1 && d < radius) {
-      const falloff = 0.6 + 0.4 * (1 - d / radius)
-      const basePush = caster.isBot && other.isLocal ? 1.45 : 2.55
-      const push = basePush * falloff
-      other.x += (dx / d) * push
-      other.y += (dy / d) * push
+    const headDist = Math.hypot(dx, dy)
+    let hitDist = headDist
+
+    if (headDist >= radius && headDist < radius + 220 && snakeLayouts) {
+      const layout = snakeLayouts.get(other.id)
+      if (layout && layout.segs.length > 0) {
+        const step = Math.max(2, Math.floor(layout.segs.length / 8))
+        for (let si = 0; si < layout.segs.length; si += step) {
+          const seg = layout.segs[si]
+          const sd = Math.hypot(seg.x - caster.x, seg.y - caster.y)
+          if (sd < hitDist) hitDist = sd
+        }
+      }
+    }
+
+    if (hitDist > 0.5 && hitDist < radius) {
+      const ux = headDist > 0.5 ? dx / headDist : Math.cos(caster.angle + Math.PI)
+      const uy = headDist > 0.5 ? dy / headDist : Math.sin(caster.angle + Math.PI)
+      const tx = -uy
+      const ty = ux
+
+      const proximity = 1 - Math.min(1, hitDist / radius)
+      const falloff = 0.58 + 0.96 * proximity
+      const sizeScale = other.isGoldenPinata
+        ? 0.34
+        : other.mass > caster.mass * 1.65
+          ? 0.85
+          : 1.0
+      const basePush = (caster.isBot && other.isLocal ? 3.8 : 6.4) * burstMult
+      const radialPush = basePush * falloff * sizeScale
+      const swirlPush = radialPush * 0.42
+
+      other.x += ux * radialPush + tx * swirlPush
+      other.y += uy * radialPush + ty * swirlPush
+
+      if (!other.isGoldenPinata && proximity > 0.1) {
+        const windOutAngle = Math.atan2(uy * 0.84 + ty * 0.54, ux * 0.84 + tx * 0.54)
+        const angleDiff = normalizeSnakeAngle(windOutAngle - other.angle)
+        const steerForce = (caster.isBot && other.isLocal ? 0.055 : 0.115) * proximity
+        other.angle = normalizeSnakeAngle(other.angle + angleDiff * steerForce)
+        other.targetAngle = normalizeSnakeAngle(
+          other.targetAngle + normalizeSnakeAngle(windOutAngle - other.targetAngle) * (steerForce * 0.75)
+        )
+        other.wallBounceTicks = Math.max(other.wallBounceTicks || 0, 5)
+      }
+
       clampSnakeInsideBoundary(other, stormRadius)
       pushSnakePathPoint(other.path, other.x, other.y, other.mass)
+      repelledCount += 1
+
+      if (onEnemyRepelled && (burstMult > 1.1 || frame % 3 === 0)) {
+        onEnemyRepelled(other, ux, uy, radialPush)
+      }
     }
   }
+
+  // Blow enemy bombs / hazards outward out of the storm eye
+  if (trailBombs && trailBombs.length > 0) {
+    const casterTurma = normalizeTurma(caster.turma)
+    const isTurma = isTurmaMode
+    for (let bi = 0; bi < trailBombs.length; bi++) {
+      const tb = trailBombs[bi]
+      if (tb.ownerId === caster.id) continue
+      const sameTeam = friendlyFireOff && caster.team && tb.ownerTeam && caster.team === tb.ownerTeam
+      const sameTurma = isTurma && casterTurma && casterTurma === normalizeTurma(tb.ownerTurma)
+      if (sameTeam || sameTurma) continue
+      const bdx = tb.x - caster.x
+      const bdy = tb.y - caster.y
+      const bd = Math.hypot(bdx, bdy)
+      if (bd > 1 && bd < radius) {
+        const bux = bdx / bd
+        const buy = bdy / bd
+        const push = (5.2 + 4.8 * (1 - bd / radius)) * burstMult
+        tb.x += bux * push + -buy * push * 0.35
+        tb.y += buy * push + bux * push * 0.35
+      }
+    }
+  }
+
+  return repelledCount
 }
 
 const BLACK_HOLE_MIN_MASS = 95
@@ -2353,8 +2439,8 @@ export function applyReversePolarityRepel(params: {
 
       const ux = d > 0.5 ? dx / d : Math.cos(enemy.angle + ((i % 2 === 0 ? 1 : -1) * Math.PI) / 2)
       const uy = d > 0.5 ? dy / d : Math.sin(enemy.angle + ((i % 2 === 0 ? 1 : -1) * Math.PI) / 2)
-      const falloff = 0.45 + 0.55 * (1 - d / repelRadius)
-      const push = 9.5 * falloff
+      const falloff = 0.48 + 0.62 * (1 - d / repelRadius)
+      const push = 11.8 * falloff
       let nx = orb.x + ux * push
       let ny = orb.y + uy * push
       const nd = Math.hypot(nx, ny)
@@ -2365,7 +2451,7 @@ export function applyReversePolarityRepel(params: {
       orb.x = nx
       orb.y = ny
       repelledItems += 1
-      if (frame % 10 === 0 && i % 5 === 0) {
+      if (frame % 5 === 0 && i % 3 === 0) {
         onRepelSpark?.(nx, ny, i % 2 === 0 ? '#fb7185' : '#38bdf8')
       }
     }
@@ -2381,9 +2467,9 @@ export function applyReversePolarityRepel(params: {
 
       const ux = d > 0.5 ? dx / d : Math.cos(enemy.angle + Math.PI / 2)
       const uy = d > 0.5 ? dy / d : Math.sin(enemy.angle + Math.PI / 2)
-      const falloff = 0.45 + 0.55 * (1 - d / repelRadius)
-      let nx = gem.x + ux * 6.8 * falloff
-      let ny = gem.y + uy * 6.8 * falloff
+      const falloff = 0.48 + 0.62 * (1 - d / repelRadius)
+      let nx = gem.x + ux * 9.0 * falloff
+      let ny = gem.y + uy * 9.0 * falloff
       const nd = Math.hypot(nx, ny)
       if (nd > safeMaxR && nd > 0) {
         nx = (nx / nd) * safeMaxR
@@ -2392,7 +2478,7 @@ export function applyReversePolarityRepel(params: {
       gem.x = nx
       gem.y = ny
       repelledItems += 1
-      if (frame % 8 === 0) {
+      if (frame % 4 === 0) {
         onRepelSpark?.(nx, ny, '#38bdf8')
       }
     }

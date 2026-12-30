@@ -223,7 +223,7 @@ export const SNAKE_POWER_EFFECT_FIELDS: Record<
     { key: 'splitDurationSec', label: 'Duração', unit: 's' },
   ],
   hurricane: [
-    { key: 'hurricaneRadius', label: 'Raio do vórtice', unit: 'px' },
+    { key: 'hurricaneRadius', label: 'Raio de repulsão', unit: 'px' },
     { key: 'hurricaneDurationSec', label: 'Duração', unit: 's' },
   ],
   phoenix: [
@@ -366,7 +366,7 @@ export function getSnakePowerDynamicDescription(
     case 'split':
       return `Cria uma cópia holográfica tática (${eff.splitCloneMassPct}% da sua massa) que desliza em flanco para confundir adversários por ${eff.splitDurationSec}s.`
     case 'hurricane':
-      return `Vórtice gigante (${eff.hurricaneRadius}px) suga alimentos em área muito maior e afasta rivais pequenos por ${eff.hurricaneDurationSec}s.`
+      return `Vórtice ciclônico (${eff.hurricaneRadius}px) cria ondas de vento que repelem e afastam todos os inimigos no raio por ${eff.hurricaneDurationSec}s.`
     case 'phoenix':
       return `Chamas da Fênix por ${eff.phoenixDurationSec}s: ao cair, renasce mantendo ${eff.phoenixKeepMassPct}% do tamanho com explosão de fogo (${eff.phoenixBlastRadius}px)!`
     case 'dominance':
@@ -419,7 +419,7 @@ export function getSnakePowerDynamicShortCue(
     case 'split':
       return `Clone holográfico (${eff.splitCloneMassPct}% massa) em campo`
     case 'hurricane':
-      return `Vórtice ${eff.hurricaneRadius}px suga tudo ao redor`
+      return `Vórtice ${eff.hurricaneRadius}px repele inimigos no raio`
     case 'phoenix':
       return `Renasce com ${eff.phoenixKeepMassPct}% da massa e explosão`
     case 'dominance':

@@ -10,12 +10,14 @@ import {
   getCachedMissionsCatalog,
 } from '@/lib/impacto-play/achievementsEngine'
 import {
+  ALL_SNAKE_SKILL_COMBO_IDS,
   DEFAULT_SNAKE_COSMETICS,
   SNAKE_MODES,
   type SnakeCosmeticsSelection,
   type SnakeGameMode,
   type SnakeMatchResultSummary,
   type SnakePowerId,
+  type SnakeSkillComboId,
 } from './types'
 
 const SNAKE_TOKEN_SECRET =
@@ -379,6 +381,27 @@ export async function recordSnakeMatchOutcome(params: {
   const safeChambers = countsAsActivity ? Math.max(0, Math.min(10, Math.round(summary.chambersOpened || 0))) : 0
   const safeUfos = countsAsActivity ? Math.max(0, Math.min(20, Math.round(summary.ufosIntercepted || 0))) : 0
   const safeTrainGems = countsAsActivity ? Math.max(0, Math.min(80, Math.round(summary.trainGemsEaten || 0))) : 0
+  const rawComboCounts =
+    summary.comboMasterCounts && typeof summary.comboMasterCounts === 'object'
+      ? summary.comboMasterCounts
+      : {}
+  const safeComboCounts: Partial<Record<SnakeSkillComboId, number>> = {}
+  let computedComboTotal = 0
+  for (const cid of ALL_SNAKE_SKILL_COMBO_IDS) {
+    const val = countsAsActivity
+      ? Math.max(0, Math.min(25, Math.round(Number(rawComboCounts[cid] || 0))))
+      : 0
+    if (val > 0) {
+      safeComboCounts[cid] = val
+      computedComboTotal += val
+    }
+  }
+  const safeCombosTotal = countsAsActivity
+    ? Math.max(computedComboTotal, Math.min(60, Math.round(summary.comboMasterTotal || 0)))
+    : 0
+  const safeCombosBonus = countsAsActivity
+    ? Math.max(0, Math.min(20_000, Math.round(summary.comboMasterBonusScore || 0)))
+    : 0
   const safeDeaths = Math.max(0, Math.round(summary.deaths || 0))
   const safeScore = Math.max(0, Math.min(80_000, Math.round(summary.finalScore || safeMass)))
 
@@ -483,6 +506,19 @@ export async function recordSnakeMatchOutcome(params: {
   }
   if (safeTrainGems > 0) {
     nextExtra.trainGemsEatenTotal = Number(nextExtra.trainGemsEatenTotal || 0) + safeTrainGems
+  }
+  if (safeCombosTotal > 0) {
+    const prevCombos =
+      nextExtra.comboMasterCounts && typeof nextExtra.comboMasterCounts === 'object'
+        ? nextExtra.comboMasterCounts
+        : {}
+    const mergedCombos: Record<string, number> = {}
+    for (const cid of ALL_SNAKE_SKILL_COMBO_IDS) {
+      mergedCombos[cid] = Number(prevCombos[cid] || 0) + Number(safeComboCounts[cid] || 0)
+    }
+    nextExtra.comboMasterCounts = mergedCombos
+    nextExtra.comboMasterTotal = Number(nextExtra.comboMasterTotal || 0) + safeCombosTotal
+    nextExtra.comboMasterBonusScore = Number(nextExtra.comboMasterBonusScore || 0) + safeCombosBonus
   }
   const todayMissionKey = getPeriodKey('daily')
   const prevDailyStats =
@@ -750,6 +786,9 @@ export async function recordSnakeMatchOutcome(params: {
           eliminations: safeElims,
           bonusGemsEaten: safeGems,
           megaCoresEaten: safeMega,
+          comboMasterCounts: safeComboCounts,
+          comboMasterTotal: safeCombosTotal,
+          comboMasterBonusScore: safeCombosBonus,
           durationSeconds: safeDuration,
           finalScore: safeScore,
           crateEligible,

@@ -25,9 +25,11 @@ import { QuizGameIcon, SnakeGameIcon } from '@/components/impacto-play/hub/GameP
 import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCounter'
 import { getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 import {
+  ALL_SNAKE_SKILL_COMBO_IDS,
   SNAKE_HATS,
   SNAKE_HEADS,
   SNAKE_SKINS,
+  SNAKE_SKILL_COMBOS,
   SNAKE_TRAILS,
   type SnakeCosmeticsSelection,
 } from '@/lib/impacto-play/snake/types'
@@ -591,6 +593,49 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
                 <div className="text-sm font-black text-violet-300 tabular-nums">{snakeBestWidth.toFixed(1)}×</div>
               </div>
             </div>
+            {(() => {
+              const comboCounts =
+                snakeStats?.extraStats?.comboMasterCounts &&
+                typeof snakeStats.extraStats.comboMasterCounts === 'object'
+                  ? snakeStats.extraStats.comboMasterCounts
+                  : {}
+              const comboTotal = Number(snakeStats?.extraStats?.comboMasterTotal || 0)
+              const comboBonus = Number(snakeStats?.extraStats?.comboMasterBonusScore || 0)
+              return (
+                <div className="rounded-xl bg-white/[0.03] border border-amber-400/20 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-black uppercase tracking-wider">
+                    <span className="text-amber-200">⚡ COMBO MASTER</span>
+                    <span className="text-slate-300 tabular-nums">
+                      {comboTotal} combos {comboBonus > 0 ? `· +${comboBonus.toLocaleString('pt-BR')} pts` : ''}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ALL_SNAKE_SKILL_COMBO_IDS.map(cid => {
+                      const def = SNAKE_SKILL_COMBOS[cid]
+                      const count = Number(comboCounts[cid] || 0)
+                      return (
+                        <span
+                          key={cid}
+                          title={`${def.name} — ${def.description}`}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold border tabular-nums',
+                            count > 0
+                              ? 'bg-slate-900/90 text-white border-amber-400/35'
+                              : 'bg-slate-950/50 text-slate-500 border-white/8'
+                          )}
+                        >
+                          <span>{def.icon}</span>
+                          <span className="hidden sm:inline">{def.name}</span>
+                          <span className={count > 0 ? 'text-amber-300 font-black' : 'text-slate-600'}>
+                            {count}
+                          </span>
+                        </span>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
           </div>
         </div>
       </section>

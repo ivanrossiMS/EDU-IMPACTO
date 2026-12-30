@@ -36,6 +36,7 @@ type BackdropKind =
   | 'gravity_well'
   | 'chrono_dial'
   | 'ninja_slash'
+  | 'polarity_repel'
 
 type BurstMotion = 'explode' | 'implode' | 'spiral' | 'slash'
 
@@ -177,18 +178,18 @@ const POWER_SPECS: Record<SnakeUniversalCinematicPowerId, PowerCinematicSpec> = 
     durationSec: 1.75,
   },
   hurricane: {
-    kicker: 'CICLONE GRAVITACIONAL DA ARENA',
-    title: 'FURACÃO CÓSMICO!',
-    tags: ['🌪️ Vórtice Gigante', '🍬 Suga Tudo', '💨 Afasta Rivais'],
-    primary: '#60a5fa',
+    kicker: 'VENTO CENTRÍFUGO DE EXPULSÃO',
+    title: 'FURACÃO EXPULSOR!',
+    tags: ['🌪️ Repele Inimigos', '💨 Ondas de Vento', '🌀 Expulsão Total'],
+    primary: '#38bdf8',
     secondary: '#a78bfa',
-    accent: '#dbeafe',
+    accent: '#e0f2fe',
     bgStart: 'rgba(2,6,23,0.94)',
-    bgMid: 'rgba(30,58,138,0.9)',
+    bgMid: 'rgba(12,74,110,0.9)',
     bgEnd: 'rgba(76,29,149,0.92)',
-    emojis: ['🌪️', '💨', '✨', '⭐'],
+    emojis: ['🌪️', '💨', '⚡', '💠'],
     backdrop: 'cyclone_spin',
-    burst: 'spiral',
+    burst: 'explode',
     durationSec: 1.8,
   },
   phoenix: {
@@ -237,19 +238,19 @@ const POWER_SPECS: Record<SnakeUniversalCinematicPowerId, PowerCinematicSpec> = 
     durationSec: 1.75,
   },
   vampire_bite: {
-    kicker: 'ECLIPSE CARMESIM ATIVADO',
-    title: 'SIFÃO VAMPÍRICO!',
-    tags: ['🧛 Feixes Carmesim', '🩸 Drena Massa Rival', '✨ Cura Contínua'],
+    kicker: 'ECLIPSE SANGUÍNEO ATIVADO',
+    title: 'MORDIDA VAMPÍRICA!',
+    tags: ['🧛 Feixes Carmesim', '🩸 Drena Massa Rival', '🦇 Asas & Presas'],
     primary: '#e11d48',
     secondary: '#c084fc',
     accent: '#fecdd3',
     bgStart: 'rgba(15,23,42,0.95)',
     bgMid: 'rgba(136,19,55,0.92)',
     bgEnd: 'rgba(88,28,135,0.92)',
-    emojis: ['🧛', '🩸', '💜', '⚡'],
+    emojis: ['🧛', '🩸', '🦇', '💜'],
     backdrop: 'crimson_beams',
     burst: 'implode',
-    durationSec: 1.8,
+    durationSec: 1.85,
   },
   prism_wall: {
     kicker: 'CRISTALIZAÇÃO LASER DE RASTRO',
@@ -310,6 +311,21 @@ const POWER_SPECS: Record<SnakeUniversalCinematicPowerId, PowerCinematicSpec> = 
     backdrop: 'ninja_slash',
     burst: 'slash',
     durationSec: 1.75,
+  },
+  reverse_polarity: {
+    kicker: 'EXPULSÃO ELETROMAGNÉTICA ATIVA',
+    title: 'POLARIDADE REVERSA!',
+    tags: ['🧲 Repele Orbes Rivais', '⚡ Ondas de Choque', '💎 Sabota Coleta'],
+    primary: '#fb7185',
+    secondary: '#38bdf8',
+    accent: '#e0f2fe',
+    bgStart: 'rgba(15,23,42,0.95)',
+    bgMid: 'rgba(136,19,55,0.88)',
+    bgEnd: 'rgba(12,74,110,0.92)',
+    emojis: ['🧲', '⚡', '💥', '🔷'],
+    backdrop: 'polarity_repel',
+    burst: 'explode',
+    durationSec: 1.8,
   },
 }
 
@@ -521,10 +537,17 @@ const CenterpieceEmblem: React.FC<{
       )
     case 'hurricane':
       return (
-        <svg viewBox="0 0 320 320" className="w-full h-auto drop-shadow-[0_0_34px_rgba(96,165,250,0.9)]" aria-hidden="true">
-          <path d="M160 160 C160 105 225 75 268 122 C298 156 286 226 226 254 C150 290 66 244 52 162" fill="none" stroke="#60a5fa" strokeWidth="10" strokeLinecap="round" opacity="0.85" />
-          <path d="M160 160 C160 215 95 245 52 198 C22 164 34 94 94 66 C170 30 254 76 268 158" fill="none" stroke="#a78bfa" strokeWidth="8" strokeLinecap="round" opacity="0.82" />
-          <circle cx="160" cy="160" r="22" fill="#ffffff" opacity="0.88" />
+        <svg viewBox="0 0 340 340" className="w-full h-auto drop-shadow-[0_0_34px_rgba(56,189,248,0.9)]" aria-hidden="true">
+          <circle cx="170" cy="170" r="138" fill="none" stroke="#38bdf8" strokeWidth="3.5" strokeDasharray="18 14" opacity="0.82" />
+          <path d="M170 170 C170 120 228 96 266 138 C294 168 282 232 228 258" fill="none" stroke="#7dd3fc" strokeWidth="9" strokeLinecap="round" opacity="0.9" />
+          <path d="M170 170 C170 220 112 244 74 202 C46 172 58 108 112 82" fill="none" stroke="#a78bfa" strokeWidth="8.5" strokeLinecap="round" opacity="0.86" />
+          <g fill="none" stroke="#e0f2fe" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M156 50 L170 30 L184 50" />
+            <path d="M290 156 L310 170 L290 184" />
+            <path d="M184 290 L170 310 L156 290" />
+            <path d="M50 184 L30 170 L50 156" />
+          </g>
+          <circle cx="170" cy="170" r="24" fill="#e0f2fe" opacity="0.92" />
         </svg>
       )
     case 'phoenix':
@@ -575,12 +598,24 @@ const CenterpieceEmblem: React.FC<{
       )
     case 'vampire_bite':
       return (
-        <svg viewBox="0 0 340 280" className="w-full h-auto drop-shadow-[0_0_36px_rgba(225,29,72,0.92)]" aria-hidden="true">
-          <circle cx="170" cy="140" r="106" fill="rgba(225,29,72,0.22)" stroke="#e11d48" strokeWidth="4" />
-          <path d="M104 84 L126 198 L152 96 Z" fill="#ffffff" stroke="#fda4af" strokeWidth="3" />
-          <path d="M236 84 L214 198 L188 96 Z" fill="#ffffff" stroke="#fda4af" strokeWidth="3" />
-          <circle cx="126" cy="214" r="8" fill="#e11d48" />
-          <circle cx="214" cy="214" r="8" fill="#e11d48" />
+        <svg viewBox="0 0 420 300" className="w-full h-auto drop-shadow-[0_0_38px_rgba(225,29,72,0.92)]" aria-hidden="true">
+          <defs>
+            <linearGradient id="vamp-wing-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#e11d48" />
+              <stop offset="100%" stopColor="#7e22ce" />
+            </linearGradient>
+          </defs>
+          {/* Gothic bat wings flanking blood-moon eclipse */}
+          <path d="M160 144 C112 96, 48 62, 12 72 C46 112, 82 132, 62 170 C98 158, 124 168, 152 184 Z" fill="url(#vamp-wing-grad)" stroke="#fda4af" strokeWidth="3" opacity="0.9" />
+          <path d="M260 144 C308 96, 372 62, 408 72 C374 112, 338 132, 358 170 C322 158, 296 168, 268 184 Z" fill="url(#vamp-wing-grad)" stroke="#fda4af" strokeWidth="3" opacity="0.9" />
+          <circle cx="210" cy="144" r="94" fill="rgba(136,19,55,0.42)" stroke="#c084fc" strokeWidth="3.5" strokeDasharray="16 10" />
+          <circle cx="210" cy="144" r="74" fill="rgba(225,29,72,0.28)" stroke="#fda4af" strokeWidth="3.5" />
+          {/* Razor fangs */}
+          <path d="M158 92 L180 202 L202 104 Z" fill="#ffffff" stroke="#fb7185" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M262 92 L240 202 L218 104 Z" fill="#ffffff" stroke="#fb7185" strokeWidth="3" strokeLinejoin="round" />
+          {/* Glowing blood drops */}
+          <path d="M180 212 C180 212 190 228 190 236 A10 10 0 1 1 170 236 C170 228 180 212 180 212 Z" fill="#fb7185" stroke="#ffffff" strokeWidth="2" />
+          <path d="M240 212 C240 212 250 228 250 236 A10 10 0 1 1 230 236 C230 228 240 212 240 212 Z" fill="#fb7185" stroke="#ffffff" strokeWidth="2" />
         </svg>
       )
     case 'prism_wall':
@@ -643,6 +678,28 @@ const CenterpieceEmblem: React.FC<{
             animate={{ pathLength: 1 }}
             transition={{ duration: 0.38, delay: 0.08, ease: 'easeOut' }}
           />
+        </svg>
+      )
+    case 'reverse_polarity':
+      return (
+        <svg viewBox="0 0 360 360" className="w-full h-auto drop-shadow-[0_0_36px_rgba(251,113,133,0.9)]" aria-hidden="true">
+          <circle cx="180" cy="180" r="148" fill="none" stroke="#38bdf8" strokeWidth="3.5" strokeDasharray="16 12" opacity="0.86" />
+          <circle cx="180" cy="180" r="114" fill="rgba(251,113,133,0.1)" stroke="#fb7185" strokeWidth="4" strokeDasharray="24 10" opacity="0.92" />
+          {/* Dual magnetic flux loops */}
+          <path d="M126 174 C70 120 70 240 126 226" fill="none" stroke="#38bdf8" strokeWidth="4" opacity="0.8" />
+          <path d="M234 174 C290 120 290 240 234 226" fill="none" stroke="#fb7185" strokeWidth="4" opacity="0.8" />
+          {/* Horseshoe polarity core */}
+          <path d="M124 230 V168 A56 56 0 0 1 236 168 V230" fill="none" stroke="#fb7185" strokeWidth="22" strokeLinecap="round" opacity="0.88" />
+          <path d="M124 230 V168 A56 56 0 0 1 236 168 V230" fill="none" stroke="#ffffff" strokeWidth="5" strokeLinecap="round" opacity="0.9" />
+          <rect x="111" y="216" width="26" height="26" rx="6" fill="#38bdf8" stroke="#ffffff" strokeWidth="2.5" />
+          <rect x="223" y="216" width="26" height="26" rx="6" fill="#fb7185" stroke="#ffffff" strokeWidth="2.5" />
+          {/* Outward repulsion vectors */}
+          <g fill="none" stroke="#e0f2fe" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M56 112 L34 90 L66 86 M34 90 L82 128" />
+            <path d="M304 112 L326 90 L294 86 M326 90 L278 128" />
+            <path d="M56 248 L34 270 L66 274 M34 270 L82 232" />
+            <path d="M304 248 L326 270 L294 274 M326 270 L278 232" />
+          </g>
         </svg>
       )
   }
@@ -728,7 +785,8 @@ export const SnakeUniversalPowerCinematic: React.FC<SnakeUniversalPowerCinematic
                   {(spec.backdrop === 'mach_lines' ||
                     spec.backdrop === 'royal_rays' ||
                     spec.backdrop === 'solar_blaze' ||
-                    spec.backdrop === 'prism_refract') && (
+                    spec.backdrop === 'prism_refract' ||
+                    spec.backdrop === 'polarity_repel') && (
                     <motion.div
                       initial={{ opacity: 0, scale: 0.55, rotate: -8 }}
                       animate={{ opacity: [0, 0.72, 0.45, 0], scale: [0.55, 1.12, 1.38, 1.55], rotate: 14 }}
@@ -743,19 +801,80 @@ export const SnakeUniversalPowerCinematic: React.FC<SnakeUniversalPowerCinematic
                     />
                   )}
 
+                  {spec.backdrop === 'polarity_repel' &&
+                    [0, 1].map(waveIdx => (
+                      <motion.div
+                        key={`polarity-repel-wave-${waveIdx}`}
+                        initial={{ opacity: 0, scale: 0.25 }}
+                        animate={{ opacity: [0, 0.88, 0], scale: [0.25, 1.05, 1.62] }}
+                        transition={{
+                          duration: 1.32,
+                          delay: waveIdx * 0.2,
+                          times: [0, 0.24, 1],
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(76vw,620px)] h-[min(76vw,620px)] rounded-full border-[3.5px]"
+                        style={{
+                          borderColor: waveIdx === 0 ? spec.secondary : spec.primary,
+                          boxShadow: `0 0 32px ${waveIdx === 0 ? spec.secondary : spec.primary}66`,
+                        }}
+                      />
+                    ))}
+
+                  {spec.backdrop === 'crimson_beams' && (
+                    <>
+                      <motion.div
+                        initial={{ opacity: 0, scale: 1.4, rotate: 0 }}
+                        animate={{
+                          opacity: [0, 0.82, 0.45, 0],
+                          scale: [1.4, 1.0, 0.72],
+                          rotate: -120,
+                        }}
+                        transition={{ duration: 1.7, times: [0, 0.25, 0.65, 1], ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute -inset-16"
+                        style={{
+                          background: `conic-gradient(from 0deg at 50% 50%, transparent 0deg, ${spec.primary}80 55deg, transparent 140deg, ${spec.secondary}70 220deg, transparent 360deg)`,
+                          maskImage: 'radial-gradient(circle at center, transparent 28%, black 66%, transparent 96%)',
+                          WebkitMaskImage:
+                            'radial-gradient(circle at center, transparent 28%, black 66%, transparent 96%)',
+                        }}
+                      />
+                      {[0, 1].map(ringIdx => (
+                        <motion.div
+                          key={`vampire-eclipse-ring-${ringIdx}`}
+                          initial={{ opacity: 0, scale: ringIdx === 0 ? 1.65 : 0.3 }}
+                          animate={{
+                            opacity: [0, 0.85, 0],
+                            scale: ringIdx === 0 ? [1.65, 0.55] : [0.3, 1.48],
+                          }}
+                          transition={{
+                            duration: 1.38,
+                            delay: ringIdx * 0.14,
+                            ease: [0.16, 1, 0.3, 1],
+                          }}
+                          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(74vw,600px)] h-[min(74vw,600px)] rounded-full border-[3px]"
+                          style={{
+                            borderColor: ringIdx === 0 ? spec.primary : spec.secondary,
+                            boxShadow: `0 0 36px ${spec.primary}77`,
+                          }}
+                        />
+                      ))}
+                    </>
+                  )}
+
                   {(spec.backdrop === 'vortex_pull' ||
                     spec.backdrop === 'warp_tunnel' ||
                     spec.backdrop === 'cyclone_spin' ||
                     spec.backdrop === 'gravity_well' ||
                     spec.backdrop === 'chrono_dial') && (
                     <motion.div
-                      initial={{ opacity: 0, scale: spec.burst === 'implode' ? 1.38 : 0.58, rotate: 0 }}
+                      initial={{ opacity: 0, scale: spec.burst === 'implode' ? 1.38 : 0.48, rotate: 0 }}
                       animate={{
-                        opacity: [0, 0.76, 0.5, 0],
-                        scale: spec.burst === 'implode' ? [1.38, 0.95, 0.62] : [0.58, 1.08, 1.38],
-                        rotate: spec.burst === 'implode' ? -150 : 150,
+                        opacity: [0, 0.78, 0.52, 0],
+                        scale: spec.burst === 'implode' ? [1.38, 0.95, 0.62] : [0.48, 1.12, 1.48],
+                        rotate: spec.burst === 'implode' ? -150 : 185,
                       }}
-                      transition={{ duration: 1.75, times: [0, 0.24, 0.64, 1], ease: [0.22, 1, 0.36, 1] }}
+                      transition={{ duration: 1.75, times: [0, 0.24, 0.64, 1], ease: [0.16, 1, 0.3, 1] }}
                       className="absolute -inset-20"
                       style={{
                         background: `conic-gradient(from 0deg at 50% 50%, transparent 0deg, ${spec.primary}7a 75deg, transparent 160deg, ${spec.secondary}68 245deg, transparent 360deg)`,
@@ -765,6 +884,26 @@ export const SnakeUniversalPowerCinematic: React.FC<SnakeUniversalPowerCinematic
                       }}
                     />
                   )}
+
+                  {spec.backdrop === 'cyclone_spin' &&
+                    [0, 1, 2].map(waveIdx => (
+                      <motion.div
+                        key={`cyclone-expel-wave-${waveIdx}`}
+                        initial={{ opacity: 0, scale: 0.22 }}
+                        animate={{ opacity: [0, 0.85, 0], scale: [0.22, 1.05, 1.56] }}
+                        transition={{
+                          duration: 1.35,
+                          delay: waveIdx * 0.16,
+                          times: [0, 0.24, 1],
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(78vw,640px)] h-[min(78vw,640px)] rounded-full border-[3px]"
+                        style={{
+                          borderColor: waveIdx % 2 === 0 ? spec.primary : spec.accent,
+                          boxShadow: `0 0 28px ${spec.primary}66`,
+                        }}
+                      />
+                    ))}
 
                   {(spec.backdrop === 'holo_scan' || spec.backdrop === 'spectral_mist' || spec.backdrop === 'hex_grid') && (
                     <motion.div

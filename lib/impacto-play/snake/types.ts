@@ -436,7 +436,7 @@ export const SNAKE_POWERS: Record<SnakePowerId, SnakePowerDef> = {
     icon: '🌪️',
     name: 'Furacão Cósmico',
     shortName: 'Furacão',
-    description: 'Vórtice gigante suga alimentos em área muito maior e afasta rivais pequenos por 10s.',
+    description: 'Ciclone intenso que repele e arremessa todos os inimigos para fora do seu raio por 10s.',
     durationMs: SNAKE_POWER_DURATION_MS,
     color: '#60a5fa',
     secondaryColor: '#a78bfa',

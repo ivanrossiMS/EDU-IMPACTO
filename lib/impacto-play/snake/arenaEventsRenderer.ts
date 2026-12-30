@@ -375,6 +375,94 @@ export function drawArenaEventsFloorLayer(rc: ArenaEventsRenderContext): void {
     ctx.stroke()
     ctx.restore()
   }
+
+  // 7. Mystery Shells Floor Reef Halo & Precision Timer Ring (🐚 Conchas Misteriosas)
+  for (const sh of events.mysteryShells || []) {
+    if (!inBounds(sh.x, sh.y, sh.r + 75, camX, camY, halfW, halfH)) continue
+    const isClosing = sh.state === 'closing'
+    const isOpen = sh.state === 'open' || sh.state === 'opening'
+    const ringRatio =
+      sh.maxStateTicks > 0 ? Math.max(0, Math.min(1, sh.stateTicks / sh.maxStateTicks)) : 0
+    ctx.save()
+    // Bioluminescent coral/pearl floor aura
+    const floorGrad = ctx.createRadialGradient(sh.x, sh.y, sh.r * 0.2, sh.x, sh.y, sh.r + 42)
+    floorGrad.addColorStop(
+      0,
+      isClosing
+        ? 'rgba(244, 63, 94, 0.34)'
+        : isOpen
+          ? `${sh.color}42`
+          : 'rgba(15, 23, 42, 0.3)'
+    )
+    floorGrad.addColorStop(1, 'rgba(15, 23, 42, 0)')
+    ctx.beginPath()
+    ctx.arc(sh.x, sh.y, sh.r + 42, 0, Math.PI * 2)
+    ctx.fillStyle = floorGrad
+    ctx.fill()
+
+    // Precision window countdown ring
+    ctx.beginPath()
+    ctx.arc(sh.x, sh.y, sh.r + 14, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'
+    ctx.lineWidth = 4
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.arc(sh.x, sh.y, sh.r + 14, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ringRatio)
+    ctx.lineWidth = isClosing ? 5.5 : 4
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = isClosing ? '#fb7185' : isOpen ? '#5eead4' : '#64748b'
+    ctx.stroke()
+
+    if (isClosing) {
+      ctx.beginPath()
+      ctx.arc(sh.x, sh.y, sh.r * 0.92 + Math.sin(frame * 0.5) * 4, 0, Math.PI * 2)
+      ctx.setLineDash([10, 7])
+      ctx.strokeStyle = '#fb7185'
+      ctx.lineWidth = 2.6
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  // 8. Abductor UFOs Ground Tractor Ring & Drop-Zone Holographic Beacon (🛸 Nave Abdutora)
+  for (const ab of events.abductorUfos || []) {
+    if (ab.state === 'abducting' && inBounds(ab.x, ab.y, ab.beamRadius + 40, camX, camY, halfW, halfH)) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(ab.x, ab.y, ab.beamRadius, 0, Math.PI * 2)
+      ctx.fillStyle = `${ab.color}18`
+      ctx.fill()
+      ctx.setLineDash([14, 9])
+      ctx.lineDashOffset = -frame * 2.4
+      ctx.lineWidth = 2.6
+      ctx.strokeStyle = `${ab.color}aa`
+      ctx.stroke()
+      ctx.restore()
+    }
+    if (
+      (ab.state === 'relocating' || ab.state === 'depositing') &&
+      inBounds(ab.targetX, ab.targetY, 150, camX, camY, halfW, halfH)
+    ) {
+      const pulse = 58 + Math.sin(frame * 0.16 + ab.phase) * 9
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(ab.targetX, ab.targetY, pulse, 0, Math.PI * 2)
+      ctx.fillStyle = `${ab.color}1f`
+      ctx.fill()
+      ctx.setLineDash([12, 8])
+      ctx.lineDashOffset = frame * 2
+      ctx.lineWidth = 2.8
+      ctx.strokeStyle = '#facc15'
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.font = 'bold 11px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#fef08a'
+      ctx.fillText('🛸 DEPÓSITO DE RECURSOS', ab.targetX, ab.targetY + pulse + 16)
+      ctx.restore()
+    }
+  }
 }
 
 /**
@@ -664,6 +752,178 @@ export function drawArenaEventsTopLayer(rc: ArenaEventsRenderContext): void {
     }
     ctx.restore()
   }
+
+  // 7. Mystery Shells (2.5D Articulated Bivalve Shells + Luminous Pearl Core)
+  for (const sh of events.mysteryShells || []) {
+    if (!inBounds(sh.x, sh.y, sh.r + 75, camX, camY, halfW, halfH)) continue
+    const spread = sh.openRatio * 26
+    const isClosing = sh.state === 'closing'
+    const pearlColor =
+      sh.pearlKind === 'golden_pearl'
+        ? '#facc15'
+        : sh.pearlKind === 'power_pearl'
+          ? '#e879f9'
+          : '#f8fafc'
+
+    ctx.save()
+    ctx.translate(sh.x, sh.y)
+
+    // Inner glowing pearl bed when opening/open
+    if (sh.openRatio > 0.1) {
+      ctx.beginPath()
+      ctx.arc(0, 0, sh.r * 0.56, 0, Math.PI * 2)
+      ctx.fillStyle = sh.pearlAvailable ? `${sh.color}44` : 'rgba(15, 23, 42, 0.72)'
+      ctx.fill()
+
+      if (sh.pearlAvailable) {
+        const pPulse = 15 + Math.sin(frame * 0.16 + sh.phase) * 2.5
+        const pGrad = ctx.createRadialGradient(-4, -5, 2, 0, 0, pPulse)
+        pGrad.addColorStop(0, '#ffffff')
+        pGrad.addColorStop(0.45, pearlColor)
+        pGrad.addColorStop(1, sh.color)
+        ctx.beginPath()
+        ctx.arc(0, 0, pPulse, 0, Math.PI * 2)
+        ctx.fillStyle = pGrad
+        ctx.fill()
+        ctx.lineWidth = 2.2
+        ctx.strokeStyle = '#ffffff'
+        ctx.stroke()
+
+        if (sh.pearlKind === 'power_pearl') {
+          ctx.font = '14px sans-serif'
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText('⚡', 0, 1)
+        }
+      }
+    }
+
+    // Two articulated scalloped shell halves parting left/right (or top/bottom)
+    for (const side of [-1, 1]) {
+      ctx.save()
+      ctx.translate(side * spread, 0)
+      ctx.rotate(side * sh.openRatio * 0.22)
+      ctx.beginPath()
+      ctx.arc(0, 0, sh.r * 0.86, side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5, side === -1 ? Math.PI * 1.5 : Math.PI * 0.5)
+      ctx.closePath()
+      const shellGrad = ctx.createLinearGradient(-sh.r, -sh.r, sh.r, sh.r)
+      shellGrad.addColorStop(0, '#1e293b')
+      shellGrad.addColorStop(0.55, isClosing ? '#9f1239' : '#0f766e')
+      shellGrad.addColorStop(1, isClosing ? '#fb7185' : sh.color)
+      ctx.fillStyle = shellGrad
+      ctx.fill()
+      ctx.lineWidth = 3.2
+      ctx.strokeStyle = isClosing ? '#fda4af' : sh.openRatio > 0.5 ? '#99f6e4' : '#cbd5e1'
+      ctx.stroke()
+
+      // Scallop ridges
+      ctx.beginPath()
+      for (let ri = -2; ri <= 2; ri++) {
+        const ra = (side === -1 ? Math.PI : 0) + ri * 0.34
+        ctx.moveTo(0, 0)
+        ctx.lineTo(Math.cos(ra) * sh.r * 0.8, Math.sin(ra) * sh.r * 0.8)
+      }
+      ctx.lineWidth = 1.4
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)'
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // Status label
+    ctx.font = 'bold 11px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillStyle = isClosing ? '#fda4af' : sh.openRatio >= 0.55 && sh.pearlAvailable ? '#99f6e4' : '#cbd5e1'
+    const shLabel = isClosing
+      ? '⚠️ FECHANDO!'
+      : sh.openRatio >= 0.55 && sh.pearlAvailable
+        ? '🐚 PÉROLA ABERTA!'
+        : sh.openRatio >= 0.55
+          ? '🐚 COLETADA'
+          : '🐚 CONCHA FECHADA'
+    ctx.fillText(shLabel, 0, sh.r + 28)
+    ctx.restore()
+  }
+
+  // 8. Abductor UFOs (2.5D Lifting Food + Translucent Cargo Saucer)
+  for (const ab of events.abductorUfos || []) {
+    // Lifting items rising into the beam
+    for (const item of ab.liftingItems) {
+      if (!inBounds(item.x, item.y, 120, camX, camY, halfW, halfH)) continue
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(item.x, item.y - item.z, item.isGem ? 9 : 6, 0, Math.PI * 2)
+      ctx.fillStyle = item.color
+      ctx.fill()
+      ctx.lineWidth = 1.5
+      ctx.strokeStyle = '#ffffff'
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    if (!inBounds(ab.x, ab.y, 160, camX, camY, halfW, halfH)) continue
+    const bob = Math.sin(frame * 0.12 + ab.phase) * 4.5
+    const uy = ab.y - ab.z + bob
+
+    ctx.save()
+    // Tractor beam cone when abducting or depositing
+    if (ab.state === 'abducting' || ab.state === 'depositing') {
+      const bGrad = ctx.createLinearGradient(ab.x, uy, ab.x, ab.y)
+      bGrad.addColorStop(0, `${ab.color}66`)
+      bGrad.addColorStop(1, `${ab.color}14`)
+      ctx.beginPath()
+      ctx.moveTo(ab.x - 16, uy + 8)
+      ctx.lineTo(ab.x + 16, uy + 8)
+      ctx.lineTo(ab.x + ab.beamRadius * (ab.state === 'depositing' ? 0.72 : 1), ab.y)
+      ctx.lineTo(ab.x - ab.beamRadius * (ab.state === 'depositing' ? 0.72 : 1), ab.y)
+      ctx.closePath()
+      ctx.fillStyle = bGrad
+      ctx.fill()
+    }
+
+    // Saucer body
+    ctx.beginPath()
+    ctx.ellipse(ab.x, uy, 38, 15, 0, 0, Math.PI * 2)
+    ctx.fillStyle = '#0f172a'
+    ctx.fill()
+    ctx.lineWidth = 3
+    ctx.strokeStyle = ab.color
+    ctx.stroke()
+
+    // Glass dome with visible abducted orbs inside!
+    ctx.beginPath()
+    ctx.arc(ab.x, uy - 5, 17, Math.PI, 0)
+    ctx.fillStyle = `${ab.color}44`
+    ctx.fill()
+    ctx.lineWidth = 1.8
+    ctx.strokeStyle = '#e2e8f0'
+    ctx.stroke()
+
+    const cargoPreview = Math.min(5, ab.cargoOrbs.length)
+    for (let ci = 0; ci < cargoPreview; ci++) {
+      const co = ab.cargoOrbs[ci]
+      const cx = ab.x - 10 + ci * 5
+      const cy = uy - 10 - (ci % 2) * 3
+      ctx.beginPath()
+      ctx.arc(cx, cy, 3, 0, Math.PI * 2)
+      ctx.fillStyle = co.color
+      ctx.fill()
+    }
+
+    // Cargo indicator label
+    ctx.font = 'bold 10px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillStyle = ab.state === 'depositing' ? '#fde047' : '#e9d5ff'
+    ctx.fillText(
+      ab.state === 'depositing'
+        ? '🛸 DEPOSITANDO!'
+        : ab.state === 'relocating'
+          ? `🛸 TRANSPORTANDO (${ab.cargoOrbs.length})`
+          : `🛸 ABDUTORA ${ab.cargoOrbs.length}/${ab.maxCargo}`,
+      ab.x,
+      uy - 28
+    )
+    ctx.restore()
+  }
 }
 
 /**
@@ -695,6 +955,16 @@ export function drawArenaEventsOffscreenHints(rc: ArenaEventsRenderContext): voi
   }
   for (const ufo of events.ufoShips) {
     targets.push({ x: ufo.x, y: ufo.y, icon: '🛸', color: ufo.color })
+  }
+  for (const sh of events.mysteryShells || []) {
+    if (sh.openRatio >= 0.55 && sh.pearlAvailable) {
+      targets.push({ x: sh.x, y: sh.y, icon: '🐚', color: sh.color })
+    }
+  }
+  for (const ab of events.abductorUfos || []) {
+    if (ab.state === 'relocating' || ab.state === 'depositing') {
+      targets.push({ x: ab.targetX, y: ab.targetY, icon: '🛸', color: '#facc15' })
+    }
   }
 
   const pad = 54
@@ -797,6 +1067,30 @@ export function drawArenaEventsMinimap(params: {
     miniCtx.arc(center + ufo.x * sc, center + ufo.y * sc, 3.6, 0, Math.PI * 2)
     miniCtx.fillStyle = '#34d399'
     miniCtx.fill()
+  }
+
+  // Mystery Shells
+  for (const sh of events.mysteryShells || []) {
+    const isOpen = sh.openRatio >= 0.55 && sh.pearlAvailable
+    miniCtx.beginPath()
+    miniCtx.arc(center + sh.x * sc, center + sh.y * sc, isOpen ? 3.5 : 2.3, 0, Math.PI * 2)
+    miniCtx.fillStyle = isOpen ? '#5eead4' : '#64748b'
+    miniCtx.fill()
+  }
+
+  // Abductor UFOs & active drop beacons
+  for (const ab of events.abductorUfos || []) {
+    miniCtx.beginPath()
+    miniCtx.arc(center + ab.x * sc, center + ab.y * sc, 3.2, 0, Math.PI * 2)
+    miniCtx.fillStyle = '#c084fc'
+    miniCtx.fill()
+    if (ab.state === 'relocating' || ab.state === 'depositing') {
+      miniCtx.beginPath()
+      miniCtx.arc(center + ab.targetX * sc, center + ab.targetY * sc, 2.8, 0, Math.PI * 2)
+      miniCtx.strokeStyle = '#facc15'
+      miniCtx.lineWidth = 1.2
+      miniCtx.stroke()
+    }
   }
 
   // Meteor strike warnings

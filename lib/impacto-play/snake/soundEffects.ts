@@ -140,8 +140,9 @@ export const snakeSfx = {
         void triggerHaptic('impactLight')
         break
       case 'hurricane':
-        sweep(140, 520, 0.5, 'sawtooth', 0.07, 0)
-        sweep(520, 220, 0.42, 'sine', 0.09, 0.32)
+        sweep(110, 740, 0.34, 'sawtooth', 0.08, 0)
+        sweep(620, 160, 0.45, 'triangle', 0.1, 0.18)
+        tone(880, 0.14, 'sine', 0.07, 0.08)
         void triggerHaptic('impactHeavy')
         break
       case 'phoenix':
@@ -166,8 +167,10 @@ export const snakeSfx = {
         void triggerHaptic('impactMedium')
         break
       case 'vampire_bite':
-        sweep(440, 180, 0.28, 'sine', 0.12, 0)
-        tone(311, 0.22, 'triangle', 0.1, 0.08)
+        sweep(520, 165, 0.32, 'sawtooth', 0.08, 0)
+        tone(220, 0.24, 'triangle', 0.12, 0)
+        tone(311.13, 0.22, 'triangle', 0.1, 0.06)
+        tone(659.25, 0.16, 'sine', 0.09, 0.12)
         void triggerHaptic('impactMedium')
         break
       case 'prism_wall':
@@ -199,10 +202,10 @@ export const snakeSfx = {
         void triggerHaptic('selection')
         break
       case 'reverse_polarity':
-        sweep(860, 190, 0.24, 'sawtooth', 0.08, 0)
-        sweep(240, 960, 0.26, 'triangle', 0.1, 0.1)
-        tone(659.25, 0.16, 'sine', 0.09, 0.18)
-        void triggerHaptic('impactMedium')
+        sweep(960, 180, 0.24, 'sawtooth', 0.09, 0)
+        sweep(220, 1080, 0.26, 'triangle', 0.11, 0.08)
+        tone(783.99, 0.18, 'sine', 0.09, 0.16)
+        void triggerHaptic('impactHeavy')
         break
     }
   },

@@ -33,6 +33,10 @@ import {
   SnakeUniversalPowerCinematic,
   type SnakeUniversalPowerCinematicState,
 } from '@/components/impacto-play/snake/SnakeUniversalPowerCinematic'
+import {
+  SnakeComboMasterCinematic,
+  type SnakeComboMasterCinematicState,
+} from '@/components/impacto-play/snake/SnakeComboMasterCinematic'
 
 export interface SnakePowerToastState {
   id: string
@@ -69,6 +73,7 @@ interface SnakePowerCinematicOverlayProps {
   bossCinematic?: SnakeBossCinematicState | null
   lightningWhipCinematic?: SnakeLightningWhipCinematicState | null
   universalPowerCinematic?: SnakeUniversalPowerCinematicState | null
+  comboMasterCinematic?: SnakeComboMasterCinematicState | null
   powerEffects?: Partial<SnakePowerEffectsConfig> | null
 }
 
@@ -81,7 +86,7 @@ const SHORT_POWER_CUES: Record<SnakePowerId, string> = {
   second_chance: 'Ressuscita em área segura se cair',
   teleport: 'Dobra espacial com 2s de invencibilidade',
   split: 'Clone holográfico tático em campo',
-  hurricane: 'Vórtice gigante suga tudo ao redor',
+  hurricane: 'Ciclone ativo — expulsa inimigos no raio!',
   phoenix: 'Renasce das cinzas com explosão',
   dominance: 'Invencível + crescimento contínuo',
   lightning_dash: 'Surtos elétricos frontais eletrocutam rivais',
@@ -92,6 +97,7 @@ const SHORT_POWER_CUES: Record<SnakePowerId, string> = {
   chrono_field: 'Bolha temporal desacelera inimigos em 55%',
   midas_touch: 'Alquimia 24K: orbes em ouro 2,5× + chuva de moedas',
   stealth_cloak: 'Camuflagem 88% e invisível no minimapa',
+  reverse_polarity: 'Repele alimentos e gemas próximos dos rivais',
 }
 
 const EDGE_ACCENT_SPARKS = [
@@ -120,6 +126,7 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
   bossCinematic = null,
   lightningWhipCinematic = null,
   universalPowerCinematic = null,
+  comboMasterCinematic = null,
   powerEffects = null,
 }) => {
   const prefersReduced = useReducedMotion()
@@ -376,12 +383,13 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
               </>
             )}
 
-            {/* Magnet / Hurricane / Teleport / Black Hole Calm Swirling Outer Ring */}
+            {/* Magnet / Hurricane / Teleport / Black Hole / Reverse Polarity Swirling Outer Ring */}
             {!prefersReduced &&
               (activePower === 'magnet' ||
                 activePower === 'hurricane' ||
                 activePower === 'teleport' ||
-                activePower === 'black_hole') && (
+                activePower === 'black_hole' ||
+                activePower === 'reverse_polarity') && (
                 <motion.div
                   animate={{ rotate: activePower === 'magnet' || activePower === 'black_hole' ? -360 : 360 }}
                   transition={{
@@ -398,12 +406,22 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
                           ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(96,165,250,0.48) 80deg, transparent 170deg, rgba(167,139,250,0.44) 260deg, transparent 360deg)'
                           : activePower === 'teleport'
                             ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(232,121,249,0.5) 70deg, transparent 160deg, rgba(34,211,238,0.45) 250deg, transparent 360deg)'
-                            : 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(167,139,250,0.48) 75deg, transparent 180deg, rgba(232,121,249,0.42) 265deg, transparent 360deg)',
+                            : activePower === 'reverse_polarity'
+                              ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(251,113,133,0.5) 75deg, transparent 175deg, rgba(56,189,248,0.46) 265deg, transparent 360deg)'
+                              : 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(167,139,250,0.48) 75deg, transparent 180deg, rgba(232,121,249,0.42) 265deg, transparent 360deg)',
                     maskImage: 'radial-gradient(circle at center, transparent 60%, black 95%)',
                     WebkitMaskImage: 'radial-gradient(circle at center, transparent 60%, black 95%)',
                   }}
                 />
               )}
+
+            {!prefersReduced && activePower === 'hurricane' && (
+              <motion.div
+                animate={{ scale: [0.76, 1.1], opacity: [0.42, 0] }}
+                transition={{ duration: 1.15, repeat: Infinity, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 rounded-full border-4 border-sky-300/65"
+              />
+            )}
 
             {/* Ghost / Split / Stealth Cloak Subtle Edge Tint */}
             {!prefersReduced && (activePower === 'ghost' || activePower === 'split' || activePower === 'stealth_cloak') && (
@@ -446,6 +464,15 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
                   </motion.span>
                 ))}
               </>
+            )}
+
+            {!prefersReduced && activePower === 'reverse_polarity' && (
+              <motion.div
+                animate={{ scale: [0.74, 1.12], opacity: [0.45, 0] }}
+                transition={{ duration: 1.1, repeat: Infinity, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 rounded-full border-4 border-rose-400/65"
+                style={{ boxShadow: 'inset 0 0 40px rgba(56, 189, 248, 0.32)' }}
+              />
             )}
 
             {/* Phoenix / Dominance / Second Chance / Vampire / Bomb Calm Edge Aura + Gentle Side Embers */}
@@ -493,6 +520,15 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
                   ))}
                 </>
               )}
+
+            {!prefersReduced && activePower === 'vampire_bite' && (
+              <motion.div
+                animate={{ scale: [1.08, 0.82], opacity: [0, 0.42, 0] }}
+                transition={{ duration: 1.45, repeat: Infinity, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 rounded-full border-4 border-rose-500/60"
+                style={{ boxShadow: 'inset 0 0 48px rgba(192, 132, 252, 0.3)' }}
+              />
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -641,6 +677,7 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
       <SnakeBossCinematic cinematic={bossCinematic} />
       <SnakeLightningWhipCinematic cinematic={lightningWhipCinematic} />
       <SnakeUniversalPowerCinematic cinematic={universalPowerCinematic} />
+      <SnakeComboMasterCinematic combo={comboMasterCinematic} />
     </>
   )
 })

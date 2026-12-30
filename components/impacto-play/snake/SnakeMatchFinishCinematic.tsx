@@ -19,10 +19,12 @@ import {
 import { CRATE_TIER_META, RARITY_META, type CrateTier } from '@/lib/impacto-play/rewardCrate'
 import type { CrateApiPayload } from '@/components/impacto-play/RewardCrateModal'
 import {
+  ALL_SNAKE_SKILL_COMBO_IDS,
   SNAKE_HATS,
   SNAKE_HEADS,
   SNAKE_POWERS,
   SNAKE_SKINS,
+  SNAKE_SKILL_COMBOS,
   SNAKE_TRAILS,
   type SnakeCosmeticsSelection,
   type SnakeMatchResultSummary,
@@ -394,6 +396,9 @@ function resolveHeadlineAndTheme(summary: SnakeMatchResultSummary) {
   } else if (summary.powersUsedCount >= 10) {
     funTitle = 'MESTRE DOS PODERES!'
     funSub = `${summary.powersUsedCount} poderes táticos ativados na partida!`
+  } else if ((summary.comboMasterTotal || 0) >= 2) {
+    funTitle = 'COMBO MASTER!'
+    funSub = `${summary.comboMasterTotal} combos de habilidade executados com maestria!`
   }
 
   return {
@@ -1069,6 +1074,40 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
                   <div className="text-sm font-black text-fuchsia-300 tabular-nums">{summary.mysteryBoxesOpened}</div>
                 </div>
               </div>
+              {(summary.comboMasterTotal || 0) > 0 && (
+                <div className="pt-1 border-t border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-amber-300">
+                    <span>⚡ COMBO MASTER ({summary.comboMasterTotal})</span>
+                    <span className="tabular-nums text-emerald-300">
+                      +{(summary.comboMasterBonusScore || 0).toLocaleString('pt-BR')} pts
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ALL_SNAKE_SKILL_COMBO_IDS.filter(
+                      cid => Number(summary.comboMasterCounts?.[cid] || 0) > 0
+                    ).map(cid => {
+                      const def = SNAKE_SKILL_COMBOS[cid]
+                      const count = Number(summary.comboMasterCounts?.[cid] || 0)
+                      return (
+                        <span
+                          key={cid}
+                          title={def.description}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-black border"
+                          style={{
+                            borderColor: `${def.color}55`,
+                            backgroundColor: `${def.color}18`,
+                            color: '#f8fafc',
+                          }}
+                        >
+                          <span>{def.icon}</span>
+                          <span>{def.name}</span>
+                          {count > 1 && <span className="text-amber-300 tabular-nums">×{count}</span>}
+                        </span>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Final Arena Ranking Snapshot */}

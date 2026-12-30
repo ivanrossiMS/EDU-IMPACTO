@@ -28,6 +28,7 @@ import {
   SNAKE_POWERS,
   SNAKE_POWER_BANNER_MS,
   SNAKE_POWER_DURATION_MS,
+  SNAKE_SKILL_COMBOS,
   SNAKE_SKINS,
   SNAKE_TEAM_META,
   normalizeSnakeBotDifficulty,
@@ -38,6 +39,7 @@ import {
   type SnakeMovementSpeedConfig,
   type SnakePowerId,
   type SnakeRoomConfig,
+  type SnakeSkillComboId,
   type SnakeTeamColor,
   type SnakeTeamStanding,
 } from '@/lib/impacto-play/snake/types'
@@ -67,6 +69,7 @@ import {
   applyFreezeWave,
   applyHurricanePush,
   applyLightningWhipStrike,
+  applyReversePolarityRepel,
   applyVampireSiphon,
   buildSnakeTailPath,
   LIGHTNING_WHIP_SURGE_DURATION_TICKS,
@@ -108,11 +111,13 @@ import {
   type SnakeMegaCore,
   type SnakeMysteryBox,
   type SnakeParticle,
+  type SnakePolarityRepelZone,
   type SnakePowerCapsule,
   type SnakePrismSegment,
   type SnakeShockwaveRing,
   type SnakeTrailBomb,
   type SnakeVampireBeam,
+  type SnakeWormhole,
 } from '@/lib/impacto-play/snake/physics'
 import {
   createBotAiState,
@@ -178,6 +183,7 @@ import type {
   SnakeUniversalCinematicPowerId,
   SnakeUniversalPowerCinematicState,
 } from '@/components/impacto-play/snake/SnakeUniversalPowerCinematic'
+import type { SnakeComboMasterCinematicState } from '@/components/impacto-play/snake/SnakeComboMasterCinematic'
 import {
   SnakeMatchFinishCinematic,
   type SnakeFinalLeaderboardEntry,
@@ -491,6 +497,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   const [bossCinematic, setBossCinematic] = useState<SnakeBossCinematicState | null>(null)
   const [lightningWhipCinematic, setLightningWhipCinematic] = useState<SnakeLightningWhipCinematicState | null>(null)
   const [universalPowerCinematic, setUniversalPowerCinematic] = useState<SnakeUniversalPowerCinematicState | null>(null)
+  const [comboMasterCinematic, setComboMasterCinematic] = useState<SnakeComboMasterCinematicState | null>(null)
   const [leaderboard, setLeaderboard] = useState<
     Array<{
       id: string
@@ -578,6 +585,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   const arenaEventCinematicTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lightningWhipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const universalPowerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const comboMasterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const comboMasterQueueRef = useRef<SnakeComboMasterCinematicState[]>([])
   const crateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const crateAutoOpenedRef = useRef(false)
 
@@ -676,6 +685,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     heartLoots: SnakeHeartLoot[]
     thunderZones: SnakeBossThunderZone[]
     vampireBeams: SnakeVampireBeam[]
+    wormholes: SnakeWormhole[]
+    polarityRepelZones: SnakePolarityRepelZone[]
     shockwaveRings: SnakeShockwaveRing[]
     floatingTexts: SnakeFloatingText[]
     arenaEvents: SnakeArenaEventsState
@@ -684,6 +695,14 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     nextWeatherFrame: number
     nextPinataSpawnFrame: number
     nearMissCooldownTicks: number
+    consecutiveKillWindowTicks: number
+    portalManeuverTicks: number
+    perfectDodgeCooldownTicks: number
+    teamLegendCooldownTicks: number
+    bossContributors: Set<string>
+    comboMasterCounts: Partial<Record<SnakeSkillComboId, number>>
+    comboMasterTotal: number
+    comboMasterBonusScore: number
     seenRemoteFreezeIds: Set<string>
     particles: SnakeParticle[]
     screenParticles: SnakeParticle[]
@@ -822,6 +841,70 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       setArenaEventCinematic(null)
     }, 2200)
   }, [])
+
+  const showNextComboMasterFromQueue = useCallback(() => {
+    const nextItem = comboMasterQueueRef.current.shift() || null
+    if (!nextItem) {
+      setComboMasterCinematic(null)
+      comboMasterTimerRef.current = null
+      return
+    }
+    setComboMasterCinematic(nextItem)
+    snakeSfx.comboMaster(nextItem.comboId)
+    const waitMs = comboMasterQueueRef.current.length > 0 ? 1550 : 2200
+    comboMasterTimerRef.current = setTimeout(() => {
+      showNextComboMasterFromQueue()
+    }, waitMs)
+  }, [])
+
+  const triggerComboMaster = useCallback(
+    (comboId: SnakeSkillComboId) => {
+      const w = worldRef.current
+      if (!w || w.finished || player.isStaffSpectator) return
+      const def = SNAKE_SKILL_COMBOS[comboId]
+      const bonusScore = def.bonusScore
+      w.comboMasterCounts[comboId] = (w.comboMasterCounts[comboId] || 0) + 1
+      w.comboMasterTotal += 1
+      w.comboMasterBonusScore += bonusScore
+      w.localSnake.score += bonusScore
+
+      const ft = w.floatingTexts.find(item => !item.active) || w.floatingTexts[0]
+      if (ft) {
+        ft.active = true
+        ft.x = w.localSnake.x
+        ft.y = w.localSnake.y - 34
+        ft.vy = -1.55
+        ft.text = `${def.icon} ${def.name.toUpperCase()} +${bonusScore}`
+        ft.color = def.color
+        ft.life = 1
+        ft.decay = 0.018
+        ft.scale = 1.2
+      }
+      const sw = w.shockwaveRings.find(r => !r.active)
+      if (sw) {
+        sw.active = true
+        sw.x = w.localSnake.x
+        sw.y = w.localSnake.y
+        sw.r = 26
+        sw.maxR = 230
+        sw.color = def.color
+        sw.life = 1
+        sw.lineWidth = 4.5
+      }
+
+      const item: SnakeComboMasterCinematicState = {
+        id: `${Date.now()}-${Math.random()}`,
+        comboId,
+        bonusScore,
+        comboCountInMatch: w.comboMasterTotal,
+      }
+      comboMasterQueueRef.current.push(item)
+      if (!comboMasterTimerRef.current) {
+        showNextComboMasterFromQueue()
+      }
+    },
+    [player.isStaffSpectator, showNextComboMasterFromQueue]
+  )
 
   const pushKillFeed = useCallback((text: string, color = '#22d3ee') => {
     setKillFeed(prev => [{ id: `${Date.now()}-${Math.random()}`, text, color }, ...prev].slice(0, 4))
@@ -990,6 +1073,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         chambersOpened: world.chambersOpened,
         ufosIntercepted: world.ufosIntercepted,
         trainGemsEaten: world.trainGemsEaten,
+        comboMasterCounts: { ...world.comboMasterCounts },
+        comboMasterTotal: world.comboMasterTotal,
+        comboMasterBonusScore: world.comboMasterBonusScore,
         durationSeconds,
         finalRank: rank,
         totalParticipants,
@@ -1252,6 +1338,20 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         const prevX = ls.x
         const prevY = ls.y
         const allSnakes = [ls, ...world.bots]
+        const hadCloseThreat = allSnakes.some(
+          other =>
+            other.alive &&
+            other.id !== ls.id &&
+            !other.isClone &&
+            !isFriendlySnakePair(
+              ls,
+              other,
+              modeMeta.friendlyFireOff,
+              room.mode === 'batalha_turmas',
+              normalizeSnakeTurma
+            ) &&
+            Math.hypot(other.x - prevX, other.y - prevY) < 250
+        )
         const safe = findSafeTeleportSpot(arenaWorldRadius, allSnakes, world.stormRadius)
         const teleportInvincibilityTicks = Math.max(1, snakePowerEffects.teleportInvincibilitySec) * 60
         ls.x = safe.x
@@ -1260,6 +1360,11 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         ls.spawnShieldTicks = Math.max(ls.spawnShieldTicks, teleportInvincibilityTicks)
         ls.activePower = 'teleport'
         ls.powerTicks = teleportInvincibilityTicks
+        world.portalManeuverTicks = 330
+        if (hadCloseThreat) {
+          world.portalManeuverTicks = 0
+          triggerComboMaster('portal_master')
+        }
         for (const pt of [
           { x: prevX, y: prevY },
           { x: ls.x, y: ls.y },
@@ -1323,6 +1428,30 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             isTurmaMode: room.mode === 'batalha_turmas',
             normalizeTurma: normalizeSnakeTurma,
           })
+          if ((modeMeta.teamBased || room.mode === 'batalha_turmas') && world.teamLegendCooldownTicks === 0) {
+            const freezeRadius = snakePowerEffects.freezeRadius
+            const allySnakes = [...world.bots, ...latestRemoteSnakesRef.current].filter(
+              a =>
+                a.alive &&
+                a.id !== ls.id &&
+                !a.isClone &&
+                !a.isGoldenPinata &&
+                isFriendlySnakePair(ls, a, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma)
+            )
+            const savedByFreeze = world.bots.some(
+              enemy =>
+                enemy.alive &&
+                !enemy.isClone &&
+                !enemy.isGoldenPinata &&
+                !isFriendlySnakePair(ls, enemy, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+                Math.hypot(enemy.x - ls.x, enemy.y - ls.y) <= freezeRadius + 24 &&
+                allySnakes.some(ally => Math.hypot(ally.x - enemy.x, ally.y - enemy.y) < 300)
+            )
+            if (savedByFreeze) {
+              world.teamLegendCooldownTicks = 240
+              triggerComboMaster('team_legend')
+            }
+          }
           const sw = world.shockwaveRings.find(r => !r.active)
           if (sw) {
             sw.active = true
@@ -1474,7 +1603,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           powerId === 'chrono_field' ||
           powerId === 'hurricane' ||
           powerId === 'magnet' ||
-          powerId === 'vampire_bite'
+          powerId === 'vampire_bite' ||
+          powerId === 'reverse_polarity'
         ) {
           const meta = SNAKE_POWERS[powerId]
           const sw = world.shockwaveRings.find(r => !r.active)
@@ -1492,10 +1622,109 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                     ? snakePowerEffects.chronoRadius
                     : powerId === 'vampire_bite'
                       ? snakePowerEffects.vampireRadius
-                      : snakePowerEffects.magnetRadius
+                      : powerId === 'reverse_polarity'
+                        ? snakePowerEffects.reversePolarityRadius
+                        : snakePowerEffects.magnetRadius
             sw.color = meta.color
             sw.life = 1
             sw.lineWidth = 5
+          }
+          if (powerId === 'hurricane') {
+            const innerSw = world.shockwaveRings.find(r => !r.active)
+            if (innerSw) {
+              innerSw.active = true
+              innerSw.x = ls.x
+              innerSw.y = ls.y
+              innerSw.r = 24
+              innerSw.maxR = Math.round(snakePowerEffects.hurricaneRadius * 0.65)
+              innerSw.color = '#e0f2fe'
+              innerSw.life = 1
+              innerSw.lineWidth = 6
+            }
+            for (let pi = 0; pi < 16; pi++) {
+              const ang = (pi / 16) * Math.PI * 2
+              const p = world.particles.find(pt => !pt.active)
+              if (p) {
+                p.active = true
+                p.x = ls.x + Math.cos(ang) * 28
+                p.y = ls.y + Math.sin(ang) * 28
+                p.vx = Math.cos(ang + 0.35) * 9.5
+                p.vy = Math.sin(ang + 0.35) * 9.5
+                p.r = 5
+                p.color = pi % 2 === 0 ? '#7dd3fc' : '#c4b5fd'
+                p.life = 1
+                p.decay = 0.032
+                p.shape = 'ring'
+              }
+            }
+            applyHurricanePush({
+              caster: ls,
+              targets: [ls, ...world.bots],
+              stormRadius: world.stormRadius,
+              friendlyFireOff: modeMeta.friendlyFireOff,
+              isTurmaMode: room.mode === 'batalha_turmas',
+              normalizeTurma: normalizeSnakeTurma,
+              radiusOverride: snakePowerEffects.hurricaneRadius,
+              burstMult: 2.3,
+              frame: world.frame,
+              trailBombs: world.trailBombs,
+            })
+          } else if (powerId === 'reverse_polarity') {
+            const innerSw = world.shockwaveRings.find(r => !r.active)
+            if (innerSw) {
+              innerSw.active = true
+              innerSw.x = ls.x
+              innerSw.y = ls.y
+              innerSw.r = 26
+              innerSw.maxR = Math.round(snakePowerEffects.reversePolarityRadius * 0.6)
+              innerSw.color = '#38bdf8'
+              innerSw.life = 1
+              innerSw.lineWidth = 5.5
+            }
+            for (let pi = 0; pi < 14; pi++) {
+              const ang = (pi / 14) * Math.PI * 2
+              const p = world.particles.find(pt => !pt.active)
+              if (p) {
+                p.active = true
+                p.x = ls.x + Math.cos(ang) * 24
+                p.y = ls.y + Math.sin(ang) * 24
+                p.vx = Math.cos(ang) * 8.5
+                p.vy = Math.sin(ang) * 8.5
+                p.r = 4.5
+                p.color = pi % 2 === 0 ? '#fb7185' : '#38bdf8'
+                p.life = 1
+                p.decay = 0.035
+                p.shape = pi % 2 === 0 ? 'ring' : 'bolt'
+              }
+            }
+          } else if (powerId === 'vampire_bite') {
+            const innerSw = world.shockwaveRings.find(r => !r.active)
+            if (innerSw) {
+              innerSw.active = true
+              innerSw.x = ls.x
+              innerSw.y = ls.y
+              innerSw.r = 22
+              innerSw.maxR = Math.round(snakePowerEffects.vampireRadius * 0.68)
+              innerSw.color = '#c084fc'
+              innerSw.life = 1
+              innerSw.lineWidth = 5
+            }
+            for (let pi = 0; pi < 14; pi++) {
+              const ang = (pi / 14) * Math.PI * 2
+              const p = world.particles.find(pt => !pt.active)
+              if (p) {
+                p.active = true
+                p.x = ls.x + Math.cos(ang) * 26
+                p.y = ls.y + Math.sin(ang) * 26
+                p.vx = Math.cos(ang) * 7.2
+                p.vy = Math.sin(ang) * 7.2
+                p.r = 4.8
+                p.color = pi % 2 === 0 ? '#fb7185' : '#c084fc'
+                p.life = 1
+                p.decay = 0.032
+                p.shape = pi % 2 === 0 ? 'heart' : 'star'
+              }
+            }
           }
           spawnScreenBursts(48, [meta.color, meta.secondaryColor, '#ffffff'], 'streak')
         } else {
@@ -1511,7 +1740,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           powerId === 'hurricane' ||
           powerId === 'bomb_trail' ||
           powerId === 'freeze' ||
-          powerId === 'phoenix'
+          powerId === 'phoenix' ||
+          powerId === 'reverse_polarity'
         ) {
           world.camShakeTicks = Math.max(world.camShakeTicks, 7)
           world.camShakeIntensity = Math.max(world.camShakeIntensity, 4)
@@ -2058,6 +2288,17 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       heartLoots: [],
       thunderZones: [],
       vampireBeams: [],
+      wormholes: (() => {
+        const wd = Math.round(arenaWorldRadius * 0.44)
+        const wy = Math.round(wd * 0.48)
+        return [
+          { id: idCounter++, pairId: 1, x: -wd, y: -wy, r: 54, color: '#22d3ee', phase: 0 },
+          { id: idCounter++, pairId: 1, x: wd, y: wy, r: 54, color: '#22d3ee', phase: Math.PI },
+          { id: idCounter++, pairId: 2, x: -wy, y: wd, r: 54, color: '#e879f9', phase: 1.2 },
+          { id: idCounter++, pairId: 2, x: wy, y: -wd, r: 54, color: '#e879f9', phase: 4.3 },
+        ]
+      })(),
+      polarityRepelZones: [],
       shockwaveRings,
       floatingTexts,
       arenaEvents: createInitialArenaEventsState({
@@ -2072,6 +2313,14 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       nextWeatherFrame: elEff.weatherIntervalSec * 60,
       nextPinataSpawnFrame: 60 * 60,
       nearMissCooldownTicks: 0,
+      consecutiveKillWindowTicks: 0,
+      portalManeuverTicks: 0,
+      perfectDodgeCooldownTicks: 0,
+      teamLegendCooldownTicks: 0,
+      bossContributors: new Set(),
+      comboMasterCounts: {},
+      comboMasterTotal: 0,
+      comboMasterBonusScore: 0,
       seenRemoteFreezeIds: new Set(),
       particles,
       screenParticles,
@@ -2458,6 +2707,20 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           emitShockwave(bot.x, bot.y, 220, '#fde047', 4.5)
           emitWorldParticles(bot.x, bot.y, '#38bdf8', 10, 'bolt')
         }
+      } else if (picked === 'hurricane') {
+        emitShockwave(bot.x, bot.y, snakePowerEffects.hurricaneRadius, '#38bdf8', 5)
+        applyHurricanePush({
+          caster: bot,
+          targets: [w.localSnake, ...w.bots],
+          stormRadius: w.stormRadius,
+          friendlyFireOff: modeMeta.friendlyFireOff,
+          isTurmaMode: room.mode === 'batalha_turmas',
+          normalizeTurma: normalizeSnakeTurma,
+          radiusOverride: snakePowerEffects.hurricaneRadius,
+          burstMult: 2.1,
+          frame: w.frame,
+          trailBombs: w.trailBombs,
+        })
       }
     }
 
@@ -2619,6 +2882,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
       const wasCrowned = Boolean(victim.isCrownedLeader)
       const wasPinata = Boolean(victim.isGoldenPinata)
+      const victimPreDeathMass = victim.mass
       const victimStreak = victim.killStreak || 0
       victim.alive = false
       victim.deaths += 1
@@ -2694,6 +2958,44 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         }
         if (killer.isLocal) {
           snakeSfx.kill(wasCrowned || wasPinata)
+          // COMBO MASTER Skill Combos on elimination!
+          if (wasCrowned) {
+            triggerComboMaster('king_slayer')
+          }
+          if (!wasPinata && victimPreDeathMass >= killer.mass * 1.25 && victimPreDeathMass >= 240) {
+            triggerComboMaster('big_brain')
+          }
+          if (!wasPinata) {
+            if (w.consecutiveKillWindowTicks > 0) {
+              triggerComboMaster('double_impact')
+            }
+            w.consecutiveKillWindowTicks = 600 // 10s window for consecutive eliminations
+          }
+          if (w.portalManeuverTicks > 0) {
+            w.portalManeuverTicks = 0
+            triggerComboMaster('portal_master')
+          }
+          if (
+            (modeMeta.teamBased || room.mode === 'batalha_turmas') &&
+            w.teamLegendCooldownTicks === 0
+          ) {
+            const savedTeammate = [
+              ...w.bots.filter(b => b.alive && !b.isClone && !b.isGoldenPinata),
+              ...latestRemoteSnakes.filter(rs => rs.alive),
+            ].some(ally => {
+              if (ally.id === killer.id) return false
+              const sameTeam =
+                (modeMeta.friendlyFireOff && killer.team && ally.team && killer.team === ally.team) ||
+                (room.mode === 'batalha_turmas' &&
+                  normalizeSnakeTurma(killer.turma) &&
+                  normalizeSnakeTurma(killer.turma) === normalizeSnakeTurma(ally.turma))
+              return sameTeam && Math.hypot(ally.x - victim.x, ally.y - victim.y) < 310
+            })
+            if (savedTeammate) {
+              w.teamLegendCooldownTicks = 240
+              triggerComboMaster('team_legend')
+            }
+          }
           if (wasPinata) {
             triggerEventFlash({
               headline: '👑 CHEFÃO DERROTADO!',
@@ -2967,6 +3269,10 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
       if (w.wallBumpSfxCooldown > 0) w.wallBumpSfxCooldown -= 1
       if (w.nearMissCooldownTicks > 0) w.nearMissCooldownTicks -= 1
+      if (w.consecutiveKillWindowTicks > 0) w.consecutiveKillWindowTicks -= 1
+      if (w.portalManeuverTicks > 0) w.portalManeuverTicks -= 1
+      if (w.perfectDodgeCooldownTicks > 0) w.perfectDodgeCooldownTicks -= 1
+      if (w.teamLegendCooldownTicks > 0) w.teamLegendCooldownTicks -= 1
 
       // Cosmic Weather Mutators
       if (w.weatherId !== 'normal' && w.frame >= w.weatherEndFrame) {
@@ -2997,6 +3303,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         w.frame >= w.nextPinataSpawnFrame &&
         !w.bots.some(b => b.alive && b.isGoldenPinata)
       ) {
+        w.bossContributors.clear()
         w.nextPinataSpawnFrame = Number.MAX_SAFE_INTEGER
         const pPt = findSafeTeleportSpot(arenaWorldRadius, [w.localSnake, ...w.bots], w.stormRadius)
         const pAngle = Math.random() * Math.PI * 2
@@ -3214,6 +3521,12 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                 const ai = w.botAiStates.get(target.id)
                 if (ai) ai.turboEnergy = Math.max(0, ai.turboEnergy - 35)
               }
+            } else if (target.isLocal && w.perfectDodgeCooldownTicks === 0) {
+              const dStrike = Math.hypot(target.x - tz.x, target.y - tz.y)
+              if (dStrike < tz.r + getSnakeWidthRadius(target.mass) + 52) {
+                w.perfectDodgeCooldownTicks = 180
+                triggerComboMaster('perfect_dodge')
+              }
             }
           }
         }
@@ -3233,6 +3546,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       }
       if (w.camShakeTicks > 0) w.camShakeTicks -= 1
       w.vampireBeams.length = 0
+      w.polarityRepelZones.length = 0
 
       // Storm contraction in Sobrevivência (gentler shrink + wider final safe zone)
       if (room.mode === 'sobrevivencia' && !w.finished) {
@@ -3359,6 +3673,10 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             else if (kind === 'meteor_fall') snakeSfx.meteorFall()
             else if (kind === 'meteor_impact') snakeSfx.meteorImpact()
             else if (kind === 'gem') snakeSfx.eatGem()
+            else if (kind === 'shell_open') snakeSfx.shellOpen()
+            else if (kind === 'shell_pearl') snakeSfx.shellPearl()
+            else if (kind === 'shell_snap') snakeSfx.shellSnap()
+            else if (kind === 'abductor_drop') snakeSfx.abductorDrop()
           },
           onStatIncrement: (snake, stat) => {
             if (!snake.isLocal) return
@@ -3367,9 +3685,38 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             else if (stat === 'chamber_open') w.chambersOpened += 1
             else if (stat === 'ufo_down') w.ufosIntercepted += 1
             else if (stat === 'train_gem') w.trainGemsEaten += 1
+            else if (stat === 'shell_pearl') {
+              w.gemsEaten += 1
+              if (w.portalManeuverTicks > 0) {
+                w.portalManeuverTicks = 0
+                triggerComboMaster('portal_master')
+              }
+            }
+          },
+          onLocalDodgeShell: () => {
+            if (w.perfectDodgeCooldownTicks === 0) {
+              w.perfectDodgeCooldownTicks = 180
+              triggerComboMaster('perfect_dodge')
+            }
+          },
+          onLocalNearMissMeteor: () => {
+            if (w.perfectDodgeCooldownTicks === 0) {
+              w.perfectDodgeCooldownTicks = 180
+              triggerComboMaster('perfect_dodge')
+            }
           },
         },
       })
+
+      // Keep Linked Spatial Wormhole Portals inside shrinking storm
+      const safePortalMaxR = Math.max(220, w.stormRadius - 150)
+      for (const wh of w.wormholes) {
+        const wd = Math.hypot(wh.x, wh.y)
+        if (wd > safePortalMaxR && wd > 0) {
+          wh.x = (wh.x / wd) * safePortalMaxR
+          wh.y = (wh.y / wd) * safePortalMaxR
+        }
+      }
 
       // Determine current #1 crowned leader across ALL real snakes (local + bots + remote humans)
       const realSnakes = [
@@ -3540,6 +3887,25 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                 other.wallBounceTicks = Math.max(other.wallBounceTicks || 0, 6)
                 pushSnakePathPoint(other.path, other.x, other.y, other.mass)
                 emitWorldParticles(s.x + ux * shieldHeadR, s.y + uy * shieldHeadR, '#22d3ee', 3, 'star')
+                if (
+                  s.isLocal &&
+                  (modeMeta.teamBased || room.mode === 'batalha_turmas') &&
+                  w.teamLegendCooldownTicks === 0
+                ) {
+                  const rescuedAlly = allSimSnakes.some(
+                    ally =>
+                      ally.alive &&
+                      ally.id !== s.id &&
+                      !ally.isClone &&
+                      !ally.isGoldenPinata &&
+                      isFriendlySnakePair(s, ally, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+                      Math.hypot(ally.x - other.x, ally.y - other.y) < 280
+                  )
+                  if (rescuedAlly) {
+                    w.teamLegendCooldownTicks = 240
+                    triggerComboMaster('team_legend')
+                  }
+                }
               }
             }
           }
@@ -3638,6 +4004,25 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                   )
                   w.camShakeTicks = Math.max(w.camShakeTicks, 7)
                   w.camShakeIntensity = Math.max(w.camShakeIntensity, 4.5)
+                  if (
+                    !hit.isBoss &&
+                    (modeMeta.teamBased || room.mode === 'batalha_turmas') &&
+                    w.teamLegendCooldownTicks === 0
+                  ) {
+                    const savedAlly = allAiVisibleSnakes.some(
+                      ally =>
+                        ally.alive &&
+                        ally.id !== s.id &&
+                        !ally.isClone &&
+                        !ally.isGoldenPinata &&
+                        isFriendlySnakePair(s, ally, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+                        Math.hypot(ally.x - hit.target.x, ally.y - hit.target.y) < 290
+                    )
+                    if (savedAlly) {
+                      w.teamLegendCooldownTicks = 240
+                      triggerComboMaster('team_legend')
+                    }
+                  }
                 } else if (hit.target.isLocal) {
                   snakeSfx.lightningWhipZap()
                   emitFloatingText(hit.hitX, hit.hitY, '⚡ ELETROCUTADO!', '#fde047', 1.05)
@@ -3685,6 +4070,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               color: '#2dd4bf',
             })
           } else if (s.activePower === 'vampire_bite') {
+            if (s.isLocal && w.frame % 48 === 0) {
+              emitShockwave(s.x, s.y, snakePowerEffects.vampireRadius, '#e11d48', 3.2)
+            }
             applyVampireSiphon({
               caster: s,
               targets: allSimSnakes,
@@ -3725,14 +4113,68 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               radiusOverride: snakePowerEffects.chronoRadius,
             })
           } else if (s.activePower === 'hurricane') {
+            if (s.isLocal && w.frame % 42 === 0) {
+              emitShockwave(s.x, s.y, snakePowerEffects.hurricaneRadius, '#38bdf8', 3.4)
+            }
             applyHurricanePush({
               caster: s,
-              targets: allSimSnakes,
+              targets: s.isLocal ? allAiVisibleSnakes : allSimSnakes,
               stormRadius: w.stormRadius,
               friendlyFireOff: modeMeta.friendlyFireOff,
               isTurmaMode: room.mode === 'batalha_turmas',
               normalizeTurma: normalizeSnakeTurma,
               radiusOverride: snakePowerEffects.hurricaneRadius,
+              frame: w.frame,
+              snakeLayouts,
+              trailBombs: w.trailBombs,
+              onEnemyRepelled: (enemy, ux, uy) => {
+                emitWorldParticles(enemy.x, enemy.y, '#7dd3fc', 2, 'ring')
+                if (w.frame % 8 === 0) {
+                  emitWorldParticles(enemy.x + ux * 16, enemy.y + uy * 16, '#e0f2fe', 1, 'bolt')
+                }
+                if (
+                  s.isLocal &&
+                  (modeMeta.teamBased || room.mode === 'batalha_turmas') &&
+                  w.teamLegendCooldownTicks === 0 &&
+                  !enemy.isGoldenPinata
+                ) {
+                  const savedAlly = allAiVisibleSnakes.some(
+                    ally =>
+                      ally.alive &&
+                      ally.id !== s.id &&
+                      !ally.isClone &&
+                      !ally.isGoldenPinata &&
+                      isFriendlySnakePair(s, ally, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+                      Math.hypot(ally.x - enemy.x, ally.y - enemy.y) < 280
+                  )
+                  if (savedAlly) {
+                    w.teamLegendCooldownTicks = 240
+                    triggerComboMaster('team_legend')
+                  }
+                }
+              },
+            })
+          } else if (s.activePower === 'reverse_polarity') {
+            if (s.isLocal && w.frame % 48 === 0) {
+              emitShockwave(s.x, s.y, snakePowerEffects.reversePolarityRadius, '#38bdf8', 3.2)
+            }
+            applyReversePolarityRepel({
+              caster: s,
+              targets: s.isLocal ? allAiVisibleSnakes : allSimSnakes,
+              orbs: w.orbs,
+              orbGrid: w.orbGrid,
+              bonusGems: w.bonusGems,
+              stormRadius: w.stormRadius,
+              friendlyFireOff: modeMeta.friendlyFireOff,
+              isTurmaMode: room.mode === 'batalha_turmas',
+              normalizeTurma: normalizeSnakeTurma,
+              fieldRadiusOverride: snakePowerEffects.reversePolarityRadius,
+              repelRadiusOverride: snakePowerEffects.reversePolarityRepelRadius,
+              outRepelZones: w.polarityRepelZones,
+              frame: w.frame,
+              onRepelSpark: (rx, ry, color) => {
+                emitWorldParticles(rx, ry, color, 2, 'bolt')
+              },
             })
           }
           if (s.isLocal && w.frame % 16 === 0) {
@@ -4417,6 +4859,46 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           }
         }
 
+        if ((s.portalCooldownTicks || 0) > 0) s.portalCooldownTicks = (s.portalCooldownTicks || 0) - 1
+        if (!s.isGoldenPinata && !s.isClone && (s.portalCooldownTicks || 0) === 0 && w.wormholes.length >= 2) {
+          for (const wh of w.wormholes) {
+            if (Math.hypot(s.x - wh.x, s.y - wh.y) < wh.r + headR * 0.55) {
+              const dest = w.wormholes.find(d => d.pairId === wh.pairId && d.id !== wh.id)
+              if (dest) {
+                const entryX = s.x
+                const entryY = s.y
+                emitWorldParticles(entryX, entryY, wh.color, 14, 'ring')
+                emitShockwave(entryX, entryY, 130, wh.color, 3)
+                const safeExitDist = dest.r + headR + 22
+                s.x = dest.x + Math.cos(s.angle) * safeExitDist
+                s.y = dest.y + Math.sin(s.angle) * safeExitDist
+                s.portalCooldownTicks = 150
+                s.lastPortalExitFrame = w.frame
+                s.spawnShieldTicks = Math.max(s.spawnShieldTicks, 55)
+                emitWorldParticles(s.x, s.y, dest.color, 18, 'star')
+                emitShockwave(s.x, s.y, 170, dest.color, 3.8)
+                if (s.isLocal) {
+                  snakeSfx.wormhole()
+                  w.portalManeuverTicks = 330
+                  const hadCloseThreat = allAiVisibleSnakes.some(
+                    other =>
+                      other.alive &&
+                      other.id !== s.id &&
+                      !other.isClone &&
+                      !isFriendlySnakePair(s, other, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+                      Math.hypot(other.x - entryX, other.y - entryY) < 280
+                  )
+                  if (hadCloseThreat) {
+                    w.portalManeuverTicks = 0
+                    triggerComboMaster('portal_master')
+                  }
+                }
+              }
+              break
+            }
+          }
+        }
+
         pushSnakePathPoint(s.path, s.x, s.y, s.mass)
 
         // Trail sparks when boosting
@@ -4501,7 +4983,6 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           } else if (
             dist < attractR &&
             (s.activePower === 'magnet' ||
-              s.activePower === 'hurricane' ||
               s.activePower === 'black_hole' ||
               s.activePower === 'dominance')
           ) {
@@ -4540,6 +5021,10 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                 w.turboEnergy = Math.min(100, w.turboEnergy + TURBO_GEM_RECHARGE)
               }
               snakeSfx.eatGem()
+              if (w.portalManeuverTicks > 0) {
+                w.portalManeuverTicks = 0
+                triggerComboMaster('portal_master')
+              }
             } else if (s.isBot) {
               const botAi = w.botAiStates.get(s.id)
               if (botAi && botAi.turboCooldownTicks === 0) {
@@ -4565,7 +5050,6 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           } else if (
             dist < attractR &&
             (s.activePower === 'magnet' ||
-              s.activePower === 'hurricane' ||
               s.activePower === 'black_hole' ||
               s.activePower === 'dominance')
           ) {
@@ -4603,7 +5087,6 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           } else if (
             dist < attractR &&
             (s.activePower === 'magnet' ||
-              s.activePower === 'hurricane' ||
               s.activePower === 'black_hole' ||
               s.activePower === 'dominance')
           ) {
@@ -4787,7 +5270,47 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             s.padBoostTicks = Math.max(s.padBoostTicks, 24)
             s.score += elEff.bumperScore
             bp.pulseTicks = 12
-            pushSnakePathPoint(s.path, s.x, s.y, s.mass)
+            if ((s.portalCooldownTicks || 0) > 0) s.portalCooldownTicks = (s.portalCooldownTicks || 0) - 1
+        if (!s.isGoldenPinata && !s.isClone && (s.portalCooldownTicks || 0) === 0 && w.wormholes.length >= 2) {
+          for (const wh of w.wormholes) {
+            if (Math.hypot(s.x - wh.x, s.y - wh.y) < wh.r + headR * 0.55) {
+              const dest = w.wormholes.find(d => d.pairId === wh.pairId && d.id !== wh.id)
+              if (dest) {
+                const entryX = s.x
+                const entryY = s.y
+                emitWorldParticles(entryX, entryY, wh.color, 14, 'ring')
+                emitShockwave(entryX, entryY, 130, wh.color, 3)
+                const safeExitDist = dest.r + headR + 22
+                s.x = dest.x + Math.cos(s.angle) * safeExitDist
+                s.y = dest.y + Math.sin(s.angle) * safeExitDist
+                s.portalCooldownTicks = 150
+                s.lastPortalExitFrame = w.frame
+                s.spawnShieldTicks = Math.max(s.spawnShieldTicks, 55)
+                emitWorldParticles(s.x, s.y, dest.color, 18, 'star')
+                emitShockwave(s.x, s.y, 170, dest.color, 3.8)
+                if (s.isLocal) {
+                  snakeSfx.wormhole()
+                  w.portalManeuverTicks = 330
+                  const hadCloseThreat = allAiVisibleSnakes.some(
+                    other =>
+                      other.alive &&
+                      other.id !== s.id &&
+                      !other.isClone &&
+                      !isFriendlySnakePair(s, other, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+                      Math.hypot(other.x - entryX, other.y - entryY) < 280
+                  )
+                  if (hadCloseThreat) {
+                    w.portalManeuverTicks = 0
+                    triggerComboMaster('portal_master')
+                  }
+                }
+              }
+              break
+            }
+          }
+        }
+
+        pushSnakePathPoint(s.path, s.x, s.y, s.mass)
             emitWorldParticles(bRes.impactX, bRes.impactY, bp.color, 14, 'star')
             emitShockwave(bp.x, bp.y, bp.r + 95, bp.color, 3.5)
             if (s.isLocal) {
@@ -4830,7 +5353,47 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             s.angle = vRes.angle
             s.targetAngle = vRes.angle
             s.wallBounceTicks = 10
-            pushSnakePathPoint(s.path, s.x, s.y, s.mass)
+            if ((s.portalCooldownTicks || 0) > 0) s.portalCooldownTicks = (s.portalCooldownTicks || 0) - 1
+        if (!s.isGoldenPinata && !s.isClone && (s.portalCooldownTicks || 0) === 0 && w.wormholes.length >= 2) {
+          for (const wh of w.wormholes) {
+            if (Math.hypot(s.x - wh.x, s.y - wh.y) < wh.r + headR * 0.55) {
+              const dest = w.wormholes.find(d => d.pairId === wh.pairId && d.id !== wh.id)
+              if (dest) {
+                const entryX = s.x
+                const entryY = s.y
+                emitWorldParticles(entryX, entryY, wh.color, 14, 'ring')
+                emitShockwave(entryX, entryY, 130, wh.color, 3)
+                const safeExitDist = dest.r + headR + 22
+                s.x = dest.x + Math.cos(s.angle) * safeExitDist
+                s.y = dest.y + Math.sin(s.angle) * safeExitDist
+                s.portalCooldownTicks = 150
+                s.lastPortalExitFrame = w.frame
+                s.spawnShieldTicks = Math.max(s.spawnShieldTicks, 55)
+                emitWorldParticles(s.x, s.y, dest.color, 18, 'star')
+                emitShockwave(s.x, s.y, 170, dest.color, 3.8)
+                if (s.isLocal) {
+                  snakeSfx.wormhole()
+                  w.portalManeuverTicks = 330
+                  const hadCloseThreat = allAiVisibleSnakes.some(
+                    other =>
+                      other.alive &&
+                      other.id !== s.id &&
+                      !other.isClone &&
+                      !isFriendlySnakePair(s, other, modeMeta.friendlyFireOff, room.mode === 'batalha_turmas', normalizeSnakeTurma) &&
+                      Math.hypot(other.x - entryX, other.y - entryY) < 280
+                  )
+                  if (hadCloseThreat) {
+                    w.portalManeuverTicks = 0
+                    triggerComboMaster('portal_master')
+                  }
+                }
+              }
+              break
+            }
+          }
+        }
+
+        pushSnakePathPoint(s.path, s.x, s.y, s.mass)
             const dmg = s.boost || s.activePower === 'dominance' || s.shieldCharges > 0 ? 2 : 1
             av.hp -= dmg
             av.hitFlashTicks = 10
@@ -5178,6 +5741,28 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             friendlyFireOff: modeMeta.friendlyFireOff,
             isTurmaMode: room.mode === 'batalha_turmas',
             normalizeTurma: normalizeSnakeTurma,
+            radiusOverride: snakePowerEffects.hurricaneRadius,
+            frame: w.frame,
+            snakeLayouts,
+            onEnemyRepelled: enemy => {
+              emitWorldParticles(enemy.x, enemy.y, '#7dd3fc', 2, 'ring')
+            },
+          })
+        } else if (rs.activePower === 'reverse_polarity') {
+          applyReversePolarityRepel({
+            caster: rs,
+            targets: [w.localSnake],
+            orbs: w.orbs,
+            orbGrid: w.orbGrid,
+            bonusGems: w.bonusGems,
+            stormRadius: w.stormRadius,
+            friendlyFireOff: modeMeta.friendlyFireOff,
+            isTurmaMode: room.mode === 'batalha_turmas',
+            normalizeTurma: normalizeSnakeTurma,
+            fieldRadiusOverride: snakePowerEffects.reversePolarityRadius,
+            repelRadiusOverride: snakePowerEffects.reversePolarityRepelRadius,
+            outRepelZones: w.polarityRepelZones,
+            frame: w.frame,
           })
         } else if (rs.activePower === 'vampire_bite') {
           applyVampireSiphon({
@@ -5368,6 +5953,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           stormRadius: w.stormRadius,
         })
         if (!ram.bounced) return
+        if (!attacker.isClone) {
+          w.bossContributors.add(attacker.id)
+        }
 
         // Counterplay & Armor Plates system!
         let actualDamage = ram.damage
@@ -5654,6 +6242,9 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                 : `${attacker.name} detonou o Chefão em chuva de gemas douradas!`,
             accentValue: treasuryBonus >= 10 ? `+${treasuryBonus} 🪙` : 'JACKPOT',
           })
+          if (attacker.isLocal || w.bossContributors.has(w.localSnake.id)) {
+            triggerComboMaster('titan_hunter')
+          }
           handleElimination(pinata, attacker)
         }
       }
@@ -5806,6 +6397,10 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                   icon: '⚡',
                   color: '#38bdf8',
                 })
+                if (w.perfectDodgeCooldownTicks === 0) {
+                  w.perfectDodgeCooldownTicks = 210
+                  triggerComboMaster('perfect_dodge')
+                }
                 break
               }
             }
@@ -6145,6 +6740,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             heartLoots: w.heartLoots,
             thunderZones: w.thunderZones,
             vampireBeams: w.vampireBeams,
+            wormholes: w.wormholes,
+            polarityRepelZones: w.polarityRepelZones,
             shockwaveRings: w.shockwaveRings,
             floatingTexts: w.floatingTexts,
             weatherId: w.weatherId,
@@ -6200,6 +6797,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       if (arenaEventCinematicTimerRef.current) clearTimeout(arenaEventCinematicTimerRef.current)
       if (lightningWhipTimerRef.current) clearTimeout(lightningWhipTimerRef.current)
       if (universalPowerTimerRef.current) clearTimeout(universalPowerTimerRef.current)
+      if (comboMasterTimerRef.current) clearTimeout(comboMasterTimerRef.current)
+      comboMasterQueueRef.current = []
       if (crateTimerRef.current) clearTimeout(crateTimerRef.current)
       if (touchHintTimerRef.current) clearTimeout(touchHintTimerRef.current)
     }
@@ -6418,6 +7017,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         bossCinematic={bossCinematic}
         lightningWhipCinematic={lightningWhipCinematic}
         universalPowerCinematic={universalPowerCinematic}
+        comboMasterCinematic={comboMasterCinematic}
         powerEffects={snakePowerEffects}
       />
 

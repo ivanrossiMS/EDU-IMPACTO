@@ -32,6 +32,7 @@ import { supabase } from '@/lib/supabase'
 import { usePlayContextParams, GUARDIAN_MODE_CHANGE_EVENT } from '@/lib/impacto-play/guardianModeClient'
 import {
   ALL_SNAKE_POWER_IDS,
+  ALL_SNAKE_SKILL_COMBO_IDS,
   DEFAULT_SNAKE_BOT_DIFFICULTY,
   DEFAULT_SNAKE_COSMETICS,
   SNAKE_HATS,
@@ -39,6 +40,7 @@ import {
   SNAKE_MODES,
   SNAKE_POWERS,
   SNAKE_SKINS,
+  SNAKE_SKILL_COMBOS,
   SNAKE_TRAILS,
   normalizeSnakeBotDifficulty,
   type SnakeBotDifficulty,
@@ -46,6 +48,7 @@ import {
   type SnakeCosmeticsSelection,
   type SnakeGameMode,
   type SnakePowerId,
+  type SnakeSkillComboId,
 } from '@/lib/impacto-play/snake/types'
 import {
   getSnakeWidthRadius,
@@ -74,6 +77,10 @@ import {
   SnakeArenaEventCinematic,
   type SnakeArenaEventCinematicState,
 } from '@/components/impacto-play/snake/SnakeArenaEventCinematic'
+import {
+  SnakeComboMasterCinematic,
+  type SnakeComboMasterCinematicState,
+} from '@/components/impacto-play/snake/SnakeComboMasterCinematic'
 import type { SnakeArenaCinematicKind } from '@/lib/impacto-play/snake/arenaEvents'
 import {
   getSnakeArenaElementDynamicCopy,
@@ -215,6 +222,20 @@ const ARENA_ELEMENTS: ArenaGuideElement[] = [
     badge: 'NOVO',
     accentColor: '#34d399',
   },
+  {
+    id: 'mystery_shells',
+    icon: '🐚',
+    title: 'Conchas Misteriosas',
+    badge: 'NOVO',
+    accentColor: '#2dd4bf',
+  },
+  {
+    id: 'abductor_ufo',
+    icon: '🛸',
+    title: 'Nave Abdutora',
+    badge: 'NOVO',
+    accentColor: '#c084fc',
+  },
   { id: 'mega_core', icon: '👾', title: 'Mega Núcleo Errante' },
   { id: 'armored_vaults', icon: '🏦', title: 'Cofres Blindados' },
   { id: 'hyper_lanes', icon: '⚡', title: 'Esteiras Hiper-Turbo' },
@@ -297,6 +318,23 @@ function SnakeLobbyInner() {
   const [snakeAchFilter, setSnakeAchFilter] = useState<'all' | 'unlocked' | 'locked'>('all')
   const [eventPreviewCinematic, setEventPreviewCinematic] = useState<SnakeArenaEventCinematicState | null>(null)
   const eventPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [comboPreviewCinematic, setComboPreviewCinematic] = useState<SnakeComboMasterCinematicState | null>(null)
+  const comboPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const triggerGuideComboPreview = useCallback((comboId: SnakeSkillComboId) => {
+    if (comboPreviewTimerRef.current) clearTimeout(comboPreviewTimerRef.current)
+    snakeSfx.comboMaster(comboId)
+    const def = SNAKE_SKILL_COMBOS[comboId]
+    setComboPreviewCinematic({
+      id: `${Date.now()}-${Math.random()}`,
+      comboId,
+      bonusScore: def.bonusScore,
+      comboCountInMatch: 1,
+    })
+    comboPreviewTimerRef.current = setTimeout(() => {
+      setComboPreviewCinematic(null)
+    }, 2200)
+  }, [])
 
   const triggerGuideEventPreview = useCallback((el: { icon: string; cinematic?: ArenaGuideElement['cinematic'] }) => {
     if (!el.cinematic) return
@@ -327,6 +365,7 @@ function SnakeLobbyInner() {
   useEffect(() => {
     return () => {
       if (eventPreviewTimerRef.current) clearTimeout(eventPreviewTimerRef.current)
+      if (comboPreviewTimerRef.current) clearTimeout(comboPreviewTimerRef.current)
     }
   }, [])
   const pendingLevelUpRef = useRef<{
@@ -1773,6 +1812,51 @@ function SnakeLobbyInner() {
                   <div className="text-base font-black text-violet-300 tabular-nums">{Number(snakeStats.bestWidthScale || 1).toFixed(1)}×</div>
                 </div>
               </div>
+              {(() => {
+                const comboCounts =
+                  snakeStats?.extraStats?.comboMasterCounts &&
+                  typeof snakeStats.extraStats.comboMasterCounts === 'object'
+                    ? snakeStats.extraStats.comboMasterCounts
+                    : {}
+                const comboTotal = Number(snakeStats?.extraStats?.comboMasterTotal || 0)
+                const comboBonus = Number(snakeStats?.extraStats?.comboMasterBonusScore || 0)
+                return (
+                  <div className="rounded-2xl bg-slate-950/60 border border-amber-400/20 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+                        ⚡ COMBO MASTER · Registros de Habilidade
+                      </div>
+                      <span className="text-[11px] font-black text-emerald-300 tabular-nums">
+                        {comboTotal} executados · +{comboBonus.toLocaleString('pt-BR')} pts bônus
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                      {ALL_SNAKE_SKILL_COMBO_IDS.map(cid => {
+                        const def = SNAKE_SKILL_COMBOS[cid]
+                        const count = Number(comboCounts[cid] || 0)
+                        return (
+                          <div
+                            key={cid}
+                            title={def.description}
+                            className="rounded-xl px-2.5 py-2 border flex items-center gap-2 bg-slate-900/70"
+                            style={{
+                              borderColor: count > 0 ? `${def.color}55` : 'rgba(255,255,255,0.08)',
+                            }}
+                          >
+                            <span className="text-lg shrink-0">{def.icon}</span>
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-black text-white truncate">{def.name}</div>
+                              <div className="text-xs font-black tabular-nums" style={{ color: count > 0 ? def.color : '#64748b' }}>
+                                {count}×
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })()}
             </div>
           ) : (
             <div className="play-card rounded-3xl p-5 border border-white/12 flex flex-wrap items-center justify-between gap-3">
@@ -1885,6 +1969,74 @@ function SnakeLobbyInner() {
             powersEnabled={snakePowersGloballyEnabled}
             isStaff={isStaffActor}
           />
+
+          {/* COMBO MASTER — Sistema de combos por habilidade */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-black text-white flex items-center gap-2">
+                  ⚡ COMBO MASTER — Combos por Habilidade
+                  <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-200">
+                    CINEMATIC + PONTOS + PERFIL
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  Jogadas de alto nível ativam animações cinematográficas, efeitos sonoros únicos, bônus na arena e contam para conquistas.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {ALL_SNAKE_SKILL_COMBO_IDS.map(cid => {
+                const def = SNAKE_SKILL_COMBOS[cid]
+                const careerCount = Number(snakeStats?.extraStats?.comboMasterCounts?.[cid] || 0)
+                return (
+                  <div
+                    key={cid}
+                    className="play-subcard rounded-2xl p-3.5 border flex flex-col justify-between gap-2.5"
+                    style={{
+                      borderColor: `${def.color}48`,
+                      background: `linear-gradient(145deg, ${def.color}14 0%, rgba(15,23,42,0.82) 100%)`,
+                    }}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-2xl">{def.icon}</span>
+                        <span
+                          className="text-[10px] font-black px-2 py-0.5 rounded-full border tabular-nums"
+                          style={{
+                            color: def.color,
+                            borderColor: `${def.color}55`,
+                            backgroundColor: `${def.color}1c`,
+                          }}
+                        >
+                          +{def.bonusScore} pts
+                        </span>
+                      </div>
+                      <h4 className="text-xs font-black text-white">{def.name}</h4>
+                      <p className="text-[11px] text-slate-300 leading-snug">{def.description}</p>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-[10px] font-bold text-slate-400 tabular-nums">
+                        Seu histórico: <strong className="text-white">{careerCount}×</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => triggerGuideComboPreview(cid)}
+                        className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-lg border transition cursor-pointer hover:brightness-110"
+                        style={{
+                          background: `${def.color}24`,
+                          borderColor: `${def.color}66`,
+                          color: '#ffffff',
+                        }}
+                      >
+                        <Play size={10} className="fill-current" /> Testar
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
 
           {visibleArenaElements.length > 0 && (
             <div className="space-y-3">
@@ -2053,6 +2205,14 @@ function SnakeLobbyInner() {
             createPortal(
               <div className="fixed inset-0 z-[75] pointer-events-none">
                 <SnakeArenaEventCinematic cinematic={eventPreviewCinematic} />
+              </div>,
+              document.body
+            )}
+          {comboPreviewCinematic &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div className="fixed inset-0 z-[76] pointer-events-none">
+                <SnakeComboMasterCinematic combo={comboPreviewCinematic} />
               </div>,
               document.body
             )}

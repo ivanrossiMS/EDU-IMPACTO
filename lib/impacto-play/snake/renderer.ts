@@ -43,12 +43,14 @@ import {
   type SnakeMegaCore,
   type SnakeMysteryBox,
   type SnakeParticle,
+  type SnakePolarityRepelZone,
   type SnakePowerCapsule,
   type SnakePrismSegment,
   type SnakeShockwaveRing,
   type SnakeTrailBomb,
   type SnakeTrailParticleShape,
   type SnakeVampireBeam,
+  type SnakeWormhole,
 } from './physics'
 import { type TouchSteerState } from './touchSteer'
 import {
@@ -682,7 +684,7 @@ export function drawUltraModernSnake(
     | 'bossStunTicks'
     | 'killStreak'
     | 'team'
-  >,
+  > & { shieldCharges?: number },
   frame: number,
   boostActive: boolean,
   options?: {
@@ -769,7 +771,34 @@ export function drawUltraModernSnake(
             : null
 
   // 1. Soft Neon Underglow Spine (Chefão gets dual-layer armored plasma aura!)
+  const hasIronShield =
+    !isPinata && (snake.activePower === 'shield' || (snake.shieldCharges || 0) > 0)
   if (segs.length > 2) {
+    if (hasIronShield) {
+      // Escudo: Borda de ferro brilhante em volta de toda a cobra!
+      const gleam = 0.5 + 0.5 * Math.sin(frame * 0.22)
+      traceSmoothSpine(baseR * 2.8)
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = baseR * 2.86
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)'
+      ctx.stroke()
+
+      traceSmoothSpine(baseR * 2.8)
+      ctx.lineWidth = baseR * 2.66
+      ctx.strokeStyle = '#94a3b8'
+      ctx.stroke()
+
+      traceSmoothSpine(baseR * 2.8)
+      ctx.lineWidth = baseR * 2.42
+      ctx.strokeStyle = gleam > 0.5 ? '#f8fafc' : '#cbd5e1'
+      ctx.stroke()
+
+      traceSmoothSpine(baseR * 2.8)
+      ctx.lineWidth = baseR * 2.18
+      ctx.strokeStyle = `rgba(56, 189, 248, ${(0.32 + gleam * 0.3).toFixed(2)})`
+      ctx.stroke()
+    }
     if (isPinata) {
       const auraPulse = 0.5 + 0.5 * Math.sin(frame * 0.18)
       const bossAuraColor =
@@ -1932,6 +1961,8 @@ export interface RenderArenaParams {
   heartLoots?: SnakeHeartLoot[]
   thunderZones?: SnakeBossThunderZone[]
   vampireBeams?: SnakeVampireBeam[]
+  wormholes?: SnakeWormhole[]
+  polarityRepelZones?: SnakePolarityRepelZone[]
   shockwaveRings?: SnakeShockwaveRing[]
   floatingTexts?: SnakeFloatingText[]
   weatherId?: SnakeArenaWeatherId
@@ -1978,6 +2009,8 @@ export function renderSnakeArena(params: RenderArenaParams) {
     heartLoots = [],
     thunderZones = [],
     vampireBeams = [],
+    wormholes = [],
+    polarityRepelZones = [],
     shockwaveRings = [],
     floatingTexts = [],
     weatherId = 'normal',
@@ -2103,6 +2136,159 @@ export function renderSnakeArena(params: RenderArenaParams) {
       events: arenaEvents,
       localSnake,
     })
+  }
+
+  // Linked Spatial Portals (Wormholes) for Portal Master maneuvers
+  for (const wh of wormholes) {
+    if (Math.abs(wh.x - camX) > (VW * 0.5) / camZoom + wh.r + 160 || Math.abs(wh.y - camY) > (VH * 0.5) / camZoom + wh.r + 160) {
+      continue
+    }
+    ctx.save()
+    ctx.translate(wh.x, wh.y)
+    const pGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, wh.r + 22)
+    pGrad.addColorStop(0, '#020617')
+    pGrad.addColorStop(0.45, `${wh.color}88`)
+    pGrad.addColorStop(0.8, `${wh.color}28`)
+    pGrad.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.beginPath()
+    ctx.arc(0, 0, wh.r + 22, 0, Math.PI * 2)
+    ctx.fillStyle = pGrad
+    ctx.fill()
+
+    // Counter-rotating portal event horizon rings
+    for (let ring = 0; ring < 2; ring++) {
+      ctx.save()
+      ctx.rotate((ring === 0 ? 1 : -1.4) * frame * 0.05 + wh.phase)
+      ctx.beginPath()
+      ctx.arc(0, 0, wh.r - ring * 11, 0, Math.PI * 2)
+      ctx.setLineDash([14, 9])
+      ctx.lineWidth = ring === 0 ? 3.5 : 2.5
+      ctx.strokeStyle = ring === 0 ? wh.color : '#ffffff'
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    ctx.font = '22px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('🌀', 0, 0)
+    ctx.font = 'bold 11px sans-serif'
+    ctx.fillStyle = wh.color
+    ctx.fillText('PORTAL ESPACIAL', 0, wh.r + 20)
+    ctx.restore()
+  }
+
+  // Under-Snake Area Power Fields (Black Hole Black/Purple Void, Hurricane Vortex, Reverse Polarity)
+  if (localSnake.alive) {
+    drawSnakeUnderlayPowerVfx(ctx, localSnake, frame, false, powerEffects)
+  }
+  for (const rs of remoteSnakes) {
+    if (!rs.alive) continue
+    drawSnakeUnderlayPowerVfx(ctx, rs, frame, true, powerEffects)
+  }
+
+  // Active Reverse Polarity Repulsion Bubbles around affected enemies
+  for (const rz of polarityRepelZones) {
+    if (Math.abs(rz.x - camX) > (VW * 0.5) / camZoom + rz.r + 120 || Math.abs(rz.y - camY) > (VH * 0.5) / camZoom + rz.r + 120) {
+      continue
+    }
+    ctx.save()
+    // 1. Repulsion field dome fill (rose core -> electric sky barrier)
+    const rzGrad = ctx.createRadialGradient(rz.x, rz.y, 12, rz.x, rz.y, rz.r)
+    rzGrad.addColorStop(0, 'rgba(251, 113, 133, 0.2)')
+    rzGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.1)')
+    rzGrad.addColorStop(0.92, 'rgba(251, 113, 133, 0.26)')
+    rzGrad.addColorStop(1, 'rgba(56, 189, 248, 0)')
+    ctx.beginPath()
+    ctx.arc(rz.x, rz.y, rz.r, 0, Math.PI * 2)
+    ctx.fillStyle = rzGrad
+    ctx.fill()
+
+    // 2. Dual counter-rotating electromagnetic boundary rings
+    ctx.setLineDash([14, 9])
+    ctx.lineDashOffset = -frame * 3.4
+    ctx.lineWidth = 2.8
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)'
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.arc(rz.x, rz.y, rz.r * 0.86, 0, Math.PI * 2)
+    ctx.setLineDash([10, 12])
+    ctx.lineDashOffset = frame * 2.8
+    ctx.lineWidth = 2.2
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)'
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // 3. Staggered outward repulsion pulse waves
+    for (let wi = 0; wi < 3; wi++) {
+      const waveP = (frame * 0.038 + wi / 3) % 1
+      const wr = 18 + (rz.r - 18) * (1 - Math.pow(1 - waveP, 1.8))
+      const wAlpha = Math.max(0, (1 - waveP) * 0.78)
+      ctx.beginPath()
+      ctx.arc(rz.x, rz.y, wr, 0, Math.PI * 2)
+      ctx.strokeStyle = wi % 2 === 0 ? `rgba(56, 189, 248, ${wAlpha.toFixed(2)})` : `rgba(251, 113, 133, ${wAlpha.toFixed(2)})`
+      ctx.lineWidth = 2.6 - waveP * 1.2
+      ctx.stroke()
+    }
+
+    // 4. Outward repulsion chevrons around enemy perimeter (clearly shows food being pushed away)
+    for (let ci = 0; ci < 8; ci++) {
+      const cPulse = (frame * 0.042 + ci * 0.125) % 1
+      const cAng = (ci * Math.PI * 2) / 8 + frame * 0.03
+      const cDist = rz.r * (0.72 + cPulse * 0.28)
+      const cAlpha = Math.sin(cPulse * Math.PI) * 0.88
+      ctx.save()
+      ctx.translate(rz.x, rz.y)
+      ctx.rotate(cAng)
+      ctx.translate(cDist, 0)
+      ctx.beginPath()
+      ctx.moveTo(-6, -8)
+      ctx.lineTo(6, 0)
+      ctx.lineTo(-6, 8)
+      ctx.strokeStyle = ci % 2 === 0 ? `rgba(224, 242, 254, ${cAlpha.toFixed(2)})` : `rgba(254, 205, 211, ${cAlpha.toFixed(2)})`
+      ctx.lineWidth = 2.4
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // 5. Twin crackling electromagnetic tether arcs from caster -> affected enemy + traveling pulses
+    const mx1 = (rz.casterX + rz.x) * 0.5 + Math.sin(frame * 0.34) * 26
+    const my1 = (rz.casterY + rz.y) * 0.5 + Math.cos(frame * 0.34) * 26
+    const mx2 = (rz.casterX + rz.x) * 0.5 - Math.cos(frame * 0.29) * 24
+    const my2 = (rz.casterY + rz.y) * 0.5 + Math.sin(frame * 0.29) * 24
+
+    ctx.beginPath()
+    ctx.moveTo(rz.casterX, rz.casterY)
+    ctx.quadraticCurveTo(mx1, my1, rz.x, rz.y)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)'
+    ctx.lineWidth = 3.2
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.moveTo(rz.casterX, rz.casterY)
+    ctx.quadraticCurveTo(mx2, my2, rz.x, rz.y)
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.62)'
+    ctx.lineWidth = 2
+    ctx.setLineDash([10, 8])
+    ctx.lineDashOffset = -frame * 4.5
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // Traveling magnetic polarity pulses along tether
+    for (let pi = 0; pi < 3; pi++) {
+      const t = (frame * 0.045 + pi / 3) % 1
+      const omt = 1 - t
+      const px = omt * omt * rz.casterX + 2 * omt * t * mx1 + t * t * rz.x
+      const py = omt * omt * rz.casterY + 2 * omt * t * my1 + t * t * rz.y
+      ctx.beginPath()
+      ctx.arc(px, py, 4.4, 0, Math.PI * 2)
+      ctx.fillStyle = pi % 2 === 0 ? '#e0f2fe' : '#fda4af'
+      ctx.fill()
+    }
+    ctx.restore()
   }
 
   const viewHalfW = (VW * 0.5) / camZoom + 180
@@ -2791,19 +2977,68 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.restore()
   }
 
-  // Vampire Siphon Energy Beams
-  for (const vb of vampireBeams) {
+  // Vampire Siphon Energy Beams (double-helix plasma siphon + flowing crimson life orbs!)
+  for (let vbi = 0; vbi < vampireBeams.length; vbi++) {
+    const vb = vampireBeams[vbi]
     ctx.save()
+    const wave = Math.sin(frame * 0.28 + vbi * 1.4) * 24
+    const waveCos = Math.cos(frame * 0.28 + vbi * 1.4) * 24
+    const mx = (vb.fromX + vb.toX) * 0.5 + wave
+    const my = (vb.fromY + vb.toY) * 0.5 + waveCos
+    const mx2 = (vb.fromX + vb.toX) * 0.5 - wave
+    const my2 = (vb.fromY + vb.toY) * 0.5 - waveCos
+
+    // Outer scarlet neon aura
     ctx.beginPath()
     ctx.moveTo(vb.fromX, vb.fromY)
-    const mx = (vb.fromX + vb.toX) * 0.5 + Math.sin(frame * 0.35) * 18
-    const my = (vb.fromY + vb.toY) * 0.5 + Math.cos(frame * 0.35) * 18
     ctx.quadraticCurveTo(mx, my, vb.toX, vb.toY)
-    ctx.strokeStyle = vb.color
-    ctx.lineWidth = 4.2
-    ctx.setLineDash([12, 8])
-    ctx.lineDashOffset = frame * 3
+    ctx.strokeStyle = 'rgba(225, 29, 72, 0.42)'
+    ctx.lineWidth = 9
+    ctx.lineCap = 'round'
     ctx.stroke()
+
+    // Core hot rose-white siphon filament
+    ctx.beginPath()
+    ctx.moveTo(vb.fromX, vb.fromY)
+    ctx.quadraticCurveTo(mx, my, vb.toX, vb.toY)
+    ctx.strokeStyle = '#fda4af'
+    ctx.lineWidth = 2.8
+    ctx.stroke()
+
+    // Counter-twist amethyst shadow strand
+    ctx.beginPath()
+    ctx.moveTo(vb.fromX, vb.fromY)
+    ctx.quadraticCurveTo(mx2, my2, vb.toX, vb.toY)
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.72)'
+    ctx.lineWidth = 2.2
+    ctx.setLineDash([10, 8])
+    ctx.lineDashOffset = -frame * 4
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // Victim bite/drain crimson shock ring
+    const biteR = 12 + ((frame * 0.8 + vbi * 4) % 16)
+    ctx.beginPath()
+    ctx.arc(vb.fromX, vb.fromY, biteR, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.65)'
+    ctx.lineWidth = 2.2
+    ctx.stroke()
+
+    // 4 glowing blood-essence orbs rushing from victim -> vampire!
+    for (let oi = 0; oi < 4; oi++) {
+      const t = (frame * 0.055 + oi * 0.25 + vbi * 0.13) % 1
+      const omt = 1 - t
+      const ox = omt * omt * vb.fromX + 2 * omt * t * mx + t * t * vb.toX
+      const oy = omt * omt * vb.fromY + 2 * omt * t * my + t * t * vb.toY
+      ctx.beginPath()
+      ctx.arc(ox, oy, 5.2, 0, Math.PI * 2)
+      ctx.fillStyle = oi % 2 === 0 ? '#fb7185' : '#fef2f2'
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(ox, oy, 8.5, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(225, 29, 72, 0.28)'
+      ctx.fill()
+    }
     ctx.restore()
   }
 
@@ -3000,6 +3235,12 @@ export function renderSnakeArena(params: RenderArenaParams) {
       miniCtx.beginPath()
       miniCtx.arc(center + av.x * sc, center + av.y * sc, 3.2, 0, Math.PI * 2)
       miniCtx.fillStyle = '#fbbf24'
+      miniCtx.fill()
+    }
+    for (const wh of wormholes) {
+      miniCtx.beginPath()
+      miniCtx.arc(center + wh.x * sc, center + wh.y * sc, 2.9, 0, Math.PI * 2)
+      miniCtx.fillStyle = wh.color
       miniCtx.fill()
     }
     if (arenaEvents) {
@@ -3437,14 +3678,458 @@ function drawBossSkillFieldVfx(
   }
 }
 
-function drawSnakePowerFieldAura(
+/**
+ * Renders rich area-of-effect power animations UNDERNEATH the snake:
+ * - Black Hole: deep pitch-black & purple void pulling matter inward across the full radius
+ * - Hurricane: sweeping multi-arm cyclone spiral vortex pulling inward across the full radius
+ * - Reverse Polarity: expanding electromagnetic rose/cyan polarity field
+ */
+function drawSnakeUnderlayPowerVfx(
   ctx: CanvasRenderingContext2D,
-  snake: Pick<SnakeEntity, 'x' | 'y' | 'angle' | 'mass' | 'activePower' | 'dashTicks'>,
+  snake: Pick<SnakeEntity, 'x' | 'y' | 'mass' | 'activePower'>,
   frame: number,
   isRemote: boolean,
   powerEffects?: Partial<import('./snakeArenaConfig').SnakePowerEffectsConfig> | null
 ) {
   const power = snake.activePower
+  if (!power) return
+
+  if (power === 'black_hole') {
+    const r = powerEffects?.blackHoleRadius ?? SNAKE_POWER_RADII.blackHolePull
+    const coreR = Math.max(46, getSnakeWidthRadius(snake.mass) * 2.15)
+    ctx.save()
+    if (isRemote) ctx.globalAlpha = 0.78
+
+    // 1. Deep black-to-purple gravitational void disc underneath the snake
+    const voidGrad = ctx.createRadialGradient(snake.x, snake.y, coreR * 0.25, snake.x, snake.y, r)
+    voidGrad.addColorStop(0, 'rgba(2, 1, 8, 0.96)')
+    voidGrad.addColorStop(0.24, 'rgba(30, 5, 62, 0.88)')
+    voidGrad.addColorStop(0.52, 'rgba(88, 28, 135, 0.56)')
+    voidGrad.addColorStop(0.78, 'rgba(147, 51, 234, 0.24)')
+    voidGrad.addColorStop(1, 'rgba(168, 85, 247, 0)')
+    ctx.beginPath()
+    ctx.arc(snake.x, snake.y, r, 0, Math.PI * 2)
+    ctx.fillStyle = voidGrad
+    ctx.fill()
+
+    // 2. Swirling purple accretion spiral arms pulling inward into the void
+    ctx.save()
+    ctx.translate(snake.x, snake.y)
+    for (let arm = 0; arm < 5; arm++) {
+      const baseAng = frame * 0.055 + (arm * Math.PI * 2) / 5
+      ctx.beginPath()
+      for (let step = 0; step <= 18; step++) {
+        const t = step / 18
+        const rad = r * (1 - t * 0.84)
+        const ang = baseAng + t * 2.65
+        const px = Math.cos(ang) * rad
+        const py = Math.sin(ang) * rad
+        if (step === 0) ctx.moveTo(px, py)
+        else ctx.lineTo(px, py)
+      }
+      ctx.strokeStyle = arm % 2 === 0 ? 'rgba(192, 132, 252, 0.62)' : 'rgba(129, 140, 248, 0.5)'
+      ctx.lineWidth = 4.2
+      ctx.lineCap = 'round'
+      ctx.stroke()
+    }
+
+    // 3. Inward-pulling void particles & collapsing gravitational rings
+    for (let ri = 0; ri < 3; ri++) {
+      const p = (frame * 0.025 + ri / 3) % 1
+      const ringR = r * (1 - p)
+      ctx.beginPath()
+      ctx.arc(0, 0, Math.max(coreR * 0.6, ringR), 0, Math.PI * 2)
+      ctx.strokeStyle = `rgba(192, 132, 252, ${(Math.sin(p * Math.PI) * 0.58).toFixed(2)})`
+      ctx.lineWidth = 2.4
+      ctx.stroke()
+    }
+
+    for (let pi = 0; pi < 14; pi++) {
+      const p = ((frame * 0.028 + pi * 0.071) % 1)
+      const rad = r * (1 - p * 0.88)
+      const ang = pi * 0.9 + p * 3.4 + frame * 0.02
+      const px = Math.cos(ang) * rad
+      const py = Math.sin(ang) * rad
+      ctx.beginPath()
+      ctx.arc(px, py, 2.2 + (1 - p) * 2.5, 0, Math.PI * 2)
+      ctx.fillStyle = pi % 3 === 0 ? '#f3e8ff' : pi % 2 === 0 ? '#c084fc' : '#818cf8'
+      ctx.fill()
+    }
+
+    // 4. Pitch-black singularity event horizon core + glowing purple rim
+    ctx.beginPath()
+    ctx.arc(0, 0, coreR, 0, Math.PI * 2)
+    ctx.fillStyle = '#020108'
+    ctx.fill()
+    ctx.lineWidth = 3.5
+    ctx.strokeStyle = '#c084fc'
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(0, 0, coreR * 1.18, 0, Math.PI * 2)
+    ctx.lineWidth = 1.6
+    ctx.strokeStyle = 'rgba(233, 213, 255, 0.55)'
+    ctx.stroke()
+    ctx.restore()
+    ctx.restore()
+  } else if (power === 'hurricane') {
+    const r = powerEffects?.hurricaneRadius ?? SNAKE_POWER_RADII.hurricane
+    ctx.save()
+    if (isRemote) ctx.globalAlpha = 0.72
+
+    // 1. Centrifugal storm-eye radial pressure field (bright eye pushing out to crisp perimeter)
+    const hGrad = ctx.createRadialGradient(snake.x, snake.y, 16, snake.x, snake.y, r)
+    hGrad.addColorStop(0, 'rgba(224, 242, 254, 0.26)')
+    hGrad.addColorStop(0.28, 'rgba(56, 189, 248, 0.16)')
+    hGrad.addColorStop(0.76, 'rgba(139, 92, 246, 0.08)')
+    hGrad.addColorStop(0.95, 'rgba(56, 189, 248, 0.22)')
+    hGrad.addColorStop(1, 'rgba(96, 165, 250, 0)')
+    ctx.beginPath()
+    ctx.arc(snake.x, snake.y, r, 0, Math.PI * 2)
+    ctx.fillStyle = hGrad
+    ctx.fill()
+
+    ctx.translate(snake.x, snake.y)
+
+    // 2. Staggered outward-expanding gale shockwave ripples (expulsion pressure waves)
+    for (let wi = 0; wi < 3; wi++) {
+      const waveP = (frame * 0.028 + wi / 3) % 1
+      const easedP = 1 - Math.pow(1 - waveP, 1.85)
+      const wr = r * (0.14 + 0.86 * easedP)
+      const wAlpha = Math.max(0, (1 - waveP) * 0.56)
+      ctx.beginPath()
+      ctx.arc(0, 0, wr, 0, Math.PI * 2)
+      ctx.strokeStyle = wi % 2 === 0 ? `rgba(125, 211, 252, ${wAlpha.toFixed(3)})` : `rgba(196, 181, 253, ${wAlpha.toFixed(3)})`
+      ctx.lineWidth = 3.6 - waveP * 1.8
+      ctx.stroke()
+    }
+
+    // 3. Six centrifugal sweeping wind arms whipping OUTWARD from eye to perimeter
+    for (let arm = 0; arm < 6; arm++) {
+      const baseAng = frame * 0.095 + (arm * Math.PI * 2) / 6
+      ctx.beginPath()
+      let tipX = 0
+      let tipY = 0
+      let tipAng = baseAng
+      for (let step = 0; step <= 18; step++) {
+        const t = step / 18
+        const rad = 24 + (r - 24) * Math.pow(t, 0.92)
+        const ang = baseAng + t * 2.05
+        const px = Math.cos(ang) * rad
+        const py = Math.sin(ang) * rad
+        if (step === 0) ctx.moveTo(px, py)
+        else ctx.lineTo(px, py)
+        tipX = px
+        tipY = py
+        tipAng = ang
+      }
+      ctx.strokeStyle = arm % 2 === 0 ? 'rgba(125, 211, 252, 0.62)' : 'rgba(196, 181, 253, 0.48)'
+      ctx.lineWidth = 4.2
+      ctx.lineCap = 'round'
+      ctx.stroke()
+
+      // Outward wind-blade tip glowing at the spiral exit
+      ctx.save()
+      ctx.translate(tipX, tipY)
+      ctx.rotate(tipAng + 0.35)
+      ctx.beginPath()
+      ctx.moveTo(10, 0)
+      ctx.lineTo(-8, -5.5)
+      ctx.lineTo(-4, 0)
+      ctx.lineTo(-8, 5.5)
+      ctx.closePath()
+      ctx.fillStyle = arm % 2 === 0 ? 'rgba(224, 242, 254, 0.85)' : 'rgba(167, 139, 250, 0.78)'
+      ctx.fill()
+      ctx.restore()
+    }
+
+    // 4. Perimeter repulsion barrier ring + 8 outward chevron gusts
+    ctx.beginPath()
+    ctx.arc(0, 0, r * 0.97, 0, Math.PI * 2)
+    ctx.setLineDash([22, 14])
+    ctx.lineDashOffset = -frame * 5.2
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.68)'
+    ctx.lineWidth = 3
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    for (let ci = 0; ci < 8; ci++) {
+      const cPulse = (frame * 0.036 + ci * 0.125) % 1
+      const cDist = r * (0.76 + cPulse * 0.22)
+      const cAng = (ci * Math.PI * 2) / 8 + frame * 0.025
+      const cAlpha = Math.sin(cPulse * Math.PI) * 0.75
+      ctx.save()
+      ctx.rotate(cAng)
+      ctx.translate(cDist, 0)
+      ctx.beginPath()
+      ctx.moveTo(-7, -11)
+      ctx.lineTo(7, 0)
+      ctx.lineTo(-7, 11)
+      ctx.strokeStyle = `rgba(224, 242, 254, ${cAlpha.toFixed(3)})`
+      ctx.lineWidth = 2.6
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // 5. High-velocity wind streaks & particles blasting OUTWARD
+    for (let pi = 0; pi < 20; pi++) {
+      const p = (frame * 0.042 + pi * 0.05) % 1
+      const rad = 28 + (r - 22) * Math.pow(p, 0.74)
+      const ang = pi * 0.92 + p * 2.8 + frame * 0.04
+      const px = Math.cos(ang) * rad
+      const py = Math.sin(ang) * rad
+      const prevRad = Math.max(20, rad - 22)
+      const prevAng = ang - 0.11
+      ctx.beginPath()
+      ctx.moveTo(Math.cos(prevAng) * prevRad, Math.sin(prevAng) * prevRad)
+      ctx.lineTo(px, py)
+      ctx.strokeStyle =
+        pi % 3 === 0
+          ? `rgba(255, 255, 255, ${((1 - p) * 0.72).toFixed(2)})`
+          : `rgba(125, 211, 252, ${((1 - p) * 0.65).toFixed(2)})`
+      ctx.lineWidth = 2.2
+      ctx.lineCap = 'round'
+      ctx.stroke()
+
+      drawCustomParticleShape(
+        ctx,
+        px,
+        py,
+        2.8 + (1 - p) * 2.4,
+        pi % 3 === 0 ? '#ffffff' : pi % 2 === 0 ? '#7dd3fc' : '#c4b5fd',
+        pi % 2 === 0 ? 'petal' : 'star',
+        ang
+      )
+    }
+    ctx.restore()
+  } else if (power === 'reverse_polarity') {
+    const r = powerEffects?.reversePolarityRadius ?? SNAKE_POWER_RADII.reversePolarityField
+    ctx.save()
+    if (isRemote) ctx.globalAlpha = 0.72
+
+    // 1. Dipolar electromagnetic aura gradient
+    const rpGrad = ctx.createRadialGradient(snake.x, snake.y, 18, snake.x, snake.y, r)
+    rpGrad.addColorStop(0, 'rgba(251, 113, 133, 0.16)')
+    rpGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.1)')
+    rpGrad.addColorStop(0.92, 'rgba(251, 113, 133, 0.18)')
+    rpGrad.addColorStop(1, 'rgba(56, 189, 248, 0)')
+    ctx.beginPath()
+    ctx.arc(snake.x, snake.y, r, 0, Math.PI * 2)
+    ctx.fillStyle = rpGrad
+    ctx.fill()
+
+    ctx.translate(snake.x, snake.y)
+
+    // 2. Staggered outward-expanding polarity repulsion waves
+    for (let wi = 0; wi < 2; wi++) {
+      const waveP = (frame * 0.032 + wi * 0.5) % 1
+      const wr = r * (0.14 + 0.86 * (1 - Math.pow(1 - waveP, 1.7)))
+      const wAlpha = Math.max(0, (1 - waveP) * 0.6)
+      ctx.beginPath()
+      ctx.arc(0, 0, wr, 0, Math.PI * 2)
+      ctx.strokeStyle = wi === 0 ? `rgba(56, 189, 248, ${wAlpha.toFixed(2)})` : `rgba(251, 113, 133, ${wAlpha.toFixed(2)})`
+      ctx.lineWidth = 3.2 - waveP * 1.4
+      ctx.stroke()
+    }
+
+    // 3. Outer dipolar segmented barrier rings (Crimson North + Electric Cyan South)
+    ctx.beginPath()
+    ctx.arc(0, 0, r * 0.98, 0, Math.PI * 2)
+    ctx.setLineDash([22, 12])
+    ctx.lineDashOffset = -frame * 3.2
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.68)'
+    ctx.lineWidth = 3.2
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2)
+    ctx.setLineDash([14, 16])
+    ctx.lineDashOffset = frame * 2.8
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.56)'
+    ctx.lineWidth = 2.2
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // 4. Curved dipolar magnetic field arcs + orbiting North/South polarity cores
+    ctx.save()
+    ctx.rotate(frame * 0.025)
+    for (let mi = 0; mi < 4; mi++) {
+      ctx.save()
+      ctx.rotate((mi * Math.PI) / 2)
+      ctx.beginPath()
+      ctx.arc(0, r * 0.42, r * 0.46, -0.75, 0.75)
+      ctx.strokeStyle = mi % 2 === 0 ? 'rgba(251, 113, 133, 0.42)' : 'rgba(56, 189, 248, 0.42)'
+      ctx.lineWidth = 2.4
+      ctx.stroke()
+      ctx.restore()
+    }
+    const poleDist = Math.min(r * 0.34, 140)
+    for (let pIdx = 0; pIdx < 2; pIdx++) {
+      const pa = pIdx * Math.PI + frame * 0.04
+      const px = Math.cos(pa) * poleDist
+      const py = Math.sin(pa) * poleDist
+      ctx.beginPath()
+      ctx.arc(px, py, 10, 0, Math.PI * 2)
+      ctx.fillStyle = pIdx === 0 ? 'rgba(251, 113, 133, 0.88)' : 'rgba(56, 189, 248, 0.88)'
+      ctx.fill()
+      ctx.lineWidth = 2
+      ctx.strokeStyle = '#ffffff'
+      ctx.stroke()
+    }
+    ctx.restore()
+
+    // 5. Perimeter repulsion chevrons pointing OUTWARD
+    for (let ci = 0; ci < 10; ci++) {
+      const cPulse = (frame * 0.036 + ci * 0.1) % 1
+      const cAng = (ci * Math.PI * 2) / 10 - frame * 0.018
+      const cDist = r * (0.78 + cPulse * 0.2)
+      const cAlpha = Math.sin(cPulse * Math.PI) * 0.68
+      ctx.save()
+      ctx.rotate(cAng)
+      ctx.translate(cDist, 0)
+      ctx.beginPath()
+      ctx.moveTo(-6, -8)
+      ctx.lineTo(6, 0)
+      ctx.lineTo(-6, 8)
+      ctx.strokeStyle = ci % 2 === 0 ? `rgba(56, 189, 248, ${cAlpha.toFixed(2)})` : `rgba(251, 113, 133, ${cAlpha.toFixed(2)})`
+      ctx.lineWidth = 2.4
+      ctx.lineCap = 'round'
+      ctx.stroke()
+      ctx.restore()
+    }
+    ctx.restore()
+  } else if (power === 'vampire_bite') {
+    const r = powerEffects?.vampireRadius ?? SNAKE_POWER_RADII.vampireBite
+    ctx.save()
+    if (isRemote) ctx.globalAlpha = 0.72
+
+    // 1. Crimson Blood-Moon eclipse ground aura
+    const vGrad = ctx.createRadialGradient(snake.x, snake.y, 18, snake.x, snake.y, r)
+    vGrad.addColorStop(0, 'rgba(225, 29, 72, 0.28)')
+    vGrad.addColorStop(0.42, 'rgba(159, 18, 57, 0.18)')
+    vGrad.addColorStop(0.82, 'rgba(126, 34, 206, 0.11)')
+    vGrad.addColorStop(1, 'rgba(225, 29, 72, 0)')
+    ctx.beginPath()
+    ctx.arc(snake.x, snake.y, r, 0, Math.PI * 2)
+    ctx.fillStyle = vGrad
+    ctx.fill()
+
+    ctx.translate(snake.x, snake.y)
+
+    // 2. Staggered crimson sonar waves scanning for rivals
+    for (let wi = 0; wi < 3; wi++) {
+      const waveP = (frame * 0.025 + wi / 3) % 1
+      const wr = r * (0.16 + 0.84 * waveP)
+      const wAlpha = Math.max(0, (1 - waveP) * 0.62)
+      ctx.beginPath()
+      ctx.arc(0, 0, wr, 0, Math.PI * 2)
+      ctx.strokeStyle = wi % 2 === 0 ? `rgba(244, 63, 94, ${wAlpha.toFixed(2)})` : `rgba(192, 132, 252, ${wAlpha.toFixed(2)})`
+      ctx.lineWidth = 3 - waveP * 1.4
+      ctx.stroke()
+    }
+
+    // 3. Rotating gothic crimson rune sigil & outer barrier ring
+    ctx.beginPath()
+    ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2)
+    ctx.setLineDash([20, 12])
+    ctx.lineDashOffset = -frame * 2.4
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.68)'
+    ctx.lineWidth = 3
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    ctx.save()
+    ctx.rotate(frame * 0.018)
+    for (let ri = 0; ri < 6; ri++) {
+      ctx.save()
+      ctx.rotate((ri * Math.PI) / 3)
+      ctx.beginPath()
+      ctx.moveTo(r * 0.35, 0)
+      ctx.quadraticCurveTo(r * 0.62, -r * 0.16, r * 0.86, 0)
+      ctx.quadraticCurveTo(r * 0.62, r * 0.16, r * 0.35, 0)
+      ctx.fillStyle = ri % 2 === 0 ? 'rgba(225, 29, 72, 0.14)' : 'rgba(168, 85, 247, 0.12)'
+      ctx.fill()
+      ctx.strokeStyle = ri % 2 === 0 ? 'rgba(251, 113, 133, 0.42)' : 'rgba(192, 132, 252, 0.35)'
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+      ctx.restore()
+    }
+    ctx.restore()
+
+    // 4. Orbiting crimson blood droplets & violet sparks
+    for (let pi = 0; pi < 12; pi++) {
+      const ang = frame * 0.036 + (pi * Math.PI * 2) / 12
+      const rad = r * (0.45 + 0.42 * Math.sin(frame * 0.04 + pi))
+      const px = Math.cos(ang) * rad
+      const py = Math.sin(ang) * rad
+      drawCustomParticleShape(
+        ctx,
+        px,
+        py,
+        pi % 2 === 0 ? 4.4 : 3.6,
+        pi % 3 === 0 ? '#fda4af' : pi % 2 === 0 ? '#e11d48' : '#c084fc',
+        pi % 2 === 0 ? 'heart' : 'star',
+        ang
+      )
+    }
+    ctx.restore()
+  }
+}
+
+function drawSnakePowerFieldAura(
+  ctx: CanvasRenderingContext2D,
+  snake: Pick<SnakeEntity, 'x' | 'y' | 'angle' | 'mass' | 'activePower' | 'dashTicks' | 'shieldCharges'>,
+  frame: number,
+  isRemote: boolean,
+  powerEffects?: Partial<import('./snakeArenaConfig').SnakePowerEffectsConfig> | null
+) {
+  const power = snake.activePower
+  const hasIronShield = power === 'shield' || (snake.shieldCharges || 0) > 0
+  if (hasIronShield) {
+    // Shining metallic iron shield ring & orbiting iron rivets around head
+    const hr = getSnakeWidthRadius(snake.mass)
+    const shieldR = hr * 1.62 + Math.sin(frame * 0.2) * 2.5
+    ctx.save()
+    ctx.translate(snake.x, snake.y)
+    if (isRemote) ctx.globalAlpha = 0.84
+
+    const rimGrad = ctx.createLinearGradient(-shieldR, -shieldR, shieldR, shieldR)
+    rimGrad.addColorStop(0, '#64748b')
+    rimGrad.addColorStop(0.35, '#f8fafc')
+    rimGrad.addColorStop(0.65, '#38bdf8')
+    rimGrad.addColorStop(1, '#94a3b8')
+
+    ctx.beginPath()
+    ctx.arc(0, 0, shieldR, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.14)'
+    ctx.fill()
+    ctx.lineWidth = 4.5
+    ctx.strokeStyle = rimGrad
+    ctx.stroke()
+
+    ctx.rotate(frame * 0.04)
+    ctx.beginPath()
+    ctx.arc(0, 0, shieldR + 5, 0, Math.PI * 2)
+    ctx.setLineDash([14, 10])
+    ctx.lineWidth = 2
+    ctx.strokeStyle = '#e0f2fe'
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    for (let ri = 0; ri < 4; ri++) {
+      const ra = (ri * Math.PI) / 2
+      ctx.beginPath()
+      ctx.arc(Math.cos(ra) * shieldR, Math.sin(ra) * shieldR, 4, 0, Math.PI * 2)
+      ctx.fillStyle = '#f8fafc'
+      ctx.fill()
+      ctx.lineWidth = 1.4
+      ctx.strokeStyle = '#334155'
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
   if (!power) return
   if (isRemote && power === 'stealth_cloak') return
 
@@ -3598,22 +4283,57 @@ function drawSnakePowerFieldAura(
     ctx.restore()
   }
 
+  if (power === 'vampire_bite') {
+    const vr = getSnakeWidthRadius(snake.mass)
+    const flap = Math.sin(frame * 0.24) * 0.16
+    ctx.save()
+    ctx.translate(snake.x, snake.y)
+    ctx.rotate(snake.angle)
+    if (isRemote) ctx.globalAlpha = 0.78
+    // Crimson Vampire Shadow Wings
+    ;[-1, 1].forEach(side => {
+      ctx.save()
+      ctx.scale(1, side)
+      ctx.rotate(flap)
+      ctx.beginPath()
+      ctx.moveTo(-vr * 0.2, vr * 0.72)
+      ctx.quadraticCurveTo(-vr * 1.15, vr * 2.5, -vr * 2.35, vr * 1.95)
+      ctx.quadraticCurveTo(-vr * 1.6, vr * 1.35, -vr * 1.9, vr * 0.85)
+      ctx.quadraticCurveTo(-vr * 1.1, vr * 0.9, -vr * 0.45, vr * 0.52)
+      ctx.closePath()
+      ctx.fillStyle = 'rgba(159, 18, 57, 0.62)'
+      ctx.fill()
+      ctx.strokeStyle = '#fb7185'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.restore()
+    })
+    // Twin gleaming razor fangs projecting forward
+    ;[-1, 1].forEach(side => {
+      ctx.beginPath()
+      ctx.moveTo(vr * 0.75, side * vr * 0.42)
+      ctx.lineTo(vr * 1.65, side * vr * 0.24)
+      ctx.lineTo(vr * 0.85, side * vr * 0.14)
+      ctx.closePath()
+      ctx.fillStyle = '#ffffff'
+      ctx.fill()
+      ctx.strokeStyle = '#e11d48'
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+    })
+    ctx.restore()
+  }
+
   const auraR =
-    power === 'black_hole'
-      ? (powerEffects?.blackHoleRadius ?? SNAKE_POWER_RADII.blackHolePull)
-      : power === 'hurricane'
-        ? (powerEffects?.hurricaneRadius ?? SNAKE_POWER_RADII.hurricane)
-        : power === 'chrono_field'
-          ? (powerEffects?.chronoRadius ?? SNAKE_POWER_RADII.chronoField)
-          : power === 'midas_touch'
-            ? SNAKE_POWER_RADII.midasTouch
-            : power === 'vampire_bite'
-              ? (powerEffects?.vampireRadius ?? SNAKE_POWER_RADII.vampireBite)
-              : power === 'magnet'
-                ? (powerEffects?.magnetRadius ?? SNAKE_POWER_RADII.magnet)
-                : power === 'dominance'
-                  ? SNAKE_POWER_RADII.dominanceMagnet
-                  : 0
+    power === 'chrono_field'
+      ? (powerEffects?.chronoRadius ?? SNAKE_POWER_RADII.chronoField)
+      : power === 'midas_touch'
+        ? SNAKE_POWER_RADII.midasTouch
+        : power === 'magnet'
+          ? (powerEffects?.magnetRadius ?? SNAKE_POWER_RADII.magnet)
+          : power === 'dominance'
+            ? SNAKE_POWER_RADII.dominanceMagnet
+            : 0
 
   if (auraR > 0) {
     ctx.save()

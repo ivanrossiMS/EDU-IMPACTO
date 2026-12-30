@@ -2118,6 +2118,102 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     reward_xp: 175,
     reward_coins: 75,
   },
+  {
+    id: 'ach-snake-combo-double',
+    game_id: 'snake',
+    title: 'Combo: Double Impact',
+    description: 'Executou 3 vezes o COMBO MASTER Double Impact (duas eliminações consecutivas).',
+    icon: '💥',
+    category: 'snake',
+    criteria: 'snake_combo_double_impact',
+    required_count: 3,
+    reward_xp: 90,
+    reward_coins: 38,
+  },
+  {
+    id: 'ach-snake-combo-king',
+    game_id: 'snake',
+    title: 'Combo: King Slayer',
+    description: 'Derrubou o líder da arena com o COMBO MASTER King Slayer 3 vezes.',
+    icon: '👑',
+    category: 'snake',
+    criteria: 'snake_combo_king_slayer',
+    required_count: 3,
+    reward_xp: 120,
+    reward_coins: 50,
+  },
+  {
+    id: 'ach-snake-combo-dodge',
+    game_id: 'snake',
+    title: 'Combo: Perfect Dodge',
+    description: 'Realizou 5 esquivas perfeitas registradas pelo COMBO MASTER.',
+    icon: '🦋',
+    category: 'snake',
+    criteria: 'snake_combo_perfect_dodge',
+    required_count: 5,
+    reward_xp: 100,
+    reward_coins: 42,
+  },
+  {
+    id: 'ach-snake-combo-portal',
+    game_id: 'snake',
+    title: 'Combo: Portal Master',
+    description: 'Executou 3 manobras táticas usando portais ou teleporte.',
+    icon: '🌀',
+    category: 'snake',
+    criteria: 'snake_combo_portal_master',
+    required_count: 3,
+    reward_xp: 110,
+    reward_coins: 45,
+  },
+  {
+    id: 'ach-snake-combo-brain',
+    game_id: 'snake',
+    title: 'Combo: Big Brain',
+    description: 'Derrotou cobras maiores utilizando estratégia 3 vezes (Big Brain).',
+    icon: '🧠',
+    category: 'snake',
+    criteria: 'snake_combo_big_brain',
+    required_count: 3,
+    reward_xp: 130,
+    reward_coins: 55,
+  },
+  {
+    id: 'ach-snake-combo-team',
+    game_id: 'snake',
+    title: 'Combo: Team Legend',
+    description: 'Salvou companheiros de equipe em ação 2 vezes (Team Legend).',
+    icon: '🤝',
+    category: 'snake',
+    criteria: 'snake_combo_team_legend',
+    required_count: 2,
+    reward_xp: 115,
+    reward_coins: 48,
+  },
+  {
+    id: 'ach-snake-combo-titan',
+    game_id: 'snake',
+    title: 'Combo: Titan Hunter',
+    description: 'Participou da derrota de 2 chefões da arena (Titan Hunter).',
+    icon: '🐉',
+    category: 'snake',
+    criteria: 'snake_combo_titan_hunter',
+    required_count: 2,
+    reward_xp: 145,
+    reward_coins: 60,
+  },
+  {
+    id: 'ach-snake-combo-all7',
+    game_id: 'snake',
+    title: 'Mestre do COMBO MASTER',
+    description: 'Completou todos os 7 combos de habilidade do IMPACTO - Snake pelo menos 1 vez.',
+    icon: '🏆',
+    category: 'snake',
+    criteria: 'snake_combo_distinct_count',
+    required_count: 7,
+    reward_xp: 260,
+    reward_coins: 110,
+  },
 
   // ── Multi-Jogos (Cross-Game) ──────────────────────────────────────────────
   {
@@ -2204,6 +2300,14 @@ export interface AchievementPlayerMetrics {
   snakeUfosIntercepted?: number
   snakeMysteryBoxesOpened?: number
   snakeDistinctPowersCount?: number
+  snakeComboDoubleImpact?: number
+  snakeComboKingSlayer?: number
+  snakeComboPerfectDodge?: number
+  snakeComboPortalMaster?: number
+  snakeComboBigBrain?: number
+  snakeComboTeamLegend?: number
+  snakeComboTitanHunter?: number
+  snakeComboDistinctCount?: number
   snakeAndQuizPlayedToday?: boolean
   quizPerfectMatches?: number
   quizHardWins?: number
@@ -2312,6 +2416,22 @@ export function evaluateAchievementMetric(
       return metrics.snakeMysteryBoxesOpened || 0
     case 'snake_distinct_powers':
       return metrics.snakeDistinctPowersCount || 0
+    case 'snake_combo_double_impact':
+      return metrics.snakeComboDoubleImpact || 0
+    case 'snake_combo_king_slayer':
+      return metrics.snakeComboKingSlayer || 0
+    case 'snake_combo_perfect_dodge':
+      return metrics.snakeComboPerfectDodge || 0
+    case 'snake_combo_portal_master':
+      return metrics.snakeComboPortalMaster || 0
+    case 'snake_combo_big_brain':
+      return metrics.snakeComboBigBrain || 0
+    case 'snake_combo_team_legend':
+      return metrics.snakeComboTeamLegend || 0
+    case 'snake_combo_titan_hunter':
+      return metrics.snakeComboTitanHunter || 0
+    case 'snake_combo_distinct_count':
+      return metrics.snakeComboDistinctCount || 0
     case 'quiz_perfect_matches':
       return metrics.quizPerfectMatches || 0
     case 'quiz_hard_wins':
@@ -3493,6 +3613,26 @@ export async function syncAndEvaluateAchievements(
   const snakeDistinctPowersCount = new Set([...extraDistinctPowers, ...snakePowersSeenFromMatches]).size
   const snakePhoenixUsed = Number(snakeExtra.phoenixOrSecondChanceUsed || 0)
   const snakeRegicidesTotal = Math.max(Number(snakeExtra.regicidesTotal || 0), snakeRegicidesFromMatches)
+  const rawComboCounts =
+    snakeExtra.comboMasterCounts && typeof snakeExtra.comboMasterCounts === 'object'
+      ? snakeExtra.comboMasterCounts
+      : {}
+  const snakeComboDoubleImpact = Number(rawComboCounts.double_impact || 0)
+  const snakeComboKingSlayer = Number(rawComboCounts.king_slayer || 0)
+  const snakeComboPerfectDodge = Number(rawComboCounts.perfect_dodge || 0)
+  const snakeComboPortalMaster = Number(rawComboCounts.portal_master || 0)
+  const snakeComboBigBrain = Number(rawComboCounts.big_brain || 0)
+  const snakeComboTeamLegend = Number(rawComboCounts.team_legend || 0)
+  const snakeComboTitanHunter = Number(rawComboCounts.titan_hunter || 0)
+  const snakeComboDistinctCount = [
+    snakeComboDoubleImpact,
+    snakeComboKingSlayer,
+    snakeComboPerfectDodge,
+    snakeComboPortalMaster,
+    snakeComboBigBrain,
+    snakeComboTeamLegend,
+    snakeComboTitanHunter,
+  ].filter(v => v >= 1).length
   const playedQuizToday = soloToday + challengeToday + realtimeToday > 0 || histCorrectToday > 0
   const snakeAndQuizPlayedToday = playedQuizToday && snakeMatchesToday > 0
 
@@ -3736,6 +3876,14 @@ export async function syncAndEvaluateAchievements(
     snakeUfosIntercepted,
     snakeMysteryBoxesOpened,
     snakeDistinctPowersCount,
+    snakeComboDoubleImpact,
+    snakeComboKingSlayer,
+    snakeComboPerfectDodge,
+    snakeComboPortalMaster,
+    snakeComboBigBrain,
+    snakeComboTeamLegend,
+    snakeComboTitanHunter,
+    snakeComboDistinctCount,
     snakeAndQuizPlayedToday,
     quizPerfectMatches: quizPerfectTotal,
     quizHardWins: quizHardWinsTotal,
