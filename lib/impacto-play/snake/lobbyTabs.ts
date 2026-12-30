@@ -69,7 +69,7 @@ export const SNAKE_LOBBY_TABS: readonly SnakeLobbyTabConfig[] = [
   },
   {
     id: 'poderes',
-    title: '11 Poderes (10s) & Arena',
+    title: 'Poderes & Arena',
     shortLabel: 'Poderes',
     defaultSubtitle: 'Guia tático e elementos',
     accent: 'violet',
@@ -102,6 +102,9 @@ export interface SnakeLobbySyncPayload {
   openRoomsCount?: number
   claimableMissionsCount?: number
   quickPlayLoading?: boolean
+  activePowersCount?: number
+  powerDurationSec?: number
+  hasPowersGuideContent?: boolean
 }
 
 export interface SnakeTabSelectPayload {
@@ -127,9 +130,46 @@ export function normalizeSnakeLobbyTab(raw: string | null | undefined): SnakeLob
   return 'jogar'
 }
 
+export function getSnakePowersTabMeta(meta?: {
+  activePowersCount?: number | null
+  powerDurationSec?: number | null
+}): { title: string; shortLabel: string; subtitle: string } {
+  const count = meta?.activePowersCount
+  const durSec =
+    typeof meta?.powerDurationSec === 'number' && Number.isFinite(meta.powerDurationSec) && meta.powerDurationSec > 0
+      ? Math.round(meta.powerDurationSec)
+      : 10
+
+  if (typeof count === 'number' && Number.isFinite(count)) {
+    if (count <= 0) {
+      return {
+        title: 'Arena & Elementos',
+        shortLabel: 'Arena',
+        subtitle: 'Elementos e eventos ativos',
+      }
+    }
+    return {
+      title: `${count} ${count === 1 ? 'Poder' : 'Poderes'} (${durSec}s) & Arena`,
+      shortLabel: 'Poderes',
+      subtitle: 'Guia tático e elementos',
+    }
+  }
+
+  return {
+    title: 'Poderes & Arena',
+    shortLabel: 'Poderes',
+    subtitle: 'Guia tático e elementos',
+  }
+}
+
 export function getSnakeLobbyTabSubtitle(
   tab: SnakeLobbyTabConfig,
-  meta?: { openRoomsCount?: number; claimableMissionsCount?: number }
+  meta?: {
+    openRoomsCount?: number
+    claimableMissionsCount?: number
+    activePowersCount?: number | null
+    powerDurationSec?: number | null
+  }
 ): string {
   const openRooms = Number(meta?.openRoomsCount || 0)
   const claimable = Number(meta?.claimableMissionsCount || 0)
@@ -138,6 +178,9 @@ export function getSnakeLobbyTabSubtitle(
   }
   if (tab.id === 'missoes' && claimable > 0) {
     return `${claimable} ${claimable === 1 ? 'recompensa pronta!' : 'recompensas prontas!'}`
+  }
+  if (tab.id === 'poderes') {
+    return getSnakePowersTabMeta(meta).subtitle
   }
   return tab.defaultSubtitle
 }

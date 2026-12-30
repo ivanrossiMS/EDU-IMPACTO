@@ -36,6 +36,9 @@ export interface SidebarTelemetryData {
   claimableMissionsCount: number
   claimableSnakeMissionsCount?: number
   totalWins?: number
+  snakeActivePowersCount?: number
+  snakePowerDurationSec?: number
+  snakeHasPowersGuideContent?: boolean
 }
 
 interface PlaySidebarHudProps {

@@ -219,7 +219,12 @@ export function getMissionActionTarget(
   if (criteria === 'duel_solo_completed') {
     return { path: '/impacto-play/solo', label: 'Treino Solo' }
   }
-  if (criteria === 'duel_challenge_completed' || criteria === 'duel_pvp_completed' || criteria === 'quiz_win') {
+  if (
+    criteria === 'duel_challenge_completed' ||
+    criteria === 'duel_pvp_completed' ||
+    criteria === 'quiz_win' ||
+    criteria === 'quiz_hard_win'
+  ) {
     return { path: '/impacto-play/duelos', label: 'Duelos & Arena' }
   }
   if (criteria === 'duel_realtime_completed') {

@@ -4,6 +4,10 @@ import {
   type SnakeBotDifficulty,
 } from './types'
 import {
+  getSnakeCarriedKeyCount,
+  type SnakeArenaEventsState,
+} from './arenaEvents'
+import {
   SNAKE_BASE_SPEED,
   SNAKE_TURBO_SPEED,
   SNAKE_TURN_RATE,
@@ -15,6 +19,7 @@ import {
   type SnakeArmoredVault,
   type SnakeBonusGem,
   type SnakeBoostPad,
+  type SnakeBossThunderZone,
   type SnakeBumperPillar,
   type SnakeElectricMine,
   type SnakeEntity,
@@ -212,9 +217,15 @@ export interface StepBotAiParams {
   trailBombs?: SnakeTrailBomb[]
   prismSegments?: SnakePrismSegment[]
   heartLoots?: SnakeHeartLoot[]
+  thunderZones?: SnakeBossThunderZone[]
+  arenaEvents?: SnakeArenaEventsState | null
   friendlyFireOff: boolean
   isTurmaMode: boolean
   normalizeTurma: (raw?: string | null) => string
+  baseSpeed?: number
+  turboSpeed?: number
+  turnRate?: number
+  turboDrainMultiplier?: number
 }
 
 export interface StepBotAiResult {
@@ -308,6 +319,8 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
     trailBombs = [],
     prismSegments = [],
     heartLoots = [],
+    thunderZones = [],
+    arenaEvents = null,
     friendlyFireOff,
     isTurmaMode,
     normalizeTurma,
@@ -365,7 +378,11 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
   const isShieldedFromMines =
     isInvulnerableToSnakes || bot.shieldCharges > 0
 
-  const baseLookDist = (bot.boost || bot.padBoostTicks > 0 ? 275 : 205) * profile.lookDistScale
+  const effectiveBaseSpeed = params.baseSpeed ?? SNAKE_BASE_SPEED
+  const effectiveTurboSpeed = params.turboSpeed ?? SNAKE_TURBO_SPEED
+  const effectiveTurnRate = params.turnRate ?? SNAKE_TURN_RATE
+  const speedLookScale = Math.max(0.85, Math.min(1.4, effectiveBaseSpeed / SNAKE_BASE_SPEED))
+  const baseLookDist = (bot.boost || bot.padBoostTicks > 0 ? 275 : 205) * profile.lookDistScale * speedLookScale
   const lookDist = baseLookDist + headR * 1.25
   const nearbyThreats: Array<{ x: number; y: number; r: number; weight: number }> = []
   let urgentThreatWeight = state.cachedThreatUrgency
@@ -383,7 +400,46 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
         if (!other.alive || other.id === bot.id || other.isClone) continue
         if (other.activePower === 'ghost') continue
         // Golden Capybara is a ram-to-defeat piñata boss, never a lethal threat to other bots
-        if (other.isGoldenPinata) continue
+        // (except bots softly evade its active Siphon or charging Seismic Pulse!)
+        if (other.isGoldenPinata) {
+          const isSiphonDanger =
+            other.bossSkill === 'siphon' &&
+            (other.bossSkillPhase === 'active' || other.bossSkillPhase === 'telegraph')
+          const bossDangerR =
+            other.bossSkill === 'seismic_pulse' && other.bossSkillPhase === 'telegraph'
+              ? 430
+              : isSiphonDanger
+                ? 576
+                : 0
+          if (bossDangerR > 0) {
+            let refX = other.x
+            let refY = other.y
+            let bd = Math.hypot(refX - bot.x, refY - bot.y)
+            if (isSiphonDanger) {
+              const bossSegs = snakeLayouts.get(other.id)?.segs
+              if (bossSegs && bossSegs.length > 0) {
+                const bStep = bossSegs.length > 30 ? 3 : 2
+                for (let bsi = 0; bsi < bossSegs.length; bsi += bStep) {
+                  const bSeg = bossSegs[bsi]
+                  const dSeg = Math.hypot(bSeg.x - bot.x, bSeg.y - bot.y)
+                  if (dSeg < bd) {
+                    bd = dSeg
+                    refX = bSeg.x
+                    refY = bSeg.y
+                  }
+                }
+              }
+            }
+            if (bd > 0.001 && bd < bossDangerR) {
+              const bw = (1 - bd / bossDangerR) * 1.35
+              nearbyThreats.push({ x: refX, y: refY, r: bossDangerR * 0.55, weight: 1.0 })
+              if (bw > urgentThreatWeight) urgentThreatWeight = bw
+              repulseX -= ((refX - bot.x) / bd) * bw
+              repulseY -= ((refY - bot.y) / bd) * bw
+            }
+          }
+          continue
+        }
         if (isFriendlySnake(bot, other, friendlyFireOff, isTurmaMode, normalizeTurma)) continue
 
         const layout = snakeLayouts.get(other.id)
@@ -507,6 +563,60 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
       }
     }
 
+    // Boss Thunder Vortex Ground Zones (evade incoming lightning strikes!)
+    if (!bot.isGoldenPinata && !isInvulnerableToSnakes && thunderZones.length > 0) {
+      for (let i = 0; i < thunderZones.length; i++) {
+        const tz = thunderZones[i]
+        if (tz.ttlTicks <= 0) continue
+        const dx = tz.x - bot.x
+        const dy = tz.y - bot.y
+        const d = Math.hypot(dx, dy)
+        const dangerR = tz.r + headR + 48
+        if (d < dangerR && d > 0.001) {
+          const w = (1 - d / dangerR) * 1.55
+          nearbyThreats.push({ x: tz.x, y: tz.y, r: tz.r + 16, weight: 1.3 })
+          if (w > urgentThreatWeight) urgentThreatWeight = w
+          repulseX -= (dx / d) * w
+          repulseY -= (dy / d) * w
+        }
+      }
+    }
+
+    // Meteor strikes & Gem Train locomotive evasion
+    if (arenaEvents && !bot.isGoldenPinata && !isInvulnerableToSnakes) {
+      for (let i = 0; i < arenaEvents.meteorStrikes.length; i++) {
+        const ms = arenaEvents.meteorStrikes[i]
+        const isImminent = ms.phase === 'falling' || ms.ticks < 45
+        if (!isImminent) continue
+        const dx = ms.x - bot.x
+        const dy = ms.y - bot.y
+        const d = Math.hypot(dx, dy)
+        const dangerR = ms.r + headR + 36
+        if (d < dangerR && d > 0.001) {
+          const w = (1 - d / dangerR) * 1.45
+          nearbyThreats.push({ x: ms.x, y: ms.y, r: ms.r, weight: 1.2 })
+          if (w > urgentThreatWeight) urgentThreatWeight = w
+          repulseX -= (dx / d) * w
+          repulseY -= (dy / d) * w
+        }
+      }
+      for (let i = 0; i < arenaEvents.gemTrains.length; i++) {
+        const tr = arenaEvents.gemTrains[i]
+        if (tr.phase !== 'running') continue
+        const dx = tr.headX - bot.x
+        const dy = tr.headY - bot.y
+        const d = Math.hypot(dx, dy)
+        const dangerR = 135 + headR
+        if (d < dangerR && d > 0.001) {
+          const w = (1 - d / dangerR) * 1.2
+          nearbyThreats.push({ x: tr.headX, y: tr.headY, r: 44, weight: 1.0 })
+          if (w > urgentThreatWeight) urgentThreatWeight = w
+          repulseX -= (dx / d) * w
+          repulseY -= (dy / d) * w
+        }
+      }
+    }
+
     // Golden Piñata fugitive bot behavior: flee aggressively from nearby snakes!
     if (bot.isGoldenPinata) {
       for (let i = 0; i < allSnakes.length; i++) {
@@ -587,6 +697,15 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
     targetAngle = state.cachedEvasionAngle
     state.cachedTargetAngle = targetAngle
     wantsTurbo = state.cachedEvasionWantsTurbo && state.turboEnergy > 14
+  } else if (
+    bot.isGoldenPinata &&
+    bot.bossSkill === 'meteor_dash' &&
+    (bot.bossSkillPhase === 'telegraph' || bot.bossSkillPhase === 'active') &&
+    bot.bossDashAngle !== undefined
+  ) {
+    targetAngle = bot.bossDashAngle
+    state.cachedTargetAngle = targetAngle
+    wantsTurbo = bot.bossSkillPhase === 'active'
   } else if (state.escapeTicks > 0) {
     targetAngle = state.escapeAngle
     state.cachedTargetAngle = targetAngle
@@ -596,8 +715,8 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
       frame >= state.nextDecisionFrame ||
       Math.abs(normalizeSnakeAngle(state.cachedTargetAngle - bot.angle)) > 2.4
 
-    const currentSpeed = (bot.boost ? SNAKE_TURBO_SPEED : SNAKE_BASE_SPEED) * profile.speedMult
-    const turnRadius = currentSpeed / (SNAKE_TURN_RATE * profile.turnRateMult)
+    const currentSpeed = (bot.boost ? effectiveTurboSpeed : effectiveBaseSpeed) * profile.speedMult
+    const turnRadius = currentSpeed / (effectiveTurnRate * profile.turnRateMult)
 
     if (shouldReplan) {
       state.nextDecisionFrame = frame + profile.replanInterval
@@ -646,16 +765,28 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
         }
       }
 
-      // Mega Cores (+60 mass & full turbo!)
+      // Mega Cores (+60 mass & full turbo!) — Boss also hunts these eagerly to grow & evolve armor!
       for (let i = 0; i < megaCores.length; i++) {
         const mc = megaCores[i]
-        considerTarget(mc.x, mc.y, profile.megaCorePriority, 950, profile.id !== 'easy')
+        considerTarget(
+          mc.x,
+          mc.y,
+          bot.isGoldenPinata ? 920 : profile.megaCorePriority,
+          bot.isGoldenPinata ? 1150 : 950,
+          bot.isGoldenPinata || profile.id !== 'easy'
+        )
       }
 
       // Snake Hearts (concentrated mass from fallen giants)
       for (let i = 0; i < heartLoots.length; i++) {
         const hl = heartLoots[i]
-        considerTarget(hl.x, hl.y, profile.id === 'easy' ? 340 : 680, 900, profile.id !== 'easy')
+        considerTarget(
+          hl.x,
+          hl.y,
+          bot.isGoldenPinata ? 860 : profile.id === 'easy' ? 340 : 680,
+          900,
+          bot.isGoldenPinata || profile.id !== 'easy'
+        )
       }
 
       // Armored Vaults (hit to break for jackpot!)
@@ -669,6 +800,49 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
         const s = allSnakes[i]
         if (s.alive && s.isGoldenPinata && s.id !== bot.id) {
           considerTarget(s.x, s.y, profile.id === 'easy' ? 320 : 640, 880, profile.id === 'hard')
+        }
+      }
+
+      // Arena Events Objectives (Cosmic Keys, Chamber, Butterflies, Train Caboose, UFOs)
+      if (arenaEvents && !bot.isGoldenPinata) {
+        const carriedKeys = getSnakeCarriedKeyCount(bot.id, arenaEvents)
+        if (carriedKeys > 0 && arenaEvents.cosmicChamber.state === 'locked') {
+          considerTarget(
+            arenaEvents.cosmicChamber.x,
+            arenaEvents.cosmicChamber.y,
+            980,
+            2400,
+            profile.id !== 'easy'
+          )
+        } else if (arenaEvents.cosmicChamber.state === 'open') {
+          considerTarget(arenaEvents.cosmicChamber.x, arenaEvents.cosmicChamber.y, 760, 1250, true)
+        }
+
+        for (let i = 0; i < arenaEvents.cosmicKeys.length; i++) {
+          const key = arenaEvents.cosmicKeys[i]
+          if (key.state === 'on_ground' && key.pickupCooldownTicks === 0) {
+            considerTarget(key.x, key.y, 780, 1100, profile.id !== 'easy')
+          }
+        }
+
+        for (let i = 0; i < arenaEvents.butterflies.length; i++) {
+          const bf = arenaEvents.butterflies[i]
+          considerTarget(bf.x, bf.y, profile.id === 'easy' ? 280 : 540, 680, state.turboEnergy > 45)
+        }
+
+        for (let i = 0; i < arenaEvents.gemTrains.length; i++) {
+          const tr = arenaEvents.gemTrains[i]
+          if (tr.phase === 'running' && tr.cars.length > 0) {
+            const tailCar = tr.cars[tr.cars.length - 1]
+            considerTarget(tailCar.x, tailCar.y, 580, 920, profile.id !== 'easy')
+          }
+        }
+
+        if (profile.id !== 'easy' && state.turboEnergy > 48) {
+          for (let i = 0; i < arenaEvents.ufoShips.length; i++) {
+            const ufo = arenaEvents.ufoShips[i]
+            considerTarget(ufo.x, ufo.y, 560, 780, true)
+          }
         }
       }
 
@@ -827,6 +1001,7 @@ export function stepBotAi(params: StepBotAiParams): StepBotAiResult {
     cooldownTicks: state.turboCooldownTicks,
     infiniteTurbo: bot.activePower === 'turbo' || bot.activePower === 'lightning_dash',
     padBoostTicks: bot.padBoostTicks,
+    drainMultiplier: params.turboDrainMultiplier,
   })
   state.turboEnergy = turboRes.energy
   state.turboCooldownTicks = turboRes.cooldownTicks

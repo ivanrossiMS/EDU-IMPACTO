@@ -39,6 +39,7 @@ import { PlayersManagementTab, type AdminPlayerRow } from '@/components/impacto-
 import { SystemAndAuditTab } from '@/components/impacto-play/admin/SystemAndAuditTab'
 import { AiKeySettingsTab } from '@/components/impacto-play/admin/AiKeySettingsTab'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
+import { useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 
 type ConfigTabId = 'economy' | 'shop' | 'rules' | 'players' | 'ai' | 'system'
 
@@ -141,6 +142,11 @@ function AdminPlayConfigInner() {
     }
     void Promise.all([loadConfig(), loadPlayersAndStats()])
   }, [hydrated, isAdmin, loadConfig, loadPlayersAndStats])
+
+  useImpactoPlayRefresh(() => {
+    if (!hydrated || !isAdmin) return
+    void Promise.all([loadConfig(), loadPlayersAndStats()])
+  })
 
   const isDirty = useMemo(() => {
     if (!savedSnapshot) return false

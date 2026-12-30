@@ -18,8 +18,14 @@ import {
   type CrateTier,
 } from '@/lib/impacto-play/rewardCrate'
 import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
+import { buildSnakeCatalog, type SnakeCatalogItem } from '@/lib/impacto-play/snake/cosmeticsMeta'
+import { SnakeCosmeticArtwork } from '@/components/impacto-play/snake/SnakeCosmeticArtwork'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+
+const SNAKE_CATALOG_MAP = new Map<string, SnakeCatalogItem>(
+  buildSnakeCatalog(0).map(item => [item.key, item])
+)
 
 export interface CrateHistoryEntry {
   id: string
@@ -141,20 +147,34 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
   const effectiveReadOnly = isReadOnly || apiReadOnly
 
   const handleEquip = async (entry: CrateHistoryEntry) => {
+    const isSnake = Boolean(entry.winner.snakeCategory && entry.winner.snakeItemId)
     const isPassive = entry.winner.kind === 'passive_power' && Boolean(entry.winner.passivePowerId)
-    const targetKey = isPassive ? entry.winner.passivePowerId : entry.winner.catalogItemId
+    const targetKey = isSnake
+      ? `${entry.winner.snakeCategory}:${entry.winner.snakeItemId}`
+      : isPassive
+        ? entry.winner.passivePowerId
+        : entry.winner.catalogItemId
     if (!targetKey || effectiveReadOnly || equippingId) return
     setEquippingId(targetKey)
     try {
-      const res = await apiFetch('/api/impacto-play/avatar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          isPassive
-            ? { action: 'equip_passive', passiveId: targetKey }
-            : { action: 'equip', itemId: targetKey }
-        ),
-      })
+      const res = await apiFetch(
+        isSnake ? '/api/impacto-play/snake/customize' : '/api/impacto-play/avatar',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            isSnake
+              ? {
+                  category: entry.winner.snakeCategory,
+                  itemId: entry.winner.snakeItemId,
+                  autoEquip: true,
+                }
+              : isPassive
+                ? { action: 'equip_passive', passiveId: targetKey }
+                : { action: 'equip', itemId: targetKey }
+          ),
+        }
+      )
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json?.error || 'Não foi possível equipar o item.')
       setEquippedIds(prev => new Set(prev).add(targetKey))
@@ -267,9 +287,13 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
             const isCosmetic = Boolean(
               (['avatar', 'sticker', 'background', 'border'].includes(entry.winner.kind) &&
                 entry.winner.catalogItemId) ||
+                (entry.winner.snakeCategory && entry.winner.snakeItemId) ||
                 (entry.winner.kind === 'passive_power' && entry.winner.passivePowerId)
             )
-            const equipKey = entry.winner.passivePowerId || entry.winner.catalogItemId || ''
+            const equipKey =
+              entry.winner.snakeCategory && entry.winner.snakeItemId
+                ? `${entry.winner.snakeCategory}:${entry.winner.snakeItemId}`
+                : entry.winner.passivePowerId || entry.winner.catalogItemId || ''
             const isEquipped = Boolean(equipKey && equippedIds.has(equipKey))
 
             return (
@@ -309,6 +333,14 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
                       <Coins size={28} className="text-amber-300" />
                     ) : entry.winner.kind === 'passive_power' ? (
                       <span className="text-3xl leading-none drop-shadow">{entry.winner.passiveEmoji || '✨'}</span>
+                    ) : entry.winner.snakeCategory &&
+                      entry.winner.snakeItemId &&
+                      SNAKE_CATALOG_MAP.get(`${entry.winner.snakeCategory}:${entry.winner.snakeItemId}`) ? (
+                      <SnakeCosmeticArtwork
+                        item={
+                          SNAKE_CATALOG_MAP.get(`${entry.winner.snakeCategory}:${entry.winner.snakeItemId}`)!
+                        }
+                      />
                     ) : entry.winner.assetUrl ? (
                       <img
                         src={entry.winner.assetUrl}

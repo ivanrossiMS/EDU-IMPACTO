@@ -84,6 +84,8 @@ export async function POST(request: Request) {
           crateEligible: eligible,
           crateChancePct: typeof receiptVal?.crateChancePct === 'number' ? receiptVal.crateChancePct : null,
           crateTier: eligible ? receiptVal?.crateTier || null : null,
+          crateTierWeights: eligible ? receiptVal?.crateTierWeights || null : null,
+          cratePositionLabel: receiptVal?.cratePositionLabel || null,
           crateMatchId: String(summary.roomId),
         })
       }

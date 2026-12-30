@@ -33,6 +33,7 @@ import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
 import { resolveClientPlayFamilyContext } from '@/lib/impacto-play/guardianModeClient'
 import { apiFetch } from '@/lib/api/apiClient'
+import { useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 import { PlaySelect } from '@/components/impacto-play/PlayFormControls'
 import {
   formatGradeRangeLabel,
@@ -164,6 +165,10 @@ function TeacherQuestionBankInner() {
     }, 180)
     return () => clearTimeout(t)
   }, [loadBank, page])
+
+  useImpactoPlayRefresh(() => {
+    void loadBank(page)
+  })
 
   const resetFilters = () => {
     playSfx.click()

@@ -45,6 +45,10 @@ import {
   type SnakeRoomConfig,
   type SnakeTeamColor,
 } from '@/lib/impacto-play/snake/types'
+import {
+  getSnakePowerDynamicDescription,
+  type SnakePowerEffectsConfig,
+} from '@/lib/impacto-play/snake/snakeArenaConfig'
 import { cn } from '@/lib/utils'
 
 export interface SnakeCreateRoomPayload {
@@ -98,6 +102,8 @@ interface SnakeCreateRoomDialogProps {
   powersAllowed?: boolean
   allowedModes?: SnakeGameMode[]
   allowedPowerIds?: SnakePowerId[]
+  powerEffects?: Partial<SnakePowerEffectsConfig> | null
+  powerDurationMs?: number
   onClose: () => void
   onSubmit: (payload: SnakeCreateRoomPayload) => Promise<void> | void
 }
@@ -286,6 +292,8 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
   powersAllowed = true,
   allowedModes,
   allowedPowerIds,
+  powerEffects = null,
+  powerDurationMs,
   onClose,
   onSubmit,
 }) => {
@@ -330,11 +338,12 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
   )
   const availablePowerIds = useMemo<SnakePowerId[]>(
     () =>
-      !isStaff && Array.isArray(allowedPowerIds) && allowedPowerIds.length > 0
+      !isStaff && Array.isArray(allowedPowerIds)
         ? allowedPowerIds
         : [...ALL_SNAKE_POWER_IDS],
     [isStaff, allowedPowerIds]
   )
+  const effectivePowersAllowed = isStaff || (powersAllowed && availablePowerIds.length > 0)
 
   const defaultMode = availableModes[0] || SNAKE_MODES[0]
   const [mode, setMode] = useState<SnakeGameMode>(defaultMode.id)
@@ -363,8 +372,10 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
   const [botDifficulty, setBotDifficulty] = useState<SnakeBotDifficulty>(defaultBotDifficulty)
   const [bonusDensity, setBonusDensity] = useState<'normal' | 'frenzy'>('normal')
   const [minesEnabled, setMinesEnabled] = useState<boolean>(defaultMinesEnabled)
-  const [powersEnabled, setPowersEnabled] = useState<boolean>(powersAllowed || isStaff)
-  const [allowedPowers, setAllowedPowers] = useState<SnakePowerId[]>(availablePowerIds)
+  const [powersEnabled, setPowersEnabled] = useState<boolean>(effectivePowersAllowed)
+  const [allowedPowers, setAllowedPowers] = useState<SnakePowerId[]>(
+    effectivePowersAllowed ? availablePowerIds : []
+  )
   const [showPowerPicker, setShowPowerPicker] = useState(false)
 
   useEffect(() => {
@@ -381,14 +392,16 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
     setDuelOpponentError(null)
     setActiveTeams([...SNAKE_TEAM_COLORS])
     setIsPrivate(false)
-    setDurationSeconds(defaultDurationSec || initialMode.defaultDurationSec)
+    setDurationSeconds(
+      initialMode.id === 'sobrevivencia' ? 0 : defaultDurationSec || initialMode.defaultDurationSec || 240
+    )
     setMaxPlayers(initialMode.maxPlayers)
     setBotCount(defaultBotsEnabled ? defaultBotCount : 0)
-    setBotDifficulty(defaultBotDifficulty)
+    setBotDifficulty(defaultBotDifficulty || DEFAULT_SNAKE_BOT_DIFFICULTY)
     setBonusDensity(initialMode.id === 'chuva_bonus' ? 'frenzy' : 'normal')
     setMinesEnabled(defaultMinesEnabled)
-    setPowersEnabled(powersAllowed || isStaff)
-    setAllowedPowers(availablePowerIds)
+    setPowersEnabled(effectivePowersAllowed)
+    setAllowedPowers(effectivePowersAllowed ? availablePowerIds : [])
     setShowPowerPicker(false)
     setOpenSelectKey(null)
   }, [
@@ -399,7 +412,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
     defaultBotCount,
     defaultDurationSec,
     defaultMinesEnabled,
-    powersAllowed,
+    effectivePowersAllowed,
     isStaff,
     availableModes,
     availablePowerIds,
@@ -491,6 +504,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
     [mode]
   )
 
+  const isSurvivalMode = mode === 'sobrevivencia'
   const botOptions = mode === 'duelo_1v1' ? DUEL_BOT_OPTIONS : MULTI_BOT_OPTIONS
   const effectiveMaxPlayers = mode === 'duelo_1v1' ? 2 : maxPlayers
   const effectiveBotCount = mode === 'duelo_1v1' ? (botCount > 0 ? 1 : 0) : botCount
@@ -503,7 +517,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
   const handleSelectMode = (nextMode: SnakeGameMode) => {
     const meta = SNAKE_MODES.find(m => m.id === nextMode) || SNAKE_MODES[0]
     setMode(nextMode)
-    setDurationSeconds(meta.defaultDurationSec)
+    setDurationSeconds(nextMode === 'sobrevivencia' ? 0 : meta.defaultDurationSec || defaultDurationSec || 240)
     setMaxPlayers(meta.maxPlayers)
     setBonusDensity(nextMode === 'chuva_bonus' ? 'frenzy' : 'normal')
     setDuelOpponentError(null)
@@ -515,7 +529,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
       setBotCount(0)
     } else {
       setBotCount(prev => {
-        if (prev === 0) return defaultBotsEnabled ? (nextMode === 'sobrevivencia' ? 10 : 10) : 0
+        if (prev === 0) return defaultBotsEnabled ? 10 : 0
         if (prev === 1) return 10
         return prev
       })
@@ -986,20 +1000,31 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                 >
                   Duração
                 </label>
-                <PlaySelect
-                  id={durationSelectId}
-                  ariaLabelledBy={durationLabelId}
-                  size="sm"
-                  icon={<Clock size={14} className="text-cyan-300" />}
-                  value={String(durationSeconds)}
-                  onValueChange={val => {
-                    const next = Number(val)
-                    if (val !== '' && Number.isFinite(next)) setDurationSeconds(next)
-                  }}
-                  options={DURATION_OPTIONS}
-                  portalContainer={portalContainer}
-                  onOpenChange={handleDropdownOpenChange('duration')}
-                />
+                {isSurvivalMode ? (
+                  <div
+                    id={durationSelectId}
+                    aria-labelledby={durationLabelId}
+                    className="h-10 px-3 rounded-xl bg-amber-500/12 border border-amber-400/35 text-xs font-black text-amber-200 flex items-center gap-2 truncate"
+                  >
+                    <Clock size={14} className="text-amber-300 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Sem limite de tempo</span>
+                  </div>
+                ) : (
+                  <PlaySelect
+                    id={durationSelectId}
+                    ariaLabelledBy={durationLabelId}
+                    size="sm"
+                    icon={<Clock size={14} className="text-cyan-300" />}
+                    value={String(durationSeconds)}
+                    onValueChange={val => {
+                      const next = Number(val)
+                      if (val !== '' && Number.isFinite(next)) setDurationSeconds(next)
+                    }}
+                    options={DURATION_OPTIONS}
+                    portalContainer={portalContainer}
+                    onOpenChange={handleDropdownOpenChange('duration')}
+                  />
+                )}
               </div>
 
               <div className="space-y-1.5 min-w-0">
@@ -1129,110 +1154,114 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                   onChange={setMinesEnabled}
                 />
 
-                <div>
-                  <SnakeOptionSwitchRow
-                    icon={<Zap size={15} className={powersEnabled ? 'text-amber-300' : 'text-slate-400'} />}
-                    title="Poderes especiais"
-                    description={
-                      !powersAllowed && !isStaff
-                        ? 'Desativados pela coordenação neste momento'
-                        : powersEnabled
+                {effectivePowersAllowed && (
+                  <div>
+                    <SnakeOptionSwitchRow
+                      icon={<Zap size={15} className={powersEnabled ? 'text-amber-300' : 'text-slate-400'} />}
+                      title="Poderes especiais"
+                      description={
+                        powersEnabled
                           ? `${allowedPowers.length} de ${availablePowerIds.length} poderes ativos na arena`
                           : 'Desativados — partida clássica sem poderes'
-                    }
-                    checked={powersEnabled}
-                    disabled={!powersAllowed && !isStaff}
-                    onColorClass="bg-amber-400"
-                    onChange={checked => {
-                      setPowersEnabled(checked)
-                      if (!checked) setShowPowerPicker(false)
-                    }}
-                    trailingAction={
-                      powersEnabled ? (
-                        <button
-                          type="button"
-                          aria-expanded={showPowerPicker}
-                          aria-controls={powerPickerId}
-                          onClick={() => {
-                            playSfx.click()
-                            setShowPowerPicker(prev => !prev)
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 border border-white/10 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-cyan-400"
-                        >
-                          <span>{showPowerPicker ? 'Ocultar' : 'Personalizar'}</span>
-                          <ChevronDown
-                            size={12}
-                            className={cn('transition-transform', showPowerPicker && 'rotate-180')}
-                            aria-hidden="true"
-                          />
-                        </button>
-                      ) : null
-                    }
-                  />
+                      }
+                      checked={powersEnabled}
+                      onColorClass="bg-amber-400"
+                      onChange={checked => {
+                        setPowersEnabled(checked)
+                        if (!checked) setShowPowerPicker(false)
+                      }}
+                      trailingAction={
+                        powersEnabled ? (
+                          <button
+                            type="button"
+                            aria-expanded={showPowerPicker}
+                            aria-controls={powerPickerId}
+                            onClick={() => {
+                              playSfx.click()
+                              setShowPowerPicker(prev => !prev)
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/12 border border-white/10 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-cyan-400"
+                          >
+                            <span>{showPowerPicker ? 'Ocultar' : 'Personalizar'}</span>
+                            <ChevronDown
+                              size={12}
+                              className={cn('transition-transform', showPowerPicker && 'rotate-180')}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        ) : null
+                      }
+                    />
 
-                  {powersEnabled && showPowerPicker && (
-                    <div id={powerPickerId} className="px-4 pb-3.5 pt-2.5 border-t border-white/8 bg-slate-950/45 space-y-2.5">
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playSfx.click()
-                            setAllowedPowers([...availablePowerIds])
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-slate-200 cursor-pointer transition-colors"
-                        >
-                          Todos ({availablePowerIds.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playSfx.click()
-                            const next = ATTACK_POWERS.filter(p => availablePowerIds.includes(p))
-                            if (next.length > 0) setAllowedPowers(next)
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-rose-200 cursor-pointer transition-colors"
-                        >
-                          Combate
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playSfx.click()
-                            const next = MOBILITY_POWERS.filter(p => availablePowerIds.includes(p))
-                            if (next.length > 0) setAllowedPowers(next)
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-cyan-200 cursor-pointer transition-colors"
-                        >
-                          Mobilidade
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                        {availablePowerIds.map(pid => {
-                          const p = SNAKE_POWERS[pid]
-                          const active = allowedPowers.includes(pid)
-                          return (
+                    {powersEnabled && showPowerPicker && (
+                      <div id={powerPickerId} className="px-4 pb-3.5 pt-2.5 border-t border-white/8 bg-slate-950/45 space-y-2.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSfx.click()
+                              setAllowedPowers([...availablePowerIds])
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-slate-200 cursor-pointer transition-colors"
+                          >
+                            Todos ({availablePowerIds.length})
+                          </button>
+                          {ATTACK_POWERS.some(p => availablePowerIds.includes(p)) && (
                             <button
-                              key={pid}
                               type="button"
-                              aria-pressed={active}
-                              onClick={() => togglePower(pid)}
-                              className={cn(
-                                'rounded-xl px-2.5 py-2 border text-left flex items-center gap-2 cursor-pointer transition-colors',
-                                active
-                                  ? 'bg-cyan-500/18 border-cyan-400/50 text-white'
-                                  : 'bg-slate-950/60 border-white/10 text-slate-400 hover:text-slate-200'
-                              )}
+                              onClick={() => {
+                                playSfx.click()
+                                const next = ATTACK_POWERS.filter(p => availablePowerIds.includes(p))
+                                if (next.length > 0) setAllowedPowers(next)
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-rose-200 cursor-pointer transition-colors"
                             >
-                              <span className="text-sm shrink-0" aria-hidden="true">{p.icon}</span>
-                              <span className="text-[11px] font-bold truncate">{p.shortName}</span>
+                              Combate
                             </button>
-                          )
-                        })}
+                          )}
+                          {MOBILITY_POWERS.some(p => availablePowerIds.includes(p)) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSfx.click()
+                                const next = MOBILITY_POWERS.filter(p => availablePowerIds.includes(p))
+                                if (next.length > 0) setAllowedPowers(next)
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 text-[10px] font-bold text-cyan-200 cursor-pointer transition-colors"
+                            >
+                              Mobilidade
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          {availablePowerIds.map(pid => {
+                            const p = SNAKE_POWERS[pid]
+                            const active = allowedPowers.includes(pid)
+                            return (
+                              <button
+                                key={pid}
+                                type="button"
+                                aria-pressed={active}
+                                title={getSnakePowerDynamicDescription(pid, powerEffects, powerDurationMs)}
+                                onClick={() => togglePower(pid)}
+                                className={cn(
+                                  'rounded-xl px-2.5 py-2 border text-left flex items-center gap-2 cursor-pointer transition-colors',
+                                  active
+                                    ? 'bg-cyan-500/18 border-cyan-400/50 text-white'
+                                    : 'bg-slate-950/60 border-white/10 text-slate-400 hover:text-slate-200'
+                                )}
+                              >
+                                <span className="text-sm shrink-0" aria-hidden="true">{p.icon}</span>
+                                <span className="text-[11px] font-bold truncate">{p.shortName}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1240,7 +1269,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
           {/* Pinned Footer */}
           <div className="px-5 sm:px-6 py-3.5 border-t border-white/10 bg-slate-950/75 shrink-0 flex items-center justify-between gap-3">
             <span className="hidden sm:block text-[11px] text-slate-400 font-medium tabular-nums truncate">
-              {selectedModeMeta.emoji} {formatDurationShort(durationSeconds)} · {effectiveMaxPlayers} vagas ·{' '}
+              {selectedModeMeta.emoji} {isSurvivalMode ? 'Sem tempo limite' : formatDurationShort(durationSeconds)} · {effectiveMaxPlayers} vagas ·{' '}
               {allowBots
                 ? `${effectiveBotCount} ${effectiveBotCount === 1 ? 'bot' : 'bots'} (${SNAKE_BOT_DIFFICULTIES[botDifficulty].label})`
                 : 'Sem bots'}{' '}

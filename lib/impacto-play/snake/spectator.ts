@@ -10,6 +10,7 @@ export interface SpectatableSnakeSummary {
   isLocal: boolean
   isBot: boolean
   alive: boolean
+  leftMatch?: boolean
   turma?: string
   team?: string
   turretColor: string

@@ -623,6 +623,8 @@ export async function POST(request: Request) {
       newlyUnlockedAchievementDetails?: any[]
       crateEligible?: boolean
       crateChancePct?: number
+      crateTier?: string | null
+      crateTierWeights?: Record<string, number> | null
     } | null = null
 
     if (isCompleted && duel.status !== 'completed') {
@@ -631,7 +633,7 @@ export async function POST(request: Request) {
         getImpactoPlayConfig({ bypassCache: true }),
         sb
           .from('play_profiles')
-          .select('solo_duels_today, solo_duels_date')
+          .select('solo_duels_today, solo_duels_date, level')
           .eq('player_id', actor.playerId)
           .maybeSingle(),
       ])
@@ -704,6 +706,15 @@ export async function POST(request: Request) {
           source: 'solo',
           matchId: String(duelId),
           chancePct: cfg.rewardCrateChancePct,
+          evaluationInput: {
+            source: 'solo',
+            outcome: 'solo',
+            correctCount: totalCorrect,
+            totalQuestions: Math.max(1, Number(duel.question_count || nextAnswers.length || 5)),
+            detailedScore: totalDetailed,
+            playerLevel: Number(prof?.level || 1),
+            difficulty: String(duel.difficulty || 'medium'),
+          },
         }),
       ])
 
@@ -718,11 +729,18 @@ export async function POST(request: Request) {
         newlyUnlockedAchievementDetails: progResult?.newlyUnlockedAchievementDetails || [],
         crateEligible: crateDrop.eligible,
         crateChancePct: crateDrop.chancePct,
+        crateTier: crateDrop.tier ?? null,
+        crateTierWeights: crateDrop.tierWeights ?? null,
       }
     } else if (isCompleted && duel.status === 'completed') {
-      const [, latestCfg] = await Promise.all([
+      const [, latestCfg, { data: prof }] = await Promise.all([
         historyUpsertPromise,
         getImpactoPlayConfig({ bypassCache: true }),
+        sb
+          .from('play_profiles')
+          .select('level')
+          .eq('player_id', actor.playerId)
+          .maybeSingle(),
       ])
       const crateDrop = await resolveOrRollCrateDrop({
         sb,
@@ -730,6 +748,15 @@ export async function POST(request: Request) {
         source: 'solo',
         matchId: String(duelId),
         chancePct: latestCfg.rewardCrateChancePct,
+        evaluationInput: {
+          source: 'solo',
+          outcome: 'solo',
+          correctCount: totalCorrect,
+          totalQuestions: Math.max(1, Number(duel.question_count || nextAnswers.length || 5)),
+          detailedScore: totalDetailed,
+          playerLevel: Number(prof?.level || 1),
+          difficulty: String(duel.difficulty || 'medium'),
+        },
       })
       rewardSummary = {
         xpEarned: 0,
@@ -739,6 +766,8 @@ export async function POST(request: Request) {
         newLevel: 1,
         crateEligible: crateDrop.eligible,
         crateChancePct: crateDrop.chancePct,
+        crateTier: crateDrop.tier ?? null,
+        crateTierWeights: crateDrop.tierWeights ?? null,
       }
     } else if (!alreadyAnswered) {
       await Promise.all([

@@ -15,7 +15,10 @@ const {
   inferPlayCatalogGameId,
   isValidCompletedSnakeMatch,
   selectActiveMissionsForPeriod,
+  selectNextUnlockableAchievements,
 } = await import('../lib/impacto-play/achievementsEngine.ts')
+
+const { calculateLevel, getXPForLevel } = await import('../lib/impacto-play/rewards.ts')
 
 const {
   getMissionActionTarget,
@@ -103,11 +106,13 @@ test('Catálogo de Missões recalibrado: IDs únicos, escopo completo e todos os
     )
   }
 
-  assert.ok(byGame.quiz >= 12, 'Deve haver >= 12 missões de Quiz')
-  assert.ok(byGame.snake >= 14, 'Deve haver >= 14 missões de Snake')
-  assert.ok(byGame.global >= 6, 'Deve haver >= 6 missões Multi-Jogos')
-  assert.ok(byType.daily >= 10 && byType.weekly >= 12 && byType.epic >= 10)
-  assert.ok(PLAY_ACHIEVEMENTS_CATALOG.length >= 78)
+  assert.ok(byGame.quiz >= 18, 'Deve haver >= 18 missões de Quiz')
+  assert.ok(byGame.snake >= 22, 'Deve haver >= 22 missões de Snake')
+  assert.ok(byGame.global >= 9, 'Deve haver >= 9 missões Multi-Jogos')
+  assert.ok(byType.daily >= 18 && byType.weekly >= 16 && byType.epic >= 15)
+  assert.ok(PLAY_ACHIEVEMENTS_CATALOG.length >= 90, 'Catálogo expandido deve ter >= 90 conquistas')
+  const achIds = new Set(PLAY_ACHIEVEMENTS_CATALOG.map(a => a.id))
+  assert.equal(achIds.size, PLAY_ACHIEVEMENTS_CATALOG.length, 'IDs das conquistas devem ser únicos')
 })
 
 test('Rotação determinística de missões evita sobrecarga e calibra orçamento diário/semanal de XP e Moedas', () => {
@@ -121,7 +126,7 @@ test('Rotação determinística de missões evita sobrecarga e calibra orçament
 
   assert.equal(dailies.length, 5, 'Deve ativar exatamente 5 missões diárias por dia (2 Quiz + 2 Snake + 1 Multi)')
   assert.equal(weeklies.length, 6, 'Deve ativar exatamente 6 missões semanais por semana (2 Quiz + 2 Snake + 2 Multi)')
-  assert.equal(epics.length, 12, 'Deve manter as 12 missões épicas permanentes')
+  assert.equal(epics.length, 15, 'Deve manter as 15 missões épicas permanentes')
 
   const dailySlots = new Set(dailies.map(m => getMissionSlotGroup(m)))
   const weeklySlots = new Set(weeklies.map(m => getMissionSlotGroup(m)))
@@ -214,22 +219,27 @@ test('Anti-explosão de conquistas: 1ª partida e critérios multi-jogos são pr
   )
 })
 
-test('Calibração: 1 partida típica de IMPACTO - Snake NÃO completa quase todas as missões', () => {
-  // Simula 1 partida forte de 3m30s: 1.150 de massa, 6 abates, 8 gemas, 5 poderes, 1 mega núcleo, #2 lugar
+test('Calibração: 1 partida típica (e mesmo forte) de IMPACTO - Snake NÃO completa quase todas as missões', () => {
+  // Simula 1 partida forte de 4m: 2.800 massa, 12 abates, 15 gemas, 17 poderes, 2 mega núcleos, 2 caixas, 1 borboleta, #2 lugar
   const afterOneSnakeMatch = emptyCounters({
     snakeMatchesToday: 1,
     snakeMatchesWeek: 1,
     snakeMatchesTotal: 1,
-    snakeKillsToday: 6,
-    snakeKillsWeek: 6,
-    snakeKillsTotal: 6,
-    snakeBestMassToday: 1150,
-    snakeMaxMassBest: 1150,
-    snakePowersToday: 5,
-    snakePowersWeek: 5,
-    snakeGemsToday: 8,
-    snakeGemsWeek: 8,
-    snakeMegaCoresWeek: 1,
+    snakeKillsToday: 12,
+    snakeKillsWeek: 12,
+    snakeKillsTotal: 12,
+    snakeBestMassToday: 2800,
+    snakeMaxMassBest: 2800,
+    snakePowersToday: 17,
+    snakePowersWeek: 17,
+    snakeGemsToday: 15,
+    snakeGemsWeek: 15,
+    snakeMegaCoresToday: 2,
+    snakeMegaCoresWeek: 2,
+    snakeBoxesToday: 2,
+    snakeButterfliesToday: 1,
+    snakePodiumsToday: 1,
+    snakePodiumsWeek: 1,
     activeDaysWeek: 1,
   })
 
@@ -321,32 +331,32 @@ test('Missões Multi-Jogos e Presença Semanal exigem ambos os jogos / múltiplo
   const epicWins = PLAY_MISSIONS_CATALOG.find(m => m.id === 'epic-cross-wins-30')
 
   assert.equal(computeExpectedMissionCount('daily', comboDaily.criteria, quizOnly, comboDaily.target_count), 2)
-  assert.equal(computeExpectedMissionCount('daily', precisionDaily.criteria, quizOnly, precisionDaily.target_count), 10)
-  assert.equal(computeExpectedMissionCount('weekly', comboWeekly.criteria, quizOnly, comboWeekly.target_count), 5)
+  assert.equal(computeExpectedMissionCount('daily', precisionDaily.criteria, quizOnly, precisionDaily.target_count), 12)
+  assert.equal(computeExpectedMissionCount('weekly', comboWeekly.criteria, quizOnly, comboWeekly.target_count), 6)
   assert.equal(computeExpectedMissionCount('weekly', daysWeekly.criteria, quizOnly, daysWeekly.target_count), 1)
-  assert.equal(computeExpectedMissionCount('epic', epicVeteran.criteria, quizOnly, epicVeteran.target_count), 25)
-  assert.equal(computeExpectedMissionCount('epic', epicWins.criteria, quizOnly, epicWins.target_count), 15)
+  assert.equal(computeExpectedMissionCount('epic', epicVeteran.criteria, quizOnly, epicVeteran.target_count), 35)
+  assert.equal(computeExpectedMissionCount('epic', epicWins.criteria, quizOnly, epicWins.target_count), 20)
 
   // Quando joga ambos os jogos e 4 dias distintos, todas concluem!
   const balancedMulti = emptyCounters({
     soloToday: 2,
     snakeMatchesToday: 2,
-    quizCorrectToday: 12,
-    snakeKillsToday: 11,
-    soloWeek: 5,
-    snakeMatchesWeek: 5,
+    quizCorrectToday: 13,
+    snakeKillsToday: 12,
+    soloWeek: 6,
+    snakeMatchesWeek: 6,
     activeDaysWeek: 4,
-    quizMatchesTotal: 25,
-    snakeMatchesTotal: 25,
-    quizWinsTotal: 15,
-    snakeWinsTotal: 15,
+    quizMatchesTotal: 35,
+    snakeMatchesTotal: 35,
+    quizWinsTotal: 20,
+    snakeWinsTotal: 20,
   })
   assert.equal(computeExpectedMissionCount('daily', comboDaily.criteria, balancedMulti, comboDaily.target_count), 4)
-  assert.equal(computeExpectedMissionCount('daily', precisionDaily.criteria, balancedMulti, precisionDaily.target_count), 20)
-  assert.equal(computeExpectedMissionCount('weekly', comboWeekly.criteria, balancedMulti, comboWeekly.target_count), 10)
+  assert.equal(computeExpectedMissionCount('daily', precisionDaily.criteria, balancedMulti, precisionDaily.target_count), 24)
+  assert.equal(computeExpectedMissionCount('weekly', comboWeekly.criteria, balancedMulti, balancedMulti && comboWeekly.target_count), 12)
   assert.equal(computeExpectedMissionCount('weekly', daysWeekly.criteria, balancedMulti, daysWeekly.target_count), 4)
-  assert.equal(computeExpectedMissionCount('epic', epicVeteran.criteria, balancedMulti, epicVeteran.target_count), 50)
-  assert.equal(computeExpectedMissionCount('epic', epicWins.criteria, balancedMulti, epicWins.target_count), 30)
+  assert.equal(computeExpectedMissionCount('epic', epicVeteran.criteria, balancedMulti, epicVeteran.target_count), 70)
+  assert.equal(computeExpectedMissionCount('epic', epicWins.criteria, balancedMulti, epicWins.target_count), 40)
 })
 
 test('Anti-farm Snake: desistências rápidas não contam como partida concluída', () => {
@@ -427,7 +437,8 @@ test('Cinemática fullscreen de Resgate de Missões & Conquistas (Top-Layer <dia
   assert.ok(cinematic.includes('CinematicRewardCanvas'), 'Deve integrar engine Canvas 2D para fogos, moedas e confetes')
   assert.ok(cinematic.includes('Recompensa Resgatada!'), 'Deve exibir headline de resgate de missão')
   assert.ok(cinematic.includes('Conquista Desbloqueada!'), 'Deve exibir headline de conquista única')
-  assert.ok(cinematic.includes('Nova Coleção de Troféus!'), 'Deve exibir headline de coleção de conquistas')
+  assert.ok(cinematic.includes('Próxima Conquista'), 'Deve apresentar conquistas por vez em destaque individual')
+  assert.ok(!cinematic.includes('Nova Coleção de Troféus!'), 'Não deve despejar grade com múltiplas conquistas de uma só vez')
   assert.ok(cinematic.includes('playSfx.rewardAnticipation('), 'Deve tocar antecipação de abertura da recompensa')
   assert.ok(cinematic.includes('playSfx.rewardBurst('), 'Deve tocar explosão sonora ao revelar recompensas')
   assert.ok(cinematic.includes('playSfx.achievementFanfare('), 'Deve tocar fanfarra épica ao revelar conquista')
@@ -447,4 +458,179 @@ test('Cinemática fullscreen de Resgate de Missões & Conquistas (Top-Layer <dia
   for (const fn of ['rewardAnticipation', 'rewardBurst', 'achievementFanfare', 'celebrationPop']) {
     assert.ok(sfx.includes(`${fn}(`), `soundEffects.ts deve exportar playSfx.${fn}()`)
   }
+})
+
+test('Conquistas por vez e calibração de nível: sem cascata de massa/abates e sem salto para Nível 5 na 1ª partida de Snake', () => {
+  assert.equal(getXPForLevel(1), 0)
+  assert.equal(getXPForLevel(2), 250)
+  assert.equal(getXPForLevel(3), 600)
+  assert.equal(getXPForLevel(4), 1050)
+  assert.equal(getXPForLevel(5), 1600)
+
+  // Mesmo em uma 1ª partida de Snake extraordinária (8.000 massa, 16 abates, vitória),
+  // o motor desbloqueia apenas 1 degrau por cadeia e no máximo 2 conquistas por evento.
+  const crazyFirstSnakeMetrics = {
+    xp: 175,
+    coins: 265,
+    level: 1,
+    streakBest: 1,
+    duelWins: 0,
+    totalCorrect: 0,
+    correctByTheme: {},
+    distinctThemesCorrect: 0,
+    duelCompletedTotal: 0,
+    duelSoloCompleted: 0,
+    duelChallengeCompleted: 0,
+    duelRealtimeCompleted: 0,
+    missionsCompletedTotal: 0,
+    epicMissionsCompleted: 0,
+    itemsOwnedTotal: 0,
+    itemsPurchasedTotal: 0,
+    hasRareItem: false,
+    hasLegendaryItem: false,
+    avatarCustomized: false,
+    fullAvatarEquipped: false,
+    stickersEquippedCount: 0,
+    earlyBirdCount: 0,
+    nightOwlCount: 0,
+    weekendStudyCount: 0,
+    rankingPosition: null,
+    activeRankedPlayers: 0,
+    unlockedNonSupremeCount: 0,
+    snakeMatchesPlayed: 1,
+    snakeWins: 1,
+    snakeEliminationsTotal: 16,
+    snakeBestEliminationsMatch: 16,
+    snakeMaxMassBest: 8000,
+    snakePowersUsedTotal: 15,
+    snakeGemsEaten: 20,
+    snakeMegaCoresEaten: 3,
+    snakeSurvivorWins: 0,
+    snakePhoenixUsed: 0,
+    snakeRegicidesTotal: 2,
+  }
+
+  const unlockedBefore = new Set(['ach-first-play'])
+  const firstPass = selectNextUnlockableAchievements(
+    PLAY_ACHIEVEMENTS_CATALOG.filter(a => a.criteria !== 'all_achievements'),
+    unlockedBefore,
+    crazyFirstSnakeMetrics,
+    { maxUnlock: 2 }
+  )
+
+  assert.equal(firstPass.length, 2, 'Deve limitar desbloqueios simultâneos a no máximo 2 por partida')
+  assert.deepEqual(
+    firstPass.map(a => a.id),
+    ['ach-snake-first', 'ach-snake-win-1'],
+    'Deve priorizar conquistas inaugurais antes de marcos de massa/abate'
+  )
+
+  // Sem cascata na cadeia de massa: mesmo com 10.000 de massa, só libera 3.500 antes de 6.500 e 10.000
+  const massPass1 = selectNextUnlockableAchievements(
+    PLAY_ACHIEVEMENTS_CATALOG.filter(a => a.criteria === 'snake_max_mass'),
+    new Set(),
+    { ...crazyFirstSnakeMetrics, snakeMaxMassBest: 10500 },
+    { maxUnlock: 10 }
+  )
+  assert.deepEqual(massPass1.map(a => a.id), ['ach-snake-mass-1000'])
+
+  const massPass2 = selectNextUnlockableAchievements(
+    PLAY_ACHIEVEMENTS_CATALOG.filter(a => a.criteria === 'snake_max_mass'),
+    new Set(['ach-snake-mass-1000']),
+    { ...crazyFirstSnakeMetrics, snakeMaxMassBest: 10500 },
+    { maxUnlock: 10 }
+  )
+  assert.deepEqual(massPass2.map(a => a.id), ['ach-snake-mass-3000'])
+
+  // Uma partida comum/forte de Snake (12 abates, 2.800 massa, 17 poderes, 2 mega núcleos, 1 fênix)
+  // NÃO desbloqueia conquistas intermediárias nem de combate intenso de primeira!
+  const realisticStrongFirstSnake = {
+    ...crazyFirstSnakeMetrics,
+    snakeEliminationsTotal: 12,
+    snakeBestEliminationsMatch: 12,
+    snakeMaxMassBest: 2800,
+    snakePowersUsedTotal: 17,
+    snakeMegaCoresEaten: 2,
+    snakePhoenixUsed: 1,
+  }
+  const unlockedOnStrongFirst = selectNextUnlockableAchievements(
+    PLAY_ACHIEVEMENTS_CATALOG.filter(a => a.criteria !== 'all_achievements'),
+    unlockedBefore,
+    realisticStrongFirstSnake,
+    { maxUnlock: 10 }
+  )
+  assert.deepEqual(
+    unlockedOnStrongFirst.map(a => a.id),
+    ['ach-snake-first', 'ach-snake-win-1'],
+    `Apenas Primeira Rastejada e Coroa Inaugural deveriam liberar na 1ª partida forte; vieram: ${unlockedOnStrongFirst.map(a => a.id).join(', ')}`
+  )
+
+  // Novas conquistas de habilidade no Quiz, Snake e Multi-Jogos avaliam corretamente
+  assert.equal(evaluateAchievementMetric('quiz_perfect_matches', { ...crazyFirstSnakeMetrics, quizPerfectMatches: 3 }), 3)
+  assert.equal(evaluateAchievementMetric('quiz_hard_wins', { ...crazyFirstSnakeMetrics, quizHardWins: 5 }), 5)
+  assert.equal(evaluateAchievementMetric('quiz_best_match_streak', { ...crazyFirstSnakeMetrics, quizBestMatchStreak: 10 }), 10)
+  assert.equal(evaluateAchievementMetric('snake_undefeated_wins', { ...crazyFirstSnakeMetrics, snakeUndefeatedWins: 3 }), 3)
+  assert.equal(evaluateAchievementMetric('snake_duel1v1_wins', { ...crazyFirstSnakeMetrics, snakeDuel1v1Wins: 5 }), 5)
+  assert.equal(evaluateAchievementMetric('snake_butterflies', { ...crazyFirstSnakeMetrics, snakeButterfliesCaught: 15 }), 15)
+  assert.equal(evaluateAchievementMetric('snake_chambers_opened', { ...crazyFirstSnakeMetrics, snakeChambersOpened: 3 }), 3)
+  assert.equal(evaluateAchievementMetric('snake_ufos_intercepted', { ...crazyFirstSnakeMetrics, snakeUfosIntercepted: 5 }), 5)
+  assert.equal(evaluateAchievementMetric('snake_mystery_boxes', { ...crazyFirstSnakeMetrics, snakeMysteryBoxesOpened: 25 }), 25)
+  assert.equal(evaluateAchievementMetric('snake_distinct_powers', { ...crazyFirstSnakeMetrics, snakeDistinctPowersCount: 12 }), 12)
+  assert.equal(
+    evaluateAchievementMetric('cross_game_elite', { ...crazyFirstSnakeMetrics, totalCorrect: 300, snakeEliminationsTotal: 50 }),
+    200
+  )
+  assert.equal(
+    evaluateAchievementMetric('cross_game_elite', { ...crazyFirstSnakeMetrics, totalCorrect: 150, snakeEliminationsTotal: 150 }),
+    300
+  )
+
+  // XP total da 1ª partida extraordinária do Snake (175 partida + 15 streak + 25 + 45 conquistas = 260 XP)
+  // Fica no máximo no Nível 2 (250 XP), jamais Nível 3, 4 ou 5!
+  const totalXpAfterCrazyFirstMatch =
+    15 + // ach-first-play
+    175 + // max snake match XP
+    15 + // day 1 streak
+    firstPass.reduce((sum, a) => sum + a.reward_xp, 0)
+  assert.ok(
+    calculateLevel(totalXpAfterCrazyFirstMatch) <= 2,
+    `1ª partida do Snake não deve passar do Nível 2; XP=${totalXpAfterCrazyFirstMatch}, Nível=${calculateLevel(totalXpAfterCrazyFirstMatch)}`
+  )
+
+  // Valida novas missões diárias, semanais e épicas (Quiz Hard, Snake Eventos, Multi-Jogos)
+  assert.equal(getMissionActionTarget({ criteria: 'quiz_hard_win', game_id: 'quiz' }).path, '/impacto-play/duelos')
+  assert.equal(getMissionActionTarget({ criteria: 'snake_chambers_opened', game_id: 'snake' }).path, '/impacto-play/snake')
+  assert.equal(getMissionActionTarget({ criteria: 'quiz_win_and_snake_podium_today', game_id: 'global' }).path, '/impacto-play')
+
+  const crossPodiumMission = PLAY_MISSIONS_CATALOG.find(m => m.id === 'daily-cross-podium-win')
+  assert.equal(
+    computeExpectedMissionCount(
+      'daily',
+      crossPodiumMission.criteria,
+      emptyCounters({ quizWinsToday: 3, snakePodiumsToday: 0 }),
+      crossPodiumMission.target_count
+    ),
+    1,
+    'Dupla Glória do Dia não deve completar só com vitórias no Quiz'
+  )
+  assert.equal(
+    computeExpectedMissionCount(
+      'daily',
+      crossPodiumMission.criteria,
+      emptyCounters({ quizWinsToday: 1, snakePodiumsToday: 1 }),
+      crossPodiumMission.target_count
+    ),
+    2
+  )
+
+  const hardWinWeekly = PLAY_MISSIONS_CATALOG.find(m => m.id === 'weekly-quiz-hard-wins-3')
+  assert.equal(
+    computeExpectedMissionCount('weekly', hardWinWeekly.criteria, emptyCounters({ quizHardWinsWeek: 3 }), hardWinWeekly.target_count),
+    3
+  )
+  const undefeatedEpic = PLAY_MISSIONS_CATALOG.find(m => m.id === 'epic-snake-undefeated-5')
+  assert.equal(
+    computeExpectedMissionCount('epic', undefeatedEpic.criteria, emptyCounters({ snakeUndefeatedWinsTotal: 5 }), undefeatedEpic.target_count),
+    5
+  )
 })

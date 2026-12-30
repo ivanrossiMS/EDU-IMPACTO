@@ -63,22 +63,24 @@ export interface SnakeRoomFinishedBroadcast {
   reason: 'time_up' | 'survival_end' | 'closed'
 }
 
+export interface SnakeRealtimePlayerMeta {
+  name: string
+  level: number
+  turma?: string
+  team?: string
+  avatarUrl?: string
+  cosmetics: SnakeCosmeticsSelection
+}
+
 export interface SnakeRealtimeClientOptions {
   roomId: string
   playerId: string
-  playerMeta: {
-    name: string
-    level: number
-    turma?: string
-    team?: string
-    avatarUrl?: string
-    cosmetics: SnakeCosmeticsSelection
-  }
+  playerMeta: SnakeRealtimePlayerMeta
   onRemoteState: (packet: SnakeRemoteStatePacket) => void
   onKillEvent: (ev: SnakeKillBroadcast) => void
   onRoomFinished?: (ev: SnakeRoomFinishedBroadcast) => void
   onPresenceCountChange?: (count: number) => void
-  onLeavePlayer?: (playerId: string) => void
+  onLeavePlayer?: (playerId: string, cachedMeta?: SnakeRealtimePlayerMeta) => void
 }
 
 export class SnakeRealtimeBridge {
@@ -175,8 +177,9 @@ export class SnakeRealtimeBridge {
       }
       for (const prevId of this.lastPresenceIds) {
         if (!currentIds.has(prevId) && prevId !== this.opts.playerId) {
+          const cachedMeta = this.remoteMetaCache.get(prevId)
           this.remoteMetaCache.delete(prevId)
-          this.opts.onLeavePlayer?.(prevId)
+          this.opts.onLeavePlayer?.(prevId, cachedMeta)
         }
       }
       this.lastPresenceIds = currentIds

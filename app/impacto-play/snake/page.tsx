@@ -1,6 +1,7 @@
 'use client'
 
 import React, { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, useReducedMotion } from 'framer-motion'
@@ -59,6 +60,7 @@ import type { SnakeTrailParticleShape } from '@/lib/impacto-play/snake/physics'
 import {
   notifyPlayHudRefresh,
   triggerLevelUpCinematic,
+  useImpactoPlayRefresh,
   type LevelUpCelebrationPayload,
 } from '@/lib/impacto-play/hudEvents'
 import {
@@ -67,6 +69,20 @@ import {
   type RewardCelebrationPayload,
 } from '@/components/impacto-play/RewardAchievementCinematic'
 import { MissionCard } from '@/components/impacto-play/missions/MissionCard'
+import { snakeSfx } from '@/lib/impacto-play/snake/soundEffects'
+import {
+  SnakeArenaEventCinematic,
+  type SnakeArenaEventCinematicState,
+} from '@/components/impacto-play/snake/SnakeArenaEventCinematic'
+import type { SnakeArenaCinematicKind } from '@/lib/impacto-play/snake/arenaEvents'
+import {
+  getSnakeArenaElementDynamicCopy,
+  getSnakeSpecialEventDynamicCopy,
+  normalizeSnakeArenaElements,
+  normalizeSnakeSpecialEvents,
+  type SnakeArenaElementId,
+  type SnakeSpecialEventId,
+} from '@/lib/impacto-play/snake/snakeArenaConfig'
 import {
   getMissionCycleInfo,
   groupAndSortMissions,
@@ -83,6 +99,7 @@ import {
   SNAKE_TAB_SELECT_EVENT,
   dispatchSnakeLobbySync,
   getSnakeLobbyTabSubtitle,
+  getSnakePowersTabMeta,
   normalizeSnakeLobbyTab,
   type SnakeLobbyTab,
   type SnakeTabSelectPayload,
@@ -90,6 +107,7 @@ import {
 import { SnakeTabIcon } from '@/components/impacto-play/snake/SnakeTabIcon'
 import { SnakeGarageSection } from '@/components/impacto-play/snake/SnakeGarageSection'
 import { SnakeRoomsTabPanel } from '@/components/impacto-play/snake/SnakeRoomsTabPanel'
+import { SnakePowersShowcaseGrid } from '@/components/impacto-play/snake/SnakePowersShowcaseGrid'
 import {
   SnakeCreateRoomDialog,
   type SnakeCreateRoomPayload,
@@ -100,7 +118,7 @@ type LobbyTab = SnakeLobbyTab
 type CosmeticTab = SnakeCosmeticCategory
 
 function computeRoomEndsAtMs(room: any): number | null {
-  if (!room || room.status === 'finished') return null
+  if (!room || room.status === 'finished' || room.mode === 'sobrevivencia') return null
   if (room.ended_at) {
     const explicitEnded = Date.parse(String(room.ended_at))
     if (Number.isFinite(explicitEnded)) return explicitEnded
@@ -118,19 +136,129 @@ function computeRoomEndsAtMs(room: any): number | null {
   return null
 }
 
-const ARENA_ELEMENTS = [
-  { icon: '👾', title: 'Mega Núcleo Errante', desc: 'Viaja pelo centro da arena. Devore para ganhar +60 de massa calibrada, largura e Turbo 100%.' },
-  { icon: '🏦', title: 'Cofres Blindados', desc: 'Acerte os cofres para rachar as placas de blindagem até explodirem em chuva de gemas e poder!' },
-  { icon: '⚡', title: 'Esteiras Hiper-Turbo', desc: 'Corredores luminosos de alta velocidade para manobras rápidas e interceptações.' },
-  { icon: '🪩', title: 'Pilares Rebatedores', desc: 'Estilo pinball: ricocheteie em alta velocidade com faíscas e recarregue +14% de Turbo.' },
-  { icon: '☣️', title: 'Nuvens Ácidas Móveis', desc: 'Drenam massa ao entrar, mas escondem Gemas Tóxicas Lendárias (+48 massa / +160 pts)!' },
-  { icon: '👑', title: 'Chefão Blindado', desc: 'Cobra chefe ultra moderna e fugitiva que solta moedas ao correr — trombe nela várias vezes (Turbo dá dano 2×) para estourar em Jackpot!' },
-  { icon: '❤️‍🔥', title: 'Núcleos de Cobra', desc: 'Titãs abatidos deixam um coração pulsante com massa concentrada para disputar.' },
-  { icon: '🌌', title: 'Mutadores Cósmicos', desc: 'A cada ~42s a arena muda de clima: Apagão Neon, Gravidade Zero, Super Turbo ou Febre de Gemas!' },
-  { icon: '☄️', title: 'Cometa Dourado', desc: 'Chove periodicamente na arena garantindo +90 pontos e salto rápido de tamanho.' },
-  { icon: '🎁', title: 'Caixas Bônus', desc: 'Explodem em massa extra + ativação instantânea de um Poder de 10 segundos.' },
-  { icon: '🌀', title: 'Portais Dimensionais', desc: 'Pares interligados teleportam sua cobra de ponta a ponta com 2s de invencibilidade na saída.' },
-  { icon: '👑', title: 'Coroa, Raspão & Sequência', desc: 'Passe raspando no Turbo para ganhar energia, acumule sequências de abates e cace o #1!' },
+interface ArenaGuideElement {
+  id: SnakeArenaElementId
+  icon: string
+  title: string
+  desc?: string
+  badge?: string
+  accentColor?: string
+  cinematic?: {
+    kind: SnakeArenaCinematicKind
+    headline: string
+    subline: string
+    color: string
+    secondaryColor: string
+    sfx: 'train_horn' | 'volcano_erupt' | 'chamber_open' | 'ufo_spawn' | 'meteor_fall'
+  }
+}
+
+interface SpecialEventGuideElement {
+  id: SnakeSpecialEventId
+  icon: string
+  title: string
+  badge?: string
+  accentColor?: string
+  cinematic?: ArenaGuideElement['cinematic']
+}
+
+const ARENA_ELEMENTS: ArenaGuideElement[] = [
+  {
+    id: 'gem_train',
+    icon: '🚂',
+    title: 'Trem de Gemas',
+    badge: 'NOVO',
+    accentColor: '#38bdf8',
+    cinematic: {
+      kind: 'gem_train',
+      headline: '🚂 TREM DE GEMAS À VISTA!',
+      subline: 'Siga os trilhos holográficos e dispute a carga de energia!',
+      color: '#38bdf8',
+      secondaryColor: '#facc15',
+      sfx: 'train_horn',
+    },
+  },
+  {
+    id: 'energy_volcanoes',
+    icon: '🌋',
+    title: 'Vulcões de Energia',
+    badge: 'NOVO',
+    accentColor: '#fb923c',
+    cinematic: {
+      kind: 'volcano_eruption',
+      headline: '🌋 VULCÃO EM ERUPÇÃO!',
+      subline: 'Cristais de energia 2.5D estão sendo lançados por toda a arena!',
+      color: '#fb923c',
+      secondaryColor: '#facc15',
+      sfx: 'volcano_erupt',
+    },
+  },
+  {
+    id: 'cosmic_chamber',
+    icon: '🗝️',
+    title: 'Chaves Cósmicas & Câmara de Tesouros',
+    badge: 'NOVO',
+    accentColor: '#e879f9',
+    cinematic: {
+      kind: 'cosmic_chamber_open',
+      headline: '🔓 CÂMARA CÓSMICA ABERTA!',
+      subline: 'As 3 Chaves destravaram uma chuva lendária de tesouros!',
+      color: '#facc15',
+      secondaryColor: '#e879f9',
+      sfx: 'chamber_open',
+    },
+  },
+  {
+    id: 'energy_butterflies',
+    icon: '🦋',
+    title: 'Borboletas Energéticas',
+    badge: 'NOVO',
+    accentColor: '#34d399',
+  },
+  { id: 'mega_core', icon: '👾', title: 'Mega Núcleo Errante' },
+  { id: 'armored_vaults', icon: '🏦', title: 'Cofres Blindados' },
+  { id: 'hyper_lanes', icon: '⚡', title: 'Esteiras Hiper-Turbo' },
+  { id: 'bumper_pillars', icon: '🪩', title: 'Pilares Rebatedores' },
+  { id: 'acid_clouds', icon: '☣️', title: 'Nuvens Ácidas Móveis' },
+  { id: 'armored_boss', icon: '👑', title: 'Chefão Blindado' },
+  { id: 'snake_hearts', icon: '❤️‍🔥', title: 'Núcleos de Cobra' },
+  { id: 'cosmic_weathers', icon: '🌌', title: 'Mutadores Cósmicos' },
+  { id: 'golden_comet', icon: '☄️', title: 'Cometa Dourado' },
+  { id: 'mystery_boxes', icon: '🎁', title: 'Caixas Bônus' },
+  { id: 'crown_nearmiss_streak', icon: '👑', title: 'Coroa, Raspão & Sequência' },
+]
+
+const SPECIAL_MATCH_EVENTS: SpecialEventGuideElement[] = [
+  {
+    id: 'alien_invasion',
+    icon: '🛸',
+    title: 'Invasão Alienígena',
+    badge: 'EVENTO',
+    accentColor: '#34d399',
+    cinematic: {
+      kind: 'alien_invasion',
+      headline: '🛸 INVASÃO ALIENÍGENA!',
+      subline: 'Naves largam recursos raros — use Turbo no feixe para abatê-las!',
+      color: '#34d399',
+      secondaryColor: '#a855f7',
+      sfx: 'ufo_spawn',
+    },
+  },
+  {
+    id: 'meteor_shower',
+    icon: '☄️',
+    title: 'Chuva de Meteoros',
+    badge: 'EVENTO',
+    accentColor: '#fb923c',
+    cinematic: {
+      kind: 'meteor_shower',
+      headline: '☄️ CHUVA DE METEOROS!',
+      subline: 'Desvie das miras vermelhas e dispute os Cristais Estelares!',
+      color: '#fb923c',
+      secondaryColor: '#f43f5e',
+      sfx: 'meteor_fall',
+    },
+  },
 ]
 
 function SnakeLobbyInner() {
@@ -167,6 +295,40 @@ function SnakeLobbyInner() {
   const [snakeMissionFilter, setSnakeMissionFilter] = useState<'all' | 'claimable' | 'daily' | 'weekly' | 'epic' | 'claimed'>('all')
   const [showClaimedSnakeMissions, setShowClaimedSnakeMissions] = useState(false)
   const [snakeAchFilter, setSnakeAchFilter] = useState<'all' | 'unlocked' | 'locked'>('all')
+  const [eventPreviewCinematic, setEventPreviewCinematic] = useState<SnakeArenaEventCinematicState | null>(null)
+  const eventPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const triggerGuideEventPreview = useCallback((el: { icon: string; cinematic?: ArenaGuideElement['cinematic'] }) => {
+    if (!el.cinematic) return
+    if (eventPreviewTimerRef.current) clearTimeout(eventPreviewTimerRef.current)
+    const c = el.cinematic
+    if (c.sfx === 'train_horn') snakeSfx.trainHorn()
+    else if (c.sfx === 'volcano_erupt') snakeSfx.volcanoErupt()
+    else if (c.sfx === 'chamber_open') snakeSfx.chamberOpen()
+    else if (c.sfx === 'ufo_spawn') snakeSfx.ufoSpawn()
+    else if (c.sfx === 'meteor_fall') {
+      snakeSfx.meteorFall()
+      setTimeout(() => snakeSfx.meteorImpact(), 420)
+    }
+    setEventPreviewCinematic({
+      id: `${Date.now()}-${Math.random()}`,
+      kind: c.kind,
+      headline: c.headline,
+      subline: c.subline,
+      icon: el.icon,
+      color: c.color,
+      secondaryColor: c.secondaryColor,
+    })
+    eventPreviewTimerRef.current = setTimeout(() => {
+      setEventPreviewCinematic(null)
+    }, 2200)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (eventPreviewTimerRef.current) clearTimeout(eventPreviewTimerRef.current)
+    }
+  }, [])
   const pendingLevelUpRef = useRef<{
     levelUp: LevelUpCelebrationPayload
     achievements: CelebratedAchievement[]
@@ -229,11 +391,6 @@ function SnakeLobbyInner() {
       if (meRes.ok) {
         const json = await meRes.json()
         setMeData(json)
-        if (json?.playConfigSummary?.rules?.snakeDefaultBotDifficulty) {
-          setQuickBotDifficulty(
-            normalizeSnakeBotDifficulty(json.playConfigSummary.rules.snakeDefaultBotDifficulty)
-          )
-        }
         if (json?.snakeCosmetics) setCosmetics(json.snakeCosmetics)
         if (Array.isArray(json?.snakeUnlockedCosmetics)) {
           setUnlockedSet(new Set(json.snakeUnlockedCosmetics.map(String)))
@@ -292,6 +449,10 @@ function SnakeLobbyInner() {
       void supabase.removeChannel(channel)
     }
   }, [loadData, loadRoomsOnly])
+
+  useImpactoPlayRefresh(() => {
+    void loadData()
+  })
 
   const visibleRooms = useMemo(() => {
     const adjustedNowMs = Date.now() + serverOffsetMs
@@ -808,12 +969,58 @@ function SnakeLobbyInner() {
     ? playRules.snakeAllowedModes
     : SNAKE_MODES.map(m => m.id)
   const snakeBotsAllowed = Boolean(actor?.isStaff) || playRules.snakeBotsEnabled !== false
-  const snakePowersAllowed = Boolean(actor?.isStaff) || playRules.snakePowersEnabled !== false
+  const isStaffActor = Boolean(actor?.isStaff)
+  const snakePowersGloballyEnabled = playRules.snakePowersEnabled !== false
+  const snakePowersAllowed = isStaffActor || snakePowersGloballyEnabled
   const snakeAllowedPowers: SnakePowerId[] = Array.isArray(playRules.snakeAllowedPowers)
     ? playRules.snakeAllowedPowers
     : ALL_SNAKE_POWER_IDS
   const snakeShopEnabled = playRules.snakeShopEnabled !== false
   const snakeShopPriceAdjustPct = Number(playRules.snakeShopPriceAdjustPct || 0)
+  const snakeArenaElementsCfg = useMemo(
+    () => normalizeSnakeArenaElements(playRules.snakeArenaElements, playRules.snakeWeathersEnabled),
+    [playRules.snakeArenaElements, playRules.snakeWeathersEnabled]
+  )
+  const snakeSpecialEventsCfg = useMemo(
+    () => normalizeSnakeSpecialEvents(playRules.snakeSpecialEvents),
+    [playRules.snakeSpecialEvents]
+  )
+  const visibleSnakePowers = useMemo(
+    () =>
+      isStaffActor
+        ? ALL_SNAKE_POWER_IDS
+        : snakePowersGloballyEnabled
+          ? ALL_SNAKE_POWER_IDS.filter(pid => snakeAllowedPowers.includes(pid))
+          : [],
+    [isStaffActor, snakePowersGloballyEnabled, snakeAllowedPowers]
+  )
+  const visibleArenaElements = useMemo(
+    () =>
+      isStaffActor
+        ? ARENA_ELEMENTS
+        : snakeArenaElementsCfg.enabled
+          ? ARENA_ELEMENTS.filter(el => snakeArenaElementsCfg.enabledElements.includes(el.id))
+          : [],
+    [isStaffActor, snakeArenaElementsCfg]
+  )
+  const visibleSpecialEvents = useMemo(
+    () =>
+      isStaffActor
+        ? SPECIAL_MATCH_EVENTS
+        : snakeSpecialEventsCfg.enabled
+          ? SPECIAL_MATCH_EVENTS.filter(ev => snakeSpecialEventsCfg.allowedEvents.includes(ev.id))
+          : [],
+    [isStaffActor, snakeSpecialEventsCfg]
+  )
+  const snakePowerDurationSec = Math.max(
+    1,
+    Math.round(Number(playRules.snakePowerDurationMs || 10_000) / 1000)
+  )
+  const hasPowersGuideContent =
+    isStaffActor ||
+    visibleSnakePowers.length > 0 ||
+    visibleArenaElements.length > 0 ||
+    visibleSpecialEvents.length > 0
 
   const snakeMissions = useMemo(
     () =>
@@ -970,8 +1177,26 @@ function SnakeLobbyInner() {
       openRoomsCount: visibleRooms.length,
       claimableMissionsCount: claimableSnakeMissions.length,
       quickPlayLoading: busyAction === 'play:arena_global',
+      activePowersCount: isStaffActor
+        ? snakePowersGloballyEnabled
+          ? snakeAllowedPowers.length
+          : 0
+        : visibleSnakePowers.length,
+      powerDurationSec: snakePowerDurationSec,
+      hasPowersGuideContent,
     })
-  }, [activeTab, visibleRooms.length, claimableSnakeMissions.length, busyAction])
+  }, [
+    activeTab,
+    visibleRooms.length,
+    claimableSnakeMissions.length,
+    busyAction,
+    isStaffActor,
+    snakePowersGloballyEnabled,
+    snakeAllowedPowers.length,
+    visibleSnakePowers.length,
+    snakePowerDurationSec,
+    hasPowersGuideContent,
+  ])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -1324,18 +1549,31 @@ function SnakeLobbyInner() {
         const lobbyMeta = {
           openRoomsCount: visibleRooms.length,
           claimableMissionsCount: claimableSnakeMissions.length,
+          activePowersCount: isStaffActor
+            ? snakePowersGloballyEnabled
+              ? snakeAllowedPowers.length
+              : 0
+            : visibleSnakePowers.length,
+          powerDurationSec: snakePowerDurationSec,
         }
-        const lobbyTabs = SNAKE_LOBBY_TABS.map(tab => ({
-          ...tab,
-          subtitle: getSnakeLobbyTabSubtitle(tab, lobbyMeta),
-          icon: <SnakeTabIcon tabId={tab.id} size={18} />,
-          badge:
-            tab.id === 'salas' && visibleRooms.length > 0
-              ? ({ count: visibleRooms.length, tone: 'live' } as const)
-              : tab.id === 'missoes' && claimableSnakeMissions.length > 0
-                ? ({ count: claimableSnakeMissions.length, tone: 'reward' } as const)
-                : undefined,
-        }))
+        const lobbyTabs = SNAKE_LOBBY_TABS.filter(
+          tab => tab.id !== 'poderes' || hasPowersGuideContent
+        ).map(tab => {
+          const powersMeta = tab.id === 'poderes' ? getSnakePowersTabMeta(lobbyMeta) : null
+          return {
+            ...tab,
+            title: powersMeta ? powersMeta.title : tab.title,
+            shortLabel: powersMeta ? powersMeta.shortLabel : tab.shortLabel,
+            subtitle: getSnakeLobbyTabSubtitle(tab, lobbyMeta),
+            icon: <SnakeTabIcon tabId={tab.id} size={18} />,
+            badge:
+              tab.id === 'salas' && visibleRooms.length > 0
+                ? ({ count: visibleRooms.length, tone: 'live' } as const)
+                : tab.id === 'missoes' && claimableSnakeMissions.length > 0
+                  ? ({ count: claimableSnakeMissions.length, tone: 'reward' } as const)
+                  : undefined,
+          }
+        })
 
         const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
           let nextIndex: number | null = null
@@ -1361,7 +1599,10 @@ function SnakeLobbyInner() {
             ref={tabsSectionRef}
             role="tablist"
             aria-label="Seções do IMPACTO - Snake"
-            className="hidden md:grid md:grid-cols-3 lg:grid-cols-5 gap-2.5 p-2 rounded-3xl bg-slate-950/75 border border-white/14 shadow-[0_16px_40px_-18px_rgba(0,0,0,0.85)] backdrop-blur-xl scroll-mt-4"
+            className={cn(
+              'hidden md:grid md:grid-cols-3 gap-2.5 p-2 rounded-3xl bg-slate-950/75 border border-white/14 shadow-[0_16px_40px_-18px_rgba(0,0,0,0.85)] backdrop-blur-xl scroll-mt-4',
+              lobbyTabs.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-5'
+            )}
           >
             {lobbyTabs.map((tab, idx) => {
               const isActive = activeTab === tab.id
@@ -1625,7 +1866,7 @@ function SnakeLobbyInner() {
         </motion.div>
       )}
 
-      {/* TAB 3: 19 Poderes (10s) & Arena Elements */}
+      {/* TAB 3: Poderes & Arena Elements */}
       {activeTab === 'poderes' && (
         <motion.div
           key="snake-panel-poderes"
@@ -1637,46 +1878,184 @@ function SnakeLobbyInner() {
           transition={{ duration: 0.22 }}
           className="space-y-6"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {ALL_SNAKE_POWER_IDS.map(pid => {
-              const p = SNAKE_POWERS[pid]
-              return (
-                <div
-                  key={pid}
-                  className="play-card rounded-2xl p-4 border border-white/12 flex items-start gap-3"
-                >
-                  <div
-                    className="w-11 h-11 rounded-2xl flex items-center justify-center text-xl shrink-0 border"
-                    style={{ background: `${p.color}22`, borderColor: `${p.color}55` }}
-                  >
-                    {p.icon}
-                  </div>
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <h4 className="text-sm font-black text-white">{p.name}</h4>
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200">
-                        10s
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-300 leading-snug">{p.description}</p>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+          <SnakePowersShowcaseGrid
+            powerEffects={playRules.snakePowerEffects}
+            powerDurationMs={playRules.snakePowerDurationMs}
+            allowedPowers={snakeAllowedPowers}
+            powersEnabled={snakePowersGloballyEnabled}
+            isStaff={isStaffActor}
+          />
 
-          <div className="space-y-3">
-            <h3 className="text-sm font-black text-white">Elementos Especiais na Arena</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {ARENA_ELEMENTS.map(el => (
-                <div key={el.title} className="play-subcard rounded-2xl p-3.5 border border-white/10 space-y-1">
-                  <div className="text-xl">{el.icon}</div>
-                  <h4 className="text-xs font-black text-white">{el.title}</h4>
-                  <p className="text-[11px] text-slate-300 leading-snug">{el.desc}</p>
-                </div>
-              ))}
+          {visibleArenaElements.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-white">Novos Elementos Interativos na Arena</h3>
+                <span className="text-[11px] font-bold text-slate-300">
+                  {isStaffActor
+                    ? snakeArenaElementsCfg.enabled
+                      ? `${snakeArenaElementsCfg.enabledElements.length}/${ARENA_ELEMENTS.length} ativos`
+                      : 'Elementos desativados pela coordenação'
+                    : `${visibleArenaElements.length} ${visibleArenaElements.length === 1 ? 'ativo' : 'ativos'}`}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {visibleArenaElements.map(el => {
+                  const isActive =
+                    snakeArenaElementsCfg.enabled &&
+                    snakeArenaElementsCfg.enabledElements.includes(el.id)
+                  const dynamicDesc = getSnakeArenaElementDynamicCopy(el.id, snakeArenaElementsCfg)
+                  return (
+                    <div
+                      key={el.title}
+                      className={cn(
+                        'play-subcard rounded-2xl p-3.5 border space-y-1.5 flex flex-col justify-between transition-opacity',
+                        !isActive && 'opacity-55'
+                      )}
+                      style={{
+                        borderColor: el.accentColor ? `${el.accentColor}44` : 'rgba(255,255,255,0.1)',
+                      }}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xl">{el.icon}</span>
+                          <div className="flex items-center gap-1.5">
+                            {el.badge && (
+                              <span
+                                className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border"
+                                style={{
+                                  color: el.accentColor || '#38bdf8',
+                                  borderColor: `${el.accentColor || '#38bdf8'}66`,
+                                  background: `${el.accentColor || '#38bdf8'}1f`,
+                                }}
+                              >
+                                {el.badge}
+                              </span>
+                            )}
+                            {isStaffActor && !isActive && (
+                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200">
+                                Desativado
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <h4 className="text-xs font-black text-white">{el.title}</h4>
+                        <p className="text-[11px] text-slate-300 leading-snug">{dynamicDesc}</p>
+                      </div>
+                      {el.cinematic && (
+                        <button
+                          type="button"
+                          onClick={() => triggerGuideEventPreview(el)}
+                          className="mt-2 inline-flex items-center gap-1 self-start text-[10px] font-black px-2.5 py-1 rounded-lg border transition cursor-pointer hover:brightness-110"
+                          style={{
+                            background: `${el.accentColor || '#38bdf8'}22`,
+                            borderColor: `${el.accentColor || '#38bdf8'}55`,
+                            color: '#ffffff',
+                          }}
+                        >
+                          <Play size={10} className="fill-current" /> Testar Animação
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
-          </div>
+          )}
+
+          {visibleSpecialEvents.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-white">Eventos Especiais Durante as Partidas</h3>
+                <span className="text-[11px] font-bold text-slate-300">
+                  {isStaffActor
+                    ? snakeSpecialEventsCfg.enabled
+                      ? `${snakeSpecialEventsCfg.allowedEvents.length}/${SPECIAL_MATCH_EVENTS.length} ativos • a cada ${snakeSpecialEventsCfg.effects.eventIntervalSec}s`
+                      : 'Eventos desativados pela coordenação'
+                    : `${visibleSpecialEvents.length} ${visibleSpecialEvents.length === 1 ? 'ativo' : 'ativos'} • a cada ${snakeSpecialEventsCfg.effects.eventIntervalSec}s`}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {visibleSpecialEvents.map(ev => {
+                  const isActive =
+                    snakeSpecialEventsCfg.enabled &&
+                    snakeSpecialEventsCfg.allowedEvents.includes(ev.id)
+                  const dynamicDesc = getSnakeSpecialEventDynamicCopy(ev.id, snakeSpecialEventsCfg)
+                  return (
+                    <div
+                      key={ev.title}
+                      className={cn(
+                        'play-subcard rounded-2xl p-4 border space-y-2 flex flex-col justify-between transition-opacity',
+                        !isActive && 'opacity-55'
+                      )}
+                      style={{
+                        borderColor: `${ev.accentColor || '#fb923c'}55`,
+                        background: `linear-gradient(135deg, ${ev.accentColor || '#fb923c'}14 0%, rgba(15,23,42,0.75) 100%)`,
+                      }}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-2xl">{ev.icon}</span>
+                            <h4 className="text-sm font-black text-white">{ev.title}</h4>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border"
+                              style={{
+                                color: ev.accentColor,
+                                borderColor: `${ev.accentColor}66`,
+                                background: `${ev.accentColor}1f`,
+                              }}
+                            >
+                              {ev.badge}
+                            </span>
+                            {isStaffActor && !isActive && (
+                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200">
+                                Desativado
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-200 leading-relaxed">{dynamicDesc}</p>
+                      </div>
+                      {ev.cinematic && (
+                        <button
+                          type="button"
+                          onClick={() => triggerGuideEventPreview(ev)}
+                          className="inline-flex items-center gap-1.5 self-start text-[11px] font-black px-3 py-1.5 rounded-xl border transition cursor-pointer hover:brightness-110"
+                          style={{
+                            background: `${ev.accentColor}26`,
+                            borderColor: `${ev.accentColor}66`,
+                            color: '#ffffff',
+                          }}
+                        >
+                          <Play size={11} className="fill-current" /> Testar Cinematic
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {!isStaffActor &&
+            visibleSnakePowers.length === 0 &&
+            visibleArenaElements.length === 0 &&
+            visibleSpecialEvents.length === 0 && (
+              <div className="play-card rounded-2xl p-6 border border-white/10 text-center text-xs font-bold text-slate-300">
+                Nenhum poder ou elemento especial está ativo na arena neste momento.
+              </div>
+            )}
+
+          {eventPreviewCinematic &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div className="fixed inset-0 z-[75] pointer-events-none">
+                <SnakeArenaEventCinematic cinematic={eventPreviewCinematic} />
+              </div>,
+              document.body
+            )}
         </motion.div>
       )}
 
@@ -1971,7 +2350,7 @@ function SnakeLobbyInner() {
         isStaff={Boolean(actor?.isStaff)}
         defaultTurma={actor?.turma || profile?.turma || ''}
         defaultBotsEnabled={snakeBotsAllowed}
-        defaultBotDifficulty={normalizeSnakeBotDifficulty(playRules.snakeDefaultBotDifficulty)}
+        defaultBotDifficulty={DEFAULT_SNAKE_BOT_DIFFICULTY}
         defaultBotCount={Number(playRules.snakeDefaultBotCount ?? 10)}
         defaultDurationSec={Number(playRules.snakeDefaultDurationSec ?? 240)}
         defaultStartingMass={
@@ -1983,6 +2362,8 @@ function SnakeLobbyInner() {
         powersAllowed={snakePowersAllowed}
         allowedModes={snakeAllowedModes}
         allowedPowerIds={snakeAllowedPowers}
+        powerEffects={playRules.snakePowerEffects}
+        powerDurationMs={playRules.snakePowerDurationMs}
         onClose={() => setCreateDialogOpen(false)}
         onSubmit={handleCreateRoom}
       />

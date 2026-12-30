@@ -21,11 +21,19 @@ import {
   ALL_SNAKE_POWER_IDS,
   SNAKE_BOT_DIFFICULTIES,
   SNAKE_MODES,
-  SNAKE_POWERS,
   type SnakeBotDifficulty,
   type SnakeGameMode,
-  type SnakePowerId,
 } from '@/lib/impacto-play/snake/types'
+import {
+  TIMED_SNAKE_POWER_DURATION_KEYS,
+  normalizeSnakeArenaElements,
+  normalizeSnakePowerEffects,
+} from '@/lib/impacto-play/snake/snakeArenaConfig'
+import {
+  SnakeArenaElementsGovernanceSection,
+  SnakePowersGovernanceSection,
+  SnakeSpecialEventsGovernanceSection,
+} from './SnakeGovernanceSections'
 import {
   ALL_SNAKE_GAME_MODES,
   DEFAULT_EQUIPPED_STICKERS,
@@ -63,6 +71,7 @@ import {
   type ImpactoPlayConfig,
   type SnakeDefaultDurationSec,
 } from '@/lib/impacto-play/playConfig'
+import { SnakeMovementSpeedSection } from './SnakeMovementSpeedSection'
 import { cn } from '@/lib/utils'
 
 interface AnimationDurationCardProps {
@@ -393,31 +402,6 @@ const PASSIVE_POWER_EFFECT_FIELDS: Partial<
 
 type RulesScope = 'all' | 'quiz' | 'snake' | 'account' | 'push'
 
-const SNAKE_MOBILITY_POWER_IDS: SnakePowerId[] = [
-  'shield',
-  'turbo',
-  'magnet',
-  'ghost',
-  'teleport',
-  'second_chance',
-  'chrono_field',
-  'midas_touch',
-  'stealth_cloak',
-]
-
-const SNAKE_COMBAT_POWER_IDS: SnakePowerId[] = [
-  'freeze',
-  'split',
-  'hurricane',
-  'phoenix',
-  'dominance',
-  'lightning_dash',
-  'bomb_trail',
-  'vampire_bite',
-  'prism_wall',
-  'black_hole',
-]
-
 interface RulesAndModesTabProps {
   config: ImpactoPlayConfig
   onChange: (updater: (prev: ImpactoPlayConfig) => ImpactoPlayConfig) => void
@@ -438,14 +422,6 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
       ? rules.snakeAllowedModes.filter(m => m !== modeId)
       : [...rules.snakeAllowedModes, modeId]
     updateRule('snakeAllowedModes', next)
-  }
-
-  const toggleSnakePower = (pid: SnakePowerId) => {
-    const exists = rules.snakeAllowedPowers.includes(pid)
-    const next = exists
-      ? rules.snakeAllowedPowers.filter(p => p !== pid)
-      : [...rules.snakeAllowedPowers, pid]
-    updateRule('snakeAllowedPowers', next)
   }
 
   const updateRule = <K extends keyof ImpactoPlayConfig['rules']>(
@@ -739,7 +715,7 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             ⚡ Quiz: {rules.allowStudentPowers ? `${rules.allowedPowers.length}/${ALL_PLAY_POWER_IDS.length} poderes` : 'Poderes OFF'}
           </span>
           <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 tabular-nums">
-            🐍 Snake: {rules.snakeEnabled ? `${rules.snakeAllowedModes.length}/7 modos • ${rules.snakePowersEnabled ? `${rules.snakeAllowedPowers.length}/19 poderes` : 'Poderes OFF'}` : 'Pausado'}
+            🐍 Snake: {rules.snakeEnabled ? `${rules.snakeAllowedModes.length}/7 modos • ${rules.snakePowersEnabled ? `${rules.snakeAllowedPowers.length}/19 poderes` : 'Poderes OFF'} • ${rules.snakeArenaElements?.enabled !== false ? `${rules.snakeArenaElements?.enabledElements?.length ?? 15}/15 elementos` : 'Elementos OFF'} • ${rules.snakeSpecialEvents?.enabled !== false ? `${rules.snakeSpecialEvents?.allowedEvents?.length ?? 2}/2 eventos` : 'Eventos OFF'}` : 'Pausado'}
           </span>
         </div>
       </div>
@@ -1412,136 +1388,119 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             <input
               type="checkbox"
               checked={rules.snakeWeathersEnabled}
-              onChange={e => updateRule('snakeWeathersEnabled', e.target.checked)}
+              onChange={e => {
+                const enabled = e.target.checked
+                const curEls = normalizeSnakeArenaElements(rules.snakeArenaElements, rules.snakeWeathersEnabled)
+                const nextEnabledElements = enabled
+                  ? Array.from(new Set([...curEls.enabledElements, 'cosmic_weathers' as const]))
+                  : curEls.enabledElements.filter(id => id !== 'cosmic_weathers')
+                onChange(prev => ({
+                  ...prev,
+                  rules: {
+                    ...prev.rules,
+                    snakeWeathersEnabled: enabled,
+                    snakeArenaElements: {
+                      ...curEls,
+                      enabledElements: nextEnabledElements,
+                    },
+                  },
+                }))
+              }}
               className="w-4 h-4 mt-0.5 accent-violet-400 cursor-pointer"
             />
           </label>
         </div>
 
-        {/* 19 Snake Powers Governance */}
-        <div className="rounded-2xl bg-slate-950/50 border border-white/10 p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-black text-white flex items-center gap-2">
-                <Zap size={16} className="text-amber-300" />
-                Poderes de Arena no IMPACTO - Snake ({rules.snakeAllowedPowers.length}/{ALL_SNAKE_POWER_IDS.length})
-              </h3>
-              <p className="text-[11px] text-slate-300 mt-0.5">
-                Controle se alunos podem usar poderes no Snake e quais dos 19 poderes aparecem nas cápsulas da arena.
-              </p>
-            </div>
+        {/* Snake Movement Speeds */}
+        <SnakeMovementSpeedSection
+          value={rules.snakeMovementSpeeds}
+          onChange={nextSpeeds => updateRule('snakeMovementSpeeds', nextSpeeds)}
+        />
 
-            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/15 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={rules.snakePowersEnabled}
-                onChange={e => updateRule('snakePowersEnabled', e.target.checked)}
-                className="w-4 h-4 accent-emerald-400 cursor-pointer"
+        {/* 19 Snake Powers Governance (with editable effects & individual durations) */}
+        <SnakePowersGovernanceSection
+          powersEnabled={rules.snakePowersEnabled}
+          allowedPowers={rules.snakeAllowedPowers}
+          powerEffects={rules.snakePowerEffects}
+          powerDurationMs={rules.snakePowerDurationMs}
+          onTogglePowersEnabled={enabled => updateRule('snakePowersEnabled', enabled)}
+          onChangeAllowedPowers={next => updateRule('snakeAllowedPowers', next)}
+          onChangePowerEffects={next => updateRule('snakePowerEffects', next)}
+          durationCardsSlot={
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <AnimationDurationCard
+                idPrefix="play-snake-power-dur"
+                title="Duração Padrão dos Poderes (Snake)"
+                description="Ajuste global que sincroniza a duração dos 18 poderes temporizados na arena (você também pode ajustar cada poder individualmente acima)."
+                valueMs={rules.snakePowerDurationMs}
+                defaultMs={DEFAULT_SNAKE_POWER_DURATION_MS}
+                minMs={MIN_SNAKE_POWER_DURATION_MS}
+                maxMs={MAX_SNAKE_POWER_DURATION_MS}
+                presetsMs={[6000, 8000, 10000, 12000, 15000, 20000]}
+                accent="cyan"
+                disabled={!rules.snakePowersEnabled}
+                onChangeMs={nextMs => {
+                  const nextSec = Math.round(nextMs / 1000)
+                  const syncedEffects = {
+                    ...normalizeSnakePowerEffects(rules.snakePowerEffects, rules.snakePowerDurationMs),
+                  }
+                  for (const key of TIMED_SNAKE_POWER_DURATION_KEYS) {
+                    syncedEffects[key] = nextSec
+                  }
+                  onChange(prev => ({
+                    ...prev,
+                    rules: {
+                      ...prev.rules,
+                      snakePowerDurationMs: nextMs,
+                      snakePowerEffects: normalizeSnakePowerEffects(syncedEffects, nextMs),
+                    },
+                  }))
+                }}
               />
-              <span className="text-xs font-black text-white">Liberar Poderes no Snake</span>
-            </label>
-          </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => updateRule('snakeAllowedPowers', [...ALL_SNAKE_POWER_IDS])}
-              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
-            >
-              Selecionar Todos ({ALL_SNAKE_POWER_IDS.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => updateRule('snakeAllowedPowers', [...SNAKE_MOBILITY_POWER_IDS])}
-              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-cyan-200 cursor-pointer"
-            >
-              Mobilidade &amp; Defesa ({SNAKE_MOBILITY_POWER_IDS.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => updateRule('snakeAllowedPowers', [...SNAKE_COMBAT_POWER_IDS])}
-              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-rose-200 cursor-pointer"
-            >
-              Combate &amp; Caça ({SNAKE_COMBAT_POWER_IDS.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => updateRule('snakeAllowedPowers', [])}
-              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/15 border border-white/15 text-xs font-bold text-slate-300 cursor-pointer"
-            >
-              Desmarcar Todos
-            </button>
-          </div>
+              <AnimationDurationCard
+                idPrefix="play-snake-banner-dur"
+                title="Duração do Banner Discreto (Snake)"
+                description="Tempo em que o aviso compacto do poder ativado fica visível no topo da arena Snake."
+                valueMs={rules.snakePowerBannerDurationMs}
+                defaultMs={DEFAULT_SNAKE_BANNER_DURATION_MS}
+                minMs={MIN_SNAKE_BANNER_DURATION_MS}
+                maxMs={MAX_SNAKE_BANNER_DURATION_MS}
+                presetsMs={[2000, 3000, 4500, 6000, 8000]}
+                accent="amber"
+                disabled={!rules.snakePowersEnabled}
+                onChangeMs={nextMs => updateRule('snakePowerBannerDurationMs', nextMs)}
+              />
+            </div>
+          }
+        />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {ALL_SNAKE_POWER_IDS.map(pid => {
-              const p = SNAKE_POWERS[pid]
-              const selected = rules.snakeAllowedPowers.includes(pid)
-              return (
-                <button
-                  key={pid}
-                  type="button"
-                  disabled={!rules.snakePowersEnabled}
-                  aria-pressed={selected}
-                  onClick={() => toggleSnakePower(pid)}
-                  className={cn(
-                    'rounded-2xl p-2.5 border text-left transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed space-y-1',
-                    selected && rules.snakePowersEnabled
-                      ? 'bg-emerald-500/15 border-emerald-400/45 text-white'
-                      : 'bg-slate-950/70 border-white/10 text-slate-400'
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-xs font-black text-white truncate">
-                      {p.icon} {p.shortName}
-                    </span>
-                    <span
-                      className={cn(
-                        'text-[10px] font-black px-1.5 py-0.5 rounded-md border shrink-0',
-                        selected && rules.snakePowersEnabled
-                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
-                          : 'bg-white/5 border-white/10 text-slate-400'
-                      )}
-                    >
-                      {selected && rules.snakePowersEnabled ? 'Ativo' : 'Off'}
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-300 leading-snug line-clamp-2">{p.description}</p>
-                </button>
-              )
-            })}
-          </div>
+        {/* 15 Interactive Arena Elements Governance */}
+        <SnakeArenaElementsGovernanceSection
+          arenaElements={rules.snakeArenaElements}
+          weathersEnabledLegacy={rules.snakeWeathersEnabled}
+          onChangeArenaElements={nextArenaElements => {
+            const weathersActive =
+              nextArenaElements.enabled &&
+              nextArenaElements.enabledElements.includes('cosmic_weathers')
+            onChange(prev => ({
+              ...prev,
+              rules: {
+                ...prev.rules,
+                snakeArenaElements: nextArenaElements,
+                snakeWeathersEnabled: weathersActive,
+              },
+            }))
+          }}
+        />
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            <AnimationDurationCard
-              idPrefix="play-snake-power-dur"
-              title="Duração Ativa dos Poderes (Snake)"
-              description="Tempo que cada poder (Escudo, Turbo, Buraco Negro, etc.) permanece ativo na arena do IMPACTO - Snake."
-              valueMs={rules.snakePowerDurationMs}
-              defaultMs={DEFAULT_SNAKE_POWER_DURATION_MS}
-              minMs={MIN_SNAKE_POWER_DURATION_MS}
-              maxMs={MAX_SNAKE_POWER_DURATION_MS}
-              presetsMs={[6000, 8000, 10000, 12000, 15000, 20000]}
-              accent="cyan"
-              disabled={!rules.snakePowersEnabled}
-              onChangeMs={nextMs => updateRule('snakePowerDurationMs', nextMs)}
-            />
-
-            <AnimationDurationCard
-              idPrefix="play-snake-banner-dur"
-              title="Duração do Banner Discreto (Snake)"
-              description="Tempo em que o aviso compacto do poder ativado fica visível no topo da arena Snake."
-              valueMs={rules.snakePowerBannerDurationMs}
-              defaultMs={DEFAULT_SNAKE_BANNER_DURATION_MS}
-              minMs={MIN_SNAKE_BANNER_DURATION_MS}
-              maxMs={MAX_SNAKE_BANNER_DURATION_MS}
-              presetsMs={[2000, 3000, 4500, 6000, 8000]}
-              accent="amber"
-              disabled={!rules.snakePowersEnabled}
-              onChangeMs={nextMs => updateRule('snakePowerBannerDurationMs', nextMs)}
-            />
-          </div>
-        </div>
+        {/* 2 Special Match Events Governance */}
+        <SnakeSpecialEventsGovernanceSection
+          specialEvents={rules.snakeSpecialEvents}
+          onChangeSpecialEvents={nextSpecialEvents =>
+            updateRule('snakeSpecialEvents', nextSpecialEvents)
+          }
+        />
       </section>
       )}
 

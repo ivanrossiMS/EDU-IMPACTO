@@ -359,25 +359,21 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
             </div>
 
             {/* Active Legendary Passive Powers Strip */}
-            <div className="rounded-2xl bg-gradient-to-br from-amber-950/35 via-slate-950/85 to-slate-950/90 border border-amber-400/30 p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectCategoryTab('passive')}
-                  className="text-[11px] font-black text-amber-200 hover:text-amber-100 cursor-pointer inline-flex items-center gap-1"
-                >
-                  <span>⚡ Poderes Passivos ({passivePowersEnabled ? `${equippedPassiveIds.length}/${maxActivePassivePowers}` : 'Pausados'})</span>
-                </button>
-                <span className="text-[9.5px] font-bold text-slate-400">
-                  Off na Arena Kahoot
-                </span>
-              </div>
-
-              {!passivePowersEnabled ? (
-                <div className="text-[11px] text-slate-400 font-semibold">
-                  Poderes passivos desativados temporariamente pela coordenação.
+            {passivePowersEnabled && (
+              <div className="rounded-2xl bg-gradient-to-br from-amber-950/35 via-slate-950/85 to-slate-950/90 border border-amber-400/30 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectCategoryTab('passive')}
+                    className="text-[11px] font-black text-amber-200 hover:text-amber-100 cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <span>⚡ Poderes Passivos ({equippedPassiveIds.length}/{maxActivePassivePowers})</span>
+                  </button>
+                  <span className="text-[9.5px] font-bold text-slate-400">
+                    Off na Arena Kahoot
+                  </span>
                 </div>
-              ) : (
+
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {equippedPassiveIds.map(pid => {
                     const pDef = PASSIVE_POWERS_CATALOG[pid]
@@ -413,8 +409,8 @@ export const StudioHeroStage: React.FC<StudioHeroStageProps> = ({
                     </button>
                   )}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Combo Save / Unlock Action Bar */}

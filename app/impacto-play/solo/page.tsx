@@ -40,7 +40,7 @@ import {
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber, DuelResultCinematic } from '@/components/impacto-play/DuelResultCinematic'
 import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
-import { isSoloCrateVictory } from '@/lib/impacto-play/rewardCrate'
+import { CRATE_TIER_META, isSoloCrateVictory, type CrateTier } from '@/lib/impacto-play/rewardCrate'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -237,6 +237,7 @@ function SoloPlayPageInner() {
     newlyUnlockedAchievementDetails?: CelebratedAchievement[]
     crateEligible?: boolean
     crateChancePct?: number
+    crateTier?: CrateTier | null
   } | null>(null)
   const [showSoloCinematic, setShowSoloCinematic] = useState(false)
   const [showCrateModal, setShowCrateModal] = useState(false)
@@ -1539,7 +1540,10 @@ function SoloPlayPageInner() {
                   onClick={() => setShowCrateModal(true)}
                   className="play-power-sheen px-3 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[11px] font-black text-amber-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <Gift size={12} className="text-amber-300" /> Caixa da Partida
+                  <Gift size={12} className="text-amber-300" />{' '}
+                  {finalSummary?.crateTier && CRATE_TIER_META[finalSummary.crateTier]
+                    ? `${CRATE_TIER_META[finalSummary.crateTier].emoji} ${CRATE_TIER_META[finalSummary.crateTier].label}`
+                    : 'Caixa da Partida'}
                 </button>
               )}
               {duelId && finalSummary && !canClaimSoloCrate && (

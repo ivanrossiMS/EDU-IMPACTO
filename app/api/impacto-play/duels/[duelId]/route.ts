@@ -188,6 +188,10 @@ async function applyCompletedDuelRewards(params: {
   const myIsChallenger = actorPlayerId === duel.challenger_id
   const myReward = myIsChallenger ? cReward : dReward
   const myProg = myIsChallenger ? cProg : dProg
+  const myCorrect = myIsChallenger ? cCorrect : dCorrect
+  const myDetailed = myIsChallenger ? cScore : dScore
+  const myOutcome =
+    winnerId === actorPlayerId ? 'victory' : winnerId === 'draw' ? 'draw' : 'defeat'
 
   const crateDrop = await resolveOrRollCrateDrop({
     sb,
@@ -195,6 +199,17 @@ async function applyCompletedDuelRewards(params: {
     source: 'duel',
     matchId: String(duel.id),
     chancePct: cfg.rewardCrateChancePct,
+    evaluationInput: {
+      source: 'duel',
+      outcome: myOutcome,
+      correctCount: myCorrect,
+      totalQuestions: Math.max(1, Number(duel.question_count || 5)),
+      detailedScore: myDetailed,
+      playerLevel: Number(myProg?.profile?.level || 1),
+      difficulty: String(duel.difficulty || 'medium'),
+      rank: myOutcome === 'defeat' ? 2 : 1,
+      totalParticipants: 2,
+    },
   })
 
   return {
@@ -210,6 +225,8 @@ async function applyCompletedDuelRewards(params: {
       newlyUnlockedAchievementDetails: myProg?.newlyUnlockedAchievementDetails || [],
       crateEligible: crateDrop.eligible,
       crateChancePct: crateDrop.chancePct,
+      crateTier: crateDrop.tier ?? null,
+      crateTierWeights: crateDrop.tierWeights ?? null,
     },
   }
 }
@@ -288,13 +305,38 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       !actor.isGuardianReadOnly &&
       !actor.isMirrorSession &&
       duel.mode !== 'solo'
-        ? await resolveOrRollCrateDrop({
-            sb,
-            playerId: actor.playerId,
-            source: 'duel',
-            matchId: String(duel.id),
-            chancePct: cfg.rewardCrateChancePct,
-          })
+        ? await (() => {
+            const amChallenger = duel.challenger_id === actor.playerId
+            const myCorrect = Number(amChallenger ? duel.challenger_score || 0 : duel.challenged_score || 0)
+            const myDetailed = Number(
+              amChallenger ? duel.challenger_detailed_score || 0 : duel.challenged_detailed_score || 0
+            )
+            const myOutcome =
+              duel.winner_id === actor.playerId
+                ? 'victory'
+                : duel.winner_id === 'draw'
+                  ? 'draw'
+                  : 'defeat'
+            const myProf = amChallenger ? challengerProfile : challengedProfile
+            return resolveOrRollCrateDrop({
+              sb,
+              playerId: actor.playerId,
+              source: 'duel',
+              matchId: String(duel.id),
+              chancePct: cfg.rewardCrateChancePct,
+              evaluationInput: {
+                source: 'duel',
+                outcome: myOutcome,
+                correctCount: myCorrect,
+                totalQuestions: Math.max(1, Number(duel.question_count || 5)),
+                detailedScore: myDetailed,
+                playerLevel: Number(myProf?.level || 1),
+                difficulty: String(duel.difficulty || 'medium'),
+                rank: myOutcome === 'defeat' ? 2 : 1,
+                totalParticipants: 2,
+              },
+            })
+          })()
         : null
 
     return NextResponse.json({
@@ -342,6 +384,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       rewards: calcScaledDuelRewards(duel.difficulty, mainLimit, cfg, 'duels'),
       crateEligible: duelCrateDrop?.eligible ?? false,
       crateChancePct: duelCrateDrop?.chancePct ?? cfg.rewardCrateChancePct,
+      crateTier: duelCrateDrop?.tier ?? null,
+      crateTierWeights: duelCrateDrop?.tierWeights ?? null,
     })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Erro ao carregar duelo.' }, { status: 500 })

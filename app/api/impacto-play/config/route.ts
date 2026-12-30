@@ -84,9 +84,20 @@ export async function PUT(request: Request) {
 
     const snakeXpPct = saved.modes.snake?.xpAdjustPct ?? 0
     const snakeCoinsPct = saved.modes.snake?.coinsAdjustPct ?? 0
+    const spd = saved.rules.snakeMovementSpeeds
+    const fmtPct = (v: number) => (v >= 0 ? `+${v}%` : `${v}%`)
+    const hasCustomSpeed =
+      spd.normalSpeedPct !== 0 ||
+      spd.turboSpeedPct !== 0 ||
+      spd.boostPadSpeedPct !== 0 ||
+      spd.turnRatePct !== 0 ||
+      spd.turboDrainPct !== 0
+    const speedTag = hasCustomSpeed
+      ? `, vel. Normal ${fmtPct(spd.normalSpeedPct)} / Turbo ${fmtPct(spd.turboSpeedPct)} / Esteira ${fmtPct(spd.boostPadSpeedPct)} / Giro ${fmtPct(spd.turnRatePct)}`
+      : ''
     const auditSummary = isReset
       ? 'Restaurou todas as configurações do Impacto Play (Quiz & Snake) para o padrão de fábrica.'
-      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja Capivaras: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)} • Loja Snake: ${formatAdjustmentLabel(saved.rules.snakeShopPriceAdjustPct)} • Snake (${saved.rules.snakeEnabled ? 'ON' : 'OFF'}, modos ${saved.rules.snakeAllowedModes.length}/7, poderes ${saved.rules.snakePowersEnabled ? saved.rules.snakeAllowedPowers.length : 0}/19, XP ${snakeXpPct >= 0 ? `+${snakeXpPct}%` : `${snakeXpPct}%`}, 🪙 ${snakeCoinsPct >= 0 ? `+${snakeCoinsPct}%` : `${snakeCoinsPct}%`}) • Caixas/partida: ${saved.rewardCrateChancePct}% • Poderes Quiz: máx ${saved.rules.maxPowersPerMatch} • Stickers: máx ${saved.rules.maxEquippedStickers} • Passivos: ${saved.rules.passivePowersEnabled ? `ON (máx ${saved.rules.maxActivePassivePowers})` : 'OFF'} • IA: ${saved.aiBehavior.languageStyle}/${saved.aiBehavior.gradeAdaptationMode}${
+      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja Capivaras: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)} • Loja Snake: ${formatAdjustmentLabel(saved.rules.snakeShopPriceAdjustPct)} • Snake (${saved.rules.snakeEnabled ? 'ON' : 'OFF'}, modos ${saved.rules.snakeAllowedModes.length}/7, poderes ${saved.rules.snakePowersEnabled ? saved.rules.snakeAllowedPowers.length : 0}/19, elementos ${saved.rules.snakeArenaElements.enabled ? saved.rules.snakeArenaElements.enabledElements.length : 0}/15, eventos ${saved.rules.snakeSpecialEvents.enabled ? saved.rules.snakeSpecialEvents.allowedEvents.length : 0}/2, XP ${fmtPct(snakeXpPct)}, 🪙 ${fmtPct(snakeCoinsPct)}${speedTag}) • Caixas/partida: ${saved.rewardCrateChancePct}% • Poderes Quiz: máx ${saved.rules.maxPowersPerMatch} • Stickers: máx ${saved.rules.maxEquippedStickers} • Passivos: ${saved.rules.passivePowersEnabled ? `ON (máx ${saved.rules.maxActivePassivePowers})` : 'OFF'} • IA: ${saved.aiBehavior.languageStyle}/${saved.aiBehavior.gradeAdaptationMode}${
           saved.event.enabled ? ` • Evento: ${saved.event.name}` : ''
         }`
 
@@ -108,9 +119,15 @@ export async function PUT(request: Request) {
         snakeAllowedPowersCount: saved.rules.snakeAllowedPowers.length,
         snakePowerDurationMs: saved.rules.snakePowerDurationMs,
         snakePowerBannerDurationMs: saved.rules.snakePowerBannerDurationMs,
+        snakeMovementSpeeds: saved.rules.snakeMovementSpeeds,
+        snakePowerEffects: saved.rules.snakePowerEffects,
+        snakeArenaElements: saved.rules.snakeArenaElements,
+        snakeSpecialEvents: saved.rules.snakeSpecialEvents,
         snakeShopEnabled: saved.rules.snakeShopEnabled,
         snakeShopPriceAdjustPct: saved.rules.snakeShopPriceAdjustPct,
         rewardCrateChancePct: saved.rewardCrateChancePct,
+        rewardCrateIncludeAvatarItems: saved.rewardCrateIncludeAvatarItems,
+        rewardCrateIncludeSnakeItems: saved.rewardCrateIncludeSnakeItems,
         maxPowersPerMatch: saved.rules.maxPowersPerMatch,
         maxEquippedStickers: saved.rules.maxEquippedStickers,
         powerCosts: saved.rules.powerCosts,

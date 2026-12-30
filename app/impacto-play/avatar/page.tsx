@@ -15,7 +15,7 @@ import {
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
 import { GUARDIAN_MODE_CHANGE_EVENT, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
-import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import { notifyPlayHudRefresh, useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { ShopItemCard } from '@/components/impacto-play/avatar-studio/ShopItemCard'
 import {
@@ -178,6 +178,10 @@ function AvatarStoreInner() {
     return () => window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onGuardianModeChange)
   }, [load])
 
+  useImpactoPlayRefresh(() => {
+    void load(true)
+  })
+
   const ownedSet = useMemo(() => {
     const s = new Set<string>(ownedIds)
     for (const item of catalog) {
@@ -189,28 +193,39 @@ function AvatarStoreInner() {
   const ownedPassiveSet = useMemo(() => new Set<PassivePowerId>(ownedPassiveIds), [ownedPassiveIds])
   const equippedPassiveSet = useMemo(() => new Set<PassivePowerId>(equippedPassiveIds), [equippedPassiveIds])
 
+  const visibleCategoryTabs = useMemo(
+    () => CATEGORY_TABS.filter(t => t.id !== 'passive' || passivePowersEnabled),
+    [passivePowersEnabled]
+  )
+
+  useEffect(() => {
+    if (!passivePowersEnabled && category === 'passive') {
+      setCategory('all')
+    }
+  }, [passivePowersEnabled, category])
+
   const countByType = useMemo(
     () => ({
-      all: catalog.length + passiveCatalog.length,
-      passive: passiveCatalog.length,
+      all: catalog.length + (passivePowersEnabled ? passiveCatalog.length : 0),
+      passive: passivePowersEnabled ? passiveCatalog.length : 0,
       avatar: catalog.filter(c => c.type === 'avatar').length,
       background: catalog.filter(c => c.type === 'background').length,
       border: catalog.filter(c => c.type === 'border').length,
       sticker: catalog.filter(c => c.type === 'sticker').length,
     }),
-    [catalog, passiveCatalog.length]
+    [catalog, passiveCatalog.length, passivePowersEnabled]
   )
 
   const ownedByType = useMemo(
     () => ({
-      all: catalog.filter(c => ownedSet.has(c.id)).length + ownedPassiveIds.length,
-      passive: ownedPassiveIds.length,
+      all: catalog.filter(c => ownedSet.has(c.id)).length + (passivePowersEnabled ? ownedPassiveIds.length : 0),
+      passive: passivePowersEnabled ? ownedPassiveIds.length : 0,
       avatar: catalog.filter(c => c.type === 'avatar' && ownedSet.has(c.id)).length,
       background: catalog.filter(c => c.type === 'background' && ownedSet.has(c.id)).length,
       border: catalog.filter(c => c.type === 'border' && ownedSet.has(c.id)).length,
       sticker: catalog.filter(c => c.type === 'sticker' && ownedSet.has(c.id)).length,
     }),
-    [catalog, ownedSet, ownedPassiveIds.length]
+    [catalog, ownedSet, ownedPassiveIds.length, passivePowersEnabled]
   )
 
   const collectionPct =
@@ -233,10 +248,11 @@ function AvatarStoreInner() {
   }, [catalog, category, rarityFilter])
 
   const filteredPassives = useMemo(() => {
+    if (!passivePowersEnabled) return []
     if (category !== 'all' && category !== 'passive') return []
     if (rarityFilter !== 'all' && rarityFilter !== 'legendary') return []
     return [...passiveCatalog].sort((a, b) => a.sortOrder - b.sortOrder)
-  }, [passiveCatalog, category, rarityFilter])
+  }, [passiveCatalog, category, rarityFilter, passivePowersEnabled])
 
   const comboPlan = useMemo(() => {
     if (!profile) {
@@ -352,17 +368,17 @@ function AvatarStoreInner() {
   }
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const idx = CATEGORY_TABS.findIndex(t => t.id === category)
+    const idx = visibleCategoryTabs.findIndex(t => t.id === category)
     if (idx < 0) return
     let nextIdx = idx
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % CATEGORY_TABS.length
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + CATEGORY_TABS.length) % CATEGORY_TABS.length
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleCategoryTabs.length
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleCategoryTabs.length) % visibleCategoryTabs.length
     else if (e.key === 'Home') nextIdx = 0
-    else if (e.key === 'End') nextIdx = CATEGORY_TABS.length - 1
+    else if (e.key === 'End') nextIdx = visibleCategoryTabs.length - 1
     else return
 
     e.preventDefault()
-    const nextTab = CATEGORY_TABS[nextIdx]
+    const nextTab = visibleCategoryTabs[nextIdx]
     selectCategoryTab(nextTab.id)
     tabRefs.current[nextTab.id]?.focus()
   }
@@ -803,7 +819,7 @@ function AvatarStoreInner() {
             onKeyDown={handleTabKeyDown}
             className="flex items-center gap-1.5 overflow-x-auto no-scrollbar play-scroll-fade pb-1"
           >
-            {CATEGORY_TABS.map(tab => {
+            {visibleCategoryTabs.map(tab => {
               const isSelected = category === tab.id
               return (
                 <button
@@ -948,7 +964,7 @@ function AvatarStoreInner() {
                 </button>
               </div>
             ) : showGroupedSections ? (
-              CATEGORY_TABS.filter(t => t.id !== 'all').map(sec => {
+              visibleCategoryTabs.filter(t => t.id !== 'all').map(sec => {
                 if (sec.id === 'passive') {
                   if (filteredPassives.length === 0) return null
                   return (

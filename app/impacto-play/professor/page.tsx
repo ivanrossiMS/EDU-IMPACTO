@@ -40,7 +40,7 @@ import {
 import { PLAY_THEMES, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
 import type { PlayPowerEffectsConfig } from '@/lib/impacto-play/powerEffects'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import { notifyPlayHudRefresh, useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 import { resolveStudentGradeInfo } from '@/lib/impacto-play/gradeResolution'
 import { groupTurmasByAnoLetivo } from '@/lib/impacto-play/turmasGrouping'
 
@@ -251,6 +251,10 @@ function TeacherArenaStudioInner() {
   }, [])
 
   const didMountFiltersRef = useRef(false)
+
+  useImpactoPlayRefresh(() => {
+    void loadMyActiveRooms()
+  })
 
   useEffect(() => {
     void loadMeta(simFilters, 0, false)

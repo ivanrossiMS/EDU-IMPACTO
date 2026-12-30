@@ -15,6 +15,8 @@ import {
   type ParticipantGradeSource,
 } from '@/lib/impacto-play/roomBalancing'
 import { capEquippedStickers } from '@/lib/impacto-play/playConfig'
+import { resolveRoomWinners } from '@/lib/impacto-play/roomHistory'
+import type { PlayAnswerData } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -160,13 +162,63 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       !actor.isMirrorSession &&
       meRowInRoom &&
       !meRowInRoom.has_forfeit
-        ? await resolveOrRollCrateDrop({
-            sb,
-            playerId: actor.playerId,
-            source: 'arena',
-            matchId: String(room.id),
-            chancePct: cfg.rewardCrateChancePct,
-          })
+        ? await (() => {
+            const { sorted: canonicalSorted, winners, isDraw, teamSummary } = resolveRoomWinners(
+              finalPlayers,
+              room.mode
+            )
+            const activeSorted = canonicalSorted.filter(p => !p.hasForfeit)
+            const pool = activeSorted.length > 0 ? activeSorted : canonicalSorted
+            const myRank = Math.max(1, pool.findIndex(p => p.playerId === actor.playerId) + 1)
+            const totalParticipants = Math.max(1, pool.length)
+            const hasTeamOpposition =
+              room.mode === '2v2' &&
+              finalPlayers.some((p: any) => (p.team || 'A') === 'A') &&
+              finalPlayers.some((p: any) => (p.team || 'A') === 'B')
+            const iWon = hasTeamOpposition
+              ? Boolean(
+                  teamSummary?.winningTeam &&
+                    teamSummary.winningTeam !== 'draw' &&
+                    teamSummary.winningTeam === (meRowInRoom.team || 'A')
+                )
+              : Boolean(!isDraw && winners.some(w => w.playerId === actor.playerId))
+            const isMatchDraw = hasTeamOpposition ? teamSummary?.winningTeam === 'draw' : isDraw
+            const outcome = iWon
+              ? 'victory'
+              : isMatchDraw
+                ? 'draw'
+                : totalParticipants >= 3 && (myRank === 2 || (myRank === 3 && totalParticipants >= 4))
+                  ? 'podium'
+                  : 'defeat'
+            const ansArr: PlayAnswerData[] = Array.isArray(meRowInRoom.answer_data)
+              ? meRowInRoom.answer_data
+              : []
+            const correctCount = ansArr.filter(a => a.isCorrect).length
+            const totalQuestions = Math.max(1, Number(room.total_questions || ansArr.length || 5))
+            const detailedScore = Number(meRowInRoom.detailed_score || 0)
+            const teamRank = hasTeamOpposition ? (iWon || isMatchDraw ? 1 : 2) : undefined
+            return resolveOrRollCrateDrop({
+              sb,
+              playerId: actor.playerId,
+              source: 'arena',
+              matchId: String(room.id),
+              chancePct: cfg.rewardCrateChancePct,
+              evaluationInput: {
+                source: 'arena',
+                outcome,
+                correctCount,
+                totalQuestions,
+                detailedScore,
+                playerLevel: Number(myProfileTelemetry?.level || 1),
+                difficulty: String(room.difficulty || 'medium'),
+                rank: myRank,
+                totalParticipants,
+                teamBased: hasTeamOpposition,
+                teamRank,
+                totalTeams: hasTeamOpposition ? 2 : undefined,
+              },
+            })
+          })()
         : null
 
     return NextResponse.json({
@@ -196,6 +248,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       passivePowerEffects: cfg.rules.passivePowerEffects,
       myCrateEligible: arenaCrateDrop?.eligible ?? false,
       myCrateChancePct: arenaCrateDrop?.chancePct ?? cfg.rewardCrateChancePct,
+      myCrateTier: arenaCrateDrop?.tier ?? null,
+      myCrateTierWeights: arenaCrateDrop?.tierWeights ?? null,
       serverNow: new Date().toISOString(),
     })
   } catch (err: any) {

@@ -5,6 +5,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Check, Coins, FastForward, Gift, Loader2, Sparkles, X, Zap } from 'lucide-react'
 import {
   CRATE_TIER_META,
+  CRATE_TIERS_ORDER,
   RARITY_META,
   type CrateEvaluationResult,
   type CrateMatchOutcome,
@@ -15,6 +16,8 @@ import {
 import { apiFetch } from '@/lib/api/apiClient'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { notifyPlayHudRefresh, triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
+import { buildSnakeCatalog, type SnakeCatalogItem } from '@/lib/impacto-play/snake/cosmeticsMeta'
+import { SnakeCosmeticArtwork } from '@/components/impacto-play/snake/SnakeCosmeticArtwork'
 import { toast } from 'sonner'
 
 export interface RewardCrateModalProps {
@@ -108,8 +111,26 @@ const CONFETTI_PIECES = Array.from({ length: 24 }, (_, i) => {
   }
 })
 
+const SNAKE_CATALOG_MAP = new Map<string, SnakeCatalogItem>(
+  buildSnakeCatalog(0).map(item => [item.key, item])
+)
+
 function RewardVisual({ item, size = 'md' }: { item: CrateRewardItem; size?: 'sm' | 'md' | 'lg' }) {
   const iconSize = size === 'lg' ? 54 : size === 'sm' ? 28 : 36
+  if (item.snakeCategory && item.snakeItemId) {
+    const snakeItem = SNAKE_CATALOG_MAP.get(`${item.snakeCategory}:${item.snakeItemId}`)
+    if (snakeItem) {
+      return (
+        <div
+          className={`relative flex items-center justify-center overflow-hidden rounded-2xl bg-slate-950/65 border border-white/15 ${
+            size === 'lg' ? 'w-32 h-32 p-1.5' : 'w-20 h-20 p-1'
+          }`}
+        >
+          <SnakeCosmeticArtwork item={snakeItem} animated={size === 'lg'} />
+        </div>
+      )
+    }
+  }
   if (item.kind === 'xp') {
     return (
       <div className="flex flex-col items-center justify-center gap-1">
@@ -385,6 +406,31 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
 
   const handleEquipNow = async () => {
     if (equipping || equipped) return
+    if (payload?.winner.snakeCategory && payload?.winner.snakeItemId) {
+      setEquipping(true)
+      try {
+        const res = await apiFetch('/api/impacto-play/snake/customize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: payload.winner.snakeCategory,
+            itemId: payload.winner.snakeItemId,
+            autoEquip: true,
+          }),
+        })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(json?.error || 'Não foi possível equipar o item do Snake.')
+        setEquipped(true)
+        playSfx.rewardClaim()
+        notifyPlayHudRefresh()
+        toast.success(`${payload.winner.name} equipado no seu Snake!`)
+      } catch (err: any) {
+        toast.error(err?.message || 'Erro ao equipar item do Snake.')
+      } finally {
+        setEquipping(false)
+      }
+      return
+    }
     if (payload?.winner.kind === 'passive_power' && payload.winner.passivePowerId) {
       setEquipping(true)
       try {
@@ -438,6 +484,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
   const isEquipableWinner = Boolean(
     payload?.winner &&
       ((['avatar', 'sticker', 'background', 'border'].includes(payload.winner.kind) && payload.winner.catalogItemId) ||
+        (payload.winner.snakeCategory && payload.winner.snakeItemId) ||
         (payload.winner.kind === 'passive_power' && payload.winner.passivePowerId))
   )
 
@@ -474,8 +521,9 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
               </span>
               {payload?.evaluation && (
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold text-slate-300">
-                  {source === 'snake' ? 'Desempenho' : 'Precisão'} {payload.evaluation.accuracyPct}% • Força{' '}
-                  {payload.evaluation.powerScore}
+                  {payload.evaluation.positionLabel
+                    ? `${payload.evaluation.positionLabel} • Força ${payload.evaluation.powerScore}`
+                    : `${source === 'snake' ? 'Desempenho' : 'Precisão'} ${payload.evaluation.accuracyPct}% • Força ${payload.evaluation.powerScore}`}
                 </span>
               )}
             </div>
@@ -533,6 +581,35 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                         ? `${tierMeta.tagline} • ${payload.outcome === 'victory' ? 'Vitória conquistada na arena Snake!' : 'Caixa sorteada na arena Snake!'}`
                         : tierMeta.tagline}
                 </p>
+                {payload.evaluation?.tierWeights && (
+                  <div className="pt-1 flex flex-col items-center gap-1.5">
+                    {payload.evaluation.positionLabel && (
+                      <span className="text-[11px] font-black text-amber-200/95">
+                        {payload.evaluation.positionLabel}
+                      </span>
+                    )}
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {CRATE_TIERS_ORDER.map(t => {
+                        const pct = payload.evaluation.tierWeights[t] ?? 0
+                        if (pct <= 0) return null
+                        const meta = CRATE_TIER_META[t]
+                        const isRolled = payload.tier === t
+                        return (
+                          <span
+                            key={t}
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold border tabular-nums ${
+                              isRolled
+                                ? 'bg-amber-400/20 border-amber-300/70 text-white shadow-[0_0_12px_rgba(250,204,21,0.3)]'
+                                : 'bg-white/[0.04] border-white/10 text-slate-300'
+                            }`}
+                          >
+                            {meta.emoji} {meta.label.replace('Caixa ', '')} {pct}%
+                          </span>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 3D Stylized Floating Crate */}
@@ -581,7 +658,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                 <h1 id={titleId} className="text-xl sm:text-2xl font-black text-white play-display">
                   Sorteando Recompensa...
                 </h1>
-                <p className="text-xs text-slate-400">Poderes Passivos Lendários • Capivaras • Stickers • Fundos • Molduras • XP • Moedas</p>
+                <p className="text-xs text-slate-400">Poderes Passivos Lendários • Capivaras • Stickers • Snake • XP • Moedas</p>
               </div>
 
               {/* Roulette Viewport */}
@@ -727,10 +804,14 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                         <Sparkles size={16} />
                       )}
                       {equipped
-                        ? 'Ativado na Capivara!'
+                        ? payload.winner.snakeItemId
+                          ? 'Equipado no Snake!'
+                          : 'Ativado na Capivara!'
                         : payload.winner.kind === 'passive_power'
                           ? 'Ativar na Capivara'
-                          : 'Equipar Agora'}
+                          : payload.winner.snakeItemId
+                            ? 'Equipar no Snake'
+                            : 'Equipar Agora'}
                     </button>
                   )}
 

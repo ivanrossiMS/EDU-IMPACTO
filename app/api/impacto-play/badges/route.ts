@@ -97,6 +97,21 @@ export async function GET(request: Request) {
       totalWins = getTotalCompetitiveWins(profile?.duel_wins, snakeStats.wins)
     }
 
+    const snakeActivePowersCount = cfg.rules.snakePowersEnabled !== false
+      ? cfg.rules.snakeAllowedPowers.length
+      : 0
+    const snakePowerDurationSec = Math.max(
+      1,
+      Math.round(Number(cfg.rules.snakePowerDurationMs || 10_000) / 1000)
+    )
+    const snakeHasPowersGuideContent =
+      actor.isStaff ||
+      snakeActivePowersCount > 0 ||
+      (cfg.rules.snakeArenaElements?.enabled !== false &&
+        (cfg.rules.snakeArenaElements?.enabledElements?.length ?? 0) > 0) ||
+      (cfg.rules.snakeSpecialEvents?.enabled !== false &&
+        (cfg.rules.snakeSpecialEvents?.allowedEvents?.length ?? 0) > 0)
+
     return NextResponse.json(
       {
         isStaff: actor.isStaff,
@@ -106,6 +121,9 @@ export async function GET(request: Request) {
         mirrorGuardianName: actor.mirrorGuardianName || null,
         displayName: actor.displayName,
         alunoId: actor.alunoId || actor.playerId,
+        snakeActivePowersCount,
+        snakePowerDurationSec,
+        snakeHasPowersGuideContent,
         ...counts,
         ...(includeHud ? { profile, levelProgress, totalWins } : {}),
       },

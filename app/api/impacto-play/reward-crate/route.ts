@@ -3,14 +3,22 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { awardPlayProgress, ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { ensurePlayAvatarCatalogSeeded } from '@/lib/impacto-play/avatarCatalogSeed'
 import {
+  applyRolledTier,
   buildRouletteStrip,
   CRATE_TIER_META,
+  CRATE_TIERS_ORDER,
   evaluateCrateTier,
   rollCrateReward,
+  type CrateEvaluationInput,
   type CrateMatchOutcome,
   type CrateSourceMode,
+  type CrateTier,
 } from '@/lib/impacto-play/rewardCrate'
-import { makeCrateClaimKey, resolveOrRollCrateDrop } from '@/lib/impacto-play/rewardCrateServer'
+import {
+  makeCrateClaimKey,
+  resolveOrRollCrateDrop,
+  rollServerCrateTier,
+} from '@/lib/impacto-play/rewardCrateServer'
 import { resolveRoomWinners } from '@/lib/impacto-play/roomHistory'
 import { PASSIVE_POWERS_LIST } from '@/lib/impacto-play/passivePowers'
 import { getPassivePowerDynamicCopy } from '@/lib/impacto-play/powerEffects'
@@ -21,6 +29,7 @@ import {
 } from '@/lib/impacto-play/passivePowersServer'
 import { getCrateRewardMultipliers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { loadSnakeCosmeticsSafe } from '@/lib/impacto-play/snake/snakeStatsServer'
 import type { PlayAnswerData } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -175,20 +184,14 @@ export async function POST(request: Request) {
     let totalQuestions = 5
     let detailedScore = 0
     let difficulty = 'medium'
+    let rank: number | undefined
+    let totalParticipants: number | undefined
+    let teamBased: boolean | undefined
+    let teamRank: number | undefined
+    let totalTeams: number | undefined
     let pirateMatchMode: 'solo' | 'duel' | 'arena' | undefined
-    let snakeStats:
-      | {
-          mode?: string
-          finalRank?: number
-          isWinner?: boolean
-          maxMass?: number
-          eliminations?: number
-          bonusGemsEaten?: number
-          megaCoresEaten?: number
-          durationSeconds?: number
-          finalScore?: number
-        }
-      | undefined
+    let preRolledTier: CrateTier | null = null
+    let snakeStats: CrateEvaluationInput['snakeStats']
 
     if (source === 'snake') {
       const receiptKey = `play_snake_match_receipt:${actor.playerId}:${matchId}`
@@ -241,29 +244,18 @@ export async function POST(request: Request) {
       }
 
       const isWinner = Boolean(resolved.isWinner ?? resolved.is_winner)
-      if (receipt && receipt.crateEligible === false) {
-        return NextResponse.json(
-          { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${cfg.rewardCrateChancePct}% de chance).` },
-          { status: 403 }
-        )
-      }
-      if (!receipt || typeof receipt.crateEligible !== 'boolean') {
-        const drop = await resolveOrRollCrateDrop({
-          sb,
-          playerId: actor.playerId,
-          source: 'snake',
-          matchId,
-          chancePct: cfg.rewardCrateChancePct,
-        })
-        if (!drop.eligible) {
-          return NextResponse.json(
-            { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).` },
-            { status: 403 }
-          )
-        }
-      }
-
+      const isDraw = Boolean(resolved.isDraw ?? resolved.is_draw) && !isWinner
+      const snakeMode = String(resolved.mode || 'arena_global')
       const finalRank = Math.max(1, Number(resolved.finalRank ?? resolved.final_rank ?? 1))
+      const isTeamSnake = snakeMode === 'batalha_turmas' || snakeMode === 'equipes'
+      const resolvedTotalParticipants = Math.max(
+        finalRank,
+        Number(resolved.totalParticipants ?? resolved.total_participants ?? (snakeMode === 'duelo_1v1' ? 2 : 10))
+      )
+      const resolvedTeamRank =
+        typeof resolved.teamRank === 'number' && resolved.teamRank >= 1 ? resolved.teamRank : undefined
+      const resolvedTotalTeams =
+        typeof resolved.totalTeams === 'number' && resolved.totalTeams >= 2 ? resolved.totalTeams : undefined
       const maxMass = Math.max(40, Number(resolved.maxMass ?? resolved.max_mass ?? 160))
       const eliminations = Math.max(0, Number(resolved.eliminations ?? 0))
       const bonusGemsEaten = Math.max(0, Number(resolved.bonusGemsEaten ?? resolved.bonus_gems_eaten ?? 0))
@@ -271,20 +263,79 @@ export async function POST(request: Request) {
       const durationSeconds = Math.max(10, Number(resolved.durationSeconds ?? resolved.duration_seconds ?? 60))
       const finalScore = Math.max(0, Number(resolved.finalScore ?? resolved.final_score ?? maxMass))
 
-      outcome = isWinner ? 'victory' : finalRank <= 3 ? 'podium' : 'defeat'
+      const effPos = isTeamSnake && resolvedTeamRank ? resolvedTeamRank : finalRank
+      const effPool = isTeamSnake && resolvedTotalTeams ? resolvedTotalTeams : resolvedTotalParticipants
+      outcome = isWinner
+        ? 'victory'
+        : isDraw
+          ? 'draw'
+          : effPool >= 3 && (effPos === 2 || (effPos === 3 && effPool >= 4))
+            ? 'podium'
+            : 'defeat'
       correctCount = 1
       totalQuestions = 1
       detailedScore = finalScore
+      rank = finalRank
+      totalParticipants = resolvedTotalParticipants
+      teamBased = isTeamSnake
+      teamRank = resolvedTeamRank
+      totalTeams = resolvedTotalTeams
       snakeStats = {
-        mode: String(resolved.mode || 'arena_global'),
+        mode: snakeMode,
         finalRank,
+        totalParticipants: resolvedTotalParticipants,
+        teamRank: resolvedTeamRank,
+        totalTeams: resolvedTotalTeams,
         isWinner,
+        isDraw,
         maxMass,
         eliminations,
         bonusGemsEaten,
         megaCoresEaten,
         durationSeconds,
         finalScore,
+      }
+
+      if (receipt && receipt.crateEligible === false) {
+        return NextResponse.json(
+          { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${cfg.rewardCrateChancePct}% de chance).` },
+          { status: 403 }
+        )
+      }
+
+      if (receipt && typeof receipt.crateTier === 'string' && (CRATE_TIERS_ORDER as string[]).includes(receipt.crateTier)) {
+        preRolledTier = receipt.crateTier as CrateTier
+      }
+
+      if (!receipt || typeof receipt.crateEligible !== 'boolean' || !preRolledTier) {
+        const drop = await resolveOrRollCrateDrop({
+          sb,
+          playerId: actor.playerId,
+          source: 'snake',
+          matchId,
+          chancePct: cfg.rewardCrateChancePct,
+          evaluationInput: {
+            source: 'snake',
+            outcome,
+            correctCount,
+            totalQuestions,
+            detailedScore,
+            playerLevel: Number(profile.level || 1),
+            rank,
+            totalParticipants,
+            teamBased,
+            teamRank,
+            totalTeams,
+            snakeStats,
+          },
+        })
+        if (!drop.eligible) {
+          return NextResponse.json(
+            { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).` },
+            { status: 403 }
+          )
+        }
+        if (drop.tier) preRolledTier = drop.tier
       }
     } else if (source === 'pirate') {
       const unlocked = await hasPirateTreasureUnlock(sb, actor.playerId, matchId)
@@ -381,22 +432,6 @@ export async function POST(request: Request) {
         isChallenger ? duel.challenger_detailed_score || 0 : duel.challenged_detailed_score || 0
       )
 
-      const drop = await resolveOrRollCrateDrop({
-        sb,
-        playerId: actor.playerId,
-        source,
-        matchId,
-        chancePct: cfg.rewardCrateChancePct,
-      })
-      if (!drop.eligible) {
-        return NextResponse.json(
-          {
-            error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).`,
-          },
-          { status: 403 }
-        )
-      }
-
       if (source === 'solo') {
         outcome = 'solo'
       } else {
@@ -406,7 +441,37 @@ export async function POST(request: Request) {
             : duel.winner_id === 'draw'
               ? 'draw'
               : 'defeat'
+        rank = outcome === 'defeat' ? 2 : 1
+        totalParticipants = 2
       }
+
+      const drop = await resolveOrRollCrateDrop({
+        sb,
+        playerId: actor.playerId,
+        source,
+        matchId,
+        chancePct: cfg.rewardCrateChancePct,
+        evaluationInput: {
+          source,
+          outcome,
+          correctCount,
+          totalQuestions,
+          detailedScore,
+          playerLevel: Number(profile.level || 1),
+          difficulty,
+          rank,
+          totalParticipants,
+        },
+      })
+      if (!drop.eligible) {
+        return NextResponse.json(
+          {
+            error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).`,
+          },
+          { status: 403 }
+        )
+      }
+      if (drop.tier) preRolledTier = drop.tier
     } else {
       // arena (1v1, 2v2, classroom)
       const [{ data: room }, { data: players }] = await Promise.all([
@@ -437,23 +502,12 @@ export async function POST(request: Request) {
         )
       }
 
-      const drop = await resolveOrRollCrateDrop({
-        sb,
-        playerId: actor.playerId,
-        source: 'arena',
-        matchId,
-        chancePct: cfg.rewardCrateChancePct,
-      })
-      if (!drop.eligible) {
-        return NextResponse.json(
-          {
-            error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).`,
-          },
-          { status: 403 }
-        )
-      }
-
-      const { winners, isDraw, teamSummary } = resolveRoomWinners(sorted, room.mode)
+      const { sorted: canonicalSorted, winners, isDraw, teamSummary } = resolveRoomWinners(
+        sorted,
+        room.mode
+      )
+      const activePool = canonicalSorted.filter(p => !p.hasForfeit)
+      const rankPool = activePool.length > 0 ? activePool : canonicalSorted
       const hasTeamOpposition =
         room.mode === '2v2' &&
         sorted.some((p: any) => (p.team || 'A') === 'A') &&
@@ -467,7 +521,8 @@ export async function POST(request: Request) {
           )
         : Boolean(!isDraw && winners.some(w => w.playerId === actor.playerId))
       const isMatchDraw = hasTeamOpposition ? teamSummary?.winningTeam === 'draw' : isDraw
-      const myRank = sorted.findIndex((p: any) => p.player_id === actor.playerId) + 1
+      const myRank = Math.max(1, rankPool.findIndex(p => p.playerId === actor.playerId) + 1)
+      const activeCount = Math.max(1, rankPool.length)
 
       const ansArr: PlayAnswerData[] = Array.isArray(meRow.answer_data) ? meRow.answer_data : []
       correctCount = ansArr.filter(a => a.isCorrect).length
@@ -478,24 +533,71 @@ export async function POST(request: Request) {
         ? 'victory'
         : isMatchDraw
           ? 'draw'
-          : myRank >= 1 && myRank <= 3 && sorted.length >= 3
+          : activeCount >= 3 && (myRank === 2 || (myRank === 3 && activeCount >= 4))
             ? 'podium'
             : 'defeat'
+      rank = myRank
+      totalParticipants = activeCount
+      teamBased = hasTeamOpposition
+      teamRank = hasTeamOpposition ? (iWon || isMatchDraw ? 1 : 2) : undefined
+      totalTeams = hasTeamOpposition ? 2 : undefined
+
+      const drop = await resolveOrRollCrateDrop({
+        sb,
+        playerId: actor.playerId,
+        source: 'arena',
+        matchId,
+        chancePct: cfg.rewardCrateChancePct,
+        evaluationInput: {
+          source: 'arena',
+          outcome,
+          correctCount,
+          totalQuestions,
+          detailedScore,
+          playerLevel: Number(profile.level || 1),
+          difficulty,
+          rank,
+          totalParticipants,
+          teamBased,
+          teamRank,
+          totalTeams,
+        },
+      })
+      if (!drop.eligible) {
+        return NextResponse.json(
+          {
+            error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).`,
+          },
+          { status: 403 }
+        )
+      }
+      if (drop.tier) preRolledTier = drop.tier
     }
 
-    const [{ data: catalog }, { data: ownedRows }] = await Promise.all([
-      sb
-        .from('play_avatar_catalog')
-        .select('id, name, type, rarity, asset_url, is_active')
-        .eq('is_active', true),
-      sb.from('play_student_avatars').select('catalog_item_id').eq('player_id', actor.playerId),
+    const includeAvatarItems = cfg.rewardCrateIncludeAvatarItems !== false
+    const includeSnakeItems = cfg.rewardCrateIncludeSnakeItems !== false
+
+    const [{ data: catalog }, { data: ownedRows }, snakeState] = await Promise.all([
+      includeAvatarItems
+        ? sb
+            .from('play_avatar_catalog')
+            .select('id, name, type, rarity, asset_url, is_active')
+            .eq('is_active', true)
+        : Promise.resolve({ data: [] as any[] }),
+      includeAvatarItems
+        ? sb.from('play_student_avatars').select('catalog_item_id').eq('player_id', actor.playerId)
+        : Promise.resolve({ data: [] as any[] }),
+      includeSnakeItems
+        ? loadSnakeCosmeticsSafe(sb, actor.playerId, profile)
+        : Promise.resolve({ cosmetics: null, unlockedCosmetics: [] as string[] }),
     ])
 
     const ownedSet = new Set<string>((ownedRows || []).map((r: any) => String(r.catalog_item_id)))
+    const ownedSnakeSet = new Set<string>((snakeState?.unlockedCosmetics || []).map(String))
     const ownedPassiveSet = new Set<string>(passiveData.ownedPassiveIds)
     const passivePowersEnabled = cfg.rules.passivePowersEnabled !== false
     const crateMultipliers = getCrateRewardMultipliers(cfg, source)
-    const evaluation = evaluateCrateTier({
+    const evaluationInput: CrateEvaluationInput = {
       source,
       outcome,
       correctCount,
@@ -503,9 +605,22 @@ export async function POST(request: Request) {
       detailedScore,
       playerLevel: Number(profile.level || 1),
       difficulty,
+      rank,
+      totalParticipants,
+      teamBased,
+      teamRank,
+      totalTeams,
       pirateMatchMode,
       snakeStats,
-    })
+    }
+    const baseEvaluation = evaluateCrateTier(evaluationInput)
+    const rolledTier = preRolledTier || rollServerCrateTier(evaluationInput).tier
+    const evaluation = applyRolledTier(
+      baseEvaluation,
+      rolledTier,
+      Number(profile.level || 1),
+      outcome
+    )
 
     const effectivePassiveCatalog = PASSIVE_POWERS_LIST.map(p => {
       const dynamicCopy = getPassivePowerDynamicCopy(p.id, cfg.rules.passivePowerEffects)
@@ -517,6 +632,9 @@ export async function POST(request: Request) {
       source,
       catalog: (catalog || []) as any[],
       ownedItemIds: ownedSet,
+      includeAvatarItems,
+      includeSnakeItems,
+      ownedSnakeItemIds: ownedSnakeSet,
       passiveCatalog: effectivePassiveCatalog,
       ownedPassiveIds: ownedPassiveSet,
       passivePowersEnabled,
@@ -529,6 +647,8 @@ export async function POST(request: Request) {
       evaluation,
       source,
       catalog: (catalog || []) as any[],
+      includeAvatarItems,
+      includeSnakeItems,
       passiveCatalog: effectivePassiveCatalog,
       passivePowersEnabled,
       xpMultiplier: crateMultipliers.xpMultiplier,
@@ -602,6 +722,29 @@ export async function POST(request: Request) {
       }
     } else if (winner.kind === 'passive_power' && winner.passivePowerId) {
       await grantPlayerPassivePower(sb, actor.playerId, winner.passivePowerId)
+    } else if (winner.snakeItemId) {
+      const latestSnakeState = await loadSnakeCosmeticsSafe(sb, actor.playerId, profile)
+      const nextUnlocked = Array.from(
+        new Set([...latestSnakeState.unlockedCosmetics, winner.snakeItemId])
+      )
+      await sb
+        .from('play_profiles')
+        .update({
+          snake_unlocked_cosmetics: nextUnlocked,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('player_id', actor.playerId)
+
+      await sb.from('configuracoes').upsert(
+        {
+          chave: `snake_cosmetics_${actor.playerId}`,
+          valor: JSON.stringify({
+            cosmetics: latestSnakeState.cosmetics,
+            unlockedCosmetics: nextUnlocked,
+          }),
+        },
+        { onConflict: 'chave' }
+      )
     } else if (winner.catalogItemId) {
       await sb.from('play_student_avatars').upsert(
         {

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -31,25 +31,22 @@ import {
   type SnakeTeamStanding,
 } from '@/lib/impacto-play/snake/types'
 import {
+  formatSnakeShortName,
+  resolveSnakeShortNames,
+} from '@/lib/impacto-play/snake/nameFormat'
+import {
   drawCustomParticleShape,
   drawUltraModernSnake,
   getTrailParticleSpec,
 } from '@/lib/impacto-play/snake/renderer'
 import type { SnakeTrailParticleShape } from '@/lib/impacto-play/snake/physics'
+import type { SnakeFinalLeaderboardEntry } from '@/lib/impacto-play/snake/leaderboard'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber } from '@/components/impacto-play/DuelResultCinematic'
 import { cn } from '@/lib/utils'
 
-export interface SnakeFinalLeaderboardEntry {
-  id: string
-  name: string
-  level: number
-  mass: number
-  kills: number
-  isLocal: boolean
-  color: string
-}
+export type { SnakeFinalLeaderboardEntry }
 
 interface SnakeMatchFinishCinematicProps {
   open: boolean
@@ -446,6 +443,10 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
   const hat = SNAKE_HATS.find(h => h.id === cosmetics.hatId) || SNAKE_HATS[0]
   const trail = SNAKE_TRAILS.find(t => t.id === cosmetics.trailId) || SNAKE_TRAILS[0]
   const rarityMeta = RARITY_BADGE_META[skin.rarity] || RARITY_BADGE_META.common
+  const finalLeaderboardShortNames = useMemo(
+    () => resolveSnakeShortNames(finalLeaderboard, 18),
+    [finalLeaderboard]
+  )
 
   useEffect(() => {
     const dlg = dialogRef.current
@@ -808,8 +809,9 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
                     <span className="rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 px-2 py-0.5 motion-safe:animate-pulse">
                       ✨ XP
                     </span>
-                    <span className="rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 px-2 py-0.5 motion-safe:animate-pulse">
-                      🪙 Moedas
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 px-2 py-0.5 motion-safe:animate-pulse">
+                      <Coins size={11} aria-hidden="true" />
+                      <span>Moedas</span>
                     </span>
                     <span className="rounded-full bg-fuchsia-500/15 border border-fuchsia-400/35 text-fuchsia-200 px-2 py-0.5 motion-safe:animate-pulse">
                       🎁 Caixa
@@ -872,8 +874,9 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
                     <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-200 truncate">
                       Moedas Ganhas
                     </div>
-                    <div className="text-lg sm:text-2xl font-black text-amber-300 tabular-nums leading-tight">
-                      +<AnimatedNumber to={coinsAwarded} /> 🪙
+                    <div className="text-lg sm:text-2xl font-black text-amber-300 tabular-nums leading-tight flex items-center gap-1.5">
+                      <span>+<AnimatedNumber to={coinsAwarded} /></span>
+                      <Coins size={18} className="sm:w-5 sm:h-5 text-amber-300 shrink-0" aria-hidden="true" />
                     </div>
                   </div>
                 </div>
@@ -1106,43 +1109,90 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
                 </div>
               )}
 
-              <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center justify-between">
+              <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5">
                   <Trophy size={12} className="text-amber-300" aria-hidden="true" /> Placar Final da Arena
                 </span>
-                <span className="text-slate-500">Top {Math.max(1, finalLeaderboard.length)}</span>
+                <span className="text-slate-400 tabular-nums">
+                  {finalLeaderboard.length > 5 ? 'Role • ' : ''}
+                  {finalLeaderboard.length}{' '}
+                  {finalLeaderboard.length === 1 ? 'participante' : 'participantes'}
+                </span>
               </div>
 
-              <div className="space-y-1.5">
+              <div
+                role="list"
+                aria-label="Classificação completa dos participantes"
+                className="max-h-[240px] sm:max-h-[276px] overflow-y-auto play-snake-scroll touch-pan-y space-y-1.5 pr-1"
+              >
                 {finalLeaderboard.length === 0 ? (
                   <div className="rounded-xl bg-slate-950/55 px-3 py-4 text-center text-xs text-slate-400">
                     Classificação final registrada.
                   </div>
                 ) : (
-                  finalLeaderboard.slice(0, 5).map((entry, idx) => (
-                    <div
-                      key={entry.id}
-                      className={cn(
-                        'flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-xs border',
-                        entry.isLocal
-                          ? 'bg-cyan-500/18 border-cyan-400/50 text-white font-black'
-                          : 'bg-slate-950/55 border-white/8 text-slate-200'
-                      )}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-5 text-center font-black shrink-0">
-                          {idx === 0 ? '👑' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`}
-                        </span>
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: entry.color }} />
-                        <span className="truncate">{entry.name}</span>
-                        <span className="text-[10px] font-bold text-amber-300/90 shrink-0">Nv.{entry.level}</span>
+                  finalLeaderboard.map((entry, idx) => {
+                    const isSurvival = modeMeta.id === 'sobrevivencia'
+                    const isEliminated = isSurvival && entry.alive === false
+                    const resolvedEntry = finalLeaderboardShortNames.get(entry.id)
+                    const shortEntryName =
+                      resolvedEntry?.shortName ?? formatSnakeShortName(entry.name, { maxLength: 18 })
+                    const isBotEntry = resolvedEntry?.isBot ?? Boolean(entry.isBot)
+                    return (
+                      <div
+                        key={entry.id}
+                        role="listitem"
+                        className={cn(
+                          'flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-xs border transition-colors',
+                          entry.isLocal
+                            ? 'bg-cyan-500/18 border-cyan-400/50 text-white font-black'
+                            : isEliminated
+                              ? 'bg-slate-950/40 border-rose-500/20 text-slate-300'
+                              : 'bg-slate-950/55 border-white/8 text-slate-200'
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+                          <span className="w-6 text-center font-black shrink-0 tabular-nums">
+                            {idx === 0 ? '👑' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`}
+                          </span>
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: entry.color }} />
+                          <span title={entry.name} className="truncate">
+                            {shortEntryName}
+                          </span>
+                          {isBotEntry && (
+                            <span
+                              aria-label="Bot"
+                              className="shrink-0 rounded bg-slate-800/95 border border-white/12 px-1 py-[1px] text-[8px] font-black uppercase tracking-wider text-slate-300 leading-none"
+                            >
+                              BOT
+                            </span>
+                          )}
+                          <span className="text-[10px] font-bold text-amber-300/90 shrink-0 tabular-nums">
+                            Nv.{entry.level}
+                          </span>
+                          {isSurvival && entry.alive === false && (
+                            <span className="rounded-md bg-rose-500/20 border border-rose-400/35 px-1.5 py-0.5 text-[9px] font-black text-rose-200 shrink-0 leading-none">
+                              {entry.leftMatch ? 'Morto • Saiu' : 'Eliminado'}
+                            </span>
+                          )}
+                          {isSurvival && entry.alive === true && (
+                            <span className="rounded-md bg-emerald-500/18 border border-emerald-400/35 px-1.5 py-0.5 text-[9px] font-black text-emerald-200 shrink-0 leading-none">
+                              Vivo
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 tabular-nums text-[11px]">
+                          <span className="text-rose-300 font-bold">{entry.kills}⚔</span>
+                          {modeMeta.id === 'contra_tempo' && typeof entry.score === 'number' ? (
+                            <span className="font-black text-cyan-200" title={`Massa: ${entry.mass.toLocaleString('pt-BR')}`}>
+                              {entry.score.toLocaleString('pt-BR')} pts
+                            </span>
+                          ) : (
+                            <span className="font-black text-cyan-200">{entry.mass.toLocaleString('pt-BR')}</span>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2.5 shrink-0 tabular-nums text-[11px]">
-                        <span className="text-rose-300 font-bold">{entry.kills}⚔</span>
-                        <span className="font-black text-cyan-200">{entry.mass.toLocaleString('pt-BR')}</span>
-                      </div>
-                    </div>
-                  ))
+                    )
+                  })
                 )}
               </div>
             </div>

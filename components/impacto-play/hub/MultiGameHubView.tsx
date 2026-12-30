@@ -53,6 +53,8 @@ interface MultiGameHubViewProps {
   unlockedSnakeCosmeticsCount?: number
   openQuizRoomsCount?: number
   snakeEnabled?: boolean
+  snakeModesCount?: number
+  snakePowersCount?: number
   activeEvent?: any
   claimingMissionId: string | null
   claimingAllMissions: boolean
@@ -75,6 +77,8 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
   unlockedSnakeCosmeticsCount = 6,
   openQuizRoomsCount = 0,
   snakeEnabled = true,
+  snakeModesCount = 7,
+  snakePowersCount = 19,
   activeEvent,
   claimingMissionId,
   claimingAllMissions,
@@ -426,7 +430,10 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
                   </span>
                 ) : (
                   <span className="hidden sm:inline-flex rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[10px] font-black text-cyan-200">
-                    7 Modos · 19 Poderes
+                    {snakeModesCount} {snakeModesCount === 1 ? 'Modo' : 'Modos'}
+                    {snakePowersCount > 0
+                      ? ` · ${snakePowersCount} ${snakePowersCount === 1 ? 'Poder' : 'Poderes'}`
+                      : ''}
                   </span>
                 )}
               </div>

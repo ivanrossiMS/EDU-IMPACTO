@@ -386,6 +386,118 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                       )
                     })}
                   </div>
+
+                  {/* Itens Elegíveis nas Caixas de Recompensa */}
+                  <div className="pt-3 border-t border-white/10 space-y-2.5">
+                    <div className="text-xs font-black text-slate-200">
+                      Itens Elegíveis nas Caixas de Recompensa
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="flex items-start gap-3 p-3 rounded-xl bg-slate-950/60 border border-white/10 hover:border-amber-400/35 cursor-pointer transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={config.rewardCrateIncludeAvatarItems !== false}
+                          onChange={e =>
+                            onChange(prev => ({
+                              ...prev,
+                              rewardCrateIncludeAvatarItems: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 h-4 w-4 accent-amber-400 rounded cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white">
+                            🦫 Itens dos Avatares
+                          </div>
+                          <p className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                            Inclui Capivaras, figurinhas, fundos de perfil e molduras nos sorteios.
+                          </p>
+                        </div>
+                      </label>
+
+                      <label className="flex items-start gap-3 p-3 rounded-xl bg-slate-950/60 border border-white/10 hover:border-emerald-400/35 cursor-pointer transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={config.rewardCrateIncludeSnakeItems !== false}
+                          onChange={e =>
+                            onChange(prev => ({
+                              ...prev,
+                              rewardCrateIncludeSnakeItems: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 h-4 w-4 accent-emerald-400 rounded cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white">
+                            🐍 Personalização do Snake
+                          </div>
+                          <p className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                            Inclui Skins 3D, cabeças, acessórios e rastros turbo do IMPACTO - Snake.
+                          </p>
+                        </div>
+                      </label>
+                    </div>
+
+                    {config.rewardCrateIncludeAvatarItems === false &&
+                      config.rewardCrateIncludeSnakeItems === false && (
+                        <p className="text-[11px] font-semibold text-amber-300/90">
+                          Com ambos desativados, as caixas entregarão apenas XP, Moedas e Poderes Passivos.
+                        </p>
+                      )}
+                  </div>
+
+                  {/* Calibração Automática de Qualidade por Posição */}
+                  <div className="pt-3 border-t border-white/10 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-black text-slate-200">
+                        Calibração de Qualidade por Posição (Todos os Jogos)
+                      </div>
+                      <span className="text-[10px] font-bold text-amber-200/85">
+                        Vitórias aumentam taxas de Ouro &amp; Diamante; posições abaixo reduzem gradualmente
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px]">
+                      {[
+                        {
+                          title: '🏆 1º Lugar / Vitória (Quiz & Snake)',
+                          rates: '💎 até 55% • 🥇 34–45% • 🥈 9–36% • 📦 0%',
+                          cls: 'border-amber-400/35 bg-amber-500/10 text-amber-100',
+                        },
+                        {
+                          title: '🤝 Empate no Topo',
+                          rates: '💎 7–18% • 🥇 23–36% • 🥈 34–42% • 🥉 12–25%',
+                          cls: 'border-cyan-400/30 bg-cyan-500/10 text-cyan-100',
+                        },
+                        {
+                          title: '🥈 2º Lugar (Salas & Snake ≥3)',
+                          rates: '💎 5–11% • 🥇 21–31% • 🥈 40–43% • 🥉 16–26%',
+                          cls: 'border-sky-400/30 bg-sky-500/10 text-sky-100',
+                        },
+                        {
+                          title: '🥉 3º Lugar / Top 50%',
+                          rates: '💎 0–2% • 🥇 2–10% • 🥈 14–34% • 🥉 38–42%',
+                          cls: 'border-orange-400/25 bg-orange-500/10 text-orange-100',
+                        },
+                        {
+                          title: '📉 Últimas Posições / Derrota 1v1',
+                          rates: '📦 42–84% • 🥉 16–42% • 🥇 0–2% (0% c/ 0 acertos)',
+                          cls: 'border-white/10 bg-slate-950/60 text-slate-300',
+                        },
+                        {
+                          title: '⚡ Treino Solo & 🏴‍☠️ Baú Pirata',
+                          rates: 'Solo: até 🥈 Prata (84%) • Pirata: até 💎 33%',
+                          cls: 'border-violet-400/25 bg-violet-500/10 text-violet-100',
+                        },
+                      ].map(row => (
+                        <div key={row.title} className={`rounded-xl border px-3 py-2 space-y-0.5 ${row.cls}`}>
+                          <div className="font-black text-[11px] leading-tight">{row.title}</div>
+                          <div className="text-[10px] opacity-85 font-semibold tabular-nums">{row.rates}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )
             })()}
@@ -983,6 +1095,18 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                 <span className="text-slate-300">Sorteio em qualquer partida:</span>
                 <span className="text-xs font-black text-white tabular-nums">
                   {config.rewardCrateChancePct ?? DEFAULT_CRATE_DROP_CHANCE_PCT}%
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300">Itens de Avatar:</span>
+                <span className={`text-xs font-black ${config.rewardCrateIncludeAvatarItems !== false ? 'text-emerald-300' : 'text-slate-400'}`}>
+                  {config.rewardCrateIncludeAvatarItems !== false ? 'Incluídos' : 'Ocultos'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300">Personalização Snake:</span>
+                <span className={`text-xs font-black ${config.rewardCrateIncludeSnakeItems !== false ? 'text-emerald-300' : 'text-slate-400'}`}>
+                  {config.rewardCrateIncludeSnakeItems !== false ? 'Incluída' : 'Oculta'}
                 </span>
               </div>
               <div className="text-[11px] text-slate-400">

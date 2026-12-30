@@ -19,8 +19,24 @@ import {
   normalizeSnakeBotDifficulty,
   type SnakeBotDifficulty,
   type SnakeGameMode,
+  type SnakeMovementSpeedConfig,
   type SnakePowerId,
 } from './snake/types'
+import {
+  createDefaultSnakeMovementSpeeds,
+  normalizeSnakeMovementSpeeds,
+} from './snake/physics'
+import {
+  createDefaultSnakeArenaElements,
+  createDefaultSnakePowerEffects,
+  createDefaultSnakeSpecialEvents,
+  normalizeSnakeArenaElements,
+  normalizeSnakePowerEffects,
+  normalizeSnakeSpecialEvents,
+  type SnakeArenaElementsConfig,
+  type SnakePowerEffectsConfig,
+  type SnakeSpecialEventsConfig,
+} from './snake/snakeArenaConfig'
 
 export type PlayRewardSource = 'solo' | 'duels' | 'live' | 'snake' | 'missions' | 'achievements' | 'streak'
 
@@ -130,6 +146,10 @@ export interface PlayGameplayRulesConfig {
   snakeDefaultStartingMass: 160 | 320 | 550
   snakeMinesEnabledByDefault: boolean
   snakeWeathersEnabled: boolean
+  snakeMovementSpeeds: SnakeMovementSpeedConfig
+  snakePowerEffects: SnakePowerEffectsConfig
+  snakeArenaElements: SnakeArenaElementsConfig
+  snakeSpecialEvents: SnakeSpecialEventsConfig
   snakeShopEnabled: boolean
   snakeShopPriceAdjustPct: number
   avatarShopEnabled: boolean
@@ -412,6 +432,8 @@ export interface ImpactoPlayConfig {
   classroomPodium3rdPct: number
   forfeitXp: number
   rewardCrateChancePct: number
+  rewardCrateIncludeAvatarItems: boolean
+  rewardCrateIncludeSnakeItems: boolean
   event: PlayBoostEventConfig
   rules: PlayGameplayRulesConfig
   push: PlayPushConfig
@@ -467,6 +489,8 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
     classroomPodium3rdPct: 55,
     forfeitXp: 10,
     rewardCrateChancePct: DEFAULT_CRATE_DROP_CHANCE_PCT,
+    rewardCrateIncludeAvatarItems: true,
+    rewardCrateIncludeSnakeItems: true,
     event: {
       enabled: false,
       name: 'Semana Turbo de Estudos',
@@ -495,6 +519,10 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       snakeDefaultStartingMass: 160,
       snakeMinesEnabledByDefault: true,
       snakeWeathersEnabled: true,
+      snakeMovementSpeeds: createDefaultSnakeMovementSpeeds(),
+      snakePowerEffects: createDefaultSnakePowerEffects(),
+      snakeArenaElements: createDefaultSnakeArenaElements(),
+      snakeSpecialEvents: createDefaultSnakeSpecialEvents(),
       snakeShopEnabled: true,
       snakeShopPriceAdjustPct: 0,
       avatarShopEnabled: true,
@@ -705,6 +733,26 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
     }
   }
 
+  const snakePowerDurationMs = clampInt(
+    rawRules.snakePowerDurationMs,
+    MIN_SNAKE_POWER_DURATION_MS,
+    MAX_SNAKE_POWER_DURATION_MS,
+    def.rules.snakePowerDurationMs
+  )
+  const snakePowerEffects = normalizeSnakePowerEffects(
+    rawRules.snakePowerEffects,
+    snakePowerDurationMs
+  )
+  const snakeArenaElements = normalizeSnakeArenaElements(
+    rawRules.snakeArenaElements,
+    typeof rawRules.snakeWeathersEnabled === 'boolean' ? rawRules.snakeWeathersEnabled : undefined
+  )
+  const snakeWeathersEnabled =
+    Array.isArray((rawRules.snakeArenaElements as any)?.enabledElements)
+      ? snakeArenaElements.enabled && snakeArenaElements.enabledElements.includes('cosmic_weathers')
+      : rawRules.snakeWeathersEnabled !== false
+  const snakeSpecialEvents = normalizeSnakeSpecialEvents(rawRules.snakeSpecialEvents)
+
   const rawPush = src.push && typeof src.push === 'object' ? src.push : {}
 
   return {
@@ -734,6 +782,14 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       MAX_CRATE_DROP_CHANCE_PCT,
       def.rewardCrateChancePct
     ),
+    rewardCrateIncludeAvatarItems:
+      typeof src.rewardCrateIncludeAvatarItems === 'boolean'
+        ? src.rewardCrateIncludeAvatarItems
+        : def.rewardCrateIncludeAvatarItems,
+    rewardCrateIncludeSnakeItems:
+      typeof src.rewardCrateIncludeSnakeItems === 'boolean'
+        ? src.rewardCrateIncludeSnakeItems
+        : def.rewardCrateIncludeSnakeItems,
     event: {
       enabled: Boolean(rawEvent.enabled),
       name: String(rawEvent.name ?? def.event.name).trim().slice(0, 60) || def.event.name,
@@ -759,12 +815,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       snakeAllowedModes: snakeAllowedModesRaw,
       snakePowersEnabled: rawRules.snakePowersEnabled !== false,
       snakeAllowedPowers: snakeAllowedPowersRaw,
-      snakePowerDurationMs: clampInt(
-        rawRules.snakePowerDurationMs,
-        MIN_SNAKE_POWER_DURATION_MS,
-        MAX_SNAKE_POWER_DURATION_MS,
-        def.rules.snakePowerDurationMs
-      ),
+      snakePowerDurationMs,
       snakePowerBannerDurationMs: clampInt(
         rawRules.snakePowerBannerDurationMs,
         MIN_SNAKE_BANNER_DURATION_MS,
@@ -781,7 +832,11 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       snakeDefaultDurationSec,
       snakeDefaultStartingMass,
       snakeMinesEnabledByDefault: rawRules.snakeMinesEnabledByDefault !== false,
-      snakeWeathersEnabled: rawRules.snakeWeathersEnabled !== false,
+      snakeWeathersEnabled,
+      snakeMovementSpeeds: normalizeSnakeMovementSpeeds(rawRules.snakeMovementSpeeds),
+      snakePowerEffects,
+      snakeArenaElements,
+      snakeSpecialEvents,
       snakeShopEnabled: rawRules.snakeShopEnabled !== false,
       snakeShopPriceAdjustPct: clampInt(
         rawRules.snakeShopPriceAdjustPct,
@@ -1032,10 +1087,10 @@ export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = D
   const streakMult = getEffectiveRewardMultipliers(config, 'streak', nowMs)
 
   // Amostra realista do IMPACTO - Snake (partida de 2 min, 900 massa, 3 abates, 2 gemas, 1 mega núcleo)
-  const snakeBaseWinXp = 179
-  const snakeBaseWinCoins = 53
-  const snakeBasePartXp = 75
-  const snakeBasePartCoins = 23
+  const snakeBaseWinXp = 148
+  const snakeBaseWinCoins = 42
+  const snakeBasePartXp = 76
+  const snakeBasePartCoins = 22
 
   const soloBase6of8 = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, defaultCfg)
   const soloNew6of8 = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, config, nowMs)
@@ -1114,7 +1169,7 @@ export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = D
       currentSampleCoins: applyRewardMultiplier(30, achMult.coinsMultiplier),
     },
     streak: {
-      minXp: applyRewardMultiplier(20, streakMult.xpMultiplier),
+      minXp: applyRewardMultiplier(15, streakMult.xpMultiplier),
       maxXp: applyRewardMultiplier(360, streakMult.xpMultiplier),
       sample7dBase: { xp: streak7Base.xp, coins: streak7Base.coins },
       sample7dCurrent: {
@@ -1158,6 +1213,8 @@ export function buildPublicPlayConfigSummary(
     firstLoginCoins: config.firstLoginCoins,
     soloDailyLimit: config.soloDailyLimit,
     rewardCrateChancePct: config.rewardCrateChancePct,
+    rewardCrateIncludeAvatarItems: config.rewardCrateIncludeAvatarItems,
+    rewardCrateIncludeSnakeItems: config.rewardCrateIncludeSnakeItems,
     event: {
       ...config.event,
       active: evStatus.active,

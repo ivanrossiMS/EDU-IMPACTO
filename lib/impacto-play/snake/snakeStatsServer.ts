@@ -374,34 +374,40 @@ export async function recordSnakeMatchOutcome(params: {
   const safeGems = countsAsActivity ? Math.max(0, Math.min(150, Math.round(summary.bonusGemsEaten || 0))) : 0
   const safeMega = countsAsActivity ? Math.max(0, Math.min(30, Math.round(summary.megaCoresEaten || 0))) : 0
   const safeMysteryBoxes = countsAsActivity ? Math.max(0, Math.min(40, Math.round(summary.mysteryBoxesOpened || 0))) : 0
+  const safeButterflies = countsAsActivity ? Math.max(0, Math.min(30, Math.round(summary.butterfliesCaught || 0))) : 0
+  const safeCosmicKeys = countsAsActivity ? Math.max(0, Math.min(20, Math.round(summary.cosmicKeysCollected || 0))) : 0
+  const safeChambers = countsAsActivity ? Math.max(0, Math.min(10, Math.round(summary.chambersOpened || 0))) : 0
+  const safeUfos = countsAsActivity ? Math.max(0, Math.min(20, Math.round(summary.ufosIntercepted || 0))) : 0
+  const safeTrainGems = countsAsActivity ? Math.max(0, Math.min(80, Math.round(summary.trainGemsEaten || 0))) : 0
+  const safeDeaths = Math.max(0, Math.round(summary.deaths || 0))
   const safeScore = Math.max(0, Math.min(80_000, Math.round(summary.finalScore || safeMass)))
 
-  // Base reward calibration (proportional to match time, eliminations, mass & win)
+  // Base reward calibration (balanced against unified XP level curve & Quiz modes)
   const rawXp =
     !countsAsActivity
       ? 0
       : Math.min(
-          260,
+          175,
           Math.round(
-            (countsAsCompletedMatch ? 22 : 8) +
-              Math.min(100, Math.floor(safeMass / 28)) +
-              safeElims * 15 +
-              safeMega * 12 +
-              (effectiveIsWinner ? 55 : 0) +
-              Math.min(40, Math.floor(safeDuration / 9))
+            (countsAsCompletedMatch ? 20 : 8) +
+              Math.min(55, Math.floor(safeMass / 55)) +
+              Math.min(48, safeElims * 6) +
+              Math.min(20, safeMega * 8) +
+              (effectiveIsWinner ? 35 : 0) +
+              Math.min(25, Math.floor(safeDuration / 12))
           )
         )
   const rawCoins =
     !countsAsActivity
       ? 0
       : Math.min(
-          85,
+          65,
           Math.round(
             (countsAsCompletedMatch ? 7 : 2) +
-              Math.min(28, Math.floor(safeMass / 100)) +
-              safeElims * 5 +
-              safeGems * 1 +
-              (effectiveIsWinner ? 20 : 0)
+              Math.min(20, Math.floor(safeMass / 140)) +
+              Math.min(20, safeElims * 3) +
+              Math.min(10, Math.floor(safeGems / 2)) +
+              (effectiveIsWinner ? 15 : 0)
           )
         )
 
@@ -429,7 +435,7 @@ export async function recordSnakeMatchOutcome(params: {
     max_width_scale: safeWidthScale,
     eliminations: safeElims,
     regicides: safeRegicides,
-    deaths: Math.max(0, Math.round(summary.deaths || 0)),
+    deaths: safeDeaths,
     bonus_gems_eaten: safeGems,
     mega_cores_eaten: safeMega,
     powers_used_count: safePowers,
@@ -448,6 +454,9 @@ export async function recordSnakeMatchOutcome(params: {
   // 2. Upsert aggregated Snake stats
   const prev = await getPlayerSnakeStats(sb, playerId)
   const nextExtra = { ...(prev.extraStats || {}) }
+  if (effectiveIsWinner && countsAsCompletedMatch && safeDeaths === 0) {
+    nextExtra.undefeatedWins = Number(nextExtra.undefeatedWins || 0) + 1
+  }
   if (effectiveIsWinner && summary.mode === 'sobrevivencia') {
     nextExtra.survivorWins = Number(nextExtra.survivorWins || 0) + 1
   }
@@ -460,7 +469,40 @@ export async function recordSnakeMatchOutcome(params: {
   if (safeMysteryBoxes > 0) {
     nextExtra.mysteryBoxesOpenedTotal = Number(nextExtra.mysteryBoxesOpenedTotal || 0) + safeMysteryBoxes
   }
+  if (safeButterflies > 0) {
+    nextExtra.butterfliesCaughtTotal = Number(nextExtra.butterfliesCaughtTotal || 0) + safeButterflies
+  }
+  if (safeCosmicKeys > 0) {
+    nextExtra.cosmicKeysCollectedTotal = Number(nextExtra.cosmicKeysCollectedTotal || 0) + safeCosmicKeys
+  }
+  if (safeChambers > 0) {
+    nextExtra.chambersOpenedTotal = Number(nextExtra.chambersOpenedTotal || 0) + safeChambers
+  }
+  if (safeUfos > 0) {
+    nextExtra.ufosInterceptedTotal = Number(nextExtra.ufosInterceptedTotal || 0) + safeUfos
+  }
+  if (safeTrainGems > 0) {
+    nextExtra.trainGemsEatenTotal = Number(nextExtra.trainGemsEatenTotal || 0) + safeTrainGems
+  }
+  const todayMissionKey = getPeriodKey('daily')
+  const prevDailyStats =
+    nextExtra.dailyMissionStats &&
+    typeof nextExtra.dailyMissionStats === 'object' &&
+    nextExtra.dailyMissionStats.dateKey === todayMissionKey
+      ? nextExtra.dailyMissionStats
+      : { dateKey: todayMissionKey, butterflies: 0, mysteryBoxes: 0 }
+  nextExtra.dailyMissionStats = {
+    dateKey: todayMissionKey,
+    butterflies: Number(prevDailyStats.butterflies || 0) + safeButterflies,
+    mysteryBoxes: Number(prevDailyStats.mysteryBoxes || 0) + safeMysteryBoxes,
+  }
   const usedSet = new Set<SnakePowerId>(Array.isArray(summary.powersUsed) ? summary.powersUsed : [])
+  if (usedSet.size > 0) {
+    const prevPowers = Array.isArray(nextExtra.distinctPowersUsed)
+      ? nextExtra.distinctPowersUsed.map(String)
+      : []
+    nextExtra.distinctPowersUsed = Array.from(new Set([...prevPowers, ...Array.from(usedSet)])).slice(0, 30)
+  }
   if (usedSet.has('phoenix') || usedSet.has('second_chance')) {
     nextExtra.phoenixOrSecondChanceUsed = Number(nextExtra.phoenixOrSecondChanceUsed || 0) + 1
   }
@@ -529,10 +571,13 @@ export async function recordSnakeMatchOutcome(params: {
   const rotatedMissionIds = getActiveMissionIdSetForPeriod(missionsCatalog || [])
   const isSnakePodium =
     !summary.earlyExit && countsAsCompletedMatch && (effectiveIsWinner || Number(summary.finalRank || 99) <= 3)
+  const isSnakeUndefeatedWin =
+    effectiveIsWinner && countsAsCompletedMatch && safeDeaths === 0
   const snakeCriteriaIncrements: Record<string, number> = {
     snake_match_completed: countsAsCompletedMatch ? 1 : 0,
     snake_win: effectiveIsWinner ? 1 : 0,
     snake_podium: isSnakePodium ? 1 : 0,
+    snake_undefeated_win: isSnakeUndefeatedWin ? 1 : 0,
     snake_elimination: safeElims,
     snake_gems_eaten: safeGems,
     snake_powers_used: safePowers,
@@ -540,6 +585,9 @@ export async function recordSnakeMatchOutcome(params: {
     snake_max_mass: countsAsActivity ? safeMass : 0,
     snake_survivor_win: effectiveIsWinner && summary.mode === 'sobrevivencia' ? 1 : 0,
     snake_regicide: safeRegicides,
+    snake_mystery_boxes: safeMysteryBoxes,
+    snake_butterflies: safeButterflies,
+    snake_chambers_opened: safeChambers,
   }
 
   const matchingMissions = (missionsCatalog || []).filter(
@@ -608,34 +656,54 @@ export async function recordSnakeMatchOutcome(params: {
     applyStreakBonus: true,
   })
 
-  // Server-authoritative Reward Crate eligibility & tier preview for Snake match end:
+  // Server-authoritative Reward Crate eligibility & tier calibration for Snake match end:
   // Configurable % drop chance on any finished match (regardless of win/loss, excluding early exits).
   const canRollSnakeCrate = !summary.earlyExit || countsAsCompletedMatch
-  const crateDrop = canRollSnakeCrate
-    ? await resolveOrRollCrateDrop({
-        sb,
-        playerId,
-        source: 'snake',
-        matchId: String(summary.roomId),
-        chancePct: cfg.rewardCrateChancePct,
-      })
-    : { eligible: false, chancePct: cfg.rewardCrateChancePct, alreadyClaimed: false, alreadyRolled: false }
-
-  const crateEligible = crateDrop.eligible
   const finalRank = Math.max(1, Number(summary.finalRank || 1))
-  const crateOutcome = effectiveIsWinner ? 'victory' : finalRank <= 3 ? 'podium' : 'defeat'
+  const isTeamSnakeMode = summary.mode === 'batalha_turmas' || summary.mode === 'equipes'
+  const totalParticipants = Math.max(
+    finalRank,
+    Number(summary.totalParticipants || (summary.mode === 'duelo_1v1' ? 2 : 10))
+  )
+  const teamRank =
+    typeof summary.teamRank === 'number' && summary.teamRank >= 1
+      ? Math.round(summary.teamRank)
+      : undefined
+  const totalTeams =
+    typeof summary.totalTeams === 'number' && summary.totalTeams >= 2
+      ? Math.round(summary.totalTeams)
+      : undefined
+  const effectiveIsDraw = Boolean(summary.isDraw) && !effectiveIsWinner && !summary.earlyExit
+  const effectivePosition = isTeamSnakeMode && teamRank ? teamRank : finalRank
+  const effectivePoolSize = isTeamSnakeMode && totalTeams ? totalTeams : totalParticipants
+  const crateOutcome = effectiveIsWinner
+    ? 'victory'
+    : effectiveIsDraw
+      ? 'draw'
+      : effectivePoolSize >= 3 && (effectivePosition === 2 || (effectivePosition === 3 && effectivePoolSize >= 4))
+        ? 'podium'
+        : 'defeat'
   const playerLevel = Number(progressRes?.profile?.level || 1)
-  const crateEval = evaluateCrateTier({
-    source: 'snake',
-    outcome: crateOutcome,
+  const crateEvalInput = {
+    source: 'snake' as const,
+    outcome: crateOutcome as 'victory' | 'draw' | 'podium' | 'defeat',
     correctCount: 1,
     totalQuestions: 1,
     detailedScore: safeScore,
     playerLevel,
+    rank: finalRank,
+    totalParticipants,
+    teamBased: isTeamSnakeMode,
+    teamRank,
+    totalTeams,
     snakeStats: {
       mode: summary.mode,
       finalRank,
+      totalParticipants,
+      teamRank,
+      totalTeams,
       isWinner: effectiveIsWinner,
+      isDraw: effectiveIsDraw,
       maxMass: safeMass,
       eliminations: safeElims,
       bonusGemsEaten: safeGems,
@@ -643,7 +711,24 @@ export async function recordSnakeMatchOutcome(params: {
       durationSeconds: safeDuration,
       finalScore: safeScore,
     },
-  })
+  }
+
+  const crateDrop = canRollSnakeCrate
+    ? await resolveOrRollCrateDrop({
+        sb,
+        playerId,
+        source: 'snake',
+        matchId: String(summary.roomId),
+        chancePct: cfg.rewardCrateChancePct,
+        evaluationInput: crateEvalInput,
+      })
+    : { eligible: false, chancePct: cfg.rewardCrateChancePct, alreadyClaimed: false, alreadyRolled: false }
+
+  const crateEligible = crateDrop.eligible
+  const crateEval = evaluateCrateTier(crateEvalInput)
+  const resolvedCrateTier = crateEligible ? (crateDrop.tier || crateEval.tier) : null
+  const resolvedCrateWeights = crateEligible ? (crateDrop.tierWeights || crateEval.tierWeights) : null
+  const resolvedPositionLabel = crateDrop.positionLabel || crateEval.positionLabel
 
   const receiptKey = `play_snake_match_receipt:${playerId}:${String(summary.roomId)}`
   await sb
@@ -656,7 +741,11 @@ export async function recordSnakeMatchOutcome(params: {
           playerId,
           mode: summary.mode,
           finalRank,
+          totalParticipants,
+          teamRank: teamRank ?? null,
+          totalTeams: totalTeams ?? null,
           isWinner: effectiveIsWinner,
+          isDraw: effectiveIsDraw,
           maxMass: safeMass,
           eliminations: safeElims,
           bonusGemsEaten: safeGems,
@@ -665,7 +754,9 @@ export async function recordSnakeMatchOutcome(params: {
           finalScore: safeScore,
           crateEligible,
           crateChancePct: crateDrop.chancePct,
-          crateTier: crateEligible ? crateEval.tier : null,
+          crateTier: resolvedCrateTier,
+          crateTierWeights: resolvedCrateWeights,
+          cratePositionLabel: resolvedPositionLabel,
           recordedAt: new Date().toISOString(),
         },
         updated_at: new Date().toISOString(),
@@ -687,7 +778,9 @@ export async function recordSnakeMatchOutcome(params: {
     isWinner: effectiveIsWinner,
     crateEligible,
     crateChancePct: crateDrop.chancePct,
-    crateTier: crateEligible ? crateEval.tier : null,
+    crateTier: resolvedCrateTier,
+    crateTierWeights: resolvedCrateWeights,
+    cratePositionLabel: resolvedPositionLabel,
     crateMatchId: String(summary.roomId),
   }
 }

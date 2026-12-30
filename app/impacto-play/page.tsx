@@ -27,19 +27,19 @@ import { isFamilyOrStudent } from '@/lib/auth/moduleRouting'
 import { apiFetch } from '@/lib/api/apiClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { PlaySelect, type PlaySelectOption } from '@/components/impacto-play/PlayFormControls'
-import { TierBadge } from '@/components/impacto-play/TierBadge'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCounter'
 import { HubSkeleton, TeacherHubSkeleton } from '@/components/impacto-play/hub/HubSkeleton'
 import { QuizGameIcon, SnakeGameIcon } from '@/components/impacto-play/hub/GamePortalIcons'
 import { MultiGameHubView } from '@/components/impacto-play/hub/MultiGameHubView'
 import { TeacherDashboardHub } from '@/components/impacto-play/hub/TeacherDashboardHub'
-import { PLAY_THEMES, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
+import { PLAY_THEMES, getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 import { getMissionProgressState } from '@/lib/impacto-play/missionUtils'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   notifyPlayHudRefresh,
   triggerLevelUpCinematic,
+  useImpactoPlayRefresh,
   type LevelUpCelebrationPayload,
 } from '@/lib/impacto-play/hudEvents'
 import {
@@ -148,6 +148,10 @@ function ImpactoPlayHubInner() {
   useEffect(() => {
     void loadData()
   }, [loadData])
+
+  useImpactoPlayRefresh(() => {
+    void loadData({ silent: true })
+  })
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -445,6 +449,9 @@ function ImpactoPlayHubInner() {
     const xpPct = Math.min(100, Math.max(4, Number(levelProgress.percentage || 0)))
     const turmaDisplay = formatTurmaSerie(actor.turma || profile.turma, actor.serie || profile.serie)
     const firstName = String(profile.display_name || 'Estudante').split(' ')[0]
+    const totalCompetitiveWins = getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)
+    const totalMatches = Number(profile.duels_played || 0) + Number(snakeStats?.matchesPlayed || 0)
+    const resolvedTier = tierInfo?.tier || getTierByWins(totalCompetitiveWins).tier
 
     const studentSelectOptions: PlaySelectOption[] = linkedStudents.map((s: any) => ({
       value: String(s.id),
@@ -584,120 +591,123 @@ function ImpactoPlayHubInner() {
                 <h1 className="text-xl sm:text-2xl font-black text-white play-display leading-tight">
                   {profile.display_name}
                 </h1>
-                <p className="text-xs sm:text-sm text-slate-300/90 font-medium">{turmaDisplay}</p>
+                <p className="text-xs font-medium tracking-wide text-slate-400">{turmaDisplay}</p>
 
-                <div className="pt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSfx.click()
-                      setShowTiersModal(true)
-                    }}
-                    className="cursor-pointer hover:brightness-110 transition-all rounded-xl"
-                  >
-                    <TierBadge wins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)} size="sm" />
-                  </button>
-                  <span className="px-2.5 py-1 rounded-xl bg-amber-500/12 border border-amber-400/25 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1.5">
-                    <Flame size={12} className="text-amber-400 shrink-0" aria-hidden="true" />
-                    {formatStreakLabel(profile.streak || 0)}
-                  </span>
+                <div className="pt-1 flex justify-center sm:justify-start">
+                  <div className="inline-flex flex-wrap min-[380px]:flex-nowrap items-center justify-center rounded-2xl min-[380px]:rounded-full bg-white/[0.04] backdrop-blur-md border border-white/[0.09] p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] max-w-full">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSfx.click()
+                        setShowTiersModal(true)
+                      }}
+                      title="Ver todas as patentes e recompensas"
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 sm:px-3 py-1 text-[11px] font-semibold text-slate-200 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-1"
+                    >
+                      <span aria-hidden="true" className="text-xs leading-none">
+                        {resolvedTier.emoji}
+                      </span>
+                      <span className={resolvedTier.text}>{resolvedTier.name}</span>
+                    </button>
+                    <span aria-hidden="true" className="w-px h-3 bg-white/10 shrink-0" />
+                    <span className="inline-flex items-center gap-1 rounded-full px-2.5 sm:px-3 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap tabular-nums">
+                      <Flame size={11} className="text-amber-400/80 shrink-0" aria-hidden="true" />
+                      <span>{formatStreakLabel(profile.streak || 0)}</span>
+                    </span>
+                    <span aria-hidden="true" className="w-px h-3 bg-white/10 shrink-0" />
+                    <span
+                      title={`${Number(profile.coins || 0).toLocaleString('pt-BR')} moedas`}
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 sm:px-3 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap tabular-nums"
+                    >
+                      <Coins size={11} className="text-amber-300/80 shrink-0" aria-hidden="true" />
+                      <span>{(profile.coins || 0).toLocaleString('pt-BR')} moedas</span>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Estatísticas Compactas Integradas ao Card */}
-            <div className="rounded-2xl bg-slate-950/55 border border-white/[0.08] p-2.5 sm:p-3.5 space-y-2.5 backdrop-blur-sm">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+            {/* Telemetria Unificada Discreta */}
+            <div className="rounded-2xl bg-slate-950/60 border border-white/[0.08] backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] overflow-hidden">
+              <dl className="grid grid-cols-4 divide-x divide-white/[0.06]">
                 {/* Nível */}
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-400/25 text-violet-300 flex items-center justify-center shrink-0">
-                    <TrendingUp size={15} aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
-                      Nível
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-white play-display tabular-nums leading-tight mt-0.5">
-                      Nv. <span className="text-violet-300">{levelProgress.level}</span>
-                    </div>
-                    <div className="text-[10px] text-slate-400 truncate tabular-nums">
-                      -{xpRemaining.toLocaleString('pt-BR')} XP
-                    </div>
-                  </div>
+                <div className="px-1.5 py-2 sm:px-3.5 sm:py-2.5 transition-colors hover:bg-white/[0.02] min-w-0 flex flex-col items-center text-center sm:items-start sm:text-left">
+                  <dt className="flex items-center justify-center sm:justify-start gap-1 text-[8.5px] min-[400px]:text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-[0.03em] sm:tracking-[0.08em] text-slate-400 leading-none max-w-full">
+                    <TrendingUp size={10} className="text-violet-400/80 shrink-0 sm:w-3 sm:h-3" aria-hidden="true" />
+                    <span className="truncate">Nível</span>
+                  </dt>
+                  <dd className="mt-1 text-sm sm:text-base font-bold tracking-tight text-slate-50 play-display tabular-nums leading-none whitespace-nowrap">
+                    <span className="text-[10px] sm:text-xs font-semibold text-slate-400 mr-0.5">Nv.</span>
+                    {levelProgress.level}
+                  </dd>
+                  <dd className="mt-0.5 text-[10px] font-medium text-slate-400/90 truncate max-w-full tabular-nums">
+                    -{xpRemaining.toLocaleString('pt-BR')} XP
+                  </dd>
                 </div>
 
-                {/* XP & Moedas */}
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
-                    <Zap size={15} aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
-                      XP Total
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-cyan-300 play-display tabular-nums leading-tight mt-0.5">
-                      <FormattedCounter value={profile.xp || 0} />
-                    </div>
-                    <div className="text-[10px] text-amber-300/90 font-semibold inline-flex items-center gap-1 truncate tabular-nums">
-                      <Coins size={10} className="shrink-0" aria-hidden="true" />
-                      <span>{(profile.coins || 0).toLocaleString('pt-BR')} moedas</span>
-                    </div>
-                  </div>
+                {/* XP Total */}
+                <div className="px-1.5 py-2 sm:px-3.5 sm:py-2.5 transition-colors hover:bg-white/[0.02] min-w-0 flex flex-col items-center text-center sm:items-start sm:text-left">
+                  <dt className="flex items-center justify-center sm:justify-start gap-1 text-[8.5px] min-[400px]:text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-[0.03em] sm:tracking-[0.08em] text-slate-400 leading-none max-w-full">
+                    <Zap size={10} className="text-cyan-400/80 shrink-0 sm:w-3 sm:h-3" aria-hidden="true" />
+                    <span className="truncate">XP Total</span>
+                  </dt>
+                  <dd className="mt-1 text-sm sm:text-base font-bold tracking-tight text-slate-50 play-display tabular-nums leading-none whitespace-nowrap">
+                    <FormattedCounter value={profile.xp || 0} />
+                  </dd>
+                  <dd className="mt-0.5 text-[10px] font-medium text-slate-400/90 truncate max-w-full">
+                    Acumulado
+                  </dd>
                 </div>
 
                 {/* Vitórias */}
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 flex items-center justify-center shrink-0">
-                    <Swords size={15} aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
-                      Vitórias
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-emerald-300 play-display tabular-nums leading-tight mt-0.5">
-                      <FormattedCounter value={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)} />
-                    </div>
-                    <div className="text-[10px] text-slate-400 truncate tabular-nums">
-                      {Number(profile.duels_played || 0) + Number(snakeStats?.matchesPlayed || 0)}{' '}
-                      {Number(profile.duels_played || 0) + Number(snakeStats?.matchesPlayed || 0) === 1
-                        ? 'partida'
-                        : 'partidas'}
-                    </div>
-                  </div>
+                <div className="px-1.5 py-2 sm:px-3.5 sm:py-2.5 transition-colors hover:bg-white/[0.02] min-w-0 flex flex-col items-center text-center sm:items-start sm:text-left">
+                  <dt className="flex items-center justify-center sm:justify-start gap-1 text-[8.5px] min-[400px]:text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-[0.03em] sm:tracking-[0.08em] text-slate-400 leading-none max-w-full">
+                    <Swords size={10} className="text-emerald-400/80 shrink-0 sm:w-3 sm:h-3" aria-hidden="true" />
+                    <span className="truncate">Vitórias</span>
+                  </dt>
+                  <dd className="mt-1 text-sm sm:text-base font-bold tracking-tight text-slate-50 play-display tabular-nums leading-none whitespace-nowrap">
+                    <FormattedCounter value={totalCompetitiveWins} />
+                  </dd>
+                  <dd className="mt-0.5 text-[10px] font-medium text-slate-400/90 truncate max-w-full tabular-nums">
+                    {totalMatches} {totalMatches === 1 ? 'partida' : 'partidas'}
+                  </dd>
                 </div>
 
                 {/* Conquistas */}
-                <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-2.5 py-2 flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-400/25 text-amber-300 flex items-center justify-center shrink-0">
-                    <Award size={15} aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
-                      Conquistas
-                    </div>
-                    <div className="text-sm sm:text-base font-black text-amber-300 play-display tabular-nums leading-tight mt-0.5">
-                      {unlockedCount}
-                      <span className="text-xs text-slate-400 font-bold">/{achievements.length}</span>
-                    </div>
-                    <div className="text-[10px] text-slate-400 truncate">Troféus</div>
-                  </div>
+                <div className="px-1.5 py-2 sm:px-3.5 sm:py-2.5 transition-colors hover:bg-white/[0.02] min-w-0 flex flex-col items-center text-center sm:items-start sm:text-left">
+                  <dt className="flex items-center justify-center sm:justify-start gap-1 text-[8.5px] min-[400px]:text-[9.5px] sm:text-[10px] font-semibold uppercase tracking-[0.03em] sm:tracking-[0.08em] text-slate-400 leading-none max-w-full">
+                    <Award size={10} className="text-amber-400/80 shrink-0 sm:w-3 sm:h-3" aria-hidden="true" />
+                    <span className="truncate">Conquistas</span>
+                  </dt>
+                  <dd className="mt-1 text-sm sm:text-base font-bold tracking-tight text-slate-50 play-display tabular-nums leading-none whitespace-nowrap">
+                    {unlockedCount}
+                    <span className="text-[10px] sm:text-xs font-medium text-slate-500 ml-0.5">/{achievements.length}</span>
+                  </dd>
+                  <dd className="mt-0.5 text-[10px] font-medium text-slate-400/90 truncate max-w-full">Troféus</dd>
                 </div>
-              </div>
+              </dl>
 
               {/* Barra fina de evolução do nível */}
-              <div className="pt-0.5 space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-400 tabular-nums">
+              <div className="border-t border-white/[0.07] bg-white/[0.015] px-3 py-2 sm:px-4 sm:py-2.5 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400 tabular-nums">
                   <span>
-                    Progresso p/ Nível <strong className="text-slate-200">{levelProgress.level + 1}</strong>
+                    Progresso p/ <strong className="font-semibold text-slate-200">Nível {levelProgress.level + 1}</strong>
                   </span>
                   <span>
                     {(levelProgress.xpInLevel || 0).toLocaleString('pt-BR')} /{' '}
                     {(levelProgress.xpNextLevel || 0).toLocaleString('pt-BR')} XP
                   </span>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  role="progressbar"
+                  aria-valuenow={xpPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`Progresso para o nível ${levelProgress.level + 1}`}
+                  className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden"
+                >
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-violet-500 via-cyan-400 to-amber-300 transition-all duration-500"
+                    className="h-full rounded-full bg-gradient-to-r from-violet-400/90 via-cyan-400/90 to-emerald-400/85 transition-all duration-500"
                     style={{ width: `${xpPct}%` }}
                   />
                 </div>
@@ -1074,6 +1084,18 @@ function ImpactoPlayHubInner() {
         }
         openQuizRoomsCount={openRoomsCount}
         snakeEnabled={playConfigSummary?.rules?.snakeEnabled !== false}
+        snakeModesCount={
+          Array.isArray(playConfigSummary?.rules?.snakeAllowedModes)
+            ? playConfigSummary.rules.snakeAllowedModes.length
+            : 7
+        }
+        snakePowersCount={
+          playConfigSummary?.rules?.snakePowersEnabled === false
+            ? 0
+            : Array.isArray(playConfigSummary?.rules?.snakeAllowedPowers)
+              ? playConfigSummary.rules.snakeAllowedPowers.length
+              : 19
+        }
         activeEvent={activeEvent}
         claimingMissionId={claimingMissionId}
         claimingAllMissions={claimingAllMissions}

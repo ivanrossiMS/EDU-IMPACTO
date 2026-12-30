@@ -18,7 +18,7 @@ export function RankingSkeleton() {
           <div className="play-skeleton-block h-3.5 w-80 max-w-full rounded-lg" />
           <div className="play-skeleton-block h-10 w-full sm:max-w-xl rounded-xl pt-1" />
         </div>
-        <div className="play-skeleton-block h-36 w-full xl:w-[360px] rounded-2xl shrink-0" />
+        <div className="play-skeleton-block h-36 w-full xl:w-[376px] rounded-2xl shrink-0" />
       </div>
 
       {/* Toolbar Skeleton */}

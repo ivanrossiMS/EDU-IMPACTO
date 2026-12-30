@@ -5,12 +5,15 @@ import assert from 'node:assert/strict'
 
 import {
   CRATE_COIN_RANGES,
+  CRATE_TIERS_ORDER,
   CRATE_XP_RANGES,
   SOLO_CRATE_WIN_MIN_ACCURACY_PCT,
+  applyRolledTier,
   buildRouletteStrip,
   evaluateCrateTier,
   isSoloCrateVictory,
   rollCrateReward,
+  rollCrateTier,
 } from '../lib/impacto-play/rewardCrate.ts'
 import { resolveRoomWinners } from '../lib/impacto-play/roomHistory.ts'
 import { PLAY_AVATAR_CATALOG_SEEDS } from '../lib/impacto-play/avatarCatalogSeed.ts'
@@ -178,6 +181,7 @@ test('Duplicate fallback & Roulette strip reflect tier, mode, and config multipl
     source: 'duel',
     catalog: PLAY_AVATAR_CATALOG_SEEDS,
     ownedItemIds: ALL_CATALOG_IDS,
+    includeSnakeItems: false,
     ownedPassiveIds: ALL_PASSIVE_IDS,
     passivePowersEnabled: true,
     xpMultiplier: 0,
@@ -612,4 +616,330 @@ test('computeEffectiveCrateChancePct and pity counter prevent unlucky streaks ac
   assert.equal(rerun.eligible, true)
   assert.equal(rerun.alreadyRolled, true)
   assert.equal(store.get(pityKey)?.misses, 0)
+})
+
+function expectedTierQuality(weights) {
+  return (
+    weights.wood * 1 +
+    weights.bronze * 2 +
+    weights.silver * 3 +
+    weights.gold * 4 +
+    weights.diamond * 5
+  ) / 100
+}
+
+function sumTierWeights(weights) {
+  return CRATE_TIERS_ORDER.reduce((s, t) => s + weights[t], 0)
+}
+
+test('Calibrated tierWeights sum to 100, reward Victory with higher Gold/Diamond %, and decay monotonically by position', () => {
+  // 10-player Classroom Arena: ranks 1..10 should strictly decrease in expected crate quality
+  const arenaEvals = []
+  for (let rank = 1; rank <= 10; rank++) {
+    const outcome = rank === 1 ? 'victory' : rank <= 3 ? 'podium' : 'defeat'
+    const correctCount = Math.max(1, 9 - Math.floor(rank * 0.7))
+    const ev = evaluateCrateTier({
+      source: 'arena',
+      outcome,
+      correctCount,
+      totalQuestions: 8,
+      detailedScore: Math.max(150, 1600 - rank * 130),
+      playerLevel: 10,
+      difficulty: 'medium',
+      rank,
+      totalParticipants: 10,
+    })
+    assert.equal(sumTierWeights(ev.tierWeights), 100, `Arena rank ${rank} weights must sum to 100`)
+    arenaEvals.push({ rank, ev, q: expectedTierQuality(ev.tierWeights) })
+  }
+
+  // Victory has 0% Wood and high Gold + Diamond rate
+  assert.equal(arenaEvals[0].ev.tierWeights.wood, 0)
+  assert.ok(arenaEvals[0].ev.tierWeights.gold + arenaEvals[0].ev.tierWeights.diamond >= 50)
+
+  for (let i = 1; i < arenaEvals.length; i++) {
+    assert.ok(
+      arenaEvals[i - 1].q > arenaEvals[i].q,
+      `Arena rank ${arenaEvals[i - 1].rank} (${arenaEvals[i - 1].q.toFixed(2)}) must exceed rank ${arenaEvals[i].rank} (${arenaEvals[i].q.toFixed(2)})`
+    )
+  }
+
+  // Duel 1v1: Victory > Draw > Defeat (and 2-player defeat is NOT podium)
+  const duelWin = evaluateCrateTier({
+    source: 'duel',
+    outcome: 'victory',
+    correctCount: 7,
+    totalQuestions: 8,
+    detailedScore: 1300,
+    playerLevel: 5,
+    difficulty: 'medium',
+    rank: 1,
+    totalParticipants: 2,
+  })
+  const duelDraw = evaluateCrateTier({
+    source: 'duel',
+    outcome: 'draw',
+    correctCount: 7,
+    totalQuestions: 8,
+    detailedScore: 1300,
+    playerLevel: 5,
+    difficulty: 'medium',
+    rank: 1,
+    totalParticipants: 2,
+  })
+  const duelLoss = evaluateCrateTier({
+    source: 'duel',
+    outcome: 'defeat',
+    correctCount: 6,
+    totalQuestions: 8,
+    detailedScore: 1000,
+    playerLevel: 5,
+    difficulty: 'medium',
+    rank: 2,
+    totalParticipants: 2,
+  })
+  assert.equal(sumTierWeights(duelWin.tierWeights), 100)
+  assert.equal(sumTierWeights(duelDraw.tierWeights), 100)
+  assert.equal(sumTierWeights(duelLoss.tierWeights), 100)
+  assert.ok(expectedTierQuality(duelWin.tierWeights) > expectedTierQuality(duelDraw.tierWeights))
+  assert.ok(expectedTierQuality(duelDraw.tierWeights) > expectedTierQuality(duelLoss.tierWeights))
+  assert.ok(duelLoss.tierWeights.wood >= 30, '1v1 defeat should mostly roll Wood/Bronze')
+
+  // Snake 10-player arena: 1st > 2nd > 3rd > 5th > 9th; Snake 1v1 loss < 10-player 2nd place
+  const snakeRanks = [1, 2, 3, 5, 9].map(rank => {
+    const ev = evaluateCrateTier({
+      source: 'snake',
+      outcome: rank === 1 ? 'victory' : rank <= 3 ? 'podium' : 'defeat',
+      correctCount: 1,
+      totalQuestions: 1,
+      detailedScore: Math.max(180, 2200 - rank * 200),
+      playerLevel: 8,
+      rank,
+      totalParticipants: 10,
+      snakeStats: {
+        mode: 'arena_global',
+        finalRank: rank,
+        totalParticipants: 10,
+        isWinner: rank === 1,
+        maxMass: Math.max(180, 1800 - rank * 160),
+        eliminations: Math.max(0, 6 - rank),
+        bonusGemsEaten: Math.max(0, 6 - rank),
+        megaCoresEaten: rank <= 3 ? 1 : 0,
+        durationSeconds: 180,
+      },
+    })
+    assert.equal(sumTierWeights(ev.tierWeights), 100)
+    return { rank, ev, q: expectedTierQuality(ev.tierWeights) }
+  })
+  for (let i = 1; i < snakeRanks.length; i++) {
+    assert.ok(snakeRanks[i - 1].q > snakeRanks[i].q)
+  }
+
+  const snake1v1Loss = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'defeat',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 600,
+    playerLevel: 8,
+    rank: 2,
+    totalParticipants: 2,
+    snakeStats: {
+      mode: 'duelo_1v1',
+      finalRank: 2,
+      totalParticipants: 2,
+      isWinner: false,
+      maxMass: 600,
+      eliminations: 1,
+      durationSeconds: 140,
+    },
+  })
+  assert.ok(snakeRanks[1].q > expectedTierQuality(snake1v1Loss.tierWeights))
+
+  // Snake Team mode: 1st team > 2nd team > 4th team
+  const team1 = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'victory',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 1200,
+    playerLevel: 5,
+    rank: 2,
+    totalParticipants: 12,
+    teamBased: true,
+    teamRank: 1,
+    totalTeams: 4,
+    snakeStats: { mode: 'equipes', maxMass: 1000, eliminations: 3, durationSeconds: 180 },
+  })
+  const team2 = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'podium',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 950,
+    playerLevel: 5,
+    rank: 4,
+    totalParticipants: 12,
+    teamBased: true,
+    teamRank: 2,
+    totalTeams: 4,
+    snakeStats: { mode: 'equipes', maxMass: 850, eliminations: 2, durationSeconds: 180 },
+  })
+  const team4 = evaluateCrateTier({
+    source: 'snake',
+    outcome: 'defeat',
+    correctCount: 1,
+    totalQuestions: 1,
+    detailedScore: 400,
+    playerLevel: 5,
+    rank: 11,
+    totalParticipants: 12,
+    teamBased: true,
+    teamRank: 4,
+    totalTeams: 4,
+    snakeStats: { mode: 'equipes', maxMass: 350, eliminations: 0, durationSeconds: 180 },
+  })
+  assert.ok(expectedTierQuality(team1.tierWeights) > expectedTierQuality(team2.tierWeights))
+  assert.ok(expectedTierQuality(team2.tierWeights) > expectedTierQuality(team4.tierWeights))
+
+  // Solo never grants Gold or Diamond, and 100% accuracy has higher quality than 80% > 40%
+  const solo40 = evaluateCrateTier({
+    source: 'solo',
+    outcome: 'solo',
+    correctCount: 2,
+    totalQuestions: 5,
+    detailedScore: 260,
+    playerLevel: 10,
+    difficulty: 'medium',
+  })
+  const solo80 = evaluateCrateTier({
+    source: 'solo',
+    outcome: 'solo',
+    correctCount: 4,
+    totalQuestions: 5,
+    detailedScore: 700,
+    playerLevel: 10,
+    difficulty: 'medium',
+  })
+  const solo100 = evaluateCrateTier({
+    source: 'solo',
+    outcome: 'solo',
+    correctCount: 8,
+    totalQuestions: 8,
+    detailedScore: 1500,
+    playerLevel: 10,
+    difficulty: 'hard',
+  })
+  assert.equal(solo100.tierWeights.gold, 0)
+  assert.equal(solo100.tierWeights.diamond, 0)
+  assert.ok(expectedTierQuality(solo100.tierWeights) > expectedTierQuality(solo80.tierWeights))
+  assert.ok(expectedTierQuality(solo80.tierWeights) > expectedTierQuality(solo40.tierWeights))
+
+  // Pirate: Hard Duel > Solo
+  const pirateSolo = evaluateCrateTier({
+    source: 'pirate',
+    outcome: 'solo',
+    correctCount: 3,
+    totalQuestions: 3,
+    detailedScore: 420,
+    playerLevel: 10,
+    difficulty: 'medium',
+    pirateMatchMode: 'solo',
+  })
+  const pirateHardArena = evaluateCrateTier({
+    source: 'pirate',
+    outcome: 'victory',
+    correctCount: 3,
+    totalQuestions: 3,
+    detailedScore: 750,
+    playerLevel: 10,
+    difficulty: 'hard',
+    pirateMatchMode: 'arena',
+  })
+  assert.equal(sumTierWeights(pirateSolo.tierWeights), 100)
+  assert.equal(sumTierWeights(pirateHardArena.tierWeights), 100)
+  assert.ok(expectedTierQuality(pirateHardArena.tierWeights) > expectedTierQuality(pirateSolo.tierWeights))
+})
+
+test('rollCrateTier, applyRolledTier, and resolveOrRollCrateDrop persist rolled tier idempotently', async () => {
+  const winEval = evaluateCrateTier({
+    source: 'duel',
+    outcome: 'victory',
+    correctCount: 8,
+    totalQuestions: 8,
+    detailedScore: 1650,
+    playerLevel: 15,
+    difficulty: 'hard',
+    rank: 1,
+    totalParticipants: 2,
+  })
+
+  for (let i = 0; i < 40; i++) {
+    const t = rollCrateTier(winEval, i / 40)
+    assert.notEqual(t, 'wood', 'Victory must never roll wood tier')
+    const applied = applyRolledTier(winEval, t, 15, 'victory')
+    assert.equal(applied.tier, t)
+    assert.deepEqual(applied.tierWeights, winEval.tierWeights)
+  }
+
+  const store = new Map()
+  const sb = {
+    from: () => ({
+      select: () => ({
+        in: async (_col, keys) => ({
+          data: keys
+            .filter(k => store.has(k))
+            .map(k => ({ chave: k, valor: store.get(k) })),
+        }),
+        eq: (_col, key) => ({
+          maybeSingle: async () => ({
+            data: store.has(key) ? { valor: store.get(key) } : null,
+          }),
+        }),
+      }),
+      insert: async row => {
+        if (store.has(row.chave)) return { error: { message: 'duplicate' } }
+        store.set(row.chave, row.valor)
+        return { error: null }
+      },
+      upsert: async row => {
+        store.set(row.chave, row.valor)
+        return { error: null }
+      },
+    }),
+  }
+
+  const first = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p_tier_1',
+    source: 'arena',
+    matchId: 'room_1',
+    chancePct: 100,
+    evaluationInput: {
+      source: 'arena',
+      outcome: 'victory',
+      correctCount: 8,
+      totalQuestions: 8,
+      detailedScore: 1650,
+      playerLevel: 12,
+      difficulty: 'hard',
+      rank: 1,
+      totalParticipants: 12,
+    },
+  })
+  assert.equal(first.eligible, true)
+  assert.ok(first.tier && first.tier !== 'wood')
+  assert.equal(sumTierWeights(first.tierWeights), 100)
+
+  const second = await resolveOrRollCrateDrop({
+    sb,
+    playerId: 'p_tier_1',
+    source: 'arena',
+    matchId: 'room_1',
+    chancePct: 100,
+  })
+  assert.equal(second.eligible, true)
+  assert.equal(second.alreadyRolled, true)
+  assert.equal(second.tier, first.tier)
+  assert.deepEqual(second.tierWeights, first.tierWeights)
 })

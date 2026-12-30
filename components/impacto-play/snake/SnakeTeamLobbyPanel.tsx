@@ -24,6 +24,7 @@ import {
   SNAKE_MODES,
   SNAKE_TEAM_COLORS,
   SNAKE_TEAM_META,
+  isSnakeTimedMode,
   normalizeSnakeBotDifficulty,
   type SnakeBotDifficulty,
   type SnakeGameMode,
@@ -32,6 +33,7 @@ import {
   type SnakeRoomConfig,
   type SnakeTeamColor,
 } from '@/lib/impacto-play/snake/types'
+import { SNAKE_WORLD_RADIUS, createInitialBots } from '@/lib/impacto-play/snake/physics'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
@@ -246,10 +248,45 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
     setTimeout(() => setCopiedPin(false), 1800)
   }
 
-  const botCount = room.allow_bots === false ? 0 : Number(room.room_config?.botCount ?? 0)
+  const handleLeaveClick = async () => {
+    playSfx.click()
+    if (!player.isStaffSpectator) {
+      try {
+        const res = await apiFetch('/api/impacto-play/snake/rooms/lobby', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomId: room.id, action: 'leave_lobby' }),
+        })
+        const json = await res.json().catch(() => null)
+        if (json?.lobbyState) {
+          broadcastState(json.lobbyState)
+        }
+      } catch {}
+    }
+    onLeaveLobby()
+  }
 
-  // Render DUELO 1v1 Waiting Lobby
-  if (room.mode === 'duelo_1v1') {
+  const botCount = room.allow_bots === false ? 0 : Number(room.room_config?.botCount ?? 0)
+  const previewBots = useMemo(() => {
+    if (botCount <= 0) return []
+    return createInitialBots(botCount, room.mode, SNAKE_WORLD_RADIUS, {
+      botDifficulty,
+      activeTeams: lobbyState.activeTeams,
+      excludedTurma: player.turma,
+      allowedTurmas: room.room_config?.allowedTurmas,
+    })
+  }, [botCount, room.mode, botDifficulty, lobbyState.activeTeams, player.turma, room.room_config?.allowedTurmas])
+
+  const durationLabel = !isSnakeTimedMode(room.mode)
+    ? 'Sem limite de tempo'
+    : room.duration_seconds
+      ? `${Math.floor(Number(room.duration_seconds) / 60)} min${
+          Number(room.duration_seconds) % 60 > 0 ? ` ${Number(room.duration_seconds) % 60}s` : ''
+        }`
+      : `${Math.round(modeMeta.defaultDurationSec / 60)} min`
+
+  // Render DUELO 1v1 Waiting Lobby (only when targeted 1v1 challenge with invitedPlayerId)
+  if (room.mode === 'duelo_1v1' && room.room_config?.invitedPlayerId) {
     const invitedId = String(room.room_config?.invitedPlayerId || '')
     const invitedName = String(room.room_config?.invitedPlayerName || 'Desafiado')
     const hostEntry = lobbyState.players.find(p => p.playerId === room.host_player_id)
@@ -272,7 +309,7 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
             </div>
             <button
               type="button"
-              onClick={onLeaveLobby}
+              onClick={() => void handleLeaveClick()}
               className="rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 px-3.5 py-2 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft size={14} /> Voltar
@@ -390,6 +427,238 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
     )
   }
 
+  // Render Universal Waiting Lobby for all non-team modes (Arena Global, Batalha de Turmas, Sobrevivencia, Chuva de Bonus, Contra o Tempo, open 1v1)
+  if (room.mode !== 'equipes') {
+    return (
+      <div className="min-h-[100dvh] bg-slate-950 p-4 sm:p-6 overflow-y-auto">
+        <div className="max-w-5xl mx-auto space-y-5">
+          {/* Top Lobby Header */}
+          <div className="play-card rounded-3xl border border-cyan-400/30 p-4 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 min-w-0">
+              <div className="inline-flex flex-wrap items-center gap-2 text-[10px] font-black uppercase tracking-widest text-cyan-300">
+                <span>
+                  {modeMeta.emoji} Lobby • {modeMeta.name}
+                </span>
+                <span>•</span>
+                <span>
+                  {lobbyState.players.length} {lobbyState.players.length === 1 ? 'aluno' : 'alunos'}
+                </span>
+                {botCount > 0 && (
+                  <>
+                    <span>•</span>
+                    <span className="text-emerald-300">
+                      {botCount} {botCount === 1 ? 'bot' : 'bots'} ({SNAKE_BOT_DIFFICULTIES[botDifficulty].label})
+                    </span>
+                  </>
+                )}
+                <span>•</span>
+                <span className={!isSnakeTimedMode(room.mode) ? 'text-amber-300' : 'text-slate-300'}>
+                  {durationLabel}
+                </span>
+              </div>
+              <h1 className="text-lg sm:text-2xl font-black text-white play-display truncate">
+                {room.title || modeMeta.name}
+              </h1>
+              <p className="text-xs text-slate-300">
+                Aguardando participantes no lobby. A partida inicia somente quando {room.host_name || 'o organizador'} clicar em Iniciar Partida.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {room.code && (
+                <button
+                  type="button"
+                  onClick={copyPin}
+                  className="min-h-[40px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 px-3.5 py-2 text-xs font-black text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>PIN {room.code}</span>
+                  {copiedPin ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleLeaveClick()}
+                className="min-h-[40px] rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 px-3.5 py-2 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Sair
+              </button>
+            </div>
+          </div>
+
+          {/* Organizer Controls Bar */}
+          {isHost && (
+            <div className="play-card rounded-2xl border border-white/12 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-300 font-semibold">
+                {player.isStaffSpectator
+                  ? 'Você é o organizador (espectador). Inicie quando os alunos estiverem no lobby.'
+                  : 'Você é o organizador da sala. Clique em Iniciar Partida quando todos estiverem prontos.'}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {botCount > 0 && (
+                  <div className="inline-flex items-center gap-1 rounded-xl bg-slate-950/75 border border-white/12 p-1">
+                    <span className="text-[10px] font-black text-slate-400 px-1.5">Bots:</span>
+                    {(['easy', 'medium', 'hard'] as SnakeBotDifficulty[]).map(diff => (
+                      <button
+                        key={diff}
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          void runLobbyAction(
+                            `diff-${diff}`,
+                            { action: 'set_bot_difficulty', botDifficulty: diff },
+                            `Bots: ${SNAKE_BOT_DIFFICULTIES[diff].label}`
+                          )
+                        }
+                        className={cn(
+                          'px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer transition',
+                          botDifficulty === diff
+                            ? 'bg-violet-600 text-white shadow-sm'
+                            : 'text-slate-300 hover:text-white hover:bg-white/10'
+                        )}
+                      >
+                        {SNAKE_BOT_DIFFICULTIES[diff].label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void runLobbyAction('start', { action: 'start_match' })}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-blue-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center gap-2 cursor-pointer shadow-lg disabled:opacity-50"
+                >
+                  {busy === 'start' ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} fill="currentColor" />}
+                  <span>Iniciar Partida!</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Students & Bots Roster */}
+          <div className={cn('grid gap-4', botCount > 0 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')}>
+            {/* Students Card */}
+            <section className="play-card rounded-2xl border border-cyan-400/25 p-4 sm:p-5 space-y-3 bg-slate-900/70">
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+                <h2 className="text-sm font-black text-white flex items-center gap-2">
+                  <Users size={16} className="text-cyan-300" />
+                  <span>Alunos na Sala</span>
+                </h2>
+                <span className="rounded-full bg-cyan-500/18 border border-cyan-400/35 px-2.5 py-0.5 text-[11px] font-black text-cyan-200 tabular-nums">
+                  {lobbyState.players.length} {lobbyState.players.length === 1 ? 'aluno' : 'alunos'}
+                </span>
+              </div>
+
+              {lobbyState.players.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-white/12 p-6 text-center space-y-1">
+                  <p className="text-xs font-bold text-slate-300">Nenhum aluno entrou no lobby ainda</p>
+                  {room.code && (
+                    <p className="text-[11px] text-slate-400">
+                      Compartilhe o PIN <strong className="text-amber-300">{room.code}</strong> para os alunos entrarem.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {lobbyState.players.map(m => (
+                    <div
+                      key={m.playerId}
+                      className={cn(
+                        'rounded-xl border p-2.5 flex items-center justify-between gap-2',
+                        m.playerId === player.playerId
+                          ? 'bg-cyan-500/15 border-cyan-400/45'
+                          : 'bg-slate-950/65 border-white/10'
+                      )}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <AvatarComposer
+                          avatarUrl={m.avatarUrl || '/play/avatars/default-impacto.png'}
+                          backgroundUrl={m.backgroundUrl}
+                          borderUrl={m.borderUrl}
+                          size="sm"
+                          className="w-9 h-9 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate flex items-center gap-1">
+                            <span className="truncate">{m.displayName}</span>
+                            {m.isHost && (
+                              <span title="Organizador" className="inline-flex items-center text-amber-300 shrink-0">
+                                <Crown size={12} />
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            Nv.{m.level} {m.turma ? `• ${m.turma}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="rounded-md bg-emerald-500/18 border border-emerald-400/35 px-2 py-0.5 text-[10px] font-black text-emerald-200 shrink-0">
+                        No lobby
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Bots Card (shown whenever bots > 0) */}
+            {botCount > 0 && (
+              <section className="play-card rounded-2xl border border-emerald-400/25 p-4 sm:p-5 space-y-3 bg-slate-900/70">
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+                  <h2 className="text-sm font-black text-white flex items-center gap-2">
+                    <Bot size={16} className="text-emerald-300" />
+                    <span>Bots na Arena ({SNAKE_BOT_DIFFICULTIES[botDifficulty].label})</span>
+                  </h2>
+                  <span className="rounded-full bg-emerald-500/18 border border-emerald-400/35 px-2.5 py-0.5 text-[11px] font-black text-emerald-200 tabular-nums">
+                    {previewBots.length} {previewBots.length === 1 ? 'bot' : 'bots'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
+                  {previewBots.map(bot => (
+                    <div
+                      key={bot.id}
+                      className="rounded-xl border border-white/10 bg-slate-950/65 p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className="w-8 h-8 rounded-full border border-white/25 shrink-0 flex items-center justify-center text-xs shadow-inner"
+                          style={{
+                            background: `linear-gradient(135deg, ${bot.skin.c1}, ${bot.skin.c2})`,
+                          }}
+                        >
+                          🤖
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">{bot.name}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            Nv.{bot.level} • {bot.turma}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="rounded-md bg-white/8 border border-white/12 px-1.5 py-0.5 text-[9px] font-black text-slate-300 shrink-0">
+                        {SNAKE_BOT_DIFFICULTIES[botDifficulty].emoji} {SNAKE_BOT_DIFFICULTIES[botDifficulty].label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+
+          {!isHost && (
+            <div className="play-card rounded-2xl border border-cyan-400/30 p-4 text-center text-xs font-bold text-cyan-200 flex items-center justify-center gap-2">
+              <Users size={15} />
+              <span>Aguardando {room.host_name || 'o organizador da sala'} clicar em Iniciar Partida...</span>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   // Render EQUIPES 4-Color Team Lobby Panel
   const toggleTeamColor = (color: SnakeTeamColor) => {
     const current = lobbyState.activeTeams
@@ -442,7 +711,7 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
             )}
             <button
               type="button"
-              onClick={onLeaveLobby}
+              onClick={() => void handleLeaveClick()}
               className="min-h-[40px] rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 px-3.5 py-2 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft size={14} /> Sair
@@ -556,11 +825,7 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
             const meta = SNAKE_TEAM_META[teamId]
             const members: SnakeLobbyPlayer[] = lobbyState.players.filter(p => p.team === teamId)
             const myMember = members.some(m => m.playerId === player.playerId)
-            const approxBots =
-              botCount > 0
-                ? Math.floor(botCount / lobbyState.activeTeams.length) +
-                  (lobbyState.activeTeams.indexOf(teamId) < botCount % lobbyState.activeTeams.length ? 1 : 0)
-                : 0
+            const teamBots = previewBots.filter(b => b.team === teamId)
 
             return (
               <div
@@ -646,10 +911,22 @@ export const SnakeTeamLobbyPanel: React.FC<SnakeTeamLobbyPanelProps> = ({
                       ))
                     )}
 
-                    {approxBots > 0 && (
-                      <div className="rounded-xl bg-slate-950/45 border border-white/8 px-2.5 py-1.5 text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
-                        <Bot size={12} className="text-slate-400" />
-                        <span>+{approxBots} {approxBots === 1 ? 'bot aliado' : 'bots aliados'}</span>
+                    {teamBots.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        {teamBots.map(bot => (
+                          <div
+                            key={bot.id}
+                            className="rounded-xl bg-slate-950/45 border border-white/8 px-2.5 py-1.5 text-[11px] font-bold text-slate-300 flex items-center justify-between gap-1.5"
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                              <Bot size={12} className="text-emerald-300 shrink-0" />
+                              <span className="truncate">{bot.name}</span>
+                            </span>
+                            <span className="text-[9px] text-slate-400 shrink-0">
+                              {SNAKE_BOT_DIFFICULTIES[botDifficulty].label}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>

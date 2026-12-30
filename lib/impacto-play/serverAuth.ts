@@ -917,6 +917,7 @@ export async function awardPlayProgress(
     const evalRes = await evaluateLightweightProgressAchievements(sb, playerId, {
       prefetchedProfile: updated || profile,
       achievementMultipliers: achMult,
+      maxUnlock: 2,
     })
     const finalProfile = (evalRes.updatedProfile || updated || profile) as PlayProfile
     return {
@@ -933,6 +934,7 @@ export async function awardPlayProgress(
   const evalRes = await syncAndEvaluateAchievements(sb, playerId, {
     prefetchedProfile: updated || profile,
     achievementMultipliers: achMult,
+    maxUnlock: 2,
   })
   const finalProfile = (evalRes.updatedProfile || updated || profile) as PlayProfile
   const newlyUnlockedSet = new Set(evalRes.newlyUnlockedIds)

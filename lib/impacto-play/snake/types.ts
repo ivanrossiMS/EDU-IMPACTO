@@ -7,6 +7,10 @@ export type SnakeGameMode =
   | 'equipes'
   | 'contra_tempo'
 
+export function isSnakeTimedMode(mode?: SnakeGameMode | string | null): boolean {
+  return mode !== 'sobrevivencia'
+}
+
 export type SnakeTeamColor = 'azul' | 'vermelho' | 'verde' | 'ouro'
 
 export interface SnakeTeamMeta {
@@ -87,6 +91,7 @@ export type SnakePowerId =
   | 'chrono_field'
   | 'midas_touch'
   | 'stealth_cloak'
+  | 'reverse_polarity'
 
 export type SnakeArenaWeatherId =
   | 'normal'
@@ -262,9 +267,9 @@ export const SNAKE_MODES: SnakeModeMeta[] = [
     emoji: '👑',
     name: 'Sobrevivência',
     shortTag: 'Battle Royale',
-    description: 'Última cobrinha sobrevivente vence! Uma tempestade elétrica fecha progressivamente as bordas da arena.',
-    rulesSummary: 'Sem respawn • Zona fecha a cada 25s • Modo espectador ao cair',
-    defaultDurationSec: 240,
+    description: 'Última cobrinha sobrevivente vence! Uma tempestade elétrica fecha progressivamente as bordas da arena, sem limite de tempo.',
+    rulesSummary: 'Sem tempo limite • Sem respawn • Zona fecha a cada 25s • Espectador ao cair',
+    defaultDurationSec: 0,
     maxPlayers: 18,
     allowRespawn: false,
     friendlyFireOff: false,
@@ -411,8 +416,8 @@ export const SNAKE_POWERS: Record<SnakePowerId, SnakePowerDef> = {
     icon: '🌀',
     name: 'Teletransporte',
     shortName: 'Teleporte',
-    description: 'Dobra espacial instantânea para o setor mais seguro da arena com escudo espacial por 10s!',
-    durationMs: SNAKE_POWER_DURATION_MS,
+    description: 'Dobra espacial instantânea para o setor mais seguro da arena com 2s de invencibilidade ao usar!',
+    durationMs: 2_000,
     color: '#e879f9',
     secondaryColor: '#22d3ee',
   },
@@ -519,13 +524,13 @@ export const SNAKE_POWERS: Record<SnakePowerId, SnakePowerDef> = {
   },
   midas_touch: {
     id: 'midas_touch',
-    icon: '🪙',
+    icon: '✨',
     name: 'Toque de Midas',
     shortName: 'Midas',
-    description: 'Converte orbes ao redor em Ouro Puro (2,5× pontos + Turbo) e faz abates explodirem em moedas por 10s.',
+    description: 'Alquimia 24K por 10s: vira Ouro puro, converte orbes em Ouro (2,5× pts + Turbo) e abates geram chuva de moedas!',
     durationMs: SNAKE_POWER_DURATION_MS,
-    color: '#fbbf24',
-    secondaryColor: '#fef08a',
+    color: '#facc15',
+    secondaryColor: '#f59e0b',
   },
   stealth_cloak: {
     id: 'stealth_cloak',
@@ -537,9 +542,106 @@ export const SNAKE_POWERS: Record<SnakePowerId, SnakePowerDef> = {
     color: '#10b981',
     secondaryColor: '#64748b',
   },
+  reverse_polarity: {
+    id: 'reverse_polarity',
+    icon: '🧲',
+    name: 'Polaridade Reversa',
+    shortName: 'Polaridade',
+    description: 'Repele alimentos e gemas próximos dos adversários, dificultando sua coleta por 10s!',
+    durationMs: SNAKE_POWER_DURATION_MS,
+    color: '#fb7185',
+    secondaryColor: '#38bdf8',
+  },
 }
 
 export const ALL_SNAKE_POWER_IDS = Object.keys(SNAKE_POWERS) as SnakePowerId[]
+
+export type SnakeSkillComboId =
+  | 'double_impact'
+  | 'king_slayer'
+  | 'perfect_dodge'
+  | 'portal_master'
+  | 'big_brain'
+  | 'team_legend'
+  | 'titan_hunter'
+
+export interface SnakeSkillComboDef {
+  id: SnakeSkillComboId
+  icon: string
+  name: string
+  description: string
+  bonusScore: number
+  color: string
+  secondaryColor: string
+}
+
+export const SNAKE_SKILL_COMBOS: Record<SnakeSkillComboId, SnakeSkillComboDef> = {
+  double_impact: {
+    id: 'double_impact',
+    icon: '💥',
+    name: 'Double Impact',
+    description: 'Duas eliminações consecutivas',
+    bonusScore: 150,
+    color: '#fb923c',
+    secondaryColor: '#facc15',
+  },
+  king_slayer: {
+    id: 'king_slayer',
+    icon: '👑',
+    name: 'King Slayer',
+    description: 'Eliminar o líder da arena',
+    bonusScore: 260,
+    color: '#facc15',
+    secondaryColor: '#f97316',
+  },
+  perfect_dodge: {
+    id: 'perfect_dodge',
+    icon: '🦋',
+    name: 'Perfect Dodge',
+    description: 'Executar uma esquiva perfeita',
+    bonusScore: 110,
+    color: '#22d3ee',
+    secondaryColor: '#34d399',
+  },
+  portal_master: {
+    id: 'portal_master',
+    icon: '🌀',
+    name: 'Portal Master',
+    description: 'Realizar uma manobra usando portais',
+    bonusScore: 140,
+    color: '#e879f9',
+    secondaryColor: '#38bdf8',
+  },
+  big_brain: {
+    id: 'big_brain',
+    icon: '🧠',
+    name: 'Big Brain',
+    description: 'Derrotar uma cobra maior utilizando estratégia',
+    bonusScore: 220,
+    color: '#a78bfa',
+    secondaryColor: '#38bdf8',
+  },
+  team_legend: {
+    id: 'team_legend',
+    icon: '🤝',
+    name: 'Team Legend',
+    description: 'Salvar um companheiro de equipe',
+    bonusScore: 200,
+    color: '#34d399',
+    secondaryColor: '#22d3ee',
+  },
+  titan_hunter: {
+    id: 'titan_hunter',
+    icon: '🐉',
+    name: 'Titan Hunter',
+    description: 'Participar da derrota de um chefão',
+    bonusScore: 250,
+    color: '#f59e0b',
+    secondaryColor: '#ef4444',
+  },
+}
+
+export const ALL_SNAKE_SKILL_COMBO_IDS = Object.keys(SNAKE_SKILL_COMBOS) as SnakeSkillComboId[]
 
 export interface SnakeSkinDef {
   id: string
@@ -749,6 +851,14 @@ export function normalizeSnakeBotDifficulty(raw?: unknown): SnakeBotDifficulty {
   return DEFAULT_SNAKE_BOT_DIFFICULTY
 }
 
+export interface SnakeMovementSpeedConfig {
+  normalSpeedPct: number
+  turboSpeedPct: number
+  boostPadSpeedPct: number
+  turnRatePct: number
+  turboDrainPct: number
+}
+
 export interface SnakeRoomConfig {
   startingMass: 160 | 320 | 550
   botCount: number
@@ -757,6 +867,7 @@ export interface SnakeRoomConfig {
   powersEnabled: boolean
   minesEnabled: boolean
   allowedPowers: SnakePowerId[]
+  movementSpeeds?: Partial<SnakeMovementSpeedConfig>
   allowedTurmas?: string[]
   invitedPlayerId?: string | null
   invitedPlayerName?: string | null
@@ -788,8 +899,20 @@ export interface SnakeMatchResultSummary {
   mysteryBoxesOpened: number
   powersUsedCount: number
   powersUsed: SnakePowerId[]
+  butterfliesCaught?: number
+  cosmicKeysCollected?: number
+  chambersOpened?: number
+  ufosIntercepted?: number
+  trainGemsEaten?: number
+  comboMasterCounts?: Partial<Record<SnakeSkillComboId, number>>
+  comboMasterTotal?: number
+  comboMasterBonusScore?: number
   durationSeconds: number
   finalRank: number
+  totalParticipants?: number
+  teamRank?: number
+  totalTeams?: number
   isWinner: boolean
+  isDraw?: boolean
   earlyExit?: boolean
 }

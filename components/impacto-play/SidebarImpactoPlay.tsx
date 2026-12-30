@@ -72,6 +72,7 @@ import {
   dispatchSnakeQuickPlay,
   dispatchSnakeTabSelect,
   getSnakeLobbyTabSubtitle,
+  getSnakePowersTabMeta,
   normalizeSnakeLobbyTab,
   type SnakeLobbySyncPayload,
   type SnakeLobbyTab,
@@ -182,6 +183,9 @@ export function SidebarImpactoPlay() {
     openRoomsCount: number
     claimableMissionsCount: number
     quickPlayLoading: boolean
+    activePowersCount?: number
+    powerDurationSec?: number
+    hasPowersGuideContent?: boolean
   }>({ openRoomsCount: 0, claimableMissionsCount: 0, quickPlayLoading: false })
   const [mobileScrollState, setMobileScrollState] = useState<{
     left: boolean
@@ -339,6 +343,18 @@ export function SidebarImpactoPlay() {
             pendingDuelsCount: Number(json.pendingDuelsCount || 0),
             claimableMissionsCount: Number(json.claimableMissionsCount || 0),
             claimableSnakeMissionsCount: Number(json.claimableSnakeMissionsCount || 0),
+            snakeActivePowersCount:
+              typeof json.snakeActivePowersCount === 'number'
+                ? json.snakeActivePowersCount
+                : undefined,
+            snakePowerDurationSec:
+              typeof json.snakePowerDurationSec === 'number'
+                ? json.snakePowerDurationSec
+                : undefined,
+            snakeHasPowersGuideContent:
+              typeof json.snakeHasPowersGuideContent === 'boolean'
+                ? json.snakeHasPowersGuideContent
+                : undefined,
           })
           lastTelemetryFetchRef.current = { at: Date.now(), key }
         } catch {
@@ -497,7 +513,10 @@ export function SidebarImpactoPlay() {
       if (
         typeof detail.openRoomsCount === 'number' ||
         typeof detail.claimableMissionsCount === 'number' ||
-        typeof detail.quickPlayLoading === 'boolean'
+        typeof detail.quickPlayLoading === 'boolean' ||
+        typeof detail.activePowersCount === 'number' ||
+        typeof detail.powerDurationSec === 'number' ||
+        typeof detail.hasPowersGuideContent === 'boolean'
       ) {
         setSnakeLobbyMeta(prev => ({
           openRoomsCount:
@@ -510,6 +529,18 @@ export function SidebarImpactoPlay() {
             typeof detail.quickPlayLoading === 'boolean'
               ? detail.quickPlayLoading
               : prev.quickPlayLoading,
+          activePowersCount:
+            typeof detail.activePowersCount === 'number'
+              ? detail.activePowersCount
+              : prev.activePowersCount,
+          powerDurationSec:
+            typeof detail.powerDurationSec === 'number'
+              ? detail.powerDurationSec
+              : prev.powerDurationSec,
+          hasPowersGuideContent:
+            typeof detail.hasPowersGuideContent === 'boolean'
+              ? detail.hasPowersGuideContent
+              : prev.hasPowersGuideContent,
         }))
       }
     }
@@ -682,13 +713,33 @@ export function SidebarImpactoPlay() {
     ? snakeLobbyMeta.openRoomsCount
     : (telemetry?.openSnakeRoomsCount ?? 0)
 
+  const snakeActivePowersCount =
+    typeof snakeLobbyMeta.activePowersCount === 'number'
+      ? snakeLobbyMeta.activePowersCount
+      : telemetry?.snakeActivePowersCount
+  const snakePowerDurationSec =
+    typeof snakeLobbyMeta.powerDurationSec === 'number'
+      ? snakeLobbyMeta.powerDurationSec
+      : telemetry?.snakePowerDurationSec
+  const snakeHasPowersGuideContent =
+    typeof snakeLobbyMeta.hasPowersGuideContent === 'boolean'
+      ? snakeLobbyMeta.hasPowersGuideContent
+      : telemetry?.snakeHasPowersGuideContent !== false
+
   const buildSnakeTabNavItem = (tab: (typeof SNAKE_LOBBY_TABS)[number]): NavItem => {
     const isHomeTab = tab.id === 'jogar'
     const isRoomsTab = tab.id === 'salas'
+    const isPowersTab = tab.id === 'poderes'
+    const powersTabMeta = isPowersTab
+      ? getSnakePowersTabMeta({
+          activePowersCount: snakeActivePowersCount,
+          powerDurationSec: snakePowerDurationSec,
+        })
+      : null
     return {
       key: `snake:${tab.id}`,
-      label: isHomeTab ? 'Início' : isRoomsTab ? 'Salas' : tab.title,
-      shortLabel: isHomeTab ? 'Início' : isRoomsTab ? 'Salas' : tab.shortLabel,
+      label: isHomeTab ? 'Início' : isRoomsTab ? 'Salas' : powersTabMeta ? powersTabMeta.title : tab.title,
+      shortLabel: isHomeTab ? 'Início' : isRoomsTab ? 'Salas' : powersTabMeta ? powersTabMeta.shortLabel : tab.shortLabel,
       href: `/impacto-play/snake?tab=${tab.id}`,
       icon: <SnakeTabIcon tabId={tab.id} size={19} />,
       subtitle: isHomeTab
@@ -699,6 +750,8 @@ export function SidebarImpactoPlay() {
             : 'Arena, PIN e criar sala'
           : getSnakeLobbyTabSubtitle(tab, {
               openRoomsCount: snakeOpenRoomsCount,
+              activePowersCount: snakeActivePowersCount,
+              powerDurationSec: snakePowerDurationSec,
             }),
       accent: tab.accent,
       badgeKey: isRoomsTab ? 'snakeRooms' : undefined,
@@ -716,7 +769,9 @@ export function SidebarImpactoPlay() {
     }
   }
 
-  const snakeSidebarTabs = SNAKE_LOBBY_TABS.filter(tab => tab.id !== 'missoes')
+  const snakeSidebarTabs = SNAKE_LOBBY_TABS.filter(
+    tab => tab.id !== 'missoes' && (tab.id !== 'poderes' || snakeHasPowersGuideContent)
+  )
   const homeSnakeTab = snakeSidebarTabs.find(tab => tab.id === 'jogar')
   const salasSnakeTab = snakeSidebarTabs.find(tab => tab.id === 'salas')
   const otherSnakeTabs = snakeSidebarTabs.filter(

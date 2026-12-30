@@ -3,7 +3,7 @@ export const MAX_LEVEL = 100
 export function getXPForLevel(level: number): number {
   if (level <= 1) return 0
   if (level > MAX_LEVEL) return getXPForLevel(MAX_LEVEL)
-  return Math.round(100 * (level - 1) + 35 * Math.pow(level - 1, 2))
+  return Math.round(200 * (level - 1) + 50 * Math.pow(level - 1, 2))
 }
 
 export function calculateLevel(xp: number): number {
@@ -37,8 +37,8 @@ export const STREAK_BONUSES: { minDays: number; xp: number; coins: number; label
   { minDays: 30, xp: 360, coins: 180, label: '🏆 Mestre da Consistência' },
   { minDays: 14, xp: 240, coins: 120, label: '💎 Duas Semanas Invicto' },
   { minDays: 7, xp: 150, coins: 75, label: '🔥 Uma Semana Consecutiva' },
-  { minDays: 3, xp: 76, coins: 36, label: '⚡ Sequência em Alta' },
-  { minDays: 1, xp: 20, coins: 10, label: '🌱 Mantendo o Ritmo' },
+  { minDays: 3, xp: 70, coins: 34, label: '⚡ Sequência em Alta' },
+  { minDays: 1, xp: 15, coins: 8, label: '🌱 Mantendo o Ritmo' },
 ]
 
 export function getStreakBonus(streak: number) {
@@ -122,25 +122,25 @@ export interface DuelRewards {
 }
 
 const DIFFICULTY_BONUSES: Record<string, { xp: number; coins: number }> = {
-  easy: { xp: 28, coins: 12 },
-  medium: { xp: 58, coins: 27 },
-  hard: { xp: 117, coins: 55 },
+  easy: { xp: 20, coins: 12 },
+  medium: { xp: 40, coins: 25 },
+  hard: { xp: 75, coins: 50 },
 }
 
 const QUESTION_COUNT_BONUSES: Record<number, { xp: number; coins: number }> = {
   5: { xp: 0, coins: 0 },
-  8: { xp: 28, coins: 12 },
-  10: { xp: 58, coins: 23 },
+  8: { xp: 20, coins: 12 },
+  10: { xp: 40, coins: 23 },
 }
 
 const BASE = {
-  winXP: 156,
-  loseXP: 49,
-  drawXP: 88,
+  winXP: 105,
+  loseXP: 40,
+  drawXP: 68,
   winCoins: 35,
   loseCoins: 16,
   drawCoins: 23,
-  xpPerCorrect: 35,
+  xpPerCorrect: 20,
   coinsPerCorrect: 6,
 }
 
@@ -163,11 +163,11 @@ export function calcDuelRewards(difficulty: string, questionCount: number): Duel
 export const PLAY_REWARDS = {
   FIRST_LOGIN_COINS: 200,
   SOLO_DAILY_LIMIT: 10,
-  SOLO_COMPLETE_XP: 50,
+  SOLO_COMPLETE_XP: 40,
   SOLO_COMPLETE_COINS: 14,
-  SOLO_XP_PER_CORRECT: 20,
+  SOLO_XP_PER_CORRECT: 15,
   SOLO_COINS_PER_CORRECT: 4,
-  SOLO_PERFECT_BONUS_XP: 60,
+  SOLO_PERFECT_BONUS_XP: 45,
   SOLO_PERFECT_BONUS_COINS: 18,
   SOLO_POST_LIMIT_XP: 10,
   SOLO_POST_LIMIT_COINS: 2,

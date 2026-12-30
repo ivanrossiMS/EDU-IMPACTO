@@ -1,6 +1,7 @@
 import {
   SNAKE_MODES,
   SNAKE_TEAM_COLORS,
+  isSnakeTimedMode,
   type SnakeGameMode,
   type SnakeLobbyPlayer,
   type SnakeLobbyState,
@@ -297,12 +298,24 @@ export interface SnakeRoomTiming {
 
 export function getRoomDurationSeconds(room: any): number {
   const mode = (room?.mode || 'arena_global') as SnakeGameMode
+  if (!isSnakeTimedMode(mode)) return 0
   const modeMeta = SNAKE_MODES.find(m => m.id === mode) || SNAKE_MODES[0]
   const raw = Number(room?.duration_seconds || modeMeta.defaultDurationSec || 180)
   return Math.max(30, Math.min(3600, Number.isFinite(raw) ? raw : 180))
 }
 
 export function computeSnakeRoomTiming(room: any, nowMs = Date.now()): SnakeRoomTiming {
+  const mode = (room?.mode || 'arena_global') as SnakeGameMode
+  if (!isSnakeTimedMode(mode)) {
+    const startedAtRaw = room?.started_at
+    const parsedStart = startedAtRaw ? new Date(startedAtRaw).getTime() : NaN
+    return {
+      startedAtMs: Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : null,
+      endsAtMs: null,
+      remainingSeconds: 0,
+      serverNowMs: nowMs,
+    }
+  }
   const durationSec = getRoomDurationSeconds(room)
   const startedAtRaw = room?.started_at
   if (startedAtRaw) {

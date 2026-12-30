@@ -1,6 +1,8 @@
+import { useEffect, useRef } from 'react'
 import type { PassivePowerId } from './passivePowers'
 
 export const PLAY_HUD_REFRESH_EVENT = 'impacto-play:refresh-hud'
+export const PLAY_PULL_REFRESH_EVENT = 'impacto-play:pull-refresh'
 export const PLAY_LEVEL_UP_EVENT = 'impacto-play:level-up'
 
 export type LevelUpSource = 'solo' | 'duel' | 'mission' | 'arena' | 'snake' | 'achievement' | 'sync' | 'preview'
@@ -66,6 +68,25 @@ export function markLevelAsCelebrated(playerId: string | undefined, newLevel: nu
 export function notifyPlayHudRefresh(): void {
   if (typeof window === 'undefined') return
   window.dispatchEvent(new CustomEvent(PLAY_HUD_REFRESH_EVENT))
+}
+
+export function triggerPlayPullRefresh(): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(PLAY_PULL_REFRESH_EVENT))
+}
+
+export function useImpactoPlayRefresh(onRefresh: () => void): void {
+  const callbackRef = useRef(onRefresh)
+  callbackRef.current = onRefresh
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handler = () => {
+      callbackRef.current()
+    }
+    window.addEventListener(PLAY_PULL_REFRESH_EVENT, handler)
+    return () => window.removeEventListener(PLAY_PULL_REFRESH_EVENT, handler)
+  }, [])
 }
 
 export function triggerLevelUpCinematic(payload: LevelUpCelebrationPayload): void {

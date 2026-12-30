@@ -168,10 +168,9 @@ export async function POST(request: Request) {
         ? rawCfg.activeTeams.filter((t: any): t is SnakeTeamColor => SNAKE_TEAM_COLORS.includes(t))
         : [...SNAKE_TEAM_COLORS]
 
-    const startsInLobby =
-      actor.isStaff ||
-      rawMode === 'equipes' ||
-      (rawMode === 'duelo_1v1' && Boolean(invitedPlayerId))
+    // Toda sala criada (qualquer modo e qualquer criador) abre na sala de lobby ('waiting')
+    // e só inicia após o organizador clicar para iniciar a partida.
+    const startsInLobby = true
 
     const title =
       String(body?.title || '').trim().slice(0, 64) ||
@@ -289,7 +288,7 @@ export async function POST(request: Request) {
       )
       .then(() => undefined, () => undefined)
 
-    if (startsInLobby && (rawMode === 'equipes' || rawMode === 'duelo_1v1')) {
+    if (startsInLobby) {
       const initialPlayers = actor.isStaff
         ? []
         : [

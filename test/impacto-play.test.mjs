@@ -225,11 +225,11 @@ test('Bônus de velocidade escala proporcionalmente ao tempo total da questão (
 
 test('Rewards e Tiers calculam níveis parabólicos e promoção corretamente', () => {
   assert.equal(getXPForLevel(1), 0)
-  assert.equal(getXPForLevel(2), 135)
+  assert.equal(getXPForLevel(2), 250)
   assert.equal(calculateLevel(15), 1)
-  assert.equal(getXPForLevel(5), 960)
-  assert.equal(calculateLevel(960), 5)
-  const prog = getLevelProgress(1020)
+  assert.equal(getXPForLevel(5), 1600)
+  assert.equal(calculateLevel(1600), 5)
+  const prog = getLevelProgress(1680)
   assert.equal(prog.level, 5)
 
   assert.equal(getTierByWins(0).tier.id, 'bronze')
@@ -368,7 +368,7 @@ test('Conquistas & Missões: catálogo completo de 75 conquistas e avaliação a
   assert.ok(PLAY_MISSIONS_CATALOG.length >= 10, 'Deve incluir missões para Solo, Duelos, Ao Vivo e Avatar')
 
   const metrics = {
-    xp: 1200,
+    xp: 3200,
     coins: 250,
     level: 6,
     streakBest: 4,
@@ -376,7 +376,7 @@ test('Conquistas & Missões: catálogo completo de 75 conquistas e avaliação a
     totalCorrect: 30,
     correctByTheme: { matematica: 12, portugues: 10, ciencias: 5, historia: 2, geografia: 1 },
     distinctThemesCorrect: 5,
-    duelCompletedTotal: 6,
+    duelCompletedTotal: 16,
     duelSoloCompleted: 4,
     duelChallengeCompleted: 1,
     duelRealtimeCompleted: 1,
@@ -1604,9 +1604,9 @@ test('Configurações Admin Impacto Play: ajuste percentual de XP e Moedas, even
   assert.equal(soloMultNoEvent.coinsNetPct, -40)
 
   const soloScaled = calcScaledSoloRewards({ correctCount: 6, totalQuestions: 8, withinDailyCap: true }, cfg)
-  // Base 6/8 solo: 50 + 6*20 = 170 XP -> * 1.5 = 255 XP
+  // Base 6/8 solo: 40 + 6*15 = 130 XP -> * 1.5 = 195 XP
   // Base coins: 14 + 6*4 = 38 -> * 0.6 = 22.8 -> 23 moedas
-  assert.equal(soloScaled.xpEarned, 255)
+  assert.equal(soloScaled.xpEarned, 195)
   assert.equal(soloScaled.coinsEarned, 23)
 
   // Pausa total (-100% -> 0x)
@@ -1640,7 +1640,7 @@ test('Configurações Admin Impacto Play: ajuste percentual de XP e Moedas, even
   assert.equal(soloWithEvent.xpMultiplier, 3) // 1.5 * 2.0 = 3.0x
 
   const duelScaled = calcScaledDuelRewards('medium', 8, cfg, 'duels', now)
-  assert.ok(duelScaled.winXP > 600)
+  assert.ok(duelScaled.winXP > 450)
   const preview = buildAdjustedRewardsPreview(cfg, now)
   assert.equal(preview.shop.currentSamplePrice, 140)
 
@@ -1952,7 +1952,7 @@ test('Celebração Cinematográfica em Tela Cheia para Resgate de Missões e Des
   assert.ok(cinematic.includes('useReducedMotion'), 'Celebração deve respeitar prefers-reduced-motion')
   assert.ok(cinematic.includes('Recompensa Resgatada!'), 'Celebração deve exibir estágio de resgate de missão')
   assert.ok(cinematic.includes('Conquista Desbloqueada!'), 'Celebração deve exibir estágio de conquista única')
-  assert.ok(cinematic.includes('Nova Coleção de Troféus!'), 'Celebração deve organizar múltiplas conquistas em grade')
+  assert.ok(cinematic.includes('Próxima Conquista'), 'Celebração deve apresentar conquistas por vez')
 
   const missionsApi = readRepo('app/api/impacto-play/missions/route.ts')
   assert.ok(missionsApi.includes('newlyUnlockedAchievementDetails'), 'API de missões deve retornar detalhes de conquistas desbloqueadas')

@@ -1,6 +1,14 @@
 import { randomInt } from 'node:crypto'
 import { DEFAULT_CRATE_DROP_CHANCE_PCT, MAX_CRATE_DROP_CHANCE_PCT, MIN_CRATE_DROP_CHANCE_PCT } from './playConfig'
-import type { CrateSourceMode } from './rewardCrate'
+import {
+  CRATE_TIERS_ORDER,
+  evaluateCrateTier,
+  rollCrateTier,
+  type CrateEvaluationInput,
+  type CrateSourceMode,
+  type CrateTier,
+  type CrateTierWeights,
+} from './rewardCrate'
 
 export type MatchCrateSource = Exclude<CrateSourceMode, 'pirate'>
 
@@ -10,6 +18,9 @@ export interface CrateDropResolution {
   effectiveChancePct?: number
   alreadyClaimed: boolean
   alreadyRolled: boolean
+  tier?: CrateTier | null
+  tierWeights?: CrateTierWeights | null
+  positionLabel?: string | null
 }
 
 export function makeCrateClaimKey(playerId: string, source: CrateSourceMode, matchId: string): string {
@@ -57,6 +68,10 @@ export function computeEffectiveCrateChancePct(
   return Math.min(99, safeChance + boost)
 }
 
+function isValidCrateTier(val: unknown): val is CrateTier {
+  return typeof val === 'string' && (CRATE_TIERS_ORDER as string[]).includes(val)
+}
+
 function rollPercentUniform(chancePct: number): boolean {
   if (chancePct >= 100) return true
   if (chancePct <= 0) return false
@@ -64,10 +79,25 @@ function rollPercentUniform(chancePct: number): boolean {
   return randomInt(0, 10_000) < thresholdBps
 }
 
+export function rollServerCrateTier(evaluationInput: CrateEvaluationInput): {
+  tier: CrateTier
+  tierWeights: CrateTierWeights
+  positionLabel: string
+} {
+  const evalRes = evaluateCrateTier(evaluationInput)
+  const randUnit = randomInt(0, 10_000) / 10_000
+  const tier = rollCrateTier(evalRes, randUnit)
+  return {
+    tier,
+    tierWeights: evalRes.tierWeights,
+    positionLabel: evalRes.positionLabel,
+  }
+}
+
 /**
  * Resolve ou sorteia de forma idempotente (1x por jogador+partida) se o jogador
- * ganhou uma Caixa de Recompensa ao concluir a partida, com base na porcentagem configurada
- * e proteção contra sequência de azar entre partidas.
+ * ganhou uma Caixa de Recompensa ao concluir a partida (e qual Tier foi sorteado
+ * com base na posição e desempenho), com proteção contra sequência de azar entre partidas.
  */
 export async function resolveOrRollCrateDrop(params: {
   sb: any
@@ -75,8 +105,9 @@ export async function resolveOrRollCrateDrop(params: {
   source: MatchCrateSource
   matchId: string
   chancePct: number
+  evaluationInput?: CrateEvaluationInput
 }): Promise<CrateDropResolution> {
-  const { sb, playerId, source, matchId } = params
+  const { sb, playerId, source, matchId, evaluationInput } = params
   const safeChance = clampCrateChancePct(params.chancePct)
 
   if (!playerId || !matchId) {
@@ -94,18 +125,66 @@ export async function resolveOrRollCrateDrop(params: {
 
   const claimRow = (existingRows || []).find((r: any) => r.chave === claimKey)
   if (claimRow?.valor && typeof claimRow.valor === 'object' && claimRow.valor.winner) {
+    const claimedTier = isValidCrateTier(claimRow.valor.tier) ? claimRow.valor.tier : null
+    const claimedWeights =
+      claimRow.valor.evaluation?.tierWeights && typeof claimRow.valor.evaluation.tierWeights === 'object'
+        ? (claimRow.valor.evaluation.tierWeights as CrateTierWeights)
+        : null
     return {
       eligible: true,
       chancePct: safeChance,
       alreadyClaimed: true,
       alreadyRolled: true,
+      tier: claimedTier,
+      tierWeights: claimedWeights,
+      positionLabel:
+        typeof claimRow.valor.evaluation?.positionLabel === 'string'
+          ? claimRow.valor.evaluation.positionLabel
+          : null,
     }
   }
 
   const rollRow = (existingRows || []).find((r: any) => r.chave === rollKey)
   if (rollRow?.valor && typeof rollRow.valor === 'object' && typeof rollRow.valor.eligible === 'boolean') {
+    const existingEligible = Boolean(rollRow.valor.eligible)
+    let resolvedTier: CrateTier | null = isValidCrateTier(rollRow.valor.tier) ? rollRow.valor.tier : null
+    let resolvedWeights: CrateTierWeights | null =
+      rollRow.valor.tierWeights && typeof rollRow.valor.tierWeights === 'object'
+        ? (rollRow.valor.tierWeights as CrateTierWeights)
+        : null
+    let resolvedLabel: string | null =
+      typeof rollRow.valor.positionLabel === 'string' ? rollRow.valor.positionLabel : null
+
+    // Backfill tier on eligible legacy roll records once if evaluationInput is now available
+    if (existingEligible && !resolvedTier && evaluationInput) {
+      const rolled = rollServerCrateTier(evaluationInput)
+      resolvedTier = rolled.tier
+      resolvedWeights = rolled.tierWeights
+      resolvedLabel = rolled.positionLabel
+      try {
+        const table = sb.from('configuracoes')
+        if (typeof table?.upsert === 'function') {
+          await table.upsert(
+            {
+              chave: rollKey,
+              valor: {
+                ...rollRow.valor,
+                tier: resolvedTier,
+                tierWeights: resolvedWeights,
+                positionLabel: resolvedLabel,
+              },
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'chave' }
+          )
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
     return {
-      eligible: Boolean(rollRow.valor.eligible),
+      eligible: existingEligible,
       chancePct: clampCrateChancePct(rollRow.valor.chancePct ?? safeChance),
       effectiveChancePct:
         typeof rollRow.valor.effectiveChancePct === 'number'
@@ -113,6 +192,9 @@ export async function resolveOrRollCrateDrop(params: {
           : undefined,
       alreadyClaimed: false,
       alreadyRolled: true,
+      tier: existingEligible ? resolvedTier : null,
+      tierWeights: existingEligible ? resolvedWeights : null,
+      positionLabel: existingEligible ? resolvedLabel : null,
     }
   }
 
@@ -124,9 +206,10 @@ export async function resolveOrRollCrateDrop(params: {
 
   const effectiveChance = computeEffectiveCrateChancePct(safeChance, currentMisses)
   const eligible = rollPercentUniform(effectiveChance)
+  const rolledTierInfo = eligible && evaluationInput ? rollServerCrateTier(evaluationInput) : null
   const nowIso = new Date().toISOString()
 
-  const payload = {
+  const payload: Record<string, any> = {
     source,
     matchId,
     eligible,
@@ -134,6 +217,11 @@ export async function resolveOrRollCrateDrop(params: {
     effectiveChancePct: effectiveChance,
     pityMissesBefore: currentMisses,
     rolledAt: nowIso,
+  }
+  if (rolledTierInfo) {
+    payload.tier = rolledTierInfo.tier
+    payload.tierWeights = rolledTierInfo.tierWeights
+    payload.positionLabel = rolledTierInfo.positionLabel
   }
 
   const { error: insertErr } = await sb.from('configuracoes').insert({
@@ -149,8 +237,9 @@ export async function resolveOrRollCrateDrop(params: {
       .eq('chave', rollKey)
       .maybeSingle()
     if (raced?.valor && typeof raced.valor === 'object' && typeof raced.valor.eligible === 'boolean') {
+      const racedEligible = Boolean(raced.valor.eligible)
       return {
-        eligible: Boolean(raced.valor.eligible),
+        eligible: racedEligible,
         chancePct: clampCrateChancePct(raced.valor.chancePct ?? safeChance),
         effectiveChancePct:
           typeof raced.valor.effectiveChancePct === 'number'
@@ -158,6 +247,13 @@ export async function resolveOrRollCrateDrop(params: {
             : undefined,
         alreadyClaimed: false,
         alreadyRolled: true,
+        tier: racedEligible && isValidCrateTier(raced.valor.tier) ? raced.valor.tier : null,
+        tierWeights:
+          racedEligible && raced.valor.tierWeights && typeof raced.valor.tierWeights === 'object'
+            ? (raced.valor.tierWeights as CrateTierWeights)
+            : null,
+        positionLabel:
+          racedEligible && typeof raced.valor.positionLabel === 'string' ? raced.valor.positionLabel : null,
       }
     }
   } else if (safeChance > 0) {
@@ -190,5 +286,8 @@ export async function resolveOrRollCrateDrop(params: {
     effectiveChancePct: effectiveChance,
     alreadyClaimed: false,
     alreadyRolled: false,
+    tier: rolledTierInfo?.tier ?? null,
+    tierWeights: rolledTierInfo?.tierWeights ?? null,
+    positionLabel: rolledTierInfo?.positionLabel ?? null,
   }
 }

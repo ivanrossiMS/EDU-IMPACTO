@@ -1,4 +1,11 @@
 import {
+  drawArenaEventsFloorLayer,
+  drawArenaEventsMinimap,
+  drawArenaEventsOffscreenHints,
+  drawArenaEventsTopLayer,
+} from './arenaEventsRenderer'
+import type { SnakeArenaEventsState } from './arenaEvents'
+import {
   SNAKE_POWERS,
   SNAKE_SKINS,
   SNAKE_TEAM_META,
@@ -10,8 +17,13 @@ import {
 } from './types'
 import {
   GOLDEN_PINATA_MAX_HP,
+  LIGHTNING_WHIP_CONE_HALF_ANGLE,
+  LIGHTNING_WHIP_SURGE_DURATION_TICKS,
+  SNAKE_BOSS_SKILL_META,
+  SNAKE_BOSS_SKILL_RADII,
   SNAKE_POWER_RADII,
   SNAKE_WORLD_RADIUS,
+  getBossArmorTier,
   getSnakeSegmentCount,
   getSnakeSegments,
   getSnakeWidthRadius,
@@ -19,6 +31,7 @@ import {
   type SnakeArmoredVault,
   type SnakeBoostPad,
   type SnakeBonusGem,
+  type SnakeBossThunderZone,
   type SnakeBumperPillar,
   type SnakeElectricMine,
   type SnakeEntity,
@@ -36,9 +49,14 @@ import {
   type SnakeTrailBomb,
   type SnakeTrailParticleShape,
   type SnakeVampireBeam,
-  type SnakeWormhole,
 } from './physics'
 import { type TouchSteerState } from './touchSteer'
+import {
+  formatSnakeShortTurma,
+  parseSnakeParticipantName,
+  resolveSnakeShortNames,
+  type ResolvedSnakeNameEntry,
+} from './nameFormat'
 
 const hexRgbCache = new Map<string, [number, number, number]>()
 const avatarImgCache = new Map<string, HTMLImageElement | null>()
@@ -357,6 +375,280 @@ function drawRoundedRectPath(
   ctx.closePath()
 }
 
+const NAMEPLATE_FONT_STACK = '"Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif'
+const NAMEPLATE_LEVEL_FONT = `800 10.5px ${NAMEPLATE_FONT_STACK}`
+const NAMEPLATE_TAG_FONT = `800 9px ${NAMEPLATE_FONT_STACK}`
+const NAMEPLATE_NAME_FONT = `700 12px ${NAMEPLATE_FONT_STACK}`
+const NAMEPLATE_LOCAL_NAME_FONT = `800 12.5px ${NAMEPLATE_FONT_STACK}`
+const NAMEPLATE_EMOJI_FONT = '11px sans-serif'
+
+const nameplateTextWidthCache = new Map<string, number>()
+let cachedArenaNameMapKey = ''
+let cachedArenaNameMap = new Map<string, ResolvedSnakeNameEntry>()
+
+function measureCachedTextWidth(ctx: CanvasRenderingContext2D, font: string, text: string): number {
+  const cacheKey = `${font}|${text}`
+  const hit = nameplateTextWidthCache.get(cacheKey)
+  if (hit !== undefined) return hit
+  ctx.font = font
+  const width = ctx.measureText(text).width
+  pruneMapIfNeeded(nameplateTextWidthCache, 400)
+  nameplateTextWidthCache.set(cacheKey, width)
+  return width
+}
+
+function getArenaShortNameMap(
+  localSnake: SnakeEntity,
+  remoteSnakes: SnakeEntity[]
+): Map<string, ResolvedSnakeNameEntry> {
+  let key = `${localSnake.id}:${localSnake.name}`
+  for (let i = 0; i < remoteSnakes.length; i++) {
+    const rs = remoteSnakes[i]
+    if (!rs.alive || rs.isGoldenPinata) continue
+    key += `|${rs.id}:${rs.name}`
+  }
+  if (key === cachedArenaNameMapKey) {
+    return cachedArenaNameMap
+  }
+  const participants: Array<{ id: string; name: string; isBot?: boolean }> = [
+    { id: localSnake.id, name: localSnake.name, isBot: localSnake.isBot },
+  ]
+  for (let i = 0; i < remoteSnakes.length; i++) {
+    const rs = remoteSnakes[i]
+    if (!rs.alive || rs.isGoldenPinata) continue
+    participants.push({ id: rs.id, name: rs.name, isBot: rs.isBot })
+  }
+  cachedArenaNameMap = resolveSnakeShortNames(participants, 14)
+  cachedArenaNameMapKey = key
+  return cachedArenaNameMap
+}
+
+function drawSnakeNameplate(
+  ctx: CanvasRenderingContext2D,
+  snake: SnakeEntity,
+  headRadius: number,
+  camZoom: number,
+  resolvedName?: ResolvedSnakeNameEntry
+) {
+  const parsed = resolvedName ?? (() => {
+    const p = parseSnakeParticipantName(snake.name)
+    return {
+      shortName: p.cleanName,
+      cleanName: p.cleanName,
+      rawName: snake.name,
+      isBot: Boolean(snake.isBot) || p.isBot,
+      isClone: p.isClone,
+    }
+  })()
+
+  const isLocal = Boolean(snake.isLocal)
+  const isCrowned = Boolean(snake.isCrownedLeader)
+  const isClone = Boolean(snake.isClone || parsed.isClone)
+  const isBot = Boolean(parsed.isBot && !isClone)
+  const streak = snake.killStreak || 0
+  const hasStreak = streak >= 3
+  const teamMeta =
+    snake.team && (snake.team as SnakeTeamColor) in SNAKE_TEAM_META
+      ? SNAKE_TEAM_META[snake.team as SnakeTeamColor]
+      : null
+  const shortTurma = !teamMeta && snake.turma ? formatSnakeShortTurma(snake.turma, 11) : ''
+
+  // Subtle inverse-zoom compensation so giant snakes zoomed out stay readable
+  const labelScale = Math.min(1.38, Math.max(0.95, 1 / Math.pow(Math.max(0.45, camZoom), 0.52)))
+  const anchorY = snake.y + headRadius + (isLocal ? 25 : 22) * labelScale
+
+  const pillH = isLocal || isCrowned ? 24 : 22
+  const innerPillH = 16
+  const padX = 6
+  const gap = 5
+
+  const lvlText = `Nv.${snake.level}`
+  const lvlPillW = measureCachedTextWidth(ctx, NAMEPLATE_LEVEL_FONT, lvlText) + 10
+
+  const nameFont = isLocal || isCrowned ? NAMEPLATE_LOCAL_NAME_FONT : NAMEPLATE_NAME_FONT
+  const nameW = measureCachedTextWidth(ctx, nameFont, parsed.shortName)
+
+  const streakText = hasStreak ? `🔥${streak}` : ''
+  const streakPillW = hasStreak
+    ? measureCachedTextWidth(ctx, NAMEPLATE_TAG_FONT, streakText) + 8
+    : 0
+
+  const botPillW = isBot ? measureCachedTextWidth(ctx, NAMEPLATE_TAG_FONT, 'BOT') + 8 : 0
+  const clonePillW = isClone ? measureCachedTextWidth(ctx, NAMEPLATE_TAG_FONT, 'CLONE') + 8 : 0
+  const turmaPillW = shortTurma
+    ? measureCachedTextWidth(ctx, NAMEPLATE_TAG_FONT, shortTurma) + 9
+    : 0
+
+  // Identity marker width: crown / team emoji / glowing skin orb
+  const hasCrownIcon = isCrowned
+  const hasTeamEmoji = Boolean(teamMeta)
+  const hasSkinOrb = !hasCrownIcon && !hasTeamEmoji && !isBot
+
+  let contentW = lvlPillW + gap + nameW
+  if (hasCrownIcon) contentW += 12 + gap
+  if (hasTeamEmoji) contentW += 12 + gap
+  if (hasSkinOrb) contentW += 8 + gap
+  if (isBot) contentW += botPillW + gap
+  if (hasStreak) contentW += streakPillW + gap
+  if (isClone) contentW += gap + clonePillW
+  if (shortTurma) contentW += gap + turmaPillW
+
+  const pillW = Math.ceil(contentW + padX * 2)
+
+  ctx.save()
+  ctx.translate(snake.x, anchorY)
+  ctx.scale(labelScale, labelScale)
+
+  // Soft outer halo for local player, crowned leader, or hot streak (faster than shadowBlur)
+  if (isLocal || isCrowned || hasStreak) {
+    drawRoundedRectPath(ctx, -pillW / 2 - 2.5, -pillH / 2 - 2.5, pillW + 5, pillH + 5, (pillH + 5) / 2)
+    ctx.fillStyle = isCrowned
+      ? 'rgba(250, 204, 21, 0.22)'
+      : isLocal
+        ? 'rgba(34, 211, 238, 0.20)'
+        : 'rgba(251, 146, 60, 0.20)'
+    ctx.fill()
+  }
+
+  // Main dark glassmorphic capsule
+  drawRoundedRectPath(ctx, -pillW / 2, -pillH / 2, pillW, pillH, pillH / 2)
+  ctx.fillStyle = isLocal ? 'rgba(8, 22, 44, 0.88)' : 'rgba(6, 12, 28, 0.82)'
+  ctx.fill()
+  ctx.lineWidth = isLocal || isCrowned ? 1.5 : 1.15
+  ctx.strokeStyle = isCrowned
+    ? 'rgba(250, 204, 21, 0.88)'
+    : isLocal
+      ? 'rgba(34, 211, 238, 0.85)'
+      : hasStreak
+        ? 'rgba(251, 146, 60, 0.8)'
+        : teamMeta
+          ? teamMeta.color
+          : 'rgba(148, 163, 184, 0.36)'
+  ctx.stroke()
+
+  // Crisp top specular highlight edge
+  ctx.beginPath()
+  ctx.moveTo(-pillW / 2 + pillH / 2, -pillH / 2 + 1)
+  ctx.lineTo(pillW / 2 - pillH / 2, -pillH / 2 + 1)
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+  ctx.lineWidth = 0.85
+  ctx.stroke()
+
+  let cursorX = -pillW / 2 + padX
+  ctx.textBaseline = 'middle'
+
+  // 1. Level mini-pill
+  drawRoundedRectPath(ctx, cursorX, -innerPillH / 2, lvlPillW, innerPillH, innerPillH / 2)
+  if (isLocal || isCrowned) {
+    ctx.fillStyle = '#facc15'
+    ctx.fill()
+    ctx.fillStyle = '#0f172a'
+  } else {
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.42)'
+    ctx.lineWidth = 0.9
+    ctx.stroke()
+    ctx.fillStyle = '#fde047'
+  }
+  ctx.font = NAMEPLATE_LEVEL_FONT
+  ctx.textAlign = 'center'
+  ctx.fillText(lvlText, cursorX + lvlPillW / 2, 0.5)
+  cursorX += lvlPillW + gap
+
+  // 2. Crown / Team / Skin Orb / BOT marker
+  if (hasCrownIcon) {
+    ctx.font = NAMEPLATE_EMOJI_FONT
+    ctx.textAlign = 'center'
+    ctx.fillText('👑', cursorX + 6, 0.5)
+    cursorX += 12 + gap
+  }
+  if (hasTeamEmoji && teamMeta) {
+    ctx.font = NAMEPLATE_EMOJI_FONT
+    ctx.textAlign = 'center'
+    ctx.fillText(teamMeta.emoji, cursorX + 6, 0.5)
+    cursorX += 12 + gap
+  } else if (hasSkinOrb) {
+    const dotCx = cursorX + 4
+    ctx.beginPath()
+    ctx.arc(dotCx, 0, 3.6, 0, Math.PI * 2)
+    ctx.fillStyle = snake.skin.c1
+    ctx.fill()
+    ctx.strokeStyle = isLocal ? '#ffffff' : 'rgba(255, 255, 255, 0.55)'
+    ctx.lineWidth = 0.9
+    ctx.stroke()
+    cursorX += 8 + gap
+  }
+  if (isBot) {
+    drawRoundedRectPath(ctx, cursorX, -7.5, botPillW, 15, 7.5)
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.16)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)'
+    ctx.lineWidth = 0.8
+    ctx.stroke()
+    ctx.font = NAMEPLATE_TAG_FONT
+    ctx.fillStyle = '#cbd5e1'
+    ctx.textAlign = 'center'
+    ctx.fillText('BOT', cursorX + botPillW / 2, 0.5)
+    cursorX += botPillW + gap
+  }
+
+  // 3. Hot kill-streak badge
+  if (hasStreak) {
+    drawRoundedRectPath(ctx, cursorX, -7.5, streakPillW, 15, 7.5)
+    ctx.fillStyle = 'rgba(249, 115, 22, 0.24)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.6)'
+    ctx.lineWidth = 0.85
+    ctx.stroke()
+    ctx.font = NAMEPLATE_TAG_FONT
+    ctx.fillStyle = '#fed7aa'
+    ctx.textAlign = 'center'
+    ctx.fillText(streakText, cursorX + streakPillW / 2, 0.5)
+    cursorX += streakPillW + gap
+  }
+
+  // 4. Abbreviated participant name
+  ctx.font = nameFont
+  ctx.fillStyle = isLocal || isCrowned ? '#ffffff' : '#f1f5f9'
+  ctx.textAlign = 'left'
+  ctx.fillText(parsed.shortName, cursorX, 0.5)
+  cursorX += nameW
+
+  // 5. Clone indicator
+  if (isClone) {
+    cursorX += gap
+    drawRoundedRectPath(ctx, cursorX, -7.5, clonePillW, 15, 7.5)
+    ctx.fillStyle = 'rgba(167, 139, 250, 0.22)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(196, 181, 253, 0.45)'
+    ctx.lineWidth = 0.8
+    ctx.stroke()
+    ctx.font = NAMEPLATE_TAG_FONT
+    ctx.fillStyle = '#ddd6fe'
+    ctx.textAlign = 'center'
+    ctx.fillText('CLONE', cursorX + clonePillW / 2, 0.5)
+    cursorX += clonePillW
+  }
+
+  // 6. Compact Turma micro-pill
+  if (shortTurma) {
+    cursorX += gap
+    drawRoundedRectPath(ctx, cursorX, -7.5, turmaPillW, 15, 7.5)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)'
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'
+    ctx.lineWidth = 0.8
+    ctx.stroke()
+    ctx.font = NAMEPLATE_TAG_FONT
+    ctx.fillStyle = '#cbd5e1'
+    ctx.textAlign = 'center'
+    ctx.fillText(shortTurma, cursorX + turmaPillW / 2, 0.5)
+  }
+
+  ctx.restore()
+}
+
 const PRISM_PALETTE = ['#f43f5e', '#fb923c', '#facc15', '#34d399', '#22d3ee', '#a855f7']
 
 export function drawUltraModernSnake(
@@ -385,6 +677,9 @@ export function drawUltraModernSnake(
     | 'pinataHp'
     | 'pinataMaxHp'
     | 'pinataHitFlashTicks'
+    | 'bossSkill'
+    | 'bossSkillPhase'
+    | 'bossStunTicks'
     | 'killStreak'
     | 'team'
   >,
@@ -407,6 +702,8 @@ export function drawUltraModernSnake(
   const isGhost = snake.activePower === 'ghost' || Boolean(snake.isClone)
   const isStealth = snake.activePower === 'stealth_cloak'
   const isDominance = snake.activePower === 'dominance'
+  const isMidas = snake.activePower === 'midas_touch'
+  const isLightningDash = snake.activePower === 'lightning_dash'
   const isFrozen = (snake.frozenTicks || 0) > 0
   const isChronoSlow = (snake.chronoSlowTicks || 0) > 0
   const isShocked = (snake.shockedTicks || 0) > 0
@@ -415,7 +712,7 @@ export function drawUltraModernSnake(
   const pinataHpRatio = isPinata
     ? Math.max(0, Math.min(1, (snake.pinataHp ?? GOLDEN_PINATA_MAX_HP) / Math.max(1, snake.pinataMaxHp ?? GOLDEN_PINATA_MAX_HP)))
     : 1
-  const drawSkin: SnakeSkinDef = isDominance || isPinata
+  const drawSkin: SnakeSkinDef = isDominance || isMidas || isPinata
     ? SNAKE_SKINS.find(s => s.id === 'imperial_crown') || snake.skin
     : snake.skin
 
@@ -500,12 +797,16 @@ export function drawUltraModernSnake(
       ctx.strokeStyle = isFrozen
         ? 'rgba(125, 211, 252, 0.22)'
         : isShocked
-          ? 'rgba(253, 224, 71, 0.32)'
-          : isChronoSlow
-            ? 'rgba(34, 211, 238, 0.28)'
-            : teamGlow
-              ? `${teamGlow}35`
-              : `${drawSkin.c1}${boostActive ? '4c' : '22'}`
+          ? 'rgba(253, 224, 71, 0.42)'
+          : isLightningDash
+            ? 'rgba(56, 189, 248, 0.44)'
+            : isChronoSlow
+              ? 'rgba(34, 211, 238, 0.28)'
+              : isMidas
+                ? 'rgba(254, 240, 138, 0.44)'
+                : teamGlow
+                  ? `${teamGlow}35`
+                  : `${drawSkin.c1}${boostActive ? '4c' : '22'}`
       ctx.stroke()
     }
   }
@@ -779,6 +1080,68 @@ export function drawUltraModernSnake(
         ctx.stroke()
       }
     }
+  }
+
+  // 2B. Energized Chicote Elétrico Trail & Electrocuted Rival Crackling Arcs
+  if ((isLightningDash || isShocked) && segs.length > 2) {
+    const arcStep = Math.max(2, Math.floor(segs.length / 10))
+    ctx.save()
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+
+    // Jagged plasma ribbon connecting segments along spine/tail
+    ctx.beginPath()
+    let started = false
+    for (let i = 0; i < segs.length; i += arcStep) {
+      const s = segs[i]
+      if (
+        viewBounds &&
+        (s.x < viewBounds.minX - 40 ||
+          s.x > viewBounds.maxX + 40 ||
+          s.y < viewBounds.minY - 40 ||
+          s.y > viewBounds.maxY + 40)
+      ) {
+        started = false
+        continue
+      }
+      const jitterAmt = baseR * (isShocked ? 1.15 : 0.85)
+      const jx = Math.sin(frame * 1.45 + i * 2.1) * jitterAmt
+      const jy = Math.cos(frame * 1.65 + i * 1.7) * jitterAmt
+      if (!started) {
+        ctx.moveTo(s.x + jx, s.y + jy)
+        started = true
+      } else {
+        ctx.lineTo(s.x + jx, s.y + jy)
+      }
+    }
+    if (started) {
+      ctx.strokeStyle = isShocked ? 'rgba(56, 189, 248, 0.72)' : 'rgba(56, 189, 248, 0.65)'
+      ctx.lineWidth = Math.max(3.5, baseR * 0.28)
+      ctx.stroke()
+
+      ctx.strokeStyle = isShocked ? '#fde047' : '#fef08a'
+      ctx.lineWidth = Math.max(1.8, baseR * 0.14)
+      ctx.stroke()
+    }
+
+    // Secondary crackling forks around shocked victim head & tail
+    if (isShocked) {
+      for (let bi = 0; bi < 4; bi++) {
+        const ang = frame * 0.28 + (bi * Math.PI) / 2
+        const innerR = baseR * 0.9
+        const midR = baseR * 1.55
+        const outerR = baseR * 2.15
+        const midOff = Math.sin(frame * 0.9 + bi * 2.3) * 0.35
+        ctx.beginPath()
+        ctx.moveTo(snake.x + Math.cos(ang) * innerR, snake.y + Math.sin(ang) * innerR)
+        ctx.lineTo(snake.x + Math.cos(ang + midOff) * midR, snake.y + Math.sin(ang + midOff) * midR)
+        ctx.lineTo(snake.x + Math.cos(ang - midOff * 0.6) * outerR, snake.y + Math.sin(ang - midOff * 0.6) * outerR)
+        ctx.strokeStyle = bi % 2 === 0 ? '#fde047' : '#ffffff'
+        ctx.lineWidth = 2.2
+        ctx.stroke()
+      }
+    }
+    ctx.restore()
   }
 
   // 3. Customizable Head / Character (or Dedicated Ultra-Modern Boss Dreadnought Head!)
@@ -1556,7 +1919,6 @@ export interface RenderArenaParams {
   powerCapsules: SnakePowerCapsule[]
   mysteryBoxes: SnakeMysteryBox[]
   boostPads: SnakeBoostPad[]
-  wormholes: SnakeWormhole[]
   mines: SnakeElectricMine[]
   megaCore: SnakeMegaCore | null
   megaCores?: SnakeMegaCore[]
@@ -1568,15 +1930,19 @@ export interface RenderArenaParams {
   trailBombs?: SnakeTrailBomb[]
   prismSegments?: SnakePrismSegment[]
   heartLoots?: SnakeHeartLoot[]
+  thunderZones?: SnakeBossThunderZone[]
   vampireBeams?: SnakeVampireBeam[]
   shockwaveRings?: SnakeShockwaveRing[]
   floatingTexts?: SnakeFloatingText[]
   weatherId?: SnakeArenaWeatherId
+  arenaEvents?: SnakeArenaEventsState | null
   particles: SnakeParticle[]
   screenParticles: SnakeParticle[]
   localBoosting: boolean
   showRivalCompass?: boolean
   touchSteer?: TouchSteerState | null
+  powerEffects?: Partial<import('./snakeArenaConfig').SnakePowerEffectsConfig> | null
+  megaCoreMassValue?: number
 }
 
 export function renderSnakeArena(params: RenderArenaParams) {
@@ -1599,7 +1965,6 @@ export function renderSnakeArena(params: RenderArenaParams) {
     powerCapsules,
     mysteryBoxes,
     boostPads,
-    wormholes,
     mines,
     megaCore,
     megaCores,
@@ -1611,15 +1976,19 @@ export function renderSnakeArena(params: RenderArenaParams) {
     trailBombs = [],
     prismSegments = [],
     heartLoots = [],
+    thunderZones = [],
     vampireBeams = [],
     shockwaveRings = [],
     floatingTexts = [],
     weatherId = 'normal',
+    arenaEvents = null,
     particles,
     screenParticles,
     localBoosting,
     showRivalCompass = false,
     touchSteer = null,
+    powerEffects = null,
+    megaCoreMassValue = 60,
   } = params
 
   // 1. Ultra-modern faded gradient + drifting parallax nebulas (cached offscreen sprites)
@@ -1719,6 +2088,21 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.textAlign = 'center'
     ctx.fillText(`⚡ ZONA FRENESI ${frenzyZone.multiplier}×`, frenzyZone.x, frenzyZone.y - frenzyZone.r + 32)
     ctx.restore()
+  }
+
+  if (arenaEvents) {
+    drawArenaEventsFloorLayer({
+      ctx,
+      camX,
+      camY,
+      camZoom,
+      viewWidth: VW,
+      viewHeight: VH,
+      frame,
+      worldRadius,
+      events: arenaEvents,
+      localSnake,
+    })
   }
 
   const viewHalfW = (VW * 0.5) / camZoom + 180
@@ -1889,10 +2273,48 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.restore()
   }
 
-  // Trail Bombs
+  // Trail Bombs (including Golden Piñata Boss Spark Bombs!)
   for (const tb of trailBombs) {
     if (Math.abs(tb.x - camX) > viewHalfW || Math.abs(tb.y - camY) > viewHalfH) continue
     const pulse = tb.r + Math.sin(frame * 0.24 + tb.phase) * 3
+    if (tb.isBossBomb) {
+      const spin = frame * 0.08 + tb.phase
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(tb.x, tb.y, pulse + 16, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.22)'
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(tb.x, tb.y, pulse + 10, 0, Math.PI * 2)
+      ctx.setLineDash([7, 6])
+      ctx.lineDashOffset = -frame * 1.4
+      ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.beginPath()
+      ctx.arc(tb.x, tb.y, pulse, 0, Math.PI * 2)
+      ctx.fillStyle = '#241034'
+      ctx.fill()
+      ctx.lineWidth = 3
+      ctx.strokeStyle = frame % 12 < 6 ? '#facc15' : '#fb7185'
+      ctx.stroke()
+      drawCustomParticleShape(
+        ctx,
+        tb.x + Math.cos(spin) * (pulse + 4),
+        tb.y + Math.sin(spin) * (pulse + 4),
+        4.2,
+        '#fef08a',
+        'star',
+        spin
+      )
+      ctx.font = '20px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('💣', tb.x, tb.y)
+      ctx.restore()
+      continue
+    }
     ctx.beginPath()
     ctx.arc(tb.x, tb.y, pulse + 10, 0, Math.PI * 2)
     ctx.fillStyle = 'rgba(244, 63, 94, 0.2)'
@@ -1908,6 +2330,74 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText('💣', tb.x, tb.y)
+  }
+
+  // Boss Thunder Vortex Ground Zones (telegraph hazard circles + lightning bolt strike!)
+  for (const tz of thunderZones) {
+    if (Math.abs(tz.x - camX) > viewHalfW + tz.r + 60 || Math.abs(tz.y - camY) > viewHalfH + tz.r + 60) {
+      continue
+    }
+    ctx.save()
+    if ((tz.detonatedTicks || 0) > 0) {
+      const dAlpha = Math.max(0, Math.min(1, (tz.detonatedTicks || 0) / 16))
+      ctx.globalAlpha = dAlpha
+      const blastGrad = ctx.createRadialGradient(tz.x, tz.y, 4, tz.x, tz.y, tz.r * 1.15)
+      blastGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)')
+      blastGrad.addColorStop(0.38, 'rgba(250, 204, 21, 0.72)')
+      blastGrad.addColorStop(0.75, 'rgba(56, 189, 248, 0.4)')
+      blastGrad.addColorStop(1, 'rgba(56, 189, 248, 0)')
+      ctx.beginPath()
+      ctx.arc(tz.x, tz.y, tz.r * 1.15, 0, Math.PI * 2)
+      ctx.fillStyle = blastGrad
+      ctx.fill()
+
+      // Jagged sky-to-ground lightning pillar
+      ctx.beginPath()
+      ctx.moveTo(tz.x + 14, tz.y - 280)
+      ctx.lineTo(tz.x - 18, tz.y - 175)
+      ctx.lineTo(tz.x + 16, tz.y - 95)
+      ctx.lineTo(tz.x - 10, tz.y - 35)
+      ctx.lineTo(tz.x, tz.y)
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth = 6
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.stroke()
+      ctx.strokeStyle = '#fde047'
+      ctx.lineWidth = 11
+      ctx.globalAlpha = dAlpha * 0.45
+      ctx.stroke()
+    } else {
+      const prog = Math.max(0, Math.min(1, 1 - tz.ttlTicks / Math.max(1, tz.maxTtlTicks)))
+      const warnGrad = ctx.createRadialGradient(tz.x, tz.y, 8, tz.x, tz.y, tz.r)
+      warnGrad.addColorStop(0, 'rgba(250, 204, 21, 0.14)')
+      warnGrad.addColorStop(0.7, 'rgba(244, 63, 94, 0.24)')
+      warnGrad.addColorStop(1, 'rgba(244, 63, 94, 0.36)')
+      ctx.beginPath()
+      ctx.arc(tz.x, tz.y, tz.r, 0, Math.PI * 2)
+      ctx.fillStyle = warnGrad
+      ctx.fill()
+      ctx.strokeStyle = frame % 8 < 4 ? '#fde047' : '#fb7185'
+      ctx.lineWidth = 2.8
+      ctx.setLineDash([10, 7])
+      ctx.lineDashOffset = -frame * 2.2
+      ctx.stroke()
+      ctx.setLineDash([])
+
+      // Shrinking lock-on ring showing exact impact moment
+      const innerR = Math.max(12, tz.r * (1 - prog))
+      ctx.beginPath()
+      ctx.arc(tz.x, tz.y, innerR, 0, Math.PI * 2)
+      ctx.strokeStyle = '#ffffffcc'
+      ctx.lineWidth = 2.6
+      ctx.stroke()
+
+      ctx.font = '900 22px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('⚡', tz.x, tz.y)
+    }
+    ctx.restore()
   }
 
   // Snake Hearts (Giant concentrated loot)
@@ -1952,39 +2442,6 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText('»', 0, 0)
-    ctx.restore()
-  }
-
-  // Paired Wormhole Portals
-  for (const wh of wormholes) {
-    if (Math.abs(wh.x - camX) > viewHalfW || Math.abs(wh.y - camY) > viewHalfH) continue
-    const outsideStorm = Math.hypot(wh.x, wh.y) > stormRadius - 80
-    const pulse = wh.r + Math.sin(frame * 0.1 + wh.phase) * 4
-    ctx.save()
-    if (outsideStorm) ctx.globalAlpha = 0.25
-    ctx.save()
-    ctx.translate(wh.x, wh.y)
-    ctx.rotate(frame * 0.04)
-    ctx.beginPath()
-    ctx.arc(0, 0, pulse + 14, 0, Math.PI * 2)
-    ctx.fillStyle = `${wh.color}22`
-    ctx.fill()
-    ctx.beginPath()
-    ctx.arc(0, 0, pulse, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)'
-    ctx.fill()
-    ctx.setLineDash([16, 10])
-    ctx.lineWidth = 4
-    ctx.strokeStyle = wh.color
-    ctx.stroke()
-    ctx.restore()
-    ctx.font = '32px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('🌀', wh.x, wh.y)
-    ctx.font = 'bold 12px sans-serif'
-    ctx.fillStyle = wh.color
-    ctx.fillText(outsideStorm ? 'FORA DA ZONA' : 'PORTAL', wh.x, wh.y + pulse + 16)
     ctx.restore()
   }
 
@@ -2140,6 +2597,15 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.fillStyle = meta.color
     ctx.textAlign = 'center'
     ctx.fillText(meta.shortName.toUpperCase(), cap.x, cap.y + pulse + 16)
+    if (cap.powerId === 'midas_touch') {
+      const glintAngle = frame * 0.06 + cap.phase
+      for (let gi = 0; gi < 3; gi++) {
+        const ga = glintAngle + (gi * Math.PI * 2) / 3
+        const gx = cap.x + Math.cos(ga) * (pulse + 12)
+        const gy = cap.y + Math.sin(ga) * (pulse + 12)
+        drawCustomParticleShape(ctx, gx, gy, 4.4, gi % 2 === 0 ? '#ffffff' : '#fef08a', 'star', ga)
+      }
+    }
   }
 
   // Giant Wandering Mega Cores
@@ -2171,8 +2637,10 @@ export function renderSnakeArena(params: RenderArenaParams) {
     ctx.font = 'bold 14px sans-serif'
     ctx.fillStyle = '#6ee7b7'
     ctx.textAlign = 'center'
-    ctx.fillText('MEGA +60', mc.x, mc.y + mcPulse + 18)
+    ctx.fillText(`MEGA +${Math.round(megaCoreMassValue)}`, mc.x, mc.y + mcPulse + 18)
   }
+
+  const arenaShortNames = getArenaShortNameMap(localSnake, remoteSnakes)
 
   // Remote / Bot Snakes (frustum-culled per snake & per segment!)
   for (const rs of remoteSnakes) {
@@ -2186,30 +2654,41 @@ export function renderSnakeArena(params: RenderArenaParams) {
       Math.abs(rs.x - camX) <= viewHalfW + r * 3 &&
       Math.abs(rs.y - camY) <= viewHalfH + r * 3
     if (headInView) {
-      drawSnakePowerFieldAura(ctx, rs, frame, true)
+      drawSnakePowerFieldAura(ctx, rs, frame, true, powerEffects)
+    }
+    if (rs.isGoldenPinata) {
+      drawBossSkillFieldVfx(ctx, rs, frame)
     }
     drawUltraModernSnake(ctx, rs, frame, rs.boost, { viewBounds })
     if (!headInView) continue
-    const teamMeta = rs.team && (rs.team as SnakeTeamColor) in SNAKE_TEAM_META ? SNAKE_TEAM_META[rs.team as SnakeTeamColor] : null
-    const teamPrefix = teamMeta ? `${teamMeta.emoji} ` : ''
-    const streakPrefix = (rs.killStreak || 0) >= 3 ? `🔥 ` : ''
-    const turmaSuffix = !teamMeta && rs.turma ? ` [${rs.turma.split('•')[0].trim()}]` : ''
     ctx.save()
-    if (rs.activePower === 'stealth_cloak') ctx.globalAlpha = 0.14
+    if (rs.activePower === 'stealth_cloak') {
+      const stealthAlpha =
+        typeof powerEffects?.stealthOpacityPct === 'number'
+          ? Math.max(0.02, 1 - powerEffects.stealthOpacityPct / 100)
+          : 0.14
+      ctx.globalAlpha = stealthAlpha
+    }
     if (rs.isGoldenPinata) {
       const hp = Math.max(0, rs.pinataHp ?? GOLDEN_PINATA_MAX_HP)
       const maxHp = Math.max(1, rs.pinataMaxHp ?? GOLDEN_PINATA_MAX_HP)
       const hpRatio = hp / maxHp
-      const segW = maxHp > 8 ? 7 : 12
+      const armorPlates = Math.max(0, rs.bossArmorPlates || 0)
+      const maxPlates = Math.max(0, rs.bossMaxArmorPlates || 0)
+      const tierInfo = getBossArmorTier(rs.mass)
+      const segW = maxHp > 12 ? 6 : maxHp > 8 ? 7 : 11
       const segGap = maxHp > 8 ? 2 : 3
       const barW = maxHp * segW + (maxHp - 1) * segGap
-      const barX = rs.x - barW / 2
+      const plateGap = maxPlates > 0 ? 6 : 0
+      const platesW = maxPlates > 0 ? maxPlates * 11 + (maxPlates - 1) * 3 : 0
+      const totalBarW = barW + plateGap + platesW
+      const barX = rs.x - totalBarW / 2
       const barY = rs.y - r * 2.3 - 22
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)'
-      drawRoundedRectPath(ctx, barX - 5, barY - 4, barW + 10, 16, 8)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)'
+      drawRoundedRectPath(ctx, barX - 6, barY - 4, totalBarW + 12, 16, 8)
       ctx.fill()
-      ctx.strokeStyle = hpRatio <= 0.35 ? '#fb7185' : '#facc15'
+      ctx.strokeStyle = armorPlates > 0 ? '#2dd4bf' : hpRatio <= 0.35 ? '#fb7185' : '#facc15'
       ctx.lineWidth = 1.6
       ctx.stroke()
 
@@ -2227,21 +2706,87 @@ export function renderSnakeArena(params: RenderArenaParams) {
         ctx.fill()
       }
 
+      if (maxPlates > 0) {
+        const platesStartX = barX + barW + plateGap
+        for (let ai = 0; ai < maxPlates; ai++) {
+          const px = platesStartX + ai * 14
+          ctx.fillStyle = ai < armorPlates ? '#38bdf8' : 'rgba(56, 189, 248, 0.18)'
+          drawRoundedRectPath(ctx, px, barY - 0.5, 11, 9, 3)
+          ctx.fill()
+          if (ai < armorPlates) {
+            ctx.strokeStyle = '#e0f2fe'
+            ctx.lineWidth = 1
+            ctx.stroke()
+          }
+        }
+      }
+
+      const treasury = Math.round(rs.bossTreasuryMass || 0)
+      const isStunned = (rs.bossStunTicks || 0) > 0
+      const activeSkillMeta = rs.bossSkill ? SNAKE_BOSS_SKILL_META[rs.bossSkill] : null
+      let statusChipText = ''
+      let statusChipColor = '#fef08a'
+      if (isStunned) {
+        statusChipText = '💫 ATORDOADO! BATA AGORA!'
+        statusChipColor = '#38bdf8'
+      } else if (activeSkillMeta && rs.bossSkillPhase === 'telegraph') {
+        statusChipText = `${activeSkillMeta.icon} ${activeSkillMeta.telegraphLabel}`
+        statusChipColor = activeSkillMeta.color
+      } else if (activeSkillMeta && rs.bossSkillPhase === 'active') {
+        statusChipText =
+          rs.bossSkill === 'prism_shell'
+            ? '🛡️ BLINDAGEM! USE TURBO!'
+            : `${activeSkillMeta.icon} ${activeSkillMeta.label}`
+        statusChipColor = activeSkillMeta.color
+      } else if (activeSkillMeta && rs.bossSkillPhase === 'recover') {
+        statusChipText = '😮‍💨 OFEGANTE! TROMBE!'
+        statusChipColor = '#34d399'
+      }
+
+      if (statusChipText) {
+        ctx.font = '900 12px sans-serif'
+        const tw = Math.max(118, ctx.measureText(statusChipText).width + 22)
+        const chipX = rs.x - tw / 2
+        const chipY = barY - 26
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.9)'
+        drawRoundedRectPath(ctx, chipX, chipY, tw, 20, 10)
+        ctx.fill()
+        ctx.strokeStyle = statusChipColor
+        ctx.lineWidth = 1.6
+        ctx.stroke()
+        ctx.fillStyle = '#ffffff'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(statusChipText, rs.x, chipY + 10)
+      }
+
       const hintText =
-        hp === maxHp
-          ? ' • TROMBE NELE!'
-          : hp <= Math.max(2, Math.ceil(maxHp * 0.25))
-            ? ' • QUASE!'
-            : ''
-      ctx.font = '800 13px sans-serif'
+        armorPlates > 0
+          ? ` • 🛡️${armorPlates} PLACA${armorPlates > 1 ? 'S' : ''}`
+          : hp === maxHp
+            ? ' • TROMBE NELE!'
+            : hp <= Math.max(2, Math.ceil(maxHp * 0.25))
+              ? ' • QUASE!'
+              : ''
+      const tierTag = tierInfo.badge ? `${tierInfo.badge} • ` : ''
+      const treasuryTag = treasury >= 6 ? ` • 🪙+${treasury}` : ''
+      const bossLabel = `${tierTag}👑 CHEFÃO ${hp}/${maxHp}${treasuryTag}${hintText}`
+      const bossFont = `800 12px ${NAMEPLATE_FONT_STACK}`
+      const bossTw = measureCachedTextWidth(ctx, bossFont, bossLabel) + 20
+      const bossLabelY = rs.y + r * 1.65 + 20
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.86)'
+      drawRoundedRectPath(ctx, rs.x - bossTw / 2, bossLabelY - 11, bossTw, 22, 11)
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)'
+      ctx.lineWidth = 1.4
+      ctx.stroke()
+      ctx.font = bossFont
       ctx.fillStyle = '#fef08a'
       ctx.textAlign = 'center'
-      ctx.fillText(`👑 CHEFÃO ${hp}/${maxHp}${hintText}`, rs.x, rs.y + r * 1.65 + 22)
+      ctx.textBaseline = 'middle'
+      ctx.fillText(bossLabel, rs.x, bossLabelY + 0.5)
     } else {
-      ctx.font = '600 14px sans-serif'
-      ctx.fillStyle = teamMeta ? teamMeta.color : 'rgba(255,255,255,0.9)'
-      ctx.textAlign = 'center'
-      ctx.fillText(`${streakPrefix}${teamPrefix}Nv.${rs.level} ${rs.name}${turmaSuffix}`, rs.x, rs.y + r + 24)
+      drawSnakeNameplate(ctx, rs, r, camZoom, arenaShortNames.get(rs.id))
     }
     ctx.restore()
   }
@@ -2265,13 +2810,10 @@ export function renderSnakeArena(params: RenderArenaParams) {
   // Local Snake Power Auras & Render (rich full-duration aura for all powers)
   if (localSnake.alive) {
     const localR = getSnakeWidthRadius(localSnake.mass)
-    drawSnakePowerFieldAura(ctx, localSnake, frame, false)
+    drawSnakePowerFieldAura(ctx, localSnake, frame, false, powerEffects)
 
     drawUltraModernSnake(ctx, localSnake, frame, localBoosting, { viewBounds })
-    ctx.font = '700 15px sans-serif'
-    ctx.fillStyle = '#ffffff'
-    ctx.textAlign = 'center'
-    ctx.fillText(`Nv.${localSnake.level} ${localSnake.name}`, localSnake.x, localSnake.y + localR + 28)
+    drawSnakeNameplate(ctx, localSnake, localR, camZoom, arenaShortNames.get(localSnake.id))
   }
 
   // World Shockwave Rings
@@ -2300,6 +2842,20 @@ export function renderSnakeArena(params: RenderArenaParams) {
       ctx.fill()
     }
   }
+  if (arenaEvents) {
+    drawArenaEventsTopLayer({
+      ctx,
+      camX,
+      camY,
+      camZoom,
+      viewWidth: VW,
+      viewHeight: VH,
+      frame,
+      worldRadius,
+      events: arenaEvents,
+      localSnake,
+    })
+  }
   // World Floating Combat Texts (e.g. TROMBADA! -1 / JACKPOT!)
   for (const ft of floatingTexts) {
     if (!ft.active) continue
@@ -2317,6 +2873,21 @@ export function renderSnakeArena(params: RenderArenaParams) {
   }
   ctx.globalAlpha = 1
   ctx.restore()
+
+  if (arenaEvents) {
+    drawArenaEventsOffscreenHints({
+      ctx,
+      camX,
+      camY,
+      camZoom,
+      viewWidth: VW,
+      viewHeight: VH,
+      frame,
+      worldRadius,
+      events: arenaEvents,
+      localSnake,
+    })
+  }
 
   // Screen-space Particle Rain (Snowflakes, Phoenix Embers, Hyperspace Sparks)
   for (const sp of screenParticles) {
@@ -2431,6 +3002,16 @@ export function renderSnakeArena(params: RenderArenaParams) {
       miniCtx.fillStyle = '#fbbf24'
       miniCtx.fill()
     }
+    if (arenaEvents) {
+      drawArenaEventsMinimap({
+        miniCtx,
+        center,
+        scale: sc,
+        frame,
+        events: arenaEvents,
+        snakes: [localSnake, ...remoteSnakes],
+      })
+    }
     let hasGoldenPinata = false
     for (const rs of remoteSnakes) {
       if (!rs.alive) continue
@@ -2542,30 +3123,494 @@ export function drawMinimapGoldenPinata(
   miniCtx.restore()
 }
 
+function drawBossSkillFieldVfx(
+  ctx: CanvasRenderingContext2D,
+  boss: SnakeEntity,
+  frame: number
+) {
+  const r = getSnakeWidthRadius(boss.mass)
+  const tierInfo = getBossArmorTier(boss.mass)
+  const armorPlates = Math.max(0, boss.bossArmorPlates || 0)
+  const skill = boss.bossSkill
+  const phase = boss.bossSkillPhase
+  const ticks = Math.max(0, boss.bossSkillTicks || 0)
+  const totalTicks = Math.max(1, boss.bossSkillTotalTicks || 60)
+  const progress = Math.max(0, Math.min(1, 1 - ticks / totalTicks))
+
+  // Orbiting Armor Plate Satellites (reflects Boss resistance from size/armor skill!)
+  if (armorPlates > 0) {
+    ctx.save()
+    ctx.translate(boss.x, boss.y)
+    const orbitR = r * 2.15
+    ctx.beginPath()
+    ctx.arc(0, 0, orbitR, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)'
+    ctx.lineWidth = 1.6
+    ctx.stroke()
+    for (let pi = 0; pi < armorPlates; pi++) {
+      const a = frame * 0.055 + (pi * Math.PI * 2) / armorPlates
+      const px = Math.cos(a) * orbitR
+      const py = Math.sin(a) * orbitR
+      drawCustomParticleShape(ctx, px, py, 7.5, '#38bdf8', 'crystal', a)
+      drawCustomParticleShape(ctx, px, py, 4.2, '#ffffff', 'crystal', a)
+    }
+    ctx.restore()
+  }
+
+  // Titan Tier 2/3 Extra Outer Royal Halo
+  if (tierInfo.tier >= 2) {
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(boss.x, boss.y, r * 1.9 + Math.sin(frame * 0.14) * 5, 0, Math.PI * 2)
+    ctx.strokeStyle = tierInfo.tier === 3 ? 'rgba(244, 63, 94, 0.48)' : 'rgba(250, 204, 21, 0.4)'
+    ctx.lineWidth = 2.8
+    ctx.setLineDash([12, 8])
+    ctx.lineDashOffset = -frame * 1.8
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  // Stunned dizzy stars orbiting head
+  if ((boss.bossStunTicks || 0) > 0) {
+    ctx.save()
+    ctx.translate(boss.x, boss.y)
+    for (let i = 0; i < 4; i++) {
+      const a = frame * 0.16 + (i * Math.PI) / 2
+      const sx = Math.cos(a) * (r * 1.85)
+      const sy = Math.sin(a) * (r * 1.85)
+      drawCustomParticleShape(ctx, sx, sy, 6.5, i % 2 === 0 ? '#38bdf8' : '#fde047', 'star', a)
+    }
+    ctx.beginPath()
+    ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)'
+    ctx.lineWidth = 2.5
+    ctx.setLineDash([8, 8])
+    ctx.stroke()
+    ctx.restore()
+    return
+  }
+
+  if (!skill || !phase) return
+
+  if (skill === 'siphon') {
+    const maxR = SNAKE_BOSS_SKILL_RADII.siphon * tierInfo.radiusMult
+    const bossLayout = getSnakeSegments(boss, snakeLayoutScratch)
+    const bossSegs = bossLayout.segs.length > 0 ? bossLayout.segs : [{ x: boss.x, y: boss.y }]
+    const spineStep = Math.max(1, Math.floor(bossSegs.length / 10))
+    const traceBossBodyCapsule = (radiusPx: number) => {
+      ctx.beginPath()
+      ctx.moveTo(bossSegs[0].x, bossSegs[0].y)
+      for (let i = spineStep; i < bossSegs.length; i += spineStep) {
+        ctx.lineTo(bossSegs[i].x, bossSegs[i].y)
+      }
+      const lastSeg = bossSegs[bossSegs.length - 1]
+      ctx.lineTo(lastSeg.x, lastSeg.y)
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = radiusPx * 2
+    }
+
+    ctx.save()
+    if (phase === 'telegraph') {
+      const ringR = maxR * (1 - progress * 0.2)
+      traceBossBodyCapsule(ringR)
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.12)'
+      ctx.stroke()
+      traceBossBodyCapsule(ringR * 0.55)
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.12)'
+      ctx.stroke()
+
+      const anchors = [bossSegs[0], bossSegs[Math.floor(bossSegs.length * 0.5)], bossSegs[bossSegs.length - 1]]
+      for (let ai = 0; ai < anchors.length; ai++) {
+        const anc = anchors[ai]
+        ctx.beginPath()
+        ctx.arc(anc.x, anc.y, ringR * (ai === 0 ? 1 : 0.86), 0, Math.PI * 2)
+        ctx.setLineDash([14, 10])
+        ctx.lineDashOffset = frame * 2.5
+        ctx.strokeStyle = ai === 0 ? 'rgba(250, 204, 21, 0.78)' : 'rgba(192, 132, 252, 0.45)'
+        ctx.lineWidth = ai === 0 ? 3 : 2
+        ctx.stroke()
+      }
+    } else if (phase === 'active') {
+      const pulseR = maxR + Math.sin(frame * 0.2) * 16
+      // Uniform whole-body capsule aura (single path stroke = zero overlap seams)
+      traceBossBodyCapsule(pulseR)
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.15)'
+      ctx.stroke()
+      traceBossBodyCapsule(pulseR * 0.58)
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.14)'
+      ctx.stroke()
+
+      // Counter-rotating vortex rings anchored at head, torso, and tail
+      const anchors = [bossSegs[0], bossSegs[Math.floor(bossSegs.length * 0.5)], bossSegs[bossSegs.length - 1]]
+      for (let ai = 0; ai < anchors.length; ai++) {
+        const anc = anchors[ai]
+        const ringScale = ai === 0 ? 1 : 0.92
+        ctx.beginPath()
+        ctx.arc(anc.x, anc.y, pulseR * ringScale, 0, Math.PI * 2)
+        ctx.setLineDash([22, 12])
+        ctx.lineDashOffset = (ai % 2 === 0 ? 1 : -1) * frame * 4.5
+        ctx.strokeStyle = ai === 0 ? 'rgba(192, 132, 252, 0.82)' : 'rgba(250, 204, 21, 0.48)'
+        ctx.lineWidth = ai === 0 ? 3.8 : 2.6
+        ctx.stroke()
+      }
+
+      // Dual inner contracting golden pull rings around head & mid-body
+      for (let ri = 0; ri < 2; ri++) {
+        const anc = anchors[ri % anchors.length]
+        const innerP = (frame * 0.032 + ri * 0.5) % 1
+        const innerR = maxR * (1 - innerP)
+        ctx.beginPath()
+        ctx.arc(anc.x, anc.y, Math.max(r * 1.2, innerR), 0, Math.PI * 2)
+        ctx.setLineDash([])
+        ctx.strokeStyle = `rgba(250, 204, 21, ${((1 - innerP) * 0.72).toFixed(2)})`
+        ctx.lineWidth = 2.6
+        ctx.stroke()
+      }
+
+      // Orbiting treasure magnet sparks around the Boss body
+      for (let i = 0; i < 8; i++) {
+        const anc = anchors[i % anchors.length]
+        const a = -frame * 0.065 + (i * Math.PI * 2) / 8
+        const sr = maxR * 0.84
+        drawCustomParticleShape(
+          ctx,
+          anc.x + Math.cos(a) * sr,
+          anc.y + Math.sin(a) * sr,
+          6,
+          i % 2 === 0 ? '#facc15' : '#c084fc',
+          i % 2 === 0 ? 'coin' : 'star',
+          a
+        )
+      }
+    }
+    ctx.restore()
+  } else if (skill === 'seismic_pulse') {
+    const maxR = SNAKE_BOSS_SKILL_RADII.seismicPulse * tierInfo.radiusMult
+    ctx.save()
+    if (phase === 'telegraph') {
+      const grad = ctx.createRadialGradient(boss.x, boss.y, r, boss.x, boss.y, maxR)
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.22)')
+      grad.addColorStop(0.75, 'rgba(250, 204, 21, 0.16)')
+      grad.addColorStop(1, 'rgba(244, 63, 94, 0.24)')
+      ctx.beginPath()
+      ctx.arc(boss.x, boss.y, maxR, 0, Math.PI * 2)
+      ctx.fillStyle = grad
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)'
+      ctx.lineWidth = 3
+      ctx.setLineDash([12, 8])
+      ctx.stroke()
+
+      // Shrinking trigger ring (visual countdown to blast!)
+      const shrinkR = Math.max(r * 1.4, maxR * (1 - progress))
+      ctx.beginPath()
+      ctx.arc(boss.x, boss.y, shrinkR, 0, Math.PI * 2)
+      ctx.setLineDash([])
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth = 3.5
+      ctx.stroke()
+    }
+    ctx.restore()
+  } else if (skill === 'meteor_dash') {
+    const dashAngle = boss.bossDashAngle ?? boss.angle
+    ctx.save()
+    if (phase === 'telegraph') {
+      // Holographic laser trajectory corridor ahead of Boss
+      const laneLen = 620
+      ctx.translate(boss.x, boss.y)
+      ctx.rotate(dashAngle)
+      const corridorGrad = ctx.createLinearGradient(0, 0, laneLen, 0)
+      corridorGrad.addColorStop(0, 'rgba(251, 146, 60, 0.42)')
+      corridorGrad.addColorStop(0.7, 'rgba(250, 204, 21, 0.2)')
+      corridorGrad.addColorStop(1, 'rgba(250, 204, 21, 0)')
+      ctx.fillStyle = corridorGrad
+      ctx.fillRect(0, -r * 1.35, laneLen, r * 2.7)
+
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)'
+      ctx.lineWidth = 2.4
+      ctx.setLineDash([16, 10])
+      ctx.lineDashOffset = -frame * 5
+      ctx.strokeRect(0, -r * 1.35, laneLen, r * 2.7)
+      ctx.setLineDash([])
+
+      ctx.fillStyle = '#fef08a'
+      ctx.font = '900 24px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      const shift = (frame * 7) % 90
+      for (let lx = 60 + shift; lx < laneLen - 40; lx += 90) {
+        ctx.fillText('»', lx, 0)
+      }
+    } else if (phase === 'active') {
+      // Supersonic Mach cone in front of Boss
+      ctx.translate(boss.x, boss.y)
+      ctx.rotate(boss.angle)
+      ctx.beginPath()
+      ctx.moveTo(r * 2.2, 0)
+      ctx.quadraticCurveTo(r * 0.6, -r * 2.4, -r * 1.8, -r * 2.8)
+      ctx.moveTo(r * 2.2, 0)
+      ctx.quadraticCurveTo(r * 0.6, r * 2.4, -r * 1.8, r * 2.8)
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.88)'
+      ctx.lineWidth = 4
+      ctx.lineCap = 'round'
+      ctx.stroke()
+
+      ctx.beginPath()
+      ctx.moveTo(r * 1.85, 0)
+      ctx.quadraticCurveTo(r * 0.4, -r * 1.8, -r * 1.4, -r * 2.1)
+      ctx.moveTo(r * 1.85, 0)
+      ctx.quadraticCurveTo(r * 0.4, r * 1.8, -r * 1.4, r * 2.1)
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)'
+      ctx.lineWidth = 2.4
+      ctx.stroke()
+    } else if (phase === 'recover') {
+      ctx.beginPath()
+      ctx.arc(boss.x, boss.y, r * 2.2 + Math.sin(frame * 0.25) * 4, 0, Math.PI * 2)
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)'
+      ctx.lineWidth = 2.5
+      ctx.setLineDash([8, 8])
+      ctx.stroke()
+    }
+    ctx.restore()
+  } else if (skill === 'prism_shell') {
+    ctx.save()
+    ctx.translate(boss.x, boss.y)
+    const hexR = r * (phase === 'telegraph' ? 1.5 + progress * 0.9 : 2.45 + Math.sin(frame * 0.16) * 0.12)
+    ctx.rotate(frame * 0.035)
+    ctx.beginPath()
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3
+      const hx = Math.cos(a) * hexR
+      const hy = Math.sin(a) * hexR
+      if (i === 0) ctx.moveTo(hx, hy)
+      else ctx.lineTo(hx, hy)
+    }
+    ctx.closePath()
+    ctx.fillStyle = phase === 'active' ? 'rgba(45, 212, 191, 0.18)' : 'rgba(45, 212, 191, 0.08)'
+    ctx.fill()
+    ctx.lineWidth = phase === 'active' ? 4 : 2.4
+    ctx.strokeStyle = phase === 'active' ? '#5eead4' : '#99f6e4'
+    ctx.stroke()
+
+    if (phase === 'active') {
+      ctx.rotate(-frame * 0.07)
+      ctx.beginPath()
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3
+        const hx = Math.cos(a) * hexR * 0.78
+        const hy = Math.sin(a) * hexR * 0.78
+        if (i === 0) ctx.moveTo(hx, hy)
+        else ctx.lineTo(hx, hy)
+      }
+      ctx.closePath()
+      ctx.lineWidth = 2
+      ctx.strokeStyle = '#ffffffaa'
+      ctx.stroke()
+    }
+    ctx.restore()
+  } else if (skill === 'pinata_mines') {
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(boss.x, boss.y, r * 2.1 + Math.sin(frame * 0.25) * 6, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.72)'
+    ctx.lineWidth = 3
+    ctx.setLineDash([10, 8])
+    ctx.lineDashOffset = -frame * 2
+    ctx.stroke()
+    ctx.restore()
+  } else if (skill === 'thunder_vortex') {
+    ctx.save()
+    ctx.translate(boss.x, boss.y)
+    for (let i = 0; i < 6; i++) {
+      const a = frame * 0.14 + (i * Math.PI * 2) / 6
+      const br = r * (2.1 + (i % 2) * 0.45)
+      drawCustomParticleShape(ctx, Math.cos(a) * br, Math.sin(a) * br, 6.5, i % 2 === 0 ? '#fde047' : '#38bdf8', 'bolt', a)
+    }
+    ctx.beginPath()
+    ctx.arc(0, 0, r * 2.35, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)'
+    ctx.lineWidth = 2.8
+    ctx.setLineDash([12, 8])
+    ctx.stroke()
+    ctx.restore()
+  }
+}
+
 function drawSnakePowerFieldAura(
   ctx: CanvasRenderingContext2D,
-  snake: Pick<SnakeEntity, 'x' | 'y' | 'mass' | 'activePower'>,
+  snake: Pick<SnakeEntity, 'x' | 'y' | 'angle' | 'mass' | 'activePower' | 'dashTicks'>,
   frame: number,
-  isRemote: boolean
+  isRemote: boolean,
+  powerEffects?: Partial<import('./snakeArenaConfig').SnakePowerEffectsConfig> | null
 ) {
   const power = snake.activePower
   if (!power) return
   if (isRemote && power === 'stealth_cloak') return
 
   const pMeta = SNAKE_POWERS[power]
+  if (power === 'lightning_dash') {
+    const r = getSnakeWidthRadius(snake.mass)
+    const whipReach = (powerEffects?.lightningReachPx ?? SNAKE_POWER_RADII.lightningDashWhip) + r * 1.1
+    const shockR = SNAKE_POWER_RADII.lightningDashShock
+    const dashTicks = snake.dashTicks || 0
+    const surgeActive = dashTicks > 0 || (isRemote && frame % 120 < LIGHTNING_WHIP_SURGE_DURATION_TICKS)
+    const surgeProg =
+      dashTicks > 0
+        ? Math.max(0, Math.min(1, 1 - dashTicks / LIGHTNING_WHIP_SURGE_DURATION_TICKS))
+        : (frame % 120) / LIGHTNING_WHIP_SURGE_DURATION_TICKS
+
+    ctx.save()
+    ctx.translate(snake.x, snake.y)
+    ctx.rotate(snake.angle)
+    if (isRemote) ctx.globalAlpha = 0.78
+
+    // Subtle holographic frontal whip range arc for local player
+    if (!isRemote) {
+      ctx.beginPath()
+      ctx.arc(0, 0, whipReach, -LIGHTNING_WHIP_CONE_HALF_ANGLE, LIGHTNING_WHIP_CONE_HALF_ANGLE)
+      ctx.strokeStyle = surgeActive ? 'rgba(253, 224, 71, 0.52)' : 'rgba(56, 189, 248, 0.24)'
+      ctx.lineWidth = surgeActive ? 3 : 1.8
+      ctx.setLineDash([14, 10])
+      ctx.lineDashOffset = -frame * 3.5
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+
+    // Armed head electric whiskers (always visible while Chicote is active)
+    for (const side of [-1, 1]) {
+      const flick = Math.sin(frame * 0.48 + side) * 0.18
+      ctx.beginPath()
+      ctx.moveTo(r * 0.7, side * r * 0.5)
+      ctx.lineTo(r * 1.8, side * (r * 1.1 + flick * 24))
+      ctx.lineTo(r * 2.9, side * (r * 0.45 - flick * 18))
+      ctx.strokeStyle = '#38bdf8'
+      ctx.lineWidth = 2.6
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.stroke()
+    }
+
+    if (surgeActive) {
+      // Expanding shock core ring around head
+      const ringR = shockR * (0.42 + surgeProg * 0.65)
+      ctx.beginPath()
+      ctx.arc(0, 0, ringR, 0, Math.PI * 2)
+      ctx.strokeStyle = `rgba(253, 224, 71, ${((1 - surgeProg) * 0.72).toFixed(2)})`
+      ctx.lineWidth = 4.5 - surgeProg * 2.5
+      ctx.stroke()
+
+      // Dynamic sweeping S-curve Electric Whip lashing across the frontal cone!
+      const sweepDir = Math.floor(frame / 120) % 2 === 0 ? 1 : -1
+      const tipAngle = sweepDir * (-0.98 + surgeProg * 1.96)
+      const whipLen = whipReach * (0.45 + Math.sin(Math.min(1, surgeProg * 1.35) * Math.PI * 0.5) * 0.55)
+      const tipX = Math.cos(tipAngle) * whipLen
+      const tipY = Math.sin(tipAngle) * whipLen
+
+      const c1Angle = tipAngle * 0.35 - sweepDir * 0.55
+      const c2Angle = tipAngle * 0.78 + sweepDir * 0.42
+      const c1x = Math.cos(c1Angle) * whipLen * 0.38
+      const c1y = Math.sin(c1Angle) * whipLen * 0.38
+      const c2x = Math.cos(c2Angle) * whipLen * 0.72
+      const c2y = Math.sin(c2Angle) * whipLen * 0.72
+
+      const whipAlpha = Math.max(0.15, 1 - Math.max(0, surgeProg - 0.55) * 1.9)
+      ctx.save()
+      ctx.globalAlpha *= whipAlpha
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+
+      // Outer cyan plasma aura
+      ctx.beginPath()
+      ctx.moveTo(r * 0.85, 0)
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tipX, tipY)
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)'
+      ctx.lineWidth = 16
+      ctx.stroke()
+
+      // Mid neon gold lightning whip
+      ctx.beginPath()
+      ctx.moveTo(r * 0.85, 0)
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tipX, tipY)
+      ctx.strokeStyle = '#fde047'
+      ctx.lineWidth = 7
+      ctx.stroke()
+
+      // White-hot inner core
+      ctx.beginPath()
+      ctx.moveTo(r * 0.85, 0)
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tipX, tipY)
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth = 2.6
+      ctx.stroke()
+
+      // Branching fork bolts off the whip spine
+      for (let fi = 0; fi < 3; fi++) {
+        const fBaseX = fi === 0 ? c1x : fi === 1 ? c2x : tipX * 0.88
+        const fBaseY = fi === 0 ? c1y : fi === 1 ? c2y : tipY * 0.88
+        const forkA = tipAngle + (fi % 2 === 0 ? 0.55 : -0.62) + Math.sin(frame * 0.9 + fi) * 0.25
+        const forkLen = 36 + fi * 12
+        ctx.beginPath()
+        ctx.moveTo(fBaseX, fBaseY)
+        ctx.lineTo(
+          fBaseX + Math.cos(forkA) * forkLen * 0.55,
+          fBaseY + Math.sin(forkA) * forkLen * 0.55
+        )
+        ctx.lineTo(
+          fBaseX + Math.cos(forkA + 0.28) * forkLen,
+          fBaseY + Math.sin(forkA + 0.28) * forkLen
+        )
+        ctx.strokeStyle = fi % 2 === 0 ? '#fef08a' : '#38bdf8'
+        ctx.lineWidth = 2.2
+        ctx.stroke()
+      }
+
+      // Tip impact crackle starburst
+      drawCustomParticleShape(ctx, tipX, tipY, 11, '#ffffff', 'star', frame * 0.25)
+      drawCustomParticleShape(ctx, tipX, tipY, 7.5, '#fde047', 'star', -frame * 0.32)
+      ctx.restore()
+    }
+
+    ctx.restore()
+  } else if (power === 'phoenix') {
+    const r = getSnakeWidthRadius(snake.mass)
+    const wingBeat = Math.sin(frame * 0.22) * 0.18
+    ctx.save()
+    ctx.translate(snake.x, snake.y)
+    ctx.rotate(snake.angle)
+    if (isRemote) ctx.globalAlpha = 0.72
+    ;[-1, 1].forEach(side => {
+      const baseAngle = side * (2.12 + wingBeat)
+      ctx.save()
+      ctx.rotate(baseAngle)
+      ctx.beginPath()
+      ctx.moveTo(r * 0.45, 0)
+      ctx.quadraticCurveTo(r * 1.45, side * r * 0.85, r * 2.35, side * r * 0.15)
+      ctx.quadraticCurveTo(r * 1.55, -side * r * 0.42, r * 0.45, 0)
+      ctx.closePath()
+      ctx.fillStyle = side === 1 ? 'rgba(251, 146, 60, 0.56)' : 'rgba(250, 204, 21, 0.52)'
+      ctx.fill()
+      ctx.strokeStyle = '#fde047'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.restore()
+    })
+    ctx.restore()
+  }
+
   const auraR =
     power === 'black_hole'
-      ? SNAKE_POWER_RADII.blackHolePull
+      ? (powerEffects?.blackHoleRadius ?? SNAKE_POWER_RADII.blackHolePull)
       : power === 'hurricane'
-        ? SNAKE_POWER_RADII.hurricane
+        ? (powerEffects?.hurricaneRadius ?? SNAKE_POWER_RADII.hurricane)
         : power === 'chrono_field'
-          ? SNAKE_POWER_RADII.chronoField
+          ? (powerEffects?.chronoRadius ?? SNAKE_POWER_RADII.chronoField)
           : power === 'midas_touch'
             ? SNAKE_POWER_RADII.midasTouch
             : power === 'vampire_bite'
-              ? SNAKE_POWER_RADII.vampireBite
+              ? (powerEffects?.vampireRadius ?? SNAKE_POWER_RADII.vampireBite)
               : power === 'magnet'
-                ? SNAKE_POWER_RADII.magnet
+                ? (powerEffects?.magnetRadius ?? SNAKE_POWER_RADII.magnet)
                 : power === 'dominance'
                   ? SNAKE_POWER_RADII.dominanceMagnet
                   : 0
@@ -2585,6 +3630,15 @@ function drawSnakePowerFieldAura(
     ctx.strokeStyle = `${pMeta.secondaryColor}44`
     ctx.lineWidth = 2
     ctx.stroke()
+    if (power === 'midas_touch') {
+      const ringR = auraR + Math.sin(frame * 0.18) * 16
+      for (let mi = 0; mi < 6; mi++) {
+        const ma = frame * 0.03 + (mi * Math.PI * 2) / 6
+        const mx = snake.x + Math.cos(ma) * ringR
+        const my = snake.y + Math.sin(ma) * ringR
+        drawCustomParticleShape(ctx, mx, my, mi % 2 === 0 ? 7 : 5, mi % 2 === 0 ? '#ffffff' : '#fef08a', 'star', ma)
+      }
+    }
     ctx.restore()
   }
 

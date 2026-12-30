@@ -4,9 +4,10 @@ import React from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
-import { motion, useReducedMotion } from 'framer-motion'
+import { useReducedMotion } from 'framer-motion'
 import {
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Crown,
   Flame,
@@ -20,17 +21,12 @@ import {
 } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { FormattedCounter } from './FormattedCounter'
-import {
-  abbreviatePlayerName,
-  getFirstName,
-  getPlayerGameMatches,
-  getPlayerGameWins,
-  getPlayerGameXp,
-  type RankingActorInfo,
-  type RankingGameFilter,
-  type RankingPlayer,
-  type RankingSort,
-  type RankingSummaryStats,
+import type {
+  RankingActorInfo,
+  RankingGameFilter,
+  RankingPlayer,
+  RankingSort,
+  RankingSummaryStats,
 } from './types'
 import { cn } from '@/lib/utils'
 
@@ -46,91 +42,10 @@ interface RankingHeroBannerProps {
   onInspectPlayer: (player: RankingPlayer) => void
 }
 
-function getRivalGapText(
-  myEntry: RankingPlayer,
-  rivalAbove: RankingPlayer | null,
-  sortBy: RankingSort,
-  gameFilter: RankingGameFilter
-): string {
-  if (myEntry.position === 1) {
-    return 'Liderando o pódio — defenda o 1º lugar!'
-  }
-  if (!rivalAbove) {
-    return gameFilter === 'snake'
-      ? 'Jogue no IMPACTO - Snake para subir no ranking!'
-      : 'Jogue partidas para subir no ranking.'
-  }
-
-  const rivalFirst = getFirstName(rivalAbove.display_name)
-  if (sortBy === 'kills') {
-    const gap = Math.max(
-      1,
-      (rivalAbove.snake_stats?.eliminationsTotal || 0) -
-        (myEntry.snake_stats?.eliminationsTotal || 0) +
-        1
-    )
-    return `Falta${gap === 1 ? '' : 'm'} ${gap} abate${gap === 1 ? '' : 's'} p/ passar ${rivalFirst} (#${rivalAbove.position})`
-  }
-  if (sortBy === 'mass') {
-    const gap = Math.max(
-      1,
-      (rivalAbove.snake_stats?.bestMass || 0) - (myEntry.snake_stats?.bestMass || 0) + 1
-    )
-    return `Supere +${gap.toLocaleString('pt-BR')} de massa p/ passar ${rivalFirst} (#${rivalAbove.position})`
-  }
-  if (sortBy === 'correct') {
-    const gap = Math.max(
-      1,
-      (rivalAbove.quiz_stats?.correctTotal || 0) -
-        (myEntry.quiz_stats?.correctTotal || 0) +
-        1
-    )
-    return `Falta${gap === 1 ? '' : 'm'} ${gap} acerto${gap === 1 ? '' : 's'} p/ passar ${rivalFirst} (#${rivalAbove.position})`
-  }
-  if (sortBy === 'accuracy') {
-    const gap = Math.max(
-      1,
-      (rivalAbove.quiz_stats?.accuracyPct || 0) - (myEntry.quiz_stats?.accuracyPct || 0)
-    )
-    return gap > 0
-      ? `Eleve sua precisão em +${gap}% p/ encostar em ${rivalFirst} (#${rivalAbove.position})`
-      : `Mantenha a precisão e acertos p/ passar ${rivalFirst} (#${rivalAbove.position})`
-  }
-  if (sortBy === 'matches') {
-    const gap = Math.max(
-      1,
-      getPlayerGameMatches(rivalAbove, gameFilter) - getPlayerGameMatches(myEntry, gameFilter) + 1
-    )
-    return `Falta${gap === 1 ? '' : 'm'} ${gap} partida${gap === 1 ? '' : 's'} p/ passar ${rivalFirst} (#${rivalAbove.position})`
-  }
-  if (sortBy === 'wins') {
-    const gap = Math.max(
-      1,
-      getPlayerGameWins(rivalAbove, gameFilter) - getPlayerGameWins(myEntry, gameFilter) + 1
-    )
-    return `Falta${gap === 1 ? '' : 'm'} ${gap} vitória${gap === 1 ? '' : 's'} p/ passar ${rivalFirst} (#${rivalAbove.position})`
-  }
-  if (sortBy === 'streak') {
-    const gap = Math.max(1, (rivalAbove.streak || 0) - (myEntry.streak || 0) + 1)
-    return `Falta${gap === 1 ? '' : 'm'} ${gap}d de sequência p/ passar ${rivalFirst} (#${rivalAbove.position})`
-  }
-  if (sortBy === 'level') {
-    const gap = Math.max(1, (rivalAbove.level || 1) - (myEntry.level || 1))
-    return `Alcance o Nív. ${(myEntry.level || 1) + gap} p/ encostar em ${rivalFirst} (#${rivalAbove.position})`
-  }
-  const xpGap = Math.max(
-    1,
-    getPlayerGameXp(rivalAbove, gameFilter) - getPlayerGameXp(myEntry, gameFilter) + 1
-  )
-  return `Faltam ${xpGap.toLocaleString('pt-BR')} XP p/ passar ${rivalFirst} (#${rivalAbove.position})`
-}
-
 export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
   actor,
   myEntry,
-  rivalAbove,
   summaryStats,
-  sortBy,
   gameFilter,
   scopeLabel,
   onOpenTiersModal,
@@ -142,10 +57,6 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
   const linkedStudents = actor.linkedStudents || []
   const isGuardian = actor.isGuardianReadOnly
   const isStaff = actor.isStaff
-
-  const xpToNext = myEntry
-    ? Math.max(0, myEntry.level_progress.xpNextLevel - myEntry.level_progress.xpInLevel)
-    : 0
 
   const gameBadgeTitle =
     gameFilter === 'snake'
@@ -183,7 +94,6 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
           }
 
   const totalWinsKpi = summaryStats.totalWins ?? summaryStats.totalDuelsWon ?? 0
-  const displayedMyXp = myEntry ? getPlayerGameXp(myEntry, gameFilter) : 0
 
   return (
     <header className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 relative overflow-hidden border border-white/12">
@@ -292,18 +202,34 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
           </div>
         </div>
 
-        {/* Right: Clean, High-Craft Personal Spotlight Card */}
+        {/* Right: Minimalist, Ultra-Modern Personal Spotlight Card */}
         {myEntry ? (
-          <div className="w-full xl:w-[372px] shrink-0 rounded-2xl bg-slate-950/45 border border-white/[0.09] p-3.5 space-y-2.5">
-            {/* Eyebrow header */}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+          <section
+            aria-label={isGuardian ? 'Posição do Estudante' : 'Sua Posição'}
+            className="w-full xl:w-[376px] shrink-0 rounded-2xl sm:rounded-[1.35rem] bg-gradient-to-b from-slate-900/75 via-slate-950/75 to-slate-950/90 border border-white/[0.1] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_16px_38px_-18px_rgba(0,0,0,0.8)] backdrop-blur-xl space-y-3.5 relative overflow-hidden"
+          >
+            {/* Subtle rank-tinted ambient accent */}
+            <div
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full blur-2xl opacity-55',
+                myEntry.position === 1
+                  ? 'bg-amber-400/20'
+                  : myEntry.position <= 3
+                    ? 'bg-cyan-400/18'
+                    : 'bg-violet-500/18'
+              )}
+            />
+
+            {/* Header */}
+            <div className="relative z-10 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
                 {isGuardian ? 'Posição do Estudante' : 'Sua Posição'}
               </span>
               <button
                 type="button"
                 onClick={onOpenTiersModal}
-                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-slate-300 hover:text-amber-300 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-slate-300/90 hover:text-amber-300 transition-colors cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60"
               >
                 <span>Tiers &amp; Níveis</span>
                 <ChevronRight size={12} aria-hidden="true" />
@@ -311,123 +237,113 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
             </div>
 
             {isGuardian && linkedStudents.length > 1 && (
-              <div>
+              <div className="relative z-10">
                 <label htmlFor="ranking-student-select" className="sr-only">
                   Selecionar estudante vinculado
                 </label>
-                <select
-                  id="ranking-student-select"
-                  value={actor.playerId}
-                  onChange={e => router.push(withPlayContext('/impacto-play/ranking', e.target.value))}
-                  className="w-full rounded-xl px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer focus:outline-none focus:border-violet-400"
-                >
-                  {linkedStudents.map(s => (
-                    <option key={s.id} value={s.id}>
-                      {s.nome}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative">
+                  <select
+                    id="ranking-student-select"
+                    value={actor.playerId}
+                    onChange={e => router.push(withPlayContext('/impacto-play/ranking', e.target.value))}
+                    className="w-full appearance-none rounded-xl bg-white/[0.045] hover:bg-white/[0.07] border border-white/[0.1] px-3 pr-9 py-2 text-xs sm:text-[13px] font-semibold text-slate-100 cursor-pointer transition-colors focus:outline-none focus:border-violet-400/60 focus-visible:ring-2 focus-visible:ring-violet-400/40"
+                  >
+                    {linkedStudents.map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.nome}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={14}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                </div>
               </div>
             )}
 
-            {/* Main Row: Identity + Sculpted Rank Plaque */}
+            {/* Main Row: Larger Avatar + Paired Level & Position Plaques */}
             <button
               type="button"
               onClick={() => onInspectPlayer(myEntry)}
-              aria-label={`Abrir card de ${myEntry.display_name}`}
-              className="w-full flex items-center justify-between gap-3 text-left rounded-xl p-1.5 -m-1.5 hover:bg-white/[0.04] transition-colors cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+              aria-label={`Abrir card 3D de ${myEntry.display_name} — Nível ${myEntry.level}, Posição #${myEntry.position}`}
+              className="relative z-10 w-full flex items-stretch gap-3 sm:gap-3.5 text-left rounded-2xl p-1 -m-1 hover:bg-white/[0.025] active:scale-[0.99] transition-all cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
             >
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              {/* Larger Avatar */}
+              <div className="relative shrink-0 flex items-center justify-center">
+                <div
+                  aria-hidden="true"
+                  className={cn(
+                    'pointer-events-none absolute inset-1 rounded-3xl blur-md opacity-45 group-hover:opacity-75 transition-opacity duration-300',
+                    myEntry.position === 1
+                      ? 'bg-amber-400/35'
+                      : myEntry.position <= 3
+                        ? 'bg-cyan-400/30'
+                        : 'bg-violet-500/30'
+                  )}
+                />
                 <AvatarComposer
                   avatarUrl={myEntry.selected_avatar_url}
                   backgroundUrl={myEntry.selected_background_url}
                   borderUrl={myEntry.selected_border_url}
                   stickerUrls={myEntry.equipped_sticker_urls}
-                  size="xs"
+                  size="sm"
                   animate={false}
-                  className="w-11 h-11 rounded-xl shrink-0"
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl sm:rounded-3xl ring-1 ring-white/20 group-hover:ring-violet-300/45 transition-all duration-300 group-hover:scale-[1.03]"
                 />
+              </div>
 
-                <div className="min-w-0 flex-1">
-                  <div
-                    className="text-sm font-bold text-white truncate group-hover:text-violet-200 transition-colors"
-                    title={myEntry.display_name}
-                  >
-                    {abbreviatePlayerName(myEntry.display_name, 26)}
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 tabular-nums truncate">
-                    <span className="inline-flex items-center gap-1 text-slate-300 font-medium">
-                      <span aria-hidden="true">{myEntry.tier.emoji}</span>
-                      {myEntry.tier.name}
-                    </span>
-                    <span aria-hidden="true" className="text-slate-600">•</span>
-                    <span className="text-slate-200 font-semibold">Nív. {myEntry.level}</span>
-                    <span aria-hidden="true" className="text-slate-600">•</span>
-                    <span className="inline-flex items-center gap-0.5 text-orange-300/90">
-                      <Flame size={10} className="text-orange-400" aria-hidden="true" />
-                      {myEntry.streak}d
-                    </span>
-                  </div>
+              {/* Level + Position Side-by-Side Bento Tiles */}
+              <div className="flex-1 min-w-0 grid grid-cols-2 gap-2.5">
+                {/* Nível */}
+                <div className="relative rounded-2xl bg-white/[0.035] border border-white/[0.08] group-hover:border-white/[0.14] px-2.5 py-2.5 flex flex-col items-center justify-center text-center transition-colors overflow-hidden">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/55 to-transparent"
+                  />
+                  <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-violet-300/85 leading-none">
+                    Nível
+                  </span>
+                  <span className="mt-2 text-2xl sm:text-[28px] font-black text-white leading-none tabular-nums play-display">
+                    {myEntry.level}
+                  </span>
+                </div>
+
+                {/* Posição */}
+                <div
+                  className={cn(
+                    'relative rounded-2xl border px-2.5 py-2.5 flex flex-col items-center justify-center text-center transition-colors overflow-hidden',
+                    myEntry.position === 1
+                      ? 'bg-gradient-to-b from-amber-400/18 via-amber-500/[0.06] to-amber-500/[0.02] border-amber-400/35 text-amber-300'
+                      : myEntry.position <= 3
+                        ? 'bg-gradient-to-b from-cyan-400/16 via-cyan-500/[0.05] to-cyan-500/[0.02] border-cyan-400/30 text-cyan-200'
+                        : 'bg-white/[0.035] border-white/[0.09] group-hover:border-white/[0.15] text-slate-100'
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent to-transparent',
+                      myEntry.position === 1
+                        ? 'via-amber-300/75'
+                        : myEntry.position <= 3
+                          ? 'via-cyan-300/70'
+                          : 'via-white/35'
+                    )}
+                  />
+                  <span className="text-[10px] font-bold uppercase tracking-[0.16em] opacity-75 leading-none">
+                    {myEntry.position === 1 ? 'Líder' : 'Posição'}
+                  </span>
+                  <span className="mt-2 text-2xl sm:text-[28px] font-black leading-none tabular-nums play-display">
+                    #{myEntry.position}
+                  </span>
                 </div>
               </div>
-
-              {/* Rank Plaque */}
-              <div
-                className={cn(
-                  'shrink-0 min-w-[56px] px-2.5 py-1.5 rounded-xl border flex flex-col items-center justify-center text-center',
-                  myEntry.position === 1
-                    ? 'bg-gradient-to-b from-amber-400/18 to-amber-500/[0.04] border-amber-400/35 text-amber-300'
-                    : myEntry.position <= 3
-                      ? 'bg-gradient-to-b from-cyan-400/15 to-cyan-500/[0.03] border-cyan-400/30 text-cyan-200'
-                      : 'bg-white/[0.04] border-white/10 text-slate-200'
-                )}
-              >
-                <span className="text-base font-black leading-none tabular-nums">
-                  #{myEntry.position}
-                </span>
-                <span className="text-[8px] font-bold uppercase tracking-widest opacity-75 mt-1 leading-none">
-                  {myEntry.position === 1 ? 'Líder' : 'Lugar'}
-                </span>
-              </div>
             </button>
-
-            {/* Recessed Progress & Goal Tray */}
-            <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] px-3 py-2 space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
-                <span className="font-bold text-cyan-300">
-                  {displayedMyXp.toLocaleString('pt-BR')} XP{' '}
-                  {gameFilter === 'snake' ? 'no Snake' : gameFilter === 'quiz' ? 'no Quiz' : ''}
-                </span>
-                <span className="text-slate-400 truncate">
-                  {xpToNext.toLocaleString('pt-BR')} XP p/ Nív. {myEntry.level + 1}
-                </span>
-              </div>
-
-              <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
-                <motion.div
-                  initial={reducedMotion ? false : { scaleX: 0 }}
-                  animate={{ scaleX: 1 }}
-                  transition={{ duration: 0.65, ease: 'easeOut' }}
-                  style={{
-                    width: `${Math.max(5, myEntry.level_progress.percentage)}%`,
-                    transformOrigin: 'left center',
-                  }}
-                  className="h-full rounded-full bg-gradient-to-r from-violet-500 via-cyan-400 to-emerald-400"
-                />
-              </div>
-
-              <p className="text-[11px] text-slate-400 leading-tight flex items-center gap-1.5 pt-0.5 truncate">
-                {myEntry.position === 1 ? (
-                  <Crown size={11} className="text-amber-300/90 shrink-0" aria-hidden="true" />
-                ) : (
-                  <Zap size={11} className="text-cyan-400/80 shrink-0" aria-hidden="true" />
-                )}
-                <span className="truncate">{getRivalGapText(myEntry, rivalAbove, sortBy, gameFilter)}</span>
-              </p>
-            </div>
-          </div>
+          </section>
         ) : !isStaff && gameFilter !== 'all' ? (
-          <div className="w-full xl:w-[372px] shrink-0 rounded-2xl bg-slate-950/45 border border-white/[0.09] p-4 space-y-3">
+          <div className="w-full xl:w-[376px] shrink-0 rounded-2xl sm:rounded-[1.35rem] bg-slate-950/55 border border-white/[0.09] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
                 Sua Posição ({gameBadgeTitle})

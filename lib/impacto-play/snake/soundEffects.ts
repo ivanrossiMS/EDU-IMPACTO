@@ -2,7 +2,7 @@
 
 import { triggerHaptic } from '@/lib/utils/haptics'
 import { isPlayMuted } from '@/lib/impacto-play/soundEffects'
-import type { SnakePowerId } from './types'
+import type { SnakePowerId, SnakeSkillComboId } from './types'
 
 let snakeAudioCtx: AudioContext | null = null
 
@@ -155,8 +155,9 @@ export const snakeSfx = {
         void triggerHaptic('success')
         break
       case 'lightning_dash':
-        sweep(320, 1480, 0.18, 'sawtooth', 0.09, 0)
-        tone(1174, 0.14, 'triangle', 0.11, 0.08)
+        sweep(260, 1780, 0.14, 'sawtooth', 0.1, 0)
+        sweep(1420, 440, 0.11, 'square', 0.06, 0.06)
+        tone(1568, 0.16, 'triangle', 0.11, 0.09)
         void triggerHaptic('impactHeavy')
         break
       case 'bomb_trail':
@@ -186,7 +187,10 @@ export const snakeSfx = {
         void triggerHaptic('impactMedium')
         break
       case 'midas_touch':
-        ;[659, 880, 1174, 1568].forEach((f, i) => tone(f, 0.18, 'triangle', 0.1, i * 0.045))
+        sweep(240, 520, 0.24, 'sine', 0.14, 0)
+        ;[587.33, 739.99, 880, 1174.66, 1479.98, 1760].forEach((f, i) =>
+          tone(f, 0.22, i % 2 === 0 ? 'triangle' : 'sine', 0.11, i * 0.042)
+        )
         void triggerHaptic('success')
         break
       case 'stealth_cloak':
@@ -194,7 +198,75 @@ export const snakeSfx = {
         tone(523, 0.18, 'sine', 0.06, 0.1)
         void triggerHaptic('selection')
         break
+      case 'reverse_polarity':
+        sweep(860, 190, 0.24, 'sawtooth', 0.08, 0)
+        sweep(240, 960, 0.26, 'triangle', 0.1, 0.1)
+        tone(659.25, 0.16, 'sine', 0.09, 0.18)
+        void triggerHaptic('impactMedium')
+        break
     }
+  },
+  comboMaster(comboId: SnakeSkillComboId) {
+    switch (comboId) {
+      case 'double_impact':
+        sweep(220, 68, 0.18, 'sine', 0.16, 0)
+        ;[523.25, 659.25, 1046.5].forEach((f, i) => tone(f, 0.18, 'triangle', 0.12, i * 0.045))
+        void triggerHaptic('impactHeavy')
+        break
+      case 'king_slayer':
+        sweep(180, 52, 0.22, 'sine', 0.17, 0)
+        ;[587.33, 739.99, 880, 1174.66, 1479.98].forEach((f, i) =>
+          tone(f, 0.24, 'triangle', 0.12, i * 0.048)
+        )
+        void triggerHaptic('success')
+        break
+      case 'perfect_dodge':
+        sweep(480, 1480, 0.16, 'sine', 0.1, 0)
+        tone(1174.66, 0.14, 'triangle', 0.1, 0.06)
+        tone(1567.98, 0.2, 'sine', 0.1, 0.12)
+        void triggerHaptic('impactLight')
+        break
+      case 'portal_master':
+        sweep(1100, 260, 0.16, 'sine', 0.1, 0)
+        sweep(260, 1320, 0.22, 'triangle', 0.11, 0.08)
+        tone(1567.98, 0.2, 'sine', 0.09, 0.18)
+        void triggerHaptic('impactMedium')
+        break
+      case 'big_brain':
+        ;[440, 554.37, 659.25, 880, 1318.51].forEach((f, i) =>
+          tone(f, 0.2, i % 2 === 0 ? 'triangle' : 'sine', 0.11, i * 0.04)
+        )
+        void triggerHaptic('success')
+        break
+      case 'team_legend':
+        ;[523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, 0.22, 'sine', 0.11, i * 0.05))
+        void triggerHaptic('success')
+        break
+      case 'titan_hunter':
+        sweep(140, 44, 0.28, 'sine', 0.18, 0)
+        ;[392, 493.88, 587.33, 783.99, 1174.66].forEach((f, i) =>
+          tone(f, 0.26, 'triangle', 0.12, 0.04 + i * 0.05)
+        )
+        void triggerHaptic('impactHeavy')
+        break
+    }
+  },
+  shellOpen() {
+    sweep(340, 720, 0.24, 'sine', 0.08, 0)
+    tone(880, 0.16, 'triangle', 0.07, 0.12)
+  },
+  shellPearl() {
+    ;[783.99, 987.77, 1174.66, 1567.98].forEach((f, i) => tone(f, 0.2, 'sine', 0.1, i * 0.042))
+    void triggerHaptic('success')
+  },
+  shellSnap() {
+    sweep(280, 72, 0.2, 'sawtooth', 0.12, 0)
+    void triggerHaptic('impactHeavy')
+  },
+  abductorDrop() {
+    sweep(680, 260, 0.22, 'sine', 0.09, 0)
+    ;[523.25, 659.25, 880].forEach((f, i) => tone(f, 0.16, 'triangle', 0.09, 0.1 + i * 0.045))
+    void triggerHaptic('impactLight')
   },
   bumperBounce() {
     sweep(260, 740, 0.14, 'triangle', 0.12, 0)
@@ -243,6 +315,66 @@ export const snakeSfx = {
     ;[587, 740, 880, 1175, 1480].forEach((f, i) => tone(f, 0.24, 'triangle', 0.12, i * 0.045))
     void triggerHaptic('success')
   },
+  bossTelegraph(kind: 'siphon' | 'seismic_pulse' | 'meteor_dash' | 'prism_shell' | 'pinata_mines' | 'thunder_vortex') {
+    if (kind === 'siphon') {
+      sweep(280, 620, 0.28, 'sine', 0.09, 0)
+      tone(740, 0.14, 'triangle', 0.07, 0.14)
+    } else if (kind === 'seismic_pulse') {
+      sweep(180, 460, 0.26, 'sawtooth', 0.08, 0)
+      tone(660, 0.12, 'square', 0.05, 0.16)
+    } else if (kind === 'meteor_dash') {
+      sweep(340, 920, 0.22, 'triangle', 0.09, 0)
+    } else if (kind === 'prism_shell') {
+      tone(784, 0.12, 'sine', 0.08, 0)
+      tone(1174, 0.16, 'triangle', 0.08, 0.07)
+    } else if (kind === 'thunder_vortex') {
+      sweep(620, 1280, 0.22, 'sawtooth', 0.075, 0)
+      tone(1046, 0.12, 'triangle', 0.08, 0.1)
+    } else {
+      tone(520, 0.09, 'triangle', 0.075, 0)
+      tone(640, 0.09, 'triangle', 0.075, 0.08)
+    }
+    void triggerHaptic('impactLight')
+  },
+  bossThunderStrike() {
+    sweep(940, 92, 0.26, 'sawtooth', 0.14, 0)
+    tone(1480, 0.09, 'square', 0.065, 0.02)
+    void triggerHaptic('impactHeavy')
+  },
+  bossEvolve() {
+    ;[330, 440, 554.37, 659.25, 880, 1108.73].forEach((f, i) =>
+      tone(f, 0.22, i % 2 === 0 ? 'sawtooth' : 'triangle', 0.09, i * 0.04)
+    )
+    void triggerHaptic('impactHeavy')
+  },
+  bossSiphonPulse() {
+    sweep(540, 320, 0.14, 'sine', 0.06, 0)
+  },
+  lightningWhipZap() {
+    sweep(1680, 520, 0.11, 'sawtooth', 0.095, 0)
+    tone(1975.53, 0.09, 'triangle', 0.09, 0.025)
+    void triggerHaptic('impactMedium')
+  },
+  bossSeismicBoom() {
+    sweep(165, 38, 0.34, 'sawtooth', 0.16, 0)
+    tone(110, 0.26, 'triangle', 0.14, 0.02)
+    void triggerHaptic('impactHeavy')
+  },
+  bossMeteorDash() {
+    sweep(220, 980, 0.22, 'triangle', 0.11, 0)
+    sweep(980, 420, 0.24, 'sine', 0.08, 0.12)
+    void triggerHaptic('impactMedium')
+  },
+  bossShellBreak() {
+    sweep(420, 1240, 0.16, 'triangle', 0.13, 0)
+    ;[880, 1174.66, 1567.98, 2093].forEach((f, i) => tone(f, 0.18, 'triangle', 0.1, i * 0.032))
+    void triggerHaptic('success')
+  },
+  bossPhaseShift(phase: 2 | 3) {
+    const notes = phase === 3 ? [440, 554.37, 659.25, 880, 1108.73] : [392, 493.88, 587.33, 783.99]
+    notes.forEach((f, i) => tone(f, 0.22, 'triangle', 0.1, i * 0.045))
+    void triggerHaptic('impactMedium')
+  },
   heartEat() {
     tone(440, 0.09, 'sine', 0.11, 0)
     tone(659.25, 0.13, 'triangle', 0.12, 0.05)
@@ -266,9 +398,12 @@ export const snakeSfx = {
     void triggerHaptic('impactMedium')
   },
   phoenixRevive() {
-    sweep(140, 60, 0.22, 'sine', 0.14, 0)
-    tone(587, 0.18, 'triangle', 0.12, 0.06)
-    tone(880, 0.26, 'sine', 0.13, 0.14)
+    // Deep thermal explosion sub-bass + fiery crackle + triumphant rebirth chord
+    sweep(190, 36, 0.4, 'sine', 0.2, 0)
+    sweep(340, 68, 0.28, 'sawtooth', 0.1, 0)
+    ;[523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((f, i) => {
+      tone(f, 0.26, i < 3 ? 'triangle' : 'sine', 0.12, 0.06 + i * 0.048)
+    })
     void triggerHaptic('impactHeavy')
   },
   mineHit() {
@@ -323,5 +458,58 @@ export const snakeSfx = {
       )
       void triggerHaptic('impactLight')
     }
+  },
+  trainHorn() {
+    tone(311.13, 0.28, 'sawtooth', 0.055, 0)
+    tone(466.16, 0.34, 'triangle', 0.07, 0.02)
+    sweep(466.16, 392, 0.28, 'triangle', 0.06, 0.22)
+    void triggerHaptic('impactLight')
+  },
+  volcanoWarn() {
+    sweep(95, 58, 0.32, 'sawtooth', 0.075, 0)
+    tone(140, 0.22, 'triangle', 0.06, 0.08)
+  },
+  volcanoErupt() {
+    sweep(160, 42, 0.45, 'sawtooth', 0.14, 0)
+    sweep(280, 720, 0.24, 'triangle', 0.08, 0.04)
+    void triggerHaptic('impactHeavy')
+  },
+  cosmicKeyPickup() {
+    ;[659.25, 880, 1174.66, 1567.98].forEach((f, i) => tone(f, 0.18, 'sine', 0.09, i * 0.04))
+    void triggerHaptic('impactMedium')
+  },
+  chamberOpen() {
+    sweep(220, 880, 0.28, 'triangle', 0.11, 0)
+    ;[523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((f, i) =>
+      tone(f, 0.32, 'triangle', 0.11, 0.08 + i * 0.045)
+    )
+    void triggerHaptic('success')
+  },
+  butterflyCatch() {
+    ;[1046.5, 1318.51, 1567.98, 2093].forEach((f, i) => tone(f, 0.12, 'sine', 0.08, i * 0.028))
+    void triggerHaptic('impactLight')
+  },
+  ufoSpawn() {
+    sweep(320, 780, 0.22, 'sine', 0.08, 0)
+    sweep(780, 420, 0.24, 'sine', 0.07, 0.18)
+    sweep(420, 920, 0.26, 'triangle', 0.08, 0.36)
+    void triggerHaptic('impactMedium')
+  },
+  ufoHit() {
+    sweep(680, 240, 0.14, 'sawtooth', 0.09, 0)
+    void triggerHaptic('impactLight')
+  },
+  ufoDown() {
+    sweep(820, 75, 0.38, 'sawtooth', 0.14, 0)
+    ;[523.25, 783.99, 1046.5].forEach((f, i) => tone(f, 0.2, 'triangle', 0.1, 0.12 + i * 0.05))
+    void triggerHaptic('impactHeavy')
+  },
+  meteorFall() {
+    sweep(980, 240, 0.32, 'sine', 0.075, 0)
+  },
+  meteorImpact() {
+    sweep(150, 38, 0.36, 'sawtooth', 0.15, 0)
+    tone(95, 0.24, 'triangle', 0.12, 0.02)
+    void triggerHaptic('impactHeavy')
   },
 }

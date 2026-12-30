@@ -11,6 +11,7 @@ import {
   type SnakeCosmeticsSelection,
   type SnakeGameMode,
   type SnakeLobbyState,
+  type SnakeMovementSpeedConfig,
   type SnakeTeamColor,
 } from '@/lib/impacto-play/snake/types'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
@@ -36,6 +37,10 @@ function SnakeMatchInner() {
       weathersEnabled?: boolean
       powersEnabled?: boolean
       allowedPowers?: string[]
+      movementSpeeds?: Partial<SnakeMovementSpeedConfig>
+      powerEffects?: Partial<import('@/lib/impacto-play/snake/snakeArenaConfig').SnakePowerEffectsConfig>
+      arenaElements?: Partial<import('@/lib/impacto-play/snake/snakeArenaConfig').SnakeArenaElementsConfig>
+      specialEvents?: Partial<import('@/lib/impacto-play/snake/snakeArenaConfig').SnakeSpecialEventsConfig>
     } | null
     player: {
       playerId: string
@@ -204,11 +209,7 @@ function SnakeMatchInner() {
     )
   }
 
-  if (
-    readyData.room.status === 'waiting' &&
-    (readyData.room.mode === 'equipes' ||
-      (readyData.room.mode === 'duelo_1v1' && readyData.room.room_config?.invitedPlayerId))
-  ) {
+  if (readyData.room.status === 'waiting') {
     return (
       <SnakeTeamLobbyPanel
         room={readyData.room}

@@ -16,6 +16,7 @@ import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   notifyPlayHudRefresh,
   triggerLevelUpCinematic,
+  useImpactoPlayRefresh,
   type LevelUpCelebrationPayload,
 } from '@/lib/impacto-play/hudEvents'
 import {
@@ -78,6 +79,10 @@ function ImpactoQuizPortalInner() {
     window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, onChange)
     return () => window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onChange)
   }, [loadData])
+
+  useImpactoPlayRefresh(() => {
+    void loadData({ silent: true })
+  })
 
   const handleJoinByPin = async (cleanCode: string) => {
     if (data?.actor?.isMirrorSession) {

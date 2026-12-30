@@ -94,7 +94,7 @@ test('IMPACTO Snake: 7 modos, 19 poderes de 10s, mutadores cósmicos, banner dis
   assert.equal(SNAKE_POWER_DURATION_MS, 10_000)
   assert.equal(SNAKE_POWER_BANNER_MS, 4_500)
   for (const pid of ALL_SNAKE_POWER_IDS) {
-    assert.equal(SNAKE_POWERS[pid].durationMs, 10_000)
+    assert.equal(SNAKE_POWERS[pid].durationMs, pid === 'teleport' ? 2_000 : 10_000)
   }
   for (const newPid of [
     'lightning_dash',
@@ -661,9 +661,9 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   assert.equal(SNAKE_POWER_RADII.magnet, 315) // 210 * 1.5
   assert.equal(SNAKE_POWER_RADII.freezeLocal, 1650) // 1100 * 1.5
   assert.equal(SNAKE_POWER_RADII.hurricane, 480) // 320 * 1.5
-  assert.equal(SNAKE_POWER_RADII.vampireBite, 353) // Math.round(235 * 1.5)
-  assert.equal(SNAKE_POWER_RADII.blackHolePull, 510) // 340 * 1.5
-  assert.equal(SNAKE_POWER_RADII.blackHoleAttract, 570) // 380 * 1.5
+  assert.equal(SNAKE_POWER_RADII.vampireBite, 300) // Math.round(353 * 0.85)
+  assert.equal(SNAKE_POWER_RADII.blackHolePull, 434) // Math.round(510 * 0.85)
+  assert.equal(SNAKE_POWER_RADII.blackHoleAttract, 485) // Math.round(570 * 0.85)
   assert.equal(SNAKE_POWER_RADII.chronoField, 435) // 290 * 1.5
   assert.equal(SNAKE_POWER_RADII.midasTouch, 390) // 260 * 1.5
 
@@ -675,7 +675,7 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   // Attract radius includes Dominance magnetism and +50% radii
   assert.equal(getSnakeAttractRadius('magnet', 16), 315)
   assert.equal(getSnakeAttractRadius('hurricane', 16), 480)
-  assert.equal(getSnakeAttractRadius('black_hole', 16), 570)
+  assert.equal(getSnakeAttractRadius('black_hole', 16), 485)
   assert.equal(getSnakeAttractRadius('dominance', 16), 240)
   assert.equal(getSnakeAttractRadius(null, 16), 42)
 
@@ -751,8 +751,8 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   assert.ok(enemy.x > 430, 'Furacão Cósmico deve afastar rival menor dentro de 480px')
   assert.equal(allyTeam.x, 300)
 
-  // Buraco Negro NÃO puxa o corpo/cabeça das cobras dentro de 510px, mas arranca pontos (orbes de comida) do oponente e respeita aliados
-  enemy.x = 460
+  // Buraco Negro NÃO puxa o corpo/cabeça das cobras dentro de 434px, mas arranca pontos (orbes de comida) do oponente e respeita aliados
+  enemy.x = 390
   enemy.y = 0
   enemy.path = buildSnakeTailPath(enemy.x, enemy.y, 0, enemy.mass, 120)
   const enemyMassBeforeBH = enemy.mass
@@ -772,10 +772,10 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
     allocateOrbId: () => bhOrbs.length + 1,
     outBeams: bhBeams,
   })
-  assert.equal(enemy.x, 460, 'Buraco Negro NÃO deve puxar a cabeça da cobra rival')
+  assert.equal(enemy.x, 390, 'Buraco Negro NÃO deve puxar a cabeça da cobra rival')
   assert.equal(enemy.y, 0, 'Buraco Negro NÃO deve deslocar a cobra rival')
   assert.deepEqual(enemy.path[20], enemyTailBeforeBH, 'Buraco Negro NÃO deve puxar nem deformar os pontos do corpo da cobra rival')
-  assert.ok(bhRes.extractedCount >= 1 && bhOrbs.length >= 1, 'Buraco Negro deve extrair orbes/pontos de comida do corpo do oponente dentro de 510px')
+  assert.ok(bhRes.extractedCount >= 1 && bhOrbs.length >= 1, 'Buraco Negro deve extrair orbes/pontos de comida do corpo do oponente dentro de 434px')
   assert.ok(enemy.mass < enemyMassBeforeBH, 'Oponente deve perder massa proporcional aos pontos arrancados pelo Buraco Negro')
   assert.equal(bhOrbs[0].isLoot, true)
   assert.equal(bhOrbs[0].sourceSnakeId, enemy.id)
@@ -800,8 +800,8 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   assert.equal(allyTeam.chronoSlowTicks, 0)
   assert.equal(allyTurma.chronoSlowTicks, 0)
 
-  // Sifão Vampírico drains enemy at 320px (< 353), updates maxMass/maxWidthScale, and emits beam
-  enemy.x = 320
+  // Sifão Vampírico drains enemy at 270px (< 300), updates maxMass/maxWidthScale, and emits beam
+  enemy.x = 270
   enemy.y = 0
   const beforeCasterMass = caster.mass
   const beforeEnemyMass = enemy.mass
@@ -826,7 +826,7 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   bodyEnemy.turma = '9B'
   bodyEnemy.mass = 900
   bodyEnemy.spawnShieldTicks = 0
-  // Cabeça bem fora do raio de vampiro (353) e buraco negro (510), mas cauda estendida até perto de (180, 0)
+  // Cabeça bem fora do raio de vampiro (300) e buraco negro (434), mas cauda estendida até perto de (180, 0)
   bodyEnemy.x = 760
   bodyEnemy.y = 0
   bodyEnemy.angle = 0
@@ -948,7 +948,9 @@ test('IMPACTO Snake Power Radii (+50%), field mechanics, tail preservation, and 
   assert.match(rendererSrc, /SNAKE_POWER_RADII\.hurricane/)
   assert.match(rendererSrc, /SNAKE_POWER_RADII\.vampireBite/)
   assert.match(rendererSrc, /SNAKE_POWER_RADII\.magnet/)
-  assert.match(rendererSrc, /FORA DA ZONA/)
+  assert.equal(rendererSrc.includes('FORA DA ZONA'), false)
+  assert.equal(arenaSrc.includes('Portal Dimensional atravessado'), false)
+  assert.match(arenaSrc, /teleportInvincibilityTicks = 120/)
   assert.match(rendererSrc, /touchSteer\.alpha/)
   assert.equal(arenaSrc.includes('joystickBaseRef'), false)
   assert.equal(arenaSrc.includes('handleJoystickMove'), false)
@@ -1155,4 +1157,37 @@ test('IMPACTO Snake: Chefão é derrotado por múltiplas trombadas (sem matar qu
   const sfxSrc = readRepo('lib/impacto-play/snake/soundEffects.ts')
   assert.match(sfxSrc, /pinataBump\(/)
   assert.match(sfxSrc, /pinataBreak\(/)
+})
+
+test('IMPACTO Snake: Explosão cinematográfica em tela cheia ao acionar poder Fênix', () => {
+  const arenaSrc = readRepo('components/impacto-play/snake/SnakeArenaClient.tsx')
+  const overlaySrc = readRepo('components/impacto-play/snake/SnakePowerCinematicOverlay.tsx')
+  const phoenixCinematicSrc = readRepo('components/impacto-play/snake/SnakePhoenixExplosionCinematic.tsx')
+  const rendererSrc = readRepo('lib/impacto-play/snake/renderer.ts')
+
+  assert.match(arenaSrc, /triggerPhoenixExplosion/)
+  assert.match(arenaSrc, /emitScreenExplosion/)
+  assert.match(arenaSrc, /EXPLOSÃO FÊNIX!/)
+  assert.match(arenaSrc, /phoenixExplosion=\{phoenixExplosion\}/)
+  assert.match(overlaySrc, /SnakePhoenixExplosionCinematic/)
+  assert.match(phoenixCinematicSrc, /EXPLOSÃO DA FÊNIX!/)
+  assert.match(phoenixCinematicSrc, /useReducedMotion/)
+  assert.match(phoenixCinematicSrc, /pointer-events-none fixed inset-0/)
+  assert.match(rendererSrc, /if \(power === 'phoenix'\)/)
+})
+
+test('IMPACTO Snake: Toque de Midas com ícone moderno, pele dourada e cinematic em tela cheia', () => {
+  const arenaSrc = readRepo('components/impacto-play/snake/SnakeArenaClient.tsx')
+  const overlaySrc = readRepo('components/impacto-play/snake/SnakePowerCinematicOverlay.tsx')
+  const midasCinematicSrc = readRepo('components/impacto-play/snake/SnakeMidasCinematic.tsx')
+  const rendererSrc = readRepo('lib/impacto-play/snake/renderer.ts')
+
+  assert.equal(SNAKE_POWERS.midas_touch.icon, '✨')
+  assert.match(arenaSrc, /triggerMidasCinematic/)
+  assert.match(arenaSrc, /midasCinematic=\{midasCinematic\}/)
+  assert.match(arenaSrc, /JACKPOT DE MIDAS!/)
+  assert.match(overlaySrc, /SnakeMidasCinematic/)
+  assert.match(midasCinematicSrc, /TOQUE DE MIDAS!/)
+  assert.match(midasCinematicSrc, /useReducedMotion/)
+  assert.match(rendererSrc, /const isMidas = snake\.activePower === 'midas_touch'/)
 })

@@ -37,7 +37,7 @@ import {
 } from '@/components/impacto-play/arena/types'
 import { PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import { notifyPlayHudRefresh, useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 import { cn } from '@/lib/utils'
 
 function normalizeSearch(val: string): string {
@@ -156,6 +156,11 @@ function ArenaLobbyInner() {
       void supabase.removeChannel(ch)
     }
   }, [loadRooms, loadMe])
+
+  useImpactoPlayRefresh(() => {
+    void loadMe()
+    void loadRooms({ silent: true })
+  })
 
   const handleJoinPin = async (cleanCode: string) => {
     if ((me?.actor as any)?.isMirrorSession) {
@@ -696,7 +701,12 @@ function ArenaLobbyInner() {
         initialConfig={presetConfig}
         defaultQuestionCount={defaultQuestionCount}
         defaultTimePerQuestion={defaultTimePerQuestion}
-        allowPowers={Boolean(me?.actor?.isStaff) || playConfigSummary?.rules?.allowStudentPowers !== false}
+        allowPowers={
+          Boolean(me?.actor?.isStaff) ||
+          (playConfigSummary?.rules?.allowStudentPowers !== false &&
+            (!Array.isArray(playConfigSummary?.rules?.allowedPowers) ||
+              playConfigSummary.rules.allowedPowers.length > 0))
+        }
         availablePowers={
           Array.isArray(playConfigSummary?.rules?.allowedPowers)
             ? playConfigSummary.rules.allowedPowers

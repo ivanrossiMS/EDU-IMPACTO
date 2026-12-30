@@ -28,6 +28,7 @@ import { apiFetch } from '@/lib/api/apiClient'
 import { GUARDIAN_MODE_CHANGE_EVENT, usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
+import { useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 import { RankingHeroBanner } from '@/components/impacto-play/ranking/RankingHeroBanner'
 import { RankingPodium } from '@/components/impacto-play/ranking/RankingPodium'
 import { RANKING_PAGE_SIZE, RankingList } from '@/components/impacto-play/ranking/RankingList'
@@ -211,6 +212,10 @@ function RankingInner() {
     window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, onGuardianModeChange)
     return () => window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onGuardianModeChange)
   }, [loadRanking])
+
+  useImpactoPlayRefresh(() => {
+    void loadRanking({ isRefresh: true })
+  })
 
   const ranking = data?.ranking || []
   const myEntry = data?.myEntry || null

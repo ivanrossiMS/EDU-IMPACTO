@@ -162,6 +162,7 @@ export async function GET(request: Request) {
         readOnly: actor.isGuardianReadOnly || Boolean(actor.isMirrorSession),
         achievementMultipliers: achMult,
         prefetchedProfile: baseProfile,
+        maxUnlock: 1,
       }),
       getCachedMissionsCatalog(sb),
       sb

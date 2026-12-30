@@ -4,10 +4,25 @@ import {
   type PassivePowerDefinition,
   type PassivePowerId,
 } from './passivePowers'
+import { buildSnakeCatalog, type SnakeCatalogItem } from './snake/cosmeticsMeta'
+import type { SnakeCosmeticCategory } from './snake/types'
 
 export type CrateTier = 'wood' | 'bronze' | 'silver' | 'gold' | 'diamond'
+export type CrateTierWeights = Record<CrateTier, number>
+export const CRATE_TIERS_ORDER: CrateTier[] = ['wood', 'bronze', 'silver', 'gold', 'diamond']
 export type CrateRarity = 'common' | 'rare' | 'epic' | 'legendary'
-export type CrateRewardKind = 'xp' | 'coins' | 'avatar' | 'sticker' | 'background' | 'border' | 'passive_power'
+export type CrateRewardKind =
+  | 'xp'
+  | 'coins'
+  | 'avatar'
+  | 'sticker'
+  | 'background'
+  | 'border'
+  | 'snake_skin'
+  | 'snake_head'
+  | 'snake_hat'
+  | 'snake_trail'
+  | 'passive_power'
 export type CrateSourceMode = 'solo' | 'duel' | 'arena' | 'pirate' | 'snake'
 export type CrateMatchOutcome = 'victory' | 'draw' | 'defeat' | 'podium' | 'solo'
 
@@ -20,6 +35,10 @@ export interface CrateRewardItem {
   amount?: number
   catalogItemId?: string
   assetUrl?: string
+  snakeCategory?: SnakeCosmeticCategory
+  snakeItemId?: string
+  snakeEmoji?: string
+  snakeColors?: string[]
   passivePowerId?: PassivePowerId
   passiveEmoji?: string
   passiveColor?: string
@@ -147,11 +166,20 @@ export interface CrateEvaluationInput {
   detailedScore: number
   playerLevel: number
   difficulty?: string
+  rank?: number
+  totalParticipants?: number
+  teamBased?: boolean
+  teamRank?: number
+  totalTeams?: number
   pirateMatchMode?: 'solo' | 'duel' | 'arena'
   snakeStats?: {
     mode?: string
     finalRank?: number
+    totalParticipants?: number
+    teamRank?: number
+    totalTeams?: number
     isWinner?: boolean
+    isDraw?: boolean
     maxMass?: number
     eliminations?: number
     bonusGemsEaten?: number
@@ -163,6 +191,11 @@ export interface CrateEvaluationInput {
 
 export interface CrateEvaluationResult {
   tier: CrateTier
+  representativeTier: CrateTier
+  tierWeights: CrateTierWeights
+  positionLabel: string
+  positionPercentile: number
+  performanceFactor: number
   powerScore: number
   accuracyPct: number
   levelMultiplier: number
@@ -180,17 +213,20 @@ export const BASE_TIER_RARITY_WEIGHTS: Record<CrateTier, Record<CrateRarity, num
 
 function applyLevelRarityShift(
   base: Record<CrateRarity, number>,
-  safeLevel: number
+  safeLevel: number,
+  outcome: CrateMatchOutcome = 'defeat'
 ): Record<CrateRarity, number> {
-  // Bônus sutil de raridade por nível (máx. +5 pts) sem esvaziar Comum/Raro
-  const rawShift = Math.min(5, Math.floor((safeLevel - 1) / 10))
+  // Bônus sutil de raridade por nível (máx. +5 pts) + polimento por vitória/pódio (+3/+1 pts)
+  const levelShift = Math.min(5, Math.floor((safeLevel - 1) / 10))
+  const outcomeShift = outcome === 'victory' ? 3 : outcome === 'draw' || outcome === 'podium' ? 1 : 0
+  const rawShift = levelShift + outcomeShift
   const w = { ...base }
-  const maxTake = Math.max(0, w.common - Math.ceil(base.common * 0.6))
+  const maxTake = Math.max(0, w.common - Math.ceil(base.common * 0.55))
   const takeFromCommon = Math.min(maxTake, rawShift)
   if (takeFromCommon <= 0) return w
 
   w.common -= takeFromCommon
-  const addRare = Math.ceil(takeFromCommon * 0.5)
+  const addRare = Math.ceil(takeFromCommon * 0.45)
   const addEpic = Math.floor(takeFromCommon * 0.35)
   const addLegendary = Math.max(0, takeFromCommon - addRare - addEpic)
   w.rare += addRare
@@ -201,6 +237,266 @@ function applyLevelRarityShift(
     w.epic += addLegendary
   }
   return w
+}
+
+function clampNum(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min
+  return Math.min(max, Math.max(min, v))
+}
+
+function normalizeTierWeightsTo100(raw: Record<CrateTier, number>): CrateTierWeights {
+  const clamped: Record<CrateTier, number> = {
+    wood: Math.max(0, raw.wood || 0),
+    bronze: Math.max(0, raw.bronze || 0),
+    silver: Math.max(0, raw.silver || 0),
+    gold: Math.max(0, raw.gold || 0),
+    diamond: Math.max(0, raw.diamond || 0),
+  }
+  const sum = CRATE_TIERS_ORDER.reduce((s, t) => s + clamped[t], 0)
+  if (sum <= 0) {
+    return { wood: 100, bronze: 0, silver: 0, gold: 0, diamond: 0 }
+  }
+
+  const exact = CRATE_TIERS_ORDER.map(t => ({
+    tier: t,
+    val: (clamped[t] / sum) * 100,
+  }))
+  const floored: CrateTierWeights = {
+    wood: Math.floor(exact[0].val),
+    bronze: Math.floor(exact[1].val),
+    silver: Math.floor(exact[2].val),
+    gold: Math.floor(exact[3].val),
+    diamond: Math.floor(exact[4].val),
+  }
+  let remainder = 100 - CRATE_TIERS_ORDER.reduce((s, t) => s + floored[t], 0)
+  const byFraction = [...exact]
+    .filter(e => clamped[e.tier] > 0)
+    .sort((a, b) => (b.val - Math.floor(b.val)) - (a.val - Math.floor(a.val)))
+
+  let idx = 0
+  while (remainder > 0 && byFraction.length > 0) {
+    const target = byFraction[idx % byFraction.length].tier
+    floored[target] += 1
+    remainder -= 1
+    idx += 1
+  }
+  return floored
+}
+
+function interpolateTierStops(
+  score: number,
+  stops: Array<{ at: number; weights: CrateTierWeights }>
+): CrateTierWeights {
+  const clamped = clampNum(score, stops[0].at, stops[stops.length - 1].at)
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i]
+    const b = stops[i + 1]
+    if (clamped >= a.at && clamped <= b.at) {
+      const span = Math.max(1e-6, b.at - a.at)
+      const t = (clamped - a.at) / span
+      return normalizeTierWeightsTo100({
+        wood: a.weights.wood + (b.weights.wood - a.weights.wood) * t,
+        bronze: a.weights.bronze + (b.weights.bronze - a.weights.bronze) * t,
+        silver: a.weights.silver + (b.weights.silver - a.weights.silver) * t,
+        gold: a.weights.gold + (b.weights.gold - a.weights.gold) * t,
+        diamond: a.weights.diamond + (b.weights.diamond - a.weights.diamond) * t,
+      })
+    }
+  }
+  return stops[stops.length - 1].weights
+}
+
+function pickModalTier(weights: CrateTierWeights): CrateTier {
+  // Tie-break favoring higher tier when equal
+  let bestTier: CrateTier = 'wood'
+  let bestWeight = -1
+  for (const tier of CRATE_TIERS_ORDER) {
+    const w = weights[tier] || 0
+    if (w >= bestWeight) {
+      bestWeight = w
+      bestTier = tier
+    }
+  }
+  return bestTier
+}
+
+const VICTORY_TIER_STOPS: Array<{ at: number; weights: CrateTierWeights }> = [
+  { at: 0, weights: { wood: 0, bronze: 28, silver: 46, gold: 22, diamond: 4 } },
+  { at: 50, weights: { wood: 0, bronze: 14, silver: 36, gold: 36, diamond: 14 } },
+  { at: 75, weights: { wood: 0, bronze: 7, silver: 24, gold: 45, diamond: 24 } },
+  { at: 100, weights: { wood: 0, bronze: 2, silver: 9, gold: 34, diamond: 55 } },
+]
+
+const DRAW_TIER_STOPS: Array<{ at: number; weights: CrateTierWeights }> = [
+  { at: 0, weights: { wood: 10, bronze: 38, silver: 38, gold: 12, diamond: 2 } },
+  { at: 50, weights: { wood: 3, bronze: 25, silver: 42, gold: 23, diamond: 7 } },
+  { at: 100, weights: { wood: 0, bronze: 12, silver: 34, gold: 36, diamond: 18 } },
+]
+
+const NON_WINNER_TIER_STOPS: Array<{ at: number; weights: CrateTierWeights }> = [
+  { at: 0, weights: { wood: 84, bronze: 16, silver: 0, gold: 0, diamond: 0 } },
+  { at: 20, weights: { wood: 64, bronze: 30, silver: 6, gold: 0, diamond: 0 } },
+  { at: 36, weights: { wood: 42, bronze: 42, silver: 14, gold: 2, diamond: 0 } },
+  { at: 56, weights: { wood: 16, bronze: 38, silver: 34, gold: 10, diamond: 2 } },
+  { at: 74, weights: { wood: 5, bronze: 26, silver: 43, gold: 21, diamond: 5 } },
+  { at: 92, weights: { wood: 2, bronze: 16, silver: 40, gold: 31, diamond: 11 } },
+]
+
+function computeMultiplayerPlacement(params: {
+  outcome: CrateMatchOutcome
+  rank?: number
+  totalParticipants?: number
+  teamBased?: boolean
+  teamRank?: number
+  totalTeams?: number
+  performanceFactor: number
+  isSnake?: boolean
+  snakeMode?: string
+}): {
+  tierWeights: CrateTierWeights
+  positionScore: number
+  positionPercentile: number
+  positionLabel: string
+} {
+  const {
+    outcome,
+    teamBased = false,
+    performanceFactor,
+    isSnake = false,
+    snakeMode,
+  } = params
+
+  const defaultTotal = isSnake
+    ? snakeMode === 'duelo_1v1'
+      ? 2
+      : 10
+    : 2
+
+  const safeTotal = Math.max(1, Math.round(params.totalParticipants || defaultTotal))
+  const safeRank = clampNum(
+    Math.round(params.rank || (outcome === 'victory' || outcome === 'draw' ? 1 : 2)),
+    1,
+    Math.max(safeTotal, 1)
+  )
+
+  const defaultTeamCount = snakeMode === 'equipes' ? 4 : snakeMode === 'batalha_turmas' ? 3 : 2
+  const safeTotalTeams = teamBased ? Math.max(2, Math.round(params.totalTeams || defaultTeamCount)) : 0
+  const safeTeamRank = teamBased
+    ? clampNum(Math.round(params.teamRank || (outcome === 'victory' || outcome === 'draw' ? 1 : 2)), 1, safeTotalTeams)
+    : 0
+
+  if (outcome === 'victory') {
+    const tierWeights = interpolateTierStops(performanceFactor, VICTORY_TIER_STOPS)
+    return {
+      tierWeights,
+      positionScore: 100,
+      positionPercentile: 100,
+      positionLabel: teamBased ? '🏆 Equipe Campeã • Vitória' : '🏆 1º Lugar • Vitória',
+    }
+  }
+
+  if (outcome === 'draw') {
+    const tierWeights = interpolateTierStops(performanceFactor, DRAW_TIER_STOPS)
+    return {
+      tierWeights,
+      positionScore: 86,
+      positionPercentile: 90,
+      positionLabel: teamBased ? '🤝 Empate na Liderança' : '🤝 Empate no Topo',
+    }
+  }
+
+  // Non-winner placement decay
+  const effectiveTotal = teamBased ? safeTotalTeams : safeTotal
+  const effectiveRank = teamBased ? safeTeamRank : safeRank
+
+  if (effectiveTotal <= 2) {
+    // 1v1 / 2-team defeat: individual performance still softens a close loss (22 base -> up to 36)
+    const individualShare =
+      teamBased && safeTotal >= 2
+        ? ((safeTotal - safeRank) / Math.max(1, safeTotal - 1)) * 6
+        : 0
+    const posScore = 22
+    const nonWinnerQuality = clampNum(posScore * 0.72 + performanceFactor * 0.28 + individualShare, 0, 52)
+    return {
+      tierWeights: interpolateTierStops(nonWinnerQuality, NON_WINNER_TIER_STOPS),
+      positionScore: posScore,
+      positionPercentile: 25,
+      positionLabel: teamBased ? '2º Lugar • Equipe Vice' : '2º Lugar • Duelo 1v1',
+    }
+  }
+
+  // Multi-player (N >= 3) or Multi-team (T >= 3) smooth progressive decay
+  const q = clampNum((effectiveTotal - effectiveRank) / Math.max(1, effectiveTotal - 1), 0, 1)
+  let posScore: number
+  let positionLabel: string
+
+  if (effectiveRank === 2) {
+    posScore = 68 + 14 * q
+    positionLabel = teamBased
+      ? `🥈 ${effectiveRank}º de ${effectiveTotal} equipes • Pódio`
+      : `🥈 2º de ${effectiveTotal} • Pódio`
+  } else if (effectiveRank === 3 && effectiveTotal >= 4) {
+    posScore = 54 + 14 * q
+    positionLabel = teamBased
+      ? `🥉 ${effectiveRank}º de ${effectiveTotal} equipes • Pódio`
+      : `🥉 3º de ${effectiveTotal} • Pódio`
+  } else {
+    posScore = 8 + 44 * Math.pow(q, 1.15)
+    const pctTop = Math.max(1, Math.round((effectiveRank / effectiveTotal) * 100))
+    positionLabel = teamBased
+      ? `${effectiveRank}º de ${effectiveTotal} equipes`
+      : pctTop <= 50
+        ? `${effectiveRank}º de ${effectiveTotal} • Top ${pctTop}%`
+        : `${effectiveRank}º de ${effectiveTotal}`
+  }
+
+  const individualTieBreakerBoost =
+    teamBased && safeTotal >= 3
+      ? ((safeTotal - safeRank) / Math.max(1, safeTotal - 1)) * 5
+      : 0
+  const nonWinnerQuality = clampNum(
+    posScore * 0.74 + performanceFactor * 0.26 + individualTieBreakerBoost,
+    0,
+    92
+  )
+
+  return {
+    tierWeights: interpolateTierStops(nonWinnerQuality, NON_WINNER_TIER_STOPS),
+    positionScore: Math.round(posScore),
+    positionPercentile: Math.round(q * 100),
+    positionLabel,
+  }
+}
+
+export function rollCrateTier(evaluation: CrateEvaluationResult, randomFloat?: number): CrateTier {
+  const weights = evaluation.tierWeights
+  const total = CRATE_TIERS_ORDER.reduce((sum, t) => sum + Math.max(0, weights[t] || 0), 0)
+  if (total <= 0) return evaluation.tier
+  const unit =
+    typeof randomFloat === 'number' && Number.isFinite(randomFloat)
+      ? Math.min(0.999999, Math.max(0, randomFloat))
+      : Math.random()
+  let r = unit * total
+  for (const t of CRATE_TIERS_ORDER) {
+    const w = Math.max(0, weights[t] || 0)
+    if (r < w) return t
+    r -= w
+  }
+  return evaluation.tier
+}
+
+export function applyRolledTier(
+  evaluation: CrateEvaluationResult,
+  rolledTier: CrateTier,
+  playerLevel = 1,
+  outcome: CrateMatchOutcome = 'defeat'
+): CrateEvaluationResult {
+  const safeLevel = Math.max(1, Math.min(100, playerLevel || 1))
+  return {
+    ...evaluation,
+    tier: rolledTier,
+    rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[rolledTier], safeLevel, outcome),
+  }
 }
 
 export const SOLO_CRATE_WIN_MIN_ACCURACY_PCT = 70
@@ -217,136 +513,242 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
   const accuracy = safeCorrect / safeTotal
   const accuracyPct = Math.round(accuracy * 100)
   const safeLevel = Math.max(1, Math.min(100, input.playerLevel || 1))
+  const diff = String(input.difficulty || 'medium')
+  const diffPerf = diff === 'hard' ? 20 : diff === 'medium' ? 10 : 0
+  const avgScorePerQ = Math.max(0, input.detailedScore || 0) / safeTotal
 
-  // Solo / Treino: limitado a caixas básicas (Madeira/Bronze) para incentivar Duelos e Arena
+  // 1. Treino Solo: calibrado por precisão, dificuldade e pontuação (limitado a Madeira/Bronze/Prata para incentivar PvP)
   if (input.source === 'solo') {
-    const soloTier: CrateTier = accuracy >= 0.75 && safeCorrect >= 4 ? 'bronze' : 'wood'
-    const avgPtsPerQ = Math.max(0, input.detailedScore || 0) / safeTotal
-    const soloPower = Math.min(48, Math.round(accuracy * 32 + Math.min(16, avgPtsPerQ / 14)))
+    const scorePerf = Math.min(16, Math.round(avgScorePerQ / 12))
+    const perfFactor = Math.round(clampNum(accuracy * 64 + diffPerf + scorePerf, 0, 100))
+
+    let soloWeights: CrateTierWeights
+    let soloLabel: string
+    if (safeCorrect === 0) {
+      soloWeights = { wood: 100, bronze: 0, silver: 0, gold: 0, diamond: 0 }
+      soloLabel = 'Treino Solo • Sem acertos'
+    } else if (accuracy < 0.5) {
+      soloWeights = { wood: 90, bronze: 10, silver: 0, gold: 0, diamond: 0 }
+      soloLabel = `Treino Solo • ${accuracyPct}% de acerto`
+    } else if (accuracy < 0.7) {
+      soloWeights = { wood: 70, bronze: 28, silver: 2, gold: 0, diamond: 0 }
+      soloLabel = `Treino Solo • ${accuracyPct}% de acerto`
+    } else if (accuracy < 0.9 || safeCorrect < 4) {
+      soloWeights =
+        diff === 'hard'
+          ? { wood: 10, bronze: 64, silver: 26, gold: 0, diamond: 0 }
+          : { wood: 16, bronze: 68, silver: 16, gold: 0, diamond: 0 }
+      soloLabel = `Treino Solo • ${accuracyPct}% de acerto`
+    } else if (accuracy < 1) {
+      soloWeights =
+        diff === 'hard'
+          ? { wood: 0, bronze: 36, silver: 64, gold: 0, diamond: 0 }
+          : { wood: 2, bronze: 44, silver: 54, gold: 0, diamond: 0 }
+      soloLabel = `Treino Solo • ${accuracyPct}% Alta Performance`
+    } else {
+      soloWeights =
+        diff === 'hard'
+          ? { wood: 0, bronze: 16, silver: 84, gold: 0, diamond: 0 }
+          : { wood: 0, bronze: 28, silver: 72, gold: 0, diamond: 0 }
+      soloLabel = 'Treino Solo • 100% Perfeito!'
+    }
+
+    const soloTier = pickModalTier(soloWeights)
     return {
       tier: soloTier,
-      powerScore: soloPower,
+      representativeTier: soloTier,
+      tierWeights: soloWeights,
+      positionLabel: soloLabel,
+      positionPercentile: accuracyPct,
+      performanceFactor: perfFactor,
+      powerScore: Math.min(60, Math.round(accuracy * 42 + scorePerf + diffPerf * 0.3)),
       accuracyPct,
       levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.012,
       xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.025,
-      rarityWeights:
-        soloTier === 'bronze'
-          ? { common: 76, rare: 21, epic: 3, legendary: 0 }
-          : { common: 88, rare: 12, epic: 0, legendary: 0 },
+      rarityWeights: applyLevelRarityShift(
+        soloTier === 'silver'
+          ? BASE_TIER_RARITY_WEIGHTS.silver
+          : soloTier === 'bronze'
+            ? { common: 74, rare: 22, epic: 4, legendary: 0 }
+            : { common: 88, rare: 12, epic: 0, legendary: 0 },
+        safeLevel,
+        accuracy >= 0.9 ? 'podium' : 'solo'
+      ),
     }
   }
 
-  // Baú do Tesouro Pirata: calibrado por modo da partida, dificuldade, velocidade/pontos e nível
+  // 2. Baú do Tesouro Pirata: bônus por 3 acertos seguidos, calibrado por modo, dificuldade e pontos
   if (input.source === 'pirate') {
     const pirateMode = input.pirateMatchMode ?? 'duel'
-    const modeBonus = pirateMode === 'arena' ? 18 : pirateMode === 'duel' ? 14 : 0
-    const diffBonus = input.difficulty === 'hard' ? 18 : input.difficulty === 'medium' ? 8 : 0
-    const avgScorePerQ = Math.max(0, input.detailedScore || 0) / safeTotal
-    const scorePoints = Math.min(20, Math.round(avgScorePerQ / 10))
-    const levelPoints = Math.min(8, Math.floor((safeLevel - 1) / 5))
-    const piratePowerScore = 24 + modeBonus + diffBonus + scorePoints + levelPoints
+    const scorePerf = Math.min(35, Math.round(avgScorePerQ / 8))
+    const modeBonus = pirateMode === 'arena' ? 14 : pirateMode === 'duel' ? 8 : 0
+    const perfFactor = Math.round(clampNum(12 + diffPerf * 1.4 + scorePerf + modeBonus, 0, 100))
 
-    let pirateTier: CrateTier = 'bronze'
-    if (piratePowerScore >= 84) pirateTier = 'diamond'
-    else if (piratePowerScore >= 68) pirateTier = 'gold'
-    else if (piratePowerScore >= 50) pirateTier = 'silver'
-
-    // Treino Solo nunca concede Caixa Diamante no Baú Pirata (máx. Ouro em desempenho excepcional)
-    if (pirateMode === 'solo' && pirateTier === 'diamond') {
-      pirateTier = 'gold'
+    let pirateWeights: CrateTierWeights
+    if (pirateMode === 'solo') {
+      pirateWeights = interpolateTierStops(perfFactor, [
+        { at: 0, weights: { wood: 0, bronze: 66, silver: 30, gold: 4, diamond: 0 } },
+        { at: 38, weights: { wood: 0, bronze: 44, silver: 46, gold: 10, diamond: 0 } },
+        { at: 72, weights: { wood: 0, bronze: 14, silver: 38, gold: 48, diamond: 0 } },
+        { at: 100, weights: { wood: 0, bronze: 8, silver: 32, gold: 60, diamond: 0 } },
+      ])
+    } else {
+      pirateWeights = interpolateTierStops(perfFactor, [
+        { at: 0, weights: { wood: 0, bronze: 46, silver: 42, gold: 10, diamond: 2 } },
+        { at: 45, weights: { wood: 0, bronze: 18, silver: 46, gold: 28, diamond: 8 } },
+        { at: 68, weights: { wood: 0, bronze: 8, silver: 26, gold: 46, diamond: 20 } },
+        { at: 82, weights: { wood: 0, bronze: 3, silver: 14, gold: 38, diamond: 45 } },
+        { at: 100, weights: { wood: 0, bronze: 2, silver: 10, gold: 34, diamond: 54 } },
+      ])
     }
 
+    const pirateTier = pickModalTier(pirateWeights)
     return {
       tier: pirateTier,
-      powerScore: piratePowerScore,
+      representativeTier: pirateTier,
+      tierWeights: pirateWeights,
+      positionLabel:
+        pirateMode === 'solo'
+          ? '🏴‍☠️ Saque Pirata • Treino Solo'
+          : pirateMode === 'arena'
+            ? '🏴‍☠️ Saque Pirata • Arena Ao Vivo'
+            : '🏴‍☠️ Saque Pirata • Duelo',
+      positionPercentile: 100,
+      performanceFactor: perfFactor,
+      powerScore: perfFactor,
       accuracyPct: 100,
       levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
       xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
-      rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[pirateTier], safeLevel),
+      rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[pirateTier], safeLevel, 'victory'),
     }
   }
 
-  // IMPACTO Snake: avalia vitória/pódio, massa máxima, abates, objetivos (gemas/mega núcleos), duração e nível
+  // 3. IMPACTO - Snake: posição na partida/equipe + massa máxima, abates, gemas/mega núcleos e duração
   if (input.source === 'snake') {
     const st = input.snakeStats || {}
+    const snakeMode = String(st.mode || 'arena_global')
+    const isTeamMode = Boolean(input.teamBased) || snakeMode === 'batalha_turmas' || snakeMode === 'equipes'
     const maxMass = Math.max(40, Number(st.maxMass || 160))
     const eliminations = Math.max(0, Number(st.eliminations || 0))
     const bonusGemsEaten = Math.max(0, Number(st.bonusGemsEaten || 0))
     const megaCoresEaten = Math.max(0, Number(st.megaCoresEaten || 0))
     const durationSeconds = Math.max(10, Number(st.durationSeconds || 60))
 
-    const outcomeBonus =
-      input.outcome === 'victory'
-        ? 30
-        : input.outcome === 'podium'
-          ? 18
-          : input.outcome === 'draw'
-            ? 14
-            : 6
-    const massPoints = Math.min(28, Math.round(Math.max(0, maxMass - 120) / 65))
-    const elimPoints = Math.min(20, eliminations * 4)
-    const objPoints = Math.min(10, megaCoresEaten * 3 + Math.floor(bonusGemsEaten / 2))
-    const durationPoints = Math.min(10, Math.floor(durationSeconds / 18))
-    const levelPoints = Math.min(12, Math.floor((safeLevel - 1) * 0.4))
+    const massPerf = Math.min(35, Math.max(0, maxMass - 150) / 55)
+    const elimPerf = Math.min(25, eliminations * 4.5)
+    const objPerf = Math.min(18, megaCoresEaten * 4 + bonusGemsEaten * 1.5)
+    const durPerf = Math.min(12, durationSeconds / 18)
+    const duelModeBonus = snakeMode === 'duelo_1v1' ? 8 : 0
+    const snakePerf = Math.round(clampNum(massPerf + elimPerf + objPerf + durPerf + duelModeBonus, 0, 100))
 
-    const snakePowerScore =
-      outcomeBonus + massPoints + elimPoints + objPoints + durationPoints + levelPoints
+    const rank = input.rank ?? st.finalRank ?? (input.outcome === 'victory' ? 1 : 2)
+    const totalParticipants =
+      input.totalParticipants ?? st.totalParticipants ?? (snakeMode === 'duelo_1v1' ? 2 : 10)
+    const teamRank = input.teamRank ?? st.teamRank
+    const totalTeams = input.totalTeams ?? st.totalTeams
 
-    let snakeTier: CrateTier = 'wood'
-    if (snakePowerScore >= 90) snakeTier = 'diamond'
-    else if (snakePowerScore >= 72) snakeTier = 'gold'
-    else if (snakePowerScore >= 52) snakeTier = 'silver'
-    else if (snakePowerScore >= 28) snakeTier = 'bronze'
-
+    // Anti-AFK guard: saída muito rápida ou derrota sem progresso mínimo fica em Madeira/Bronze
     if (durationSeconds < 20 && input.outcome !== 'victory') {
-      snakeTier = 'wood'
+      const quickLossWeights: CrateTierWeights = { wood: 90, bronze: 10, silver: 0, gold: 0, diamond: 0 }
+      return {
+        tier: 'wood',
+        representativeTier: 'wood',
+        tierWeights: quickLossWeights,
+        positionLabel: `${rank}º lugar • Partida curta`,
+        positionPercentile: 10,
+        performanceFactor: snakePerf,
+        powerScore: 15,
+        accuracyPct: 20,
+        levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
+        xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
+        rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS.wood, safeLevel, 'defeat'),
+      }
     }
+
+    const placement = computeMultiplayerPlacement({
+      outcome: input.outcome,
+      rank,
+      totalParticipants,
+      teamBased: isTeamMode,
+      teamRank,
+      totalTeams,
+      performanceFactor: snakePerf,
+      isSnake: true,
+      snakeMode,
+    })
+
+    const snakePowerScore = Math.round(placement.positionScore * 0.55 + snakePerf * 0.45)
+    const snakeTier = pickModalTier(placement.tierWeights)
 
     return {
       tier: snakeTier,
+      representativeTier: snakeTier,
+      tierWeights: placement.tierWeights,
+      positionLabel: placement.positionLabel,
+      positionPercentile: placement.positionPercentile,
+      performanceFactor: snakePerf,
       powerScore: snakePowerScore,
       accuracyPct: Math.min(100, Math.max(15, snakePowerScore)),
       levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
       xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
-      rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[snakeTier], safeLevel),
+      rarityWeights: applyLevelRarityShift(
+        BASE_TIER_RARITY_WEIGHTS[snakeTier],
+        safeLevel,
+        input.outcome
+      ),
     }
   }
 
-  const diffBonus = input.difficulty === 'hard' ? 12 : input.difficulty === 'medium' ? 5 : 0
-  const outcomeBonus =
-    input.outcome === 'victory'
-      ? 32
-      : input.outcome === 'podium'
-        ? 20
-        : input.outcome === 'draw'
-          ? 16
-          : 4
-  const modeBonus = input.source === 'arena' ? 6 : 0
-  const avgScorePerQ = Math.max(0, input.detailedScore || 0) / safeTotal
-  const scorePoints = Math.min(20, Math.round(avgScorePerQ / 12))
-  const accuracyPoints = Math.round(accuracy * 40)
-  const levelPoints = Math.min(18, Math.floor((safeLevel - 1) * 0.6))
+  // 4. Duelos 1v1 & Arena Ao Vivo (1v1, 2v2, Sala de Aula)
+  const scorePerf = Math.min(26, Math.round(avgScorePerQ / 8))
+  const modeBonus = input.source === 'arena' ? 6 : 4
+  const quizPerf = Math.round(clampNum(accuracy * 50 + scorePerf + diffPerf + modeBonus, 0, 100))
 
-  const powerScore = accuracyPoints + scorePoints + diffBonus + outcomeBonus + modeBonus + levelPoints
-
-  let tier: CrateTier = 'wood'
-  if (powerScore >= 93) tier = 'diamond'
-  else if (powerScore >= 75) tier = 'gold'
-  else if (powerScore >= 55) tier = 'silver'
-  else if (powerScore >= 35) tier = 'bronze'
-
-  // Derrota com 0 acertos nunca passa de wood
+  // Derrota com 0 acertos nunca passa de wood (anti-AFK)
   if (input.outcome === 'defeat' && safeCorrect === 0) {
-    tier = 'wood'
+    const zeroWeights: CrateTierWeights = { wood: 100, bronze: 0, silver: 0, gold: 0, diamond: 0 }
+    return {
+      tier: 'wood',
+      representativeTier: 'wood',
+      tierWeights: zeroWeights,
+      positionLabel: '0 acertos • Caixa Básica',
+      positionPercentile: 0,
+      performanceFactor: 0,
+      powerScore: 0,
+      accuracyPct: 0,
+      levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
+      xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
+      rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS.wood, safeLevel, 'defeat'),
+    }
   }
+
+  const defaultQuizParticipants = input.source === 'duel' ? 2 : input.outcome === 'podium' ? 6 : 2
+  const placement = computeMultiplayerPlacement({
+    outcome: input.outcome,
+    rank: input.rank,
+    totalParticipants: input.totalParticipants ?? defaultQuizParticipants,
+    teamBased: input.teamBased,
+    teamRank: input.teamRank,
+    totalTeams: input.totalTeams,
+    performanceFactor: quizPerf,
+    isSnake: false,
+  })
+
+  const powerScore = Math.round(placement.positionScore * 0.52 + quizPerf * 0.48)
+  const tier = pickModalTier(placement.tierWeights)
 
   return {
     tier,
+    representativeTier: tier,
+    tierWeights: placement.tierWeights,
+    positionLabel: placement.positionLabel,
+    positionPercentile: placement.positionPercentile,
+    performanceFactor: quizPerf,
     powerScore,
     accuracyPct,
     levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
     xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
-    rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[tier], safeLevel),
+    rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[tier], safeLevel, input.outcome),
   }
 }
 
@@ -398,7 +800,62 @@ const KIND_SUBTITLE: Record<CrateRewardKind, string> = {
   sticker: 'Sticker Colecionável',
   background: 'Fundo de Perfil',
   border: 'Moldura de Avatar',
+  snake_skin: 'Skin 3D do Snake',
+  snake_head: 'Cabeça do Snake',
+  snake_hat: 'Acessório do Snake',
+  snake_trail: 'Rastro Turbo do Snake',
   passive_power: 'Poder Passivo Lendário',
+}
+
+const SNAKE_CATEGORY_BY_KIND: Record<
+  'snake_skin' | 'snake_head' | 'snake_hat' | 'snake_trail',
+  SnakeCosmeticCategory
+> = {
+  snake_skin: 'skin',
+  snake_head: 'head',
+  snake_hat: 'hat',
+  snake_trail: 'trail',
+}
+
+const SNAKE_KIND_BY_CATEGORY: Record<
+  SnakeCosmeticCategory,
+  'snake_skin' | 'snake_head' | 'snake_hat' | 'snake_trail'
+> = {
+  skin: 'snake_skin',
+  head: 'snake_head',
+  hat: 'snake_hat',
+  trail: 'snake_trail',
+}
+
+function isSnakeRewardKind(
+  kind: CrateRewardKind
+): kind is 'snake_skin' | 'snake_head' | 'snake_hat' | 'snake_trail' {
+  return (
+    kind === 'snake_skin' ||
+    kind === 'snake_head' ||
+    kind === 'snake_hat' ||
+    kind === 'snake_trail'
+  )
+}
+
+function toSnakeCrateRewardItem(item: SnakeCatalogItem, idPrefix = 'snake'): CrateRewardItem {
+  const kind = SNAKE_KIND_BY_CATEGORY[item.category]
+  return {
+    id: `${idPrefix}-${item.category}-${item.id}`,
+    kind,
+    rarity: item.rarity,
+    name: item.name,
+    subtitle: KIND_SUBTITLE[kind],
+    snakeCategory: item.category,
+    snakeItemId: item.id,
+    snakeEmoji: item.emoji,
+    snakeColors: item.colors,
+  }
+}
+
+function getUnlockableSnakeCatalog(customCatalog?: SnakeCatalogItem[]): SnakeCatalogItem[] {
+  const base = customCatalog ?? buildSnakeCatalog(0)
+  return base.filter(item => !item.isFree && item.priceCoins > 0)
 }
 
 function computeCurrencyRewardMultipliers(params: {
@@ -437,6 +894,10 @@ export function rollCrateReward(params: {
   source: CrateSourceMode
   catalog: Array<Pick<PlayAvatarCatalogSeedItem, 'id' | 'name' | 'type' | 'rarity' | 'asset_url' | 'is_active'>>
   ownedItemIds: Set<string>
+  includeAvatarItems?: boolean
+  includeSnakeItems?: boolean
+  snakeCatalog?: SnakeCatalogItem[]
+  ownedSnakeItemIds?: Set<string>
   passiveCatalog?: PassivePowerDefinition[]
   ownedPassiveIds?: Set<string>
   passivePowersEnabled?: boolean
@@ -448,6 +909,10 @@ export function rollCrateReward(params: {
     source,
     catalog,
     ownedItemIds,
+    includeAvatarItems = true,
+    includeSnakeItems = true,
+    snakeCatalog,
+    ownedSnakeItemIds = new Set<string>(),
     passiveCatalog = PASSIVE_POWERS_LIST,
     ownedPassiveIds = new Set<string>(),
     passivePowersEnabled = true,
@@ -491,24 +956,35 @@ export function rollCrateReward(params: {
               ? 24
               : 18
 
+  const avatarMult = includeAvatarItems ? 1 : 0
+  const snakeMult = includeSnakeItems ? 1 : 0
+
   const kindWeights: Array<{ value: CrateRewardKind; weight: number }> =
     source === 'solo'
       ? [
           { value: 'xp', weight: safeXpConfigMult > 0 ? 48 : 0 },
           { value: 'coins', weight: safeCoinConfigMult > 0 ? 36 : 0 },
-          { value: 'avatar', weight: 4 },
-          { value: 'sticker', weight: 4 },
-          { value: 'background', weight: 2 },
-          { value: 'border', weight: 2 },
+          { value: 'avatar', weight: 4 * avatarMult },
+          { value: 'sticker', weight: 4 * avatarMult },
+          { value: 'background', weight: 2 * avatarMult },
+          { value: 'border', weight: 2 * avatarMult },
+          { value: 'snake_skin', weight: 4 * snakeMult },
+          { value: 'snake_head', weight: 3 * snakeMult },
+          { value: 'snake_hat', weight: 3 * snakeMult },
+          { value: 'snake_trail', weight: 2 * snakeMult },
           { value: 'passive_power', weight: passiveWeight },
         ]
       : [
           { value: 'xp', weight: safeXpConfigMult > 0 ? 27 : 0 },
           { value: 'coins', weight: safeCoinConfigMult > 0 ? 25 : 0 },
-          { value: 'avatar', weight: 16 },
-          { value: 'sticker', weight: 13 },
-          { value: 'background', weight: 7 },
-          { value: 'border', weight: 6 },
+          { value: 'avatar', weight: 16 * avatarMult },
+          { value: 'sticker', weight: 13 * avatarMult },
+          { value: 'background', weight: 7 * avatarMult },
+          { value: 'border', weight: 6 * avatarMult },
+          { value: 'snake_skin', weight: 10 * snakeMult },
+          { value: 'snake_head', weight: 8 * snakeMult },
+          { value: 'snake_hat', weight: 7 * snakeMult },
+          { value: 'snake_trail', weight: 6 * snakeMult },
           { value: 'passive_power', weight: passiveWeight },
         ]
 
@@ -553,8 +1029,26 @@ export function rollCrateReward(params: {
     }
   }
 
+  if (isSnakeRewardKind(rolledKind) && includeSnakeItems) {
+    const activeSnakeCatalog = getUnlockableSnakeCatalog(snakeCatalog)
+    const targetCategory = SNAKE_CATEGORY_BY_KIND[rolledKind]
+    const unownedOfKindAndRarity = activeSnakeCatalog.filter(
+      c => c.category === targetCategory && c.rarity === rarity && !ownedSnakeItemIds.has(c.id)
+    )
+    const unownedOfRarity = activeSnakeCatalog.filter(
+      c => c.rarity === rarity && !ownedSnakeItemIds.has(c.id)
+    )
+    const exactSnakePool =
+      unownedOfKindAndRarity.length > 0 ? unownedOfKindAndRarity : unownedOfRarity
+
+    if (exactSnakePool.length > 0) {
+      const picked = exactSnakePool[Math.floor(Math.random() * exactSnakePool.length)]
+      return toSnakeCrateRewardItem(picked)
+    }
+  }
+
   // Cosmetic item roll: mantém estritamente a raridade sorteada (sem inflacionar Comum/Raro para Épico/Lendário)
-  const activeCatalog = catalog.filter(c => c.is_active !== false)
+  const activeCatalog = includeAvatarItems ? catalog.filter(c => c.is_active !== false) : []
   const unownedOfKindAndRarity = activeCatalog.filter(
     c => c.type === rolledKind && c.rarity === rarity && !ownedItemIds.has(c.id)
   )
@@ -621,6 +1115,20 @@ export function rollCrateReward(params: {
     }
   }
 
+  if (includeSnakeItems) {
+    const unownedSnakeAny = getUnlockableSnakeCatalog(snakeCatalog).filter(
+      c => !ownedSnakeItemIds.has(c.id)
+    )
+    if (unownedSnakeAny.length > 0) {
+      const rarityRank: Record<CrateRarity, number> = { common: 0, rare: 1, epic: 2, legendary: 3 }
+      const sorted = [...unownedSnakeAny].sort((a, b) => rarityRank[a.rarity] - rarityRank[b.rarity])
+      const lowestRank = rarityRank[sorted[0].rarity]
+      const lowestPool = sorted.filter(c => rarityRank[c.rarity] === lowestRank)
+      const picked = lowestPool[Math.floor(Math.random() * lowestPool.length)]
+      return toSnakeCrateRewardItem(picked)
+    }
+  }
+
   // Player owns the entire catalog -> Duplicate Jackpot!
   const dupCoins = rollCurrencyAmount(CRATE_COIN_RANGES[tier], coinMult * 1.25, 45)
   const dupXp = rollCurrencyAmount(CRATE_XP_RANGES[tier], xpMult * 1.25, 75)
@@ -640,6 +1148,9 @@ export function buildRouletteStrip(params: {
   evaluation: CrateEvaluationResult
   source?: CrateSourceMode
   catalog: Array<Pick<PlayAvatarCatalogSeedItem, 'id' | 'name' | 'type' | 'rarity' | 'asset_url' | 'is_active'>>
+  includeAvatarItems?: boolean
+  includeSnakeItems?: boolean
+  snakeCatalog?: SnakeCatalogItem[]
   passiveCatalog?: PassivePowerDefinition[]
   passivePowersEnabled?: boolean
   xpMultiplier?: number
@@ -652,6 +1163,9 @@ export function buildRouletteStrip(params: {
     evaluation,
     source = 'duel',
     catalog,
+    includeAvatarItems = true,
+    includeSnakeItems = true,
+    snakeCatalog,
     passiveCatalog = PASSIVE_POWERS_LIST,
     passivePowersEnabled = true,
     xpMultiplier = 1,
@@ -659,7 +1173,8 @@ export function buildRouletteStrip(params: {
     stripLength = 36,
     winnerIndex = 29,
   } = params
-  const active = catalog.filter(c => c.is_active !== false)
+  const active = includeAvatarItems ? catalog.filter(c => c.is_active !== false) : []
+  const activeSnake = includeSnakeItems ? getUnlockableSnakeCatalog(snakeCatalog) : []
   const tier = evaluation.tier
   const items: CrateRewardItem[] = []
 
@@ -730,7 +1245,16 @@ export function buildRouletteStrip(params: {
     }
 
     const matching = active.filter(c => c.rarity === decRarity)
+    const matchingSnake = activeSnake.filter(c => c.rarity === decRarity)
     const pool = matching.length > 0 ? matching : active
+    const snakePool = matchingSnake.length > 0 ? matchingSnake : activeSnake
+
+    const pickSnakeDecoy = snakePool.length > 0 && (pool.length === 0 || Math.random() < 0.45)
+    if (pickSnakeDecoy) {
+      const picked = snakePool[Math.floor(Math.random() * snakePool.length)]
+      return toSnakeCrateRewardItem(picked, `decoy-${idx}`)
+    }
+
     if (pool.length > 0) {
       const picked = pool[Math.floor(Math.random() * pool.length)]
       return {

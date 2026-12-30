@@ -17,6 +17,8 @@ import { SidebarImpactoPlay } from '@/components/impacto-play/SidebarImpactoPlay
 import { GuardianPlayModeBar } from '@/components/impacto-play/GuardianPlayModeBar'
 import { MirrorPlayModeBar } from '@/components/impacto-play/MirrorPlayModeBar'
 import { LevelUpCinematicOverlay } from '@/components/impacto-play/LevelUpCinematicOverlay'
+import { PlayPullToRefresh } from '@/components/impacto-play/PlayPullToRefresh'
+import { notifyPlayHudRefresh, triggerPlayPullRefresh } from '@/lib/impacto-play/hudEvents'
 import './play.css'
 
 export default function ImpactoPlayLayout({ children }: { children: React.ReactNode }) {
@@ -228,6 +230,13 @@ function ImpactoPlayLayoutInner({
   const router = useRouter()
   const pathname = usePathname()
   const [accessState, setAccessState] = useState<'checking' | 'allowed' | 'denied'>('checking')
+  const mainScrollRef = useRef<HTMLElement | null>(null)
+
+  const handlePullRefresh = () => {
+    triggerPlayPullRefresh()
+    notifyPlayHudRefresh()
+    router.refresh()
+  }
 
   useEffect(() => {
     setLoadingPath(null)
@@ -358,6 +367,7 @@ function ImpactoPlayLayoutInner({
         />
       )}
       <main
+        ref={mainScrollRef}
         className={
           hideSidebar
             ? 'w-full'
@@ -373,6 +383,13 @@ function ImpactoPlayLayoutInner({
         }
       >
         {!hideSidebar && <div aria-hidden="true" className="play-mobile-statusbar-shield md:hidden" />}
+        {!hideSidebar && !isFullBleedCanvas && (
+          <PlayPullToRefresh
+            scrollContainerRef={mainScrollRef}
+            enabled={!hideSidebar && !isFullBleedCanvas}
+            onRefresh={handlePullRefresh}
+          />
+        )}
         <div
           className={
             hideSidebar

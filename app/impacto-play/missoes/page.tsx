@@ -35,6 +35,7 @@ import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   notifyPlayHudRefresh,
   triggerLevelUpCinematic,
+  useImpactoPlayRefresh,
   type LevelUpCelebrationPayload,
 } from '@/lib/impacto-play/hudEvents'
 import { cn } from '@/lib/utils'
@@ -182,6 +183,10 @@ function MissoesInner() {
     window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, onGuardianModeChange)
     return () => window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onGuardianModeChange)
   }, [load])
+
+  useImpactoPlayRefresh(() => {
+    void load(false, true)
+  })
 
   const handleClaim = async (missionId: string) => {
     if (isMirrorSession) {

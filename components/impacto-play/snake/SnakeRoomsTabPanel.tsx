@@ -437,14 +437,18 @@ export const SnakeRoomsTabPanel: React.FC<SnakeRoomsTabPanelProps> = ({
                       )}
                     {isWaitingLobby && (
                       <span className="rounded-full bg-amber-500/20 border border-amber-400/35 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                        {r.mode === 'equipes' ? 'Montando Times' : 'Aguardando'}
+                        {r.mode === 'equipes' ? 'Lobby • Times' : 'Sala de Lobby'}
                       </span>
                     )}
                     <span>•</span>
                     <span>
                       PIN <strong className="text-amber-300 tabular-nums">{r.code}</strong>
                     </span>
-                    {!isWaitingLobby ? (
+                    {r.mode === 'sobrevivencia' ? (
+                      <span className="rounded-full bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                        Sem tempo
+                      </span>
+                    ) : !isWaitingLobby ? (
                       <SnakeRoomRemainingPill
                         endsAtMs={r._endsAtMs ?? null}
                         serverOffsetMs={serverOffsetMs}
@@ -465,7 +469,7 @@ export const SnakeRoomsTabPanel: React.FC<SnakeRoomsTabPanelProps> = ({
                   href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=${encodeURIComponent(r.mode)}`)}
                   className="min-h-[38px] inline-flex items-center justify-center rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 px-3.5 py-2 text-xs font-black text-cyan-100 shrink-0 transition"
                 >
-                  {isWaitingLobby && r.mode === 'equipes' ? 'Lobby' : 'Entrar'}
+                  {isWaitingLobby ? 'Lobby' : 'Entrar'}
                 </Link>
               </div>
             )

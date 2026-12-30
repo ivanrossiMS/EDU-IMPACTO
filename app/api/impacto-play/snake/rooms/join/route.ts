@@ -107,7 +107,7 @@ export async function POST(request: Request) {
         .select('*')
         .eq('mode', requestedMode)
         .eq('is_private', false)
-        .in('status', ['waiting', 'playing'])
+        .eq('status', 'playing')
         .order('created_at', { ascending: false })
         .limit(8)
         .then((r: any) => r, () => ({ data: [] }))
@@ -116,6 +116,7 @@ export async function POST(request: Request) {
       room =
         activePool.find(
           (r: any) =>
+            r.status === 'playing' &&
             r.mode === requestedMode &&
             !r.is_private &&
             isSnakeRoomVisibleToActor(r, actor) &&
@@ -226,29 +227,6 @@ export async function POST(request: Request) {
         const prevVirtual = await readVirtualSnakeRooms(sb)
         await writeVirtualSnakeRooms(sb, [room, ...prevVirtual.filter((r: any) => !isSnakeRoomExpired(r, nowMs))])
       }
-    } else if (
-      room.status === 'waiting' &&
-      !actor.isStaff &&
-      room.mode !== 'equipes' &&
-      !(room.mode === 'duelo_1v1' && room.room_config?.invitedPlayerId)
-    ) {
-      const startedAtIso = room.started_at || new Date().toISOString()
-      if (!room.virtual) {
-        void sb
-          .from('play_snake_rooms')
-          .update({ status: 'playing', started_at: startedAtIso })
-          .eq('id', room.id)
-          .then(() => undefined, () => undefined)
-      } else {
-        const prevVirtual = await readVirtualSnakeRooms(sb)
-        await writeVirtualSnakeRooms(
-          sb,
-          prevVirtual.map((r: any) =>
-            String(r?.id) === String(room.id) ? { ...r, status: 'playing', started_at: startedAtIso } : r
-          )
-        )
-      }
-      room = { ...room, status: 'playing', started_at: startedAtIso }
     }
 
     const mode = (room.mode || 'arena_global') as SnakeGameMode
@@ -262,26 +240,7 @@ export async function POST(request: Request) {
     let lobbyState = null
     let team: string | null = null
 
-    if (mode === 'equipes') {
-      if (!actor.isStaff) {
-        lobbyState = await upsertPlayerInSnakeLobby(sb, room, {
-          playerId: actor.playerId,
-          displayName: actor.displayName,
-          level: profile?.level || 1,
-          turma: actor.turma || '',
-          avatarUrl: profile?.selected_avatar_url || '/play/avatars/default-impacto.png',
-          backgroundUrl: profile?.selected_background_url || null,
-          borderUrl: profile?.selected_border_url || null,
-          isHost: String(room.host_player_id) === String(actor.playerId),
-        })
-        team =
-          lobbyState.players.find(p => p.playerId === actor.playerId)?.team ||
-          lobbyState.activeTeams[0] ||
-          'azul'
-      } else {
-        lobbyState = await readSnakeLobbyState(sb, room)
-      }
-    } else if (mode === 'duelo_1v1' && room.status === 'waiting') {
+    if (room.status === 'waiting' || mode === 'equipes') {
       if (!actor.isStaff) {
         lobbyState = await upsertPlayerInSnakeLobby(sb, room, {
           playerId: actor.playerId,
@@ -294,10 +253,18 @@ export async function POST(request: Request) {
           ready: true,
           isHost: String(room.host_player_id) === String(actor.playerId),
         })
+        if (mode === 'equipes') {
+          team =
+            lobbyState.players.find(p => p.playerId === actor.playerId)?.team ||
+            lobbyState.activeTeams[0] ||
+            'azul'
+        }
       } else {
         lobbyState = await readSnakeLobbyState(sb, room)
       }
-    } else if (mode === 'batalha_turmas') {
+    }
+
+    if (mode === 'batalha_turmas') {
       team = actor.turma || 'Impacto'
     }
 
@@ -314,6 +281,10 @@ export async function POST(request: Request) {
         weathersEnabled: cfg.rules.snakeWeathersEnabled,
         powersEnabled: cfg.rules.snakePowersEnabled,
         allowedPowers: cfg.rules.snakeAllowedPowers,
+        movementSpeeds: cfg.rules.snakeMovementSpeeds,
+        powerEffects: cfg.rules.snakePowerEffects,
+        arenaElements: cfg.rules.snakeArenaElements,
+        specialEvents: cfg.rules.snakeSpecialEvents,
       },
       cosmetics: cosmeticsRes.cosmetics,
       unlockedCosmetics: cosmeticsRes.unlockedCosmetics,

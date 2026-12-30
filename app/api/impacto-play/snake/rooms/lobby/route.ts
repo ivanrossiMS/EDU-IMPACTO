@@ -183,6 +183,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ lobbyState: state })
     }
 
+    if (action === 'leave_lobby') {
+      const nextPlayers = state.players.filter(p => p.playerId !== actor.playerId)
+      if (nextPlayers.length !== state.players.length) {
+        state.players = nextPlayers
+        state.updatedAt = Date.now()
+        await writeSnakeLobbyState(sb, state)
+      }
+      return NextResponse.json({ lobbyState: state })
+    }
+
     if (action === 'set_bot_difficulty') {
       if (!isHost) {
         return NextResponse.json({ error: 'Apenas o host pode alterar a dificuldade dos bots.' }, { status: 403 })

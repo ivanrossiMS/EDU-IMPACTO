@@ -35,6 +35,7 @@ import {
   type DuelResultOutcome,
 } from '@/components/impacto-play/DuelResultCinematic'
 import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
+import { CRATE_TIER_META, type CrateTier } from '@/lib/impacto-play/rewardCrate'
 import {
   RewardAchievementCinematic,
   type CelebratedAchievement,
@@ -168,9 +169,11 @@ function TurnDuelGameInner() {
     newlyUnlockedAchievementDetails?: CelebratedAchievement[]
     crateEligible?: boolean
     crateChancePct?: number
+    crateTier?: CrateTier | null
   } | null>(null)
   const [duelCrateEligible, setDuelCrateEligible] = useState(false)
   const [duelCrateChancePct, setDuelCrateChancePct] = useState<number | null>(null)
+  const [duelCrateTier, setDuelCrateTier] = useState<CrateTier | null>(null)
   const [achievementCelebration, setAchievementCelebration] = useState<RewardCelebrationPayload | null>(null)
   const achievementsShownRef = useRef(false)
   const [showCrateModal, setShowCrateModal] = useState(false)
@@ -342,6 +345,9 @@ function TurnDuelGameInner() {
     }
     if (typeof json.crateChancePct === 'number') {
       setDuelCrateChancePct(json.crateChancePct)
+    }
+    if (json.crateTier) {
+      setDuelCrateTier(json.crateTier as CrateTier)
     }
     if (Array.isArray(json.activePassives)) {
       setActivePassives(json.activePassives)
@@ -820,6 +826,9 @@ function TurnDuelGameInner() {
           if (typeof json.myRewardSummary.crateChancePct === 'number') {
             setDuelCrateChancePct(json.myRewardSummary.crateChancePct)
           }
+          if (json.myRewardSummary.crateTier) {
+            setDuelCrateTier(json.myRewardSummary.crateTier as CrateTier)
+          }
         }
 
         setQuestionStatuses(prev => {
@@ -1289,6 +1298,7 @@ function TurnDuelGameInner() {
       isCompleted && !isReadOnly && (myRewardSummary?.crateEligible ?? duelCrateEligible)
     )
     const effectiveCrateChancePct = myRewardSummary?.crateChancePct ?? duelCrateChancePct
+    const effectiveCrateTier = myRewardSummary?.crateTier ?? duelCrateTier
 
     const cAns: PlayAnswerData[] = Array.isArray(duel.challenger_answer_data) ? duel.challenger_answer_data : []
     const dAns: PlayAnswerData[] = Array.isArray(duel.challenged_answer_data) ? duel.challenged_answer_data : []
@@ -1567,7 +1577,10 @@ function TurnDuelGameInner() {
                   onClick={() => setShowCrateModal(true)}
                   className="play-power-sheen px-2.5 py-1 rounded-[10px] bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[11px] font-black text-amber-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <Gift size={12} className="text-amber-300" /> Caixa do Duelo
+                  <Gift size={12} className="text-amber-300" />{' '}
+                  {effectiveCrateTier && CRATE_TIER_META[effectiveCrateTier]
+                    ? `${CRATE_TIER_META[effectiveCrateTier].emoji} ${CRATE_TIER_META[effectiveCrateTier].label}`
+                    : 'Caixa do Duelo'}
                 </button>
               )}
               {isCompleted && !isReadOnly && !canClaimDuelCrate && effectiveCrateChancePct !== null && (

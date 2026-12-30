@@ -8,6 +8,31 @@ import {
   type SnakeArenaWeatherId,
   type SnakePowerId,
 } from '@/lib/impacto-play/snake/types'
+import {
+  getSnakePowerDurationMs,
+  getSnakePowerDynamicShortCue,
+  type SnakePowerEffectsConfig,
+} from '@/lib/impacto-play/snake/snakeArenaConfig'
+import {
+  SnakePhoenixExplosionCinematic,
+  type SnakePhoenixExplosionState,
+} from '@/components/impacto-play/snake/SnakePhoenixExplosionCinematic'
+import {
+  SnakeMidasCinematic,
+  type SnakeMidasCinematicState,
+} from '@/components/impacto-play/snake/SnakeMidasCinematic'
+import {
+  SnakeBossCinematic,
+  type SnakeBossCinematicState,
+} from '@/components/impacto-play/snake/SnakeBossCinematic'
+import {
+  SnakeLightningWhipCinematic,
+  type SnakeLightningWhipCinematicState,
+} from '@/components/impacto-play/snake/SnakeLightningWhipCinematic'
+import {
+  SnakeUniversalPowerCinematic,
+  type SnakeUniversalPowerCinematicState,
+} from '@/components/impacto-play/snake/SnakeUniversalPowerCinematic'
 
 export interface SnakePowerToastState {
   id: string
@@ -31,6 +56,7 @@ interface SnakePowerCinematicOverlayProps {
   activePower: SnakePowerId | null
   powerRemainingMs: number
   powerActivationSeq?: number
+  whipSurgeSeq?: number
   toast: SnakePowerToastState | null
   localBoosting?: boolean
   weatherId?: SnakeArenaWeatherId
@@ -38,6 +64,12 @@ interface SnakePowerCinematicOverlayProps {
   weatherSeq?: number
   killStreak?: number
   eventFlash?: SnakeCinematicEventFlash | null
+  phoenixExplosion?: SnakePhoenixExplosionState | null
+  midasCinematic?: SnakeMidasCinematicState | null
+  bossCinematic?: SnakeBossCinematicState | null
+  lightningWhipCinematic?: SnakeLightningWhipCinematicState | null
+  universalPowerCinematic?: SnakeUniversalPowerCinematicState | null
+  powerEffects?: Partial<SnakePowerEffectsConfig> | null
 }
 
 const SHORT_POWER_CUES: Record<SnakePowerId, string> = {
@@ -47,7 +79,7 @@ const SHORT_POWER_CUES: Record<SnakePowerId, string> = {
   turbo: 'Velocidade sônica infinita ativa',
   freeze: 'Congela adversários próximos',
   second_chance: 'Ressuscita em área segura se cair',
-  teleport: 'Dobra espacial com escudo ativo',
+  teleport: 'Dobra espacial com 2s de invencibilidade',
   split: 'Clone holográfico tático em campo',
   hurricane: 'Vórtice gigante suga tudo ao redor',
   phoenix: 'Renasce das cinzas com explosão',
@@ -58,28 +90,24 @@ const SHORT_POWER_CUES: Record<SnakePowerId, string> = {
   prism_wall: 'Cristaliza rastro em barreira sólida',
   black_hole: 'Vórtice suga orbes e pontos do corpo rival',
   chrono_field: 'Bolha temporal desacelera inimigos em 55%',
-  midas_touch: 'Orbes de Ouro 2,5× e chuva de moedas',
+  midas_touch: 'Alquimia 24K: orbes em ouro 2,5× + chuva de moedas',
   stealth_cloak: 'Camuflagem 88% e invisível no minimapa',
 }
 
-const FLOATING_SPARKS = Array.from({ length: 16 }, (_, i) => ({
-  id: i,
-  leftPct: 5 + ((i * 6.2) % 90),
-  delay: (i % 7) * 0.32,
-  dur: 2.2 + (i % 4) * 0.42,
-  size: 10 + (i % 3) * 4,
-}))
-
-const WARP_STREAKS = Array.from({ length: 12 }, (_, i) => ({
-  id: i,
-  angle: i * 30,
-  delay: (i % 4) * 0.14,
-}))
+const EDGE_ACCENT_SPARKS = [
+  { id: 0, leftPct: 4, delay: 0.1, dur: 3.2, size: 12 },
+  { id: 1, leftPct: 11, delay: 0.9, dur: 3.6, size: 11 },
+  { id: 2, leftPct: 88, delay: 0.4, dur: 3.4, size: 12 },
+  { id: 3, leftPct: 94, delay: 1.3, dur: 3.8, size: 11 },
+  { id: 4, leftPct: 6, delay: 1.8, dur: 3.5, size: 13 },
+  { id: 5, leftPct: 91, delay: 2.2, dur: 3.3, size: 13 },
+]
 
 export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProps> = React.memo(({
   activePower,
   powerRemainingMs,
   powerActivationSeq = 0,
+  whipSurgeSeq = 0,
   toast,
   localBoosting = false,
   weatherId = 'normal',
@@ -87,18 +115,34 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
   weatherSeq = 0,
   killStreak = 0,
   eventFlash = null,
+  phoenixExplosion = null,
+  midasCinematic = null,
+  bossCinematic = null,
+  lightningWhipCinematic = null,
+  universalPowerCinematic = null,
+  powerEffects = null,
 }) => {
   const prefersReduced = useReducedMotion()
   const activeMeta = activePower ? SNAKE_POWERS[activePower] : null
   const weatherMeta = weatherId !== 'normal' ? SNAKE_ARENA_WEATHERS[weatherId] : null
   const remainingSec = Math.max(0, Math.ceil(powerRemainingMs / 1000))
-  const totalDurationMs = activeMeta?.durationMs || 10_000
+  const totalDurationMs = activePower
+    ? getSnakePowerDurationMs(activePower, powerEffects, activeMeta?.durationMs || 10_000)
+    : 10_000
   const pct = activePower ? Math.max(0, Math.min(100, (powerRemainingMs / totalDurationMs) * 100)) : 0
   const isPowerEndingSoon = activePower !== null && remainingSec <= 3
-  const showEventToast = Boolean(toast && (!activePower || !toast.powerId || toast.powerId !== activePower))
+  const showEventToast = Boolean(
+    toast &&
+      !phoenixExplosion &&
+      !midasCinematic &&
+      !lightningWhipCinematic &&
+      !universalPowerCinematic &&
+      (!activePower || !toast.powerId || toast.powerId !== activePower)
+  )
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden select-none">
+    <>
+      <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden select-none">
       {/* 0. Cosmic Weather Mutator Atmospheric Layer */}
       <AnimatePresence>
         {weatherMeta && (
@@ -120,24 +164,20 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
               }}
             />
             {!prefersReduced && weatherId === 'super_turbo' && (
-              <motion.div
-                animate={{ opacity: [0.22, 0.48, 0.22], rotate: [0, 8, 0] }}
-                transition={{ duration: 0.85, repeat: Infinity, ease: 'easeInOut' }}
-                className="absolute -inset-10"
+              <div
+                className="absolute inset-0 opacity-25"
                 style={{
                   background:
-                    'repeating-conic-gradient(from 0deg at 50% 50%, rgba(250,204,21,0.22) 0deg 2deg, transparent 2deg 14deg)',
-                  maskImage: 'radial-gradient(circle at center, transparent 48%, black 88%)',
-                  WebkitMaskImage: 'radial-gradient(circle at center, transparent 48%, black 88%)',
+                    'radial-gradient(circle at center, transparent 58%, rgba(250,204,21,0.22) 92%, rgba(251,113,133,0.28) 100%)',
                 }}
               />
             )}
             {!prefersReduced && weatherId === 'gem_fever' &&
-              FLOATING_SPARKS.slice(0, 10).map(sp => (
+              EDGE_ACCENT_SPARKS.map(sp => (
                 <motion.span
                   key={`wfever-${sp.id}`}
                   initial={{ y: '104vh', opacity: 0 }}
-                  animate={{ y: ['102vh', '-8vh'], opacity: [0, 0.75, 0] }}
+                  animate={{ y: ['102vh', '-8vh'], opacity: [0, 0.55, 0] }}
                   transition={{ duration: sp.dur + 0.6, delay: sp.delay, repeat: Infinity, ease: 'easeOut' }}
                   style={{ left: `${sp.leftPct}%`, fontSize: sp.size }}
                   className="absolute top-0"
@@ -146,46 +186,6 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
                 </motion.span>
               ))}
           </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 1. Activation Shockwave Burst + Full-Screen Chromatic Impact Flash */}
-      <AnimatePresence>
-        {activePower && activeMeta && !prefersReduced && (
-          <React.Fragment key={`burst-wrap-${activePower}-${powerActivationSeq}`}>
-            <motion.div
-              initial={{ opacity: 0.55 }}
-              animate={{ opacity: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.42, ease: 'easeOut' }}
-              className="absolute inset-0"
-              style={{
-                background: `radial-gradient(circle at 50% 50%, ${activeMeta.color}44 0%, ${activeMeta.secondaryColor}26 48%, transparent 82%)`,
-              }}
-            />
-            <motion.div
-              initial={{ opacity: 0.95, scale: 0.25 }}
-              animate={{ opacity: 0, scale: 2.6 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.85, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[38vmax] h-[38vmax] rounded-full border-4"
-              style={{
-                borderColor: activeMeta.color,
-                boxShadow: `0 0 90px ${activeMeta.color}99, inset 0 0 54px ${activeMeta.secondaryColor}77`,
-              }}
-            />
-            <motion.div
-              initial={{ opacity: 0.75, scale: 0.45 }}
-              animate={{ opacity: 0, scale: 2.15 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.65, delay: 0.06, ease: 'easeOut' }}
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[26vmax] h-[26vmax] rounded-full border-2"
-              style={{
-                borderColor: '#ffffff',
-                boxShadow: `0 0 50px ${activeMeta.secondaryColor}`,
-              }}
-            />
-          </React.Fragment>
         )}
       </AnimatePresence>
 
@@ -222,7 +222,7 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
         )}
       </AnimatePresence>
 
-      {/* 2. Full-Duration Atmospheric & Thematic VFX (persists across entire screen until power ends!) */}
+      {/* 2. Calm, Edge-Only Atmospheric Frame (never flickers or obstructs center playfield) */}
       <AnimatePresence>
         {(activePower || localBoosting) && (
           <motion.div
@@ -233,125 +233,142 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
             transition={{ duration: 0.28 }}
             className="absolute inset-0"
           >
-            {/* Deep colored radial perimeter glow */}
+            {/* Rich colored outer perimeter glow (center stays clear) */}
             <div
               className="absolute inset-0 transition-colors duration-300"
               style={{
                 boxShadow: activeMeta
-                  ? `inset 0 0 145px ${activeMeta.color}5c, inset 0 0 46px ${activeMeta.secondaryColor}4d`
+                  ? `inset 0 0 135px ${activeMeta.color}5e, inset 0 0 42px ${activeMeta.secondaryColor}4d`
                   : localBoosting
-                    ? 'inset 0 0 95px rgba(56,189,248,0.34)'
+                    ? 'inset 0 0 80px rgba(56,189,248,0.32)'
                     : undefined,
               }}
             />
 
-            {/* Luminous perimeter border frame */}
+            {/* Steady luminous perimeter border frame (shifts smoothly to coral in final 3s without blinking) */}
             {activeMeta && (
-              <motion.div
-                animate={
-                  prefersReduced
-                    ? undefined
-                    : {
-                        opacity: isPowerEndingSoon ? [0.45, 0.95, 0.45] : [0.55, 0.88, 0.55],
-                      }
-                }
-                transition={{ duration: isPowerEndingSoon ? 0.5 : 1.45, repeat: Infinity, ease: 'easeInOut' }}
-                className="absolute inset-1.5 sm:inset-2.5 rounded-[1.5rem] sm:rounded-[2rem] border-2"
+              <div
+                className="absolute inset-1.5 sm:inset-2.5 rounded-[1.5rem] sm:rounded-[2rem] border-2 transition-colors duration-300"
                 style={{
-                  borderColor: `${activeMeta.color}99`,
-                  boxShadow: `0 0 32px ${activeMeta.color}55, inset 0 0 26px ${activeMeta.secondaryColor}38`,
+                  borderColor: isPowerEndingSoon ? 'rgba(251,113,133,0.88)' : `${activeMeta.color}99`,
+                  boxShadow: isPowerEndingSoon
+                    ? '0 0 28px rgba(251,113,133,0.5), inset 0 0 24px rgba(251,113,133,0.35)'
+                    : `0 0 28px ${activeMeta.color}52, inset 0 0 24px ${activeMeta.secondaryColor}3a`,
                 }}
               />
             )}
 
-            {/* Turbo / Lightning Dash / Hyper-Speed Corner Warp Streaks */}
-            {!prefersReduced && (activePower === 'turbo' || activePower === 'lightning_dash' || localBoosting) && (
-              <>
-                <motion.div
-                  animate={{ opacity: [0.34, 0.68, 0.34], scale: [0.98, 1.03, 0.98], rotate: [0, 6, 0] }}
-                  transition={{ duration: 0.65, repeat: Infinity, ease: 'easeInOut' }}
-                  className="absolute -inset-8"
-                  style={{
-                    background:
-                      activePower === 'lightning_dash'
-                        ? 'repeating-conic-gradient(from 0deg at 50% 50%, rgba(250,204,21,0.3) 0deg 2deg, rgba(56,189,248,0.22) 2deg 4deg, transparent 4deg 14deg)'
-                        : 'repeating-conic-gradient(from 0deg at 50% 50%, rgba(56,189,248,0.28) 0deg 2.2deg, transparent 2.2deg 13deg)',
-                    maskImage: 'radial-gradient(circle at center, transparent 42%, black 82%)',
-                    WebkitMaskImage: 'radial-gradient(circle at center, transparent 42%, black 82%)',
-                  }}
-                />
-                {activePower === 'lightning_dash' &&
-                  WARP_STREAKS.map(ws => (
-                    <motion.div
-                      key={`lbolt-${ws.id}`}
-                      animate={{ opacity: [0, 0.85, 0], scaleX: [0.5, 1.25, 0.5] }}
-                      transition={{ duration: 0.9, delay: ws.delay, repeat: Infinity, ease: 'easeOut' }}
-                      style={{ transform: `rotate(${ws.angle}deg)` }}
-                      className="absolute left-1/2 top-1/2 w-[55vmax] h-[2px] origin-left bg-gradient-to-r from-transparent via-yellow-300/80 to-cyan-300"
-                    />
-                  ))}
-              </>
+            {/* Turbo / Hyper-Speed Sleek Edge Aura */}
+            {!prefersReduced && (activePower === 'turbo' || localBoosting) && activePower !== 'lightning_dash' && (
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 54%, rgba(56,189,248,0.28) 90%, rgba(244,114,182,0.34) 100%)',
+                }}
+              />
             )}
 
-            {/* Shield / Prism Wall Force-Field Energy Frame */}
-            {!prefersReduced && (activePower === 'shield' || activePower === 'prism_wall') && (
+            {/* Chicote Elétrico (lightning_dash) Calm High-Voltage Edge + Sleek 2s Whip Arc */}
+            {!prefersReduced && activePower === 'lightning_dash' && (
               <>
-                <motion.div
-                  animate={{ opacity: [0.28, 0.58, 0.28], scale: [0.995, 1.005, 0.995] }}
-                  transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
+                <div
                   className="absolute inset-0"
                   style={{
                     background:
-                      activePower === 'prism_wall'
-                        ? 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(45,212,191,0.26) 92%, rgba(56,189,248,0.38) 100%)'
-                        : 'radial-gradient(circle at 50% 50%, transparent 54%, rgba(34,211,238,0.24) 94%, rgba(59,130,246,0.34) 100%)',
+                      'radial-gradient(circle at center, transparent 54%, rgba(56,189,248,0.28) 88%, rgba(253,224,71,0.36) 100%)',
                   }}
                 />
-                <motion.div
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 8, repeat: Infinity, ease: 'linear' }}
-                  className="absolute inset-0 opacity-45"
-                  style={{
-                    background:
-                      activePower === 'prism_wall'
-                        ? 'conic-gradient(from 0deg at 50% 50%, rgba(45,212,191,0.4) 0deg, transparent 50deg, rgba(224,242,254,0.32) 180deg, transparent 230deg, rgba(45,212,191,0.4) 360deg)'
-                        : 'conic-gradient(from 0deg at 50% 50%, rgba(34,211,238,0.35) 0deg, transparent 55deg, rgba(59,130,246,0.32) 180deg, transparent 235deg, rgba(34,211,238,0.35) 360deg)',
-                    maskImage: 'radial-gradient(circle at center, transparent 58%, black 92%)',
-                    WebkitMaskImage: 'radial-gradient(circle at center, transparent 58%, black 92%)',
-                  }}
-                />
+                {/* Periodic 2s Whip-Crack Surge Arc (subtle, non-flashing) */}
+                <AnimatePresence>
+                  {whipSurgeSeq > 0 && (
+                    <motion.div
+                      key={`whip-surge-pulse-${whipSurgeSeq}`}
+                      initial={{ opacity: 0.88 }}
+                      animate={{ opacity: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.85, ease: 'easeOut' }}
+                      className="absolute inset-0"
+                    >
+                      <svg
+                        viewBox="0 0 1200 600"
+                        preserveAspectRatio="none"
+                        className="absolute inset-0 w-full h-full"
+                        aria-hidden="true"
+                      >
+                        <motion.path
+                          d={
+                            whipSurgeSeq % 2 === 0
+                              ? 'M 30 520 C 260 540, 440 460, 620 510 C 810 555, 980 480, 1170 430'
+                              : 'M 30 85 C 260 65, 440 135, 620 90 C 810 50, 980 120, 1170 165'
+                          }
+                          fill="none"
+                          stroke="#38bdf8"
+                          strokeOpacity="0.65"
+                          strokeWidth="12"
+                          strokeLinecap="round"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.42, ease: 'easeOut' }}
+                        />
+                        <motion.path
+                          d={
+                            whipSurgeSeq % 2 === 0
+                              ? 'M 30 520 C 260 540, 440 460, 620 510 C 810 555, 980 480, 1170 430'
+                              : 'M 30 85 C 260 65, 440 135, 620 90 C 810 50, 980 120, 1170 165'
+                          }
+                          fill="none"
+                          stroke="#fde047"
+                          strokeWidth="4.5"
+                          strokeLinecap="round"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.38, ease: 'easeOut' }}
+                        />
+                      </svg>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </>
             )}
 
-            {/* Freeze / Chrono Field Frost & Temporal Perimeter */}
+            {/* Shield / Prism Wall Force-Field Edge Ring (slow smooth rotation, zero flicker) */}
+            {!prefersReduced && (activePower === 'shield' || activePower === 'prism_wall') && (
+              <motion.div
+                animate={{ rotate: 360 }}
+                transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
+                className="absolute inset-0 opacity-55"
+                style={{
+                  background:
+                    activePower === 'prism_wall'
+                      ? 'conic-gradient(from 0deg at 50% 50%, rgba(45,212,191,0.48) 0deg, transparent 55deg, rgba(56,189,248,0.4) 180deg, transparent 235deg, rgba(45,212,191,0.48) 360deg)'
+                      : 'conic-gradient(from 0deg at 50% 50%, rgba(34,211,238,0.45) 0deg, transparent 55deg, rgba(59,130,246,0.38) 180deg, transparent 235deg, rgba(34,211,238,0.45) 360deg)',
+                  maskImage: 'radial-gradient(circle at center, transparent 62%, black 95%)',
+                  WebkitMaskImage: 'radial-gradient(circle at center, transparent 62%, black 95%)',
+                }}
+              />
+            )}
+
+            {/* Freeze / Chrono Field Frost & Temporal Edge */}
             {!prefersReduced && (activePower === 'freeze' || activePower === 'chrono_field') && (
               <>
-                <motion.div
-                  animate={{ opacity: [0.42, 0.72, 0.42] }}
-                  transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+                <div
                   className="absolute inset-0"
                   style={{
                     background:
                       activePower === 'chrono_field'
-                        ? 'radial-gradient(circle at 50% 50%, transparent 46%, rgba(34,211,238,0.28) 88%, rgba(167,139,250,0.44) 100%)'
-                        : 'radial-gradient(circle at 50% 50%, transparent 48%, rgba(125,211,252,0.32) 90%, rgba(224,242,254,0.52) 100%)',
+                        ? 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(34,211,238,0.3) 90%, rgba(167,139,250,0.42) 100%)'
+                        : 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(125,211,252,0.32) 90%, rgba(224,242,254,0.46) 100%)',
                   }}
                 />
-                {activePower === 'chrono_field' && (
-                  <motion.div
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 12, repeat: Infinity, ease: 'linear' }}
-                    className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[78vmax] h-[78vmax] rounded-full border border-dashed border-cyan-300/35"
-                  />
-                )}
-                {FLOATING_SPARKS.map(sp => (
+                {EDGE_ACCENT_SPARKS.map(sp => (
                   <motion.span
                     key={`ice-${sp.id}`}
                     initial={{ y: -24, opacity: 0 }}
-                    animate={{ y: ['0vh', '104vh'], opacity: [0, 0.85, 0.85, 0], rotate: [0, 180] }}
-                    transition={{ duration: sp.dur, delay: sp.delay, repeat: Infinity, ease: 'linear' }}
+                    animate={{ y: ['0vh', '104vh'], opacity: [0, 0.85, 0.85, 0] }}
+                    transition={{ duration: sp.dur + 0.6, delay: sp.delay, repeat: Infinity, ease: 'linear' }}
                     style={{ left: `${sp.leftPct}%`, fontSize: sp.size }}
-                    className="absolute top-0 text-sky-200 drop-shadow-[0_0_8px_rgba(125,211,252,0.8)]"
+                    className="absolute top-0 text-sky-200"
                   >
                     {activePower === 'chrono_field' ? '⏳' : '❄️'}
                   </motion.span>
@@ -359,106 +376,107 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
               </>
             )}
 
-            {/* Magnet / Hurricane / Teleport / Black Hole Swirling Vortex Rings */}
+            {/* Magnet / Hurricane / Teleport / Black Hole Calm Swirling Outer Ring */}
             {!prefersReduced &&
               (activePower === 'magnet' ||
                 activePower === 'hurricane' ||
                 activePower === 'teleport' ||
                 activePower === 'black_hole') && (
-                <>
-                  <motion.div
-                    animate={{ rotate: activePower === 'magnet' || activePower === 'black_hole' ? -360 : 360 }}
-                    transition={{
-                      duration:
-                        activePower === 'black_hole'
-                          ? 2.1
-                          : activePower === 'hurricane'
-                            ? 2.6
-                            : activePower === 'teleport'
-                              ? 3.5
-                              : 5,
-                      repeat: Infinity,
-                      ease: 'linear',
-                    }}
-                    className="absolute inset-0 opacity-55"
-                    style={{
-                      background:
-                        activePower === 'black_hole'
-                          ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(168,85,247,0.48) 70deg, transparent 150deg, rgba(99,102,241,0.44) 240deg, transparent 360deg)'
-                          : activePower === 'hurricane'
-                            ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(96,165,250,0.38) 80deg, transparent 170deg, rgba(167,139,250,0.34) 260deg, transparent 360deg)'
-                            : activePower === 'teleport'
-                              ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(232,121,249,0.4) 70deg, transparent 160deg, rgba(34,211,238,0.36) 250deg, transparent 360deg)'
-                              : 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(167,139,250,0.36) 75deg, transparent 180deg, rgba(232,121,249,0.32) 265deg, transparent 360deg)',
-                      maskImage: 'radial-gradient(circle at center, transparent 44%, black 88%)',
-                      WebkitMaskImage: 'radial-gradient(circle at center, transparent 44%, black 88%)',
-                    }}
-                  />
-                  {activePower === 'black_hole' && (
-                    <motion.div
-                      animate={{ scale: [1.18, 0.86, 1.18], opacity: [0.35, 0.65, 0.35] }}
-                      transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-                      className="absolute inset-0"
-                      style={{
-                        background:
-                          'radial-gradient(circle at 50% 50%, transparent 40%, rgba(139,92,246,0.28) 78%, rgba(15,23,42,0.75) 100%)',
-                      }}
-                    />
-                  )}
-                </>
+                <motion.div
+                  animate={{ rotate: activePower === 'magnet' || activePower === 'black_hole' ? -360 : 360 }}
+                  transition={{
+                    duration: activePower === 'black_hole' ? 8 : activePower === 'hurricane' ? 9 : 12,
+                    repeat: Infinity,
+                    ease: 'linear',
+                  }}
+                  className="absolute inset-0 opacity-58"
+                  style={{
+                    background:
+                      activePower === 'black_hole'
+                        ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(168,85,247,0.55) 70deg, transparent 150deg, rgba(99,102,241,0.5) 240deg, transparent 360deg)'
+                        : activePower === 'hurricane'
+                          ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(96,165,250,0.48) 80deg, transparent 170deg, rgba(167,139,250,0.44) 260deg, transparent 360deg)'
+                          : activePower === 'teleport'
+                            ? 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(232,121,249,0.5) 70deg, transparent 160deg, rgba(34,211,238,0.45) 250deg, transparent 360deg)'
+                            : 'conic-gradient(from 0deg at 50% 50%, transparent 0deg, rgba(167,139,250,0.48) 75deg, transparent 180deg, rgba(232,121,249,0.42) 265deg, transparent 360deg)',
+                    maskImage: 'radial-gradient(circle at center, transparent 60%, black 95%)',
+                    WebkitMaskImage: 'radial-gradient(circle at center, transparent 60%, black 95%)',
+                  }}
+                />
               )}
 
-            {/* Ghost / Split / Stealth Cloak Spectral Shimmer */}
+            {/* Ghost / Split / Stealth Cloak Subtle Edge Tint */}
             {!prefersReduced && (activePower === 'ghost' || activePower === 'split' || activePower === 'stealth_cloak') && (
-              <motion.div
-                animate={{ opacity: [0.28, 0.56, 0.28], y: ['-4%', '4%', '-4%'] }}
-                transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-                className="absolute -inset-6"
+              <div
+                className="absolute inset-0"
                 style={{
                   background:
                     activePower === 'stealth_cloak'
-                      ? 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(16,185,129,0.28) 90%, rgba(15,23,42,0.5) 100%)'
+                      ? 'radial-gradient(circle at 50% 50%, transparent 54%, rgba(16,185,129,0.3) 90%, rgba(15,23,42,0.5) 100%)'
                       : activePower === 'split'
-                        ? 'radial-gradient(circle at 50% 50%, transparent 50%, rgba(52,211,153,0.26) 90%, rgba(34,211,238,0.34) 100%)'
-                        : 'linear-gradient(180deg, rgba(129,140,248,0.28) 0%, transparent 28%, transparent 72%, rgba(52,211,153,0.26) 100%)',
+                        ? 'radial-gradient(circle at 50% 50%, transparent 54%, rgba(52,211,153,0.3) 90%, rgba(34,211,238,0.38) 100%)'
+                        : 'radial-gradient(circle at 50% 50%, transparent 54%, rgba(129,140,248,0.32) 90%, rgba(52,211,153,0.35) 100%)',
                 }}
               />
             )}
 
-            {/* Phoenix / Dominance / Second Chance / Midas / Vampire / Bomb Rising Embers & Royal Aura */}
+            {/* Midas Touch Calm 24K Gold Edge Frame */}
+            {!prefersReduced && activePower === 'midas_touch' && (
+              <>
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 50% 50%, transparent 52%, rgba(250,204,21,0.34) 90%, rgba(245,158,11,0.45) 100%)',
+                  }}
+                />
+                {EDGE_ACCENT_SPARKS.map((sp, idx) => (
+                  <motion.span
+                    key={`midas-atmo-${sp.id}`}
+                    initial={{ y: '-8vh', opacity: 0 }}
+                    animate={{
+                      y: ['-6vh', '104vh'],
+                      opacity: [0, 0.85, 0.85, 0],
+                    }}
+                    transition={{ duration: sp.dur + 0.8, delay: sp.delay, repeat: Infinity, ease: 'linear' }}
+                    style={{ left: `${sp.leftPct}%`, fontSize: sp.size }}
+                    className="absolute top-0"
+                  >
+                    {idx % 3 === 0 ? '✨' : idx % 3 === 1 ? '🌟' : '🪙'}
+                  </motion.span>
+                ))}
+              </>
+            )}
+
+            {/* Phoenix / Dominance / Second Chance / Vampire / Bomb Calm Edge Aura + Gentle Side Embers */}
             {!prefersReduced &&
               (activePower === 'phoenix' ||
                 activePower === 'dominance' ||
                 activePower === 'second_chance' ||
-                activePower === 'midas_touch' ||
                 activePower === 'vampire_bite' ||
                 activePower === 'bomb_trail') && (
                 <>
-                  <motion.div
-                    animate={{ opacity: [0.34, 0.68, 0.34] }}
-                    transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
+                  <div
                     className="absolute inset-0"
                     style={{
                       background:
-                        activePower === 'midas_touch'
-                          ? 'radial-gradient(circle at 50% 50%, transparent 46%, rgba(251,191,36,0.36) 92%, rgba(254,240,138,0.44) 100%)'
-                          : activePower === 'vampire_bite'
-                            ? 'radial-gradient(circle at 50% 50%, transparent 48%, rgba(225,29,72,0.38) 92%, rgba(192,132,252,0.38) 100%)'
-                            : activePower === 'bomb_trail'
-                              ? 'radial-gradient(circle at 50% 50%, transparent 48%, rgba(251,113,133,0.34) 92%, rgba(249,115,22,0.42) 100%)'
-                              : activePower === 'dominance'
-                                ? 'radial-gradient(circle at 50% 50%, transparent 48%, rgba(250,204,21,0.34) 94%, rgba(249,115,22,0.42) 100%)'
-                                : activePower === 'phoenix'
-                                  ? 'radial-gradient(circle at 50% 50%, transparent 48%, rgba(249,115,22,0.34) 94%, rgba(250,204,21,0.4) 100%)'
-                                  : 'radial-gradient(circle at 50% 50%, transparent 50%, rgba(251,113,133,0.32) 94%, rgba(244,63,94,0.38) 100%)',
+                        activePower === 'vampire_bite'
+                          ? 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(225,29,72,0.36) 90%, rgba(192,132,252,0.36) 100%)'
+                          : activePower === 'bomb_trail'
+                            ? 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(251,113,133,0.34) 90%, rgba(249,115,22,0.42) 100%)'
+                            : activePower === 'dominance'
+                              ? 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(250,204,21,0.34) 92%, rgba(249,115,22,0.42) 100%)'
+                              : activePower === 'phoenix'
+                                ? 'radial-gradient(circle at 50% 50%, transparent 52%, rgba(249,115,22,0.34) 92%, rgba(250,204,21,0.4) 100%)'
+                                : 'radial-gradient(circle at 50% 50%, transparent 54%, rgba(251,113,133,0.32) 92%, rgba(244,63,94,0.38) 100%)',
                     }}
                   />
-                  {FLOATING_SPARKS.slice(0, 12).map(sp => (
+                  {EDGE_ACCENT_SPARKS.map(sp => (
                     <motion.span
                       key={`ember-${sp.id}`}
                       initial={{ y: '104vh', opacity: 0 }}
-                      animate={{ y: ['102vh', '-6vh'], opacity: [0, 0.92, 0.92, 0] }}
-                      transition={{ duration: sp.dur, delay: sp.delay, repeat: Infinity, ease: 'easeOut' }}
+                      animate={{ y: ['102vh', '-6vh'], opacity: [0, 0.85, 0.85, 0] }}
+                      transition={{ duration: sp.dur + 0.6, delay: sp.delay, repeat: Infinity, ease: 'easeOut' }}
                       style={{ left: `${sp.leftPct}%`, fontSize: sp.size }}
                       className="absolute top-0"
                     >
@@ -466,13 +484,11 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
                         ? '👑'
                         : activePower === 'phoenix'
                           ? '🔥'
-                          : activePower === 'midas_touch'
-                            ? '🪙'
-                            : activePower === 'vampire_bite'
-                              ? '🩸'
-                              : activePower === 'bomb_trail'
-                                ? '💥'
-                                : '💖'}
+                          : activePower === 'vampire_bite'
+                            ? '🩸'
+                            : activePower === 'bomb_trail'
+                              ? '💥'
+                              : '💖'}
                     </motion.span>
                   ))}
                 </>
@@ -567,14 +583,14 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
                     </span>
                   </div>
                   <p className="text-xs font-semibold text-slate-200 truncate mt-0.5">
-                    {SHORT_POWER_CUES[activePower]}
+                    {powerEffects
+                      ? getSnakePowerDynamicShortCue(activePower, powerEffects)
+                      : SHORT_POWER_CUES[activePower]}
                   </p>
                 </div>
 
                 <div
-                  className={`shrink-0 min-w-[54px] h-10 px-2.5 rounded-xl border flex items-center justify-center font-black tabular-nums text-base sm:text-lg text-white ${
-                    isPowerEndingSoon && !prefersReduced ? 'animate-pulse' : ''
-                  }`}
+                  className="shrink-0 min-w-[54px] h-10 px-2.5 rounded-xl border flex items-center justify-center font-black tabular-nums text-base sm:text-lg text-white transition-colors duration-200"
                   style={{
                     background: isPowerEndingSoon
                       ? 'rgba(244,63,94,0.35)'
@@ -619,6 +635,12 @@ export const SnakePowerCinematicOverlay: React.FC<SnakePowerCinematicOverlayProp
           )}
         </AnimatePresence>
       </div>
-    </div>
+      </div>
+      <SnakePhoenixExplosionCinematic explosion={phoenixExplosion} />
+      <SnakeMidasCinematic cinematic={midasCinematic} />
+      <SnakeBossCinematic cinematic={bossCinematic} />
+      <SnakeLightningWhipCinematic cinematic={lightningWhipCinematic} />
+      <SnakeUniversalPowerCinematic cinematic={universalPowerCinematic} />
+    </>
   )
 })

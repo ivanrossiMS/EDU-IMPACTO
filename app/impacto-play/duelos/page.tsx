@@ -33,7 +33,7 @@ import { resolveDuelQuestionBalancing } from '@/lib/impacto-play/roomBalancing'
 import { PLAY_THEMES, getTierByWins, getTotalCompetitiveWins, type PlayDifficulty, type PlayPowerType, type PlayTheme } from '@/lib/impacto-play/types'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
-import { notifyPlayHudRefresh } from '@/lib/impacto-play/hudEvents'
+import { notifyPlayHudRefresh, useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 
 interface ClassmateResult {
   id: string
@@ -160,6 +160,10 @@ function DuelosInner() {
     window.addEventListener(GUARDIAN_MODE_CHANGE_EVENT, onGuardianModeChange)
     return () => window.removeEventListener(GUARDIAN_MODE_CHANGE_EVENT, onGuardianModeChange)
   }, [alunoId])
+
+  useImpactoPlayRefresh(() => {
+    void load()
+  })
 
   useEffect(() => {
     if (!showCreate) {
@@ -1272,7 +1276,7 @@ function DuelosInner() {
               </div>
             </section>
 
-            {playConfigSummary?.rules?.allowStudentPowers === false ? (
+            {!duelPowersAllowedByConfig ? (
               <div className="play-subcard rounded-2xl p-3 text-xs font-bold text-slate-300 border border-white/10">
                 ⚡ Poderes desativados pela coordenação para duelos de alunos.
               </div>

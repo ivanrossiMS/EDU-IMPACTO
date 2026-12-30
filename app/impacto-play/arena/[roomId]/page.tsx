@@ -25,6 +25,7 @@ import { supabase } from '@/lib/supabase'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { AnimatedNumber, DuelResultCinematic } from '@/components/impacto-play/DuelResultCinematic'
 import { RewardCrateModal } from '@/components/impacto-play/RewardCrateModal'
+import { CRATE_TIER_META, type CrateTier } from '@/lib/impacto-play/rewardCrate'
 import { AnswerFeedbackOverlay, type FeedbackType } from '@/components/impacto-play/AnswerFeedbackOverlay'
 import {
   ArenaAmbientBackdrop,
@@ -239,6 +240,7 @@ export default function LiveRoomPage() {
   const crateAutoOpenedRef = useRef(false)
   const [roomCrateEligible, setRoomCrateEligible] = useState(false)
   const [roomCrateChancePct, setRoomCrateChancePct] = useState<number | null>(null)
+  const [roomCrateTier, setRoomCrateTier] = useState<CrateTier | null>(null)
   const initialMyLevelRef = useRef<number | null>(null)
   const myLatestTelemetryRef = useRef<{ level: number; xp: number; coins: number; duelWins: number } | null>(null)
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
@@ -301,6 +303,9 @@ export default function LiveRoomPage() {
       }
       if (typeof json.myCrateChancePct === 'number') {
         setRoomCrateChancePct(json.myCrateChancePct)
+      }
+      if (json.myCrateTier) {
+        setRoomCrateTier(json.myCrateTier as CrateTier)
       }
       const isClassroomMode = json.room?.mode === 'classroom'
       const nextActivePassives: PassivePowerId[] =
@@ -1536,7 +1541,10 @@ export default function LiveRoomPage() {
                   onClick={() => setShowCrateModal(true)}
                   className="play-power-sheen px-3 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[11px] font-black text-amber-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
-                  <Gift size={12} className="text-amber-300" /> Caixa da Arena
+                  <Gift size={12} className="text-amber-300" />{' '}
+                  {roomCrateTier && CRATE_TIER_META[roomCrateTier]
+                    ? `${CRATE_TIER_META[roomCrateTier].emoji} ${CRATE_TIER_META[roomCrateTier].label}`
+                    : 'Caixa da Arena'}
                 </button>
               )}
               {!isClassroomHost &&

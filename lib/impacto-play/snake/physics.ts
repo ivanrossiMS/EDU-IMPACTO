@@ -9,10 +9,13 @@ import {
   type SnakeBotDifficulty,
   type SnakeCosmeticsSelection,
   type SnakeGameMode,
+  type SnakeMovementSpeedConfig,
   type SnakePowerId,
   type SnakeSkinDef,
   type SnakeTeamColor,
 } from './types'
+
+export type { SnakeMovementSpeedConfig }
 
 // Arena muito maior (6.400 x 6.400 px) para manobras amplas e batalhas gigantes
 export const SNAKE_WORLD_RADIUS = 3200
@@ -25,6 +28,168 @@ export const SNAKE_BASE_SPEED = 2.165625
 export const SNAKE_TURBO_SPEED = 3.898125
 export const SNAKE_PAD_BOOST_SPEED = 6.09
 export const SNAKE_TURN_RATE = 0.148
+
+export interface SnakeSpeedBound {
+  min: number
+  max: number
+  step: number
+  defaultValue: number
+}
+
+export const SNAKE_SPEED_BOUNDS: Record<keyof SnakeMovementSpeedConfig, SnakeSpeedBound> = {
+  normalSpeedPct: { min: -50, max: 100, step: 5, defaultValue: 0 },
+  turboSpeedPct: { min: -50, max: 100, step: 5, defaultValue: 0 },
+  boostPadSpeedPct: { min: -50, max: 100, step: 5, defaultValue: 0 },
+  turnRatePct: { min: -40, max: 80, step: 5, defaultValue: 0 },
+  turboDrainPct: { min: -60, max: 100, step: 5, defaultValue: 0 },
+}
+
+export interface SnakeSpeedPreset {
+  id: string
+  emoji: string
+  label: string
+  description: string
+  values: SnakeMovementSpeedConfig
+}
+
+export const SNAKE_SPEED_PRESETS: SnakeSpeedPreset[] = [
+  {
+    id: 'tactical',
+    emoji: '🐢',
+    label: 'Tático / Calmo',
+    description: 'Movimentos mais suaves e fáceis de controlar para turmas menores.',
+    values: {
+      normalSpeedPct: -25,
+      turboSpeedPct: -20,
+      boostPadSpeedPct: -20,
+      turnRatePct: -10,
+      turboDrainPct: -25,
+    },
+  },
+  {
+    id: 'standard',
+    emoji: '⚖️',
+    label: 'Padrão Oficial',
+    description: 'Velocidade original equilibrada do IMPACTO - Snake (0% • 1,00×).',
+    values: {
+      normalSpeedPct: 0,
+      turboSpeedPct: 0,
+      boostPadSpeedPct: 0,
+      turnRatePct: 0,
+      turboDrainPct: 0,
+    },
+  },
+  {
+    id: 'agile',
+    emoji: '⚡',
+    label: 'Ágil',
+    description: 'Ritmo acelerado com curvas mais responsivas sem perder controle.',
+    values: {
+      normalSpeedPct: 20,
+      turboSpeedPct: 25,
+      boostPadSpeedPct: 20,
+      turnRatePct: 15,
+      turboDrainPct: 0,
+    },
+  },
+  {
+    id: 'arcade',
+    emoji: '🚀',
+    label: 'Arcade Frenético',
+    description: 'Alta velocidade em tudo, curvas ágeis e Turbo mais duradouro.',
+    values: {
+      normalSpeedPct: 45,
+      turboSpeedPct: 55,
+      boostPadSpeedPct: 45,
+      turnRatePct: 30,
+      turboDrainPct: -20,
+    },
+  },
+  {
+    id: 'hyper_turbo',
+    emoji: '☄️',
+    label: 'Hiper Turbo',
+    description: 'Cruzeiro confortável com explosões radicais no Turbo e Esteiras.',
+    values: {
+      normalSpeedPct: 15,
+      turboSpeedPct: 80,
+      boostPadSpeedPct: 65,
+      turnRatePct: 25,
+      turboDrainPct: -40,
+    },
+  },
+]
+
+export function createDefaultSnakeMovementSpeeds(): SnakeMovementSpeedConfig {
+  return {
+    normalSpeedPct: SNAKE_SPEED_BOUNDS.normalSpeedPct.defaultValue,
+    turboSpeedPct: SNAKE_SPEED_BOUNDS.turboSpeedPct.defaultValue,
+    boostPadSpeedPct: SNAKE_SPEED_BOUNDS.boostPadSpeedPct.defaultValue,
+    turnRatePct: SNAKE_SPEED_BOUNDS.turnRatePct.defaultValue,
+    turboDrainPct: SNAKE_SPEED_BOUNDS.turboDrainPct.defaultValue,
+  }
+}
+
+function clampSnakeSpeedPct(raw: unknown, bound: SnakeSpeedBound): number {
+  const num = Number(raw)
+  if (!Number.isFinite(num)) return bound.defaultValue
+  return Math.min(bound.max, Math.max(bound.min, Math.round(num)))
+}
+
+export function normalizeSnakeMovementSpeeds(raw: unknown): SnakeMovementSpeedConfig {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  return {
+    normalSpeedPct: clampSnakeSpeedPct(src.normalSpeedPct, SNAKE_SPEED_BOUNDS.normalSpeedPct),
+    turboSpeedPct: clampSnakeSpeedPct(src.turboSpeedPct, SNAKE_SPEED_BOUNDS.turboSpeedPct),
+    boostPadSpeedPct: clampSnakeSpeedPct(src.boostPadSpeedPct, SNAKE_SPEED_BOUNDS.boostPadSpeedPct),
+    turnRatePct: clampSnakeSpeedPct(src.turnRatePct, SNAKE_SPEED_BOUNDS.turnRatePct),
+    turboDrainPct: clampSnakeSpeedPct(src.turboDrainPct, SNAKE_SPEED_BOUNDS.turboDrainPct),
+  }
+}
+
+export interface ResolvedSnakeMovementPhysics {
+  config: SnakeMovementSpeedConfig
+  baseSpeed: number
+  turboSpeed: number
+  padBoostSpeed: number
+  turnRate: number
+  turboDrainMultiplier: number
+  turboDrainPerFrame: number
+  turboFlooredToBase: boolean
+  padFlooredToTurbo: boolean
+}
+
+/**
+ * Resolves effective Snake movement physics from percentage adjustments while
+ * preserving monotonic speed hierarchy (normal <= turbo <= boost pad).
+ */
+export function resolveSnakeMovementPhysics(
+  raw?: Partial<SnakeMovementSpeedConfig> | null
+): ResolvedSnakeMovementPhysics {
+  const config = normalizeSnakeMovementSpeeds(raw)
+  const baseSpeed = Number((SNAKE_BASE_SPEED * ((100 + config.normalSpeedPct) / 100)).toFixed(6))
+  const rawTurboSpeed = Number((SNAKE_TURBO_SPEED * ((100 + config.turboSpeedPct) / 100)).toFixed(6))
+  const turboFlooredToBase = rawTurboSpeed < baseSpeed
+  const turboSpeed = turboFlooredToBase ? baseSpeed : rawTurboSpeed
+  const rawPadSpeed = Number((SNAKE_PAD_BOOST_SPEED * ((100 + config.boostPadSpeedPct) / 100)).toFixed(6))
+  const padFlooredToTurbo = rawPadSpeed < turboSpeed
+  const padBoostSpeed = padFlooredToTurbo ? turboSpeed : rawPadSpeed
+  const turnRate = Number((SNAKE_TURN_RATE * ((100 + config.turnRatePct) / 100)).toFixed(6))
+  const turboDrainMultiplier = Number(((100 + config.turboDrainPct) / 100).toFixed(4))
+  const turboDrainPerFrame = Number((TURBO_DRAIN_PER_FRAME * turboDrainMultiplier).toFixed(4))
+
+  return {
+    config,
+    baseSpeed,
+    turboSpeed,
+    padBoostSpeed,
+    turnRate,
+    turboDrainMultiplier,
+    turboDrainPerFrame,
+    turboFlooredToBase,
+    padFlooredToTurbo,
+  }
+}
 
 export function normalizeSnakeAngle(angle: number): number {
   let a = angle
@@ -48,18 +213,137 @@ export const SNAKE_POWER_RADII = {
   magnet: 315, // +50% (anterior: 210)
   freezeLocal: 1650, // +50% (anterior: 1100)
   hurricane: 480, // +50% (anterior: 320)
-  vampireBite: 353, // +50% (anterior: 235)
-  blackHolePull: 510, // +50% (anterior: 340)
-  blackHoleAttract: 570, // +50% (anterior: 380)
+  vampireBite: 300, // -15% (anterior: 353)
+  blackHolePull: 434, // -15% (anterior: 510)
+  blackHoleAttract: 485, // -15% (anterior: 570)
   chronoField: 435, // +50% (anterior: 290)
   midasTouch: 390, // +50% (anterior: 260)
+  reversePolarityField: 520,
+  reversePolarityRepel: 225,
   dominanceMagnet: 240,
-  lightningDashShock: 140,
+  lightningDashShock: 165,
+  lightningDashWhip: 340,
 } as const
+
+export const LIGHTNING_WHIP_SURGE_INTERVAL_TICKS = 120
+export const LIGHTNING_WHIP_SURGE_DURATION_TICKS = 22
+export const LIGHTNING_WHIP_CONE_HALF_ANGLE = 1.05
 
 export interface Vec2 {
   x: number
   y: number
+}
+
+export type SnakeBossSkillId =
+  | 'siphon'
+  | 'seismic_pulse'
+  | 'meteor_dash'
+  | 'prism_shell'
+  | 'pinata_mines'
+  | 'thunder_vortex'
+
+export type SnakeBossSkillPhase = 'telegraph' | 'active' | 'recover'
+
+export const SNAKE_BOSS_SKILL_RADII = {
+  siphon: 576, // +20% (anterior: 480)
+  seismicPulse: 420,
+  thunderStrike: 108,
+} as const
+
+export interface SnakeBossThunderZone {
+  id: number
+  bossId: string
+  x: number
+  y: number
+  r: number
+  ttlTicks: number
+  maxTtlTicks: number
+  detonatedTicks?: number
+}
+
+export interface BossArmorTierDef {
+  tier: 0 | 1 | 2 | 3
+  minMass: number
+  label: string
+  badge: string
+  maxPlates: number
+  hpBonus: number
+  radiusMult: number
+  cooldownMult: number
+}
+
+export const BOSS_ARMOR_TIERS: readonly BossArmorTierDef[] = [
+  { tier: 0, minMass: 0, label: 'Padrão', badge: '', maxPlates: 0, hpBonus: 0, radiusMult: 1, cooldownMult: 1 },
+  { tier: 1, minMass: 650, label: 'Blindado Pesado', badge: '🛡️ Nv.1', maxPlates: 1, hpBonus: 2, radiusMult: 1.1, cooldownMult: 0.9 },
+  { tier: 2, minMass: 1000, label: 'Colosso Blindado', badge: '🔱 COLOSSO', maxPlates: 2, hpBonus: 3, radiusMult: 1.2, cooldownMult: 0.82 },
+  { tier: 3, minMass: 1450, label: 'Titã Dourado', badge: '👑 TITÃ', maxPlates: 3, hpBonus: 4, radiusMult: 1.3, cooldownMult: 0.72 },
+]
+
+export function getBossArmorTier(mass: number): BossArmorTierDef {
+  for (let i = BOSS_ARMOR_TIERS.length - 1; i >= 0; i--) {
+    if (mass >= BOSS_ARMOR_TIERS[i].minMass) return BOSS_ARMOR_TIERS[i]
+  }
+  return BOSS_ARMOR_TIERS[0]
+}
+
+export interface SnakeBossSkillMeta {
+  id: SnakeBossSkillId
+  icon: string
+  label: string
+  telegraphLabel: string
+  color: string
+  secondaryColor: string
+}
+
+export const SNAKE_BOSS_SKILL_META: Record<SnakeBossSkillId, SnakeBossSkillMeta> = {
+  siphon: {
+    id: 'siphon',
+    icon: '🧲',
+    label: 'SIFÃO GRAVITACIONAL',
+    telegraphLabel: 'SUGANDO PONTOS!',
+    color: '#c084fc',
+    secondaryColor: '#facc15',
+  },
+  seismic_pulse: {
+    id: 'seismic_pulse',
+    icon: '⚡',
+    label: 'ONDA REPULSORA',
+    telegraphLabel: 'ONDA REPULSORA!',
+    color: '#38bdf8',
+    secondaryColor: '#facc15',
+  },
+  meteor_dash: {
+    id: 'meteor_dash',
+    icon: '🚀',
+    label: 'DISPARO METEORO',
+    telegraphLabel: 'MIRANDO METEORO!',
+    color: '#fb923c',
+    secondaryColor: '#fde047',
+  },
+  prism_shell: {
+    id: 'prism_shell',
+    icon: '🛡️',
+    label: 'BLINDAGEM CRISTAL',
+    telegraphLabel: 'ATIVANDO BLINDAGEM!',
+    color: '#2dd4bf',
+    secondaryColor: '#e0f2fe',
+  },
+  pinata_mines: {
+    id: 'pinata_mines',
+    icon: '💣',
+    label: 'ANEL DE MINAS',
+    telegraphLabel: 'MINAS EM VOLTA!',
+    color: '#fb7185',
+    secondaryColor: '#facc15',
+  },
+  thunder_vortex: {
+    id: 'thunder_vortex',
+    icon: '🌩️',
+    label: 'TEMPESTADE ELÉTRICA',
+    telegraphLabel: 'CHAMANDO RAIOS!',
+    color: '#fde047',
+    secondaryColor: '#38bdf8',
+  },
 }
 
 export interface SnakeEntity {
@@ -76,6 +360,21 @@ export interface SnakeEntity {
   pinataMaxHp?: number
   pinataHitFlashTicks?: number
   pinataBumpCooldownTicks?: number
+  bossPhase?: 1 | 2 | 3
+  bossSkill?: SnakeBossSkillId | null
+  bossSkillPhase?: SnakeBossSkillPhase | null
+  bossSkillTicks?: number
+  bossSkillTotalTicks?: number
+  bossSkillCooldownTicks?: number
+  bossTreasuryMass?: number
+  bossSiphonCycleMass?: number
+  bossStunTicks?: number
+  bossDashAngle?: number
+  bossArmorTier?: 0 | 1 | 2 | 3
+  bossArmorPlates?: number
+  bossMaxArmorPlates?: number
+  bossPhase2Triggered?: boolean
+  bossPhase3Triggered?: boolean
   isCrownedLeader?: boolean
   skin: SnakeSkinDef
   cosmetics: SnakeCosmeticsSelection
@@ -113,7 +412,11 @@ export interface SnakeEntity {
   chronoSlowTicks?: number
   shockedTicks?: number
   wallBounceTicks?: number
+  portalCooldownTicks?: number
+  lastPortalExitFrame?: number
   cloneOwnerId?: string
+  eliminationSeq?: number
+  leftMatch?: boolean
 }
 
 export interface SnakeFoodOrb {
@@ -253,6 +556,7 @@ export interface SnakeTrailBomb {
   ttlTicks: number
   color: string
   phase: number
+  isBossBomb?: boolean
 }
 
 export interface SnakePrismSegment {
@@ -286,6 +590,14 @@ export interface SnakeVampireBeam {
   toX: number
   toY: number
   color: string
+}
+
+export interface SnakePolarityRepelZone {
+  x: number
+  y: number
+  r: number
+  casterX: number
+  casterY: number
 }
 
 export interface SnakeShockwaveRing {
@@ -868,6 +1180,7 @@ export function stepTurboState(params: {
   cooldownTicks: number
   infiniteTurbo: boolean
   padBoostTicks: number
+  drainMultiplier?: number
 }): {
   isBoosting: boolean
   energy: number
@@ -889,7 +1202,11 @@ export function stepTurboState(params: {
     }
   }
   if (params.turboRequested && params.energy > 0) {
-    const nextEnergy = Math.max(0, params.energy - TURBO_DRAIN_PER_FRAME)
+    const mult =
+      typeof params.drainMultiplier === 'number' && Number.isFinite(params.drainMultiplier) && params.drainMultiplier > 0
+        ? params.drainMultiplier
+        : 1
+    const nextEnergy = Math.max(0, params.energy - TURBO_DRAIN_PER_FRAME * mult)
     return {
       isBoosting: true,
       energy: nextEnergy,
@@ -1123,12 +1440,26 @@ export function buildSnakeTailPath(
 
 export function getSnakeAttractRadius(
   activePower: SnakePowerId | null,
-  headRadius: number
+  headRadius: number,
+  overrides?: {
+    blackHoleRadius?: number
+    hurricaneRadius?: number
+    magnetRadius?: number
+  }
 ): number {
-  if (activePower === 'black_hole') return SNAKE_POWER_RADII.blackHoleAttract
-  if (activePower === 'hurricane') return SNAKE_POWER_RADII.hurricane
-  if (activePower === 'magnet') return SNAKE_POWER_RADII.magnet
+  if (activePower === 'black_hole') {
+    return overrides?.blackHoleRadius
+      ? Math.round(overrides.blackHoleRadius * 1.12)
+      : SNAKE_POWER_RADII.blackHoleAttract
+  }
+  if (activePower === 'hurricane') {
+    return overrides?.hurricaneRadius ?? SNAKE_POWER_RADII.hurricane
+  }
+  if (activePower === 'magnet') {
+    return overrides?.magnetRadius ?? SNAKE_POWER_RADII.magnet
+  }
   if (activePower === 'dominance') return SNAKE_POWER_RADII.dominanceMagnet
+  if (activePower === 'lightning_dash') return headRadius + 68
   return headRadius + 26
 }
 
@@ -1170,9 +1501,10 @@ export function applyHurricanePush(params: {
   friendlyFireOff: boolean
   isTurmaMode: boolean
   normalizeTurma: (raw?: string | null) => string
+  radiusOverride?: number
 }): void {
-  const { caster, targets, stormRadius, friendlyFireOff, isTurmaMode, normalizeTurma } = params
-  const radius = SNAKE_POWER_RADII.hurricane
+  const { caster, targets, stormRadius, friendlyFireOff, isTurmaMode, normalizeTurma, radiusOverride } = params
+  const radius = radiusOverride ?? SNAKE_POWER_RADII.hurricane
   for (const other of targets) {
     if (!other.alive || other.id === caster.id || other.isClone) continue
     if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
@@ -1216,6 +1548,7 @@ export function applyBlackHolePull(params: {
   outBeams?: SnakeVampireBeam[]
   onOrbExtracted?: (x: number, y: number, color: string, source: SnakeEntity) => void
   stormRadius?: number
+  radiusOverride?: number
 }): { extractedCount: number; extractedMass: number } {
   const {
     caster,
@@ -1231,9 +1564,10 @@ export function applyBlackHolePull(params: {
     maxOrbs = 1580,
     outBeams,
     onOrbExtracted,
+    radiusOverride,
   } = params
 
-  const radius = SNAKE_POWER_RADII.blackHolePull
+  const radius = radiusOverride ?? SNAKE_POWER_RADII.blackHolePull
   const shouldExtract = frame % 5 === 0
   let extractedCount = 0
   let extractedMass = 0
@@ -1372,9 +1706,10 @@ export function applyChronoFieldSlow(params: {
   friendlyFireOff: boolean
   isTurmaMode: boolean
   normalizeTurma: (raw?: string | null) => string
+  radiusOverride?: number
 }): void {
-  const { caster, targets, friendlyFireOff, isTurmaMode, normalizeTurma } = params
-  const radius = SNAKE_POWER_RADII.chronoField
+  const { caster, targets, friendlyFireOff, isTurmaMode, normalizeTurma, radiusOverride } = params
+  const radius = radiusOverride ?? SNAKE_POWER_RADII.chronoField
   for (const other of targets) {
     if (!other.alive || other.id === caster.id || other.isClone) continue
     if (isFriendlySnakePair(caster, other, friendlyFireOff, isTurmaMode, normalizeTurma)) continue
@@ -1392,9 +1727,21 @@ export function applyVampireSiphon(params: {
   normalizeTurma: (raw?: string | null) => string
   outBeams: SnakeVampireBeam[]
   snakeLayouts?: Map<string, { segs: Vec2[]; r: number }>
+  radiusOverride?: number
+  drainMultiplier?: number
 }): void {
-  const { caster, targets, friendlyFireOff, isTurmaMode, normalizeTurma, outBeams, snakeLayouts } = params
-  const radius = SNAKE_POWER_RADII.vampireBite
+  const {
+    caster,
+    targets,
+    friendlyFireOff,
+    isTurmaMode,
+    normalizeTurma,
+    outBeams,
+    snakeLayouts,
+    radiusOverride,
+    drainMultiplier = 1,
+  } = params
+  const radius = radiusOverride ?? SNAKE_POWER_RADII.vampireBite
   for (const other of targets) {
     if (!other.alive || other.id === caster.id || other.isClone) continue
     if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
@@ -1432,7 +1779,7 @@ export function applyVampireSiphon(params: {
     const totalSampled = Math.max(1, Math.ceil(segs.length / step))
     const coverage = Math.min(1, inRangeCount / totalSampled)
     const coverageMult = 1 + coverage * 0.5
-    const rawDrain = (caster.isBot && other.isLocal ? 0.14 : 0.32) * coverageMult
+    const rawDrain = (caster.isBot && other.isLocal ? 0.14 : 0.32) * coverageMult * drainMultiplier
     const drained = other.mass > 110 ? rawDrain : 0.06
     other.mass = Math.max(95, other.mass - drained)
     caster.mass += computeCalibratedMassGain(caster.mass, drained * 1.15, 1)
@@ -1464,4 +1811,592 @@ export function applyVampireSiphon(params: {
       })
     }
   }
+}
+
+const BOSS_SIPHON_MIN_MASS = 102
+const _bossSiphonCaughtSegs: Vec2[] = []
+
+/**
+ * Sifão Gravitacional do Chefão:
+ * - Puxa suavemente cobras no raio e aplica arrasto gravitacional + dreno de energia.
+ * - Arranca orbes dos corpos das cobras próximas e faz o Chefão CRESCER com o que absorve!
+ */
+export function applyBossSiphon(params: {
+  boss: SnakeEntity
+  targets: SnakeEntity[]
+  snakeLayouts?: Map<string, { segs: Vec2[]; r: number }>
+  frame: number
+  phaseMultiplier?: number
+  radiusMultiplier?: number
+  stormRadius?: number
+  outOrbs: SnakeFoodOrb[]
+  orbGrid?: SpatialHashGrid<SnakeFoodOrb>
+  allocateOrbId: () => number
+  maxOrbs?: number
+  outBeams: SnakeVampireBeam[]
+  onOrbExtracted?: (x: number, y: number, color: string, source: SnakeEntity) => void
+}): {
+  extractedCount: number
+  extractedMass: number
+  drainedTargets: SnakeEntity[]
+  affectedTargets: SnakeEntity[]
+} {
+  const {
+    boss,
+    targets,
+    snakeLayouts,
+    frame,
+    phaseMultiplier = 1,
+    radiusMultiplier = 1,
+    stormRadius = SNAKE_WORLD_RADIUS,
+    outOrbs,
+    orbGrid,
+    allocateOrbId,
+    maxOrbs = 1580,
+    outBeams,
+    onOrbExtracted,
+  } = params
+
+  const radius = SNAKE_BOSS_SKILL_RADII.siphon * radiusMultiplier
+  const shouldExtract = frame % 5 === 0
+  let extractedCount = 0
+  let extractedMass = 0
+  const drainedTargets: SnakeEntity[] = []
+  const affectedTargets: SnakeEntity[] = []
+
+  const bossLayout = snakeLayouts?.get(boss.id) ?? getSnakeSegments(boss)
+  const bossSegs = bossLayout.segs.length > 0 ? bossLayout.segs : [{ x: boss.x, y: boss.y }]
+  const bossR = bossLayout.r
+  const bossStep = bossSegs.length > 48 ? 3 : bossSegs.length > 24 ? 2 : 1
+  const bossExtent = bossSegs.length * bossR * 0.65
+
+  for (const other of targets) {
+    if (!other.alive || other.id === boss.id || other.isClone || other.isGoldenPinata) continue
+    if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
+
+    const layout = snakeLayouts?.get(other.id) ?? getSnakeSegments(other)
+    const segs = layout.segs
+    if (segs.length === 0) continue
+
+    const effRadius = radius + bossR * 0.5 + layout.r * 0.45
+    const maxReach = bossExtent + segs.length * layout.r * 0.65 + effRadius + 120
+    if (Math.hypot(boss.x - other.x, boss.y - other.y) > maxReach) continue
+
+    const step = segs.length > 60 ? 2 : 1
+    _bossSiphonCaughtSegs.length = 0
+    let firstSeg: Vec2 | null = null
+    let firstBossSeg: Vec2 | null = null
+    let lastSeg: Vec2 | null = null
+    let lastBossSeg: Vec2 | null = null
+    let closestSeg: Vec2 | null = null
+    let closestBossSeg: Vec2 = bossSegs[0]
+    let closestDist = Infinity
+
+    for (let si = 0; si < segs.length; si += step) {
+      const seg = segs[si]
+      let localBestDist = Infinity
+      let localBestBossSeg = bossSegs[0]
+      for (let bi = 0; bi < bossSegs.length; bi += bossStep) {
+        const bSeg = bossSegs[bi]
+        const d = Math.hypot(bSeg.x - seg.x, bSeg.y - seg.y)
+        if (d < localBestDist) {
+          localBestDist = d
+          localBestBossSeg = bSeg
+        }
+      }
+      if (localBestDist < effRadius) {
+        _bossSiphonCaughtSegs.push(seg)
+        if (!firstSeg) {
+          firstSeg = seg
+          firstBossSeg = localBestBossSeg
+        }
+        lastSeg = seg
+        lastBossSeg = localBestBossSeg
+        if (localBestDist < closestDist) {
+          closestDist = localBestDist
+          closestSeg = seg
+          closestBossSeg = localBestBossSeg
+        }
+      }
+    }
+
+    if (_bossSiphonCaughtSegs.length === 0 || !closestSeg) continue
+
+    affectedTargets.push(other)
+    // Negative effect: mild gravitational pull toward nearest Boss body segment + drag while inside the vortex!
+    const pullDx = closestBossSeg.x - other.x
+    const pullDy = closestBossSeg.y - other.y
+    const pullDist = Math.hypot(pullDx, pullDy)
+    if (pullDist > bossR + layout.r + 36 && pullDist < effRadius) {
+      const pullStrength = (other.isLocal ? 0.95 : 1.15) * (0.65 + 0.35 * (1 - pullDist / effRadius))
+      other.x += (pullDx / pullDist) * pullStrength
+      other.y += (pullDy / pullDist) * pullStrength
+      clampSnakeInsideBoundary(other, stormRadius)
+      pushSnakePathPoint(other.path, other.x, other.y, other.mass)
+    }
+    other.chronoSlowTicks = Math.max(other.chronoSlowTicks || 0, 5)
+
+    const beamPairs: Array<{ from: Vec2; to: Vec2 }> = [{ from: closestSeg, to: closestBossSeg }]
+    if (firstSeg && firstBossSeg && Math.hypot(firstSeg.x - closestSeg.x, firstSeg.y - closestSeg.y) > layout.r * 1.6) {
+      beamPairs.push({ from: firstSeg, to: firstBossSeg })
+    }
+    if (
+      lastSeg &&
+      lastBossSeg &&
+      Math.hypot(lastSeg.x - closestSeg.x, lastSeg.y - closestSeg.y) > layout.r * 1.6 &&
+      (!firstSeg || Math.hypot(lastSeg.x - firstSeg.x, lastSeg.y - firstSeg.y) > layout.r * 1.6)
+    ) {
+      beamPairs.push({ from: lastSeg, to: lastBossSeg })
+    }
+    for (let bi = 0; bi < beamPairs.length; bi++) {
+      const pair = beamPairs[bi]
+      outBeams.push({
+        fromX: pair.from.x,
+        fromY: pair.from.y,
+        toX: pair.to.x,
+        toY: pair.to.y,
+        color: bi % 2 === 0 ? '#facc15' : '#c084fc',
+      })
+    }
+
+    if (!shouldExtract || other.mass <= BOSS_SIPHON_MIN_MASS) continue
+
+    const available = Math.max(0, other.mass - BOSS_SIPHON_MIN_MASS)
+    if (available <= 0.25) continue
+
+    const baseDrain = (other.isLocal ? 2.95 : 3.45) * phaseMultiplier
+    const drain = Math.min(baseDrain, available)
+    other.mass = Math.max(BOSS_SIPHON_MIN_MASS, other.mass - drain)
+    extractedMass += drain
+    extractedCount += 1
+    drainedTargets.push(other)
+
+    // Boss visibly grows larger from sucking nearby snakes!
+    boss.mass = Math.min(2600, boss.mass + drain * 0.92)
+    boss.maxMass = Math.max(boss.maxMass, boss.mass)
+    boss.maxWidthScale = Math.max(boss.maxWidthScale, getSnakeWidthScale(boss.mass))
+    boss.gulpWave = Math.min(1, boss.gulpWave + 0.35)
+
+    const segCount = _bossSiphonCaughtSegs.length
+    const pickIdx = Math.floor(frame / 5) % segCount
+    const seg = _bossSiphonCaughtSegs[pickIdx] || closestSeg
+    // Pull extracted orb toward nearest Boss body segment
+    let targetBossSeg = closestBossSeg
+    let bestOrbSegDist = Infinity
+    for (let bi = 0; bi < bossSegs.length; bi += bossStep) {
+      const bSeg = bossSegs[bi]
+      const d = Math.hypot(bSeg.x - seg.x, bSeg.y - seg.y)
+      if (d < bestOrbSegDist) {
+        bestOrbSegDist = d
+        targetBossSeg = bSeg
+      }
+    }
+    const toBossX = targetBossSeg.x - seg.x
+    const toBossY = targetBossSeg.y - seg.y
+    const toBossDist = Math.hypot(toBossX, toBossY) || 1
+    const offsetDist = Math.min(toBossDist * 0.42, Math.max(14, layout.r * 0.7))
+    const spawnX = seg.x + (toBossX / toBossDist) * offsetDist
+    const spawnY = seg.y + (toBossY / toBossDist) * offsetDist
+    const orbColor = frame % 10 === 0 ? '#facc15' : '#c084fc'
+
+    if (outOrbs.length < maxOrbs) {
+      const orb: SnakeFoodOrb = {
+        id: allocateOrbId(),
+        x: spawnX,
+        y: spawnY,
+        r: Math.max(10, Math.min(14, 9 + drain * 0.95)),
+        color: orbColor,
+        value: Number(Math.max(3.5, Math.min(10, drain * 1.35)).toFixed(2)),
+        isLoot: true,
+        phase: (frame % 62) * 0.1,
+        sourceSnakeId: other.id,
+        sourceIgnoreTicks: 32,
+      }
+      outOrbs.push(orb)
+      orbGrid?.insert(orb)
+    }
+
+    onOrbExtracted?.(spawnX, spawnY, orbColor, other)
+  }
+
+  return { extractedCount, extractedMass, drainedTargets, affectedTargets }
+}
+
+/**
+ * Onda Repulsora / Pulso Sísmico do Chefão:
+ * Empurra com força cobras próximas para fora, aplica choque (lentidão) e derruba orbes.
+ */
+export function applyBossSeismicPulse(params: {
+  boss: SnakeEntity
+  targets: SnakeEntity[]
+  stormRadius: number
+  radiusMultiplier?: number
+}): { pushedSnakes: SnakeEntity[]; drainedMassTotal: number } {
+  const { boss, targets, stormRadius, radiusMultiplier = 1 } = params
+  const radius = SNAKE_BOSS_SKILL_RADII.seismicPulse * radiusMultiplier
+  const pushedSnakes: SnakeEntity[] = []
+  let drainedMassTotal = 0
+
+  for (const other of targets) {
+    if (!other.alive || other.id === boss.id || other.isClone || other.isGoldenPinata) continue
+    if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') continue
+
+    const dx = other.x - boss.x
+    const dy = other.y - boss.y
+    const dist = Math.hypot(dx, dy)
+    if (dist >= radius) continue
+
+    const nx = dist > 0.01 ? dx / dist : Math.cos(other.angle + Math.PI)
+    const ny = dist > 0.01 ? dy / dist : Math.sin(other.angle + Math.PI)
+    const falloff = 0.62 + 0.38 * (1 - dist / radius)
+    const pushDist = (other.isLocal ? 165 : 195) * falloff
+    other.x += nx * pushDist
+    other.y += ny * pushDist
+    clampSnakeInsideBoundary(other, stormRadius)
+
+    const awayAngle = Math.atan2(ny, nx)
+    other.angle = awayAngle
+    other.targetAngle = awayAngle
+    other.wallBounceTicks = Math.max(other.wallBounceTicks || 0, 14)
+    other.shockedTicks = Math.max(other.shockedTicks || 0, 75)
+    other.gulpWave = Math.min(1, other.gulpWave + 0.7)
+
+    const hitMassLoss = Math.min(12, Math.max(0, other.mass - BOSS_SIPHON_MIN_MASS))
+    if (hitMassLoss > 0) {
+      other.mass -= hitMassLoss
+      drainedMassTotal += hitMassLoss
+    }
+
+    pushSnakePathPoint(other.path, other.x, other.y, other.mass)
+    pushedSnakes.push(other)
+  }
+
+  return { pushedSnakes, drainedMassTotal }
+}
+
+const LIGHTNING_WHIP_MIN_MASS = 100
+
+/**
+ * Determina se um novo surto periódico (a cada 2s) do Chicote Elétrico deve disparar.
+ */
+export function shouldTriggerLightningWhipSurge(
+  powerTicks: number,
+  totalPowerTicks: number,
+  intervalTicks = LIGHTNING_WHIP_SURGE_INTERVAL_TICKS
+): boolean {
+  if (powerTicks <= 20 || totalPowerTicks <= powerTicks) return false
+  return (totalPowerTicks - powerTicks) % Math.max(30, intervalTicks) === 0
+}
+
+/**
+ * Chicote Elétrico (lightning_dash):
+ * Varre o cone frontal (~120°, alcance ~340px) + núcleo próximo ao redor da cabeça,
+ * verificando cabeça e segmentos do corpo de rivais. Eletrocuta, rouba massa calibrada,
+ * lança orbes energizados e emite feixes elétricos no ponto exato do impacto.
+ */
+export function applyLightningWhipStrike(params: {
+  caster: SnakeEntity
+  targets: SnakeEntity[]
+  friendlyFireOff: boolean
+  isTurmaMode: boolean
+  normalizeTurma: (raw?: string | null) => string
+  snakeLayouts?: Map<string, { segs: Vec2[]; r: number }>
+  frame?: number
+  outOrbs?: SnakeFoodOrb[]
+  orbGrid?: SpatialHashGrid<SnakeFoodOrb>
+  allocateOrbId?: () => number
+  maxOrbs?: number
+  outBeams?: SnakeVampireBeam[]
+  whipReachOverride?: number
+}): {
+  hitTargets: Array<{
+    target: SnakeEntity
+    hitX: number
+    hitY: number
+    stolenMass: number
+    isBoss: boolean
+  }>
+} {
+  const {
+    caster,
+    targets,
+    friendlyFireOff,
+    isTurmaMode,
+    normalizeTurma,
+    snakeLayouts,
+    frame = 0,
+    outOrbs,
+    orbGrid,
+    allocateOrbId,
+    maxOrbs = 1580,
+    outBeams,
+    whipReachOverride,
+  } = params
+
+  const hitTargets: Array<{
+    target: SnakeEntity
+    hitX: number
+    hitY: number
+    stolenMass: number
+    isBoss: boolean
+  }> = []
+
+  if (!caster.alive || (caster.dashTicks || 0) <= 0) {
+    return { hitTargets }
+  }
+
+  const casterHeadR = getSnakeWidthRadius(caster.mass)
+  const shockRadius = SNAKE_POWER_RADII.lightningDashShock
+  const whipReach = (whipReachOverride ?? SNAKE_POWER_RADII.lightningDashWhip) + casterHeadR * 1.1
+
+  for (const other of targets) {
+    if (!other.alive || other.id === caster.id || other.isClone) continue
+    if (other.spawnShieldTicks > 0 || other.activePower === 'dominance' || other.activePower === 'ghost') {
+      continue
+    }
+    if (isFriendlySnakePair(caster, other, friendlyFireOff, isTurmaMode, normalizeTurma)) {
+      continue
+    }
+    if ((other.shockedTicks || 0) > 0) continue
+
+    const layout = snakeLayouts?.get(other.id) ?? getSnakeSegments(other)
+    const segs = layout.segs
+    if (segs.length === 0) continue
+
+    const segR = layout.r
+    const maxBodyReach = segs.length * segR * 0.65 + whipReach + 90
+    if (Math.hypot(other.x - caster.x, other.y - caster.y) > maxBodyReach) continue
+
+    const step = segs.length > 60 ? 2 : 1
+    let bestSeg: Vec2 | null = null
+    let bestScore = Infinity
+
+    for (let si = 0; si < segs.length; si += step) {
+      const seg = segs[si]
+      const dx = seg.x - caster.x
+      const dy = seg.y - caster.y
+      const dist = Math.hypot(dx, dy)
+      if (dist > whipReach + segR) continue
+
+      let inShockCore = dist <= shockRadius + segR
+      let inFrontalWhip = false
+      if (!inShockCore && dist <= whipReach + segR) {
+        let angleDiff = Math.atan2(dy, dx) - caster.angle
+        while (angleDiff > Math.PI) angleDiff -= Math.PI * 2
+        while (angleDiff < -Math.PI) angleDiff += Math.PI * 2
+        if (Math.abs(angleDiff) <= LIGHTNING_WHIP_CONE_HALF_ANGLE) {
+          inFrontalWhip = true
+        }
+      }
+
+      if (inShockCore || inFrontalWhip) {
+        const priority = si === 0 ? dist * 0.8 : dist
+        if (priority < bestScore) {
+          bestScore = priority
+          bestSeg = seg
+        }
+      }
+    }
+
+    if (!bestSeg) continue
+
+    const isBoss = Boolean(other.isGoldenPinata)
+    let stolenMass = 0
+
+    if (isBoss) {
+      other.shockedTicks = 50
+      other.pinataHitFlashTicks = Math.max(other.pinataHitFlashTicks || 0, 10)
+      caster.score += 45
+    } else {
+      other.shockedTicks = 78
+      other.frozenTicks = Math.max(other.frozenTicks, 45)
+      const available = Math.max(0, other.mass - LIGHTNING_WHIP_MIN_MASS)
+      const steal = Math.min(22, available)
+      other.mass = Math.max(LIGHTNING_WHIP_MIN_MASS, other.mass - steal)
+      stolenMass = steal
+      if (steal > 0) {
+        caster.mass += computeCalibratedMassGain(caster.mass, steal * 0.88, 1)
+        caster.maxMass = Math.max(caster.maxMass, caster.mass)
+        caster.maxWidthScale = Math.max(caster.maxWidthScale, getSnakeWidthScale(caster.mass))
+      }
+      caster.score += 55
+    }
+
+    if (outBeams) {
+      outBeams.push({
+        fromX: caster.x,
+        fromY: caster.y,
+        toX: bestSeg.x,
+        toY: bestSeg.y,
+        color: '#fde047',
+      })
+      outBeams.push({
+        fromX: caster.x,
+        fromY: caster.y,
+        toX: bestSeg.x,
+        toY: bestSeg.y,
+        color: '#38bdf8',
+      })
+    }
+
+    if (outOrbs && outOrbs.length < maxOrbs) {
+      const sparkCount = isBoss ? 2 : stolenMass >= 8 ? 2 : 1
+      for (let oi = 0; oi < sparkCount; oi++) {
+        if (outOrbs.length >= maxOrbs) break
+        const jitterAngle = caster.angle + (oi === 0 ? 0.55 : -0.55)
+        const ox = bestSeg.x + Math.cos(jitterAngle) * 18
+        const oy = bestSeg.y + Math.sin(jitterAngle) * 18
+        const orbId = allocateOrbId ? allocateOrbId() : Math.floor(frame * 100 + hitTargets.length * 10 + oi + 1)
+        const orb: SnakeFoodOrb = {
+          id: orbId,
+          x: ox,
+          y: oy,
+          r: isBoss ? 11.5 : 10.5,
+          color: oi % 2 === 0 ? '#fde047' : '#38bdf8',
+          value: isBoss ? 6 : Math.max(3.5, Number((stolenMass * 0.35).toFixed(2))),
+          isLoot: true,
+          phase: ((frame + oi * 17) % 62) * 0.1,
+          sourceSnakeId: other.id,
+          sourceIgnoreTicks: 24,
+        }
+        outOrbs.push(orb)
+        orbGrid?.insert(orb)
+      }
+    }
+
+    hitTargets.push({
+      target: other,
+      hitX: bestSeg.x,
+      hitY: bestSeg.y,
+      stolenMass,
+      isBoss,
+    })
+  }
+
+  return { hitTargets }
+}
+
+const _reversePolarityNearOrbs: SnakeFoodOrb[] = []
+
+/**
+ * Polaridade Reversa (reverse_polarity):
+ * Projeta um campo eletromagnético repulsor ao redor dos adversários dentro do alcance,
+ * afastando orbes de comida e gemas bônus da boca dos oponentes para dificultar sua coleta.
+ */
+export function applyReversePolarityRepel(params: {
+  caster: SnakeEntity
+  targets: SnakeEntity[]
+  orbs: SnakeFoodOrb[]
+  orbGrid: SpatialHashGrid<SnakeFoodOrb>
+  bonusGems: SnakeBonusGem[]
+  stormRadius: number
+  friendlyFireOff: boolean
+  isTurmaMode: boolean
+  normalizeTurma: (raw?: string | null) => string
+  fieldRadiusOverride?: number
+  repelRadiusOverride?: number
+  outRepelZones?: SnakePolarityRepelZone[]
+  onRepelSpark?: (x: number, y: number, color: string) => void
+  frame?: number
+}): { affectedEnemies: number; repelledItems: number } {
+  const {
+    caster,
+    targets,
+    orbGrid,
+    bonusGems,
+    stormRadius,
+    friendlyFireOff,
+    isTurmaMode,
+    normalizeTurma,
+    fieldRadiusOverride,
+    repelRadiusOverride,
+    outRepelZones,
+    onRepelSpark,
+    frame = 0,
+  } = params
+
+  const fieldRadius = fieldRadiusOverride ?? SNAKE_POWER_RADII.reversePolarityField
+  const repelRadius = repelRadiusOverride ?? SNAKE_POWER_RADII.reversePolarityRepel
+  const safeMaxR = Math.max(200, stormRadius - 85)
+  let affectedEnemies = 0
+  let repelledItems = 0
+
+  for (const enemy of targets) {
+    if (!enemy.alive || enemy.id === caster.id || enemy.isClone || enemy.isGoldenPinata) continue
+    if (enemy.activePower === 'dominance' || enemy.activePower === 'ghost') continue
+    if (isFriendlySnakePair(caster, enemy, friendlyFireOff, isTurmaMode, normalizeTurma)) continue
+
+    const distToEnemy = Math.hypot(enemy.x - caster.x, enemy.y - caster.y)
+    if (distToEnemy > fieldRadius) continue
+
+    affectedEnemies += 1
+    if (outRepelZones) {
+      outRepelZones.push({
+        x: enemy.x,
+        y: enemy.y,
+        r: repelRadius,
+        casterX: caster.x,
+        casterY: caster.y,
+      })
+    }
+
+    const nearOrbs = orbGrid.queryRadius(enemy.x, enemy.y, repelRadius, _reversePolarityNearOrbs)
+    for (let i = 0; i < nearOrbs.length; i++) {
+      const orb = nearOrbs[i]
+      const dx = orb.x - enemy.x
+      const dy = orb.y - enemy.y
+      const d = Math.hypot(dx, dy)
+      if (d > repelRadius) continue
+      // Don't yank food away from the caster's own mouth if caster is closer!
+      const dCaster = Math.hypot(orb.x - caster.x, orb.y - caster.y)
+      if (dCaster < getSnakeWidthRadius(caster.mass) + 70) continue
+
+      const ux = d > 0.5 ? dx / d : Math.cos(enemy.angle + ((i % 2 === 0 ? 1 : -1) * Math.PI) / 2)
+      const uy = d > 0.5 ? dy / d : Math.sin(enemy.angle + ((i % 2 === 0 ? 1 : -1) * Math.PI) / 2)
+      const falloff = 0.45 + 0.55 * (1 - d / repelRadius)
+      const push = 9.5 * falloff
+      let nx = orb.x + ux * push
+      let ny = orb.y + uy * push
+      const nd = Math.hypot(nx, ny)
+      if (nd > safeMaxR && nd > 0) {
+        nx = (nx / nd) * safeMaxR
+        ny = (ny / nd) * safeMaxR
+      }
+      orb.x = nx
+      orb.y = ny
+      repelledItems += 1
+      if (frame % 10 === 0 && i % 5 === 0) {
+        onRepelSpark?.(nx, ny, i % 2 === 0 ? '#fb7185' : '#38bdf8')
+      }
+    }
+
+    for (let gi = 0; gi < bonusGems.length; gi++) {
+      const gem = bonusGems[gi]
+      const dx = gem.x - enemy.x
+      const dy = gem.y - enemy.y
+      const d = Math.hypot(dx, dy)
+      if (d > repelRadius) continue
+      const dCaster = Math.hypot(gem.x - caster.x, gem.y - caster.y)
+      if (dCaster < getSnakeWidthRadius(caster.mass) + 85) continue
+
+      const ux = d > 0.5 ? dx / d : Math.cos(enemy.angle + Math.PI / 2)
+      const uy = d > 0.5 ? dy / d : Math.sin(enemy.angle + Math.PI / 2)
+      const falloff = 0.45 + 0.55 * (1 - d / repelRadius)
+      let nx = gem.x + ux * 6.8 * falloff
+      let ny = gem.y + uy * 6.8 * falloff
+      const nd = Math.hypot(nx, ny)
+      if (nd > safeMaxR && nd > 0) {
+        nx = (nx / nd) * safeMaxR
+        ny = (ny / nd) * safeMaxR
+      }
+      gem.x = nx
+      gem.y = ny
+      repelledItems += 1
+      if (frame % 8 === 0) {
+        onRepelSpark?.(nx, ny, '#38bdf8')
+      }
+    }
+  }
+
+  return { affectedEnemies, repelledItems }
 }

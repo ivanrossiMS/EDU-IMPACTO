@@ -58,7 +58,7 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Complete 3 partidas no Treino Solo hoje.',
     criteria: 'duel_solo_completed',
     target_count: 3,
-    reward_xp: 60,
+    reward_xp: 55,
     reward_coins: 22,
   },
   {
@@ -68,11 +68,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'daily_quiz_volume',
     difficulty_tier: 'medium',
     title: 'Chuva de Acertos',
-    description: 'Acerte 20 questões hoje em qualquer modo do Impacto - Quiz.',
+    description: 'Acerte 25 questões hoje em qualquer modo do Impacto - Quiz.',
     criteria: 'question_correct',
-    target_count: 20,
+    target_count: 25,
     reward_xp: 75,
-    reward_coins: 28,
+    reward_coins: 30,
   },
   {
     id: 'daily-quiz-pvp-2',
@@ -81,11 +81,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'daily_quiz_volume',
     difficulty_tier: 'medium',
     title: 'Desafiante do Dia',
-    description: 'Dispute 2 partidas competitivas (Duelos 1v1 ou Salas Ao Vivo) hoje.',
+    description: 'Dispute 3 partidas competitivas (Duelos 1v1 ou Salas Ao Vivo) hoje.',
     criteria: 'duel_pvp_completed',
-    target_count: 2,
-    reward_xp: 75,
-    reward_coins: 28,
+    target_count: 3,
+    reward_xp: 80,
+    reward_coins: 32,
   },
   {
     id: 'daily-quiz-win-2',
@@ -97,8 +97,8 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Vença 2 Duelos 1v1 ou batalhas em Sala Ao Vivo hoje.',
     criteria: 'quiz_win',
     target_count: 2,
-    reward_xp: 95,
-    reward_coins: 38,
+    reward_xp: 90,
+    reward_coins: 36,
   },
   {
     id: 'daily-quiz-perfect-1',
@@ -110,8 +110,8 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Conclua uma partida do Impacto - Quiz hoje com 100% de acertos (mín. 5 questões).',
     criteria: 'quiz_perfect_match',
     target_count: 1,
-    reward_xp: 90,
-    reward_coins: 36,
+    reward_xp: 85,
+    reward_coins: 34,
   },
   {
     id: 'daily-quiz-themes-2',
@@ -123,8 +123,8 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Acerte pelo menos 3 questões em 2 matérias ou temas distintos hoje.',
     criteria: 'quiz_distinct_themes_today',
     target_count: 2,
-    reward_xp: 75,
-    reward_coins: 30,
+    reward_xp: 70,
+    reward_coins: 28,
   },
   {
     id: 'daily-quiz-streak-5',
@@ -133,11 +133,24 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'daily_quiz_skill',
     difficulty_tier: 'medium',
     title: 'Combo Certeiro',
-    description: 'Alcance uma sequência de 5 acertos seguidos em uma partida do Quiz hoje.',
+    description: 'Alcance uma sequência de 7 acertos seguidos em uma partida do Quiz hoje.',
     criteria: 'quiz_best_streak_today',
-    target_count: 5,
+    target_count: 7,
     reward_xp: 80,
     reward_coins: 32,
+  },
+  {
+    id: 'daily-quiz-hard-1',
+    type: 'daily',
+    game_id: 'quiz',
+    slot_group: 'daily_quiz_skill',
+    difficulty_tier: 'hard',
+    title: 'Mente Destemida',
+    description: 'Conclua 1 partida do Quiz na dificuldade Difícil hoje (mín. 50% de acertos).',
+    criteria: 'quiz_hard_match_today',
+    target_count: 1,
+    reward_xp: 75,
+    reward_coins: 30,
   },
 
   // ── Impacto - Quiz: Semanais (Pool rotativo: 2 ativas por semana = 1 Volume + 1 Maestria) ──
@@ -148,11 +161,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_quiz_volume',
     difficulty_tier: 'medium',
     title: 'Guerreiro da Semana',
-    description: 'Conclua 15 partidas do Impacto - Quiz nesta semana em qualquer modo.',
+    description: 'Conclua 20 partidas do Impacto - Quiz nesta semana em qualquer modo.',
     criteria: 'duel_completed',
-    target_count: 15,
-    reward_xp: 210,
-    reward_coins: 85,
+    target_count: 20,
+    reward_xp: 220,
+    reward_coins: 88,
   },
   {
     id: 'weekly-quiz-solo-12',
@@ -161,11 +174,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_quiz_volume',
     difficulty_tier: 'medium',
     title: 'Treino Consistente',
-    description: 'Complete 12 partidas no Treino Solo esta semana.',
+    description: 'Complete 15 partidas no Treino Solo esta semana.',
     criteria: 'duel_solo_completed',
-    target_count: 12,
-    reward_xp: 190,
-    reward_coins: 75,
+    target_count: 15,
+    reward_xp: 195,
+    reward_coins: 78,
   },
   {
     id: 'weekly-quiz-correct-80',
@@ -174,11 +187,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_quiz_volume',
     difficulty_tier: 'medium',
     title: 'Maratona do Saber',
-    description: 'Acumule 80 respostas corretas no Impacto - Quiz esta semana.',
+    description: 'Acumule 120 respostas corretas no Impacto - Quiz esta semana.',
     criteria: 'question_correct',
-    target_count: 80,
-    reward_xp: 220,
-    reward_coins: 88,
+    target_count: 120,
+    reward_xp: 230,
+    reward_coins: 92,
   },
   {
     id: 'weekly-quiz-pvp-6',
@@ -187,11 +200,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_quiz_skill',
     difficulty_tier: 'medium',
     title: 'Semana de Combate',
-    description: 'Dispute 6 partidas competitivas (Duelos 1v1 ou Salas Ao Vivo) na semana.',
+    description: 'Dispute 10 partidas competitivas (Duelos 1v1 ou Salas Ao Vivo) na semana.',
     criteria: 'duel_pvp_completed',
-    target_count: 6,
-    reward_xp: 220,
-    reward_coins: 88,
+    target_count: 10,
+    reward_xp: 235,
+    reward_coins: 94,
   },
   {
     id: 'weekly-quiz-wins-6',
@@ -200,11 +213,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_quiz_skill',
     difficulty_tier: 'hard',
     title: 'Dominador da Lousa',
-    description: 'Vença 6 Duelos 1v1 ou batalhas em Sala Ao Vivo esta semana.',
+    description: 'Vença 8 Duelos 1v1 ou batalhas em Sala Ao Vivo esta semana.',
     criteria: 'quiz_win',
-    target_count: 6,
-    reward_xp: 260,
-    reward_coins: 105,
+    target_count: 8,
+    reward_xp: 265,
+    reward_coins: 106,
   },
   {
     id: 'weekly-quiz-themes-4',
@@ -217,7 +230,33 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     criteria: 'quiz_distinct_themes_week',
     target_count: 4,
     reward_xp: 240,
-    reward_coins: 95,
+    reward_coins: 96,
+  },
+  {
+    id: 'weekly-quiz-perfect-3',
+    type: 'weekly',
+    game_id: 'quiz',
+    slot_group: 'weekly_quiz_skill',
+    difficulty_tier: 'hard',
+    title: 'Semana Sem Erros',
+    description: 'Conclua 3 partidas do Impacto - Quiz com 100% de acertos esta semana.',
+    criteria: 'quiz_perfect_match',
+    target_count: 3,
+    reward_xp: 245,
+    reward_coins: 98,
+  },
+  {
+    id: 'weekly-quiz-hard-wins-3',
+    type: 'weekly',
+    game_id: 'quiz',
+    slot_group: 'weekly_quiz_skill',
+    difficulty_tier: 'hard',
+    title: 'Estrategista Hardcore',
+    description: 'Vença 3 Duelos ou Salas Ao Vivo na dificuldade Difícil esta semana.',
+    criteria: 'quiz_hard_win',
+    target_count: 3,
+    reward_xp: 260,
+    reward_coins: 105,
   },
 
   // ── Impacto - Quiz: Épicas (Metas permanentes) ───────────────────────────
@@ -228,11 +267,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_quiz',
     difficulty_tier: 'epic',
     title: 'Sábio Imparável',
-    description: 'Acumule 450 respostas corretas na jornada pelo Impacto - Quiz.',
+    description: 'Acumule 800 respostas corretas na jornada pelo Impacto - Quiz.',
     criteria: 'question_correct',
-    target_count: 450,
-    reward_xp: 500,
-    reward_coins: 200,
+    target_count: 800,
+    reward_xp: 520,
+    reward_coins: 210,
   },
   {
     id: 'epic-quiz-duels-60',
@@ -241,11 +280,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_quiz',
     difficulty_tier: 'epic',
     title: 'Lenda do Coliseu',
-    description: 'Complete 60 batalhas de conhecimento no Impacto - Quiz.',
+    description: 'Complete 100 batalhas de conhecimento no Impacto - Quiz.',
     criteria: 'duel_completed',
-    target_count: 60,
-    reward_xp: 540,
-    reward_coins: 215,
+    target_count: 100,
+    reward_xp: 560,
+    reward_coins: 225,
   },
   {
     id: 'epic-quiz-wins-25',
@@ -254,11 +293,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_quiz',
     difficulty_tier: 'epic',
     title: 'Imperador dos Duelos',
-    description: 'Conquiste 25 vitórias em Duelos 1v1 ou Salas Ao Vivo.',
+    description: 'Conquiste 40 vitórias em Duelos 1v1 ou Salas Ao Vivo.',
     criteria: 'quiz_win',
-    target_count: 25,
-    reward_xp: 600,
-    reward_coins: 240,
+    target_count: 40,
+    reward_xp: 620,
+    reward_coins: 250,
   },
   {
     id: 'epic-quiz-perfect-10',
@@ -267,11 +306,24 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_quiz',
     difficulty_tier: 'epic',
     title: 'Precisão Cirúrgica',
-    description: 'Conclua 10 partidas do Impacto - Quiz com 100% de acertos.',
+    description: 'Conclua 15 partidas do Impacto - Quiz com 100% de acertos.',
     criteria: 'quiz_perfect_match',
-    target_count: 10,
-    reward_xp: 520,
-    reward_coins: 210,
+    target_count: 15,
+    reward_xp: 540,
+    reward_coins: 215,
+  },
+  {
+    id: 'epic-quiz-hard-wins-15',
+    type: 'epic',
+    game_id: 'quiz',
+    slot_group: 'epic_quiz',
+    difficulty_tier: 'epic',
+    title: 'Grão-Mestre do Difícil',
+    description: 'Vença 15 Duelos ou Salas Ao Vivo na dificuldade Difícil.',
+    criteria: 'quiz_hard_win',
+    target_count: 15,
+    reward_xp: 580,
+    reward_coins: 235,
   },
 
   // ── IMPACTO - Snake: Diárias (Pool rotativo: 2 ativas por dia = 1 Combate + 1 Objetivo) ──
@@ -285,7 +337,7 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Complete 4 partidas válidas (ou 60s+) no IMPACTO - Snake hoje.',
     criteria: 'snake_match_completed',
     target_count: 4,
-    reward_xp: 65,
+    reward_xp: 60,
     reward_coins: 24,
   },
   {
@@ -295,11 +347,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'daily_snake_combat',
     difficulty_tier: 'hard',
     title: 'Caçador de Cobras',
-    description: 'Consiga 18 abates individuais no IMPACTO - Snake hoje.',
+    description: 'Consiga 25 abates individuais no IMPACTO - Snake hoje.',
     criteria: 'snake_elimination',
-    target_count: 18,
-    reward_xp: 90,
-    reward_coins: 35,
+    target_count: 25,
+    reward_xp: 85,
+    reward_coins: 34,
   },
   {
     id: 'daily-snake-mass-2000',
@@ -308,24 +360,37 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'daily_snake_combat',
     difficulty_tier: 'hard',
     title: 'Colosso em Evolução',
-    description: 'Atinja 1.800 de massa máxima em uma partida do IMPACTO - Snake hoje.',
+    description: 'Atinja 3.600 de massa máxima em uma partida do IMPACTO - Snake hoje.',
     criteria: 'snake_max_mass',
-    target_count: 1800,
-    reward_xp: 95,
-    reward_coins: 38,
+    target_count: 3600,
+    reward_xp: 85,
+    reward_coins: 34,
+  },
+  {
+    id: 'daily-snake-megacore-2',
+    type: 'daily',
+    game_id: 'snake',
+    slot_group: 'daily_snake_combat',
+    difficulty_tier: 'hard',
+    title: 'Interceptador de Núcleos',
+    description: 'Intercepte e devore 3 Mega Núcleos errantes no IMPACTO - Snake hoje.',
+    criteria: 'snake_mega_cores',
+    target_count: 3,
+    reward_xp: 80,
+    reward_coins: 32,
   },
   {
     id: 'daily-snake-powers-12',
     type: 'daily',
     game_id: 'snake',
     slot_group: 'daily_snake_objective',
-    difficulty_tier: 'easy',
+    difficulty_tier: 'medium',
     title: 'Alquimista da Arena',
-    description: 'Ative 12 poderes especiais de 10 segundos no IMPACTO - Snake hoje.',
+    description: 'Ative 25 poderes especiais de 10 segundos no IMPACTO - Snake hoje.',
     criteria: 'snake_powers_used',
-    target_count: 12,
+    target_count: 25,
     reward_xp: 65,
-    reward_coins: 25,
+    reward_coins: 26,
   },
   {
     id: 'daily-snake-gems-20',
@@ -334,9 +399,9 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'daily_snake_objective',
     difficulty_tier: 'medium',
     title: 'Garimpeiro Diário',
-    description: 'Colete 20 Gemas Bônus gigantes na arena Snake hoje.',
+    description: 'Colete 30 Gemas Bônus gigantes na arena Snake hoje.',
     criteria: 'snake_gems_eaten',
-    target_count: 20,
+    target_count: 30,
     reward_xp: 70,
     reward_coins: 28,
   },
@@ -350,8 +415,8 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Termine no Top 3 em 2 partidas válidas do IMPACTO - Snake hoje.',
     criteria: 'snake_podium',
     target_count: 2,
-    reward_xp: 80,
-    reward_coins: 32,
+    reward_xp: 75,
+    reward_coins: 30,
   },
   {
     id: 'daily-snake-win-1',
@@ -363,8 +428,34 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Termine uma partida em 1º lugar (sem sair antes do fim) no IMPACTO - Snake hoje.',
     criteria: 'snake_win',
     target_count: 1,
-    reward_xp: 95,
-    reward_coins: 38,
+    reward_xp: 85,
+    reward_coins: 34,
+  },
+  {
+    id: 'daily-snake-boxes-3',
+    type: 'daily',
+    game_id: 'snake',
+    slot_group: 'daily_snake_objective',
+    difficulty_tier: 'medium',
+    title: 'Caçador de Caixas Surpresa',
+    description: 'Abra 4 Caixas Surpresa na arena do IMPACTO - Snake hoje.',
+    criteria: 'snake_mystery_boxes',
+    target_count: 4,
+    reward_xp: 65,
+    reward_coins: 26,
+  },
+  {
+    id: 'daily-snake-butterflies-2',
+    type: 'daily',
+    game_id: 'snake',
+    slot_group: 'daily_snake_objective',
+    difficulty_tier: 'medium',
+    title: 'Caça às Borboletas',
+    description: 'Capture 2 Borboletas Energéticas luminosas no IMPACTO - Snake hoje.',
+    criteria: 'snake_butterflies',
+    target_count: 2,
+    reward_xp: 70,
+    reward_coins: 28,
   },
 
   // ── IMPACTO - Snake: Semanais (Pool rotativo: 2 ativas por semana = 1 Volume + 1 Habilidade) ──
@@ -375,11 +466,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_snake_volume',
     difficulty_tier: 'medium',
     title: 'Maratonista Neon',
-    description: 'Complete 20 partidas válidas no IMPACTO - Snake nesta semana.',
+    description: 'Complete 25 partidas válidas no IMPACTO - Snake nesta semana.',
     criteria: 'snake_match_completed',
-    target_count: 20,
-    reward_xp: 215,
-    reward_coins: 86,
+    target_count: 25,
+    reward_xp: 225,
+    reward_coins: 90,
   },
   {
     id: 'weekly-snake-gems-65',
@@ -388,11 +479,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_snake_volume',
     difficulty_tier: 'medium',
     title: 'Garimpeiro Cósmico',
-    description: 'Colete 65 Gemas Bônus gigantes na arena nesta semana.',
+    description: 'Colete 110 Gemas Bônus gigantes na arena nesta semana.',
     criteria: 'snake_gems_eaten',
-    target_count: 65,
-    reward_xp: 205,
-    reward_coins: 82,
+    target_count: 110,
+    reward_xp: 215,
+    reward_coins: 86,
   },
   {
     id: 'weekly-snake-powers-40',
@@ -401,11 +492,24 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_snake_volume',
     difficulty_tier: 'medium',
     title: 'Mestre dos Poderes',
-    description: 'Ative 40 poderes especiais de 10 segundos no IMPACTO - Snake esta semana.',
+    description: 'Ative 90 poderes especiais de 10 segundos no IMPACTO - Snake esta semana.',
     criteria: 'snake_powers_used',
-    target_count: 40,
-    reward_xp: 200,
-    reward_coins: 80,
+    target_count: 90,
+    reward_xp: 210,
+    reward_coins: 84,
+  },
+  {
+    id: 'weekly-snake-podium-8',
+    type: 'weekly',
+    game_id: 'snake',
+    slot_group: 'weekly_snake_volume',
+    difficulty_tier: 'medium',
+    title: 'Presença no Pódio Neon',
+    description: 'Termine no Top 3 em 8 partidas válidas do IMPACTO - Snake esta semana.',
+    criteria: 'snake_podium',
+    target_count: 8,
+    reward_xp: 220,
+    reward_coins: 88,
   },
   {
     id: 'weekly-snake-wins-7',
@@ -414,9 +518,9 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_snake_skill',
     difficulty_tier: 'hard',
     title: 'Rei Semanal da Arena',
-    description: 'Vença 7 partidas completas no IMPACTO - Snake nesta semana.',
+    description: 'Vença 10 partidas completas no IMPACTO - Snake nesta semana.',
     criteria: 'snake_win',
-    target_count: 7,
+    target_count: 10,
     reward_xp: 280,
     reward_coins: 115,
   },
@@ -427,10 +531,10 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_snake_skill',
     difficulty_tier: 'hard',
     title: 'Predador Apex',
-    description: 'Acumule 80 abates individuais no IMPACTO - Snake nesta semana.',
+    description: 'Acumule 120 abates individuais no IMPACTO - Snake nesta semana.',
     criteria: 'snake_elimination',
-    target_count: 80,
-    reward_xp: 270,
+    target_count: 120,
+    reward_xp: 275,
     reward_coins: 110,
   },
   {
@@ -440,11 +544,24 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_snake_skill',
     difficulty_tier: 'hard',
     title: 'Devorador de Núcleos',
-    description: 'Intercepte e devore 8 Mega Núcleos errantes na arena Snake esta semana.',
+    description: 'Intercepte e devore 14 Mega Núcleos errantes na arena Snake esta semana.',
     criteria: 'snake_mega_cores',
-    target_count: 8,
-    reward_xp: 250,
-    reward_coins: 100,
+    target_count: 14,
+    reward_xp: 255,
+    reward_coins: 102,
+  },
+  {
+    id: 'weekly-snake-undefeated-2',
+    type: 'weekly',
+    game_id: 'snake',
+    slot_group: 'weekly_snake_skill',
+    difficulty_tier: 'hard',
+    title: 'Sobrevivência Perfeita',
+    description: 'Vença 2 partidas válidas do IMPACTO - Snake sem morrer nenhuma vez nesta semana.',
+    criteria: 'snake_undefeated_win',
+    target_count: 2,
+    reward_xp: 265,
+    reward_coins: 106,
   },
 
   // ── IMPACTO - Snake: Épicas ───────────────────────────────────────────────
@@ -455,9 +572,9 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_snake',
     difficulty_tier: 'epic',
     title: 'Leviatã Cósmico',
-    description: 'Alcance 4.500 de massa máxima em uma única partida do IMPACTO - Snake.',
+    description: 'Alcance 10.000 de massa máxima em uma única partida do IMPACTO - Snake.',
     criteria: 'snake_max_mass',
-    target_count: 4500,
+    target_count: 10000,
     reward_xp: 520,
     reward_coins: 210,
   },
@@ -468,11 +585,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_snake',
     difficulty_tier: 'epic',
     title: 'Lenda das Colisões',
-    description: 'Acumule 250 abates totais no IMPACTO - Snake.',
+    description: 'Acumule 400 abates totais no IMPACTO - Snake.',
     criteria: 'snake_elimination',
-    target_count: 250,
-    reward_xp: 580,
-    reward_coins: 230,
+    target_count: 400,
+    reward_xp: 600,
+    reward_coins: 240,
   },
   {
     id: 'epic-snake-survivor-8',
@@ -481,11 +598,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_snake',
     difficulty_tier: 'epic',
     title: 'Última Cobra de Pé',
-    description: 'Vença 8 partidas no modo Sobrevivência (Battle Royale).',
+    description: 'Vença 10 partidas no modo Sobrevivência (Battle Royale).',
     criteria: 'snake_survivor_win',
-    target_count: 8,
-    reward_xp: 560,
-    reward_coins: 225,
+    target_count: 10,
+    reward_xp: 580,
+    reward_coins: 230,
   },
   {
     id: 'epic-snake-regicides-10',
@@ -494,11 +611,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_snake',
     difficulty_tier: 'epic',
     title: 'Caçador de Reis',
-    description: 'Realize 10 Regicídios eliminando o líder coroado da arena Snake.',
+    description: 'Realize 15 Regicídios eliminando o líder coroado da arena Snake.',
     criteria: 'snake_regicide',
-    target_count: 10,
-    reward_xp: 490,
-    reward_coins: 195,
+    target_count: 15,
+    reward_xp: 510,
+    reward_coins: 205,
   },
   {
     id: 'epic-snake-matches-60',
@@ -507,10 +624,36 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_snake',
     difficulty_tier: 'epic',
     title: 'Veterano Imortal Neon',
-    description: 'Complete 60 partidas válidas no IMPACTO - Snake.',
+    description: 'Complete 80 partidas válidas no IMPACTO - Snake.',
     criteria: 'snake_match_completed',
-    target_count: 60,
-    reward_xp: 530,
+    target_count: 80,
+    reward_xp: 550,
+    reward_coins: 220,
+  },
+  {
+    id: 'epic-snake-chambers-5',
+    type: 'epic',
+    game_id: 'snake',
+    slot_group: 'epic_snake',
+    difficulty_tier: 'epic',
+    title: 'Chaveiro Cósmico',
+    description: 'Ajude a abrir a Câmara Cósmica 5 vezes no IMPACTO - Snake.',
+    criteria: 'snake_chambers_opened',
+    target_count: 5,
+    reward_xp: 490,
+    reward_coins: 195,
+  },
+  {
+    id: 'epic-snake-undefeated-5',
+    type: 'epic',
+    game_id: 'snake',
+    slot_group: 'epic_snake',
+    difficulty_tier: 'epic',
+    title: 'Lenda Invicta Neon',
+    description: 'Vença 5 partidas válidas do IMPACTO - Snake sem sofrer nenhuma morte.',
+    criteria: 'snake_undefeated_win',
+    target_count: 5,
+    reward_xp: 540,
     reward_coins: 215,
   },
 
@@ -525,8 +668,8 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     description: 'Conclua 2 partidas de Impacto - Quiz e 2 partidas de IMPACTO - Snake hoje.',
     criteria: 'quiz_and_snake_today',
     target_count: 4,
-    reward_xp: 115,
-    reward_coins: 46,
+    reward_xp: 105,
+    reward_coins: 42,
   },
   {
     id: 'daily-cross-precision',
@@ -535,11 +678,24 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'daily_global_combo',
     difficulty_tier: 'hard',
     title: 'Foco & Reflexo',
-    description: 'Acerte 10 questões no Quiz e consiga 10 abates no IMPACTO - Snake hoje.',
+    description: 'Acerte 12 questões no Quiz e consiga 12 abates no IMPACTO - Snake hoje.',
     criteria: 'quiz_and_snake_precision_today',
-    target_count: 20,
-    reward_xp: 110,
-    reward_coins: 44,
+    target_count: 24,
+    reward_xp: 105,
+    reward_coins: 42,
+  },
+  {
+    id: 'daily-cross-podium-win',
+    type: 'daily',
+    game_id: 'global',
+    slot_group: 'daily_global_combo',
+    difficulty_tier: 'hard',
+    title: 'Dupla Glória do Dia',
+    description: 'Vença 1 partida no Quiz (Duelo/Arena) e alcance o Top 3 no IMPACTO - Snake hoje.',
+    criteria: 'quiz_win_and_snake_podium_today',
+    target_count: 2,
+    reward_xp: 100,
+    reward_coins: 40,
   },
   {
     id: 'weekly-combo-quiz-snake',
@@ -548,10 +704,10 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_global_combo',
     difficulty_tier: 'hard',
     title: 'Domínio Multi-Arena',
-    description: 'Conclua 5 partidas de Impacto - Quiz e 5 partidas de IMPACTO - Snake nesta semana.',
+    description: 'Conclua 6 partidas de Impacto - Quiz e 6 partidas de IMPACTO - Snake nesta semana.',
     criteria: 'quiz_and_snake_week',
-    target_count: 10,
-    reward_xp: 290,
+    target_count: 12,
+    reward_xp: 295,
     reward_coins: 118,
   },
   {
@@ -561,9 +717,9 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'weekly_global_combo',
     difficulty_tier: 'hard',
     title: 'Precisão Dupla Semanal',
-    description: 'Acerte 30 questões no Quiz e consiga 30 abates no IMPACTO - Snake nesta semana.',
+    description: 'Acerte 40 questões no Quiz e consiga 40 abates no IMPACTO - Snake nesta semana.',
     criteria: 'quiz_and_snake_precision_week',
-    target_count: 60,
+    target_count: 80,
     reward_xp: 300,
     reward_coins: 120,
   },
@@ -600,11 +756,11 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_global',
     difficulty_tier: 'epic',
     title: 'Campeão de Dois Mundos',
-    description: 'Complete 25 partidas de Impacto - Quiz e 25 partidas de IMPACTO - Snake.',
+    description: 'Complete 35 partidas de Impacto - Quiz e 35 partidas de IMPACTO - Snake.',
     criteria: 'quiz_and_snake_epic',
-    target_count: 50,
-    reward_xp: 620,
-    reward_coins: 250,
+    target_count: 70,
+    reward_xp: 640,
+    reward_coins: 255,
   },
   {
     id: 'epic-cross-wins-30',
@@ -613,9 +769,9 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     slot_group: 'epic_global',
     difficulty_tier: 'epic',
     title: 'Soberano Multi-Jogos',
-    description: 'Conquiste 15 vitórias no Quiz e 15 vitórias no IMPACTO - Snake.',
+    description: 'Conquiste 20 vitórias no Quiz e 20 vitórias no IMPACTO - Snake.',
     criteria: 'quiz_and_snake_wins_epic',
-    target_count: 30,
+    target_count: 40,
     reward_xp: 720,
     reward_coins: 290,
   },
@@ -746,35 +902,35 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-early-bird',
     title: 'Alvorada de Ouro',
-    description: 'Estudou e jogou bem cedo (antes das 8h) em 3 dias diferentes.',
+    description: 'Estudou e jogou bem cedo (antes das 8h) em 5 dias diferentes.',
     icon: '🌅',
     category: 'geral',
     criteria: 'early_bird',
-    required_count: 3,
-    reward_xp: 60,
-    reward_coins: 25,
+    required_count: 5,
+    reward_xp: 80,
+    reward_coins: 35,
   },
   {
     id: 'ach-night-owl',
     title: 'Voo da Coruja',
-    description: 'Manteve o foco estudando após as 22h em 3 dias diferentes.',
+    description: 'Manteve o foco estudando após as 22h em 5 dias diferentes.',
     icon: '🦉',
     category: 'geral',
     criteria: 'night_owl',
-    required_count: 3,
-    reward_xp: 60,
-    reward_coins: 25,
+    required_count: 5,
+    reward_xp: 80,
+    reward_coins: 35,
   },
   {
     id: 'ach-weekend-study',
     title: 'Saber Não Tem Folga',
-    description: 'Estudou e competiu em 3 dias de fim de semana diferentes.',
+    description: 'Estudou e competiu em 6 dias de fim de semana diferentes.',
     icon: '📆',
     category: 'geral',
     criteria: 'weekend_study',
-    required_count: 3,
-    reward_xp: 60,
-    reward_coins: 25,
+    required_count: 6,
+    reward_xp: 100,
+    reward_coins: 45,
   },
 
   // ── Questões (Acertos) ────────────────────────────────────────────────────
@@ -792,205 +948,205 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-correct-5',
     title: 'Mente Focada',
-    description: 'Provou seu valor acertando 15 questões no total.',
+    description: 'Provou seu valor acertando 25 questões no total.',
     icon: '💡',
     category: 'questoes',
     criteria: 'question_correct',
-    required_count: 15,
-    reward_xp: 35,
-    reward_coins: 15,
+    required_count: 25,
+    reward_xp: 40,
+    reward_coins: 16,
   },
   {
     id: 'ach-correct-10',
     title: 'Analista do Saber',
-    description: 'Analisou e acertou 35 questões com precisão.',
+    description: 'Analisou e acertou 75 questões com precisão.',
     icon: '📊',
     category: 'questoes',
     criteria: 'question_correct',
-    required_count: 35,
-    reward_xp: 55,
-    reward_coins: 22,
+    required_count: 75,
+    reward_xp: 75,
+    reward_coins: 30,
   },
   {
     id: 'ach-correct-25',
     title: 'Mente Afiada',
-    description: 'Alcançou 75 respostas corretas.',
+    description: 'Alcançou 175 respostas corretas.',
     icon: '🎯',
     category: 'questoes',
     criteria: 'question_correct',
-    required_count: 75,
-    reward_xp: 90,
-    reward_coins: 36,
+    required_count: 175,
+    reward_xp: 130,
+    reward_coins: 52,
   },
   {
     id: 'ach-correct-50',
     title: 'Meio Caminho Andado',
-    description: '150 acertos! O conhecimento está se solidificando.',
+    description: '350 acertos! O conhecimento está se solidificando.',
     icon: '🌟',
     category: 'questoes',
     criteria: 'question_correct',
-    required_count: 150,
-    reward_xp: 140,
-    reward_coins: 55,
+    required_count: 350,
+    reward_xp: 210,
+    reward_coins: 85,
   },
   {
     id: 'ach-correct-100',
     title: 'Enciclopédia Viva',
-    description: 'Incríveis 300 acertos acumulados!',
+    description: 'Incríveis 700 acertos acumulados!',
     icon: '📚',
     category: 'questoes',
     criteria: 'question_correct',
-    required_count: 300,
-    reward_xp: 220,
-    reward_coins: 90,
+    required_count: 700,
+    reward_xp: 340,
+    reward_coins: 140,
   },
   {
     id: 'ach-correct-200',
     title: 'Mestre da Lógica',
-    description: 'Alcançou impressionantes 600 questões corretas.',
+    description: 'Alcançou impressionantes 1.200 questões corretas.',
     icon: '🧙‍♂️',
     category: 'questoes',
     criteria: 'question_correct',
-    required_count: 600,
-    reward_xp: 360,
-    reward_coins: 145,
+    required_count: 1200,
+    reward_xp: 520,
+    reward_coins: 210,
   },
   {
     id: 'ach-correct-500',
     title: 'Entidade Cósmica',
-    description: '1.000 acertos! Sua mente transcendeu os limites do comum.',
+    description: '2.500 acertos! Sua mente transcendeu os limites do comum.',
     icon: '🌌',
     category: 'questoes',
     criteria: 'question_correct',
-    required_count: 1000,
-    reward_xp: 600,
-    reward_coins: 240,
+    required_count: 2500,
+    reward_xp: 850,
+    reward_coins: 350,
   },
 
   // ── Matérias / Disciplinas ────────────────────────────────────────────────
   {
     id: 'ach-math-10',
     title: 'O Pitágoras Moderno',
-    description: '10 acertos em Matemática na arena.',
+    description: '25 acertos em Matemática na arena.',
     icon: '🧮',
     category: 'materias',
     criteria: 'math_correct',
-    required_count: 10,
-    reward_xp: 55,
-    reward_coins: 22,
+    required_count: 25,
+    reward_xp: 65,
+    reward_coins: 26,
   },
   {
     id: 'ach-math-50',
     title: 'Oráculo da Equação',
-    description: '50 acertos magistrais em Matemática!',
+    description: '100 acertos magistrais em Matemática!',
     icon: '📐',
     category: 'materias',
     criteria: 'math_correct',
-    required_count: 50,
-    reward_xp: 180,
-    reward_coins: 75,
+    required_count: 100,
+    reward_xp: 220,
+    reward_coins: 90,
   },
   {
     id: 'ach-port-10',
     title: 'Domínio das Palavras',
-    description: '10 acertos impecáveis em Português.',
+    description: '25 acertos impecáveis em Português.',
     icon: '📖',
     category: 'materias',
     criteria: 'portuguese_correct',
-    required_count: 10,
-    reward_xp: 55,
-    reward_coins: 22,
+    required_count: 25,
+    reward_xp: 65,
+    reward_coins: 26,
   },
   {
     id: 'ach-port-50',
     title: 'Escriba Ancestral',
-    description: '50 acertos brilhantes em Português!',
+    description: '100 acertos brilhantes em Português!',
     icon: '✒️',
     category: 'materias',
     criteria: 'portuguese_correct',
-    required_count: 50,
-    reward_xp: 180,
-    reward_coins: 75,
+    required_count: 100,
+    reward_xp: 220,
+    reward_coins: 90,
   },
   {
     id: 'ach-sci-10',
     title: 'A Química Natural',
-    description: 'Desvendou o universo com 10 acertos em Ciências.',
+    description: 'Desvendou o universo com 25 acertos em Ciências.',
     icon: '🔬',
     category: 'materias',
     criteria: 'science_correct',
-    required_count: 10,
-    reward_xp: 55,
-    reward_coins: 22,
+    required_count: 25,
+    reward_xp: 65,
+    reward_coins: 26,
   },
   {
     id: 'ach-sci-50',
     title: 'O Físico Quântico',
-    description: '50 acertos em Ciências da Natureza!',
+    description: '100 acertos em Ciências da Natureza!',
     icon: '🧪',
     category: 'materias',
     criteria: 'science_correct',
-    required_count: 50,
-    reward_xp: 180,
-    reward_coins: 75,
+    required_count: 100,
+    reward_xp: 220,
+    reward_coins: 90,
   },
   {
     id: 'ach-hist-10',
     title: 'Guardião do Tempo',
-    description: 'Dominou o passado com 10 acertos em História.',
+    description: 'Dominou o passado com 25 acertos em História.',
     icon: '🏺',
     category: 'materias',
     criteria: 'history_correct',
-    required_count: 10,
-    reward_xp: 55,
-    reward_coins: 22,
+    required_count: 25,
+    reward_xp: 65,
+    reward_coins: 26,
   },
   {
     id: 'ach-hist-50',
     title: 'Imperador da História',
-    description: '50 acertos fulminantes em História!',
+    description: '100 acertos fulminantes em História!',
     icon: '🏛️',
     category: 'materias',
     criteria: 'history_correct',
-    required_count: 50,
-    reward_xp: 180,
-    reward_coins: 75,
+    required_count: 100,
+    reward_xp: 220,
+    reward_coins: 90,
   },
   {
     id: 'ach-geo-10',
     title: 'Cidadão do Mundo',
-    description: 'Explorou o planeta com 10 acertos em Geografia.',
+    description: 'Explorou o planeta com 25 acertos em Geografia.',
     icon: '🌍',
     category: 'materias',
     criteria: 'geography_correct',
-    required_count: 10,
-    reward_xp: 55,
-    reward_coins: 22,
+    required_count: 25,
+    reward_xp: 65,
+    reward_coins: 26,
   },
   {
     id: 'ach-geo-50',
     title: 'Efeito Bússola',
-    description: '50 acertos formidáveis em Geografia!',
+    description: '100 acertos formidáveis em Geografia!',
     icon: '🧭',
     category: 'materias',
     criteria: 'geography_correct',
-    required_count: 50,
-    reward_xp: 180,
-    reward_coins: 75,
+    required_count: 100,
+    reward_xp: 220,
+    reward_coins: 90,
   },
   {
     id: 'ach-polymath-5',
     title: 'O Polímata Vencedor',
-    description: 'Acertou pelo menos 3 questões em 5 temas ou matérias distintas.',
+    description: 'Acertou pelo menos 5 questões em 6 temas ou matérias distintas.',
     icon: '🎓',
     category: 'materias',
     criteria: 'subjects_mastered',
-    required_count: 5,
-    reward_xp: 130,
-    reward_coins: 52,
+    required_count: 6,
+    reward_xp: 180,
+    reward_coins: 75,
   },
 
-  // ── Duelos (Vitórias, Gerais e Modos) ─────────────────────────────────────
+  // ── Duelos (Vitórias, Gerais, Modos & Precisão) ──────────────────────────
   {
     id: 'ach-win-1',
     title: 'Primeira Vitória',
@@ -1005,79 +1161,79 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-win-10',
     title: 'Imbatível na Turma',
-    description: 'Acumulou 10 vitórias em duelos.',
+    description: 'Acumulou 15 vitórias em duelos.',
     icon: '👑',
     category: 'duelos',
     criteria: 'duel_win',
-    required_count: 10,
+    required_count: 15,
     reward_xp: 140,
-    reward_coins: 55,
+    reward_coins: 56,
   },
   {
     id: 'ach-win-25',
     title: 'Mestre dos Duelos',
-    description: '25 vitórias conquistadas na arena!',
+    description: '40 vitórias conquistadas na arena!',
     icon: '🥇',
     category: 'duelos',
     criteria: 'duel_win',
-    required_count: 25,
-    reward_xp: 280,
-    reward_coins: 110,
+    required_count: 40,
+    reward_xp: 290,
+    reward_coins: 120,
   },
   {
     id: 'ach-win-50',
     title: 'Imperador da Arena',
-    description: '50 vitórias! Seu trono no topo da arena é inabalável.',
+    description: '80 vitórias! Seu trono no topo da arena é inabalável.',
     icon: '🌋',
     category: 'duelos',
     criteria: 'duel_win',
-    required_count: 50,
-    reward_xp: 520,
-    reward_coins: 210,
+    required_count: 80,
+    reward_xp: 550,
+    reward_coins: 225,
   },
   {
     id: 'ach-duels-1',
     title: 'Primeiro Combate',
-    description: 'Completou suas primeiras 3 partidas no Impacto - Quiz.',
+    description: 'Completou suas primeiras 5 partidas no Impacto - Quiz.',
     icon: '🥊',
     category: 'duelos',
     criteria: 'duel_completed',
-    required_count: 3,
-    reward_xp: 30,
-    reward_coins: 12,
+    required_count: 5,
+    reward_xp: 35,
+    reward_coins: 14,
   },
   {
     id: 'ach-duels-5',
     title: 'Gladiador em Ascensão',
-    description: 'Disputou 10 partidas no Impacto - Quiz.',
+    description: 'Disputou 20 partidas no Impacto - Quiz.',
     icon: '🛡️',
     category: 'duelos',
     criteria: 'duel_completed',
-    required_count: 10,
-    reward_xp: 75,
-    reward_coins: 30,
+    required_count: 20,
+    reward_xp: 90,
+    reward_coins: 36,
   },
   {
     id: 'ach-duels-20',
     title: 'Coliseu Pessoal',
-    description: '25 partidas concluídas. Seu nome já ressoa na arena!',
+    description: '50 partidas concluídas. Seu nome já ressoa na arena!',
     icon: '🏟️',
     category: 'duelos',
     criteria: 'duel_completed',
-    required_count: 25,
-    reward_xp: 170,
-    reward_coins: 68,
+    required_count: 50,
+    reward_xp: 200,
+    reward_coins: 80,
   },
   {
     id: 'ach-duels-50',
     title: 'Veterano da Arena',
-    description: '60 batalhas de conhecimento concluídas!',
+    description: '120 batalhas de conhecimento concluídas!',
     icon: '🔱',
     category: 'duelos',
     criteria: 'duel_completed',
-    required_count: 60,
-    reward_xp: 360,
-    reward_coins: 145,
+    required_count: 120,
+    reward_xp: 400,
+    reward_coins: 160,
   },
   {
     id: 'ach-solo-1',
@@ -1093,24 +1249,24 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-solo-10',
     title: 'Solitário Implacável',
-    description: '12 Treinos Solo concluídos com foco total.',
+    description: '20 Treinos Solo concluídos com foco total.',
     icon: '🧘',
     category: 'duelos',
     criteria: 'duel_solo_completed',
-    required_count: 12,
-    reward_xp: 95,
-    reward_coins: 38,
+    required_count: 20,
+    reward_xp: 105,
+    reward_coins: 42,
   },
   {
     id: 'ach-solo-50',
     title: 'Mestre das Sombras',
-    description: '50 Treinos Solo concluídos. Disciplina pura!',
+    description: '75 Treinos Solo concluídos. Disciplina pura!',
     icon: '🌑',
     category: 'duelos',
     criteria: 'duel_solo_completed',
-    required_count: 50,
-    reward_xp: 300,
-    reward_coins: 120,
+    required_count: 75,
+    reward_xp: 320,
+    reward_coins: 130,
   },
   {
     id: 'ach-chal-1',
@@ -1126,13 +1282,13 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-chal-10',
     title: 'Caçador de Rivais',
-    description: '12 desafios por turno contra colegas concluídos!',
+    description: '20 desafios por turno contra colegas concluídos!',
     icon: '💀',
     category: 'duelos',
     criteria: 'duel_challenge_completed',
-    required_count: 12,
-    reward_xp: 140,
-    reward_coins: 55,
+    required_count: 20,
+    reward_xp: 155,
+    reward_coins: 62,
   },
   {
     id: 'ach-rt-1',
@@ -1148,70 +1304,118 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-rt-5',
     title: 'Combatente Ao Vivo',
-    description: '8 batalhas ao vivo disputadas em tempo real.',
+    description: '12 batalhas ao vivo disputadas em tempo real.',
     icon: '🔴',
     category: 'duelos',
     criteria: 'duel_realtime_completed',
-    required_count: 8,
-    reward_xp: 120,
-    reward_coins: 48,
+    required_count: 12,
+    reward_xp: 135,
+    reward_coins: 54,
   },
   {
     id: 'ach-rt-20',
     title: 'Gladiador Digital',
-    description: '25 batalhas ao vivo! Reflexos de campeão.',
+    description: '40 batalhas ao vivo! Reflexos de campeão.',
     icon: '⚡',
     category: 'duelos',
     criteria: 'duel_realtime_completed',
-    required_count: 25,
+    required_count: 40,
+    reward_xp: 310,
+    reward_coins: 125,
+  },
+  {
+    id: 'ach-quiz-perfect-3',
+    game_id: 'quiz',
+    title: 'Precisão Cirúrgica',
+    description: 'Concluiu 3 partidas do Impacto - Quiz (mín. 5 questões) com 100% de acertos.',
+    icon: '🎯',
+    category: 'duelos',
+    criteria: 'quiz_perfect_matches',
+    required_count: 3,
+    reward_xp: 95,
+    reward_coins: 40,
+  },
+  {
+    id: 'ach-quiz-perfect-15',
+    game_id: 'quiz',
+    title: 'Mente Infalível',
+    description: 'Concluiu 15 partidas do Impacto - Quiz (mín. 5 questões) com 100% de acertos!',
+    icon: '💎',
+    category: 'duelos',
+    criteria: 'quiz_perfect_matches',
+    required_count: 15,
     reward_xp: 280,
-    reward_coins: 112,
+    reward_coins: 115,
+  },
+  {
+    id: 'ach-quiz-hard-win-5',
+    game_id: 'quiz',
+    title: 'Desafio Supremo',
+    description: 'Venceu 5 Duelos ou Salas Ao Vivo na dificuldade Difícil.',
+    icon: '🔥',
+    category: 'duelos',
+    criteria: 'quiz_hard_wins',
+    required_count: 5,
+    reward_xp: 170,
+    reward_coins: 70,
+  },
+  {
+    id: 'ach-quiz-streak-10',
+    game_id: 'quiz',
+    title: 'Raio Implacável',
+    description: 'Acertou 10 questões seguidas sem errar em uma única partida do Quiz.',
+    icon: '⚡',
+    category: 'duelos',
+    criteria: 'quiz_best_match_streak',
+    required_count: 10,
+    reward_xp: 150,
+    reward_coins: 62,
   },
 
   // ── Nível e XP ────────────────────────────────────────────────────────────
   {
     id: 'ach-lvl-2',
     title: 'Primeira Evolução',
-    description: 'Atingiu o Nível 3 no Impacto Play.',
+    description: 'Atingiu o Nível 4 no Impacto Play.',
     icon: '🌱',
     category: 'nivel',
     criteria: 'level',
-    required_count: 3,
-    reward_xp: 30,
-    reward_coins: 12,
+    required_count: 4,
+    reward_xp: 40,
+    reward_coins: 16,
   },
   {
     id: 'ach-lvl-5',
     title: 'Avanço de Tier',
-    description: 'Nível 5 alcançado! Você deixou de ser iniciante.',
+    description: 'Nível 8 alcançado! Você deixou de ser iniciante.',
     icon: '🥉',
     category: 'nivel',
     criteria: 'level',
-    required_count: 5,
-    reward_xp: 65,
-    reward_coins: 26,
+    required_count: 8,
+    reward_xp: 85,
+    reward_coins: 36,
   },
   {
     id: 'ach-lvl-10',
     title: 'Status de Veterano',
-    description: 'Nível 10! Seu nome já se destaca na escola.',
+    description: 'Nível 15! Seu nome já se destaca na escola.',
     icon: '🥈',
     category: 'nivel',
     criteria: 'level',
-    required_count: 10,
-    reward_xp: 140,
-    reward_coins: 56,
+    required_count: 15,
+    reward_xp: 170,
+    reward_coins: 70,
   },
   {
     id: 'ach-lvl-20',
     title: 'Potencial Desbloqueado',
-    description: 'Chegou ao Nível 20! Evolução imparável.',
+    description: 'Chegou ao Nível 30! Evolução imparável.',
     icon: '💎',
     category: 'nivel',
     criteria: 'level',
-    required_count: 20,
-    reward_xp: 280,
-    reward_coins: 115,
+    required_count: 30,
+    reward_xp: 320,
+    reward_coins: 135,
   },
   {
     id: 'ach-lvl-50',
@@ -1221,50 +1425,50 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     category: 'nivel',
     criteria: 'level',
     required_count: 50,
-    reward_xp: 650,
-    reward_coins: 260,
+    reward_xp: 550,
+    reward_coins: 230,
   },
   {
     id: 'ach-xp-1000',
     title: 'O Primeiro Milênio',
-    description: 'Acumulou 2.000 XP no Impacto Play.',
+    description: 'Acumulou 3.500 XP no Impacto Play.',
     icon: '☄️',
     category: 'xp',
     criteria: 'xp',
-    required_count: 2000,
-    reward_xp: 80,
-    reward_coins: 32,
+    required_count: 3500,
+    reward_xp: 85,
+    reward_coins: 34,
   },
   {
     id: 'ach-xp-5000',
     title: 'Alta Voltagem',
-    description: 'Alcançou impressionantes 7.500 XP de jornada.',
+    description: 'Alcançou impressionantes 12.000 XP de jornada.',
     icon: '✨',
     category: 'xp',
     criteria: 'xp',
-    required_count: 7500,
-    reward_xp: 180,
-    reward_coins: 72,
+    required_count: 12000,
+    reward_xp: 190,
+    reward_coins: 76,
   },
   {
     id: 'ach-xp-10000',
     title: 'Titã do Conhecimento',
-    description: '18.000 XP! Você é referência entre os estudantes.',
+    description: '30.000 XP! Você é referência entre os estudantes.',
     icon: '🔮',
     category: 'xp',
     criteria: 'xp',
-    required_count: 18000,
-    reward_xp: 340,
-    reward_coins: 135,
+    required_count: 30000,
+    reward_xp: 360,
+    reward_coins: 145,
   },
   {
     id: 'ach-xp-50000',
     title: 'O Supremo',
-    description: '50.000 XP! Marca lendária para poucos escolhidos.',
+    description: '80.000 XP! Marca lendária para poucos escolhidos.',
     icon: '👑',
     category: 'xp',
     criteria: 'xp',
-    required_count: 50000,
+    required_count: 80000,
     reward_xp: 750,
     reward_coins: 300,
   },
@@ -1273,45 +1477,45 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-coins-200',
     title: 'Primeiro Tesouro',
-    description: 'Acumulou 600 moedas em caixa jogando na arena.',
+    description: 'Acumulou 1.000 moedas em caixa jogando na arena.',
     icon: '🪙',
     category: 'moedas',
     criteria: 'coins',
-    required_count: 600,
-    reward_xp: 40,
+    required_count: 1000,
+    reward_xp: 45,
     reward_coins: 0,
   },
   {
     id: 'ach-coins-500',
     title: 'Cofre Cheio',
-    description: 'Manteve 1.200 moedas guardadas para itens épicos.',
+    description: 'Manteve 2.500 moedas guardadas para itens épicos.',
     icon: '💰',
     category: 'moedas',
     criteria: 'coins',
-    required_count: 1200,
-    reward_xp: 85,
+    required_count: 2500,
+    reward_xp: 95,
     reward_coins: 0,
   },
   {
     id: 'ach-coins-1000',
     title: 'Riqueza Contida',
-    description: 'Alcançou 2.500 moedas simultâneas em conta!',
+    description: 'Alcançou 5.000 moedas simultâneas em conta!',
     icon: '🐷',
     category: 'moedas',
     criteria: 'coins',
-    required_count: 2500,
-    reward_xp: 160,
+    required_count: 5000,
+    reward_xp: 180,
     reward_coins: 0,
   },
   {
     id: 'ach-coins-3000',
     title: 'Banqueiro da Arena',
-    description: 'Incríveis 5.000 moedas acumuladas!',
+    description: 'Incríveis 10.000 moedas acumuladas!',
     icon: '🏦',
     category: 'moedas',
     criteria: 'coins',
-    required_count: 5000,
-    reward_xp: 320,
+    required_count: 10000,
+    reward_xp: 360,
     reward_coins: 0,
   },
 
@@ -1319,57 +1523,57 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-streak-2',
     title: 'A Chama se Acende',
-    description: 'Manteve o foco por 2 dias seguidos.',
+    description: 'Manteve o foco por 3 dias seguidos.',
     icon: '🕯️',
     category: 'streak',
     criteria: 'streak',
-    required_count: 2,
-    reward_xp: 25,
-    reward_coins: 10,
+    required_count: 3,
+    reward_xp: 30,
+    reward_coins: 12,
   },
   {
     id: 'ach-streak-3',
     title: 'Pegando Ritmo',
-    description: 'Estudou e jogou por 4 dias seguidos.',
+    description: 'Estudou e jogou por 7 dias seguidos.',
     icon: '🔥',
     category: 'streak',
     criteria: 'streak',
-    required_count: 4,
-    reward_xp: 50,
-    reward_coins: 20,
+    required_count: 7,
+    reward_xp: 65,
+    reward_coins: 26,
   },
   {
     id: 'ach-streak-7',
     title: 'Semana Invicta',
-    description: 'Manteve sequência de 7 dias consecutivos!',
+    description: 'Manteve sequência de 14 dias consecutivos!',
     icon: '💎',
     category: 'streak',
     criteria: 'streak',
-    required_count: 7,
-    reward_xp: 110,
-    reward_coins: 45,
+    required_count: 14,
+    reward_xp: 135,
+    reward_coins: 55,
   },
   {
     id: 'ach-streak-15',
     title: 'Ritmo Implacável',
-    description: '15 dias seguidos estudando e competindo!',
+    description: '30 dias seguidos estudando e competindo!',
     icon: '⚡',
     category: 'streak',
     criteria: 'streak',
-    required_count: 15,
-    reward_xp: 220,
-    reward_coins: 88,
+    required_count: 30,
+    reward_xp: 280,
+    reward_coins: 115,
   },
   {
     id: 'ach-streak-30',
     title: 'Hábito Cristalizado',
-    description: '30 dias seguidos de ofensiva! Disciplina absoluta.',
+    description: '60 dias seguidos de ofensiva! Disciplina absoluta.',
     icon: '🏆',
     category: 'streak',
     criteria: 'streak',
-    required_count: 30,
-    reward_xp: 450,
-    reward_coins: 180,
+    required_count: 60,
+    reward_xp: 550,
+    reward_coins: 225,
   },
 
   // ── Avatar & Loja ─────────────────────────────────────────────────────────
@@ -1398,24 +1602,24 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-items-5',
     title: 'Guarda-Roupa Premium',
-    description: 'Desbloqueou 5 novos itens além dos iniciais na Loja de Capivaras.',
+    description: 'Desbloqueou 8 novos itens além dos iniciais na Loja de Capivaras.',
     icon: '👕',
     category: 'avatar',
     criteria: 'items_owned',
-    required_count: 5,
-    reward_xp: 70,
-    reward_coins: 28,
+    required_count: 8,
+    reward_xp: 85,
+    reward_coins: 34,
   },
   {
     id: 'ach-items-12',
     title: 'Museu Pessoal',
-    description: 'Possui 12 novos itens desbloqueados no seu estúdio!',
+    description: 'Possui 20 novos itens desbloqueados no seu estúdio!',
     icon: '🏺',
     category: 'avatar',
     criteria: 'items_owned',
-    required_count: 12,
-    reward_xp: 180,
-    reward_coins: 72,
+    required_count: 20,
+    reward_xp: 220,
+    reward_coins: 90,
   },
   {
     id: 'ach-full-avatar',
@@ -1477,116 +1681,116 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   {
     id: 'ach-missions-5',
     title: 'Primeiras Caçadas',
-    description: 'Concluiu 5 missões na arena.',
+    description: 'Concluiu e resgatou 10 missões na arena.',
     icon: '🏹',
     category: 'missoes',
     criteria: 'missions_completed',
-    required_count: 5,
-    reward_xp: 70,
-    reward_coins: 28,
+    required_count: 10,
+    reward_xp: 80,
+    reward_coins: 32,
   },
   {
     id: 'ach-missions-10',
     title: 'Caçador Experiente',
-    description: '15 missões completadas e resgatadas!',
+    description: '25 missões completadas e resgatadas!',
     icon: '♟️',
     category: 'missoes',
     criteria: 'missions_completed',
-    required_count: 15,
-    reward_xp: 150,
-    reward_coins: 60,
+    required_count: 25,
+    reward_xp: 170,
+    reward_coins: 68,
   },
   {
     id: 'ach-missions-25',
     title: 'Mestre das Missões',
-    description: '30 missões concluídas! Dedicação exemplar.',
+    description: '50 missões concluídas! Dedicação exemplar.',
     icon: '🦸',
     category: 'missoes',
     criteria: 'missions_completed',
-    required_count: 30,
-    reward_xp: 300,
-    reward_coins: 120,
+    required_count: 50,
+    reward_xp: 340,
+    reward_coins: 135,
   },
   {
     id: 'ach-missions-50',
     title: 'Lenda das Missões',
-    description: '60 missões concluídas e resgatadas! Disciplina lendária.',
+    description: '100 missões concluídas e resgatadas! Disciplina lendária.',
     icon: '🏅',
     category: 'missoes',
     criteria: 'missions_completed',
-    required_count: 60,
-    reward_xp: 560,
-    reward_coins: 225,
+    required_count: 100,
+    reward_xp: 620,
+    reward_coins: 250,
   },
   {
     id: 'ach-mission-epic',
     title: 'Glória Épica',
-    description: 'Completou sua primeira missão Épica!',
+    description: 'Completou e resgatou sua primeira missão Épica!',
     icon: '🌋',
     category: 'missoes',
     criteria: 'epic_mission',
     required_count: 1,
-    reward_xp: 180,
-    reward_coins: 75,
+    reward_xp: 120,
+    reward_coins: 60,
   },
 
   // ── Ranking ───────────────────────────────────────────────────────────────
   {
     id: 'ach-rank-10',
     title: 'No Topo da Pirâmide',
-    description: 'Entrou no Top 10 do Ranking Escolar (mín. 3 partidas, 300 XP e 10 competidores ativos).',
+    description: 'Entrou no Top 10 do Ranking Escolar (mín. 8 partidas, 1.000 XP e 10 competidores ativos).',
     icon: '🏔️',
     category: 'ranking',
     criteria: 'ranking_position',
     required_count: 1,
-    reward_xp: 90,
-    reward_coins: 36,
+    reward_xp: 110,
+    reward_coins: 45,
   },
   {
     id: 'ach-rank-3',
     title: 'Pódio Escolar',
-    description: 'Alcançou o Top 3 do Ranking Escolar (mín. 5 partidas, 600 XP e 10 competidores ativos).',
+    description: 'Alcançou o Top 3 do Ranking Escolar (mín. 15 partidas, 2.500 XP e 10 competidores ativos).',
     icon: '🥉',
     category: 'ranking',
     criteria: 'ranking_top3',
     required_count: 1,
-    reward_xp: 175,
-    reward_coins: 70,
+    reward_xp: 210,
+    reward_coins: 85,
   },
   {
     id: 'ach-rank-1',
     title: 'Trono Incontestado',
-    description: 'Alcançou o 1º LUGAR no Ranking (mín. 10 partidas, 1.200 XP e 10 competidores ativos).',
+    description: 'Alcançou o 1º LUGAR no Ranking (mín. 25 partidas, 5.000 XP e 10 competidores ativos).',
     icon: '👑',
     category: 'ranking',
     criteria: 'ranking_first',
     required_count: 1,
-    reward_xp: 340,
-    reward_coins: 135,
+    reward_xp: 380,
+    reward_coins: 155,
   },
 
   // ── Supremo ───────────────────────────────────────────────────────────────
   {
     id: 'ach-all-30',
     title: 'Colecionador de Elite',
-    description: 'Desbloqueou 30 conquistas diferentes no Impacto Play.',
+    description: 'Desbloqueou 35 conquistas diferentes no Impacto Play.',
     icon: '🎖️',
     category: 'supremo',
     criteria: 'all_achievements',
-    required_count: 30,
-    reward_xp: 420,
-    reward_coins: 170,
+    required_count: 35,
+    reward_xp: 320,
+    reward_coins: 135,
   },
   {
     id: 'ach-all-60',
     title: 'IMPACTO ABSOLUTO',
-    description: 'Desbloqueou 60 conquistas! Nome imortal no Hall da Fama.',
+    description: 'Desbloqueou 70 conquistas! Nome imortal no Hall da Fama.',
     icon: '🏆',
     category: 'supremo',
     criteria: 'all_achievements',
-    required_count: 60,
-    reward_xp: 1000,
-    reward_coins: 400,
+    required_count: 70,
+    reward_xp: 700,
+    reward_coins: 300,
   },
 
   // ── IMPACTO - Snake ───────────────────────────────────────────────────────
@@ -1600,31 +1804,31 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     criteria: 'snake_matches',
     required_count: 1,
     reward_xp: 25,
-    reward_coins: 10,
+    reward_coins: 12,
   },
   {
     id: 'ach-snake-10',
     game_id: 'snake',
     title: 'Veterano dos Circuitos',
-    description: 'Completou 12 partidas válidas no IMPACTO - Snake.',
+    description: 'Completou 20 partidas válidas no IMPACTO - Snake.',
     icon: '⚡',
     category: 'snake',
     criteria: 'snake_matches',
-    required_count: 12,
-    reward_xp: 90,
+    required_count: 20,
+    reward_xp: 85,
     reward_coins: 36,
   },
   {
     id: 'ach-snake-50',
     game_id: 'snake',
     title: 'Mestre da Arena Neon',
-    description: 'Completou 50 partidas válidas no IMPACTO - Snake.',
+    description: 'Completou 75 partidas válidas no IMPACTO - Snake.',
     icon: '🌌',
     category: 'snake',
     criteria: 'snake_matches',
-    required_count: 50,
-    reward_xp: 260,
-    reward_coins: 105,
+    required_count: 75,
+    reward_xp: 240,
+    reward_coins: 100,
   },
   {
     id: 'ach-snake-win-1',
@@ -1635,30 +1839,42 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     category: 'snake',
     criteria: 'snake_wins',
     required_count: 1,
-    reward_xp: 60,
-    reward_coins: 24,
+    reward_xp: 45,
+    reward_coins: 20,
   },
   {
     id: 'ach-snake-win-10',
     game_id: 'snake',
     title: 'Dinastia Snake',
-    description: 'Venceu 10 partidas no IMPACTO - Snake.',
+    description: 'Venceu 15 partidas em 1º lugar no IMPACTO - Snake.',
     icon: '🏆',
     category: 'snake',
     criteria: 'snake_wins',
-    required_count: 10,
-    reward_xp: 240,
-    reward_coins: 95,
+    required_count: 15,
+    reward_xp: 210,
+    reward_coins: 90,
+  },
+  {
+    id: 'ach-snake-win-30',
+    game_id: 'snake',
+    title: 'Soberano da Arena Neon',
+    description: 'Conquistou impressionantes 35 vitórias em 1º lugar no IMPACTO - Snake!',
+    icon: '🔱',
+    category: 'snake',
+    criteria: 'snake_wins',
+    required_count: 35,
+    reward_xp: 450,
+    reward_coins: 190,
   },
   {
     id: 'ach-snake-kill-1',
     game_id: 'snake',
     title: 'Primeiras Presas',
-    description: 'Eliminou 5 cobras adversárias no IMPACTO - Snake.',
+    description: 'Eliminou 15 cobras adversárias no IMPACTO - Snake.',
     icon: '💥',
     category: 'snake',
     criteria: 'snake_eliminations',
-    required_count: 5,
+    required_count: 15,
     reward_xp: 40,
     reward_coins: 16,
   },
@@ -1666,145 +1882,241 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     id: 'ach-snake-kill-25',
     game_id: 'snake',
     title: 'Caçador Implacável',
-    description: 'Somou 30 abates individuais no IMPACTO - Snake.',
+    description: 'Somou 75 abates individuais no IMPACTO - Snake.',
     icon: '⚔️',
     category: 'snake',
     criteria: 'snake_eliminations',
-    required_count: 30,
-    reward_xp: 130,
-    reward_coins: 52,
+    required_count: 75,
+    reward_xp: 115,
+    reward_coins: 48,
   },
   {
     id: 'ach-snake-kill-100',
     game_id: 'snake',
     title: 'Predador Supremo',
-    description: 'Somou 100 abates individuais no IMPACTO - Snake.',
+    description: 'Somou 250 abates individuais no IMPACTO - Snake.',
     icon: '🐉',
     category: 'snake',
     criteria: 'snake_eliminations',
-    required_count: 100,
-    reward_xp: 320,
-    reward_coins: 130,
+    required_count: 250,
+    reward_xp: 260,
+    reward_coins: 110,
   },
   {
     id: 'ach-snake-kill-250',
     game_id: 'snake',
     title: 'Titã Apex da Arena',
-    description: 'Somou incríveis 250 abates individuais no IMPACTO - Snake!',
+    description: 'Somou incríveis 600 abates individuais no IMPACTO - Snake!',
     icon: '⚡',
     category: 'snake',
     criteria: 'snake_eliminations',
-    required_count: 250,
-    reward_xp: 600,
-    reward_coins: 240,
+    required_count: 600,
+    reward_xp: 520,
+    reward_coins: 220,
   },
   {
     id: 'ach-snake-match-kills-8',
     game_id: 'snake',
     title: 'Tempestade em Série',
-    description: 'Conseguiu 8 ou mais abates em uma única partida de IMPACTO - Snake.',
+    description: 'Conseguiu 20 ou mais abates em uma única partida de IMPACTO - Snake.',
     icon: '🌪️',
     category: 'snake',
     criteria: 'snake_best_match_kills',
-    required_count: 8,
-    reward_xp: 190,
-    reward_coins: 76,
+    required_count: 20,
+    reward_xp: 150,
+    reward_coins: 65,
   },
   {
     id: 'ach-snake-mass-1000',
     game_id: 'snake',
     title: 'Titã Cibernético',
-    description: 'Cresceu em largura e comprimento até 1.500 de massa em uma partida.',
+    description: 'Cresceu em largura e comprimento até 3.500 de massa em uma partida.',
     icon: '🟣',
     category: 'snake',
     criteria: 'snake_max_mass',
-    required_count: 1500,
-    reward_xp: 130,
-    reward_coins: 52,
+    required_count: 3500,
+    reward_xp: 80,
+    reward_coins: 34,
   },
   {
     id: 'ach-snake-mass-3000',
     game_id: 'snake',
     title: 'Serpente Cósmica',
-    description: 'Superou 3.000 de massa máxima em uma única partida!',
+    description: 'Superou 6.500 de massa máxima em uma única partida!',
     icon: '🌠',
     category: 'snake',
     criteria: 'snake_max_mass',
-    required_count: 3000,
-    reward_xp: 340,
-    reward_coins: 136,
+    required_count: 6500,
+    reward_xp: 175,
+    reward_coins: 75,
   },
   {
     id: 'ach-snake-mass-4500',
     game_id: 'snake',
     title: 'Leviatã Galáctico',
-    description: 'Alcançou colossais 4.500 de massa máxima em uma partida!',
+    description: 'Alcançou colossais 10.000 de massa máxima em uma partida!',
     icon: '🪐',
     category: 'snake',
     criteria: 'snake_max_mass',
-    required_count: 4500,
-    reward_xp: 620,
-    reward_coins: 250,
+    required_count: 10000,
+    reward_xp: 360,
+    reward_coins: 155,
   },
   {
     id: 'ach-snake-powers-20',
     game_id: 'snake',
     title: 'Colecionador de Poderes',
-    description: 'Ativou 25 poderes especiais de 10 segundos na arena Snake.',
+    description: 'Ativou 60 poderes especiais de 10 segundos na arena Snake.',
     icon: '✨',
     category: 'snake',
     criteria: 'snake_powers_used',
-    required_count: 25,
-    reward_xp: 120,
-    reward_coins: 48,
+    required_count: 60,
+    reward_xp: 110,
+    reward_coins: 46,
+  },
+  {
+    id: 'ach-snake-arsenal-12',
+    game_id: 'snake',
+    title: 'Mestre do Arsenal Neon',
+    description: 'Experimentou e ativou 12 poderes diferentes no IMPACTO - Snake.',
+    icon: '🧪',
+    category: 'snake',
+    criteria: 'snake_distinct_powers',
+    required_count: 12,
+    reward_xp: 170,
+    reward_coins: 72,
   },
   {
     id: 'ach-snake-megacore',
     game_id: 'snake',
     title: 'Devorador de Núcleos',
-    description: 'Interceptou e devorou 5 Mega Núcleos errantes na arena.',
+    description: 'Interceptou e devorou 20 Mega Núcleos errantes na arena.',
     icon: '👾',
     category: 'snake',
     criteria: 'snake_mega_cores',
+    required_count: 20,
+    reward_xp: 140,
+    reward_coins: 60,
+  },
+  {
+    id: 'ach-snake-gems-150',
+    game_id: 'snake',
+    title: 'Garimpeiro Lendário',
+    description: 'Coletou 150 Gemas Bônus gigantes na arena Snake.',
+    icon: '💎',
+    category: 'snake',
+    criteria: 'snake_gems_eaten',
+    required_count: 150,
+    reward_xp: 130,
+    reward_coins: 55,
+  },
+  {
+    id: 'ach-snake-boxes-25',
+    game_id: 'snake',
+    title: 'Explorador de Caixas',
+    description: 'Abriu 25 Caixas Surpresa na arena do IMPACTO - Snake.',
+    icon: '🎁',
+    category: 'snake',
+    criteria: 'snake_mystery_boxes',
+    required_count: 25,
+    reward_xp: 110,
+    reward_coins: 46,
+  },
+  {
+    id: 'ach-snake-butterflies-15',
+    game_id: 'snake',
+    title: 'Caçador de Borboletas',
+    description: 'Capturou 15 Borboletas Energéticas luminosas na arena Snake.',
+    icon: '🦋',
+    category: 'snake',
+    criteria: 'snake_butterflies',
+    required_count: 15,
+    reward_xp: 115,
+    reward_coins: 48,
+  },
+  {
+    id: 'ach-snake-chambers-3',
+    game_id: 'snake',
+    title: 'Guardião da Câmara Cósmica',
+    description: 'Ajudou a abrir a Câmara Cósmica 3 vezes coletando Chaves Cósmicas.',
+    icon: '🗝️',
+    category: 'snake',
+    criteria: 'snake_chambers_opened',
+    required_count: 3,
+    reward_xp: 185,
+    reward_coins: 78,
+  },
+  {
+    id: 'ach-snake-ufos-5',
+    game_id: 'snake',
+    title: 'Patrulha Anti-OVNI',
+    description: 'Interceptou 5 Discos Voadores durante invasões alienígenas na arena.',
+    icon: '🛸',
+    category: 'snake',
+    criteria: 'snake_ufos_intercepted',
+    required_count: 5,
+    reward_xp: 165,
+    reward_coins: 70,
+  },
+  {
+    id: 'ach-snake-undefeated-win',
+    game_id: 'snake',
+    title: 'Intocável da Arena',
+    description: 'Venceu 3 partidas válidas em 1º lugar sem sofrer nenhuma morte.',
+    icon: '🛡️',
+    category: 'snake',
+    criteria: 'snake_undefeated_wins',
+    required_count: 3,
+    reward_xp: 190,
+    reward_coins: 80,
+  },
+  {
+    id: 'ach-snake-duel1v1-5',
+    game_id: 'snake',
+    title: 'Duelista Venenoso',
+    description: 'Venceu 5 partidas no modo Duelo 1×1 do IMPACTO - Snake.',
+    icon: '⚔️',
+    category: 'snake',
+    criteria: 'snake_duel1v1_wins',
     required_count: 5,
     reward_xp: 160,
-    reward_coins: 64,
+    reward_coins: 68,
   },
   {
     id: 'ach-snake-survivor',
     game_id: 'snake',
     title: 'Sobrevivente da Tempestade',
-    description: 'Venceu 3 partidas no modo Sobrevivência (Battle Royale).',
+    description: 'Venceu 5 partidas no modo Sobrevivência (Battle Royale).',
     icon: '🛡️',
     category: 'snake',
     criteria: 'snake_survivor_wins',
-    required_count: 3,
-    reward_xp: 210,
+    required_count: 5,
+    reward_xp: 200,
     reward_coins: 85,
   },
   {
     id: 'ach-snake-phoenix',
     game_id: 'snake',
     title: 'Renascido das Cinzas',
-    description: 'Sobreviveu a uma colisão fatal usando Fênix ou Segunda Chance.',
+    description: 'Sobreviveu a colisões fatais usando Fênix ou Segunda Chance 5 vezes.',
     icon: '🔥',
     category: 'snake',
     criteria: 'snake_phoenix_used',
-    required_count: 1,
+    required_count: 5,
     reward_xp: 95,
-    reward_coins: 38,
+    reward_coins: 40,
   },
   {
     id: 'ach-snake-regicide',
     game_id: 'snake',
     title: 'Regicídio na Arena',
-    description: 'Eliminou o líder coroado da arena 3 vezes.',
+    description: 'Eliminou o líder coroado da arena 10 vezes.',
     icon: '💎',
     category: 'snake',
     criteria: 'snake_regicides',
-    required_count: 3,
-    reward_xp: 180,
-    reward_coins: 72,
+    required_count: 10,
+    reward_xp: 175,
+    reward_coins: 75,
   },
 
   // ── Multi-Jogos (Cross-Game) ──────────────────────────────────────────────
@@ -1812,25 +2124,37 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     id: 'ach-cross-dual-master',
     game_id: 'global',
     title: 'Mente & Reflexo',
-    description: 'Completou pelo menos 3 partidas no Impacto - Quiz e 3 no IMPACTO - Snake.',
+    description: 'Completou pelo menos 8 partidas no Impacto - Quiz e 8 no IMPACTO - Snake.',
     icon: '🎮',
     category: 'cross_game',
     criteria: 'quiz_and_snake_total',
     required_count: 1,
-    reward_xp: 120,
-    reward_coins: 48,
+    reward_xp: 145,
+    reward_coins: 60,
   },
   {
     id: 'ach-cross-champion',
     game_id: 'global',
     title: 'Campeão Multi-Jogos',
-    description: 'Somou 8 vitórias combinadas entre Quiz e Snake (ao menos 1 vitória em cada jogo).',
+    description: 'Somou 15 vitórias combinadas entre Quiz e Snake (ao menos 1 vitória em cada jogo).',
     icon: '🌟',
     category: 'cross_game',
     criteria: 'cross_game_wins',
-    required_count: 8,
-    reward_xp: 280,
-    reward_coins: 115,
+    required_count: 15,
+    reward_xp: 320,
+    reward_coins: 135,
+  },
+  {
+    id: 'ach-cross-polymath-legend',
+    game_id: 'global',
+    title: 'Lenda Híbrida',
+    description: 'Somou 150 acertos no Impacto - Quiz e 150 abates no IMPACTO - Snake.',
+    icon: '🧬',
+    category: 'cross_game',
+    criteria: 'cross_game_elite',
+    required_count: 300,
+    reward_xp: 380,
+    reward_coins: 160,
   },
 ]
 
@@ -1873,7 +2197,17 @@ export interface AchievementPlayerMetrics {
   snakeSurvivorWins?: number
   snakePhoenixUsed?: number
   snakeRegicidesTotal?: number
+  snakeUndefeatedWins?: number
+  snakeDuel1v1Wins?: number
+  snakeButterfliesCaught?: number
+  snakeChambersOpened?: number
+  snakeUfosIntercepted?: number
+  snakeMysteryBoxesOpened?: number
+  snakeDistinctPowersCount?: number
   snakeAndQuizPlayedToday?: boolean
+  quizPerfectMatches?: number
+  quizHardWins?: number
+  quizBestMatchStreak?: number
 }
 
 export function inferPlayCatalogGameId(def: {
@@ -1964,8 +2298,28 @@ export function evaluateAchievementMetric(
     case 'snake_regicides':
     case 'snake_regicide':
       return metrics.snakeRegicidesTotal || 0
+    case 'snake_undefeated_wins':
+      return metrics.snakeUndefeatedWins || 0
+    case 'snake_duel1v1_wins':
+      return metrics.snakeDuel1v1Wins || 0
+    case 'snake_butterflies':
+      return metrics.snakeButterfliesCaught || 0
+    case 'snake_chambers_opened':
+      return metrics.snakeChambersOpened || 0
+    case 'snake_ufos_intercepted':
+      return metrics.snakeUfosIntercepted || 0
+    case 'snake_mystery_boxes':
+      return metrics.snakeMysteryBoxesOpened || 0
+    case 'snake_distinct_powers':
+      return metrics.snakeDistinctPowersCount || 0
+    case 'quiz_perfect_matches':
+      return metrics.quizPerfectMatches || 0
+    case 'quiz_hard_wins':
+      return metrics.quizHardWins || 0
+    case 'quiz_best_match_streak':
+      return metrics.quizBestMatchStreak || 0
     case 'quiz_and_snake_total':
-      return metrics.duelCompletedTotal >= 3 && (metrics.snakeMatchesPlayed || 0) >= 3 ? 1 : 0
+      return metrics.duelCompletedTotal >= 8 && (metrics.snakeMatchesPlayed || 0) >= 8 ? 1 : 0
     case 'quiz_and_snake_today':
       return metrics.snakeAndQuizPlayedToday ? 1 : 0
     case 'cross_game_wins': {
@@ -1974,6 +2328,8 @@ export function evaluateAchievementMetric(
       if (qWins >= 1 && sWins >= 1) return qWins + sWins
       return Math.min(4, Math.max(qWins, sWins))
     }
+    case 'cross_game_elite':
+      return Math.min(150, metrics.totalCorrect || 0) + Math.min(150, metrics.snakeEliminationsTotal || 0)
     case 'level':
       return metrics.level
     case 'xp':
@@ -2002,24 +2358,24 @@ export function evaluateAchievementMetric(
       return metrics.epicMissionsCompleted > 0 ? 1 : 0
     case 'ranking_position':
       return metrics.activeRankedPlayers >= 10 &&
-        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 3 &&
-        metrics.xp >= 300 &&
+        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 8 &&
+        metrics.xp >= 1000 &&
         metrics.rankingPosition !== null &&
         metrics.rankingPosition <= 10
         ? 1
         : 0
     case 'ranking_top3':
       return metrics.activeRankedPlayers >= 10 &&
-        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 5 &&
-        metrics.xp >= 600 &&
+        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 15 &&
+        metrics.xp >= 2500 &&
         metrics.rankingPosition !== null &&
         metrics.rankingPosition <= 3
         ? 1
         : 0
     case 'ranking_first':
       return metrics.activeRankedPlayers >= 10 &&
-        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 10 &&
-        metrics.xp >= 1200 &&
+        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 25 &&
+        metrics.xp >= 5000 &&
         metrics.rankingPosition === 1
         ? 1
         : 0
@@ -2036,7 +2392,94 @@ export function evaluateAchievementMetric(
   }
 }
 
-const PLAY_CATALOG_SEED_SIGNATURE = `${PLAY_MISSIONS_CATALOG.length}:${PLAY_ACHIEVEMENTS_CATALOG.length}:${PLAY_MISSIONS_CATALOG[PLAY_MISSIONS_CATALOG.length - 1]?.id || ''}:${PLAY_ACHIEVEMENTS_CATALOG[PLAY_ACHIEVEMENTS_CATALOG.length - 1]?.id || ''}`
+const ACHIEVEMENT_CHAIN_OVERRIDES: Record<string, { chainKey: string; rank: number }> = {
+  ranking_position: { chainKey: '__chain_ranking', rank: 1 },
+  ranking_top3: { chainKey: '__chain_ranking', rank: 2 },
+  ranking_first: { chainKey: '__chain_ranking', rank: 3 },
+  rare_item: { chainKey: '__chain_item_rarity', rank: 1 },
+  legendary_item: { chainKey: '__chain_item_rarity', rank: 2 },
+}
+
+/**
+ * Seleciona conquistas desbloqueáveis respeitando progressão sequencial em cadeia
+ * (máx. 1 degrau por trilha por avaliação) e limite por evento para entregar conquistas por vez.
+ */
+export function selectNextUnlockableAchievements<
+  T extends {
+    id: string
+    criteria: string
+    required_count?: number | null
+    reward_xp?: number | null
+  },
+>(
+  fullCatalogDefs: T[],
+  unlockedBeforeIds: Set<string>,
+  metrics: AchievementPlayerMetrics,
+  options?: { maxUnlock?: number; candidateFilter?: (def: T) => boolean }
+): T[] {
+  const maxUnlock =
+    typeof options?.maxUnlock === 'number' && Number.isFinite(options.maxUnlock)
+      ? Math.max(1, Math.floor(options.maxUnlock))
+      : Infinity
+
+  const chains = new Map<string, T[]>()
+  for (const def of fullCatalogDefs) {
+    const override = ACHIEVEMENT_CHAIN_OVERRIDES[def.criteria]
+    const chainKey = override ? override.chainKey : String(def.criteria || def.id)
+    const list = chains.get(chainKey) || []
+    list.push(def)
+    chains.set(chainKey, list)
+  }
+
+  const prerequisiteById = new Map<string, string>()
+  const catalogOrder = new Map(fullCatalogDefs.map((d, idx) => [d.id, idx]))
+
+  for (const [, list] of chains) {
+    if (list.length <= 1) continue
+    const sorted = [...list].sort((a, b) => {
+      const ovA = ACHIEVEMENT_CHAIN_OVERRIDES[a.criteria]?.rank
+      const ovB = ACHIEVEMENT_CHAIN_OVERRIDES[b.criteria]?.rank
+      if (ovA !== undefined && ovB !== undefined && ovA !== ovB) return ovA - ovB
+      const reqDiff = Number(a.required_count || 1) - Number(b.required_count || 1)
+      if (reqDiff !== 0) return reqDiff
+      return (catalogOrder.get(a.id) ?? 9999) - (catalogOrder.get(b.id) ?? 9999)
+    })
+    for (let i = 1; i < sorted.length; i++) {
+      prerequisiteById.set(sorted[i].id, sorted[i - 1].id)
+    }
+  }
+
+  const eligible: T[] = []
+  for (const def of fullCatalogDefs) {
+    if (unlockedBeforeIds.has(def.id)) continue
+    if (options?.candidateFilter && !options.candidateFilter(def)) continue
+    const prereqId = prerequisiteById.get(def.id)
+    if (prereqId && !unlockedBeforeIds.has(prereqId)) continue
+    const cur = evaluateAchievementMetric(def.criteria, metrics)
+    if (cur >= Math.max(1, Number(def.required_count || 1))) {
+      eligible.push(def)
+    }
+  }
+
+  eligible.sort((a, b) => {
+    const aLogin = a.criteria === 'login' ? 0 : 1
+    const bLogin = b.criteria === 'login' ? 0 : 1
+    if (aLogin !== bLogin) return aLogin - bLogin
+
+    const aFoundational = Math.max(1, Number(a.required_count || 1)) === 1 ? 0 : 1
+    const bFoundational = Math.max(1, Number(b.required_count || 1)) === 1 ? 0 : 1
+    if (aFoundational !== bFoundational) return aFoundational - bFoundational
+
+    const xpDiff = Number(a.reward_xp || 0) - Number(b.reward_xp || 0)
+    if (xpDiff !== 0) return xpDiff
+
+    return (catalogOrder.get(a.id) ?? 9999) - (catalogOrder.get(b.id) ?? 9999)
+  })
+
+  return eligible.slice(0, maxUnlock)
+}
+
+const PLAY_CATALOG_SEED_SIGNATURE = `v4-missions-94:${PLAY_MISSIONS_CATALOG.length}:${PLAY_ACHIEVEMENTS_CATALOG.length}:${PLAY_MISSIONS_CATALOG[PLAY_MISSIONS_CATALOG.length - 1]?.id || ''}:${PLAY_ACHIEVEMENTS_CATALOG[PLAY_ACHIEVEMENTS_CATALOG.length - 1]?.id || ''}`
 
 export interface MissionEvaluationCounters {
   soloToday: number
@@ -2047,6 +2490,7 @@ export interface MissionEvaluationCounters {
   quizPerfectToday: number
   quizDistinctThemesToday: number
   quizBestStreakToday?: number
+  quizHardMatchToday?: number
   snakeMatchesToday: number
   snakeWinsToday: number
   snakePodiumsToday?: number
@@ -2054,6 +2498,9 @@ export interface MissionEvaluationCounters {
   snakeBestMassToday: number
   snakePowersToday: number
   snakeGemsToday: number
+  snakeMegaCoresToday?: number
+  snakeBoxesToday?: number
+  snakeButterfliesToday?: number
   soloWeek: number
   challengeWeek: number
   realtimeWeek: number
@@ -2061,9 +2508,11 @@ export interface MissionEvaluationCounters {
   quizWinsWeek: number
   quizPerfectWeek: number
   quizDistinctThemesWeek: number
+  quizHardWinsWeek?: number
   snakeMatchesWeek: number
   snakeWinsWeek: number
   snakePodiumsWeek?: number
+  snakeUndefeatedWinsWeek?: number
   snakeKillsWeek: number
   snakeGemsWeek: number
   snakePowersWeek: number
@@ -2077,12 +2526,15 @@ export interface MissionEvaluationCounters {
   quizRealtimeTotal: number
   quizWinsTotal: number
   quizPerfectTotal: number
+  quizHardWinsTotal?: number
   snakeMatchesTotal: number
   snakeWinsTotal: number
   snakeMaxMassBest: number
   snakeKillsTotal: number
   snakeSurvivorWins: number
   snakeRegicidesTotal: number
+  snakeChambersTotal?: number
+  snakeUndefeatedWinsTotal?: number
 }
 
 export function isValidCompletedSnakeMatch(sm: any): boolean {
@@ -2126,6 +2578,8 @@ export function computeExpectedMissionCount(
         return c.quizDistinctThemesToday
       case 'quiz_best_streak_today':
         return c.quizBestStreakToday ?? 0
+      case 'quiz_hard_match_today':
+        return c.quizHardMatchToday ?? 0
       case 'snake_match_completed':
         return c.snakeMatchesToday
       case 'snake_win':
@@ -2140,12 +2594,20 @@ export function computeExpectedMissionCount(
         return c.snakePowersToday
       case 'snake_gems_eaten':
         return c.snakeGemsToday
+      case 'snake_mega_cores':
+        return c.snakeMegaCoresToday ?? 0
+      case 'snake_mystery_boxes':
+        return c.snakeBoxesToday ?? 0
+      case 'snake_butterflies':
+        return c.snakeButterfliesToday ?? 0
       case 'quiz_and_snake_today': {
         const quizToday = c.soloToday + c.challengeToday + c.realtimeToday
         return Math.min(halfCap, quizToday) + Math.min(halfCap, c.snakeMatchesToday)
       }
       case 'quiz_and_snake_precision_today':
         return Math.min(halfCap, c.quizCorrectToday) + Math.min(halfCap, c.snakeKillsToday)
+      case 'quiz_win_and_snake_podium_today':
+        return Math.min(halfCap, c.quizWinsToday) + Math.min(halfCap, c.snakePodiumsToday ?? 0)
       default:
         return null
     }
@@ -2166,6 +2628,8 @@ export function computeExpectedMissionCount(
         return c.quizCorrectWeek
       case 'quiz_win':
         return c.quizWinsWeek
+      case 'quiz_hard_win':
+        return c.quizHardWinsWeek ?? 0
       case 'quiz_perfect_match':
         return c.quizPerfectWeek
       case 'quiz_distinct_themes_week':
@@ -2176,6 +2640,8 @@ export function computeExpectedMissionCount(
         return c.snakeWinsWeek
       case 'snake_podium':
         return c.snakePodiumsWeek ?? 0
+      case 'snake_undefeated_win':
+        return c.snakeUndefeatedWinsWeek ?? 0
       case 'snake_elimination':
         return c.snakeKillsWeek
       case 'snake_gems_eaten':
@@ -2214,6 +2680,8 @@ export function computeExpectedMissionCount(
         return c.quizChallengeTotal + c.quizRealtimeTotal
       case 'quiz_win':
         return c.quizWinsTotal
+      case 'quiz_hard_win':
+        return c.quizHardWinsTotal ?? 0
       case 'quiz_perfect_match':
         return c.quizPerfectTotal
       case 'snake_max_mass':
@@ -2225,6 +2693,10 @@ export function computeExpectedMissionCount(
       case 'snake_regicide':
       case 'snake_regicides':
         return c.snakeRegicidesTotal
+      case 'snake_chambers_opened':
+        return c.snakeChambersTotal ?? 0
+      case 'snake_undefeated_win':
+        return c.snakeUndefeatedWinsTotal ?? 0
       case 'snake_match_completed':
         return c.snakeMatchesTotal
       case 'snake_win':
@@ -2436,6 +2908,7 @@ export async function syncAndEvaluateAchievements(
     readOnly?: boolean
     achievementMultipliers?: { xpMultiplier: number; coinsMultiplier: number }
     prefetchedProfile?: any
+    maxUnlock?: number
   }
 ) {
   await ensurePlayCatalogSeeded(sb)
@@ -2486,7 +2959,7 @@ export async function syncAndEvaluateAchievements(
     sb
       .from('play_duels')
       .select(
-        'id, mode, status, theme, challenger_id, challenged_id, winner_id, question_count, challenger_score, challenged_score, challenger_detailed_score, challenged_detailed_score, challenger_answer_data, challenged_answer_data, completed_at, created_at'
+        'id, mode, status, theme, difficulty, challenger_id, challenged_id, winner_id, question_count, challenger_score, challenged_score, challenger_detailed_score, challenged_detailed_score, challenger_answer_data, challenged_answer_data, completed_at, created_at'
       )
       .or(`challenger_id.eq."${playerId}",challenged_id.eq."${playerId}"`)
       .eq('status', 'completed')
@@ -2522,7 +2995,7 @@ export async function syncAndEvaluateAchievements(
     sb
       .from('play_snake_match_players')
       .select(
-        'mode, final_rank, is_winner, final_score, max_mass, eliminations, regicides, deaths, bonus_gems_eaten, mega_cores_eaten, powers_used_count, duration_seconds, joined_at'
+        'mode, final_rank, is_winner, final_score, max_mass, eliminations, regicides, deaths, bonus_gems_eaten, mega_cores_eaten, powers_used_count, powers_used, duration_seconds, joined_at'
       )
       .eq('player_id', playerId)
       .order('joined_at', { ascending: false })
@@ -2567,7 +3040,7 @@ export async function syncAndEvaluateAchievements(
     liveRoomIds.length > 0
       ? sb
           .from('play_live_rooms')
-          .select('id, status, mode, theme, total_questions, created_at')
+          .select('id, status, mode, theme, difficulty, total_questions, created_at')
           .in('id', liveRoomIds)
           .eq('status', 'finished')
       : Promise.resolve({ data: [] as any[] }),
@@ -2670,7 +3143,7 @@ export async function syncAndEvaluateAchievements(
   const weekendStudyCount = weekendStudyDates.size
 
   const distinctThemesCorrect = Object.keys(correctByTheme).filter(
-    k => k !== 'aleatorio' && k !== 'simulados' && correctByTheme[k] >= 3
+    k => k !== 'aleatorio' && k !== 'simulados' && correctByTheme[k] >= 5
   ).length
 
   const computeMaxAnswerStreak = (ansArr: any[]): number => {
@@ -2703,6 +3176,10 @@ export async function syncAndEvaluateAchievements(
   let quizPerfectToday = 0
   let quizPerfectWeek = 0
   let quizBestStreakToday = 0
+  let quizBestMatchStreakTotal = 0
+  let quizHardWinsTotal = 0
+  let quizHardWinsWeek = 0
+  let quizHardMatchToday = 0
 
   for (const d of realCompletedDuels) {
     const isSolo = d.mode === 'solo'
@@ -2727,6 +3204,13 @@ export async function syncAndEvaluateAchievements(
         : []
     const qCount = Math.max(0, Number(d.question_count || 0))
     const isPerfect = qCount >= 5 && sideCorrect >= qCount
+    const isHardMatchPassing =
+      String(d.difficulty || '').toLowerCase() === 'hard' &&
+      qCount >= 5 &&
+      sideCorrect >= Math.ceil(qCount * 0.5)
+    const matchStreakAll =
+      sideAnswers.length > 0 ? computeMaxAnswerStreak(sideAnswers) : isPerfect ? qCount : 0
+    quizBestMatchStreakTotal = Math.max(quizBestMatchStreakTotal, matchStreakAll)
 
     let wonChallenge = false
     if (isChallenge) {
@@ -2737,7 +3221,10 @@ export async function syncAndEvaluateAchievements(
         const oppDet = Number(isSideChallenger ? d.challenged_detailed_score ?? d.challenged_score ?? 0 : d.challenger_detailed_score ?? d.challenger_score ?? 0)
         wonChallenge = myDet > oppDet
       }
-      if (wonChallenge) challengeWinsTotal++
+      if (wonChallenge) {
+        challengeWinsTotal++
+        if (String(d.difficulty || '').toLowerCase() === 'hard') quizHardWinsTotal++
+      }
     }
     if (isPerfect) quizPerfectTotal++
     matchCorrectTotal += sideCorrect
@@ -2750,7 +3237,10 @@ export async function syncAndEvaluateAchievements(
         activeWeekDateKeys.add(dDay)
         if (isSolo) soloWeek++
         if (isChallenge) challengeWeek++
-        if (wonChallenge) quizWinsWeek++
+        if (wonChallenge) {
+          quizWinsWeek++
+          if (String(d.difficulty || '').toLowerCase() === 'hard') quizHardWinsWeek++
+        }
         if (isPerfect) quizPerfectWeek++
         matchCorrectWeek += sideCorrect
         if (dTheme && dTheme !== 'aleatorio' && dTheme !== 'simulados' && sideCorrect > 0) {
@@ -2762,6 +3252,7 @@ export async function syncAndEvaluateAchievements(
         if (isChallenge) challengeToday++
         if (wonChallenge) quizWinsToday++
         if (isPerfect) quizPerfectToday++
+        if (isHardMatchPassing) quizHardMatchToday++
         matchCorrectToday += sideCorrect
         const matchStreak =
           sideAnswers.length > 0 ? computeMaxAnswerStreak(sideAnswers) : isPerfect ? qCount : 0
@@ -2798,6 +3289,9 @@ export async function syncAndEvaluateAchievements(
     const totalRoomQuestions = Math.max(0, Number(room.total_questions || 0))
     const isPerfectRoom = !hasForfeit && totalRoomQuestions >= 5 && roomCorrect >= totalRoomQuestions
     if (isPerfectRoom) quizPerfectTotal++
+    const roomStreakAll =
+      ansArr.length > 0 ? computeMaxAnswerStreak(ansArr) : isPerfectRoom ? totalRoomQuestions : 0
+    quizBestMatchStreakTotal = Math.max(quizBestMatchStreakTotal, roomStreakAll)
 
     const roomParticipants = liveRoomPlayersMap.get(rId) || []
     let wonRoom = false
@@ -2813,17 +3307,26 @@ export async function syncAndEvaluateAchievements(
       if (topDetailed > 0 && topPlayers.length === 1 && String(topPlayers[0].player_id) === String(playerId)) {
         wonRoom = true
         liveRoomWinsTotal++
+        if (String(room.difficulty || '').toLowerCase() === 'hard') quizHardWinsTotal++
       }
     }
 
     const rTheme = String(room.theme || '').toLowerCase()
+    const isHardRoomPassing =
+      !hasForfeit &&
+      String(room.difficulty || '').toLowerCase() === 'hard' &&
+      totalRoomQuestions >= 5 &&
+      roomCorrect >= Math.ceil(totalRoomQuestions * 0.5)
     if (room.created_at) {
       const rDay = getPeriodKey('daily', room.created_at)
       const rWeek = getPeriodKey('weekly', room.created_at)
       if (rWeek === weekKey) {
         activeWeekDateKeys.add(rDay)
         realtimeWeek++
-        if (wonRoom) quizWinsWeek++
+        if (wonRoom) {
+          quizWinsWeek++
+          if (String(room.difficulty || '').toLowerCase() === 'hard') quizHardWinsWeek++
+        }
         if (isPerfectRoom) quizPerfectWeek++
         matchCorrectWeek += roomCorrect
         if (rTheme && rTheme !== 'aleatorio' && rTheme !== 'simulados' && roomCorrect > 0) {
@@ -2834,6 +3337,7 @@ export async function syncAndEvaluateAchievements(
         realtimeToday++
         if (wonRoom) quizWinsToday++
         if (isPerfectRoom) quizPerfectToday++
+        if (isHardRoomPassing) quizHardMatchToday++
         matchCorrectToday += roomCorrect
         const roomStreak =
           ansArr.length > 0 ? computeMaxAnswerStreak(ansArr) : isPerfectRoom ? totalRoomQuestions : 0
@@ -2902,10 +3406,15 @@ export async function syncAndEvaluateAchievements(
   let snakePowersWeek = 0
   let snakeGemsToday = 0
   let snakeGemsWeek = 0
+  let snakeMegaCoresToday = 0
   let snakeMegaCoresWeek = 0
+  let snakeUndefeatedWinsWeek = 0
   let snakeSurvivorWinsFromMatches = 0
+  let snakeDuel1v1WinsFromMatches = 0
+  let snakeUndefeatedWinsFromMatches = 0
   let snakeRegicidesFromMatches = 0
   let validSnakeMatchesFromList = 0
+  const snakePowersSeenFromMatches = new Set<string>()
 
   for (const sm of snakeMatchesList) {
     const isCompletedSnake = isValidCompletedSnakeMatch(sm)
@@ -2913,6 +3422,15 @@ export async function syncAndEvaluateAchievements(
       isCompletedSnake && !sm?.early_exit && (Boolean(sm?.is_winner) || (Number(sm?.final_rank || 99) > 0 && Number(sm?.final_rank || 99) <= 3))
     if (isCompletedSnake) validSnakeMatchesFromList++
     if (sm?.is_winner && sm?.mode === 'sobrevivencia') snakeSurvivorWinsFromMatches++
+    if (sm?.is_winner && sm?.mode === 'duelo_1v1') snakeDuel1v1WinsFromMatches++
+    if (isCompletedSnake && sm?.is_winner && Number(sm?.deaths || 0) === 0) {
+      snakeUndefeatedWinsFromMatches++
+    }
+    if (Array.isArray(sm?.powers_used)) {
+      for (const p of sm.powers_used) {
+        if (p) snakePowersSeenFromMatches.add(String(p))
+      }
+    }
     snakeRegicidesFromMatches += Number(sm?.regicides || 0)
 
     const ts = sm?.joined_at || sm?.finished_at
@@ -2930,6 +3448,7 @@ export async function syncAndEvaluateAchievements(
         snakeBestMassToday = Math.max(snakeBestMassToday, Number(sm.max_mass || 0))
         snakePowersToday += Number(sm.powers_used_count || 0)
         snakeGemsToday += Number(sm.bonus_gems_eaten || 0)
+        snakeMegaCoresToday += Number(sm.mega_cores_eaten || 0)
       }
     }
     if (sWeek === weekKey) {
@@ -2938,6 +3457,9 @@ export async function syncAndEvaluateAchievements(
         activeWeekDateKeys.add(sDay)
       }
       if (sm.is_winner) snakeWinsWeek++
+      if (isCompletedSnake && sm?.is_winner && Number(sm?.deaths || 0) === 0) {
+        snakeUndefeatedWinsWeek++
+      }
       if (isPodiumSnake) snakePodiumsWeek++
       if (countsShortActivity) {
         snakeKillsWeek += Number(sm.eliminations || 0)
@@ -2959,6 +3481,16 @@ export async function syncAndEvaluateAchievements(
   const snakeMegaCoresEaten = Number(activeSnakeRow?.mega_cores_eaten || 0)
   const snakeExtra = activeSnakeRow?.extra_stats || {}
   const snakeSurvivorWins = Math.max(Number(snakeExtra.survivorWins || 0), snakeSurvivorWinsFromMatches)
+  const snakeDuel1v1Wins = Math.max(Number(snakeExtra.duel1v1Wins || 0), snakeDuel1v1WinsFromMatches)
+  const snakeUndefeatedWins = Math.max(Number(snakeExtra.undefeatedWins || 0), snakeUndefeatedWinsFromMatches)
+  const snakeButterfliesCaught = Number(snakeExtra.butterfliesCaughtTotal || 0)
+  const snakeChambersOpened = Number(snakeExtra.chambersOpenedTotal || 0)
+  const snakeUfosIntercepted = Number(snakeExtra.ufosInterceptedTotal || 0)
+  const snakeMysteryBoxesOpened = Number(snakeExtra.mysteryBoxesOpenedTotal || 0)
+  const extraDistinctPowers = Array.isArray(snakeExtra.distinctPowersUsed)
+    ? snakeExtra.distinctPowersUsed.map(String)
+    : []
+  const snakeDistinctPowersCount = new Set([...extraDistinctPowers, ...snakePowersSeenFromMatches]).size
   const snakePhoenixUsed = Number(snakeExtra.phoenixOrSecondChanceUsed || 0)
   const snakeRegicidesTotal = Math.max(Number(snakeExtra.regicidesTotal || 0), snakeRegicidesFromMatches)
   const playedQuizToday = soloToday + challengeToday + realtimeToday > 0 || histCorrectToday > 0
@@ -2998,6 +3530,15 @@ export async function syncAndEvaluateAchievements(
     ? profile.equipped_sticker_urls.length
     : 0
 
+  const snakeDailyExtra =
+    snakeExtra.dailyMissionStats &&
+    typeof snakeExtra.dailyMissionStats === 'object' &&
+    snakeExtra.dailyMissionStats.dateKey === todayKey
+      ? snakeExtra.dailyMissionStats
+      : null
+  const snakeBoxesToday = Number(snakeDailyExtra?.mysteryBoxes || 0)
+  const snakeButterfliesToday = Number(snakeDailyExtra?.butterflies || 0)
+
   const missionCounters: MissionEvaluationCounters = {
     soloToday,
     challengeToday,
@@ -3007,6 +3548,7 @@ export async function syncAndEvaluateAchievements(
     quizPerfectToday,
     quizDistinctThemesToday,
     quizBestStreakToday,
+    quizHardMatchToday,
     snakeMatchesToday,
     snakeWinsToday,
     snakePodiumsToday,
@@ -3014,6 +3556,9 @@ export async function syncAndEvaluateAchievements(
     snakeBestMassToday,
     snakePowersToday,
     snakeGemsToday,
+    snakeMegaCoresToday,
+    snakeBoxesToday,
+    snakeButterfliesToday,
     soloWeek,
     challengeWeek,
     realtimeWeek,
@@ -3021,9 +3566,11 @@ export async function syncAndEvaluateAchievements(
     quizWinsWeek,
     quizPerfectWeek,
     quizDistinctThemesWeek,
+    quizHardWinsWeek,
     snakeMatchesWeek,
     snakeWinsWeek,
     snakePodiumsWeek,
+    snakeUndefeatedWinsWeek,
     snakeKillsWeek,
     snakeGemsWeek,
     snakePowersWeek,
@@ -3037,12 +3584,15 @@ export async function syncAndEvaluateAchievements(
     quizRealtimeTotal: duelRealtimeCompleted,
     quizWinsTotal,
     quizPerfectTotal,
+    quizHardWinsTotal,
     snakeMatchesTotal: snakeMatchesPlayed,
     snakeWinsTotal: snakeWins,
     snakeMaxMassBest,
     snakeKillsTotal: snakeEliminationsTotal,
     snakeSurvivorWins,
     snakeRegicidesTotal,
+    snakeChambersTotal: snakeChambersOpened,
+    snakeUndefeatedWinsTotal: snakeUndefeatedWins,
   }
 
   const rotatedActiveMissionIds = getActiveMissionIdSetForPeriod(missionsCatalog || [], {
@@ -3115,12 +3665,7 @@ export async function syncAndEvaluateAchievements(
   const missionById = new Map<string, any>()
   for (const m of missionsCatalog || []) missionById.set(m.id, m)
 
-  const completedMissionsList = effectiveStudentMissions.filter((sm: any) => {
-    if (sm.claimed_at) return true
-    const mDef = missionById.get(sm.mission_id)
-    const target = mDef ? Math.max(1, Number(mDef.target_count || 1)) : 1
-    return Boolean(sm.completed_at) && Number(sm.current_count || 0) >= target
-  })
+  const completedMissionsList = effectiveStudentMissions.filter((sm: any) => Boolean(sm.claimed_at))
   const epicMissionsCompleted = completedMissionsList.filter(
     (sm: any) => missionById.get(sm.mission_id)?.type === 'epic'
   ).length
@@ -3184,7 +3729,17 @@ export async function syncAndEvaluateAchievements(
     snakeSurvivorWins,
     snakePhoenixUsed,
     snakeRegicidesTotal,
+    snakeUndefeatedWins,
+    snakeDuel1v1Wins,
+    snakeButterfliesCaught,
+    snakeChambersOpened,
+    snakeUfosIntercepted,
+    snakeMysteryBoxesOpened,
+    snakeDistinctPowersCount,
     snakeAndQuizPlayedToday,
+    quizPerfectMatches: quizPerfectTotal,
+    quizHardWins: quizHardWinsTotal,
+    quizBestMatchStreak: quizBestMatchStreakTotal,
   }
 
   const nonSupremeDefs = catalogDefs.filter(d => d.criteria !== 'all_achievements')
@@ -3194,23 +3749,30 @@ export async function syncAndEvaluateAchievements(
   const nowIso = new Date().toISOString()
 
   if (!options?.readOnly && profile) {
-    for (const def of nonSupremeDefs) {
-      if (unlockedMap.has(def.id)) continue
-      const cur = evaluateAchievementMetric(def.criteria, baseMetrics)
-      if (cur >= (def.required_count || 1)) {
-        unlockedMap.set(def.id, nowIso)
-        pendingToInsert.push({ player_id: playerId, achievement_id: def.id, unlocked_at: nowIso })
-      }
+    const unlockedBeforePass = new Set<string>(unlockedMap.keys())
+    const maxUnlock =
+      typeof options?.maxUnlock === 'number' && Number.isFinite(options.maxUnlock)
+        ? Math.max(1, Math.floor(options.maxUnlock))
+        : 2
+
+    const chosenNonSupreme = selectNextUnlockableAchievements(nonSupremeDefs, unlockedBeforePass, baseMetrics, {
+      maxUnlock,
+    })
+    for (const def of chosenNonSupreme) {
+      unlockedMap.set(def.id, nowIso)
+      pendingToInsert.push({ player_id: playerId, achievement_id: def.id, unlocked_at: nowIso })
     }
 
     baseMetrics.unlockedNonSupremeCount = Array.from(unlockedMap.keys()).filter(
       id => !supremeDefs.some(s => s.id === id)
     ).length
 
-    for (const def of supremeDefs) {
-      if (unlockedMap.has(def.id)) continue
-      const cur = evaluateAchievementMetric(def.criteria, baseMetrics)
-      if (cur >= (def.required_count || 1)) {
+    const remainingBudget = maxUnlock - chosenNonSupreme.length
+    if (remainingBudget > 0) {
+      const chosenSupreme = selectNextUnlockableAchievements(supremeDefs, unlockedBeforePass, baseMetrics, {
+        maxUnlock: remainingBudget,
+      })
+      for (const def of chosenSupreme) {
         unlockedMap.set(def.id, nowIso)
         pendingToInsert.push({ player_id: playerId, achievement_id: def.id, unlocked_at: nowIso })
       }
@@ -3326,6 +3888,7 @@ export async function evaluateLightweightProgressAchievements(
   options?: {
     achievementMultipliers?: { xpMultiplier: number; coinsMultiplier: number }
     prefetchedProfile?: any
+    maxUnlock?: number
   }
 ) {
   await ensurePlayCatalogSeeded(sb)
@@ -3427,12 +3990,7 @@ export async function evaluateLightweightProgressAchievements(
   const missionById = new Map<string, any>()
   for (const m of missionsCatalog) missionById.set(m.id, m)
 
-  const completedMissionsList = (studentMissions || []).filter((sm: any) => {
-    if (sm.claimed_at) return true
-    const mDef = missionById.get(sm.mission_id)
-    const target = mDef ? Math.max(1, Number(mDef.target_count || 1)) : 1
-    return Boolean(sm.completed_at) && Number(sm.current_count || 0) >= target
-  })
+  const completedMissionsList = (studentMissions || []).filter((sm: any) => Boolean(sm.claimed_at))
   const epicMissionsCompleted = completedMissionsList.filter(
     (sm: any) => missionById.get(sm.mission_id)?.type === 'epic'
   ).length
@@ -3488,21 +4046,30 @@ export async function evaluateLightweightProgressAchievements(
 
   const nowIso = new Date().toISOString()
   const pendingToInsert: Array<{ player_id: string; achievement_id: string; unlocked_at: string }> = []
+  const unlockedBeforePass = new Set<string>(unlockedMap.keys())
+  const maxUnlock =
+    typeof options?.maxUnlock === 'number' && Number.isFinite(options.maxUnlock)
+      ? Math.max(1, Math.floor(options.maxUnlock))
+      : 2
 
-  for (const def of candidateDefs) {
-    const cur = evaluateAchievementMetric(def.criteria, metrics)
-    if (cur >= (def.required_count || 1)) {
-      unlockedMap.set(def.id, nowIso)
-      pendingToInsert.push({ player_id: playerId, achievement_id: def.id, unlocked_at: nowIso })
-    }
+  const chosenNonSupreme = selectNextUnlockableAchievements(catalogDefs, unlockedBeforePass, metrics, {
+    maxUnlock,
+    candidateFilter: d => LIGHTWEIGHT_PROGRESS_CRITERIA.has(d.criteria),
+  })
+  for (const def of chosenNonSupreme) {
+    unlockedMap.set(def.id, nowIso)
+    pendingToInsert.push({ player_id: playerId, achievement_id: def.id, unlocked_at: nowIso })
   }
 
   const allSupremeIds = new Set(catalogDefs.filter(d => d.criteria === 'all_achievements').map(d => d.id))
   metrics.unlockedNonSupremeCount = Array.from(unlockedMap.keys()).filter(id => !allSupremeIds.has(id)).length
 
-  for (const def of supremeDefs) {
-    const cur = evaluateAchievementMetric(def.criteria, metrics)
-    if (cur >= (def.required_count || 1)) {
+  const remainingBudget = maxUnlock - chosenNonSupreme.length
+  if (remainingBudget > 0) {
+    const chosenSupreme = selectNextUnlockableAchievements(supremeDefs, unlockedBeforePass, metrics, {
+      maxUnlock: remainingBudget,
+    })
+    for (const def of chosenSupreme) {
       unlockedMap.set(def.id, nowIso)
       pendingToInsert.push({ player_id: playerId, achievement_id: def.id, unlocked_at: nowIso })
     }

@@ -29,6 +29,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api/apiClient'
+import { useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { PlayPaginationBar } from '@/components/impacto-play/PlayPaginationBar'
@@ -374,6 +375,10 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   useEffect(() => {
     void loadHistory()
   }, [loadHistory])
+
+  useImpactoPlayRefresh(() => {
+    void loadHistory({ silent: true })
+  })
 
   useEffect(() => {
     setCurrentPage(1)
