@@ -32,6 +32,7 @@ export interface SidebarTelemetryData {
   } | null
   openRoomsCount: number
   openSnakeRoomsCount?: number
+  openGeoGuessRoomsCount?: number
   pendingDuelsCount: number
   claimableMissionsCount: number
   claimableSnakeMissionsCount?: number

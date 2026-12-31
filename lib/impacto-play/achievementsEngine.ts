@@ -1,8 +1,9 @@
 import { calculateLevel, getPeriodKey } from './rewards'
-import { applyRewardMultiplier, getEffectiveRewardMultipliers } from './playConfig'
+import { applyRewardMultiplier, getEffectiveMissionTarget, getEffectiveRewardMultipliers } from './playConfig'
+import { evaluateGeoCareerProgress, type GeoCareerProgressionConfig } from './geoguess/types'
 import { isSyntheticLiveRoomDuelRow } from './unifiedHistory'
 
-export type PlayCatalogGameId = 'global' | 'quiz' | 'snake'
+export type PlayCatalogGameId = 'global' | 'quiz' | 'snake' | 'geoguess'
 export type MissionDifficultyTier = 'easy' | 'medium' | 'hard' | 'epic'
 
 export interface PlayMissionSeed {
@@ -31,6 +32,7 @@ export interface PlayAchievementSeed {
     | 'materias'
     | 'duelos'
     | 'snake'
+    | 'geoguess'
     | 'cross_game'
     | 'xp'
     | 'nivel'
@@ -774,6 +776,352 @@ export const PLAY_MISSIONS_CATALOG: PlayMissionSeed[] = [
     target_count: 40,
     reward_xp: 720,
     reward_coins: 290,
+  },
+
+  // ── Impacto - Geo: Diárias (Pool rotativo: 2 ativas por dia = 1 Expedição + 1 Precisão) ──
+  {
+    id: 'daily-geo-matches-2',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_expedition',
+    difficulty_tier: 'medium',
+    title: 'Embarque Diário',
+    description: 'Conclua 3 expedições válidas no Impacto - Geo hoje.',
+    criteria: 'geoguess_match_completed',
+    target_count: 3,
+    reward_xp: 75,
+    reward_coins: 30,
+  },
+  {
+    id: 'daily-geo-daily-1',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_expedition',
+    difficulty_tier: 'medium',
+    title: 'Desafio do Planeta',
+    description: 'Conclua o Desafio Diário do Impacto - Geo hoje (mín. 60% de precisão).',
+    criteria: 'geoguess_daily_match',
+    target_count: 1,
+    reward_xp: 85,
+    reward_coins: 34,
+  },
+  {
+    id: 'daily-geo-brazil-2',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_expedition',
+    difficulty_tier: 'medium',
+    title: 'Rota Brasileira',
+    description: 'Conclua 2 expedições válidas no modo Mapa do Brasil hoje.',
+    criteria: 'geoguess_brazil_match',
+    target_count: 2,
+    reward_xp: 80,
+    reward_coins: 32,
+  },
+  {
+    id: 'daily-geo-challenge-2',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_expedition',
+    difficulty_tier: 'medium',
+    title: 'Curador de Desafios',
+    description: 'Complete 2 Desafios Temáticos no Impacto - Geo hoje.',
+    criteria: 'geoguess_challenge_match',
+    target_count: 2,
+    reward_xp: 85,
+    reward_coins: 34,
+  },
+  {
+    id: 'daily-geo-countries-4',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_precision',
+    difficulty_tier: 'hard',
+    title: 'Caçador de Fronteiras',
+    description: 'Acerte o país em 8 rodadas do Impacto - Geo hoje.',
+    criteria: 'geoguess_country_hit',
+    target_count: 8,
+    reward_xp: 95,
+    reward_coins: 38,
+  },
+  {
+    id: 'daily-geo-cities-3',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_precision',
+    difficulty_tier: 'hard',
+    title: 'Olhar Urbano',
+    description: 'Acerte a cidade em 3 rodadas do Impacto - Geo hoje.',
+    criteria: 'geoguess_city_hit',
+    target_count: 3,
+    reward_xp: 105,
+    reward_coins: 42,
+  },
+  {
+    id: 'daily-geo-perfect-2',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_precision',
+    difficulty_tier: 'hard',
+    title: 'Duplo Perfect',
+    description: 'Conquiste 2 palpites PERFECT GUESS no Impacto - Geo hoje.',
+    criteria: 'geoguess_perfect_guess',
+    target_count: 2,
+    reward_xp: 110,
+    reward_coins: 44,
+  },
+  {
+    id: 'daily-geo-hardcore-1',
+    type: 'daily',
+    game_id: 'geoguess',
+    slot_group: 'daily_geo_precision',
+    difficulty_tier: 'hard',
+    title: 'Sem Fronteiras Hoje',
+    description: 'Conclua 1 expedição em modo Hardcore (Sem Fronteiras, Cartógrafo Cego, Relâmpago, Zoom, etc.) hoje.',
+    criteria: 'geoguess_hardcore_match',
+    target_count: 1,
+    reward_xp: 100,
+    reward_coins: 40,
+  },
+
+  // ── Impacto - Geo: Semanais (Pool rotativo: 2 ativas por semana = 1 Volume + 1 Maestria) ──
+  {
+    id: 'weekly-geo-matches-15',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_volume',
+    difficulty_tier: 'medium',
+    title: 'Volta ao Mundo Semanal',
+    description: 'Complete 15 expedições válidas no Impacto - Geo esta semana.',
+    criteria: 'geoguess_match_completed',
+    target_count: 15,
+    reward_xp: 250,
+    reward_coins: 100,
+  },
+  {
+    id: 'weekly-geo-brazil-3',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_volume',
+    difficulty_tier: 'medium',
+    title: 'Expedição Brasil',
+    description: 'Complete 6 partidas válidas no modo Mapa do Brasil esta semana.',
+    criteria: 'geoguess_brazil_match',
+    target_count: 6,
+    reward_xp: 240,
+    reward_coins: 96,
+  },
+  {
+    id: 'weekly-geo-countries-25',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_volume',
+    difficulty_tier: 'hard',
+    title: 'Carimbador da Semana',
+    description: 'Acerte o país em 25 rodadas do Impacto - Geo esta semana.',
+    criteria: 'geoguess_country_hit',
+    target_count: 25,
+    reward_xp: 260,
+    reward_coins: 105,
+  },
+  {
+    id: 'weekly-geo-challenge-8',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_volume',
+    difficulty_tier: 'hard',
+    title: 'Maratona de Desafios',
+    description: 'Complete 8 Desafios Temáticos no Impacto - Geo esta semana.',
+    criteria: 'geoguess_challenge_match',
+    target_count: 8,
+    reward_xp: 255,
+    reward_coins: 102,
+  },
+  {
+    id: 'weekly-geo-wins-3',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_mastery',
+    difficulty_tier: 'hard',
+    title: 'Navegador Vencedor',
+    description: 'Conquiste 5 vitórias qualificadas (Ouro/Platina solo ou 1º lugar multiplayer) esta semana.',
+    criteria: 'geoguess_win',
+    target_count: 5,
+    reward_xp: 290,
+    reward_coins: 118,
+  },
+  {
+    id: 'weekly-geo-perfect-2',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_mastery',
+    difficulty_tier: 'hard',
+    title: 'Mira de Satélite',
+    description: 'Conquiste 5 palpites PERFECT GUESS no Impacto - Geo esta semana.',
+    criteria: 'geoguess_perfect_guess',
+    target_count: 5,
+    reward_xp: 300,
+    reward_coins: 120,
+  },
+  {
+    id: 'weekly-geo-cities-10',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_mastery',
+    difficulty_tier: 'hard',
+    title: 'Guia de Capitais',
+    description: 'Acerte a cidade em 10 rodadas do Impacto - Geo esta semana.',
+    criteria: 'geoguess_city_hit',
+    target_count: 10,
+    reward_xp: 280,
+    reward_coins: 112,
+  },
+  {
+    id: 'weekly-geo-hardcore-4',
+    type: 'weekly',
+    game_id: 'geoguess',
+    slot_group: 'weekly_geo_mastery',
+    difficulty_tier: 'hard',
+    title: 'Cartógrafo Extremo',
+    description: 'Complete 4 expedições em modos Hardcore do Impacto - Geo esta semana.',
+    criteria: 'geoguess_hardcore_match',
+    target_count: 4,
+    reward_xp: 295,
+    reward_coins: 118,
+  },
+
+  // ── Impacto - Geo: Épicas (Permanentes) ───────────────────────────────
+  {
+    id: 'epic-geo-matches-25',
+    type: 'epic',
+    game_id: 'geoguess',
+    slot_group: 'epic_geo',
+    difficulty_tier: 'epic',
+    title: 'Explorador Incansável',
+    description: 'Complete 60 expedições válidas no Impacto - Geo.',
+    criteria: 'geoguess_match_completed',
+    target_count: 60,
+    reward_xp: 620,
+    reward_coins: 250,
+  },
+  {
+    id: 'epic-geo-countries-25',
+    type: 'epic',
+    game_id: 'geoguess',
+    slot_group: 'epic_geo',
+    difficulty_tier: 'epic',
+    title: 'Passaporte Dourado',
+    description: 'Carimbe 50 países diferentes no seu Passaporte Virtual do Impacto - Geo.',
+    criteria: 'geoguess_countries_discovered',
+    target_count: 50,
+    reward_xp: 720,
+    reward_coins: 290,
+  },
+  {
+    id: 'epic-geo-perfect-25',
+    type: 'epic',
+    game_id: 'geoguess',
+    slot_group: 'epic_geo',
+    difficulty_tier: 'epic',
+    title: 'Precisão Orbital',
+    description: 'Realize 25 palpites PERFECT GUESS na sua jornada no Impacto - Geo.',
+    criteria: 'geoguess_perfect_guess',
+    target_count: 25,
+    reward_xp: 680,
+    reward_coins: 275,
+  },
+  {
+    id: 'epic-geo-medals-gold-10',
+    type: 'epic',
+    game_id: 'geoguess',
+    slot_group: 'epic_geo',
+    difficulty_tier: 'epic',
+    title: 'Cofre de Ouro Global',
+    description: 'Conquiste 10 medalhas Solo Ouro ou Platina em territórios diferentes.',
+    criteria: 'geoguess_medals_gold_plus',
+    target_count: 10,
+    reward_xp: 750,
+    reward_coins: 300,
+  },
+  {
+    id: 'epic-geo-continents-6',
+    type: 'epic',
+    game_id: 'geoguess',
+    slot_group: 'epic_geo',
+    difficulty_tier: 'epic',
+    title: 'Soberano dos Continentes',
+    description: 'Domine 6 continentes no seu Passaporte Virtual do Impacto - Geo.',
+    criteria: 'geoguess_continents_completed',
+    target_count: 6,
+    reward_xp: 900,
+    reward_coins: 360,
+  },
+  {
+    id: 'epic-geo-monuments-60',
+    type: 'epic',
+    game_id: 'geoguess',
+    slot_group: 'epic_geo',
+    difficulty_tier: 'epic',
+    title: 'Grande Curador Mundial',
+    description: 'Registre 60 monumentos e curiosidades no Álbum do Passaporte.',
+    criteria: 'geoguess_monuments_discovered',
+    target_count: 60,
+    reward_xp: 700,
+    reward_coins: 280,
+  },
+
+  // ── Tríade Impacto Play (Quiz + Snake + Geo) ──────────────────────────
+  {
+    id: 'daily-triad-play',
+    type: 'daily',
+    game_id: 'global',
+    slot_group: 'daily_global_combo',
+    difficulty_tier: 'hard',
+    title: 'Tríade do Dia',
+    description: 'Conclua 1 partida de Quiz, 1 de Snake e 1 de Impacto - Geo hoje.',
+    criteria: 'triad_matches_today',
+    target_count: 3,
+    reward_xp: 120,
+    reward_coins: 50,
+  },
+  {
+    id: 'weekly-triad-master',
+    type: 'weekly',
+    game_id: 'global',
+    slot_group: 'weekly_global_combo',
+    difficulty_tier: 'hard',
+    title: 'Mestre da Tríade Semanal',
+    description: 'Conclua 3 partidas de Quiz, 3 de Snake e 3 de Impacto - Geo esta semana.',
+    criteria: 'triad_matches_week',
+    target_count: 9,
+    reward_xp: 340,
+    reward_coins: 140,
+  },
+  {
+    id: 'epic-triad-veteran-90',
+    type: 'epic',
+    game_id: 'global',
+    slot_group: 'epic_global',
+    difficulty_tier: 'epic',
+    title: 'Veterano dos Três Mundos',
+    description: 'Complete 30 partidas de Quiz, 30 de Snake e 30 de Impacto - Geo.',
+    criteria: 'triad_matches_epic',
+    target_count: 90,
+    reward_xp: 900,
+    reward_coins: 360,
+  },
+  {
+    id: 'epic-triad-wins-45',
+    type: 'epic',
+    game_id: 'global',
+    slot_group: 'epic_global',
+    difficulty_tier: 'epic',
+    title: 'Tríplice Coroa Impacto',
+    description: 'Conquiste 15 vitórias no Quiz, 15 no Snake e 15 no Impacto - Geo.',
+    criteria: 'triad_wins_epic',
+    target_count: 45,
+    reward_xp: 1100,
+    reward_coins: 450,
   },
 ]
 
@@ -1902,6 +2250,391 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     reward_xp: 260,
     reward_coins: 110,
   },
+  // ── Impacto - Geo ───────────────────────────────────────────────────────
+  {
+    id: 'ach-geo-first-flight',
+    game_id: 'geoguess',
+    title: 'Primeiro Embarque',
+    description: 'Completou sua primeira expedição no Impacto - Geo.',
+    icon: '🛫',
+    category: 'geoguess',
+    criteria: 'geoguess_matches',
+    required_count: 1,
+    reward_xp: 45,
+    reward_coins: 20,
+  },
+  {
+    id: 'ach-geo-wins-5',
+    game_id: 'geoguess',
+    title: 'Capitão de Expedição',
+    description: 'Conquistou 10 vitórias qualificadas no Impacto - Geo.',
+    icon: '🧭',
+    category: 'geoguess',
+    criteria: 'geoguess_wins',
+    required_count: 10,
+    reward_xp: 160,
+    reward_coins: 65,
+  },
+  {
+    id: 'ach-geo-perfect-1',
+    game_id: 'geoguess',
+    title: 'Precisão de Satélite',
+    description: 'Realizou um PERFECT GUESS no Impacto - Geo.',
+    icon: '🎯',
+    category: 'geoguess',
+    criteria: 'geoguess_perfect_guesses',
+    required_count: 1,
+    reward_xp: 80,
+    reward_coins: 32,
+  },
+  {
+    id: 'ach-geo-perfect-10',
+    game_id: 'geoguess',
+    title: 'Olho de Águia Global',
+    description: 'Realizou 15 palpites PERFECT GUESS no Impacto - Geo.',
+    icon: '🛰️',
+    category: 'geoguess',
+    criteria: 'geoguess_perfect_guesses',
+    required_count: 15,
+    reward_xp: 300,
+    reward_coins: 125,
+  },
+  {
+    id: 'ach-geo-countries-10',
+    game_id: 'geoguess',
+    title: 'Colecionador de Carimbos',
+    description: 'Carimbou 15 países no Passaporte Virtual.',
+    icon: '🛂',
+    category: 'geoguess',
+    criteria: 'geoguess_countries_discovered',
+    required_count: 15,
+    reward_xp: 170,
+    reward_coins: 70,
+  },
+  {
+    id: 'ach-geo-countries-30',
+    game_id: 'geoguess',
+    title: 'Embaixador Mundial',
+    description: 'Carimbou 40 países no Passaporte Virtual.',
+    icon: '🌐',
+    category: 'geoguess',
+    criteria: 'geoguess_countries_discovered',
+    required_count: 40,
+    reward_xp: 380,
+    reward_coins: 155,
+  },
+  {
+    id: 'ach-geo-monuments-15',
+    game_id: 'geoguess',
+    title: 'Curador de Monumentos',
+    description: 'Descobriu 25 monumentos e destinos emblemáticos no Impacto - Geo.',
+    icon: '🏛️',
+    category: 'geoguess',
+    criteria: 'geoguess_monuments_discovered',
+    required_count: 25,
+    reward_xp: 220,
+    reward_coins: 90,
+  },
+  {
+    id: 'ach-geo-continent-1',
+    game_id: 'geoguess',
+    title: 'Conquistador Continental',
+    description: 'Dominou seu primeiro continente no Impacto - Geo.',
+    icon: '🗺️',
+    category: 'geoguess',
+    criteria: 'geoguess_continents_completed',
+    required_count: 1,
+    reward_xp: 160,
+    reward_coins: 65,
+  },
+  {
+    id: 'ach-geo-continent-3',
+    game_id: 'geoguess',
+    title: 'Mestre dos Hemisférios',
+    description: 'Dominou 3 continentes no Impacto - Geo.',
+    icon: '🌍',
+    category: 'geoguess',
+    criteria: 'geoguess_continents_completed',
+    required_count: 3,
+    reward_xp: 300,
+    reward_coins: 125,
+  },
+  {
+    id: 'ach-geo-continent-6',
+    game_id: 'geoguess',
+    title: 'Guardião do Planeta',
+    description: 'Dominou todos os 6 continentes povoados no Impacto - Geo!',
+    icon: '👑',
+    category: 'geoguess',
+    criteria: 'geoguess_continents_completed',
+    required_count: 6,
+    reward_xp: 650,
+    reward_coins: 280,
+  },
+  {
+    id: 'ach-geo-matches-25',
+    game_id: 'geoguess',
+    title: 'Viajante Experiente',
+    description: 'Completou 25 expedições válidas no Impacto - Geo.',
+    icon: '🧳',
+    category: 'geoguess',
+    criteria: 'geoguess_matches',
+    required_count: 25,
+    reward_xp: 200,
+    reward_coins: 85,
+  },
+  {
+    id: 'ach-geo-matches-75',
+    game_id: 'geoguess',
+    title: 'Lenda das Expedições',
+    description: 'Completou 75 expedições válidas no Impacto - Geo!',
+    icon: '✈️',
+    category: 'geoguess',
+    criteria: 'geoguess_matches',
+    required_count: 75,
+    reward_xp: 520,
+    reward_coins: 215,
+  },
+  {
+    id: 'ach-geo-wins-25',
+    game_id: 'geoguess',
+    title: 'Comandante Global',
+    description: 'Conquistou 25 vitórias qualificadas no Impacto - Geo.',
+    icon: '⚓',
+    category: 'geoguess',
+    criteria: 'geoguess_wins',
+    required_count: 25,
+    reward_xp: 360,
+    reward_coins: 150,
+  },
+  {
+    id: 'ach-geo-wins-60',
+    game_id: 'geoguess',
+    title: 'Imperador dos Mapas',
+    description: 'Conquistou 60 vitórias qualificadas no Impacto - Geo!',
+    icon: '👑',
+    category: 'geoguess',
+    criteria: 'geoguess_wins',
+    required_count: 60,
+    reward_xp: 750,
+    reward_coins: 310,
+  },
+  {
+    id: 'ach-geo-perfect-40',
+    game_id: 'geoguess',
+    title: 'Sniper Planetário',
+    description: 'Realizou impressionantes 40 palpites PERFECT GUESS no Impacto - Geo!',
+    icon: '🔭',
+    category: 'geoguess',
+    criteria: 'geoguess_perfect_guesses',
+    required_count: 40,
+    reward_xp: 580,
+    reward_coins: 240,
+  },
+  {
+    id: 'ach-geo-countries-75',
+    game_id: 'geoguess',
+    title: 'Cidadão de Todos os Povos',
+    description: 'Carimbou 75 países diferentes no Passaporte Virtual!',
+    icon: '🗺️',
+    category: 'geoguess',
+    criteria: 'geoguess_countries_discovered',
+    required_count: 75,
+    reward_xp: 700,
+    reward_coins: 290,
+  },
+  {
+    id: 'ach-geo-monuments-60',
+    game_id: 'geoguess',
+    title: 'Guardião do Patrimônio',
+    description: 'Descobriu 60 monumentos e destinos emblemáticos no Impacto - Geo.',
+    icon: '🏰',
+    category: 'geoguess',
+    criteria: 'geoguess_monuments_discovered',
+    required_count: 60,
+    reward_xp: 420,
+    reward_coins: 175,
+  },
+  {
+    id: 'ach-geo-monuments-120',
+    game_id: 'geoguess',
+    title: 'Historiador do Globo',
+    description: 'Descobriu 120 monumentos e destinos no Álbum do Passaporte!',
+    icon: '🗿',
+    category: 'geoguess',
+    criteria: 'geoguess_monuments_discovered',
+    required_count: 120,
+    reward_xp: 780,
+    reward_coins: 320,
+  },
+  {
+    id: 'ach-geo-cities-25',
+    game_id: 'geoguess',
+    title: 'Cartógrafo Urbano',
+    description: 'Acertou 25 cidades com precisão cirúrgica no Impacto - Geo.',
+    icon: '🏙️',
+    category: 'geoguess',
+    criteria: 'geoguess_cities_hit',
+    required_count: 25,
+    reward_xp: 240,
+    reward_coins: 100,
+  },
+  {
+    id: 'ach-geo-cities-100',
+    game_id: 'geoguess',
+    title: 'Mestre das Metrópoles',
+    description: 'Acertou 100 cidades com precisão cirúrgica no Impacto - Geo!',
+    icon: '🌆',
+    category: 'geoguess',
+    criteria: 'geoguess_cities_hit',
+    required_count: 100,
+    reward_xp: 600,
+    reward_coins: 250,
+  },
+  {
+    id: 'ach-geo-medals-silver-5',
+    game_id: 'geoguess',
+    title: 'Vitrines de Prata',
+    description: 'Conquistou 5 medalhas Solo Prata, Ouro ou Platina.',
+    icon: '🥈',
+    category: 'geoguess',
+    criteria: 'geoguess_medals_silver_plus',
+    required_count: 5,
+    reward_xp: 200,
+    reward_coins: 85,
+  },
+  {
+    id: 'ach-geo-medals-gold-10',
+    game_id: 'geoguess',
+    title: 'Territórios Dourados',
+    description: 'Conquistou 10 medalhas Solo Ouro ou Platina.',
+    icon: '🥇',
+    category: 'geoguess',
+    criteria: 'geoguess_medals_gold_plus',
+    required_count: 10,
+    reward_xp: 450,
+    reward_coins: 190,
+  },
+  {
+    id: 'ach-geo-medals-plat-5',
+    game_id: 'geoguess',
+    title: 'Colecionador de Platina',
+    description: 'Conquistou 5 medalhas Solo Platina (≥ 96% de aproveitamento).',
+    icon: '💎',
+    category: 'geoguess',
+    criteria: 'geoguess_medals_platinum',
+    required_count: 5,
+    reward_xp: 520,
+    reward_coins: 220,
+  },
+  {
+    id: 'ach-geo-medals-plat-15',
+    game_id: 'geoguess',
+    title: 'Perfeição Continental',
+    description: 'Conquistou 15 medalhas Solo Platina em territórios distintos!',
+    icon: '💠',
+    category: 'geoguess',
+    criteria: 'geoguess_medals_platinum',
+    required_count: 15,
+    reward_xp: 980,
+    reward_coins: 410,
+  },
+  {
+    id: 'ach-geo-daily-streak-7',
+    game_id: 'geoguess',
+    title: 'Semana de Expedição',
+    description: 'Completou o Desafio Diário Geo por 7 dias.',
+    icon: '📅',
+    category: 'geoguess',
+    criteria: 'geoguess_daily_streak',
+    required_count: 7,
+    reward_xp: 260,
+    reward_coins: 110,
+  },
+  {
+    id: 'ach-geo-daily-streak-21',
+    game_id: 'geoguess',
+    title: 'Ritmo de Explorador',
+    description: 'Completou 21 Desafios Diários no Impacto - Geo!',
+    icon: '🔥',
+    category: 'geoguess',
+    criteria: 'geoguess_daily_streak',
+    required_count: 21,
+    reward_xp: 620,
+    reward_coins: 260,
+  },
+  {
+    id: 'ach-geo-precision-sub1km',
+    game_id: 'geoguess',
+    title: 'Mira a Menos de 1 km',
+    description: 'Cravou um palpite a menos de 1 km de distância do destino real!',
+    icon: '📍',
+    category: 'geoguess',
+    criteria: 'geoguess_best_precision_sub1km',
+    required_count: 1,
+    reward_xp: 300,
+    reward_coins: 125,
+  },
+  {
+    id: 'ach-geo-score-23500',
+    game_id: 'geoguess',
+    title: 'Quase Perfeito (23.5K+)',
+    description: 'Atingiu 23.500 ou mais pontos em uma partida do Impacto - Geo.',
+    icon: '⚡',
+    category: 'geoguess',
+    criteria: 'geoguess_best_score',
+    required_count: 23500,
+    reward_xp: 480,
+    reward_coins: 200,
+  },
+  {
+    id: 'ach-geo-hardcore-10',
+    game_id: 'geoguess',
+    title: 'Mestre Sem Fronteiras',
+    description: 'Concluiu 10 expedições em modos Hardcore do Impacto - Geo.',
+    icon: '💀',
+    category: 'geoguess',
+    criteria: 'geoguess_hardcore_matches',
+    required_count: 10,
+    reward_xp: 460,
+    reward_coins: 195,
+  },
+  {
+    id: 'ach-geo-rank-6',
+    game_id: 'geoguess',
+    title: 'Ascensão Cartográfica',
+    description: 'Alcançou a patente NVL 06 (Mestre dos Mapas) na Carreira Geo.',
+    icon: '🗺️',
+    category: 'geoguess',
+    criteria: 'geoguess_rank_level',
+    required_count: 6,
+    reward_xp: 380,
+    reward_coins: 160,
+  },
+  {
+    id: 'ach-geo-rank-9',
+    game_id: 'geoguess',
+    title: 'Guardião Consagrado',
+    description: 'Alcançou a patente NVL 09 (Guardião do Planeta) na Carreira Geo.',
+    icon: '🌍',
+    category: 'geoguess',
+    criteria: 'geoguess_rank_level',
+    required_count: 9,
+    reward_xp: 750,
+    reward_coins: 320,
+  },
+  {
+    id: 'ach-geo-rank-12',
+    game_id: 'geoguess',
+    title: 'Oráculo da Terra',
+    description: 'Atingiu o ápice absoluto: patente NVL 12 na Carreira de Explorador!',
+    icon: '👑',
+    category: 'geoguess',
+    criteria: 'geoguess_rank_level',
+    required_count: 12,
+    reward_xp: 1400,
+    reward_coins: 600,
+  },
   {
     id: 'ach-snake-kill-250',
     game_id: 'snake',
@@ -2252,6 +2985,76 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
     reward_xp: 380,
     reward_coins: 160,
   },
+  {
+    id: 'ach-triad-day',
+    game_id: 'global',
+    title: 'Maratona da Tríade',
+    description: 'Jogou Impacto - Quiz, IMPACTO - Snake e Impacto - Geo no mesmo dia.',
+    icon: '🌀',
+    category: 'cross_game',
+    criteria: 'triad_played_today',
+    required_count: 1,
+    reward_xp: 180,
+    reward_coins: 75,
+  },
+  {
+    id: 'ach-triad-explorer',
+    game_id: 'global',
+    title: 'Explorador Completo',
+    description: 'Completou pelo menos 5 partidas em cada jogo (Quiz, Snake e Geo).',
+    icon: '🎯',
+    category: 'cross_game',
+    criteria: 'triad_matches_each_5',
+    required_count: 1,
+    reward_xp: 280,
+    reward_coins: 120,
+  },
+  {
+    id: 'ach-triad-veteran',
+    game_id: 'global',
+    title: 'Veterano dos Três Mundos',
+    description: 'Completou pelo menos 25 partidas em cada jogo (Quiz, Snake e Geo).',
+    icon: '🏅',
+    category: 'cross_game',
+    criteria: 'triad_matches_each_25',
+    required_count: 1,
+    reward_xp: 650,
+    reward_coins: 280,
+  },
+  {
+    id: 'ach-triad-wins',
+    game_id: 'global',
+    title: 'Tríplice Coroa Suprema',
+    description: 'Conquistou pelo menos 10 vitórias em cada jogo (Quiz, Snake e Geo).',
+    icon: '👑',
+    category: 'cross_game',
+    criteria: 'triad_wins_each_10',
+    required_count: 1,
+    reward_xp: 900,
+    reward_coins: 380,
+  },
+  {
+    id: 'ach-all-100',
+    title: 'CENTURIÃO DO PLAY',
+    description: 'Desbloqueou 100 conquistas diferentes no Impacto Play!',
+    icon: '💠',
+    category: 'supremo',
+    criteria: 'all_achievements',
+    required_count: 100,
+    reward_xp: 1200,
+    reward_coins: 500,
+  },
+  {
+    id: 'ach-all-135',
+    title: 'DEUS DO IMPACTO PLAY',
+    description: 'Desbloqueou 135 conquistas! Lenda eterna absoluta do Colégio Impacto.',
+    icon: '🌌',
+    category: 'supremo',
+    criteria: 'all_achievements',
+    required_count: 135,
+    reward_xp: 2200,
+    reward_coins: 950,
+  },
 ]
 
 export interface AchievementPlayerMetrics {
@@ -2312,6 +3115,23 @@ export interface AchievementPlayerMetrics {
   quizPerfectMatches?: number
   quizHardWins?: number
   quizBestMatchStreak?: number
+  geoguessMatchesPlayed?: number
+  geoguessWins?: number
+  geoguessPerfectGuesses?: number
+  geoguessCountriesDiscovered?: number
+  geoguessMonumentsDiscovered?: number
+  geoguessContinentsCompleted?: number
+  geoguessCitiesHit?: number
+  geoguessSilverPlusMedals?: number
+  geoguessGoldPlusMedals?: number
+  geoguessPlatinumMedals?: number
+  geoguessDailyStreak?: number
+  geoguessBestErrorKm?: number | null
+  geoguessBestScore?: number
+  geoguessHardcoreMatches?: number
+  geoguessChallengeMatches?: number
+  geoguessRankLevel?: number
+  triadPlayedToday?: boolean
 }
 
 export function inferPlayCatalogGameId(def: {
@@ -2320,12 +3140,13 @@ export function inferPlayCatalogGameId(def: {
   category?: string | null
   criteria?: string | null
 }): PlayCatalogGameId {
-  if (def.game_id === 'global' || def.game_id === 'quiz' || def.game_id === 'snake') {
+  if (def.game_id === 'global' || def.game_id === 'quiz' || def.game_id === 'snake' || def.game_id === 'geoguess') {
     return def.game_id
   }
   const cat = String(def.category || '').toLowerCase()
   const crit = String(def.criteria || '').toLowerCase()
   const id = String(def.id || '').toLowerCase()
+  if (cat === 'geoguess' || crit.startsWith('geoguess_') || id.includes('-geo-')) return 'geoguess'
   if (cat === 'snake' || crit.startsWith('snake_') || id.includes('-snake-')) return 'snake'
   if (
     cat === 'questoes' ||
@@ -2438,6 +3259,70 @@ export function evaluateAchievementMetric(
       return metrics.quizHardWins || 0
     case 'quiz_best_match_streak':
       return metrics.quizBestMatchStreak || 0
+    case 'geoguess_matches':
+    case 'geoguess_match_completed':
+      return metrics.geoguessMatchesPlayed || 0
+    case 'geoguess_wins':
+    case 'geoguess_win':
+      return metrics.geoguessWins || 0
+    case 'geoguess_perfect_guesses':
+    case 'geoguess_perfect_guess':
+      return metrics.geoguessPerfectGuesses || 0
+    case 'geoguess_countries_discovered':
+      return metrics.geoguessCountriesDiscovered || 0
+    case 'geoguess_monuments_discovered':
+      return metrics.geoguessMonumentsDiscovered || 0
+    case 'geoguess_continents_completed':
+      return metrics.geoguessContinentsCompleted || 0
+    case 'geoguess_cities_hit':
+    case 'geoguess_city_hit':
+      return metrics.geoguessCitiesHit || 0
+    case 'geoguess_medals_silver_plus':
+      return metrics.geoguessSilverPlusMedals || 0
+    case 'geoguess_medals_gold_plus':
+      return metrics.geoguessGoldPlusMedals || 0
+    case 'geoguess_medals_platinum':
+      return metrics.geoguessPlatinumMedals || 0
+    case 'geoguess_daily_streak':
+      return metrics.geoguessDailyStreak || 0
+    case 'geoguess_best_precision_sub1km':
+      return typeof metrics.geoguessBestErrorKm === 'number' &&
+        Number.isFinite(metrics.geoguessBestErrorKm) &&
+        metrics.geoguessBestErrorKm >= 0 &&
+        metrics.geoguessBestErrorKm < 1 &&
+        (metrics.geoguessMatchesPlayed || 0) >= 1
+        ? 1
+        : 0
+    case 'geoguess_best_score':
+      return metrics.geoguessBestScore || 0
+    case 'geoguess_hardcore_matches':
+    case 'geoguess_hardcore_match':
+      return metrics.geoguessHardcoreMatches || 0
+    case 'geoguess_challenge_matches':
+    case 'geoguess_challenge_match':
+      return metrics.geoguessChallengeMatches || 0
+    case 'geoguess_rank_level':
+      return metrics.geoguessRankLevel || 1
+    case 'triad_played_today':
+      return metrics.triadPlayedToday ? 1 : 0
+    case 'triad_matches_each_5':
+      return metrics.duelCompletedTotal >= 5 &&
+        (metrics.snakeMatchesPlayed || 0) >= 5 &&
+        (metrics.geoguessMatchesPlayed || 0) >= 5
+        ? 1
+        : 0
+    case 'triad_matches_each_25':
+      return metrics.duelCompletedTotal >= 25 &&
+        (metrics.snakeMatchesPlayed || 0) >= 25 &&
+        (metrics.geoguessMatchesPlayed || 0) >= 25
+        ? 1
+        : 0
+    case 'triad_wins_each_10':
+      return (metrics.duelWins || 0) >= 10 &&
+        (metrics.snakeWins || 0) >= 10 &&
+        (metrics.geoguessWins || 0) >= 10
+        ? 1
+        : 0
     case 'quiz_and_snake_total':
       return metrics.duelCompletedTotal >= 8 && (metrics.snakeMatchesPlayed || 0) >= 8 ? 1 : 0
     case 'quiz_and_snake_today':
@@ -2455,7 +3340,11 @@ export function evaluateAchievementMetric(
     case 'xp':
       return metrics.xp
     case 'coins':
-      return metrics.duelCompletedTotal >= 1 || (metrics.snakeMatchesPlayed || 0) >= 1 ? metrics.coins : 0
+      return metrics.duelCompletedTotal >= 1 ||
+        (metrics.snakeMatchesPlayed || 0) >= 1 ||
+        (metrics.geoguessMatchesPlayed || 0) >= 1
+        ? metrics.coins
+        : 0
     case 'streak':
       return metrics.streakBest
     case 'avatar_customized':
@@ -2478,7 +3367,7 @@ export function evaluateAchievementMetric(
       return metrics.epicMissionsCompleted > 0 ? 1 : 0
     case 'ranking_position':
       return metrics.activeRankedPlayers >= 10 &&
-        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 8 &&
+        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0) + (metrics.geoguessMatchesPlayed || 0)) >= 8 &&
         metrics.xp >= 1000 &&
         metrics.rankingPosition !== null &&
         metrics.rankingPosition <= 10
@@ -2486,7 +3375,7 @@ export function evaluateAchievementMetric(
         : 0
     case 'ranking_top3':
       return metrics.activeRankedPlayers >= 10 &&
-        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 15 &&
+        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0) + (metrics.geoguessMatchesPlayed || 0)) >= 15 &&
         metrics.xp >= 2500 &&
         metrics.rankingPosition !== null &&
         metrics.rankingPosition <= 3
@@ -2494,7 +3383,7 @@ export function evaluateAchievementMetric(
         : 0
     case 'ranking_first':
       return metrics.activeRankedPlayers >= 10 &&
-        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0)) >= 25 &&
+        (metrics.duelCompletedTotal + (metrics.snakeMatchesPlayed || 0) + (metrics.geoguessMatchesPlayed || 0)) >= 25 &&
         metrics.xp >= 5000 &&
         metrics.rankingPosition === 1
         ? 1
@@ -2518,6 +3407,9 @@ const ACHIEVEMENT_CHAIN_OVERRIDES: Record<string, { chainKey: string; rank: numb
   ranking_first: { chainKey: '__chain_ranking', rank: 3 },
   rare_item: { chainKey: '__chain_item_rarity', rank: 1 },
   legendary_item: { chainKey: '__chain_item_rarity', rank: 2 },
+  geoguess_medals_silver_plus: { chainKey: '__chain_geo_medals', rank: 1 },
+  geoguess_medals_gold_plus: { chainKey: '__chain_geo_medals', rank: 2 },
+  geoguess_medals_platinum: { chainKey: '__chain_geo_medals', rank: 3 },
 }
 
 /**
@@ -2599,7 +3491,7 @@ export function selectNextUnlockableAchievements<
   return eligible.slice(0, maxUnlock)
 }
 
-const PLAY_CATALOG_SEED_SIGNATURE = `v4-missions-94:${PLAY_MISSIONS_CATALOG.length}:${PLAY_ACHIEVEMENTS_CATALOG.length}:${PLAY_MISSIONS_CATALOG[PLAY_MISSIONS_CATALOG.length - 1]?.id || ''}:${PLAY_ACHIEVEMENTS_CATALOG[PLAY_ACHIEVEMENTS_CATALOG.length - 1]?.id || ''}`
+const PLAY_CATALOG_SEED_SIGNATURE = `v6-missions-geo-career:${PLAY_MISSIONS_CATALOG.length}:${PLAY_ACHIEVEMENTS_CATALOG.length}:${PLAY_MISSIONS_CATALOG[PLAY_MISSIONS_CATALOG.length - 1]?.id || ''}:${PLAY_ACHIEVEMENTS_CATALOG[PLAY_ACHIEVEMENTS_CATALOG.length - 1]?.id || ''}`
 
 export interface MissionEvaluationCounters {
   soloToday: number
@@ -2655,6 +3547,176 @@ export interface MissionEvaluationCounters {
   snakeRegicidesTotal: number
   snakeChambersTotal?: number
   snakeUndefeatedWinsTotal?: number
+  geoguessMatchesTotal?: number
+  geoguessCountriesTotal?: number
+  geoguessMatchesToday?: number
+  geoguessWinsToday?: number
+  geoguessCountriesHitToday?: number
+  geoguessCitiesHitToday?: number
+  geoguessPerfectToday?: number
+  geoguessBrazilToday?: number
+  geoguessDailyToday?: number
+  geoguessChallengeToday?: number
+  geoguessHardcoreToday?: number
+  geoguessMatchesWeek?: number
+  geoguessWinsWeek?: number
+  geoguessCountriesHitWeek?: number
+  geoguessCitiesHitWeek?: number
+  geoguessPerfectWeek?: number
+  geoguessBrazilWeek?: number
+  geoguessChallengeWeek?: number
+  geoguessHardcoreWeek?: number
+  geoguessWinsTotal?: number
+  geoguessPerfectTotal?: number
+  geoguessGoldPlusMedalsTotal?: number
+  geoguessContinentsTotal?: number
+  geoguessMonumentsTotal?: number
+}
+
+export const GEO_HARDCORE_MODE_IDS = new Set([
+  // Novos desafios difíceis
+  'desertos',
+  'cavernas',
+  'geleiras',
+  'dunas',
+  'piramides',
+  'autodromos_f1',
+  'quadras_tenis',
+  'centros_esportivos',
+  'zoologicos',
+  'aquarios',
+  'restaurantes_iconicos',
+  'acontecimentos_historicos',
+  // Legados preservados para histórico de conquistas antigas
+  'sem_fronteiras_pro',
+  'cartografo_cego',
+  'desafio_relampago',
+  'visao_fragmentada',
+  'expedicao_polar',
+  'desertos_mundo',
+  'zoom_misterioso',
+])
+
+export const GEO_MULTIPLAYER_MODE_IDS = new Set([
+  'duelo_geografico',
+  'world_battle',
+  'sobrevivencia',
+  'corrida_global',
+  'expedicao_cooperativa',
+  'interclasses',
+])
+
+export const GEO_CHALLENGE_MODE_IDS = new Set([
+  // 45 novos desafios temáticos
+  'praias_paradisiacas',
+  'ilhas_mundo',
+  'vulcoes',
+  'montanhas_famosas',
+  'cachoeiras',
+  'desertos',
+  'lagos_rios',
+  'florestas_tropicais',
+  'cavernas',
+  'parques_nacionais',
+  'geleiras',
+  'dunas',
+  'maravilhas_naturais',
+  'torres_famosas',
+  'pontes_famosas',
+  'arranha_ceus',
+  'monumentos_historicos',
+  'castelos',
+  'palacios',
+  'catedrais_igrejas',
+  'templos_religiosos',
+  'pracas_famosas',
+  'museus',
+  'piramides',
+  'patrimonios_unesco',
+  'maravilhas_mundo',
+  'estadios_futebol',
+  'estadios_olimpicos',
+  'autodromos_f1',
+  'arenas_esportivas',
+  'quadras_tenis',
+  'estadios_copa',
+  'centros_esportivos',
+  'shoppings',
+  'parques_diversoes',
+  'parques_aquaticos',
+  'cenarios_filmes',
+  'locais_historicos',
+  'universidades_famosas',
+  'zoologicos',
+  'aquarios',
+  'teatros',
+  'restaurantes_iconicos',
+  'mercados_tradicionais',
+  'acontecimentos_historicos',
+  // Legados preservados para histórico de conquistas antigas
+  'monumentos_misteriosos',
+  'capitais_mundo',
+  'natureza_selvagem',
+  'bandeiras_culturas',
+  'vista_aerea',
+  'zoom_misterioso',
+  'passado_presente',
+  'ilhas_misteriosas',
+  'expedicao_polar',
+  'cumes_montanhas',
+  'desertos_mundo',
+  'praias_paraisos',
+  'florestas_selvas',
+  'mundo_noturno',
+  'visao_fragmentada',
+  'cartografo_cego',
+  'sem_fronteiras_pro',
+  'desafio_relampago',
+])
+
+export function isGeoHardcoreMode(mode?: string | null): boolean {
+  return Boolean(mode && GEO_HARDCORE_MODE_IDS.has(String(mode)))
+}
+
+export function isGeoChallengeMode(mode?: string | null): boolean {
+  return Boolean(mode && GEO_CHALLENGE_MODE_IDS.has(String(mode)))
+}
+
+export function isValidCompletedGeoMatch(m: any): boolean {
+  if (!m) return false
+  const totalScore = Number(m.total_score ?? m.totalScore ?? 0)
+  const countriesHit = Number(m.countries_hit ?? m.countriesHit ?? 0)
+  const perfectGuesses = Number(m.perfect_guesses ?? m.perfectGuesses ?? 0)
+  const roundsData = m.rounds_data ?? m.roundsData
+  if (roundsData && typeof roundsData === 'object') {
+    const subs = Array.isArray(roundsData) ? roundsData : Object.values(roundsData)
+    if (subs.length > 0) {
+      const answered = subs.filter((s: any) => s && !s.timedOut && s.lat !== null && s.lng !== null)
+      return answered.length >= 1 && (totalScore >= 500 || countriesHit >= 1 || perfectGuesses >= 1)
+    }
+  }
+  return totalScore >= 2500 || countriesHit >= 1 || perfectGuesses >= 1
+}
+
+export function isQualifiedGeoWin(m: any, maxPossibleScoreOverride?: number): boolean {
+  if (!isValidCompletedGeoMatch(m)) return false
+  const mode = String(m.mode || 'explorador_mundial')
+  const totalScore = Number(m.total_score ?? m.totalScore ?? 0)
+  const isWinner = Boolean(m.is_winner ?? m.isWinner)
+  if (GEO_MULTIPLAYER_MODE_IDS.has(mode)) {
+    return isWinner && totalScore >= 1500
+  }
+  if (mode === 'desafio_diario') {
+    const maxScore = Math.max(5000, Number(maxPossibleScoreOverride || 25000))
+    return totalScore >= Math.round(maxScore * 0.72)
+  }
+  const roundsData = m.rounds_data ?? m.roundsData
+  const roundsCount =
+    roundsData && typeof roundsData === 'object'
+      ? Math.max(1, Array.isArray(roundsData) ? roundsData.length : Object.keys(roundsData).length)
+      : 5
+  const maxScore = Math.max(5000, Number(maxPossibleScoreOverride || roundsCount * 5000))
+  return totalScore >= Math.round(maxScore * 0.88)
 }
 
 export function isValidCompletedSnakeMatch(sm: any): boolean {
@@ -2728,6 +3790,33 @@ export function computeExpectedMissionCount(
         return Math.min(halfCap, c.quizCorrectToday) + Math.min(halfCap, c.snakeKillsToday)
       case 'quiz_win_and_snake_podium_today':
         return Math.min(halfCap, c.quizWinsToday) + Math.min(halfCap, c.snakePodiumsToday ?? 0)
+      case 'geoguess_match_completed':
+        return c.geoguessMatchesToday ?? 0
+      case 'geoguess_win':
+        return c.geoguessWinsToday ?? 0
+      case 'geoguess_country_hit':
+        return c.geoguessCountriesHitToday ?? 0
+      case 'geoguess_city_hit':
+        return c.geoguessCitiesHitToday ?? 0
+      case 'geoguess_perfect_guess':
+        return c.geoguessPerfectToday ?? 0
+      case 'geoguess_brazil_match':
+        return c.geoguessBrazilToday ?? 0
+      case 'geoguess_daily_match':
+        return c.geoguessDailyToday ?? 0
+      case 'geoguess_challenge_match':
+        return c.geoguessChallengeToday ?? 0
+      case 'geoguess_hardcore_match':
+        return c.geoguessHardcoreToday ?? 0
+      case 'triad_matches_today': {
+        const thirdCap = Math.max(1, Math.floor(Math.max(1, targetCount) / 3))
+        const quizToday = c.soloToday + c.challengeToday + c.realtimeToday
+        return (
+          Math.min(thirdCap, quizToday) +
+          Math.min(thirdCap, c.snakeMatchesToday) +
+          Math.min(thirdCap, c.geoguessMatchesToday ?? 0)
+        )
+      }
       default:
         return null
     }
@@ -2778,6 +3867,31 @@ export function computeExpectedMissionCount(
         return Math.min(halfCap, c.quizCorrectWeek) + Math.min(halfCap, c.snakeKillsWeek)
       case 'active_days_week':
         return c.activeDaysWeek
+      case 'geoguess_match_completed':
+        return c.geoguessMatchesWeek ?? 0
+      case 'geoguess_win':
+        return c.geoguessWinsWeek ?? 0
+      case 'geoguess_country_hit':
+        return c.geoguessCountriesHitWeek ?? 0
+      case 'geoguess_city_hit':
+        return c.geoguessCitiesHitWeek ?? 0
+      case 'geoguess_perfect_guess':
+        return c.geoguessPerfectWeek ?? 0
+      case 'geoguess_brazil_match':
+        return c.geoguessBrazilWeek ?? 0
+      case 'geoguess_challenge_match':
+        return c.geoguessChallengeWeek ?? 0
+      case 'geoguess_hardcore_match':
+        return c.geoguessHardcoreWeek ?? 0
+      case 'triad_matches_week': {
+        const thirdCap = Math.max(1, Math.floor(Math.max(1, targetCount) / 3))
+        const quizWeek = c.soloWeek + c.challengeWeek + c.realtimeWeek
+        return (
+          Math.min(thirdCap, quizWeek) +
+          Math.min(thirdCap, c.snakeMatchesWeek) +
+          Math.min(thirdCap, c.geoguessMatchesWeek ?? 0)
+        )
+      }
       default:
         return null
     }
@@ -2825,6 +3939,34 @@ export function computeExpectedMissionCount(
         return Math.min(halfCap, c.quizMatchesTotal) + Math.min(halfCap, c.snakeMatchesTotal)
       case 'quiz_and_snake_wins_epic':
         return Math.min(halfCap, c.quizWinsTotal) + Math.min(halfCap, c.snakeWinsTotal)
+      case 'geoguess_match_completed':
+        return c.geoguessMatchesTotal ?? 0
+      case 'geoguess_countries_discovered':
+        return c.geoguessCountriesTotal ?? 0
+      case 'geoguess_perfect_guess':
+        return c.geoguessPerfectTotal ?? 0
+      case 'geoguess_medals_gold_plus':
+        return c.geoguessGoldPlusMedalsTotal ?? 0
+      case 'geoguess_continents_completed':
+        return c.geoguessContinentsTotal ?? 0
+      case 'geoguess_monuments_discovered':
+        return c.geoguessMonumentsTotal ?? 0
+      case 'triad_matches_epic': {
+        const thirdCap = Math.max(1, Math.floor(Math.max(1, targetCount) / 3))
+        return (
+          Math.min(thirdCap, c.quizMatchesTotal) +
+          Math.min(thirdCap, c.snakeMatchesTotal) +
+          Math.min(thirdCap, c.geoguessMatchesTotal ?? 0)
+        )
+      }
+      case 'triad_wins_epic': {
+        const thirdCap = Math.max(1, Math.floor(Math.max(1, targetCount) / 3))
+        return (
+          Math.min(thirdCap, c.quizWinsTotal) +
+          Math.min(thirdCap, c.snakeWinsTotal) +
+          Math.min(thirdCap, c.geoguessWinsTotal ?? 0)
+        )
+      }
       default:
         return null
     }
@@ -2869,7 +4011,11 @@ export async function ensurePlayCatalogSeeded(sb: any): Promise<void> {
         const legacyAch = achievementsPayload.map(({ game_id: _g, ...rest }) => ({
           ...rest,
           category:
-            rest.category === 'snake' || rest.category === 'cross_game' ? 'geral' : rest.category,
+            rest.category === 'snake' ||
+            rest.category === 'geoguess' ||
+            rest.category === 'cross_game'
+              ? 'geral'
+              : rest.category,
         }))
         await sb.from('play_achievements').upsert(legacyAch, { onConflict: 'id' })
       }
@@ -3029,25 +4175,38 @@ export async function syncAndEvaluateAchievements(
     achievementMultipliers?: { xpMultiplier: number; coinsMultiplier: number }
     prefetchedProfile?: any
     maxUnlock?: number
+    missionDifficultyAdjustPct?: number
+    geoguessCareerConfig?: Partial<GeoCareerProgressionConfig> | null
   }
 ) {
   await ensurePlayCatalogSeeded(sb)
 
   let achMult = options?.achievementMultipliers
+  let missionDifficultyAdjustPct = options?.missionDifficultyAdjustPct
+  let geoguessCareerConfig = options?.geoguessCareerConfig
+  const needsCfg =
+    !achMult || missionDifficultyAdjustPct === undefined || geoguessCareerConfig === undefined
   const [playCfgMod, staticCatalogs] = await Promise.all([
-    !achMult ? import('./playConfigServer') : Promise.resolve(null),
+    needsCfg ? import('./playConfigServer') : Promise.resolve(null),
     getStaticPlayCatalogs(sb),
   ])
 
-  if (!achMult && playCfgMod) {
+  if (needsCfg && playCfgMod) {
     try {
       const cfg = await playCfgMod.getImpactoPlayConfig()
-      achMult = getEffectiveRewardMultipliers(cfg, 'achievements')
+      if (!achMult) achMult = getEffectiveRewardMultipliers(cfg, 'achievements')
+      if (missionDifficultyAdjustPct === undefined) {
+        missionDifficultyAdjustPct = cfg.rules.missionDifficultyAdjustPct ?? 0
+      }
+      if (geoguessCareerConfig === undefined) {
+        geoguessCareerConfig = cfg.rules.geoguessCareer
+      }
     } catch {
-      achMult = { xpMultiplier: 1, coinsMultiplier: 1 }
+      if (!achMult) achMult = { xpMultiplier: 1, coinsMultiplier: 1 }
     }
   }
   if (!achMult) achMult = { xpMultiplier: 1, coinsMultiplier: 1 }
+  const effectiveMissionDiffPct = Number(missionDifficultyAdjustPct ?? 0)
 
   const allAch = staticCatalogs.achievements
   const catalogItems = staticCatalogs.avatarCatalog
@@ -3065,6 +4224,11 @@ export async function syncAndEvaluateAchievements(
     snakeStatsRes,
     snakeMatchesRes,
     snakeFallbackStatsRes,
+    geoStatsRes,
+    geoFallbackStatsRes,
+    geoMatchesRes,
+    geoPassportRes,
+    geoPassportFallbackRes,
   ] = await Promise.all([
     options?.prefetchedProfile
       ? Promise.resolve({ data: options.prefetchedProfile })
@@ -3125,6 +4289,40 @@ export async function syncAndEvaluateAchievements(
       .from('configuracoes')
       .select('valor')
       .eq('chave', `snake_player_stats_${playerId}`)
+      .maybeSingle()
+      .then((r: any) => r, () => ({ data: null })),
+    sb
+      .from('play_player_game_stats')
+      .select('*')
+      .eq('player_id', playerId)
+      .eq('game_id', 'geoguess')
+      .maybeSingle()
+      .then((r: any) => r, () => ({ data: null, error: true })),
+    sb
+      .from('configuracoes')
+      .select('valor')
+      .eq('chave', `geoguess_player_stats_${playerId}`)
+      .maybeSingle()
+      .then((r: any) => r, () => ({ data: null })),
+    sb
+      .from('play_geoguess_match_players')
+      .select(
+        'mode, is_winner, total_score, countries_hit, perfect_guesses, rounds_data, finished_at'
+      )
+      .eq('player_id', playerId)
+      .order('finished_at', { ascending: false })
+      .limit(200)
+      .then((r: any) => r, () => ({ data: null, error: true })),
+    sb
+      .from('play_geoguess_passport')
+      .select('*')
+      .eq('player_id', playerId)
+      .maybeSingle()
+      .then((r: any) => r, () => ({ data: null, error: true })),
+    sb
+      .from('configuracoes')
+      .select('valor')
+      .eq('chave', `geoguess_passport_${playerId}`)
       .maybeSingle()
       .then((r: any) => r, () => ({ data: null })),
   ])
@@ -3679,6 +4877,224 @@ export async function syncAndEvaluateAchievements(
   const snakeBoxesToday = Number(snakeDailyExtra?.mysteryBoxes || 0)
   const snakeButterfliesToday = Number(snakeDailyExtra?.butterflies || 0)
 
+  const dbGeoRow = geoStatsRes?.data || null
+  const fallbackGeoObj =
+    geoFallbackStatsRes?.data?.valor && typeof geoFallbackStatsRes.data.valor === 'object'
+      ? (geoFallbackStatsRes.data.valor as any)
+      : null
+  const fallbackGeoRow = fallbackGeoObj?.stats || null
+  const activeGeoRow = dbGeoRow || fallbackGeoRow || null
+  const geoExtra = (activeGeoRow?.extra_stats || {}) as Record<string, any>
+
+  const dbGeoPassport = geoPassportRes?.data || null
+  const fbGeoPassport =
+    geoPassportFallbackRes?.data?.valor && typeof geoPassportFallbackRes.data.valor === 'object'
+      ? (geoPassportFallbackRes.data.valor as any)
+      : null
+  const rawGeoPassportStats =
+    (dbGeoPassport?.stats && typeof dbGeoPassport.stats === 'object'
+      ? dbGeoPassport.stats
+      : fbGeoPassport?.stats && typeof fbGeoPassport.stats === 'object'
+        ? fbGeoPassport.stats
+        : {}) as Record<string, any>
+  const geoSoloMedals = (rawGeoPassportStats.soloMedals || fbGeoPassport?.soloMedals || {}) as Record<
+    string,
+    { medal?: string }
+  >
+  let geoguessSilverPlusMedals = 0
+  let geoguessGoldPlusMedals = 0
+  let geoguessPlatinumMedals = 0
+  for (const rec of Object.values(geoSoloMedals)) {
+    const t = rec?.medal
+    if (t === 'platinum') {
+      geoguessPlatinumMedals++
+      geoguessGoldPlusMedals++
+      geoguessSilverPlusMedals++
+    } else if (t === 'gold') {
+      geoguessGoldPlusMedals++
+      geoguessSilverPlusMedals++
+    } else if (t === 'silver') {
+      geoguessSilverPlusMedals++
+    }
+  }
+  geoguessSilverPlusMedals = Math.max(geoguessSilverPlusMedals, Number(geoExtra.silverPlusMedals || 0))
+  geoguessGoldPlusMedals = Math.max(geoguessGoldPlusMedals, Number(geoExtra.goldPlusMedals || 0))
+  geoguessPlatinumMedals = Math.max(geoguessPlatinumMedals, Number(geoExtra.platinumMedals || 0))
+
+  const geoMatchesList: any[] = Array.isArray(geoMatchesRes?.data)
+    ? geoMatchesRes.data
+    : Array.isArray(fallbackGeoObj?.recentMatches)
+      ? fallbackGeoObj.recentMatches
+      : []
+
+  let geoguessMatchesToday = 0
+  let geoguessWinsToday = 0
+  let geoguessCountriesHitToday = 0
+  let geoguessCitiesHitToday = 0
+  let geoguessPerfectToday = 0
+  let geoguessBrazilToday = 0
+  let geoguessDailyToday = 0
+  let geoguessChallengeToday = 0
+  let geoguessHardcoreToday = 0
+  let geoguessMatchesWeek = 0
+  let geoguessWinsWeek = 0
+  let geoguessCountriesHitWeek = 0
+  let geoguessCitiesHitWeek = 0
+  let geoguessPerfectWeek = 0
+  let geoguessBrazilWeek = 0
+  let geoguessChallengeWeek = 0
+  let geoguessHardcoreWeek = 0
+  let geoHardcoreFromList = 0
+  let geoChallengeFromList = 0
+  let geoCitiesFromList = 0
+  let geoValidFromList = 0
+  let geoWinsFromList = 0
+
+  for (const gm of geoMatchesList) {
+    const validGeo = isValidCompletedGeoMatch(gm)
+    if (!validGeo) continue
+    geoValidFromList++
+    const qWin = isQualifiedGeoWin(gm)
+    if (qWin) geoWinsFromList++
+
+    const gMode = String(gm.mode || 'explorador_mundial')
+    const isBr = gMode === 'brasil_explorer'
+    const isDaily = gMode === 'desafio_diario'
+    const isHard = isGeoHardcoreMode(gMode)
+    const isChal = isGeoChallengeMode(gMode)
+    if (isHard) geoHardcoreFromList++
+    if (isChal) geoChallengeFromList++
+
+    const cHit = Math.max(0, Number(gm.countries_hit || 0))
+    const pHit = Math.max(0, Number(gm.perfect_guesses || 0))
+    const rData = gm.rounds_data && typeof gm.rounds_data === 'object' ? Object.values(gm.rounds_data) : []
+    const ciHit = rData.filter((s: any) => Boolean(s?.hitCity) && !s?.timedOut).length
+    geoCitiesFromList += ciHit
+
+    const ts = gm.finished_at || gm.joined_at
+    if (!ts) continue
+    trackTimestampBadges(ts)
+    const gDay = getPeriodKey('daily', ts)
+    const gWeek = getPeriodKey('weekly', ts)
+    if (gWeek === weekKey) {
+      activeWeekDateKeys.add(gDay)
+      geoguessMatchesWeek++
+      if (qWin) geoguessWinsWeek++
+      geoguessCountriesHitWeek += cHit
+      geoguessCitiesHitWeek += ciHit
+      geoguessPerfectWeek += pHit
+      if (isBr) geoguessBrazilWeek++
+      if (isChal) geoguessChallengeWeek++
+      if (isHard) geoguessHardcoreWeek++
+    }
+    if (gDay === todayKey) {
+      geoguessMatchesToday++
+      if (qWin) geoguessWinsToday++
+      geoguessCountriesHitToday += cHit
+      geoguessCitiesHitToday += ciHit
+      geoguessPerfectToday += pHit
+      if (isBr) geoguessBrazilToday++
+      if (isDaily && Number(gm.total_score || 0) >= 15000) geoguessDailyToday++
+      if (isChal) geoguessChallengeToday++
+      if (isHard) geoguessHardcoreToday++
+    }
+  }
+
+  const geoguessMatchesPlayed = Math.max(Number(activeGeoRow?.matches_played || 0), geoValidFromList)
+  const geoguessWins = Math.max(Number(activeGeoRow?.wins || 0), geoWinsFromList)
+  const geoguessPerfectGuesses = Math.max(
+    Number(geoExtra.perfectGuesses || 0),
+    Number(rawGeoPassportStats.perfectGuesses || 0)
+  )
+  const geoguessCountriesDiscovered = Math.max(
+    Number(geoExtra.countriesCount || 0),
+    Array.isArray(dbGeoPassport?.discovered_countries)
+      ? dbGeoPassport.discovered_countries.length
+      : Array.isArray(fbGeoPassport?.discoveredCountries)
+        ? fbGeoPassport.discoveredCountries.length
+        : 0
+  )
+  const geoguessMonumentsDiscovered = Math.max(
+    Number(geoExtra.monumentsCount || 0),
+    Array.isArray(dbGeoPassport?.discovered_monuments)
+      ? dbGeoPassport.discovered_monuments.length
+      : Array.isArray(fbGeoPassport?.discoveredMonuments)
+        ? fbGeoPassport.discoveredMonuments.length
+        : 0
+  )
+  const geoCompletedContList = Array.isArray(dbGeoPassport?.completed_continents)
+    ? dbGeoPassport.completed_continents
+    : Array.isArray(fbGeoPassport?.completedContinents)
+      ? fbGeoPassport.completedContinents
+      : Array.isArray(geoExtra.completedContinents)
+        ? geoExtra.completedContinents
+        : []
+  const geoguessContinentsCompleted = geoCompletedContList.filter((c: any) => c !== 'Antártida').length
+  const geoguessCitiesHit = Math.max(
+    Number(geoExtra.citiesHit || 0),
+    Number(rawGeoPassportStats.citiesHit || 0),
+    geoCitiesFromList
+  )
+  const geoguessDailyStreak = Math.max(
+    Number(geoExtra.dailyStreak || 0),
+    Number(rawGeoPassportStats.dailyStreak || 0)
+  )
+  const geoguessBestErrorKm =
+    typeof rawGeoPassportStats.bestErrorKm === 'number'
+      ? rawGeoPassportStats.bestErrorKm
+      : typeof geoExtra.bestErrorKm === 'number'
+        ? geoExtra.bestErrorKm
+        : null
+  const geoguessBestScore = Math.max(
+    Number(activeGeoRow?.best_score || 0),
+    Number(rawGeoPassportStats.bestScore || 0)
+  )
+  const geoguessHardcoreMatches = Math.max(
+    Number(geoExtra.hardcoreMatches || 0),
+    Number(rawGeoPassportStats.hardcoreMatchesPlayed || 0),
+    geoHardcoreFromList
+  )
+  const geoguessChallengeMatches = Math.max(
+    Number(geoExtra.challengeMatches || 0),
+    Number(rawGeoPassportStats.challengeMatchesPlayed || 0),
+    geoChallengeFromList
+  )
+  const passportForCareer = {
+    geoXp: Number(dbGeoPassport?.geo_xp ?? fbGeoPassport?.geoXp ?? geoExtra.geoXp ?? 0),
+    discoveredDestinations: Array.isArray(dbGeoPassport?.discovered_destinations)
+      ? dbGeoPassport.discovered_destinations
+      : Array.isArray(fbGeoPassport?.discoveredDestinations)
+        ? fbGeoPassport.discoveredDestinations
+        : [],
+    discoveredCountries: Array.isArray(dbGeoPassport?.discovered_countries)
+      ? dbGeoPassport.discovered_countries
+      : Array.isArray(fbGeoPassport?.discoveredCountries)
+        ? fbGeoPassport.discoveredCountries
+        : [],
+    discoveredMonuments: Array.isArray(dbGeoPassport?.discovered_monuments)
+      ? dbGeoPassport.discovered_monuments
+      : Array.isArray(fbGeoPassport?.discoveredMonuments)
+        ? fbGeoPassport.discoveredMonuments
+        : [],
+    completedContinents: geoCompletedContList,
+    soloMedals: geoSoloMedals as any,
+    stats: {
+      matchesPlayed: geoguessMatchesPlayed,
+      wins: geoguessWins,
+      perfectGuesses: geoguessPerfectGuesses,
+      countriesHit: Number(rawGeoPassportStats.countriesHit || 0),
+      citiesHit: geoguessCitiesHit,
+      avgErrorKm: Number(rawGeoPassportStats.avgErrorKm || geoExtra.avgErrorKm || 0),
+      bestErrorKm: geoguessBestErrorKm,
+      bestScore: geoguessBestScore,
+      continentComboBest: Number(rawGeoPassportStats.continentComboBest || 0),
+      dailyStreak: geoguessDailyStreak,
+      lastDailyKey: rawGeoPassportStats.lastDailyKey || null,
+    },
+  }
+  const geoguessRankLevel = evaluateGeoCareerProgress(passportForCareer, geoguessCareerConfig).rank.level
+  const triadPlayedToday = playedQuizToday && snakeMatchesToday > 0 && geoguessMatchesToday > 0
+
   const missionCounters: MissionEvaluationCounters = {
     soloToday,
     challengeToday,
@@ -3733,6 +5149,30 @@ export async function syncAndEvaluateAchievements(
     snakeRegicidesTotal,
     snakeChambersTotal: snakeChambersOpened,
     snakeUndefeatedWinsTotal: snakeUndefeatedWins,
+    geoguessMatchesTotal: geoguessMatchesPlayed,
+    geoguessCountriesTotal: geoguessCountriesDiscovered,
+    geoguessMatchesToday,
+    geoguessWinsToday,
+    geoguessCountriesHitToday,
+    geoguessCitiesHitToday,
+    geoguessPerfectToday,
+    geoguessBrazilToday,
+    geoguessDailyToday,
+    geoguessChallengeToday,
+    geoguessHardcoreToday,
+    geoguessMatchesWeek,
+    geoguessWinsWeek,
+    geoguessCountriesHitWeek,
+    geoguessCitiesHitWeek,
+    geoguessPerfectWeek,
+    geoguessBrazilWeek,
+    geoguessChallengeWeek,
+    geoguessHardcoreWeek,
+    geoguessWinsTotal: geoguessWins,
+    geoguessPerfectTotal: geoguessPerfectGuesses,
+    geoguessGoldPlusMedalsTotal: geoguessGoldPlusMedals,
+    geoguessContinentsTotal: geoguessContinentsCompleted,
+    geoguessMonumentsTotal: geoguessMonumentsDiscovered,
   }
 
   const rotatedActiveMissionIds = getActiveMissionIdSetForPeriod(missionsCatalog || [], {
@@ -3763,7 +5203,10 @@ export async function syncAndEvaluateAchievements(
       if (!rotatedActiveMissionIds.has(m.id) && !existing) continue
       if (existing?.claimed_at) continue
 
-      const target = Math.max(1, Number(m.target_count || 1))
+      const target = getEffectiveMissionTarget(
+        Math.max(1, Number(m.target_count || 1)),
+        effectiveMissionDiffPct
+      )
       const expected = computeExpectedMissionCount(m.type, m.criteria, missionCounters, target)
       if (expected === null) continue
 
@@ -3888,6 +5331,23 @@ export async function syncAndEvaluateAchievements(
     quizPerfectMatches: quizPerfectTotal,
     quizHardWins: quizHardWinsTotal,
     quizBestMatchStreak: quizBestMatchStreakTotal,
+    geoguessMatchesPlayed,
+    geoguessWins,
+    geoguessPerfectGuesses,
+    geoguessCountriesDiscovered,
+    geoguessMonumentsDiscovered,
+    geoguessContinentsCompleted,
+    geoguessCitiesHit,
+    geoguessSilverPlusMedals,
+    geoguessGoldPlusMedals,
+    geoguessPlatinumMedals,
+    geoguessDailyStreak,
+    geoguessBestErrorKm,
+    geoguessBestScore,
+    geoguessHardcoreMatches,
+    geoguessChallengeMatches,
+    geoguessRankLevel,
+    triadPlayedToday,
   }
 
   const nonSupremeDefs = catalogDefs.filter(d => d.criteria !== 'all_achievements')

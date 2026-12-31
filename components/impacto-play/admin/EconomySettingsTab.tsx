@@ -23,8 +23,10 @@ import {
 import {
   DEFAULT_CRATE_DROP_CHANCE_PCT,
   MAX_CRATE_DROP_CHANCE_PCT,
+  MAX_MISSION_DIFFICULTY_ADJUST_PCT,
   MAX_SHOP_ADJUST_PCT,
   MIN_CRATE_DROP_CHANCE_PCT,
+  MIN_MISSION_DIFFICULTY_ADJUST_PCT,
   MIN_SHOP_ADJUST_PCT,
   PLAY_REWARD_SOURCES,
   buildAdjustedRewardsPreview,
@@ -39,6 +41,7 @@ interface EconomySettingsTabProps {
   config: ImpactoPlayConfig
   onChange: (updater: (prev: ImpactoPlayConfig) => ImpactoPlayConfig) => void
   onOpenShopTab?: () => void
+  onOpenGeoCareerTab?: () => void
 }
 
 const SOURCE_META: Array<{
@@ -82,9 +85,17 @@ const SOURCE_META: Array<{
     icon: <Gamepad2 size={16} className="text-emerald-300" />,
   },
   {
+    id: 'geoguess',
+    label: 'Impacto - Geo',
+    subtitle: 'Exploração mundial 3D, Brasil, Duelos, Sobrevivência e Interclasses',
+    gameTag: 'Impacto - Geo',
+    gameBadgeClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200',
+    icon: <Gamepad2 size={16} className="text-cyan-300" />,
+  },
+  {
     id: 'missions',
     label: 'Missões Diárias & Épicas',
-    subtitle: 'Resgates no painel de Missões (Quiz & Snake)',
+    subtitle: 'Resgates no painel de Missões (Quiz, Snake & Geo)',
     gameTag: 'Conta Unificada',
     gameBadgeClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200',
     icon: <Target size={16} className="text-emerald-300" />,
@@ -92,7 +103,7 @@ const SOURCE_META: Array<{
   {
     id: 'achievements',
     label: 'Conquistas & Troféus',
-    subtitle: 'Desbloqueios automáticos no Mural (Quiz & Snake)',
+    subtitle: 'Desbloqueios automáticos no Mural (Quiz, Snake & Geo)',
     gameTag: 'Conta Unificada',
     gameBadgeClass: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200',
     icon: <Award size={16} className="text-amber-300" />,
@@ -146,6 +157,7 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
   config,
   onChange,
   onOpenShopTab,
+  onOpenGeoCareerTab,
 }) => {
   const preview = useMemo(() => buildAdjustedRewardsPreview(config), [config])
   const evStatus = useMemo(() => getBoostEventStatus(config), [config])
@@ -226,6 +238,45 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
               }
             />
 
+            <PercentageAdjustControl
+              label="Dificuldade das Missões — Metas (%)"
+              description="Escala as metas numéricas de todas as missões (Quiz, Snake e Geo). Exemplo: +50% torna missões 1,5× mais difíceis."
+              value={config.rules.missionDifficultyAdjustPct ?? 0}
+              min={MIN_MISSION_DIFFICULTY_ADJUST_PCT}
+              max={MAX_MISSION_DIFFICULTY_ADJUST_PCT}
+              presets={[-30, -15, 0, 25, 50, 100, 150]}
+              accentColor="#a855f7"
+              onChange={next =>
+                onChange(prev => ({
+                  ...prev,
+                  rules: { ...prev.rules, missionDifficultyAdjustPct: next },
+                }))
+              }
+            />
+
+            {onOpenGeoCareerTab && (
+              <div className="rounded-2xl bg-violet-500/10 border border-violet-400/30 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="text-violet-100">
+                  <div className="font-black">
+                    🌍 Carreira de Explorador (Geo • 12 patentes) — Preset:{' '}
+                    <span className="uppercase text-amber-200">
+                      {config.rules.geoguessCareer?.preset || 'dificil'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    Ajuste Geo XP das patentes, ganho por partida, requisitos de maestria e valores individuais (NVL 01–12).
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenGeoCareerTab}
+                  className="px-3.5 py-2 rounded-xl bg-violet-500/25 hover:bg-violet-500/35 border border-violet-300/45 text-white font-black cursor-pointer transition"
+                >
+                  Ajustar em Regras →
+                </button>
+              </div>
+            )}
+
             {/* Chance de Caixa de Recompensas em Qualquer Partida */}
             {(() => {
               const crateChance = Math.min(
@@ -254,7 +305,7 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                         <span>Chance de Caixa de Recompensas por Partida (%)</span>
                       </label>
                       <p className="text-[11px] text-slate-300 leading-snug">
-                        Porcentagem de chance de sortear uma Caixa de Recompensa ao finalizar qualquer partida (Treino Solo, Duelos 1v1, Arena Ao Vivo e IMPACTO - Snake), vencendo ou não, com proteção automática contra sequências de azar. Padrão: {DEFAULT_CRATE_DROP_CHANCE_PCT}%.
+                        Porcentagem de chance de sortear uma Caixa de Recompensa ao finalizar qualquer partida (Treino Solo, Duelos 1v1, Arena Ao Vivo, IMPACTO - Snake e Impacto - Geo), vencendo ou não, com proteção automática contra sequências de azar. Padrão: {DEFAULT_CRATE_DROP_CHANCE_PCT}%.
                       </p>
                     </div>
 
@@ -461,7 +512,7 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px]">
                       {[
                         {
-                          title: '🏆 1º Lugar / Vitória (Quiz & Snake)',
+                          title: '🏆 1º Lugar / Vitória (Quiz, Snake & Geo)',
                           rates: '💎 até 55% • 🥇 34–45% • 🥈 9–36% • 📦 0%',
                           cls: 'border-amber-400/35 bg-amber-500/10 text-amber-100',
                         },
@@ -471,7 +522,7 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                           cls: 'border-cyan-400/30 bg-cyan-500/10 text-cyan-100',
                         },
                         {
-                          title: '🥈 2º Lugar (Salas & Snake ≥3)',
+                          title: '🥈 2º Lugar (Salas, Snake & Geo ≥3)',
                           rates: '💎 5–11% • 🥇 21–31% • 🥈 40–43% • 🥉 16–26%',
                           cls: 'border-sky-400/30 bg-sky-500/10 text-sky-100',
                         },
@@ -482,12 +533,12 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                         },
                         {
                           title: '📉 Últimas Posições / Derrota 1v1',
-                          rates: '📦 42–84% • 🥉 16–42% • 🥇 0–2% (0% c/ 0 acertos)',
+                          rates: '📦 42–84% • 🥉 16–42% • 🥇 0–2% (0% c/ 0 pts)',
                           cls: 'border-white/10 bg-slate-950/60 text-slate-300',
                         },
                         {
-                          title: '⚡ Treino Solo & 🏴‍☠️ Baú Pirata',
-                          rates: 'Solo: até 🥈 Prata (84%) • Pirata: até 💎 33%',
+                          title: '⚡ Solo (Quiz/Geo) & 🏴‍☠️ Baú Pirata',
+                          rates: 'Solo: até 🥈 Prata (90%) • Pirata: até 💎 54%',
                           cls: 'border-violet-400/25 bg-violet-500/10 text-violet-100',
                         },
                       ].map(row => (
@@ -1110,7 +1161,7 @@ export const EconomySettingsTab: React.FC<EconomySettingsTabProps> = ({
                 </span>
               </div>
               <div className="text-[11px] text-slate-400">
-                Aplica-se a Treino Solo, Duelos 1v1, Arena Ao Vivo e Snake.
+                Aplica-se a Treino Solo, Duelos 1v1, Arena Ao Vivo, Snake e Impacto - Geo.
               </div>
             </div>
           </div>

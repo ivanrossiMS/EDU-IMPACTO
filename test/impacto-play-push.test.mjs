@@ -56,6 +56,8 @@ test('normalizeImpactoPlayConfig inicializa e valida configurações de Push e Q
   assert.equal(def.push.classroomRoomsEnabled, true)
   assert.equal(def.push.pvpRoomJoinEnabled, true)
   assert.equal(def.push.duelsEnabled, true)
+  assert.equal(def.push.snakeDuelsEnabled, true)
+  assert.equal(def.push.geoDuelsEnabled, true)
   assert.equal(def.push.missionsAndStreakEnabled, true)
   assert.equal(def.push.eventsAndBonusesEnabled, true)
   assert.equal(def.push.includeGuardians, true)
@@ -67,11 +69,13 @@ test('normalizeImpactoPlayConfig inicializa e valida configurações de Push e Q
     push: {
       enabled: true,
       classroomRoomsEnabled: false,
+      geoDuelsEnabled: false,
       quietHoursStart: '9:05',
       quietHoursEnd: '99:99',
     },
   })
   assert.equal(custom.push.classroomRoomsEnabled, false)
+  assert.equal(custom.push.geoDuelsEnabled, false)
   assert.equal(custom.push.quietHoursStart, '09:05')
   assert.equal(custom.push.quietHoursEnd, '07:30')
 })
@@ -82,6 +86,8 @@ test('isWithinPlayQuietHours respeita intervalo noturno no fuso da escola', () =
     classroomRoomsEnabled: true,
     pvpRoomJoinEnabled: true,
     duelsEnabled: true,
+    snakeDuelsEnabled: true,
+    geoDuelsEnabled: true,
     missionsAndStreakEnabled: true,
     eventsAndBonusesEnabled: true,
     includeGuardians: true,
@@ -199,6 +205,8 @@ test('Integrações de push nos endpoints, GlobalNotificationProvider, Configura
   const roomsJoin = fs.readFileSync(path.join(ROOT, 'app/api/impacto-play/rooms/join/route.ts'), 'utf8')
   const duelsPost = fs.readFileSync(path.join(ROOT, 'app/api/impacto-play/duels/route.ts'), 'utf8')
   const duelsIdPost = fs.readFileSync(path.join(ROOT, 'app/api/impacto-play/duels/[duelId]/route.ts'), 'utf8')
+  const geoRoomsPost = fs.readFileSync(path.join(ROOT, 'app/api/impacto-play/geoguess/rooms/route.ts'), 'utf8')
+  const geoRoomsJoin = fs.readFileSync(path.join(ROOT, 'app/api/impacto-play/geoguess/rooms/join/route.ts'), 'utf8')
   const globalPush = fs.readFileSync(path.join(ROOT, 'components/providers/GlobalNotificationProvider.tsx'), 'utf8')
   const rulesTab = fs.readFileSync(path.join(ROOT, 'components/impacto-play/admin/RulesAndModesTab.tsx'), 'utf8')
   const vercelJson = fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8')
@@ -212,13 +220,18 @@ test('Integrações de push nos endpoints, GlobalNotificationProvider, Configura
   assert.doesNotMatch(arenaFnBody, /resolveGuardianOnlyTargets/)
   assert.doesNotMatch(arenaFnBody, /sendToStudentAndOptionalGuardian/)
 
+  assert.match(pushEngine, /export async function notifyGeoDuelCreated/)
+  assert.match(pushEngine, /export async function notifyGeoDuelOpponentJoined/)
   assert.match(roomsPost, /notifyClassroomRoomOpened/)
   assert.match(roomsJoin, /notifyPvpRoomOpponentJoined/)
   assert.match(duelsPost, /notifyDuelCreated/)
   assert.match(duelsIdPost, /notifyDuelTurnOrCompleted/)
+  assert.match(geoRoomsPost, /notifyGeoDuelCreated/)
+  assert.match(geoRoomsJoin, /notifyGeoDuelOpponentJoined/)
 
   assert.match(globalPush, /notifyPlayHudRefresh/)
   assert.match(globalPush, /modulo === 'impacto-play'/)
   assert.match(rulesTab, /classroomRoomsEnabled/)
+  assert.match(rulesTab, /geoDuelsEnabled/)
   assert.match(vercelJson, /impacto-play-lembretes/)
 })

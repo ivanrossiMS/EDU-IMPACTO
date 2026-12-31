@@ -144,6 +144,7 @@ const SOURCE_LABELS: Record<LevelUpSource, string> = {
   mission: '🎯 Missão Concluída',
   arena: '🏟️ Sala ao Vivo',
   snake: '🐍 Snake Arena',
+  geoguess: '🌍 Impacto - Geo',
   achievement: '🏆 Conquista Épica',
   sync: '✨ Evolução de XP',
   preview: '🎬 Prévia Cinemática',

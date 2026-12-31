@@ -1058,3 +1058,100 @@ export async function notifySnakeDuelCreated(params: {
     console.warn('[PlayPush] notifySnakeDuelCreated warning:', err)
   }
 }
+
+/**
+ * 9. Duelo 1x1 do Impacto - Geo criado para um aluno específico.
+ */
+export async function notifyGeoDuelCreated(params: {
+  room: any
+  challengerName: string
+  challengedId: string
+  challengedName?: string
+}): Promise<void> {
+  try {
+    const { room, challengerName, challengedId, challengedName } = params
+    if (!room?.id || !challengedId) return
+    if (String(room.host_player_id || '') === String(challengedId)) return
+
+    const cfg = await getImpactoPlayConfig()
+    if (!cfg.push.enabled || !cfg.push.geoDuelsEnabled || !cfg.rules.geoguessEnabled) return
+
+    const sb = getAdminClient()
+    const challengerFirst = getFirstName(challengerName)
+    const challengedFirst = getFirstName(challengedName, 'Estudante')
+    const scopeLabel = String(room.room_config?.geoScope?.label || '').trim()
+    const scopePart = scopeLabel && scopeLabel !== 'Todo o Mundo' ? ` (${scopeLabel})` : ''
+    const pinPart = room.code ? ` • PIN ${room.code}` : ''
+    const url = `/impacto-play/geo/${encodeURIComponent(String(room.id))}?alunoId=${encodeURIComponent(String(challengedId))}`
+
+    await sendToStudentAndOptionalGuardian({
+      sb,
+      cfg,
+      studentId: String(challengedId),
+      studentTitle: `🌍⚔️ Duelo 1×1 no Geo de ${challengerFirst}!`,
+      studentBody: `${challengerFirst} te desafiou no Impacto - Geo${scopePart}${pinPart}. Toque para entrar no lobby!`,
+      guardianTitle: `🌍 ${challengedFirst} recebeu um Duelo no Geo!`,
+      guardianBody: `${challengerFirst} convidou ${challengedFirst} para um Duelo 1×1 no Impacto - Geo${scopePart}.`,
+      url,
+      collapseKey: `play_geo_duel_${room.id}`,
+      ttl: 1800,
+      buttons: [{ id: 'accept_geo_duel', text: '⚔️ Aceitar Duelo', url }],
+      data: { geo_room_id: String(room.id), mode: 'duelo_geografico' },
+      dedupType: 'impacto_play_geo_duel_created',
+      dedupItemId: `play_geo_duel_${room.id}_${challengedId}`,
+    })
+  } catch (err) {
+    console.warn('[PlayPush] notifyGeoDuelCreated warning:', err)
+  }
+}
+
+/**
+ * 10. Adversário entrou no lobby de Duelo 1x1 do Impacto - Geo: notifica o Host.
+ */
+export async function notifyGeoDuelOpponentJoined(params: {
+  room: any
+  joinerPlayerId: string
+  joinerName: string
+}): Promise<void> {
+  try {
+    const { room, joinerPlayerId, joinerName } = params
+    if (!room?.id || room.mode !== 'duelo_geografico') return
+    if (room.host_role && room.host_role !== 'student') return
+    if (!room.host_player_id || String(room.host_player_id) === String(joinerPlayerId)) return
+
+    const cfg = await getImpactoPlayConfig()
+    if (
+      !cfg.push.enabled ||
+      !cfg.push.geoDuelsEnabled ||
+      !cfg.push.pvpRoomJoinEnabled ||
+      !cfg.rules.geoguessEnabled
+    ) {
+      return
+    }
+
+    const sb = getAdminClient()
+    const hostId = String(room.host_player_id)
+    const joinerFirst = getFirstName(joinerName)
+    const hostFirst = getFirstName(room.host_name, 'Estudante')
+    const url = `/impacto-play/geo/${encodeURIComponent(String(room.id))}?alunoId=${encodeURIComponent(hostId)}`
+
+    await sendToStudentAndOptionalGuardian({
+      sb,
+      cfg,
+      studentId: hostId,
+      studentTitle: '🌍⚔️ Adversário entrou no seu Duelo Geo!',
+      studentBody: `${joinerFirst} entrou no lobby do Duelo 1×1. Volte para iniciar a partida!`,
+      guardianTitle: `🌍 Duelo Geo de ${hostFirst} pronto!`,
+      guardianBody: `${joinerFirst} entrou no lobby de Duelo 1×1 no Impacto - Geo com ${hostFirst}.`,
+      url,
+      collapseKey: `play_geo_duel_join_${room.id}`,
+      ttl: 1800,
+      buttons: [{ id: 'open_geo_duel', text: '🚀 Iniciar Duelo', url }],
+      data: { geo_room_id: String(room.id), mode: 'duelo_geografico' },
+      dedupType: 'impacto_play_geo_duel_joined',
+      dedupItemId: `play_geo_duel_join_${room.id}_${joinerPlayerId}`,
+    })
+  } catch (err) {
+    console.warn('[PlayPush] notifyGeoDuelOpponentJoined warning:', err)
+  }
+}

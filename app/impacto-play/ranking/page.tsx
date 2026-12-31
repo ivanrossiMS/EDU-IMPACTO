@@ -73,12 +73,20 @@ const SORT_OPTIONS_BY_GAME: Record<RankingGameFilter, SortOptionDef[]> = {
     { id: 'mass', label: 'Massa', icon: <Sparkles size={12} aria-hidden="true" /> },
     { id: 'matches', label: 'Partidas', icon: <Gamepad2 size={12} aria-hidden="true" /> },
   ],
+  geoguess: [
+    { id: 'xp', label: 'Por XP', icon: <Zap size={12} aria-hidden="true" /> },
+    { id: 'wins', label: 'Vitórias', icon: <Swords size={12} aria-hidden="true" /> },
+    { id: 'matches', label: 'Expedições', icon: <Gamepad2 size={12} aria-hidden="true" /> },
+    { id: 'streak', label: 'Sequência', icon: <Flame size={12} aria-hidden="true" /> },
+    { id: 'level', label: 'Nível', icon: <Award size={12} aria-hidden="true" /> },
+  ],
 }
 
 const TURMAS_SUPPORTED_SORTS: Record<RankingGameFilter, Set<RankingSort>> = {
   all: new Set(['xp', 'wins', 'matches', 'streak']),
   quiz: new Set(['xp', 'wins', 'correct', 'streak']),
   snake: new Set(['xp', 'wins', 'kills', 'mass', 'matches']),
+  geoguess: new Set(['xp', 'wins', 'matches', 'streak']),
 }
 
 function normalizeSearch(val: string): string {
@@ -184,7 +192,7 @@ function RankingInner() {
         const activeSortLabel =
           visibleSortOptions.find(o => o.id === effectiveSort)?.label || 'Por XP'
         const activeGameLabel =
-          gameFilter === 'snake' ? 'Snake' : gameFilter === 'quiz' ? 'Quiz' : 'Todos os Jogos'
+          gameFilter === 'snake' ? 'Snake' : gameFilter === 'geoguess' ? 'Geo' : gameFilter === 'quiz' ? 'Quiz' : 'Todos os Jogos'
         announce(
           `Ranking atualizado: ${activeGameLabel}, ordenado por ${activeSortLabel}, ${json.ranking?.length || 0} jogadores.`
         )
@@ -576,6 +584,7 @@ function RankingInner() {
                   <option value="all">Todos Jogos</option>
                   <option value="quiz">⚡ Quiz</option>
                   <option value="snake">🐍 Snake</option>
+                  <option value="geoguess">🌍 Geo</option>
                 </select>
                 <ChevronDown
                   size={13}
@@ -636,6 +645,7 @@ function RankingInner() {
                     { id: 'all', label: 'Todos Jogos' },
                     { id: 'quiz', label: '⚡ Quiz' },
                     { id: 'snake', label: '🐍 Snake' },
+                    { id: 'geoguess', label: '🌍 Geo' },
                   ] as const
                 ).map(g => {
                   const active = gameFilter === g.id

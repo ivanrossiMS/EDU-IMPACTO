@@ -10,8 +10,9 @@ function HistoricoSalasInner() {
   const searchParams = useSearchParams()
   const { alunoId: ctxAlunoId } = usePlayContextParams()
   const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
+  const initialGame = searchParams?.get('game') || ''
 
-  return <UnifiedHistoryPanel alunoId={alunoId} />
+  return <UnifiedHistoryPanel alunoId={alunoId} initialGame={initialGame} />
 }
 
 export default function ImpactoPlayHistoricoPage() {

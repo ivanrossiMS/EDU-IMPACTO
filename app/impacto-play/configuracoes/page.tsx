@@ -35,11 +35,15 @@ import { EconomySettingsTab } from '@/components/impacto-play/admin/EconomySetti
 import { ShopManagementTab } from '@/components/impacto-play/admin/ShopManagementTab'
 import { SnakeShopOverviewPanel } from '@/components/impacto-play/admin/SnakeShopOverviewPanel'
 import { RulesAndModesTab } from '@/components/impacto-play/admin/RulesAndModesTab'
+import { GeoCareerAndMissionsConfigSection } from '@/components/impacto-play/admin/GeoCareerAndMissionsConfigSection'
+import { GeoMusicConfigSection } from '@/components/impacto-play/admin/GeoMusicConfigSection'
+import { GeoPowersAndEventsConfigSection } from '@/components/impacto-play/admin/GeoPowersAndEventsConfigSection'
 import { PlayersManagementTab, type AdminPlayerRow } from '@/components/impacto-play/admin/PlayersManagementTab'
 import { SystemAndAuditTab } from '@/components/impacto-play/admin/SystemAndAuditTab'
 import { AiKeySettingsTab } from '@/components/impacto-play/admin/AiKeySettingsTab'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { useImpactoPlayRefresh } from '@/lib/impacto-play/hudEvents'
+import { GEO_IMAGE_QUALITY_OPTIONS, type GeoImageQuality } from '@/lib/impacto-play/geoguess/types'
 
 type ConfigTabId = 'economy' | 'shop' | 'rules' | 'players' | 'ai' | 'system'
 
@@ -254,7 +258,7 @@ function AdminPlayConfigInner() {
               Configurações dos <span className="play-text-gradient">Jogos &amp; Economia</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-              Controle em tempo real XP, Moedas, eventos, lojas, poderes e regras de <strong className="text-violet-200">Impacto - Quiz</strong> e <strong className="text-emerald-200">IMPACTO - Snake</strong> em um só lugar.
+              Controle em tempo real XP, Moedas, eventos, lojas, poderes e regras de <strong className="text-violet-200">Impacto - Quiz</strong>, <strong className="text-emerald-200">IMPACTO - Snake</strong> e <strong className="text-cyan-200">Impacto - Geo</strong> em um só lugar.
             </p>
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] font-black">
               <span className="px-2.5 py-1 rounded-full bg-violet-500/18 border border-violet-400/35 text-violet-200 inline-flex items-center gap-1.5">
@@ -366,6 +370,7 @@ function AdminPlayConfigInner() {
             config={config}
             onChange={setConfig}
             onOpenShopTab={() => setTab('shop')}
+            onOpenGeoCareerTab={() => setTab('rules')}
           />
         )}
         {tab === 'shop' && (
@@ -413,7 +418,251 @@ function AdminPlayConfigInner() {
             )}
           </div>
         )}
-        {tab === 'rules' && <RulesAndModesTab config={config} onChange={setConfig} />}
+        {tab === 'rules' && (
+          <div className="space-y-5">
+            <div className="play-card rounded-3xl p-5 border border-cyan-400/30 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-black text-white">🌍 Impacto - Geo — Regras, Modos &amp; Poderes</h2>
+                  <p className="text-xs text-slate-300">
+                    Controle ativação, criação de salas, poderes, eventos, segmentos, mapa gratuito e limite diário de curadoria IA.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSfx.click()
+                      document.getElementById('geo-effects-config')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-violet-500/20 hover:bg-violet-500/32 border border-violet-400/45 text-violet-100 text-xs font-black transition cursor-pointer tabular-nums"
+                  >
+                    ✨ Efeitos de Arena: {config.rules.geoguessEventsEnabled ? `${config.rules.geoguessEventEffects.eventChancePct}%` : 'OFF'}
+                  </button>
+                  <Link
+                    href="/impacto-play/geo/admin"
+                    className="px-4 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/32 border border-cyan-400/45 text-cyan-100 text-xs font-black transition"
+                  >
+                    Gerenciar Destinos &amp; Torneios →
+                  </Link>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <label className="flex items-center justify-between gap-2 rounded-2xl bg-slate-950/75 border border-white/10 p-3 cursor-pointer">
+                  <span className="font-bold text-white">Jogo Ativo</span>
+                  <input
+                    type="checkbox"
+                    checked={config.rules.geoguessEnabled}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessEnabled: e.target.checked },
+                      }))
+                    }
+                    className="accent-cyan-400"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 rounded-2xl bg-slate-950/75 border border-white/10 p-3 cursor-pointer">
+                  <span className="font-bold text-white">Alunos criam salas</span>
+                  <input
+                    type="checkbox"
+                    checked={config.rules.geoguessAllowStudentCreateRoom}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessAllowStudentCreateRoom: e.target.checked },
+                      }))
+                    }
+                    className="accent-cyan-400"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 rounded-2xl bg-slate-950/75 border border-white/10 p-3 cursor-pointer">
+                  <span className="font-bold text-white">Poderes Ativos</span>
+                  <input
+                    type="checkbox"
+                    checked={config.rules.geoguessPowersEnabled}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessPowersEnabled: e.target.checked },
+                      }))
+                    }
+                    className="accent-cyan-400"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 rounded-2xl bg-slate-950/75 border border-white/10 p-3 cursor-pointer">
+                  <span className="font-bold text-white">Eventos Especiais</span>
+                  <input
+                    type="checkbox"
+                    checked={config.rules.geoguessEventsEnabled}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessEventsEnabled: e.target.checked },
+                      }))
+                    }
+                    className="accent-cyan-400"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label className="space-y-1">
+                  <span className="font-bold text-slate-300">Provedor de Mapa (Gratuito)</span>
+                  <select
+                    value={config.rules.geoguessMapProvider}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessMapProvider: e.target.value as any },
+                      }))
+                    }
+                    className="w-full rounded-xl px-3 py-2"
+                  >
+                    <option value="openfreemap">OpenFreeMap (Vetorial • Grátis)</option>
+                    <option value="carto_voyager">OpenFreeMap Bright (Vetorial • Grátis)</option>
+                    <option value="osm_raster">OpenStreetMap (Raster • Grátis)</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-bold text-slate-300">Limite Diário Curadoria IA</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={config.rules.geoguessAiDailyLimit}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessAiDailyLimit: Number(e.target.value || 0) },
+                      }))
+                    }
+                    className="w-full rounded-xl px-3 py-2"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-white/10">
+                <label className="flex items-center justify-between gap-2 rounded-xl bg-cyan-500/10 border border-cyan-400/30 p-3 cursor-pointer">
+                  <span className="font-bold text-cyan-100">♾️ Motor Infinito 360°</span>
+                  <input
+                    type="checkbox"
+                    checked={config.rules.geoguessInfiniteModeEnabled !== false}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessInfiniteModeEnabled: e.target.checked },
+                      }))
+                    }
+                    className="accent-cyan-400"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-bold text-slate-300">Provedor Street View (Infinito)</span>
+                  <select
+                    value={config.rules.geoguessStreetViewProvider || 'auto_free'}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessStreetViewProvider: e.target.value as any },
+                      }))
+                    }
+                    className="w-full rounded-xl px-3 py-2"
+                  >
+                    <option value="auto_free">Automático Grátis (Panoramax 360° + Wikimedia)</option>
+                    <option value="panoramax_only">Somente Panoramax 360° + Wikimedia</option>
+                    <option value="mapillary_preferred">Mapillary Preferencial (requer token)</option>
+                    <option value="google_capped">Google Street View c/ Trava Gratuita</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-bold text-slate-300">Teto Mensal Google SV (Grátis)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={9500}
+                    value={config.rules.geoguessGoogleMonthlyCap ?? 4500}
+                    onChange={e =>
+                      setConfig(prev => ({
+                        ...prev,
+                        rules: { ...prev.rules, geoguessGoogleMonthlyCap: Number(e.target.value || 0) },
+                      }))
+                    }
+                    className="w-full rounded-xl px-3 py-2"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-2.5 pt-3 border-t border-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-black text-white">
+                      🖼️ Qualidade de Imagem (Street View 360° &amp; Fotos)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Equilibra nitidez das placas/fachadas com velocidade de carregamento no Wi-Fi da escola.
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-[10px] font-black">
+                    Ativa:{' '}
+                    {GEO_IMAGE_QUALITY_OPTIONS.find(
+                      o => o.id === (config.rules.geoguessImageQuality || 'balanced')
+                    )?.label || 'Alta Progressiva (SD → HD)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  {GEO_IMAGE_QUALITY_OPTIONS.map(opt => {
+                    const active = (config.rules.geoguessImageQuality || 'balanced') === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setConfig(prev => ({
+                            ...prev,
+                            rules: {
+                              ...prev.rules,
+                              geoguessImageQuality: opt.id as GeoImageQuality,
+                            },
+                          }))
+                        }
+                        aria-pressed={active}
+                        className={`text-left rounded-2xl p-3 border transition cursor-pointer flex flex-col gap-1.5 ${
+                          active
+                            ? 'border-cyan-400 bg-cyan-500/15 shadow-[0_0_24px_rgba(34,211,238,0.14)]'
+                            : 'border-white/10 bg-slate-950/75 hover:border-white/25 hover:bg-slate-900/70'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className={`font-black leading-tight ${active ? 'text-cyan-100' : 'text-white'}`}>
+                            {opt.label}
+                          </span>
+                          {opt.recommended ? (
+                            <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[9px] font-black uppercase tracking-wider">
+                              Recomendado
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded-md bg-white/10 text-[10px] font-bold text-slate-200">
+                            {opt.resolution}
+                          </span>
+                          <span className="text-[10px] font-bold text-cyan-300">{opt.badge}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-snug">{opt.description}</p>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <GeoMusicConfigSection config={config} onChange={setConfig} />
+
+              <GeoPowersAndEventsConfigSection config={config} onChange={setConfig} />
+            </div>
+            <GeoCareerAndMissionsConfigSection config={config} onChange={setConfig} />
+            <RulesAndModesTab config={config} onChange={setConfig} />
+          </div>
+        )}
         {tab === 'players' && (
           <PlayersManagementTab
             players={players}

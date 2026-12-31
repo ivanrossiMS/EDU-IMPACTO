@@ -107,7 +107,7 @@ export interface PlayAvatarCompose {
   passivePowers?: PassivePowerId[]
 }
 
-export type PlayGameId = 'quiz' | 'snake'
+export type PlayGameId = 'quiz' | 'snake' | 'geoguess'
 
 export interface PlayProfile {
   player_id: string
@@ -387,8 +387,16 @@ export const PLAY_TIERS: PlayTierInfo[] = [
   { id: 'grao_mestre', name: 'Grão-Mestre', emoji: '⚔️', minWins: 300, maxWins: Infinity, gradient: 'from-red-600 via-orange-500 to-yellow-400', text: 'text-orange-300', border: 'border-red-500/50', glow: 'rgba(239,68,68,0.60)', bg: 'rgba(127,29,29,0.25)', motText: 'O ápice da arena!' },
 ]
 
-export function getTotalCompetitiveWins(quizWins?: number | null, snakeWins?: number | null): number {
-  return Math.max(0, Number(quizWins || 0)) + Math.max(0, Number(snakeWins || 0))
+export function getTotalCompetitiveWins(
+  quizWins?: number | null,
+  snakeWins?: number | null,
+  geoguessWins?: number | null
+): number {
+  return (
+    Math.max(0, Number(quizWins || 0)) +
+    Math.max(0, Number(snakeWins || 0)) +
+    Math.max(0, Number(geoguessWins || 0))
+  )
 }
 
 export function getTierByWins(totalWins: number) {

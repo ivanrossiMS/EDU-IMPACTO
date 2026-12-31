@@ -27,6 +27,36 @@ import {
   normalizeSnakeMovementSpeeds,
 } from './snake/physics'
 import {
+  ALL_GEOGUESS_EVENT_IDS,
+  ALL_GEOGUESS_MODE_IDS,
+  ALL_GEOGUESS_POWER_IDS,
+  DEFAULT_GEO_CAREER_CONFIG,
+  DEFAULT_GEO_MUSIC_TRACK_ID,
+  NEW_GEOGUESS_CHALLENGE_MODE_IDS,
+  NEW_GEOGUESS_EVENT_IDS,
+  NEW_GEOGUESS_POWER_IDS,
+  NEW_GEOGUESS_POWER_IDS_V3,
+  normalizeGeoCareerConfig,
+  normalizeGeoMusicTrackId,
+  type GeoCareerProgressionConfig,
+  type GeoEventId,
+  type GeoImageQuality,
+  type GeoMapProvider,
+  type GeoModeId,
+  type GeoMusicTrackId,
+  type GeoStreetViewProvider,
+  type GeoPowerId,
+  type GeoSegment,
+} from './geoguess/types'
+import {
+  createDefaultGeoEventEffects,
+  createDefaultGeoPowerEffects,
+  normalizeGeoEventEffects,
+  normalizeGeoPowerEffects,
+  type GeoEventEffectsConfig,
+  type GeoPowerEffectsConfig,
+} from './geoguess/geoEffectsConfig'
+import {
   createDefaultSnakeArenaElements,
   createDefaultSnakePowerEffects,
   createDefaultSnakeSpecialEvents,
@@ -38,13 +68,14 @@ import {
   type SnakeSpecialEventsConfig,
 } from './snake/snakeArenaConfig'
 
-export type PlayRewardSource = 'solo' | 'duels' | 'live' | 'snake' | 'missions' | 'achievements' | 'streak'
+export type PlayRewardSource = 'solo' | 'duels' | 'live' | 'snake' | 'geoguess' | 'missions' | 'achievements' | 'streak'
 
 export const PLAY_REWARD_SOURCES: PlayRewardSource[] = [
   'solo',
   'duels',
   'live',
   'snake',
+  'geoguess',
   'missions',
   'achievements',
   'streak',
@@ -89,6 +120,20 @@ export const MAX_PASSIVE_PRICE_COINS = 10000
 export const MIN_CRATE_DROP_CHANCE_PCT = 0
 export const MAX_CRATE_DROP_CHANCE_PCT = 100
 export const DEFAULT_CRATE_DROP_CHANCE_PCT = 20
+export const MIN_MISSION_DIFFICULTY_ADJUST_PCT = -50
+export const MAX_MISSION_DIFFICULTY_ADJUST_PCT = 200
+
+export function getEffectiveMissionTarget(baseTarget: number, adjustPct = 0): number {
+  const safeBase = Math.max(1, Math.round(Number(baseTarget || 1)))
+  if (safeBase <= 1) return safeBase
+  const clampedPct = Math.min(
+    MAX_MISSION_DIFFICULTY_ADJUST_PCT,
+    Math.max(MIN_MISSION_DIFFICULTY_ADJUST_PCT, Number(adjustPct || 0))
+  )
+  if (clampedPct === 0) return safeBase
+  const scaled = Math.round((safeBase * (100 + clampedPct)) / 100)
+  return Math.max(2, scaled)
+}
 
 export function createDefaultPowerCosts(): Record<PlayPowerType, number> {
   const costs = {} as Record<PlayPowerType, number>
@@ -152,6 +197,35 @@ export interface PlayGameplayRulesConfig {
   snakeSpecialEvents: SnakeSpecialEventsConfig
   snakeShopEnabled: boolean
   snakeShopPriceAdjustPct: number
+  geoguessEnabled: boolean
+  geoguessAllowStudentCreateRoom: boolean
+  geoguessAllowedModes: GeoModeId[]
+  geoguessModesCatalogVersion?: number
+  geoguessPowersEnabled: boolean
+  geoguessAllowedPowers: GeoPowerId[]
+  geoguessPowersCatalogVersion?: number
+  geoguessPowerEffects: GeoPowerEffectsConfig
+  geoguessEventsEnabled: boolean
+  geoguessAllowedEvents: GeoEventId[]
+  geoguessEventsCatalogVersion?: number
+  geoguessEventEffects: GeoEventEffectsConfig
+  geoguessDefaultRounds: 3 | 5 | 6 | 8 | 10
+  geoguessDefaultDurationSec: 30 | 45 | 60 | 75 | 90
+  geoguessAllowedSegments: GeoSegment[]
+  geoguessMapProvider: GeoMapProvider
+  geoguessInfiniteModeEnabled: boolean
+  geoguessStreetViewProvider: GeoStreetViewProvider
+  geoguessImageQuality: GeoImageQuality
+  geoguessMusicTrack: GeoMusicTrackId
+  geoguessGoogleMonthlyCap: number
+  geoguessShopEnabled: boolean
+  geoguessShopPriceAdjustPct: number
+  geoguessAiDailyLimit: number
+  geoguessHoursEnabled: boolean
+  geoguessHoursStart: string
+  geoguessHoursEnd: string
+  geoguessCareer: GeoCareerProgressionConfig
+  missionDifficultyAdjustPct: number
   avatarShopEnabled: boolean
   rankingEnabled: boolean
   showCoinsInRanking: boolean
@@ -179,6 +253,7 @@ export interface PlayPushConfig {
   pvpRoomJoinEnabled: boolean
   duelsEnabled: boolean
   snakeDuelsEnabled: boolean
+  geoDuelsEnabled: boolean
   missionsAndStreakEnabled: boolean
   eventsAndBonusesEnabled: boolean
   includeGuardians: boolean
@@ -476,6 +551,7 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       duels: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       live: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       snake: { xpAdjustPct: 0, coinsAdjustPct: 0 },
+      geoguess: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       missions: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       achievements: { xpAdjustPct: 0, coinsAdjustPct: 0 },
       streak: { xpAdjustPct: 0, coinsAdjustPct: 0 },
@@ -525,6 +601,35 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       snakeSpecialEvents: createDefaultSnakeSpecialEvents(),
       snakeShopEnabled: true,
       snakeShopPriceAdjustPct: 0,
+      geoguessEnabled: true,
+      geoguessAllowStudentCreateRoom: true,
+      geoguessAllowedModes: [...ALL_GEOGUESS_MODE_IDS],
+      geoguessModesCatalogVersion: 3,
+      geoguessPowersEnabled: true,
+      geoguessAllowedPowers: [...ALL_GEOGUESS_POWER_IDS],
+      geoguessPowersCatalogVersion: 3,
+      geoguessPowerEffects: createDefaultGeoPowerEffects(),
+      geoguessEventsEnabled: true,
+      geoguessAllowedEvents: [...ALL_GEOGUESS_EVENT_IDS],
+      geoguessEventsCatalogVersion: 2,
+      geoguessEventEffects: createDefaultGeoEventEffects(),
+      geoguessDefaultRounds: 5,
+      geoguessDefaultDurationSec: 60,
+      geoguessAllowedSegments: ['ef1', 'ef2', 'em'],
+      geoguessMapProvider: 'openfreemap',
+      geoguessInfiniteModeEnabled: true,
+      geoguessStreetViewProvider: 'auto_free',
+      geoguessImageQuality: 'balanced',
+      geoguessMusicTrack: DEFAULT_GEO_MUSIC_TRACK_ID,
+      geoguessGoogleMonthlyCap: 4500,
+      geoguessShopEnabled: true,
+      geoguessShopPriceAdjustPct: 0,
+      geoguessAiDailyLimit: 40,
+      geoguessHoursEnabled: false,
+      geoguessHoursStart: '07:00',
+      geoguessHoursEnd: '22:00',
+      geoguessCareer: { ...DEFAULT_GEO_CAREER_CONFIG, customRankMinXp: {} },
+      missionDifficultyAdjustPct: 0,
       avatarShopEnabled: true,
       rankingEnabled: true,
       showCoinsInRanking: true,
@@ -551,6 +656,7 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       pvpRoomJoinEnabled: true,
       duelsEnabled: true,
       snakeDuelsEnabled: true,
+      geoDuelsEnabled: true,
       missionsAndStreakEnabled: true,
       eventsAndBonusesEnabled: true,
       includeGuardians: true,
@@ -753,6 +859,97 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       : rawRules.snakeWeathersEnabled !== false
   const snakeSpecialEvents = normalizeSnakeSpecialEvents(rawRules.snakeSpecialEvents)
 
+  const rawModesCatalogVersion = Number(rawRules.geoguessModesCatalogVersion || 1)
+  const geoAllowedModesParsed: GeoModeId[] = Array.isArray(rawRules.geoguessAllowedModes)
+    ? Array.from(
+        new Set(
+          rawRules.geoguessAllowedModes
+            .map((m: unknown) => String(m) as GeoModeId)
+            .filter((m: GeoModeId) => ALL_GEOGUESS_MODE_IDS.includes(m))
+        )
+      )
+    : [...ALL_GEOGUESS_MODE_IDS]
+  const geoAllowedModesRaw: GeoModeId[] =
+    rawModesCatalogVersion < 3 && geoAllowedModesParsed.length > 0
+      ? Array.from(new Set([...geoAllowedModesParsed, ...NEW_GEOGUESS_CHALLENGE_MODE_IDS]))
+      : geoAllowedModesParsed
+
+  const rawPowersCatalogVersion = Number(rawRules.geoguessPowersCatalogVersion || 1)
+  const geoAllowedPowersParsed: GeoPowerId[] = Array.isArray(rawRules.geoguessAllowedPowers)
+    ? Array.from(
+        new Set(
+          rawRules.geoguessAllowedPowers
+            .map((p: unknown) => String(p) as GeoPowerId)
+            .filter((p: GeoPowerId) => ALL_GEOGUESS_POWER_IDS.includes(p))
+        )
+      )
+    : [...ALL_GEOGUESS_POWER_IDS]
+  let geoAllowedPowersRaw: GeoPowerId[] =
+    rawPowersCatalogVersion < 2 && geoAllowedPowersParsed.length > 0
+      ? Array.from(new Set([...geoAllowedPowersParsed, ...NEW_GEOGUESS_POWER_IDS]))
+      : geoAllowedPowersParsed
+  if (rawPowersCatalogVersion < 3 && geoAllowedPowersRaw.length > 0) {
+    geoAllowedPowersRaw = Array.from(new Set([...geoAllowedPowersRaw, ...NEW_GEOGUESS_POWER_IDS_V3]))
+  }
+
+  const rawEventsCatalogVersion = Number(rawRules.geoguessEventsCatalogVersion || 1)
+  const geoAllowedEventsParsed: GeoEventId[] = Array.isArray(rawRules.geoguessAllowedEvents)
+    ? Array.from(
+        new Set(
+          rawRules.geoguessAllowedEvents
+            .map((e: unknown) => String(e) as GeoEventId)
+            .filter((e: GeoEventId) => ALL_GEOGUESS_EVENT_IDS.includes(e))
+        )
+      )
+    : [...ALL_GEOGUESS_EVENT_IDS]
+  const geoAllowedEventsRaw: GeoEventId[] =
+    rawEventsCatalogVersion < 2 && geoAllowedEventsParsed.length > 0
+      ? Array.from(new Set([...geoAllowedEventsParsed, ...NEW_GEOGUESS_EVENT_IDS]))
+      : geoAllowedEventsParsed
+
+  const geoAllowedSegmentsRaw: GeoSegment[] = Array.isArray(rawRules.geoguessAllowedSegments)
+    ? Array.from(
+        new Set(
+          rawRules.geoguessAllowedSegments
+            .map((s: unknown) => String(s) as GeoSegment)
+            .filter((s: GeoSegment) => s === 'ef1' || s === 'ef2' || s === 'em')
+        )
+      )
+    : ['ef1', 'ef2', 'em']
+
+  const rawGeoRounds = Number(rawRules.geoguessDefaultRounds)
+  const geoguessDefaultRounds: 3 | 5 | 6 | 8 | 10 =
+    rawGeoRounds === 3 || rawGeoRounds === 6 || rawGeoRounds === 8 || rawGeoRounds === 10
+      ? rawGeoRounds
+      : 5
+
+  const rawGeoDur = Number(rawRules.geoguessDefaultDurationSec)
+  const geoguessDefaultDurationSec: 30 | 45 | 60 | 75 | 90 =
+    rawGeoDur === 30 || rawGeoDur === 45 || rawGeoDur === 75 || rawGeoDur === 90
+      ? rawGeoDur
+      : 60
+
+  const geoguessMapProvider: GeoMapProvider =
+    rawRules.geoguessMapProvider === 'carto_voyager' || rawRules.geoguessMapProvider === 'osm_raster'
+      ? rawRules.geoguessMapProvider
+      : 'openfreemap'
+
+  const geoguessStreetViewProvider: GeoStreetViewProvider =
+    rawRules.geoguessStreetViewProvider === 'panoramax_only' ||
+    rawRules.geoguessStreetViewProvider === 'mapillary_preferred' ||
+    rawRules.geoguessStreetViewProvider === 'google_capped'
+      ? rawRules.geoguessStreetViewProvider
+      : 'auto_free'
+
+  const geoguessImageQuality: GeoImageQuality =
+    rawRules.geoguessImageQuality === 'eco' || rawRules.geoguessImageQuality === 'ultra'
+      ? rawRules.geoguessImageQuality
+      : 'balanced'
+
+  const geoguessMusicTrack: GeoMusicTrackId = normalizeGeoMusicTrackId(
+    rawRules.geoguessMusicTrack
+  )
+
   const rawPush = src.push && typeof src.push === 'object' ? src.push : {}
 
   return {
@@ -844,6 +1041,52 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
         MAX_SHOP_ADJUST_PCT,
         def.rules.snakeShopPriceAdjustPct
       ),
+      geoguessEnabled: rawRules.geoguessEnabled !== false,
+      geoguessAllowStudentCreateRoom: rawRules.geoguessAllowStudentCreateRoom !== false,
+      geoguessAllowedModes:
+        geoAllowedModesRaw.length > 0 ? geoAllowedModesRaw : [...ALL_GEOGUESS_MODE_IDS],
+      geoguessModesCatalogVersion: Math.max(3, rawModesCatalogVersion),
+      geoguessPowersEnabled: rawRules.geoguessPowersEnabled !== false,
+      geoguessAllowedPowers: geoAllowedPowersRaw,
+      geoguessPowersCatalogVersion: Math.max(3, rawPowersCatalogVersion),
+      geoguessPowerEffects: normalizeGeoPowerEffects(rawRules.geoguessPowerEffects),
+      geoguessEventsEnabled: rawRules.geoguessEventsEnabled !== false,
+      geoguessAllowedEvents: geoAllowedEventsRaw,
+      geoguessEventsCatalogVersion: Math.max(2, rawEventsCatalogVersion),
+      geoguessEventEffects: normalizeGeoEventEffects(rawRules.geoguessEventEffects),
+      geoguessDefaultRounds,
+      geoguessDefaultDurationSec,
+      geoguessAllowedSegments:
+        geoAllowedSegmentsRaw.length > 0 ? geoAllowedSegmentsRaw : ['ef1', 'ef2', 'em'],
+      geoguessMapProvider,
+      geoguessInfiniteModeEnabled: rawRules.geoguessInfiniteModeEnabled !== false,
+      geoguessStreetViewProvider,
+      geoguessImageQuality,
+      geoguessMusicTrack,
+      geoguessGoogleMonthlyCap: clampInt(
+        rawRules.geoguessGoogleMonthlyCap,
+        0,
+        9500,
+        def.rules.geoguessGoogleMonthlyCap
+      ),
+      geoguessShopEnabled: rawRules.geoguessShopEnabled !== false,
+      geoguessShopPriceAdjustPct: clampInt(
+        rawRules.geoguessShopPriceAdjustPct,
+        MIN_SHOP_ADJUST_PCT,
+        MAX_SHOP_ADJUST_PCT,
+        def.rules.geoguessShopPriceAdjustPct
+      ),
+      geoguessAiDailyLimit: clampInt(rawRules.geoguessAiDailyLimit, 0, 500, def.rules.geoguessAiDailyLimit),
+      geoguessHoursEnabled: Boolean(rawRules.geoguessHoursEnabled),
+      geoguessHoursStart: normalizeTimeHHMM(rawRules.geoguessHoursStart, def.rules.geoguessHoursStart),
+      geoguessHoursEnd: normalizeTimeHHMM(rawRules.geoguessHoursEnd, def.rules.geoguessHoursEnd),
+      geoguessCareer: normalizeGeoCareerConfig(rawRules.geoguessCareer),
+      missionDifficultyAdjustPct: clampInt(
+        rawRules.missionDifficultyAdjustPct,
+        MIN_MISSION_DIFFICULTY_ADJUST_PCT,
+        MAX_MISSION_DIFFICULTY_ADJUST_PCT,
+        def.rules.missionDifficultyAdjustPct
+      ),
       avatarShopEnabled: rawRules.avatarShopEnabled !== false,
       rankingEnabled: rawRules.rankingEnabled !== false,
       showCoinsInRanking: rawRules.showCoinsInRanking !== false,
@@ -895,6 +1138,7 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       pvpRoomJoinEnabled: rawPush.pvpRoomJoinEnabled !== false,
       duelsEnabled: rawPush.duelsEnabled !== false,
       snakeDuelsEnabled: rawPush.snakeDuelsEnabled !== false,
+      geoDuelsEnabled: rawPush.geoDuelsEnabled !== false,
       missionsAndStreakEnabled: rawPush.missionsAndStreakEnabled !== false,
       eventsAndBonusesEnabled: rawPush.eventsAndBonusesEnabled !== false,
       includeGuardians: rawPush.includeGuardians !== false,
@@ -974,13 +1218,14 @@ export function getEffectiveRewardMultipliers(
 
 export function getCrateRewardMultipliers(
   config: ImpactoPlayConfig,
-  crateSource: 'solo' | 'duel' | 'arena' | 'pirate' | 'snake',
+  crateSource: 'solo' | 'duel' | 'arena' | 'pirate' | 'snake' | 'geoguess',
   nowMs = Date.now()
 ): EffectiveSourceMultiplier {
   if (crateSource === 'solo') return getEffectiveRewardMultipliers(config, 'solo', nowMs)
   if (crateSource === 'duel') return getEffectiveRewardMultipliers(config, 'duels', nowMs)
   if (crateSource === 'arena') return getEffectiveRewardMultipliers(config, 'live', nowMs)
   if (crateSource === 'snake') return getEffectiveRewardMultipliers(config, 'snake', nowMs)
+  if (crateSource === 'geoguess') return getEffectiveRewardMultipliers(config, 'geoguess', nowMs)
 
   // Baú Pirata pode surgir em qualquer modo: aplica ajuste global + evento ativo (se houver)
   const evStatus = getBoostEventStatus(config, nowMs)
@@ -1082,6 +1327,7 @@ export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = D
   const duelMult = getEffectiveRewardMultipliers(config, 'duels', nowMs)
   const liveMult = getEffectiveRewardMultipliers(config, 'live', nowMs)
   const snakeMult = getEffectiveRewardMultipliers(config, 'snake', nowMs)
+  const geoguessMult = getEffectiveRewardMultipliers(config, 'geoguess', nowMs)
   const missionMult = getEffectiveRewardMultipliers(config, 'missions', nowMs)
   const achMult = getEffectiveRewardMultipliers(config, 'achievements', nowMs)
   const streakMult = getEffectiveRewardMultipliers(config, 'streak', nowMs)
@@ -1117,6 +1363,7 @@ export function buildAdjustedRewardsPreview(config: ImpactoPlayConfig, nowMs = D
       duels: duelMult,
       live: liveMult,
       snake: snakeMult,
+      geoguess: geoguessMult,
       missions: missionMult,
       achievements: achMult,
       streak: streakMult,

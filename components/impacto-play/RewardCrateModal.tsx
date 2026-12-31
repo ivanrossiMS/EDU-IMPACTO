@@ -62,6 +62,24 @@ function makeCrateSessionKey(source: CrateSourceMode, matchId: string): string {
   return `${source}:${matchId}`
 }
 
+function withCurrentPlayQuery(path: string): string {
+  if (typeof window === 'undefined') return path
+  try {
+    const current = new URLSearchParams(window.location.search)
+    if (current.get('origem') === 'modulo') return path
+    const forward = new URLSearchParams()
+    for (const key of ['alunoId', 'espelhar_aluno', 'espelhar_responsavel']) {
+      const val = current.get(key)?.trim()
+      if (val) forward.set(key, val)
+    }
+    const extra = forward.toString()
+    if (!extra) return path
+    return `${path}${path.includes('?') ? '&' : '?'}${extra}`
+  } catch {
+    return path
+  }
+}
+
 function fetchCratePayload(source: CrateSourceMode, matchId: string): Promise<CrateApiPayload> {
   const key = makeCrateSessionKey(source, matchId)
   const unspun = unspunCratePayloads.get(key)
@@ -73,7 +91,7 @@ function fetchCratePayload(source: CrateSourceMode, matchId: string): Promise<Cr
     return existing
   }
 
-  const req = apiFetch('/api/impacto-play/reward-crate', {
+  const req = apiFetch(withCurrentPlayQuery('/api/impacto-play/reward-crate'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source, matchId }),
@@ -399,7 +417,9 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
               ? 'arena'
               : source === 'snake'
                 ? 'snake'
-                : 'solo',
+                : source === 'geoguess'
+                  ? 'geoguess'
+                  : 'solo',
       })
     }
   }, [phase, stopSpin, payload, source])
@@ -409,7 +429,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
     if (payload?.winner.snakeCategory && payload?.winner.snakeItemId) {
       setEquipping(true)
       try {
-        const res = await apiFetch('/api/impacto-play/snake/customize', {
+        const res = await apiFetch(withCurrentPlayQuery('/api/impacto-play/snake/customize'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -434,7 +454,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
     if (payload?.winner.kind === 'passive_power' && payload.winner.passivePowerId) {
       setEquipping(true)
       try {
-        const res = await apiFetch('/api/impacto-play/avatar', {
+        const res = await apiFetch(withCurrentPlayQuery('/api/impacto-play/avatar'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -458,7 +478,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
     if (!payload?.winner.catalogItemId) return
     setEquipping(true)
     try {
-      const res = await apiFetch('/api/impacto-play/avatar', {
+      const res = await apiFetch(withCurrentPlayQuery('/api/impacto-play/avatar'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -523,7 +543,7 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                 <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold text-slate-300">
                   {payload.evaluation.positionLabel
                     ? `${payload.evaluation.positionLabel} • Força ${payload.evaluation.powerScore}`
-                    : `${source === 'snake' ? 'Desempenho' : 'Precisão'} ${payload.evaluation.accuracyPct}% • Força ${payload.evaluation.powerScore}`}
+                    : `${source === 'snake' || source === 'geoguess' ? 'Desempenho' : 'Precisão'} ${payload.evaluation.accuracyPct}% • Força ${payload.evaluation.powerScore}`}
                 </span>
               )}
             </div>
@@ -579,7 +599,17 @@ export const RewardCrateModal: React.FC<RewardCrateModalProps> = ({
                       ? 'Caixa sorteada no Treino Solo! Jogue Duelos e Arena para desbloquear Caixas Ouro e Diamante!'
                       : source === 'snake'
                         ? `${tierMeta.tagline} • ${payload.outcome === 'victory' ? 'Vitória conquistada na arena Snake!' : 'Caixa sorteada na arena Snake!'}`
-                        : tierMeta.tagline}
+                        : source === 'geoguess'
+                          ? payload.outcome === 'solo' || payload.evaluation?.isSolo
+                            ? 'Caixa sorteada na Expedição Solo! Jogue modos Multiplayer do Impacto - Geo para desbloquear Caixas Ouro e Diamante!'
+                            : `${tierMeta.tagline} • ${
+                                payload.outcome === 'victory'
+                                  ? 'Vitória conquistada na expedição Impacto - Geo!'
+                                  : payload.outcome === 'draw'
+                                    ? 'Empate disputado no topo do Impacto - Geo!'
+                                    : 'Caixa sorteada na expedição Impacto - Geo!'
+                              }`
+                          : tierMeta.tagline}
                 </p>
                 {payload.evaluation?.tierWeights && (
                   <div className="pt-1 flex flex-col items-center gap-1.5">

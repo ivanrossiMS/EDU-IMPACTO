@@ -43,7 +43,7 @@ import { cn } from '@/lib/utils'
 type MainTab = 'missoes' | 'conquistas'
 type AchievementStatusFilter = 'all' | 'unlocked' | 'locked'
 type MissionTypeFilter = 'all' | 'daily' | 'weekly' | 'epic'
-type ScopeGameFilter = 'all' | 'quiz' | 'snake' | 'global'
+type ScopeGameFilter = 'all' | 'quiz' | 'snake' | 'geoguess' | 'global'
 
 const CATEGORY_LABEL_MAP: Record<string, { label: string; badgeClass: string }> = {
   questoes: { label: 'Questões', badgeClass: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/30' },
@@ -58,6 +58,7 @@ const CATEGORY_LABEL_MAP: Record<string, { label: string; badgeClass: string }> 
   ranking: { label: 'Ranking', badgeClass: 'text-yellow-300 bg-yellow-500/15 border-yellow-400/30' },
   geral: { label: 'Geral', badgeClass: 'text-sky-300 bg-sky-500/15 border-sky-400/30' },
   snake: { label: 'IMPACTO Snake', badgeClass: 'text-emerald-300 bg-emerald-500/18 border-emerald-400/40' },
+  geoguess: { label: 'Geo', badgeClass: 'text-sky-300 bg-sky-500/18 border-sky-400/40' },
   cross_game: { label: 'Multi-Jogos', badgeClass: 'text-indigo-300 bg-indigo-500/18 border-indigo-400/40' },
   supremo: { label: 'Supremo', badgeClass: 'text-amber-200 bg-amber-500/20 border-amber-400/45' },
 }
@@ -95,6 +96,14 @@ function MissoesInner() {
   const { alunoId: ctxAlunoId, withPlayContext } = usePlayContextParams()
   const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
   const initialTabParam = searchParams?.get('tab') === 'conquistas' ? 'conquistas' : 'missoes'
+  const rawGameParam = searchParams?.get('game')
+  const initialGameParam: ScopeGameFilter =
+    rawGameParam === 'quiz' ||
+    rawGameParam === 'snake' ||
+    rawGameParam === 'geoguess' ||
+    rawGameParam === 'global'
+      ? rawGameParam
+      : 'all'
   const searchInputId = useId()
 
   const [missions, setMissions] = useState<any[]>([])
@@ -112,7 +121,14 @@ function MissoesInner() {
   }, [searchParams])
   const [showClaimedSection, setShowClaimedSection] = useState(false)
   const [missionTypeFilter, setMissionTypeFilter] = useState<MissionTypeFilter>('all')
-  const [gameFilter, setGameFilter] = useState<ScopeGameFilter>('all')
+  const [gameFilter, setGameFilter] = useState<ScopeGameFilter>(initialGameParam)
+
+  useEffect(() => {
+    const g = searchParams?.get('game')
+    if (g === 'quiz' || g === 'snake' || g === 'geoguess' || g === 'global') {
+      setGameFilter(g)
+    }
+  }, [searchParams])
 
   const [statusFilter, setStatusFilter] = useState<AchievementStatusFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -511,6 +527,15 @@ function MissoesInner() {
     />
   )
 
+  const dailyActiveCount = useMemo(
+    () => missions.filter(m => m.type === 'daily').length,
+    [missions]
+  )
+  const weeklyActiveCount = useMemo(
+    () => missions.filter(m => m.type === 'weekly').length,
+    [missions]
+  )
+
   if (loading) {
     return <MissoesSkeleton />
   }
@@ -709,7 +734,7 @@ function MissoesInner() {
 
             <div className="flex flex-wrap items-center gap-2 justify-between lg:justify-end">
               <span className="text-[11px] font-semibold text-slate-400">
-                Rotação ativa • 5 diárias hoje • 6 semanais
+                Rotação ativa • {dailyActiveCount} diárias hoje • {weeklyActiveCount} semanais
               </span>
               <div className="flex flex-wrap items-center gap-1 bg-slate-950/85 p-1 rounded-xl border border-white/12">
                 {(
@@ -717,6 +742,7 @@ function MissoesInner() {
                     { id: 'all' as ScopeGameFilter, label: 'Todos' },
                     { id: 'quiz' as ScopeGameFilter, label: '⚡ Quiz' },
                     { id: 'snake' as ScopeGameFilter, label: '🐍 Snake' },
+                    { id: 'geoguess' as ScopeGameFilter, label: '🌍 Geo' },
                     { id: 'global' as ScopeGameFilter, label: '🌟 Multi' },
                   ] as const
                 ).map(g => (

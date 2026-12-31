@@ -10,6 +10,45 @@ export function TeacherHubSkeleton() {
       aria-hidden="true"
       inert
     >
+      {/* Top Hub Command Strip Skeleton */}
+      <div className="play-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="play-skeleton-block h-6 w-32 rounded-full" />
+          <div className="play-skeleton-block h-4 w-64 max-w-full rounded-lg" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="play-skeleton-block h-9 w-36 rounded-xl" />
+          <div className="play-skeleton-block h-9 w-28 rounded-xl" />
+          <div className="play-skeleton-block h-9 w-32 rounded-xl" />
+        </div>
+      </div>
+
+      {/* 3-Column Game Portals Skeleton */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {[1, 2, 3].map(i => (
+          <div key={i} className="play-card rounded-3xl p-5 flex flex-col justify-between gap-4">
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="play-skeleton-block h-5 w-32 rounded-full" />
+                <div className="play-skeleton-block h-5 w-24 rounded-full" />
+              </div>
+              <div className="flex items-center gap-3.5">
+                <div className="play-skeleton-block w-14 h-14 rounded-2xl shrink-0" />
+                <div className="space-y-2 flex-1 min-w-0">
+                  <div className="play-skeleton-block h-5 w-36 rounded-lg" />
+                  <div className="play-skeleton-block h-3.5 w-full rounded-md" />
+                  <div className="play-skeleton-block h-3.5 w-4/5 rounded-md" />
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/10">
+              <div className="play-skeleton-block h-7 w-24 rounded-xl" />
+              <div className="play-skeleton-block h-7 w-16 rounded-xl" />
+            </div>
+          </div>
+        ))}
+      </div>
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
         <div className="space-y-2">
           <div className="play-skeleton-block h-5 w-44 rounded-full" />

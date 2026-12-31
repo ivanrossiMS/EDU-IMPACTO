@@ -93,7 +93,7 @@ async function enrichResults(sb: any, items: SearchableClassmateResult[]) {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const requestedAlunoId = searchParams.get('alunoId')
-  const search = (searchParams.get('search') || '').trim()
+  const search = (searchParams.get('search') || searchParams.get('q') || '').trim()
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
   if (errorResponse || !actor) return errorResponse!
 

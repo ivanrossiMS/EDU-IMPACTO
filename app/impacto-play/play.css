@@ -2179,3 +2179,1850 @@ dialog.play-snake-finish-dialog::backdrop {
     animation: playIconSheenSweep 5.5s ease-in-out infinite;
   }
 }
+
+/* ── Modern Web Guidance: Native <dialog> scroll containment ─────────────── */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+/* ── Impacto GeoGuess Cinematic Animations ───────────────────────────────── */
+:root {
+  --geo-spring-easing: linear(
+    0, 0.012 1%, 0.048 2%, 0.19 4.2%, 0.72 9.5%, 1.04 14%, 1.12 17.5%, 1.09 21.5%,
+    1.02 27.5%, 0.985 33.5%, 0.982 39%, 0.996 47.5%, 1.004 57%, 1.001 70%, 1
+  );
+  --geo-bounce-easing: linear(
+    0, 0.214 14.7%, 0.386 23.7%, 0.598 31.9%, 0.999 44.7%, 0.807 52.6%,
+    0.762 56%, 0.747 59.4%, 0.758 62.4%, 0.793 65.6%, 0.999 77.4%,
+    0.961 81.2%, 0.949 84.8%, 0.956 88%, 0.993 95.5%, 1
+  );
+}
+
+@supports not (animation-timing-function: linear(0, 1)) {
+  :root {
+    --geo-spring-easing: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --geo-bounce-easing: cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+}
+
+@keyframes geoTakeoffPlane {
+  0%, 100% { transform: translate3d(-3px, 3px, 0) rotate(-6deg); }
+  50% { transform: translate3d(4px, -5px, 0) rotate(4deg); }
+}
+
+@keyframes geoJetOrbit {
+  0%, 100% { transform: translate3d(-4px, 4px, 0) rotate(-8deg) scale(0.98); }
+  50% { transform: translate3d(5px, -6px, 0) rotate(6deg) scale(1.06); }
+}
+
+@keyframes geoRadarSweep {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes geoOrbitSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes geoOrbitSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes geoGyroSpinA {
+  from { transform: rotateX(66deg) rotateY(16deg) rotateZ(0deg); }
+  to { transform: rotateX(66deg) rotateY(16deg) rotateZ(360deg); }
+}
+
+@keyframes geoGyroSpinB {
+  from { transform: rotateX(-62deg) rotateY(28deg) rotateZ(360deg); }
+  to { transform: rotateX(-62deg) rotateY(28deg) rotateZ(0deg); }
+}
+
+@keyframes geoGlobeDrift {
+  0% { transform: translate3d(-14px, 0, 0); }
+  100% { transform: translate3d(14px, 0, 0); }
+}
+
+@keyframes geoBeaconPing {
+  0% { transform: scale(0.6); opacity: 0.9; }
+  100% { transform: scale(2.15); opacity: 0; }
+}
+
+@keyframes geoPulseRing {
+  0% { transform: scale(0.75); opacity: 0.75; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+
+@keyframes geoWarpStreak {
+  0% { transform: translate3d(0, 0, 0) scaleX(0.2); opacity: 0; }
+  35% { opacity: 0.85; }
+  100% { transform: translate3d(160px, 0, 0) scaleX(1.85); opacity: 0; }
+}
+
+@keyframes geoBeamSweep {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  100% { transform: translateX(220%) skewX(-18deg); }
+}
+
+@keyframes geoTextSheen {
+  0% { transform: translateX(-140%) skewX(-20deg); opacity: 0; }
+  30% { opacity: 0.55; }
+  100% { transform: translateX(240%) skewX(-20deg); opacity: 0; }
+}
+
+@keyframes geoTitlePop {
+  0% { transform: translate3d(0, 18px, 0) scale(0.84); opacity: 0; }
+  100% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+}
+
+@keyframes geoFloatSpark {
+  0% { transform: translate3d(0, 12px, 0) scale(0.6); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translate3d(var(--tx, 0px), var(--ty, -64px), 0) scale(1.1); opacity: 0; }
+}
+
+@keyframes geoStampSlam {
+  0% { transform: scale(2.2) rotate(-14deg); opacity: 0; }
+  65% { transform: scale(0.92) rotate(-3deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-4deg); opacity: 1; }
+}
+
+@keyframes geoMapPulse {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
+  70% { box-shadow: 0 0 0 18px rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+.geo-stamp-slam {
+  transform: rotate(-4deg);
+}
+
+.geo-gyro-ring-a {
+  transform: rotateX(66deg) rotateY(16deg) rotateZ(0deg);
+}
+
+.geo-gyro-ring-b {
+  transform: rotateX(-62deg) rotateY(28deg) rotateZ(0deg);
+}
+
+/* Ultra-modern tactical GeoGuess top compass HUD */
+.geo-compass-glass {
+  transition:
+    border-color 0.24s ease,
+    box-shadow 0.24s ease;
+}
+
+.geo-compass-glass[data-north-aligned='true'] {
+  border-color: rgba(251, 113, 133, 0.58);
+  box-shadow:
+    0 12px 34px rgba(2, 6, 23, 0.68),
+    0 0 22px rgba(244, 63, 94, 0.28),
+    inset 0 1px 0 rgba(255, 228, 230, 0.26);
+}
+
+.geo-compass-caret {
+  color: #67e8f9;
+  transition: color 0.2s ease, filter 0.2s ease;
+}
+
+.geo-compass-laser {
+  background: linear-gradient(180deg, rgba(103, 232, 249, 0.85) 0%, rgba(103, 232, 249, 0.12) 100%);
+  transition: background 0.2s ease;
+}
+
+.geo-compass-reticle[data-north-aligned='true'] .geo-compass-caret {
+  color: #fb7185;
+  filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.95));
+}
+
+.geo-compass-reticle[data-north-aligned='true'] .geo-compass-laser {
+  background: linear-gradient(180deg, rgba(251, 113, 133, 0.95) 0%, rgba(251, 113, 133, 0.14) 100%);
+}
+
+.geo-compass-glass[data-north-aligned='true'] + .geo-compass-readout {
+  border-color: rgba(251, 113, 133, 0.55);
+  color: #ffe4e6;
+}
+
+@keyframes geoCompassTopSheen {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.45;
+  }
+  70%, 100% {
+    transform: translate3d(220%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-compass-glass::before {
+    content: '';
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    width: 38%;
+    height: 1.5px;
+    background: linear-gradient(90deg, transparent, rgba(103, 232, 249, 0.65), transparent);
+    pointer-events: none;
+    animation: geoCompassTopSheen 6.5s ease-in-out infinite;
+  }
+  .geo-compass-glass[data-north-aligned='true']::before {
+    background: linear-gradient(90deg, transparent, rgba(251, 113, 133, 0.8), transparent);
+  }
+  .geo-takeoff-plane {
+    animation: geoTakeoffPlane 1.6s ease-in-out infinite;
+  }
+  .geo-jet-orbit {
+    animation: geoJetOrbit 1.4s ease-in-out infinite;
+  }
+  .geo-radar-sweep {
+    animation: geoRadarSweep 2.6s linear infinite;
+  }
+  .geo-orbit-spin {
+    animation: geoOrbitSpin 9s linear infinite;
+  }
+  .geo-orbit-spin-reverse {
+    animation: geoOrbitSpinReverse 6.5s linear infinite;
+  }
+  .geo-gyro-ring-a {
+    animation: geoGyroSpinA 4.8s linear infinite;
+  }
+  .geo-gyro-ring-b {
+    animation: geoGyroSpinB 3.9s linear infinite;
+  }
+  .geo-globe-drift {
+    animation: geoGlobeDrift 3.6s ease-in-out infinite alternate;
+  }
+  .geo-beacon-ping {
+    animation: geoBeaconPing 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .geo-pulse-ring {
+    animation: geoPulseRing 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .geo-warp-streak {
+    animation: geoWarpStreak 1.15s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .geo-beam-sweep {
+    animation: geoBeamSweep 1.5s ease-in-out infinite;
+  }
+  .geo-text-sheen {
+    animation: geoTextSheen 2.1s ease-in-out infinite;
+  }
+  .geo-title-pop {
+    animation: geoTitlePop 0.65s var(--geo-spring-easing) both;
+  }
+  .geo-float-spark {
+    animation: geoFloatSpark 2.2s ease-out infinite;
+  }
+  .geo-stamp-slam {
+    animation: geoStampSlam 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .geo-map-target-pulse {
+    animation: geoMapPulse 1.8s ease-out infinite;
+  }
+  .geo-medal-slam {
+    animation: geoMedalSlam 0.72s var(--geo-spring-easing) both;
+  }
+  .geo-platinum-holo {
+    background-size: 220% 220%;
+    animation: geoPlatinumShift 3.6s ease-in-out infinite;
+  }
+  .geo-versus-spark {
+    animation: geoVersusSpark 2.1s ease-in-out infinite;
+  }
+  .geo-elim-shake {
+    animation: geoElimShake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  }
+  .geo-shield-hex-pulse {
+    animation: geoShieldHexPulse 1.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .geo-laser-slash {
+    animation: geoLaserSlash 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .geo-snow-drift {
+    animation: geoSnowDrift var(--snow-dur, 7s) linear infinite;
+  }
+  .geo-star-twinkle {
+    animation: geoStarTwinkle var(--twinkle-dur, 3.2s) ease-in-out infinite;
+  }
+  .geo-gold-aura {
+    animation: geoGoldAura 2.8s ease-in-out infinite;
+  }
+  .geo-time-ripple {
+    animation: geoTimeRipple 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .geo-hologram-foil {
+    background-size: 220% 220%;
+    animation: geoHologramFoil 4.2s ease-in-out infinite;
+  }
+  .geo-card-lift {
+    transition: transform 0.28s var(--geo-spring-easing), opacity 0.2s ease;
+  }
+  .geo-card-lift:hover {
+    transform: translateY(-4px) scale(1.012);
+  }
+  .geo-compass-needle {
+    animation: geoCompassNeedle 1.25s var(--geo-bounce-easing) both;
+  }
+  .geo-scanline-sweep {
+    animation: geoScanlineSweep 1.1s linear both;
+  }
+  .geo-electric-arc {
+    animation: geoElectricArc 2.4s ease-in-out infinite;
+  }
+  .geo-shockwave {
+    animation: geoShockwave 0.95s cubic-bezier(0.16, 1, 0.3, 1) 1 forwards;
+  }
+  .geo-confetti-burst {
+    animation: geoConfettiBurst 2.15s cubic-bezier(0.16, 1, 0.3, 1) 1 forwards;
+  }
+  .geo-aura-breathe {
+    animation: geoAuraBreathe 5.5s ease-in-out infinite;
+  }
+  .geo-podium-rise {
+    animation: geoPodiumRise 0.65s var(--geo-spring-easing) both;
+  }
+  .geo-spotlight-sweep {
+    animation: geoSpotlightSweep 4.8s ease-in-out infinite;
+  }
+  .geo-confetti-fall {
+    animation: geoConfettiFall var(--cf-dur, 2.4s) cubic-bezier(0.16, 1, 0.3, 1) 1 forwards;
+  }
+  .geo-star-pop {
+    animation: geoStarPop 0.48s var(--geo-spring-easing) both;
+  }
+  .geo-crown-float {
+    animation: geoCrownFloat 2.2s ease-in-out infinite;
+  }
+  .geo-race-countdown-pop {
+    animation: geoRaceCountdownPop 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .geo-stagger-list > .geo-stagger-item {
+    --geo-stagger-step: 65ms;
+    animation: geoCardRevealItem 0.48s var(--geo-spring-easing) both;
+    animation-delay: calc(var(--sibling-index, 1) * var(--geo-stagger-step));
+  }
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    .geo-stagger-list > .geo-stagger-item {
+      animation-delay: calc(sibling-index() * var(--geo-stagger-step));
+    }
+  }
+  .geo-dna-helix-spin {
+    animation: geoDnaHelixSpin 2.2s ease-in-out infinite;
+  }
+  .geo-dna-node-pulse {
+    animation: geoDnaNodePulse 1.4s ease-in-out infinite;
+  }
+  .geo-ghost-wave {
+    animation: geoGhostWave 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+  .geo-road-dash {
+    animation: geoRoadDash 0.7s linear infinite;
+  }
+  .geo-fog-drift-l {
+    animation: geoFogDriftL 18s ease-in-out infinite alternate;
+  }
+  .geo-fog-drift-r {
+    animation: geoFogDriftR 22s ease-in-out infinite alternate;
+  }
+  .geo-color-prism-wave {
+    animation: geoColorPrismWave 1.5s cubic-bezier(0.16, 1, 0.3, 1) 1 forwards;
+  }
+  .geo-boss-crown-aura {
+    animation: geoBossCrownAura 2.6s ease-in-out infinite;
+  }
+  .geo-boss-crest-spin {
+    animation: geoOrbitSpin 10s linear infinite;
+  }
+  .geo-signal-wave {
+    animation: geoSignalWave 1.35s cubic-bezier(0.16, 1, 0.3, 1) 1 forwards;
+  }
+  .geo-ember-rise {
+    animation: geoEmberRise var(--ember-dur, 4.2s) ease-out infinite;
+  }
+  .geo-solar-rays {
+    animation: geoOrbitSpin 14s linear infinite;
+  }
+  .geo-solar-orb {
+    animation: geoSolarOrb 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes geoDnaHelixSpin {
+  0%, 100% { transform: scaleX(1) translateY(0); opacity: 0.95; }
+  50% { transform: scaleX(0.86) translateY(-6px); opacity: 1; }
+}
+
+@keyframes geoDnaNodePulse {
+  0%, 100% { transform: scale(0.85); opacity: 0.65; }
+  50% { transform: scale(1.25); opacity: 1; }
+}
+
+@keyframes geoGhostWave {
+  0% { transform: scale(0.35); opacity: 0.88; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+
+@keyframes geoRoadDash {
+  0% { transform: translateY(-28px); opacity: 0.35; }
+  50% { opacity: 1; }
+  100% { transform: translateY(28px); opacity: 0.35; }
+}
+
+@keyframes geoFogDriftL {
+  0% { transform: translate3d(-6%, 0, 0) scale(1.06); }
+  100% { transform: translate3d(8%, -3%, 0) scale(1.14); }
+}
+
+@keyframes geoFogDriftR {
+  0% { transform: translate3d(7%, 2%, 0) scale(1.08); }
+  100% { transform: translate3d(-7%, -2%, 0) scale(1.16); }
+}
+
+@keyframes geoColorPrismWave {
+  0% { transform: scale(0.2); opacity: 0.95; }
+  65% { opacity: 0.72; }
+  100% { transform: scale(2.65); opacity: 0; }
+}
+
+@keyframes geoBossCrownAura {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 0.95; transform: scale(1.03); }
+}
+
+@keyframes geoSignalWave {
+  0% { transform: scale(0.45); opacity: 0.92; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+
+@keyframes geoEmberRise {
+  0% { transform: translate3d(0, 10px, 0) scale(0.9); opacity: 0; }
+  18% { opacity: 0.92; }
+  85% { opacity: 0.55; }
+  100% { transform: translate3d(var(--ember-dx, 24px), -44vh, 0) scale(0.35); opacity: 0; }
+}
+
+@keyframes geoSolarOrb {
+  0%, 100% { transform: scale(0.96); opacity: 0.9; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@keyframes geoShieldHexPulse {
+  0% { opacity: 0; transform: scale(0.92); }
+  30% { opacity: 0.95; transform: scale(1.02); }
+  70% { opacity: 0.85; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.06); }
+}
+
+@keyframes geoLaserSlash {
+  0% { opacity: 0; transform: translate3d(-40%, -12%, 0) rotate(-18deg) scaleX(0.1); }
+  25% { opacity: 1; transform: translate3d(0%, 0%, 0) rotate(-18deg) scaleX(1.15); }
+  70% { opacity: 0.9; transform: translate3d(14%, 6%, 0) rotate(-18deg) scaleX(1.05); }
+  100% { opacity: 0; transform: translate3d(38%, 12%, 0) rotate(-18deg) scaleX(0.6); }
+}
+
+@keyframes geoSnowDrift {
+  0% { transform: translate3d(0, -8vh, 0) rotate(0deg); opacity: 0; }
+  12% { opacity: 0.85; }
+  88% { opacity: 0.75; }
+  100% { transform: translate3d(var(--drift-x, 36px), 108vh, 0) rotate(180deg); opacity: 0; }
+}
+
+@keyframes geoStarTwinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.85); }
+  50% { opacity: 0.95; transform: scale(1.2); }
+}
+
+@keyframes geoGoldAura {
+  0%, 100% { opacity: 0.35; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(1.04); }
+}
+
+@keyframes geoTimeRipple {
+  0% { opacity: 0; transform: scale(0.45); }
+  28% { opacity: 0.95; transform: scale(1); }
+  100% { opacity: 0; transform: translate3d(0, -34vh, 0) scale(1.18); }
+}
+
+@keyframes geoHologramFoil {
+  0%, 100% { background-position: 0% 50%; opacity: 0.4; }
+  50% { background-position: 100% 50%; opacity: 0.78; }
+}
+
+@keyframes geoCompassNeedle {
+  0% { transform: rotate(-160deg) scale(0.65); opacity: 0; }
+  45% { transform: rotate(calc(var(--bearing-deg, 0deg) + 24deg)) scale(1.06); opacity: 1; }
+  75% { transform: rotate(calc(var(--bearing-deg, 0deg) - 10deg)) scale(1); }
+  100% { transform: rotate(var(--bearing-deg, 0deg)) scale(1); opacity: 1; }
+}
+
+@keyframes geoScanlineSweep {
+  0% { transform: translateY(-100%); opacity: 0; }
+  15% { opacity: 0.9; }
+  85% { opacity: 0.85; }
+  100% { transform: translateY(110vh); opacity: 0; }
+}
+
+@keyframes geoElectricArc {
+  0%, 100% { opacity: 0.22; transform: scale(0.98); }
+  50% { opacity: 0.65; transform: scale(1.02); }
+}
+
+@keyframes geoShockwave {
+  0% { transform: scale(0.38); opacity: 0.92; }
+  100% { transform: scale(2.6); opacity: 0; }
+}
+@keyframes geoConfettiBurst {
+  0% { transform: translate3d(0, 0, 0) scale(0.35) rotate(0deg); opacity: 0; }
+  12% { opacity: 1; }
+  78% { opacity: 0.92; }
+  100% { transform: translate3d(var(--cx, 0px), var(--cy, -120px), 0) scale(1.05) rotate(var(--rot, 240deg)); opacity: 0; }
+}
+@keyframes geoCardRevealItem {
+  0% { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.96); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes geoAuraBreathe {
+  0%, 100% { transform: scale(1); opacity: 0.72; }
+  50% { transform: scale(1.08); opacity: 0.96; }
+}
+@keyframes geoMedalSlam {
+  0% { opacity: 0; transform: scale(2.1) rotate(-14deg); }
+  58% { opacity: 1; transform: scale(0.92) rotate(3deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes geoPlatinumShift {
+  0%, 100% { opacity: 0.92; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.035); }
+}
+@keyframes geoVersusSpark {
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+@keyframes geoElimShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+@keyframes geoPodiumRise {
+  0% { opacity: 0; transform: translate3d(0, 40px, 0) scaleY(0.55); transform-origin: bottom; }
+  70% { opacity: 1; transform: translate3d(0, -4px, 0) scaleY(1.03); transform-origin: bottom; }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scaleY(1); transform-origin: bottom; }
+}
+@keyframes geoSpotlightSweep {
+  0%, 100% { opacity: 0.22; transform: translate3d(-12%, 0, 0) rotate(-6deg); }
+  50% { opacity: 0.48; transform: translate3d(12%, 0, 0) rotate(6deg); }
+}
+@keyframes geoConfettiFall {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.3) rotate(0deg); }
+  10% { opacity: 1; }
+  75% { opacity: 0.95; }
+  100% { opacity: 0; transform: translate3d(var(--cx, 0px), var(--cy, 180px), 0) scale(0.95) rotate(var(--rot, 360deg)); }
+}
+@keyframes geoStarPop {
+  0% { opacity: 0; transform: scale(0.2) rotate(-25deg); }
+  65% { opacity: 1; transform: scale(1.22) rotate(6deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes geoCrownFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-4deg); }
+  50% { transform: translate3d(0, -6px, 0) rotate(4deg); }
+}
+@keyframes geoRaceCountdownPop {
+  0% { opacity: 0; transform: scale(1.85); }
+  35% { opacity: 1; transform: scale(0.96); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* ── GeoSoloSetupDialog, GeoCreateRoomDialog & GeoChallengesDialog Mobile-First Styles ─ */
+dialog.geo-solo-dialog,
+dialog.geo-create-dialog,
+dialog.geo-challenges-dialog {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  width: min(96vw, 1080px);
+  max-width: min(96vw, 1080px);
+  max-height: 92dvh;
+  overflow: visible;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+}
+
+dialog.geo-create-dialog {
+  width: min(96vw, 980px);
+  max-width: min(96vw, 980px);
+}
+
+dialog.geo-challenges-dialog {
+  width: min(96vw, 1140px);
+  max-width: min(96vw, 1140px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.geo-solo-dialog,
+  dialog.geo-create-dialog,
+  dialog.geo-challenges-dialog {
+    transform: scale(0.95) translateY(14px);
+  }
+}
+
+@media (max-width: 639px) {
+  dialog.geo-solo-dialog,
+  dialog.geo-create-dialog,
+  dialog.geo-challenges-dialog {
+    margin: 0;
+    width: 100vw;
+    max-width: 100vw;
+    width: 100dvw;
+    max-width: 100dvw;
+    height: 100vh;
+    max-height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+}
+
+@media (max-width: 639px) and (prefers-reduced-motion: no-preference) {
+  dialog.geo-solo-dialog,
+  dialog.geo-create-dialog,
+  dialog.geo-challenges-dialog {
+    transform: translateY(28px);
+  }
+}
+
+dialog.geo-solo-dialog[open]:where(:not([data-closing])),
+dialog.geo-create-dialog[open]:where(:not([data-closing])),
+dialog.geo-challenges-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.geo-solo-dialog[open]:where(:not([data-closing])),
+  dialog.geo-create-dialog[open]:where(:not([data-closing])),
+  dialog.geo-challenges-dialog[open]:where(:not([data-closing])) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.geo-solo-dialog[open]:where(:not([data-closing])),
+  dialog.geo-create-dialog[open]:where(:not([data-closing])),
+  dialog.geo-challenges-dialog[open]:where(:not([data-closing])) {
+    transform: scale(1) translateY(0);
+  }
+
+  @starting-style {
+    dialog.geo-solo-dialog[open]:where(:not([data-closing])),
+    dialog.geo-create-dialog[open]:where(:not([data-closing])),
+    dialog.geo-challenges-dialog[open]:where(:not([data-closing])) {
+      transform: scale(0.95) translateY(14px);
+    }
+  }
+}
+
+@media (max-width: 639px) and (prefers-reduced-motion: no-preference) {
+  dialog.geo-solo-dialog[open]:where(:not([data-closing])),
+  dialog.geo-create-dialog[open]:where(:not([data-closing])),
+  dialog.geo-challenges-dialog[open]:where(:not([data-closing])) {
+    transform: translateY(0);
+  }
+
+  @starting-style {
+    dialog.geo-solo-dialog[open]:where(:not([data-closing])),
+    dialog.geo-create-dialog[open]:where(:not([data-closing])),
+    dialog.geo-challenges-dialog[open]:where(:not([data-closing])) {
+      transform: translateY(28px);
+    }
+  }
+}
+
+dialog.geo-solo-dialog:modal,
+dialog.geo-create-dialog:modal,
+dialog.geo-challenges-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.geo-solo-dialog::backdrop,
+dialog.geo-create-dialog::backdrop,
+dialog.geo-challenges-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(2, 6, 23, 0);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.geo-solo-dialog[open]:where(:not([data-closing]))::backdrop,
+dialog.geo-create-dialog[open]:where(:not([data-closing]))::backdrop,
+dialog.geo-challenges-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(2, 6, 23, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+@starting-style {
+  dialog.geo-solo-dialog[open]:where(:not([data-closing]))::backdrop,
+  dialog.geo-create-dialog[open]:where(:not([data-closing]))::backdrop,
+  dialog.geo-challenges-dialog[open]:where(:not([data-closing]))::backdrop {
+    background-color: rgba(2, 6, 23, 0);
+    backdrop-filter: blur(0px);
+    -webkit-backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.geo-solo-dialog,
+  dialog.geo-solo-dialog::backdrop,
+  dialog.geo-create-dialog,
+  dialog.geo-create-dialog::backdrop,
+  dialog.geo-challenges-dialog,
+  dialog.geo-challenges-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
+.geo-solo-scroll,
+.geo-create-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(34, 211, 238, 0.35) rgba(15, 23, 42, 0.4);
+  scroll-padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 1.5rem);
+}
+.geo-solo-scroll::-webkit-scrollbar,
+.geo-create-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.geo-solo-scroll::-webkit-scrollbar-track,
+.geo-create-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+  border-radius: 9999px;
+}
+.geo-solo-scroll::-webkit-scrollbar-thumb,
+.geo-create-scroll::-webkit-scrollbar-thumb {
+  background: rgba(34, 211, 238, 0.35);
+  border-radius: 9999px;
+}
+.geo-solo-scroll::-webkit-scrollbar-thumb:hover,
+.geo-create-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 211, 238, 0.6);
+}
+
+.geo-challenges-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+  scrollbar-gutter: stable;
+  scroll-padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 1.5rem);
+}
+.geo-challenges-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.geo-challenges-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.geo-challenges-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+.geo-challenges-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+@keyframes geoSoloBeaconPulse {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.7); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-solo-beacon-ping {
+    animation: geoSoloBeaconPulse 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  }
+}
+
+/* ── Cross-browser Brand-Consistent Range Slider (GeoCreateRoomDialog) ── */
+input[type="range"].geo-range-slider {
+  --slider-track-size: 0.45rem;
+  --slider-thumb-size: 1.35rem;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: rgba(255, 255, 255, 0.14);
+  --slider-fill-color: #a78bfa;
+  --slider-thumb-color: #f8fafc;
+  --slider-direction: to right;
+
+  --attr-min: attr(min type(<number>), 0);
+  --attr-max: attr(max type(<number>), 100);
+  --control-value: attr(value type(<number>), 0);
+  --slider-progress: calc(
+    progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+  );
+
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 2.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].geo-range-slider:dir(rtl) {
+  --slider-direction: to left;
+}
+
+@media (pointer: coarse) {
+  input[type="range"].geo-range-slider {
+    block-size: 2.75rem;
+    --slider-thumb-size: 1.5rem;
+  }
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+  input[type="range"].geo-range-slider {
+    --slider-progress: calc(
+      (var(--control-value) - var(--attr-min)) /
+      (var(--attr-max) - var(--attr-min)) * 100%
+    );
+  }
+}
+
+/* WebKit/Blink */
+input[type="range"].geo-range-slider::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+input[type="range"].geo-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc(
+    (var(--slider-track-size) - var(--slider-thumb-size)) / 2
+  );
+  border: 2px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 2px 10px rgba(2, 6, 23, 0.55), 0 0 0 3px rgba(167, 139, 250, 0.22);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+input[type="range"].geo-range-slider:hover::-webkit-slider-thumb,
+input[type="range"].geo-range-slider:active::-webkit-slider-thumb {
+  transform: scale(1.1);
+  box-shadow: 0 2px 14px rgba(2, 6, 23, 0.65), 0 0 0 5px rgba(167, 139, 250, 0.32);
+}
+
+/* Firefox */
+input[type="range"].geo-range-slider::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+input[type="range"].geo-range-slider::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+input[type="range"].geo-range-slider::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 2px 10px rgba(2, 6, 23, 0.55), 0 0 0 3px rgba(167, 139, 250, 0.22);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+input[type="range"].geo-range-slider:focus-visible {
+  outline: 2px solid var(--slider-fill-color);
+  outline-offset: 4px;
+  border-radius: 0.5rem;
+}
+
+/* ── Impacto GeoGuess 5.000 Perfect Bullseye Cinematic ── */
+@keyframes geo5kRaysSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes geo5kShockwave {
+  0% { transform: scale(0.32); opacity: 0.92; }
+  100% { transform: scale(2.85); opacity: 0; }
+}
+
+@keyframes geo5kEdgeAura {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50% { opacity: 0.88; transform: scale(1.015); }
+}
+
+@keyframes geo5kImpactFlash {
+  0% { opacity: 0; transform: scale(0.7); }
+  18% { opacity: 0.55; transform: scale(1.1); }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+
+@keyframes geo5kDigitSlam {
+  0% { opacity: 0; transform: scale(1.75) translate3d(0, 12px, 0); }
+  100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@keyframes geo5kDigitSheen {
+  0% { transform: translate3d(-150%, 0, 0) skewX(-22deg); opacity: 0; }
+  30% { opacity: 0.85; }
+  100% { transform: translate3d(250%, 0, 0) skewX(-22deg); opacity: 0; }
+}
+
+@keyframes geo5kProgressDrain {
+  0% { transform: scaleX(1); }
+  100% { transform: scaleX(0); }
+}
+
+.geo-5k-shockwave {
+  opacity: 0;
+  transform: scale(0.32);
+}
+
+.geo-5k-impact-flash {
+  opacity: 0;
+  transform: scale(1);
+}
+
+.geo-5k-edge-aura {
+  opacity: 0.6;
+  transform: scale(1);
+}
+
+.geo-5k-digit-slam {
+  opacity: 1;
+  transform: scale(1) translate3d(0, 0, 0);
+}
+
+.geo-5k-digit-sheen {
+  opacity: 0;
+  transform: translate3d(-150%, 0, 0) skewX(-22deg);
+}
+
+.geo-5k-progress-drain {
+  transform-origin: left;
+  transform: scaleX(1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-5k-rays {
+    animation: geo5kRaysSpin 18s linear infinite;
+  }
+
+  .geo-5k-rays-reverse {
+    animation: geo5kRaysSpin 26s linear infinite reverse;
+  }
+
+  .geo-5k-shockwave {
+    animation: geo5kShockwave 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .geo-5k-edge-aura {
+    animation: geo5kEdgeAura 2.4s ease-in-out infinite;
+  }
+
+  .geo-5k-impact-flash {
+    animation: geo5kImpactFlash 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .geo-5k-digit-slam {
+    animation: geo5kDigitSlam 0.62s var(--geo-spring-easing) both;
+  }
+
+  .geo-5k-digit-sheen {
+    animation: geo5kDigitSheen 1.85s ease-in-out 0.35s infinite;
+  }
+
+  .geo-5k-progress-drain {
+    animation: geo5kProgressDrain var(--geo-5k-dur, 3900ms) linear forwards;
+    transform-origin: left;
+  }
+
+  .geo-route-pill-enter {
+    animation: geoRoutePillEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.32s both;
+  }
+
+  .geo-elim-title-slam {
+    animation: geoElimTitleSlam 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .geo-elim-badge-float {
+    animation: geoElimBadgeFloat 3.8s ease-in-out infinite;
+  }
+
+  .geo-elim-stamp {
+    animation: geoElimStamp 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
+  }
+
+  .geo-elim-raindrop {
+    animation-name: geoElimRainFall;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+  }
+}
+
+.geo-elim-title-slam {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.geo-elim-badge-float {
+  transform: translate3d(0, 0, 0);
+}
+
+.geo-elim-stamp {
+  opacity: 1;
+  transform: rotate(-4deg);
+}
+
+@keyframes geoElimTitleSlam {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes geoElimBadgeFloat {
+  0%, 100% {
+    transform: translate3d(0, -3px, 0);
+  }
+  50% {
+    transform: translate3d(0, 5px, 0);
+  }
+}
+
+@keyframes geoElimStamp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(1.12) rotate(-7deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(-4deg);
+  }
+}
+
+@keyframes geoElimRainFall {
+  0% {
+    transform: translate3d(0, -10vh, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(-12px, 118vh, 0);
+    opacity: 0;
+  }
+}
+
+/* Survival Victory Royale cinematic animations (compositor-only) */
+.geo-win-title-slam {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.geo-win-crown-drop {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) rotate(-6deg) scale(1);
+}
+
+.geo-win-medallion-float {
+  transform: translate3d(0, 0, 0);
+}
+
+.geo-win-stamp {
+  opacity: 1;
+  transform: rotate(5deg) scale(1);
+}
+
+.geo-win-spark-float {
+  opacity: 0.9;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-win-title-slam {
+    animation: geoWinTitleSlam 0.68s var(--geo-spring-easing) both;
+  }
+
+  .geo-win-crown-drop {
+    animation: geoWinCrownDrop 0.82s var(--geo-spring-easing) 0.12s both;
+  }
+
+  .geo-win-medallion-float {
+    animation: geoWinMedallionFloat 3.4s ease-in-out 0.6s infinite;
+  }
+
+  .geo-win-stamp {
+    animation: geoWinStampPop 0.58s var(--geo-spring-easing) 0.34s both;
+  }
+
+  .geo-win-spark-float {
+    animation: geoWinSparkFloat 2.8s ease-in-out infinite;
+  }
+}
+
+@keyframes geoWinTitleSlam {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.76);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes geoWinCrownDrop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -56px, 0) rotate(-28deg) scale(0.55);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, 4px, 0) rotate(6deg) scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(-6deg) scale(1);
+  }
+}
+
+@keyframes geoWinMedallionFloat {
+  0%, 100% {
+    transform: translate3d(0, -4px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, 5px, 0) scale(1.03);
+  }
+}
+
+@keyframes geoWinStampPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(12px, -12px, 0) rotate(18deg) scale(1.45);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(5deg) scale(1);
+  }
+}
+
+@keyframes geoWinSparkFloat {
+  0%, 100% {
+    opacity: 0.68;
+    transform: translate3d(0, 0, 0) scale(0.92) rotate(-6deg);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -9px, 0) scale(1.16) rotate(8deg);
+  }
+}
+
+@keyframes geoRoutePillEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.76);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Native accessible waiting progress bar (Sobrevivência & Corrida Global) */
+progress.geo-wait-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+progress.geo-wait-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.geo-wait-progress::-webkit-progress-value {
+  background: var(--geo-progress-fill, linear-gradient(90deg, #38bdf8, #34d399));
+  border-radius: 9999px;
+  transition: inline-size 0.35s ease;
+}
+
+progress.geo-wait-progress::-moz-progress-bar {
+  background: var(--geo-progress-fill, linear-gradient(90deg, #38bdf8, #34d399));
+  border-radius: 9999px;
+  transition: inline-size 0.35s ease;
+}
+
+/* ── Airport PIN Board (GeoWaitingLobby) ── */
+.geo-flap-chassis {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #030712 0%, #070d1b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+@media (min-width: 640px) {
+  .geo-flap-chassis {
+    gap: 6px;
+    padding: 7px 10px;
+  }
+}
+
+.geo-flap-chassis[data-copied="true"] {
+  border-color: rgba(52, 211, 153, 0.5);
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(52, 211, 153, 0.22),
+    0 0 22px rgba(16, 185, 129, 0.2);
+}
+
+.geo-flap-cell {
+  --flap-w: 34px;
+  --flap-h: 42px;
+  --flap-font: 1.375rem;
+  min-inline-size: var(--flap-w);
+  min-block-size: var(--flap-h);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #1b2538 0%, #121a2a 55%, #0e1524 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+@media (max-width: 390px) {
+  .geo-flap-cell {
+    --flap-w: 30px;
+    --flap-h: 38px;
+    --flap-font: 1.2rem;
+  }
+}
+
+@media (min-width: 640px) {
+  .geo-flap-cell {
+    --flap-w: 40px;
+    --flap-h: 48px;
+    --flap-font: 1.625rem;
+  }
+}
+
+.geo-flap-cell[data-private="true"] {
+  border-color: rgba(253, 224, 71, 0.24);
+  background: linear-gradient(180deg, #1c2436 0%, #131a29 55%, #0e1422 100%);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(254, 240, 138, 0.14);
+}
+
+.geo-flap-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--flap-font);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  user-select: none;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.geo-flap-cell[data-private="true"] .geo-flap-glyph {
+  color: #fef08a;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.6),
+    0 0 10px rgba(250, 204, 21, 0.14);
+}
+
+@keyframes geoPinDigitTick {
+  0% {
+    opacity: 0.35;
+    transform: translateY(-22%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-flap-glyph-tick {
+    animation: geoPinDigitTick 105ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (forced-colors: active) {
+  .geo-flap-cell {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+}
+
+/* Impacto Geo — Dicas & Guia Interativo */
+.geo-tip-card {
+  container-type: inline-size;
+}
+
+.geo-tip-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.geo-tip-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.geo-tip-details > summary .geo-tip-chevron {
+  transform: rotate(0deg);
+}
+
+.geo-tip-details[open] > summary .geo-tip-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-tip-details > summary .geo-tip-chevron {
+    transition: transform 0.2s ease-out;
+  }
+}
+
+.geo-tip-details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.geo-tip-details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-tip-details::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.28s;
+    transition-timing-function: ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+/* ==========================================================================
+   Impacto Geo — Animated "Salvando palpite" Submit Button & Orbital Spinner
+   ========================================================================== */
+
+@property --geo-btn-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --geo-arc-start {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --geo-arc-end {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --geo-progress-dash-anim {
+  syntax: "*";
+  inherits: false;
+  initial-value: , geoSavingProgressDash 2.2s ease-in-out infinite;
+}
+
+/* Hide native indeterminate progress bars */
+progress.geo-saving-progress:indeterminate::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+progress.geo-saving-progress:indeterminate::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+progress.geo-saving-progress:indeterminate::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+progress.geo-saving-progress:indeterminate::slider-fill {
+  display: none;
+  background: none;
+}
+
+.geo-saving-spinner-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+progress.geo-saving-progress:indeterminate {
+  --_from: calc(90deg + var(--geo-arc-start, 0deg));
+  --_to: calc(90deg + var(--geo-arc-end, 158deg));
+  --size: 18px;
+  --thickness: 2.25px;
+  --spinner-color: #34d399;
+  --track-color: rgba(148, 163, 184, 0.22);
+  --spinner-duration: 1.05s;
+  --_used-spinner-duration: var(--spinner-duration);
+
+  position: relative;
+  display: block;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: conic-gradient(
+      from var(--_from),
+      var(--spinner-color) calc(var(--_to) - var(--_from)),
+      transparent 0
+    )
+    var(--track-color);
+  animation:
+    geoSavingProgressSpin var(--_used-spinner-duration) linear infinite
+    var(--geo-progress-dash-anim, );
+}
+
+@supports (background-clip: border-area) {
+  progress.geo-saving-progress:indeterminate {
+    background-clip: border-area;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+  }
+}
+
+@supports not (background-clip: border-area) {
+  progress.geo-saving-progress:indeterminate {
+    --clip-boundary: calc(100% - var(--thickness));
+    -webkit-mask-image: radial-gradient(
+      farthest-side,
+      transparent var(--clip-boundary),
+      black var(--clip-boundary)
+    );
+    mask-image: radial-gradient(
+      farthest-side,
+      transparent var(--clip-boundary),
+      black var(--clip-boundary)
+    );
+    border: 0;
+  }
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] progress.geo-saving-progress:indeterminate {
+  --spinner-color: #fbbf24;
+  --track-color: rgba(251, 191, 36, 0.2);
+}
+
+@media (forced-colors: active) {
+  progress.geo-saving-progress:indeterminate {
+    forced-color-adjust: none;
+    --spinner-color: CanvasText;
+    --track-color: Canvas;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.geo-saving-progress:indeterminate {
+    --_used-spinner-duration: 6s;
+    --geo-progress-dash-anim: ;
+    --geo-arc-end: 158deg;
+  }
+}
+
+@keyframes geoSavingProgressSpin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes geoSavingProgressDash {
+  from {
+    --geo-arc-start: 0deg;
+    --geo-arc-end: 18deg;
+  }
+  50% {
+    --geo-arc-start: 96deg;
+    --geo-arc-end: 342deg;
+  }
+  to {
+    --geo-arc-start: 360deg;
+    --geo-arc-end: 378deg;
+  }
+}
+
+.geo-saving-core-dot {
+  position: absolute;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 9999px;
+  background: #67e8f9;
+  box-shadow: 0 0 8px rgba(103, 232, 249, 0.95);
+  pointer-events: none;
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] .geo-saving-core-dot {
+  background: #fde68a;
+  box-shadow: 0 0 8px rgba(253, 230, 138, 0.95);
+}
+
+/* Container stays overflow-visible so focus-visible outlines are never clipped */
+.geo-guess-saving-btn {
+  --geo-btn-radius: 1rem;
+  position: relative;
+  isolation: isolate;
+  opacity: 1;
+  background: transparent;
+  box-shadow:
+    0 0 0 1px rgba(52, 211, 153, 0.35),
+    0 14px 32px -8px rgba(34, 211, 238, 0.5),
+    0 0 22px rgba(16, 185, 129, 0.28);
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] {
+  box-shadow:
+    0 0 0 1px rgba(251, 191, 36, 0.42),
+    0 14px 32px -8px rgba(249, 115, 22, 0.5),
+    0 0 22px rgba(245, 158, 11, 0.3);
+}
+
+.geo-guess-saving-shell {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.geo-guess-saving-border {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--geo-btn-angle),
+    #34d399,
+    #22d3ee,
+    #818cf8,
+    #22d3ee,
+    #34d399
+  );
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] .geo-guess-saving-border {
+  background: conic-gradient(
+    from var(--geo-btn-angle),
+    #fbbf24,
+    #fb923c,
+    #fde047,
+    #fb7185,
+    #fbbf24
+  );
+}
+
+.geo-guess-saving-border::after {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  border-radius: calc(var(--geo-btn-radius) - 1.5px);
+  background: linear-gradient(
+    135deg,
+    rgba(3, 20, 26, 0.94) 0%,
+    rgba(6, 16, 32, 0.96) 52%,
+    rgba(4, 24, 22, 0.94) 100%
+  );
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] .geo-guess-saving-border::after {
+  background: linear-gradient(
+    135deg,
+    rgba(28, 15, 5, 0.94) 0%,
+    rgba(24, 12, 8, 0.96) 52%,
+    rgba(30, 14, 6, 0.94) 100%
+  );
+}
+
+.geo-guess-saving-glow {
+  position: absolute;
+  inset: 1.5px;
+  border-radius: calc(var(--geo-btn-radius) - 1.5px);
+  background:
+    radial-gradient(circle at 20% 50%, rgba(52, 211, 153, 0.34), transparent 52%),
+    radial-gradient(circle at 80% 50%, rgba(34, 211, 238, 0.32), transparent 52%),
+    radial-gradient(circle at 50% 100%, rgba(129, 140, 248, 0.24), transparent 60%);
+  opacity: 0.72;
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] .geo-guess-saving-glow {
+  background:
+    radial-gradient(circle at 20% 50%, rgba(251, 191, 36, 0.36), transparent 52%),
+    radial-gradient(circle at 80% 50%, rgba(251, 146, 60, 0.34), transparent 52%),
+    radial-gradient(circle at 50% 100%, rgba(251, 113, 133, 0.22), transparent 60%);
+}
+
+.geo-guess-saving-sheen {
+  position: absolute;
+  inset: -40% auto -40% 0;
+  width: 46%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 28%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(103, 232, 249, 0.16) 68%,
+    transparent 100%
+  );
+  transform: translate3d(-140%, 0, 0) skewX(-22deg);
+  opacity: 0;
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] .geo-guess-saving-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 28%,
+    rgba(254, 243, 199, 0.3) 50%,
+    rgba(251, 146, 60, 0.18) 68%,
+    transparent 100%
+  );
+}
+
+.geo-guess-saving-beam {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 1.5px;
+  height: 2.5px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] .geo-guess-saving-beam {
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.geo-guess-saving-beam::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(34, 211, 238, 0.9) 45%,
+    #ecfdf5 55%,
+    rgba(52, 211, 153, 0.9) 65%,
+    transparent 100%
+  );
+  transform: translate3d(-110%, 0, 0);
+}
+
+.geo-guess-saving-btn[data-variant="second-chance"] .geo-guess-saving-beam::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(251, 146, 60, 0.95) 45%,
+    #fffbeb 55%,
+    rgba(251, 191, 36, 0.95) 65%,
+    transparent 100%
+  );
+}
+
+.geo-saving-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 1px;
+}
+
+.geo-saving-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.72;
+}
+
+@keyframes geoBtnAngleSpin {
+  to {
+    --geo-btn-angle: 360deg;
+  }
+}
+
+@keyframes geoSavingGlowPulse {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes geoSavingSheenSweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 1;
+  }
+  72%, 100% {
+    transform: translate3d(320%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes geoSavingBeamComet {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+@keyframes geoSavingCorePulse {
+  0%, 100% {
+    transform: scale(0.82);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes geoSavingDotBounce {
+  0%, 70%, 100% {
+    transform: translateY(0);
+    opacity: 0.42;
+  }
+  35% {
+    transform: translateY(-2.5px);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .geo-guess-saving-border {
+    animation: geoBtnAngleSpin 2.6s linear infinite;
+  }
+  .geo-guess-saving-glow {
+    animation: geoSavingGlowPulse 2.4s ease-in-out infinite;
+  }
+  .geo-guess-saving-sheen {
+    animation: geoSavingSheenSweep 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .geo-guess-saving-beam::after {
+    animation: geoSavingBeamComet 1.55s ease-in-out infinite;
+  }
+  .geo-saving-core-dot {
+    animation: geoSavingCorePulse 1.6s ease-in-out infinite;
+  }
+  .geo-saving-dot {
+    animation: geoSavingDotBounce 1.5s ease-in-out infinite;
+  }
+  .geo-saving-dot:nth-child(2) {
+    animation-delay: 140ms;
+  }
+  .geo-saving-dot:nth-child(3) {
+    animation-delay: 280ms;
+  }
+}
+
+@media (forced-colors: active) {
+  .geo-guess-saving-btn {
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+  .geo-guess-saving-glow,
+  .geo-guess-saving-sheen,
+  .geo-guess-saving-beam {
+    display: none;
+  }
+}

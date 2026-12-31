@@ -8,12 +8,19 @@ import {
   CRATE_TIER_META,
   CRATE_TIERS_ORDER,
   evaluateCrateTier,
+  resolveGeoCrateOutcome,
   rollCrateReward,
   type CrateEvaluationInput,
   type CrateMatchOutcome,
   type CrateSourceMode,
   type CrateTier,
+  type GeoCrateStats,
 } from '@/lib/impacto-play/rewardCrate'
+import {
+  isGeoChallengeMode,
+  isGeoHardcoreMode,
+} from '@/lib/impacto-play/achievementsEngine'
+import { GEOGUESS_MODES } from '@/lib/impacto-play/geoguess/types'
 import {
   makeCrateClaimKey,
   resolveOrRollCrateDrop,
@@ -151,7 +158,7 @@ export async function POST(request: Request) {
     const source = body?.source as CrateSourceMode
     const matchId = typeof body?.matchId === 'string' ? body.matchId.trim() : ''
 
-    if (!['solo', 'duel', 'arena', 'pirate', 'snake'].includes(source) || !matchId) {
+    if (!['solo', 'duel', 'arena', 'pirate', 'snake', 'geoguess'].includes(source) || !matchId) {
       return NextResponse.json({ error: 'Parâmetros inválidos (source/matchId).' }, { status: 400 })
     }
 
@@ -192,6 +199,7 @@ export async function POST(request: Request) {
     let pirateMatchMode: 'solo' | 'duel' | 'arena' | undefined
     let preRolledTier: CrateTier | null = null
     let snakeStats: CrateEvaluationInput['snakeStats']
+    let geoStats: GeoCrateStats | undefined
 
     if (source === 'snake') {
       const receiptKey = `play_snake_match_receipt:${actor.playerId}:${matchId}`
@@ -332,6 +340,190 @@ export async function POST(request: Request) {
         if (!drop.eligible) {
           return NextResponse.json(
             { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta partida (${drop.chancePct}% de chance).` },
+            { status: 403 }
+          )
+        }
+        if (drop.tier) preRolledTier = drop.tier
+      }
+    } else if (source === 'geoguess') {
+      const receiptKey = `play_geoguess_match_receipt:${actor.playerId}:${matchId}`
+      const isUuidMatch = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        matchId
+      )
+
+      const [{ data: receiptRow }, { data: matchRow }, { data: fallbackStatsRow }] = await Promise.all([
+        sb.from('configuracoes').select('valor').eq('chave', receiptKey).maybeSingle(),
+        isUuidMatch
+          ? sb
+              .from('play_geoguess_match_players')
+              .select('*')
+              .eq('room_id', matchId)
+              .eq('player_id', actor.playerId)
+              .order('finished_at', { ascending: false })
+              .limit(1)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        sb
+          .from('configuracoes')
+          .select('valor')
+          .eq('chave', `geoguess_player_stats_${actor.playerId}`)
+          .maybeSingle(),
+      ])
+
+      const receipt =
+        receiptRow?.valor && typeof receiptRow.valor === 'object' ? (receiptRow.valor as any) : null
+      let recentMatch: any = null
+      if (!receipt && !matchRow && fallbackStatsRow?.valor) {
+        try {
+          const parsed =
+            typeof fallbackStatsRow.valor === 'string'
+              ? JSON.parse(fallbackStatsRow.valor)
+              : fallbackStatsRow.valor
+          if (Array.isArray(parsed?.recentMatches)) {
+            recentMatch = parsed.recentMatches.find(
+              (m: any) => String(m?.room_id || '') === matchId || String(m?.id || '') === matchId
+            )
+          }
+        } catch {}
+      }
+
+      const resolved = receipt || matchRow || recentMatch
+      if (!resolved) {
+        return NextResponse.json(
+          { error: 'Partida Impacto - Geo não encontrada para resgate de caixa.' },
+          { status: 404 }
+        )
+      }
+
+      const isVoluntaryLeft =
+        resolved.leftReason === 'voluntary_left' ||
+        (Boolean(resolved.leftEarly) &&
+          resolved.leftReason !== 'eliminated_left' &&
+          resolved.eliminatedRound == null &&
+          resolved.eliminated_round == null)
+      if (isVoluntaryLeft) {
+        return NextResponse.json(
+          { error: 'Jogadores que abandonaram a partida não recebem caixa de recompensa.' },
+          { status: 403 }
+        )
+      }
+
+      const geoMode = String(resolved.mode || 'explorador_mundial')
+      const modeDef = GEOGUESS_MODES.find(m => m.id === geoMode)
+      const isWinner = Boolean(resolved.isWinner ?? resolved.is_winner)
+      const isDraw = Boolean(resolved.isDraw) && !isWinner
+      const finalRank = Math.max(1, Number(resolved.rank ?? resolved.final_rank ?? 1))
+      const totalPart = Math.max(
+        finalRank,
+        Number(
+          resolved.totalParticipants ??
+            resolved.total_participants ??
+            (modeDef?.isMultiplayer ? 2 : 1)
+        )
+      )
+      const isSoloGeo =
+        typeof resolved.isSolo === 'boolean'
+          ? resolved.isSolo
+          : (!modeDef?.isMultiplayer && totalPart <= 1) || totalPart <= 1
+      const isTeamGeo = Boolean(resolved.teamBased)
+      const resolvedTeamRank =
+        typeof resolved.teamRank === 'number' && resolved.teamRank >= 1
+          ? Math.round(resolved.teamRank)
+          : undefined
+      const resolvedTotalTeams =
+        typeof resolved.totalTeams === 'number' && resolved.totalTeams >= 2
+          ? Math.round(resolved.totalTeams)
+          : undefined
+      const countriesHit = Math.max(0, Number(resolved.countriesHit ?? resolved.countries_hit ?? 0))
+      const citiesHit = Math.max(0, Number(resolved.citiesHit ?? resolved.cities_hit ?? 0))
+      const perfectGuesses = Math.max(0, Number(resolved.perfectGuesses ?? resolved.perfect_guesses ?? 0))
+      const avgErrorKm = Math.max(0, Number(resolved.avgErrorKm ?? resolved.avg_error_km ?? 0))
+      const durationSeconds = Math.max(0, Number(resolved.durationSeconds ?? resolved.duration_seconds ?? 0))
+      const roundsFromData =
+        resolved.rounds_data && typeof resolved.rounds_data === 'object'
+          ? Object.keys(resolved.rounds_data).length
+          : 0
+      const roundCount = Math.max(1, Number(resolved.roundCount ?? (roundsFromData || 5)))
+      const totalScore = Math.max(0, Number(resolved.totalScore ?? resolved.total_score ?? 0))
+      const maxPossibleScore = Math.max(5000, Number(resolved.maxPossibleScore || roundCount * 5000))
+      const soloMedal = typeof resolved.soloMedal === 'string' ? resolved.soloMedal : undefined
+
+      outcome = resolveGeoCrateOutcome({
+        isSolo: isSoloGeo,
+        isWinner,
+        isDraw,
+        rank: finalRank,
+        totalParticipants: totalPart,
+        teamBased: isTeamGeo,
+        teamRank: resolvedTeamRank,
+        totalTeams: resolvedTotalTeams,
+      })
+      correctCount = countriesHit
+      totalQuestions = roundCount
+      detailedScore = totalScore
+      rank = finalRank
+      totalParticipants = totalPart
+      teamBased = isTeamGeo
+      teamRank = resolvedTeamRank
+      totalTeams = resolvedTotalTeams
+      geoStats = {
+        mode: geoMode,
+        isSolo: isSoloGeo,
+        isDraw,
+        isHardcore: isGeoHardcoreMode(geoMode),
+        isChallenge: isGeoChallengeMode(geoMode),
+        totalScore,
+        maxPossibleScore,
+        roundsPlayed: roundCount,
+        countriesHit,
+        citiesHit,
+        perfectGuesses,
+        avgErrorKm,
+        soloMedal,
+        finalRank,
+        totalParticipants: totalPart,
+        teamBased: isTeamGeo,
+        teamRank: resolvedTeamRank,
+        totalTeams: resolvedTotalTeams,
+        durationSeconds,
+      }
+
+      if (receipt && receipt.crateEligible === false) {
+        return NextResponse.json(
+          { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta expedição (${cfg.rewardCrateChancePct}% de chance).` },
+          { status: 403 }
+        )
+      }
+
+      if (receipt && typeof receipt.crateTier === 'string' && (CRATE_TIERS_ORDER as string[]).includes(receipt.crateTier)) {
+        preRolledTier = receipt.crateTier as CrateTier
+      }
+
+      if (!receipt || typeof receipt.crateEligible !== 'boolean' || !preRolledTier) {
+        const drop = await resolveOrRollCrateDrop({
+          sb,
+          playerId: actor.playerId,
+          source: 'geoguess',
+          matchId,
+          chancePct: cfg.rewardCrateChancePct,
+          evaluationInput: {
+            source: 'geoguess',
+            outcome,
+            correctCount,
+            totalQuestions,
+            detailedScore,
+            playerLevel: Number(profile.level || 1),
+            rank,
+            totalParticipants,
+            teamBased,
+            teamRank,
+            totalTeams,
+            geoStats,
+          },
+        })
+        if (!drop.eligible) {
+          return NextResponse.json(
+            { error: `Que pena! A Caixa de Recompensa não foi sorteada nesta expedição (${drop.chancePct}% de chance).` },
             { status: 403 }
           )
         }
@@ -612,6 +804,7 @@ export async function POST(request: Request) {
       totalTeams,
       pirateMatchMode,
       snakeStats,
+      geoStats,
     }
     const baseEvaluation = evaluateCrateTier(evaluationInput)
     const rolledTier = preRolledTier || rollServerCrateTier(evaluationInput).tier

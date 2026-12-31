@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { awardPlayProgress, getPeriodKey, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
-import { applyRewardMultiplier, getEffectiveRewardMultipliers } from '@/lib/impacto-play/playConfig'
+import { applyRewardMultiplier, getEffectiveMissionTarget, getEffectiveRewardMultipliers } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
 import {
+  ensurePlayCatalogSeeded,
   getCachedMissionsCatalog,
   inferPlayCatalogGameId,
 } from '@/lib/impacto-play/achievementsEngine'
@@ -37,6 +38,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     const { missionId, action, gameFilter } = body || {}
     const sb = getAdminClient()
+    await ensurePlayCatalogSeeded(sb)
 
     if (action === 'claim_all') {
       const [missionsCatalog, cfg, { data: studentRows }] = await Promise.all([
@@ -59,9 +61,13 @@ export async function POST(request: Request) {
           (r: any) => r.mission_id === mission.id && r.period_key === periodKey
         )
         if (!prog || prog.claimed_at) continue
+        const effectiveTarget = getEffectiveMissionTarget(
+          Math.max(1, Number(mission.target_count || 1)),
+          cfg.rules.missionDifficultyAdjustPct
+        )
         const state = getMissionProgressState({
           current_count: prog.current_count,
-          target_count: mission.target_count,
+          target_count: effectiveTarget,
           completed_at: prog.completed_at,
           claimed_at: prog.claimed_at,
         })
@@ -147,9 +153,13 @@ export async function POST(request: Request) {
       .eq('period_key', periodKey)
       .maybeSingle()
 
+    const effectiveSingleTarget = getEffectiveMissionTarget(
+      Math.max(1, Number(mission.target_count || 1)),
+      cfg.rules.missionDifficultyAdjustPct
+    )
     const state = getMissionProgressState({
       current_count: prog?.current_count,
-      target_count: mission.target_count,
+      target_count: effectiveSingleTarget,
       completed_at: prog?.completed_at,
       claimed_at: prog?.claimed_at,
     })

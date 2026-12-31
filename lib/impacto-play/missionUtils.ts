@@ -1,7 +1,7 @@
 import { getBrasiliaDateParts, getPeriodKey } from './rewards'
 
 export type MissionType = 'daily' | 'weekly' | 'epic'
-export type MissionGameId = 'global' | 'quiz' | 'snake'
+export type MissionGameId = 'global' | 'quiz' | 'snake' | 'geoguess'
 export type MissionDifficulty = 'easy' | 'medium' | 'hard' | 'epic'
 
 export interface MissionLike {
@@ -84,6 +84,12 @@ export const MISSION_GAME_META: Record<
     emoji: '🐍',
     badgeClass: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200',
   },
+  geoguess: {
+    label: 'Impacto - Geo',
+    shortLabel: 'Geo',
+    emoji: '🌍',
+    badgeClass: 'bg-sky-500/15 border-sky-400/35 text-sky-200',
+  },
   quiz: {
     label: 'Impacto - Quiz',
     shortLabel: 'Quiz',
@@ -137,6 +143,7 @@ export function getMissionTypeMeta(type?: string | null) {
 
 export function getMissionGameMeta(gameId?: string | null) {
   if (gameId === 'snake') return MISSION_GAME_META.snake
+  if (gameId === 'geoguess') return MISSION_GAME_META.geoguess
   if (gameId === 'global') return MISSION_GAME_META.global
   return MISSION_GAME_META.quiz
 }
@@ -213,7 +220,26 @@ export function getMissionActionTarget(
   if (gameId === 'snake' || criteria.startsWith('snake_')) {
     return { path: '/impacto-play/snake', label: 'Jogar Snake' }
   }
-  if (gameId === 'global' || criteria.startsWith('quiz_and_snake') || criteria === 'active_days_week') {
+  if (gameId === 'geoguess' || criteria.startsWith('geoguess_')) {
+    if (
+      criteria === 'geoguess_countries_discovered' ||
+      criteria === 'geoguess_continents_completed' ||
+      criteria === 'geoguess_monuments_discovered' ||
+      criteria === 'geoguess_medals_gold_plus' ||
+      criteria === 'geoguess_medals_silver_plus' ||
+      criteria === 'geoguess_medals_platinum' ||
+      criteria === 'geoguess_rank_level'
+    ) {
+      return { path: '/impacto-play/geo?tab=passaporte', label: 'Ver Passaporte Geo' }
+    }
+    return { path: '/impacto-play/geo', label: 'Explorar Impacto - Geo' }
+  }
+  if (
+    gameId === 'global' ||
+    criteria.startsWith('quiz_and_snake') ||
+    criteria.startsWith('triad_') ||
+    criteria === 'active_days_week'
+  ) {
     return { path: '/impacto-play', label: 'Hub dos Jogos' }
   }
   if (criteria === 'duel_solo_completed') {

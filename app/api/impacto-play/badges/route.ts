@@ -6,6 +6,7 @@ import { getLevelProgress } from '@/lib/impacto-play/rewards'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getPlaySidebarBadgeCounts } from '@/lib/impacto-play/sidebarBadges'
 import { getPlayerSnakeStats } from '@/lib/impacto-play/snake/snakeStatsServer'
+import { getPlayerGeoStats } from '@/lib/impacto-play/geoguess/storageServer'
 import { getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -83,18 +84,19 @@ export async function GET(request: Request) {
     let totalWins: number | null = null
 
     if (includeHud && !actor.isStaff) {
-      const [{ data: existingProf }, snakeStats] = await Promise.all([
+      const [{ data: existingProf }, snakeStats, geoStats] = await Promise.all([
         sb
           .from('play_profiles')
           .select('*')
           .eq('player_id', actor.playerId)
           .maybeSingle(),
         getPlayerSnakeStats(sb, actor.playerId),
+        getPlayerGeoStats(sb, actor.playerId),
       ])
 
       profile = existingProf || (await ensurePlayProfile(actor))
       levelProgress = getLevelProgress(profile?.xp || 0)
-      totalWins = getTotalCompetitiveWins(profile?.duel_wins, snakeStats.wins)
+      totalWins = getTotalCompetitiveWins(profile?.duel_wins, snakeStats.wins, geoStats.wins)
     }
 
     const snakeActivePowersCount = cfg.rules.snakePowersEnabled !== false

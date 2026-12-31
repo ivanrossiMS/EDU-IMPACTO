@@ -14,6 +14,7 @@ import {
   saveImpactoPlayConfig,
 } from '@/lib/impacto-play/playConfigServer'
 import { notifyBoostEventActivated } from '@/lib/impacto-play/pushEngine'
+import { ALL_GEOGUESS_EVENT_IDS, ALL_GEOGUESS_POWER_IDS } from '@/lib/impacto-play/geoguess/types'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,9 +96,12 @@ export async function PUT(request: Request) {
     const speedTag = hasCustomSpeed
       ? `, vel. Normal ${fmtPct(spd.normalSpeedPct)} / Turbo ${fmtPct(spd.turboSpeedPct)} / Esteira ${fmtPct(spd.boostPadSpeedPct)} / Giro ${fmtPct(spd.turnRatePct)}`
       : ''
+    const geoCareer = saved.rules.geoguessCareer
+    const geoCareerTag = `Carreira Geo: ${geoCareer.preset} (XP ${fmtPct(geoCareer.xpScalePct)}, ganho ${fmtPct(geoCareer.geoXpGainAdjustPct)}, reqs ${geoCareer.requireMilestones ? `ON ${fmtPct(geoCareer.milestoneScalePct)}` : 'OFF'}) • Metas missões: ${fmtPct(saved.rules.missionDifficultyAdjustPct)}`
+    const geoEffectsTag = `Geo (poderes ${saved.rules.geoguessPowersEnabled ? saved.rules.geoguessAllowedPowers.length : 0}/${ALL_GEOGUESS_POWER_IDS.length}, eventos ${saved.rules.geoguessEventsEnabled ? saved.rules.geoguessAllowedEvents.length : 0}/${ALL_GEOGUESS_EVENT_IDS.length}, chance ${saved.rules.geoguessEventEffects.eventChancePct}%, ${saved.rules.geoguessEventEffects.doublePointsMultiplier}×)`
     const auditSummary = isReset
-      ? 'Restaurou todas as configurações do Impacto Play (Quiz & Snake) para o padrão de fábrica.'
-      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja Capivaras: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)} • Loja Snake: ${formatAdjustmentLabel(saved.rules.snakeShopPriceAdjustPct)} • Snake (${saved.rules.snakeEnabled ? 'ON' : 'OFF'}, modos ${saved.rules.snakeAllowedModes.length}/7, poderes ${saved.rules.snakePowersEnabled ? saved.rules.snakeAllowedPowers.length : 0}/19, elementos ${saved.rules.snakeArenaElements.enabled ? saved.rules.snakeArenaElements.enabledElements.length : 0}/15, eventos ${saved.rules.snakeSpecialEvents.enabled ? saved.rules.snakeSpecialEvents.allowedEvents.length : 0}/2, XP ${fmtPct(snakeXpPct)}, 🪙 ${fmtPct(snakeCoinsPct)}${speedTag}) • Caixas/partida: ${saved.rewardCrateChancePct}% • Poderes Quiz: máx ${saved.rules.maxPowersPerMatch} • Stickers: máx ${saved.rules.maxEquippedStickers} • Passivos: ${saved.rules.passivePowersEnabled ? `ON (máx ${saved.rules.maxActivePassivePowers})` : 'OFF'} • IA: ${saved.aiBehavior.languageStyle}/${saved.aiBehavior.gradeAdaptationMode}${
+      ? 'Restaurou todas as configurações do Impacto Play (Quiz, Snake & Geo) para o padrão de fábrica.'
+      : `XP global: ${formatAdjustmentLabel(saved.xpAdjustPct)} • Moedas globais: ${formatAdjustmentLabel(saved.coinsAdjustPct)} • Loja Capivaras: ${formatAdjustmentLabel(saved.shopPriceAdjustPct)} • Loja Snake: ${formatAdjustmentLabel(saved.rules.snakeShopPriceAdjustPct)} • Snake (${saved.rules.snakeEnabled ? 'ON' : 'OFF'}, modos ${saved.rules.snakeAllowedModes.length}/7, poderes ${saved.rules.snakePowersEnabled ? saved.rules.snakeAllowedPowers.length : 0}/19, elementos ${saved.rules.snakeArenaElements.enabled ? saved.rules.snakeArenaElements.enabledElements.length : 0}/15, eventos ${saved.rules.snakeSpecialEvents.enabled ? saved.rules.snakeSpecialEvents.allowedEvents.length : 0}/2, XP ${fmtPct(snakeXpPct)}, 🪙 ${fmtPct(snakeCoinsPct)}${speedTag}) • ${geoEffectsTag} • Impacto - Geo Img: ${saved.rules.geoguessImageQuality} • Música: ${saved.rules.geoguessMusicTrack} • ${geoCareerTag} • Caixas/partida: ${saved.rewardCrateChancePct}% • Poderes Quiz: máx ${saved.rules.maxPowersPerMatch} • Stickers: máx ${saved.rules.maxEquippedStickers} • Passivos: ${saved.rules.passivePowersEnabled ? `ON (máx ${saved.rules.maxActivePassivePowers})` : 'OFF'} • IA: ${saved.aiBehavior.languageStyle}/${saved.aiBehavior.gradeAdaptationMode}${
           saved.event.enabled ? ` • Evento: ${saved.event.name}` : ''
         }`
 
@@ -125,6 +129,16 @@ export async function PUT(request: Request) {
         snakeSpecialEvents: saved.rules.snakeSpecialEvents,
         snakeShopEnabled: saved.rules.snakeShopEnabled,
         snakeShopPriceAdjustPct: saved.rules.snakeShopPriceAdjustPct,
+        geoguessImageQuality: saved.rules.geoguessImageQuality,
+        geoguessMusicTrack: saved.rules.geoguessMusicTrack,
+        geoguessPowersEnabled: saved.rules.geoguessPowersEnabled,
+        geoguessAllowedPowersCount: saved.rules.geoguessAllowedPowers.length,
+        geoguessPowerEffects: saved.rules.geoguessPowerEffects,
+        geoguessEventsEnabled: saved.rules.geoguessEventsEnabled,
+        geoguessAllowedEventsCount: saved.rules.geoguessAllowedEvents.length,
+        geoguessEventEffects: saved.rules.geoguessEventEffects,
+        geoguessCareer: saved.rules.geoguessCareer,
+        missionDifficultyAdjustPct: saved.rules.missionDifficultyAdjustPct,
         rewardCrateChancePct: saved.rewardCrateChancePct,
         rewardCrateIncludeAvatarItems: saved.rewardCrateIncludeAvatarItems,
         rewardCrateIncludeSnakeItems: saved.rewardCrateIncludeSnakeItems,

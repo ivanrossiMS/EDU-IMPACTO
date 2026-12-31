@@ -10,6 +10,7 @@ import { loadMatchPowerConfigsBatch } from './powerConfig'
 import { sanitizeRoomForClient } from './roomBalancing'
 import { getPeriodKey, type PlayActorContext } from './serverAuth'
 import { isSnakeRoomVisibleToActor, pruneAndEnrichSnakeRooms } from './snake/snakeRoomServer'
+import { listVisibleGeoRooms } from './geoguess/storageServer'
 
 const WAITING_ROOM_TTL_MS = 45 * 60 * 1000
 const ACTIVE_ROOM_TTL_MS = 2 * 60 * 60 * 1000
@@ -23,9 +24,11 @@ const gBadges = globalThis as unknown as {
 export interface PlaySidebarBadgeCounts {
   openRoomsCount: number
   openSnakeRoomsCount?: number
+  openGeoGuessRoomsCount?: number
   pendingDuelsCount: number
   claimableMissionsCount: number
   claimableSnakeMissionsCount?: number
+  claimableGeoGuessMissionsCount?: number
   totalPendingCount: number
 }
 
@@ -233,7 +236,7 @@ export async function getPlaySidebarBadgeCounts(
   }
 
   if (actor.isStaff) {
-    const [rooms, snakeRoomsRes] = await Promise.all([
+    const [rooms, snakeRoomsRes, geoRooms] = await Promise.all([
       options?.visibleRooms ? Promise.resolve(options.visibleRooms) : getVisibleLiveRoomsForActor(sb, actor),
       sb
         .from('play_snake_rooms')
@@ -241,21 +244,25 @@ export async function getPlaySidebarBadgeCounts(
         .in('status', ['waiting', 'playing'])
         .limit(30)
         .then((r: any) => r, () => ({ data: [] })),
+      listVisibleGeoRooms(sb, actor).catch(() => []),
     ])
     const openRoomsCount = rooms.filter(r => isLiveRoomActionableForActor(r, actor, cfg)).length
     const openSnakeRoomsCount = Array.isArray(snakeRoomsRes?.data) ? snakeRoomsRes.data.length : 0
+    const openGeoGuessRoomsCount = Array.isArray(geoRooms) ? geoRooms.length : 0
     return {
       openRoomsCount,
       openSnakeRoomsCount,
+      openGeoGuessRoomsCount,
       pendingDuelsCount: 0,
       claimableMissionsCount: 0,
       claimableSnakeMissionsCount: 0,
+      claimableGeoGuessMissionsCount: 0,
       totalPendingCount: openRoomsCount,
       guardianDisabledByAdmin: false,
     }
   }
 
-  const [rooms, duelsRes, missionsCatalog, studentMissionsRes, snakeRoomsRes] = await Promise.all([
+  const [rooms, duelsRes, missionsCatalog, studentMissionsRes, snakeRoomsRes, geoRooms] = await Promise.all([
     options?.visibleRooms ? Promise.resolve(options.visibleRooms) : getVisibleLiveRoomsForActor(sb, actor),
     sb
       .from('play_duels')
@@ -277,6 +284,7 @@ export async function getPlaySidebarBadgeCounts(
       .order('created_at', { ascending: false })
       .limit(24)
       .then((r: any) => r, () => ({ data: [] })),
+    listVisibleGeoRooms(sb, actor).catch(() => []),
   ])
 
   const openRoomsCount = rooms.filter(r => isLiveRoomActionableForActor(r, actor, cfg)).length
@@ -285,6 +293,7 @@ export async function getPlaySidebarBadgeCounts(
     Array.isArray(snakeRoomsRes?.data) ? snakeRoomsRes.data : []
   )
   const openSnakeRoomsCount = enrichedSnakeRooms.filter(r => isSnakeRoomVisibleToActor(r, actor)).length
+  const openGeoGuessRoomsCount = Array.isArray(geoRooms) ? geoRooms.length : 0
   const pendingDuelsCount = (duelsRes?.data || []).filter((d: any) =>
     isDuelPendingForPlayer(d, actor.playerId)
   ).length
@@ -295,6 +304,7 @@ export async function getPlaySidebarBadgeCounts(
     : selectActiveMissionsForPeriod(missionsCatalog || [])
   let claimableMissionsCount = 0
   let claimableSnakeMissionsCount = 0
+  let claimableGeoGuessMissionsCount = 0
   for (const m of effectiveMissions) {
     if (m.is_active === false) continue
     const pKey = getPeriodKey(m.type)
@@ -313,6 +323,9 @@ export async function getPlaySidebarBadgeCounts(
       if (m.game_id === 'snake' || m.game_id === 'global') {
         claimableSnakeMissionsCount++
       }
+      if (m.game_id === 'geoguess' || m.game_id === 'global') {
+        claimableGeoGuessMissionsCount++
+      }
     }
   }
 
@@ -320,9 +333,11 @@ export async function getPlaySidebarBadgeCounts(
   return {
     openRoomsCount,
     openSnakeRoomsCount,
+    openGeoGuessRoomsCount,
     pendingDuelsCount,
     claimableMissionsCount,
     claimableSnakeMissionsCount,
+    claimableGeoGuessMissionsCount,
     totalPendingCount,
     guardianDisabledByAdmin: false,
   }

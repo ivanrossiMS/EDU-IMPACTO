@@ -12,6 +12,7 @@ import {
   buildRouletteStrip,
   evaluateCrateTier,
   isSoloCrateVictory,
+  resolveGeoCrateOutcome,
   rollCrateReward,
   rollCrateTier,
 } from '../lib/impacto-play/rewardCrate.ts'
@@ -942,4 +943,298 @@ test('rollCrateTier, applyRolledTier, and resolveOrRollCrateDrop persist rolled 
   assert.equal(second.alreadyRolled, true)
   assert.equal(second.tier, first.tier)
   assert.deepEqual(second.tierWeights, first.tierWeights)
+})
+
+test('resolveGeoCrateOutcome handles solo, victory, draw, podium, teams, and defeat cleanly', () => {
+  assert.equal(
+    resolveGeoCrateOutcome({ isSolo: true, isWinner: true, rank: 1, totalParticipants: 1 }),
+    'solo'
+  )
+  assert.equal(
+    resolveGeoCrateOutcome({ isSolo: false, isWinner: true, rank: 1, totalParticipants: 2 }),
+    'victory'
+  )
+  assert.equal(
+    resolveGeoCrateOutcome({ isSolo: false, isWinner: false, isDraw: true, rank: 1, totalParticipants: 2 }),
+    'draw'
+  )
+  assert.equal(
+    resolveGeoCrateOutcome({ isSolo: false, isWinner: false, rank: 2, totalParticipants: 2 }),
+    'defeat'
+  )
+  assert.equal(
+    resolveGeoCrateOutcome({ isSolo: false, isWinner: false, rank: 2, totalParticipants: 6 }),
+    'podium'
+  )
+  assert.equal(
+    resolveGeoCrateOutcome({ isSolo: false, isWinner: false, rank: 3, totalParticipants: 3 }),
+    'defeat'
+  )
+  assert.equal(
+    resolveGeoCrateOutcome({ isSolo: false, isWinner: false, rank: 3, totalParticipants: 4 }),
+    'podium'
+  )
+  assert.equal(
+    resolveGeoCrateOutcome({
+      isSolo: false,
+      isWinner: false,
+      rank: 5,
+      totalParticipants: 10,
+      teamBased: true,
+      teamRank: 2,
+      totalTeams: 4,
+    }),
+    'podium'
+  )
+})
+
+test('Impacto - Geo Solo crates cap at Silver, scale monotonically by score %, and reward hardcore/daily', () => {
+  const zero = evaluateCrateTier({
+    source: 'geoguess',
+    outcome: 'solo',
+    correctCount: 0,
+    totalQuestions: 5,
+    detailedScore: 0,
+    playerLevel: 5,
+    totalParticipants: 1,
+    geoStats: { mode: 'explorador_mundial', isSolo: true, totalScore: 0, maxPossibleScore: 25000, roundsPlayed: 5 },
+  })
+  assert.equal(zero.tier, 'wood')
+  assert.equal(zero.isSolo, true)
+  assert.equal(zero.tierWeights.wood, 100)
+
+  const bands = [5000, 10000, 15000, 20000, 23000, 24500].map(score => {
+    const ev = evaluateCrateTier({
+      source: 'geoguess',
+      outcome: 'solo',
+      correctCount: Math.round((score / 25000) * 5),
+      totalQuestions: 5,
+      detailedScore: score,
+      playerLevel: 8,
+      totalParticipants: 1,
+      geoStats: {
+        mode: 'explorador_mundial',
+        isSolo: true,
+        totalScore: score,
+        maxPossibleScore: 25000,
+        roundsPlayed: 5,
+        countriesHit: Math.round((score / 25000) * 5),
+      },
+    })
+    assert.equal(ev.isSolo, true)
+    assert.equal(ev.tierWeights.gold, 0, 'Geo Solo must never grant Gold')
+    assert.equal(ev.tierWeights.diamond, 0, 'Geo Solo must never grant Diamond')
+    assert.equal(sumTierWeights(ev.tierWeights), 100)
+    return { score, ev, q: expectedTierQuality(ev.tierWeights) }
+  })
+
+  for (let i = 1; i < bands.length; i++) {
+    assert.ok(
+      bands[i].q > bands[i - 1].q,
+      `Geo Solo ${bands[i].score} (${bands[i].q.toFixed(2)}) must exceed ${bands[i - 1].score} (${bands[i - 1].q.toFixed(2)})`
+    )
+  }
+
+  const dailyHigh = evaluateCrateTier({
+    source: 'geoguess',
+    outcome: 'solo',
+    correctCount: 5,
+    totalQuestions: 5,
+    detailedScore: 24500,
+    playerLevel: 8,
+    totalParticipants: 1,
+    geoStats: {
+      mode: 'desafio_diario',
+      isSolo: true,
+      totalScore: 24500,
+      maxPossibleScore: 25000,
+      roundsPlayed: 5,
+      countriesHit: 5,
+    },
+  })
+  assert.equal(dailyHigh.tierWeights.gold, 0)
+  assert.equal(dailyHigh.tierWeights.diamond, 0)
+  assert.ok(expectedTierQuality(dailyHigh.tierWeights) > bands[bands.length - 1].q)
+
+  // Solo applyRolledTier uses Solo rarity base for Wood/Bronze (no Legendary leak on Wood)
+  const appliedWood = applyRolledTier(zero, 'wood', 5, 'solo')
+  assert.equal(appliedWood.rarityWeights.legendary, 0)
+})
+
+test('Impacto - Geo Multiplayer crates calibrate Victory > Draw > Defeat, decay by rank, and support teams/zero-country score', () => {
+  // Anti-AFK: 0 pts in multiplayer is strictly 100% Wood
+  const zeroMp = evaluateCrateTier({
+    source: 'geoguess',
+    outcome: 'defeat',
+    correctCount: 0,
+    totalQuestions: 5,
+    detailedScore: 0,
+    playerLevel: 10,
+    rank: 2,
+    totalParticipants: 2,
+    geoStats: { mode: 'duelo_geografico', isSolo: false, totalScore: 0, maxPossibleScore: 25000, roundsPlayed: 5 },
+  })
+  assert.equal(zeroMp.tier, 'wood')
+  assert.equal(zeroMp.tierWeights.wood, 100)
+
+  // Real score with 0 countriesHit must NOT be punished as AFK 100% Wood
+  const scoredNoCountry = evaluateCrateTier({
+    source: 'geoguess',
+    outcome: 'defeat',
+    correctCount: 0,
+    totalQuestions: 5,
+    detailedScore: 11000,
+    playerLevel: 10,
+    rank: 2,
+    totalParticipants: 2,
+    geoStats: {
+      mode: 'duelo_geografico',
+      isSolo: false,
+      totalScore: 11000,
+      maxPossibleScore: 25000,
+      roundsPlayed: 5,
+      countriesHit: 0,
+    },
+  })
+  assert.ok(scoredNoCountry.tierWeights.bronze > 0 || scoredNoCountry.tierWeights.silver > 0)
+  assert.ok(scoredNoCountry.tierWeights.wood < 100)
+
+  // Duel 1v1: Victory > Draw > Defeat
+  const duelWin = evaluateCrateTier({
+    source: 'geoguess',
+    outcome: 'victory',
+    correctCount: 4,
+    totalQuestions: 5,
+    detailedScore: 20000,
+    playerLevel: 8,
+    rank: 1,
+    totalParticipants: 2,
+    geoStats: { mode: 'duelo_geografico', isSolo: false, totalScore: 20000, maxPossibleScore: 25000, roundsPlayed: 5, countriesHit: 4 },
+  })
+  const duelDraw = evaluateCrateTier({
+    source: 'geoguess',
+    outcome: 'draw',
+    correctCount: 4,
+    totalQuestions: 5,
+    detailedScore: 20000,
+    playerLevel: 8,
+    rank: 1,
+    totalParticipants: 2,
+    geoStats: { mode: 'duelo_geografico', isSolo: false, isDraw: true, totalScore: 20000, maxPossibleScore: 25000, roundsPlayed: 5, countriesHit: 4 },
+  })
+  const duelLoss = evaluateCrateTier({
+    source: 'geoguess',
+    outcome: 'defeat',
+    correctCount: 3,
+    totalQuestions: 5,
+    detailedScore: 15000,
+    playerLevel: 8,
+    rank: 2,
+    totalParticipants: 2,
+    geoStats: { mode: 'duelo_geografico', isSolo: false, totalScore: 15000, maxPossibleScore: 25000, roundsPlayed: 5, countriesHit: 3 },
+  })
+  assert.equal(duelWin.tierWeights.wood, 0)
+  assert.ok(expectedTierQuality(duelWin.tierWeights) > expectedTierQuality(duelDraw.tierWeights))
+  assert.ok(expectedTierQuality(duelDraw.tierWeights) > expectedTierQuality(duelLoss.tierWeights))
+
+  // 10-player World Battle monotonic rank decay
+  const ranks = Array.from({ length: 10 }, (_, idx) => idx + 1).map(rank => {
+    const score = Math.max(2000, 24000 - rank * 2100)
+    const outcome = resolveGeoCrateOutcome({ isSolo: false, isWinner: rank === 1, rank, totalParticipants: 10 })
+    const ev = evaluateCrateTier({
+      source: 'geoguess',
+      outcome,
+      correctCount: Math.max(0, 6 - Math.ceil(rank * 0.5)),
+      totalQuestions: 5,
+      detailedScore: score,
+      playerLevel: 8,
+      rank,
+      totalParticipants: 10,
+      geoStats: {
+        mode: 'world_battle',
+        isSolo: false,
+        totalScore: score,
+        maxPossibleScore: 25000,
+        roundsPlayed: 5,
+        countriesHit: Math.max(0, 6 - Math.ceil(rank * 0.5)),
+      },
+    })
+    assert.equal(sumTierWeights(ev.tierWeights), 100)
+    return { rank, q: expectedTierQuality(ev.tierWeights) }
+  })
+  for (let i = 1; i < ranks.length; i++) {
+    assert.ok(ranks[i - 1].q > ranks[i].q, `Rank ${ranks[i - 1].rank} must exceed rank ${ranks[i].rank}`)
+  }
+
+  // Interclasses team mode: 1st team > 2nd team > 4th team
+  const teamScores = [1, 2, 4].map(teamRank => {
+    const outcome = resolveGeoCrateOutcome({
+      isSolo: false,
+      isWinner: teamRank === 1,
+      rank: teamRank * 2,
+      totalParticipants: 12,
+      teamBased: true,
+      teamRank,
+      totalTeams: 4,
+    })
+    return expectedTierQuality(
+      evaluateCrateTier({
+        source: 'geoguess',
+        outcome,
+        correctCount: Math.max(1, 5 - teamRank),
+        totalQuestions: 5,
+        detailedScore: Math.max(6000, 22000 - teamRank * 3500),
+        playerLevel: 8,
+        rank: teamRank * 2,
+        totalParticipants: 12,
+        teamBased: true,
+        teamRank,
+        totalTeams: 4,
+        geoStats: {
+          mode: 'interclasses',
+          isSolo: false,
+          totalScore: Math.max(6000, 22000 - teamRank * 3500),
+          maxPossibleScore: 25000,
+          roundsPlayed: 5,
+          countriesHit: Math.max(1, 5 - teamRank),
+          teamBased: true,
+          teamRank,
+          totalTeams: 4,
+        },
+      }).tierWeights
+    )
+  })
+  assert.ok(teamScores[0] > teamScores[1] && teamScores[1] > teamScores[2])
+})
+
+test('Impacto - Geo wiring aligns storageServer, reward-crate API, modal, lobby, admin, and history', () => {
+  const read = rel => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8')
+
+  const storageSrc = read('lib/impacto-play/geoguess/storageServer.ts')
+  assert.match(storageSrc, /getImpactoPlayConfig\(\{\s*bypassCache:\s*true\s*\}\)/)
+  assert.match(storageSrc, /resolveGeoCrateOutcome/)
+  assert.match(storageSrc, /isValidGeoMatch && !isVoluntaryEarlyExit/)
+  assert.match(storageSrc, /crateTierWeights/)
+  assert.match(storageSrc, /cratePositionLabel/)
+  assert.match(storageSrc, /geoStats:\s*\{/)
+
+  const crateApi = read('app/api/impacto-play/reward-crate/route.ts')
+  assert.match(crateApi, /resolveGeoCrateOutcome/)
+  assert.match(crateApi, /voluntary_left/)
+  assert.match(crateApi, /geoStats/)
+  assert.doesNotMatch(crateApi, /Math\.max\(1,\s*Number\(resolved\.countriesHit/)
+
+  const modalSrc = read('components/impacto-play/RewardCrateModal.tsx')
+  assert.match(modalSrc, /Expedição Solo!/)
+
+  const podiumSrc = read('components/impacto-play/geoguess/GeoPodiumCeremony.tsx')
+  assert.match(podiumSrc, /summary\.isSpectatorSummary/)
+  assert.match(podiumSrc, /summary\.cratePositionLabel/)
+
+  const economySrc = read('components/impacto-play/admin/EconomySettingsTab.tsx')
+  assert.match(economySrc, /Impacto - Geo/)
+  assert.match(economySrc, /Quiz, Snake & Geo/)
+
+  const historySrc = read('components/impacto-play/history/RewardCratesHistoryView.tsx')
+  assert.match(historySrc, /Impacto - Geo/)
 })

@@ -101,7 +101,7 @@ const NO_CACHE_HEADERS = {
   'Pragma': 'no-cache',
 }
 
-const EDGE_TOKEN_CACHE_TTL_MS = 45_000
+const EDGE_TOKEN_CACHE_TTL_MS = 120_000
 const EDGE_FETCH_ATTEMPT_TIMEOUT_MS = 4_500
 const EDGE_AUTH_RACE_TIMEOUT_MS = 15_000
 const edgeVerifiedTokenCache = new Map<string, { user: any; expiresAt: number }>()
@@ -651,7 +651,10 @@ export async function middleware(request: NextRequest) {
       '/impacto-play/professor',
       '/impacto-play/banco',
       '/impacto-play/configuracoes',
+      '/impacto-play/geo/admin',
+      '/impacto-play/geoguess/admin',
       '/api/impacto-play/admin',
+      '/api/impacto-play/geoguess/admin',
       '/api/impacto-play/ai',
       '/api/impacto-play/questions/bank',
       '/api/impacto-play/questions/manual',

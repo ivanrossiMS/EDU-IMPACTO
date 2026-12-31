@@ -152,6 +152,8 @@ export function isStudentOnlyPlayRoute(pathname?: string | null): boolean {
     pathname.startsWith('/impacto-play/quiz/') ||
     pathname === '/impacto-play/snake' ||
     pathname.startsWith('/impacto-play/snake/') ||
+    pathname.startsWith('/impacto-play/geo/') ||
+    pathname.startsWith('/impacto-play/geoguess/') ||
     pathname === '/impacto-play/solo' ||
     pathname.startsWith('/impacto-play/solo/') ||
     pathname === '/impacto-play/avatar' ||

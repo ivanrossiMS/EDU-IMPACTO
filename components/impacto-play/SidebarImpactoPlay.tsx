@@ -27,6 +27,8 @@ import {
   History,
   Eye,
   Play,
+  BookOpen,
+  Lightbulb,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/lib/context'
@@ -78,6 +80,13 @@ import {
   type SnakeLobbyTab,
 } from '@/lib/impacto-play/snake/lobbyTabs'
 import { SnakeTabIcon } from '@/components/impacto-play/snake/SnakeTabIcon'
+import {
+  GEO_LOBBY_SYNC_EVENT,
+  GEO_LOBBY_TABS,
+  dispatchGeoTabSelect,
+  normalizeGeoLobbyTab,
+  type GeoLobbyTab,
+} from '@/lib/impacto-play/geoguess/lobbyTabs'
 import { cn } from '@/lib/utils'
 
 type SidebarBadgeKey =
@@ -86,6 +95,7 @@ type SidebarBadgeKey =
   | 'claimableMissions'
   | 'snakeRooms'
   | 'snakeMissions'
+  | 'geoRooms'
 
 interface NavItem {
   key?: string
@@ -119,7 +129,7 @@ function readStoredPlayGame(): PlayGameContext | null {
   if (typeof window === 'undefined') return null
   try {
     const raw = window.sessionStorage.getItem(PLAY_ACTIVE_GAME_STORAGE_KEY)
-    return raw === 'quiz' || raw === 'snake' ? raw : null
+    return raw === 'quiz' || raw === 'snake' || raw === 'geoguess' ? raw : null
   } catch {
     return null
   }
@@ -145,7 +155,7 @@ function getBadgeDescription(
   count: number
 ): string {
   if (!badgeKey || count <= 0) return ''
-  if (badgeKey === 'openRooms' || badgeKey === 'snakeRooms') {
+  if (badgeKey === 'openRooms' || badgeKey === 'snakeRooms' || badgeKey === 'geoRooms') {
     return `${count} ${count === 1 ? 'sala ao vivo disponível' : 'salas ao vivo disponíveis'}`
   }
   if (badgeKey === 'claimableMissions' || badgeKey === 'snakeMissions') {
@@ -173,12 +183,17 @@ export function SidebarImpactoPlay() {
   const [telemetry, setTelemetry] = useState<SidebarTelemetryData | null>(null)
   const [collapsedTooltip, setCollapsedTooltip] = useState<CollapsedTooltipState | null>(null)
   const isSnakeLobby = pathname === '/impacto-play/snake'
+  const isGeoLobby = pathname === '/impacto-play/geo'
   const isHubRoot = isPlayHubRoot(pathname)
   const routeGame = getRouteGameContext(pathname)
   const [storedGame, setStoredGame] = useState<PlayGameContext | null>(null)
   const [activeSnakeTab, setActiveSnakeTab] = useState<SnakeLobbyTab>(() =>
     normalizeSnakeLobbyTab(searchParams?.get('tab'))
   )
+  const [activeGeoTab, setActiveGeoTab] = useState<GeoLobbyTab>(() =>
+    normalizeGeoLobbyTab(searchParams?.get('tab'))
+  )
+  const [geoLobbyMeta, setGeoLobbyMeta] = useState<{ openRoomsCount?: number }>({})
   const [snakeLobbyMeta, setSnakeLobbyMeta] = useState<{
     openRoomsCount: number
     claimableMissionsCount: number
@@ -340,6 +355,7 @@ export function SidebarImpactoPlay() {
             totalWins: typeof json.totalWins === 'number' ? json.totalWins : undefined,
             openRoomsCount: Number(json.openRoomsCount || 0),
             openSnakeRoomsCount: Number(json.openSnakeRoomsCount || 0),
+            openGeoGuessRoomsCount: Number(json.openGeoGuessRoomsCount || 0),
             pendingDuelsCount: Number(json.pendingDuelsCount || 0),
             claimableMissionsCount: Number(json.claimableMissionsCount || 0),
             claimableSnakeMissionsCount: Number(json.claimableSnakeMissionsCount || 0),
@@ -407,6 +423,7 @@ export function SidebarImpactoPlay() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_live_rooms' }, scheduleRealtimeRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_live_players' }, scheduleRealtimeRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_snake_rooms' }, scheduleRealtimeRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'play_geoguess_rooms' }, scheduleRealtimeRefresh)
       .subscribe()
 
     const onWindowFocus = () => {
@@ -554,6 +571,43 @@ export function SidebarImpactoPlay() {
     dispatchSnakeTabSelect(tab, { scroll: true })
   }, [])
 
+  // Sync Geo lobby section state when on /impacto-play/geo
+  const urlGeoTabParam = isGeoLobby ? searchParams?.get('tab') : null
+  useEffect(() => {
+    if (!isGeoLobby) {
+      setGeoLobbyMeta({})
+      return
+    }
+    setActiveGeoTab(normalizeGeoLobbyTab(urlGeoTabParam))
+  }, [isGeoLobby, urlGeoTabParam])
+
+  useEffect(() => {
+    if (!isGeoLobby || typeof window === 'undefined') return
+    const onGeoSync = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ activeTab?: GeoLobbyTab; openRoomsCount?: number }>
+      ).detail
+      if (!detail) return
+      if (detail.activeTab) {
+        setActiveGeoTab(normalizeGeoLobbyTab(detail.activeTab))
+      }
+      if (typeof detail.openRoomsCount === 'number') {
+        setGeoLobbyMeta(prev => ({
+          ...prev,
+          openRoomsCount: detail.openRoomsCount,
+        }))
+      }
+    }
+    window.addEventListener(GEO_LOBBY_SYNC_EVENT, onGeoSync)
+    return () => window.removeEventListener(GEO_LOBBY_SYNC_EVENT, onGeoSync)
+  }, [isGeoLobby])
+
+  const handleSelectGeoTab = useCallback((tab: GeoLobbyTab) => {
+    playSfx.click()
+    setActiveGeoTab(tab)
+    dispatchGeoTabSelect(tab)
+  }, [])
+
   // Keep active portal centered in the horizontal mobile dock
   const updateMobileScrollIndicators = useCallback(() => {
     const el = mobileRailRef.current
@@ -607,7 +661,7 @@ export function SidebarImpactoPlay() {
       window.setTimeout(updateMobileScrollIndicators, 260)
     }, 60)
     return () => window.clearTimeout(timer)
-  }, [isMobile, pathname, activeGame, activeSnakeTab, reducedMotion, updateMobileScrollIndicators])
+  }, [isMobile, pathname, activeGame, activeSnakeTab, activeGeoTab, reducedMotion, updateMobileScrollIndicators])
 
   const handleToggleGuardianPlayMode = async () => {
     if (!isResponsible || switchingGuardianMode) return
@@ -699,6 +753,54 @@ export function SidebarImpactoPlay() {
 
   const showQuizNav = !effectiveResponsibleReadOnly && !isStaff && activeGame === 'quiz'
   const showSnakeNav = !effectiveResponsibleReadOnly && activeGame === 'snake'
+  const showGeoGuessNav = !effectiveResponsibleReadOnly && activeGame === 'geoguess'
+
+  const geoOpenRoomsCount =
+    isGeoLobby && typeof geoLobbyMeta.openRoomsCount === 'number'
+      ? geoLobbyMeta.openRoomsCount
+      : (telemetry?.openGeoGuessRoomsCount ?? 0)
+
+  const geoTabIcons: Record<GeoLobbyTab, React.ReactNode> = {
+    salas: <Users size={19} />,
+    passaporte: <BookOpen size={19} />,
+    poderes: <Sparkles size={19} />,
+    torneios: <Trophy size={19} />,
+    dicas: <Lightbulb size={19} />,
+  }
+
+  const geoGuessNavItems: NavItem[] = showGeoGuessNav
+    ? [
+        ...GEO_LOBBY_TABS.map<NavItem>(tab => {
+          const isRoomsTab = tab.id === 'salas'
+          return {
+            key: `geo:${tab.id}`,
+            label: tab.title,
+            shortLabel: tab.shortLabel,
+            href: `/impacto-play/geo?tab=${tab.id}`,
+            icon: geoTabIcons[tab.id],
+            subtitle: isRoomsTab && geoOpenRoomsCount > 0
+              ? `${geoOpenRoomsCount} ${geoOpenRoomsCount === 1 ? 'sala aberta agora' : 'salas abertas agora'}`
+              : tab.defaultSubtitle,
+            accent: tab.accent,
+            badgeKey: isRoomsTab ? 'geoRooms' : undefined,
+            badgeCountOverride: isRoomsTab ? geoOpenRoomsCount : 0,
+            isActiveOverride: isGeoLobby && activeGeoTab === tab.id,
+            onClickOverride: e => {
+              if (isGeoLobby) {
+                e.preventDefault()
+                handleSelectGeoTab(tab.id)
+              } else {
+                playSfx.click()
+                setActiveGeoTab(tab.id)
+              }
+            },
+          }
+        }),
+        ...(isStaff
+          ? [{ key: 'geo:admin', label: 'Admin Geo', shortLabel: 'Admin', href: '/impacto-play/geo/admin', icon: <Settings size={19} />, accent: 'amber' as PlayPortalAccent }]
+          : []),
+      ]
+    : []
 
   const quizNavItems: NavItem[] = showQuizNav
     ? [
@@ -818,6 +920,7 @@ export function SidebarImpactoPlay() {
     if (badgeKey === 'pendingDuels') return telemetry.pendingDuelsCount
     if (badgeKey === 'claimableMissions') return telemetry.claimableMissionsCount
     if (badgeKey === 'snakeRooms') return snakeOpenRoomsCount
+    if (badgeKey === 'geoRooms') return geoOpenRoomsCount
     return 0
   }
 
@@ -856,7 +959,7 @@ export function SidebarImpactoPlay() {
   const getMobileBadgeToneClass = (badgeKey?: SidebarBadgeKey) => {
     if (badgeKey === 'openRooms') return 'bg-rose-500 border-rose-200/70 text-white'
     if (badgeKey === 'claimableMissions') return 'bg-emerald-500 border-emerald-200/70 text-slate-950'
-    if (badgeKey === 'snakeRooms') return 'bg-emerald-500 border-emerald-200/80 text-slate-950'
+    if (badgeKey === 'snakeRooms' || badgeKey === 'geoRooms') return 'bg-emerald-500 border-emerald-200/80 text-slate-950'
     if (badgeKey === 'snakeMissions') return 'bg-amber-400 border-amber-200/80 text-slate-950'
     return 'bg-fuchsia-500 border-fuchsia-200/70 text-white'
   }
@@ -999,6 +1102,13 @@ export function SidebarImpactoPlay() {
                   {snakeNavItems.length > 0 && (
                     <>
                       {snakeNavItems.map(renderMobileNavItem)}
+                      <div aria-hidden="true" className="w-px h-7 bg-white/15 mx-1 shrink-0" />
+                    </>
+                  )}
+
+                  {geoGuessNavItems.length > 0 && (
+                    <>
+                      {geoGuessNavItems.map(renderMobileNavItem)}
                       <div aria-hidden="true" className="w-px h-7 bg-white/15 mx-1 shrink-0" />
                     </>
                   )}
@@ -1208,7 +1318,7 @@ export function SidebarImpactoPlay() {
     const desktopBadgeClass =
       badgeKey === 'openRooms'
         ? 'bg-rose-500/25 border-rose-400/60 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.35)]'
-        : badgeKey === 'claimableMissions' || badgeKey === 'snakeRooms'
+        : badgeKey === 'claimableMissions' || badgeKey === 'snakeRooms' || badgeKey === 'geoRooms'
           ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
           : badgeKey === 'snakeMissions'
             ? 'bg-amber-500/25 border-amber-400/60 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
@@ -1217,7 +1327,7 @@ export function SidebarImpactoPlay() {
     const desktopBadgeDotClass =
       badgeKey === 'openRooms'
         ? 'bg-rose-400'
-        : badgeKey === 'claimableMissions' || badgeKey === 'snakeRooms'
+        : badgeKey === 'claimableMissions' || badgeKey === 'snakeRooms' || badgeKey === 'geoRooms'
           ? 'bg-emerald-400'
           : badgeKey === 'snakeMissions'
             ? 'bg-amber-400'
@@ -1627,6 +1737,19 @@ export function SidebarImpactoPlay() {
               </div>
             )}
 
+            {geoGuessNavItems.length > 0 && (
+              <div>
+                {!collapsed ? (
+                  <div className="px-2 pb-1.5 pt-1 text-[10px] font-black uppercase tracking-[0.16em] text-cyan-300/80">
+                    Impacto - Geo
+                  </div>
+                ) : (
+                  <div aria-hidden="true" className="mx-3 my-2 h-px bg-white/10" />
+                )}
+                <div className="space-y-1">{geoGuessNavItems.map(renderDesktopNavItem)}</div>
+              </div>
+            )}
+
             {secondarySectionItems.length > 0 && (
               <div>
                 {!collapsed ? (
@@ -1777,7 +1900,8 @@ export function SidebarImpactoPlay() {
                   collapsedTooltip.badgeKey === 'openRooms'
                     ? 'bg-rose-500/25 border-rose-400/50 text-rose-200'
                     : collapsedTooltip.badgeKey === 'claimableMissions' ||
-                        collapsedTooltip.badgeKey === 'snakeRooms'
+                        collapsedTooltip.badgeKey === 'snakeRooms' ||
+                        collapsedTooltip.badgeKey === 'geoRooms'
                       ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
                       : collapsedTooltip.badgeKey === 'snakeMissions'
                         ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'

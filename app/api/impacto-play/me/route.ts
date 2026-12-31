@@ -22,6 +22,7 @@ import {
   applyRewardMultiplier,
   buildPublicPlayConfigSummary,
   capEquippedStickers,
+  getEffectiveMissionTarget,
   getEffectiveRewardMultipliers,
 } from '@/lib/impacto-play/playConfig'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
@@ -34,6 +35,11 @@ import {
   getPlayerSnakeStats,
   loadSnakeCosmeticsSafe,
 } from '@/lib/impacto-play/snake/snakeStatsServer'
+import {
+  getPlayerGeoStats,
+  listVisibleGeoRooms,
+  loadGeoPassport,
+} from '@/lib/impacto-play/geoguess/storageServer'
 import { isSnakeRoomVisibleToActor, pruneAndEnrichSnakeRooms } from '@/lib/impacto-play/snake/snakeRoomServer'
 import { getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 
@@ -93,12 +99,13 @@ export async function GET(request: Request) {
           .then((r: any) => r, () => ({ data: [] })),
       ])
 
-      const [sidebarCounts, openSnakeRooms] = await Promise.all([
+      const [sidebarCounts, openSnakeRooms, openGeoGuessRooms] = await Promise.all([
         getPlaySidebarBadgeCounts(sb, actor, {
           cfg,
           visibleRooms: enrichedOpenRooms,
         }),
         pruneAndEnrichSnakeRooms(sb, openSnakeRoomsRes?.data || []),
+        listVisibleGeoRooms(sb, actor),
       ])
 
       const res = NextResponse.json(
@@ -117,6 +124,7 @@ export async function GET(request: Request) {
           recentDuels: [],
           openRooms: enrichedOpenRooms,
           openSnakeRooms,
+          openGeoGuessRooms,
           sidebarCounts,
         },
         { headers: NO_CACHE_HEADERS }
@@ -154,6 +162,9 @@ export async function GET(request: Request) {
       openRooms,
       passivesMap,
       snakeStats,
+      geoguessStats,
+      geoguessPassport,
+      openGeoGuessRooms,
       quizStats,
       snakeCosmeticsRes,
       openSnakeRoomsRes,
@@ -163,6 +174,8 @@ export async function GET(request: Request) {
         achievementMultipliers: achMult,
         prefetchedProfile: baseProfile,
         maxUnlock: 1,
+        missionDifficultyAdjustPct: cfg.rules.missionDifficultyAdjustPct,
+        geoguessCareerConfig: cfg.rules.geoguessCareer,
       }),
       getCachedMissionsCatalog(sb),
       sb
@@ -177,6 +190,9 @@ export async function GET(request: Request) {
         maxActive: cfg.rules.maxActivePassivePowers,
       }),
       getPlayerSnakeStats(sb, actor.playerId),
+      getPlayerGeoStats(sb, actor.playerId),
+      loadGeoPassport(sb, actor.playerId),
+      listVisibleGeoRooms(sb, actor),
       getPlayerQuizStats(sb, actor.playerId, baseProfile),
       loadSnakeCosmeticsSafe(sb, actor.playerId, baseProfile),
       sb
@@ -227,9 +243,14 @@ export async function GET(request: Request) {
       const prog = studentMissions.find(
         (sm: any) => sm.mission_id === m.id && sm.period_key === pKey
       )
+      const baseTarget = Math.max(1, Number(m.target_count || 1))
+      const effectiveTarget = getEffectiveMissionTarget(
+        baseTarget,
+        cfg.rules.missionDifficultyAdjustPct
+      )
       const mState = getMissionProgressState({
         current_count: prog?.current_count,
-        target_count: m.target_count,
+        target_count: effectiveTarget,
         completed_at: prog?.completed_at,
         claimed_at: prog?.claimed_at,
       })
@@ -237,6 +258,8 @@ export async function GET(request: Request) {
         ...m,
         game_id: inferPlayCatalogGameId(m),
         difficulty_tier: getMissionDifficultyTier(m),
+        base_target_count: baseTarget,
+        target_count: effectiveTarget,
         base_reward_xp: Number(m.reward_xp || 0),
         base_reward_coins: Number(m.reward_coins || 0),
         reward_xp: applyRewardMultiplier(Number(m.reward_xp || 0), missionMult.xpMultiplier),
@@ -249,12 +272,17 @@ export async function GET(request: Request) {
     })
 
     const levelProgress = getLevelProgress(profile.xp || 0)
-    const totalCompetitiveWins = getTotalCompetitiveWins(profile.duel_wins, snakeStats.wins)
+    const totalCompetitiveWins = getTotalCompetitiveWins(
+      profile.duel_wins,
+      snakeStats.wins,
+      geoguessStats.wins
+    )
     const tierInfo = {
       ...getTierByWins(totalCompetitiveWins),
       totalWins: totalCompetitiveWins,
       quizWins: Number(profile.duel_wins || 0),
       snakeWins: Number(snakeStats.wins || 0),
+      geoguessWins: Number(geoguessStats.wins || 0),
     }
 
     const res = NextResponse.json(
@@ -270,7 +298,13 @@ export async function GET(request: Request) {
         recentDuels: recentDuels || [],
         openRooms,
         openSnakeRooms,
+        openGeoGuessRooms,
         snakeStats,
+        geoguessStats: {
+          ...geoguessStats,
+          countriesCount: geoguessPassport.discoveredCountries.length,
+          destinationsCount: geoguessPassport.discoveredDestinations.length,
+        },
         snakeCosmetics: snakeCosmeticsRes.cosmetics,
         snakeUnlockedCosmetics: snakeCosmeticsRes.unlockedCosmetics,
         quizStats: {

@@ -60,6 +60,7 @@ const SOURCE_LABELS: Record<CrateSourceMode, { label: string; cls: string }> = {
   duel: { label: 'Duelo', cls: 'text-rose-300 bg-rose-500/12 border-rose-400/25' },
   arena: { label: 'Arena Ao Vivo', cls: 'text-violet-300 bg-violet-500/15 border-violet-400/30' },
   snake: { label: 'Snake Arena', cls: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/30' },
+  geoguess: { label: 'Impacto - Geo', cls: 'text-sky-300 bg-sky-500/15 border-sky-400/35' },
   pirate: { label: 'Tesouro Pirata', cls: 'text-amber-300 bg-amber-500/15 border-amber-400/35' },
 }
 
@@ -261,7 +262,7 @@ export const RewardCratesHistoryView: React.FC<RewardCratesHistoryViewProps> = (
           <div className="space-y-1 max-w-md mx-auto">
             <h3 className="text-lg font-black text-white play-display">Nenhuma caixa aberta ainda</h3>
             <p className="text-xs sm:text-sm text-slate-300">
-              Jogue partidas no Treino Solo, Duelos, Arena Ao Vivo ou Snake — cada partida concluída tem chance de sortear uma Caixa de Recompensa para colecionar Capivaras, Stickers, Fundos, Molduras, Poderes Passivos, XP e Moedas!
+              Jogue partidas no Treino Solo, Duelos, Arena Ao Vivo, Snake ou Impacto - Geo — cada partida concluída tem chance de sortear uma Caixa de Recompensa para colecionar Capivaras, Stickers, Fundos, Molduras, Poderes Passivos, XP e Moedas!
             </p>
           </div>
           {!effectiveReadOnly && (

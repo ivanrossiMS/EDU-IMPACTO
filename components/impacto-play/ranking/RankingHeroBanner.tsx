@@ -61,15 +61,29 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
   const gameBadgeTitle =
     gameFilter === 'snake'
       ? 'IMPACTO - Snake'
-      : gameFilter === 'quiz'
-        ? 'Impacto - Quiz'
-        : 'Todos os Jogos'
+      : gameFilter === 'geoguess'
+        ? 'Impacto - Geo'
+        : gameFilter === 'quiz'
+          ? 'Impacto - Quiz'
+          : 'Todos os Jogos'
 
   const xpTelemetryLabel =
-    gameFilter === 'snake' ? 'XP Snake' : gameFilter === 'quiz' ? 'XP Quiz' : 'XP Escola'
+    gameFilter === 'snake'
+      ? 'XP Snake'
+      : gameFilter === 'geoguess'
+        ? 'XP Geo'
+        : gameFilter === 'quiz'
+          ? 'XP Quiz'
+          : 'XP Escola'
 
   const playersTelemetryLabel =
-    gameFilter === 'snake' ? 'Na Arena' : gameFilter === 'quiz' ? 'No Quiz' : 'Alunos'
+    gameFilter === 'snake'
+      ? 'Na Arena'
+      : gameFilter === 'geoguess'
+        ? 'No Geo'
+        : gameFilter === 'quiz'
+          ? 'No Quiz'
+          : 'Alunos'
 
   const fourthKpi =
     gameFilter === 'snake'
@@ -151,9 +165,11 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
               <p className="text-xs text-slate-400 mt-0.5 max-w-xl leading-snug">
                 {gameFilter === 'snake'
                   ? 'Líderes do IMPACTO - Snake em XP, vitórias, abates e massa máxima.'
-                  : gameFilter === 'quiz'
-                    ? 'Líderes do Impacto - Quiz em XP, vitórias competitivas e acertos.'
-                    : 'Placar unificado entre Impacto - Quiz e IMPACTO - Snake. Toque para abrir o Card 3D.'}
+                  : gameFilter === 'geoguess'
+                    ? 'Líderes do Impacto - Geo em XP, vitórias e expedições.'
+                    : gameFilter === 'quiz'
+                      ? 'Líderes do Impacto - Quiz em XP, vitórias competitivas e acertos.'
+                      : 'Placar unificado entre Impacto - Quiz, IMPACTO - Snake e Impacto - Geo. Toque para abrir o Card 3D.'}
               </p>
             </div>
           </div>

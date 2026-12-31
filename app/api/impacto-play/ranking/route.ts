@@ -7,6 +7,7 @@ import { getLevelProgress } from '@/lib/impacto-play/rewards'
 import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { createEmptyQuizStats, loadAllQuizStatsMap } from '@/lib/impacto-play/quizStatsServer'
 import { createEmptySnakeStats, loadAllSnakeStatsMap } from '@/lib/impacto-play/snake/snakeStatsServer'
+import { createEmptyGeoStats, loadAllGeoStatsMap } from '@/lib/impacto-play/geoguess/storageServer'
 import { getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 
 export const dynamic = 'force-dynamic'
@@ -22,12 +23,13 @@ type RankingSort =
   | 'matches'
   | 'correct'
   | 'accuracy'
-type RankingGame = 'all' | 'quiz' | 'snake'
+type RankingGame = 'all' | 'quiz' | 'snake' | 'geoguess'
 
 const ALLOWED_SORTS_BY_GAME: Record<RankingGame, Set<RankingSort>> = {
   all: new Set(['xp', 'wins', 'matches', 'streak', 'level']),
   quiz: new Set(['xp', 'wins', 'correct', 'accuracy', 'matches', 'streak', 'level']),
   snake: new Set(['xp', 'wins', 'kills', 'mass', 'matches', 'streak', 'level']),
+  geoguess: new Set(['xp', 'wins', 'matches', 'streak', 'level']),
 }
 
 function resolveSortForGame(rawSort: string, game: RankingGame): RankingSort {
@@ -65,7 +67,11 @@ export async function GET(request: Request) {
   const scope: RankingScope =
     rawScope === 'turma' || rawScope === 'serie' ? rawScope : 'escola'
   const gameFilter: RankingGame =
-    rawGame === 'snake' || rawGame === 'quiz' ? rawGame : 'all'
+    rawGame === 'snake' || rawGame === 'quiz'
+      ? rawGame
+      : rawGame === 'geoguess' || rawGame === 'geo'
+        ? 'geoguess'
+        : 'all'
   const sortBy: RankingSort = resolveSortForGame(rawSort, gameFilter)
   const requestedAlunoId = searchParams.get('alunoId')
 
@@ -133,7 +139,7 @@ export async function GET(request: Request) {
     if (error) throw error
 
     const allRows = Array.isArray(data) ? data : []
-    const [passivesMap, snakeStatsMap, quizStatsMap] = await Promise.all([
+    const [passivesMap, snakeStatsMap, geoStatsMap, quizStatsMap] = await Promise.all([
       loadPlayerPassivesBatch(
         sb,
         allRows.map((r: any) => String(r.player_id)),
@@ -143,6 +149,7 @@ export async function GET(request: Request) {
         }
       ),
       loadAllSnakeStatsMap(sb),
+      loadAllGeoStatsMap(sb),
       loadAllQuizStatsMap(sb, allRows),
     ])
 
@@ -151,6 +158,7 @@ export async function GET(request: Request) {
       const pid = String(row.player_id)
       const xp = Number(row.xp || 0)
       const sStats = snakeStatsMap.get(pid) || createEmptySnakeStats()
+      const gStats = geoStatsMap.get(pid) || createEmptyGeoStats()
       const qStats = quizStatsMap.get(pid) || createEmptyQuizStats()
       const duelWins = Math.max(Number(row.duel_wins || 0), qStats.wins)
       const duelsPlayed = Math.max(Number(row.duels_played || 0), qStats.matchesPlayed)
@@ -159,8 +167,8 @@ export async function GET(request: Request) {
       const levelProgress = getLevelProgress(xp)
       const effectiveLevel = Math.max(Number(row.level || 1), levelProgress.level)
       const stickers = capEquippedStickers(row.equipped_sticker_urls, cfg.rules.maxEquippedStickers)
-      const totalWins = getTotalCompetitiveWins(duelWins, sStats.wins)
-      const totalMatches = duelsPlayed + sStats.matchesPlayed
+      const totalWins = getTotalCompetitiveWins(duelWins, sStats.wins, gStats.wins)
+      const totalMatches = duelsPlayed + sStats.matchesPlayed + gStats.matchesPlayed
       const tierInfo = getTierByWins(totalWins)
       const winRate =
         qStats.competitiveMatches > 0
@@ -204,6 +212,7 @@ export async function GET(request: Request) {
           winRatePct: qStats.winRatePct,
         },
         snake_stats: sStats,
+        geoguess_stats: gStats,
         selected_avatar_url: row.selected_avatar_url || '/play/avatars/default-impacto.png',
         selected_background_url: row.selected_background_url || null,
         selected_border_url: row.selected_border_url || null,
@@ -218,6 +227,9 @@ export async function GET(request: Request) {
 
     // Filter pool by active game so game-specific rankings only rank players who participated in that game
     const gamePool = enrichedAll.filter(p => {
+      if (gameFilter === 'geoguess') {
+        return p.geoguess_stats.matchesPlayed > 0 || p.geoguess_stats.xpEarned > 0
+      }
       if (gameFilter === 'snake') {
         return (
           p.snake_stats.matchesPlayed > 0 ||
@@ -241,23 +253,29 @@ export async function GET(request: Request) {
     const getPlayerGameXp = (p: (typeof enrichedAll)[number]) =>
       gameFilter === 'snake'
         ? p.snake_stats.xpEarned
-        : gameFilter === 'quiz'
-          ? p.quiz_stats.xpEarned
-          : p.xp
+        : gameFilter === 'geoguess'
+          ? p.geoguess_stats.xpEarned
+          : gameFilter === 'quiz'
+            ? p.quiz_stats.xpEarned
+            : p.xp
 
     const getPlayerGameWins = (p: (typeof enrichedAll)[number]) =>
       gameFilter === 'snake'
         ? p.snake_stats.wins
-        : gameFilter === 'quiz'
-          ? p.quiz_stats.wins
-          : p.total_wins
+        : gameFilter === 'geoguess'
+          ? p.geoguess_stats.wins
+          : gameFilter === 'quiz'
+            ? p.quiz_stats.wins
+            : p.total_wins
 
     const getPlayerGameMatches = (p: (typeof enrichedAll)[number]) =>
       gameFilter === 'snake'
         ? p.snake_stats.matchesPlayed
-        : gameFilter === 'quiz'
-          ? p.quiz_stats.matchesPlayed
-          : p.total_matches
+        : gameFilter === 'geoguess'
+          ? p.geoguess_stats.matchesPlayed
+          : gameFilter === 'quiz'
+            ? p.quiz_stats.matchesPlayed
+            : p.total_matches
 
     // School-wide summary stats & class groupings aligned to active gameFilter
     const turmaGroups = new Map<
@@ -542,7 +560,29 @@ export async function GET(request: Request) {
         )
       }
 
-      // gameFilter === 'all' (Unified Account Leaderboard: Quiz + Snake)
+      // gameFilter === 'geoguess'
+      if (gameFilter === 'geoguess') {
+        if (sortBy === 'wins') {
+          return b.geoguess_stats.wins - a.geoguess_stats.wins || b.geoguess_stats.xpEarned - a.geoguess_stats.xpEarned
+        }
+        if (sortBy === 'matches') {
+          return b.geoguess_stats.matchesPlayed - a.geoguess_stats.matchesPlayed || b.geoguess_stats.wins - a.geoguess_stats.wins
+        }
+        if (sortBy === 'streak') {
+          return b.streak - a.streak || b.geoguess_stats.xpEarned - a.geoguess_stats.xpEarned
+        }
+        if (sortBy === 'level') {
+          return b.level - a.level || b.geoguess_stats.xpEarned - a.geoguess_stats.xpEarned
+        }
+        return (
+          b.geoguess_stats.xpEarned - a.geoguess_stats.xpEarned ||
+          b.geoguess_stats.wins - a.geoguess_stats.wins ||
+          b.geoguess_stats.countriesCount - a.geoguess_stats.countriesCount ||
+          a.display_name.localeCompare(b.display_name, 'pt-BR')
+        )
+      }
+
+      // gameFilter === 'all' (Unified Account Leaderboard: Quiz + Snake + GeoGuess)
       if (sortBy === 'wins') {
         return (
           b.total_wins - a.total_wins ||

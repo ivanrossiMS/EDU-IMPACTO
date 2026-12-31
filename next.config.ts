@@ -23,7 +23,7 @@ const securityHeaders = [
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https: capacitor:",
       "media-src 'self' blob: https://*.supabase.co https://*.supabase.in capacitor:",
-      "connect-src 'self' capacitor: http://localhost:* https://localhost:* https://*.supabase.co https://*.supabase.in wss://*.supabase.co https://viacep.com.br https://*.onesignal.com https://script.google.com https://*.googleusercontent.com https://www.googleapis.com https://*.google.com",
+      "connect-src 'self' capacitor: http://localhost:* https://localhost:* https://*.supabase.co https://*.supabase.in wss://*.supabase.co https://viacep.com.br https://*.onesignal.com https://script.google.com https://*.googleusercontent.com https://www.googleapis.com https://*.google.com https://tiles.openfreemap.org https://*.openfreemap.org https://server.arcgisonline.com https://*.basemaps.cartocdn.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org https://commons.wikimedia.org",
       "worker-src 'self' blob: capacitor: https://cdn.onesignal.com https://onesignal.com",
       "frame-src 'self' data: blob: capacitor: https://onesignal.com https://*.supabase.co https://*.supabase.in",
       "frame-ancestors 'self' capacitor: http://localhost:* https://localhost:*",
@@ -42,6 +42,7 @@ const nextConfig: NextConfig = {
       'framer-motion',
       'recharts',
       'date-fns',
+      'three',
       // PERFORMANCE: Adicional — evita importar o pacote inteiro nos bundles
       '@radix-ui/react-accordion',
       '@radix-ui/react-avatar',
@@ -80,6 +81,9 @@ const nextConfig: NextConfig = {
       { protocol: 'https', hostname: 'images.unsplash.com' },
       { protocol: 'https', hostname: '*.unsplash.com' },
       { protocol: 'https', hostname: '*.googleusercontent.com' },
+      { protocol: 'https', hostname: 'upload.wikimedia.org' },
+      { protocol: 'https', hostname: 'thumb.wikimedia.org' },
+      { protocol: 'https', hostname: 'commons.wikimedia.org' },
     ],
     // Enable modern image formats
     formats: ['image/avif', 'image/webp'],
@@ -98,6 +102,14 @@ const nextConfig: NextConfig = {
         source: '/(.*)',
         headers: securityHeaders,
       },
+    ];
+  },
+
+  // ── Redirects legados (GeoGuess -> Impacto - Geo) ────────────────
+  async redirects() {
+    return [
+      { source: '/impacto-play/geoguess', destination: '/impacto-play/geo', permanent: false },
+      { source: '/impacto-play/geoguess/:path*', destination: '/impacto-play/geo/:path*', permanent: false },
     ];
   },
 

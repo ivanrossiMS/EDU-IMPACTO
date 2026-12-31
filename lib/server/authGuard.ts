@@ -18,7 +18,7 @@ import {
  * // Acesso seguro: user está autenticado
  * ```
  */
-const VERIFIED_TOKEN_CACHE_TTL_MS = 45_000
+const VERIFIED_TOKEN_CACHE_TTL_MS = 120_000
 const REVOKED_TOKEN_CACHE_TTL_MS = 15_000
 const verifiedTokenCache = new Map<string, { user: any; expiresAt: number }>()
 const revokedTokenCache = new Map<string, number>()
@@ -188,7 +188,7 @@ interface SystemUserCacheEntry {
   expiresAt: number
 }
 
-const SYSTEM_USER_CACHE_TTL_MS = 60_000
+const SYSTEM_USER_CACHE_TTL_MS = 120_000
 const systemUserCache = new Map<string, SystemUserCacheEntry>()
 const inflightSystemUser = new Map<string, Promise<SystemUserCacheEntry['dbUser']>>()
 
@@ -198,7 +198,7 @@ interface FamilyScopeCacheEntry {
   expiresAt: number
 }
 
-const FAMILY_SCOPE_CACHE_TTL_MS = 60_000
+const FAMILY_SCOPE_CACHE_TTL_MS = 120_000
 const familyScopeCache = new Map<string, FamilyScopeCacheEntry>()
 const inflightFamilyScope = new Map<string, Promise<{ alunoIds: Set<string>; responsavelIds: Set<string> }>>()
 

@@ -8,9 +8,12 @@ import {
   type RoomParticipantProfileMeta,
 } from '@/lib/impacto-play/roomHistory'
 import {
+  buildGeoGuessMatchHistoryItem,
+  buildGeoGuessPendingHistoryItem,
   buildSnakeMatchHistoryItem,
   buildUnifiedDuelHistoryItem,
   buildUnifiedRoomHistoryItem,
+  computeGeoGuessDetailedStats,
   computeSnakeDetailedStats,
   computeUnifiedHistoryStats,
   isSyntheticLiveRoomDuelRow,
@@ -20,6 +23,11 @@ import {
   getPlayerSnakeStats,
   loadSnakeRecentMatchesSafe,
 } from '@/lib/impacto-play/snake/snakeStatsServer'
+import {
+  getPlayerGeoStats,
+  loadGeoRecentMatchesSafe,
+  reconcileAndLoadPlayerGeoRooms,
+} from '@/lib/impacto-play/geoguess/storageServer'
 import { normalizeTextKey } from '@/lib/impacto-play/simuladosImporter'
 
 export const dynamic = 'force-dynamic'
@@ -31,7 +39,8 @@ export async function GET(request: Request) {
   if (errorResponse || !actor) return errorResponse!
 
   try {
-    const gameFilter = (searchParams.get('game') || 'all').trim()
+    const rawGameFilter = (searchParams.get('game') || 'all').trim()
+    const gameFilter = rawGameFilter === 'geo' ? 'geoguess' : rawGameFilter
     const modeFilter = (searchParams.get('mode') || 'all').trim()
     const themeFilter = (searchParams.get('theme') || 'all').trim()
     const outcomeFilter = (searchParams.get('outcome') || 'all').trim()
@@ -44,7 +53,12 @@ export async function GET(request: Request) {
 
     const sb = getAdminClient()
 
-    const [{ data: myDuels }, { data: myPlayerEntries }, snakeMatches, snakeSnapshot] = await Promise.all([
+    const playerGeoRoomsState =
+      effectiveScope === 'mine' && !actor.isStaff
+        ? await reconcileAndLoadPlayerGeoRooms(sb, actor.playerId)
+        : { pendingMatches: [], recentSettledMatches: [] }
+
+    const [{ data: myDuels }, { data: myPlayerEntries }, snakeMatches, snakeSnapshot, geoMatches, geoSnapshot] = await Promise.all([
       actor.isStaff
         ? Promise.resolve({ data: [] as any[] })
         : sb
@@ -69,6 +83,14 @@ export async function GET(request: Request) {
       actor.isStaff
         ? Promise.resolve(null)
         : getPlayerSnakeStats(sb, actor.playerId),
+      loadGeoRecentMatchesSafe(
+        sb,
+        effectiveScope === 'all' ? null : actor.playerId,
+        150
+      ),
+      actor.isStaff
+        ? Promise.resolve(null)
+        : getPlayerGeoStats(sb, actor.playerId),
     ])
 
     const participatedIds = Array.from(
@@ -271,7 +293,28 @@ export async function GET(request: Request) {
       buildSnakeMatchHistoryItem(sm, profileMap.get(String(sm.player_id))?.avatarCompose || null)
     )
 
-    const allItems = [...duelItems, ...roomItems, ...snakeItems].sort(
+    const geoItemsCompleted: UnifiedHistoryListItem[] = (geoMatches || []).map((gm: any) =>
+      buildGeoGuessMatchHistoryItem(gm, profileMap.get(String(gm.player_id))?.avatarCompose || null)
+    )
+    const completedGeoRoomIds = new Set(
+      geoItemsCompleted.map(i => i.geoguessMeta?.roomId).filter(Boolean) as string[]
+    )
+    const geoPendingItems: UnifiedHistoryListItem[] = (playerGeoRoomsState.pendingMatches || [])
+      .filter(pm => !completedGeoRoomIds.has(pm.id))
+      .map(pm =>
+        buildGeoGuessPendingHistoryItem(
+          pm,
+          {
+            playerId: actor.playerId,
+            displayName: actor.displayName,
+            turma: actor.turma,
+          },
+          profileMap.get(actor.playerId)?.avatarCompose || null
+        )
+      )
+    const geoItems: UnifiedHistoryListItem[] = [...geoPendingItems, ...geoItemsCompleted]
+
+    const allItems = [...duelItems, ...roomItems, ...snakeItems, ...geoItems].sort(
       (a, b) =>
         new Date(b.completedAt || b.createdAt).getTime() -
         new Date(a.completedAt || a.createdAt).getTime()
@@ -279,6 +322,7 @@ export async function GET(request: Request) {
 
     const stats = computeUnifiedHistoryStats(allItems)
     const snakeDetailedStats = computeSnakeDetailedStats(snakeItems, snakeSnapshot)
+    const geoguessDetailedStats = computeGeoGuessDetailedStats(geoItems, geoSnapshot)
     const snakeStatsSummary = {
       matchesCount: snakeDetailedStats.matchesPlayed,
       winsCount: snakeDetailedStats.wins,
@@ -289,13 +333,19 @@ export async function GET(request: Request) {
 
     let filtered = allItems
     if (gameFilter === 'quiz') {
-      filtered = filtered.filter(i => i.gameId !== 'snake')
+      filtered = filtered.filter(i => i.gameId !== 'snake' && i.gameId !== 'geoguess')
     } else if (gameFilter === 'snake') {
       filtered = filtered.filter(i => i.gameId === 'snake')
+    } else if (gameFilter === 'geoguess') {
+      filtered = filtered.filter(i => i.gameId === 'geoguess')
     }
     if (modeFilter && modeFilter !== 'all') {
       filtered = filtered.filter(i =>
-        i.gameId === 'snake' ? i.snakeMeta?.snakeMode === modeFilter : i.mode === modeFilter
+        i.gameId === 'snake'
+          ? i.snakeMeta?.snakeMode === modeFilter
+          : i.gameId === 'geoguess'
+            ? i.geoguessMeta?.geoMode === modeFilter
+            : i.mode === modeFilter
       )
     }
     if (themeFilter && themeFilter !== 'all') {
@@ -317,7 +367,7 @@ export async function GET(request: Request) {
         const roomPlayers = item.sourceType === 'room' ? playersByRoom.get(item.id) || [] : []
         const namesHay = roomPlayers.map(p => `${p.player_name || ''} ${p.class_name || ''}`).join(' ')
         const hay = normalizeTextKey(
-          `${item.title} ${item.theme} ${item.turmaNome} ${item.hostName} ${item.opponentName || ''} ${item.code || ''} ${item.snakeMeta?.snakeModeLabel || ''} ${namesHay}`
+          `${item.title} ${item.theme} ${item.turmaNome} ${item.hostName} ${item.opponentName || ''} ${item.code || ''} ${item.snakeMeta?.snakeModeLabel || ''} ${item.geoguessMeta?.geoModeLabel || ''} ${namesHay}`
         )
         return hay.includes(searchParam)
       })
@@ -329,6 +379,7 @@ export async function GET(request: Request) {
       stats,
       snakeStatsSummary,
       snakeDetailedStats,
+      geoguessDetailedStats,
       actor: {
         playerId: actor.playerId,
         actorRole: actor.actorRole,

@@ -915,14 +915,49 @@ export const RewardAchievementCinematic: React.FC<RewardAchievementCinematicProp
                   </div>
                 </div>
 
-                <button
-                  ref={primaryBtnRef}
-                  type="button"
-                  onClick={handleAdvanceOrClose}
-                  className="text-[11px] font-bold uppercase tracking-wider text-slate-400 hover:text-white transition-colors cursor-pointer"
-                >
-                  {isPending ? 'Confirmando recompensa...' : 'Toque para acelerar →'}
-                </button>
+                <div className="pt-1 flex justify-center">
+                  <button
+                    ref={primaryBtnRef}
+                    type="button"
+                    aria-busy={isPending}
+                    onClick={handleAdvanceOrClose}
+                    className={cn(
+                      'group relative w-full sm:w-auto min-w-[220px] min-h-[48px] px-7 py-3 rounded-2xl font-black text-sm sm:text-base tracking-wide inline-flex items-center justify-center gap-2.5 cursor-pointer transition-all duration-200 focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 motion-reduce:transform-none motion-reduce:transition-none',
+                      isPending
+                        ? 'bg-white/10 border border-white/20 text-amber-100/90 hover:bg-white/15'
+                        : 'play-power-sheen text-slate-950 border border-white/30 shadow-2xl hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 active:scale-[0.98]'
+                    )}
+                    style={
+                      isPending
+                        ? undefined
+                        : {
+                            background: `linear-gradient(135deg, ${theme.accentHex}, ${theme.secondaryHex})`,
+                            boxShadow: `0 14px 34px -10px ${theme.glowRgba}, inset 0 1px 0 rgba(255,255,255,0.45)`,
+                          }
+                    }
+                  >
+                    {isPending ? (
+                      <>
+                        <Sparkles
+                          size={16}
+                          className="text-amber-300 animate-pulse motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
+                        <span>Confirmando recompensa...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Continuar</span>
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-slate-950/15 transition-transform duration-200 group-hover:translate-x-0.5 motion-reduce:transform-none"
+                        >
+                          <ArrowRight size={15} strokeWidth={2.5} aria-hidden="true" />
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </motion.div>
             ) : stage === 'mission' && claim ? (
               /* ACT 2 & 3 — MISSION CLAIM HERO VAULT SHOWCASE */

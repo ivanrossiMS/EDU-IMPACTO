@@ -23,7 +23,7 @@ export type CrateRewardKind =
   | 'snake_hat'
   | 'snake_trail'
   | 'passive_power'
-export type CrateSourceMode = 'solo' | 'duel' | 'arena' | 'pirate' | 'snake'
+export type CrateSourceMode = 'solo' | 'duel' | 'arena' | 'pirate' | 'snake' | 'geoguess'
 export type CrateMatchOutcome = 'victory' | 'draw' | 'defeat' | 'podium' | 'solo'
 
 export interface CrateRewardItem {
@@ -158,6 +158,28 @@ export const RARITY_META: Record<
   },
 }
 
+export interface GeoCrateStats {
+  mode?: string
+  isSolo?: boolean
+  isDraw?: boolean
+  isHardcore?: boolean
+  isChallenge?: boolean
+  totalScore?: number
+  maxPossibleScore?: number
+  roundsPlayed?: number
+  countriesHit?: number
+  citiesHit?: number
+  perfectGuesses?: number
+  avgErrorKm?: number
+  soloMedal?: string
+  finalRank?: number
+  totalParticipants?: number
+  teamBased?: boolean
+  teamRank?: number
+  totalTeams?: number
+  durationSeconds?: number
+}
+
 export interface CrateEvaluationInput {
   source: CrateSourceMode
   outcome: CrateMatchOutcome
@@ -187,6 +209,28 @@ export interface CrateEvaluationInput {
     durationSeconds?: number
     finalScore?: number
   }
+  geoStats?: GeoCrateStats
+}
+
+export function resolveGeoCrateOutcome(params: {
+  isSolo: boolean
+  isWinner: boolean
+  isDraw?: boolean
+  rank: number
+  totalParticipants: number
+  teamBased?: boolean
+  teamRank?: number
+  totalTeams?: number
+}): CrateMatchOutcome {
+  if (params.isSolo) return 'solo'
+  if (params.isWinner) return 'victory'
+  if (params.isDraw) return 'draw'
+  const effPool = params.teamBased && params.totalTeams ? params.totalTeams : params.totalParticipants
+  const effPos = params.teamBased && params.teamRank ? params.teamRank : params.rank
+  if (effPool >= 3 && (effPos === 2 || (effPos === 3 && effPool >= 4))) {
+    return 'podium'
+  }
+  return 'defeat'
 }
 
 export interface CrateEvaluationResult {
@@ -200,6 +244,7 @@ export interface CrateEvaluationResult {
   accuracyPct: number
   levelMultiplier: number
   xpLevelMultiplier?: number
+  isSolo?: boolean
   rarityWeights: Record<CrateRarity, number>
 }
 
@@ -492,10 +537,17 @@ export function applyRolledTier(
   outcome: CrateMatchOutcome = 'defeat'
 ): CrateEvaluationResult {
   const safeLevel = Math.max(1, Math.min(100, playerLevel || 1))
+  const isSoloTier = outcome === 'solo' || Boolean(evaluation.isSolo)
+  const baseRarityWeights =
+    isSoloTier && rolledTier === 'wood'
+      ? { common: 88, rare: 12, epic: 0, legendary: 0 }
+      : isSoloTier && rolledTier === 'bronze'
+        ? { common: 74, rare: 22, epic: 4, legendary: 0 }
+        : BASE_TIER_RARITY_WEIGHTS[rolledTier]
   return {
     ...evaluation,
     tier: rolledTier,
-    rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS[rolledTier], safeLevel, outcome),
+    rarityWeights: applyLevelRarityShift(baseRarityWeights, safeLevel, outcome),
   }
 }
 
@@ -699,6 +751,178 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
     }
   }
 
+  // 3.5. Impacto - Geo: Expedição Solo (teto Prata como Treino Solo) & Multiplayer (posição/equipe + pontuação/países/perfeitos)
+  if (input.source === 'geoguess') {
+    const gs = input.geoStats || {}
+    const geoMode = String(gs.mode || 'explorador_mundial')
+    const totalParticipants = Math.max(
+      1,
+      Math.round(input.totalParticipants ?? gs.totalParticipants ?? (input.outcome === 'solo' ? 1 : 2))
+    )
+    const isSoloGeo =
+      typeof gs.isSolo === 'boolean'
+        ? gs.isSolo
+        : input.outcome === 'solo' || totalParticipants <= 1
+    const roundsPlayed = Math.max(1, Math.round(gs.roundsPlayed ?? input.totalQuestions ?? 5))
+    const totalScore = Math.max(0, Number(gs.totalScore ?? input.detailedScore ?? 0))
+    const maxPossibleScore = Math.max(5000, Number(gs.maxPossibleScore || roundsPlayed * 5000))
+    const scoreRatio = clampNum(totalScore / maxPossibleScore, 0, 1)
+    const scorePct = Math.round(scoreRatio * 100)
+    const countriesHit = Math.max(0, Number(gs.countriesHit ?? input.correctCount ?? 0))
+    const citiesHit = Math.max(0, Number(gs.citiesHit ?? 0))
+    const perfectGuesses = Math.max(0, Number(gs.perfectGuesses ?? 0))
+    const isHardcore = Boolean(gs.isHardcore)
+    const isDaily = geoMode === 'desafio_diario'
+
+    if (isSoloGeo) {
+      const hardBoost = isHardcore || isDaily
+      const countryRatio = clampNum(countriesHit / roundsPlayed, 0, 1)
+      const soloPerf = Math.round(
+        clampNum(
+          scoreRatio * 68 +
+            countryRatio * 14 +
+            Math.min(10, perfectGuesses * 5 + citiesHit * 2) +
+            (hardBoost ? 8 : 0),
+          0,
+          100
+        )
+      )
+
+      let geoSoloWeights: CrateTierWeights
+      let geoSoloLabel: string
+      if (totalScore <= 0) {
+        geoSoloWeights = { wood: 100, bronze: 0, silver: 0, gold: 0, diamond: 0 }
+        geoSoloLabel = '🧭 Expedição Solo • Sem pontuação'
+      } else if (scorePct < 30) {
+        geoSoloWeights = { wood: 90, bronze: 10, silver: 0, gold: 0, diamond: 0 }
+        geoSoloLabel = `🧭 Expedição Solo • ${scorePct}%`
+      } else if (scorePct < 50) {
+        geoSoloWeights = { wood: 72, bronze: 26, silver: 2, gold: 0, diamond: 0 }
+        geoSoloLabel = `🧭 Expedição Solo • ${scorePct}%`
+      } else if (scorePct < 72) {
+        geoSoloWeights = hardBoost
+          ? { wood: 12, bronze: 64, silver: 24, gold: 0, diamond: 0 }
+          : { wood: 18, bronze: 68, silver: 14, gold: 0, diamond: 0 }
+        geoSoloLabel = `🥉 Expedição Solo • ${scorePct}% (Bronze)`
+      } else if (scorePct < 88) {
+        geoSoloWeights = hardBoost
+          ? { wood: 0, bronze: 36, silver: 64, gold: 0, diamond: 0 }
+          : { wood: 2, bronze: 46, silver: 52, gold: 0, diamond: 0 }
+        geoSoloLabel = `🥈 Expedição Solo • ${scorePct}% (Prata)`
+      } else if (scorePct < 96) {
+        geoSoloWeights = hardBoost
+          ? { wood: 0, bronze: 18, silver: 82, gold: 0, diamond: 0 }
+          : { wood: 0, bronze: 28, silver: 72, gold: 0, diamond: 0 }
+        geoSoloLabel = `🥇 Expedição Solo • ${scorePct}% (Ouro)`
+      } else {
+        geoSoloWeights = hardBoost
+          ? { wood: 0, bronze: 10, silver: 90, gold: 0, diamond: 0 }
+          : { wood: 0, bronze: 16, silver: 84, gold: 0, diamond: 0 }
+        geoSoloLabel = `💎 Expedição Solo • ${scorePct}% (Platina!)`
+      }
+
+      const geoSoloTier = pickModalTier(geoSoloWeights)
+      return {
+        tier: geoSoloTier,
+        representativeTier: geoSoloTier,
+        tierWeights: geoSoloWeights,
+        positionLabel: geoSoloLabel,
+        positionPercentile: scorePct,
+        performanceFactor: soloPerf,
+        powerScore: Math.min(60, Math.round(scoreRatio * 44 + Math.min(10, perfectGuesses * 4) + (hardBoost ? 6 : 0))),
+        accuracyPct: scorePct,
+        levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.012,
+        xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.025,
+        isSolo: true,
+        rarityWeights: applyLevelRarityShift(
+          geoSoloTier === 'silver'
+            ? BASE_TIER_RARITY_WEIGHTS.silver
+            : geoSoloTier === 'bronze'
+              ? { common: 74, rare: 22, epic: 4, legendary: 0 }
+              : { common: 88, rare: 12, epic: 0, legendary: 0 },
+          safeLevel,
+          scorePct >= 88 ? 'podium' : 'solo'
+        ),
+      }
+    }
+
+    // Multiplayer Anti-AFK: 0 pontos sempre resulta em Caixa Básica (Wood)
+    if (totalScore <= 0) {
+      const zeroWeights: CrateTierWeights = { wood: 100, bronze: 0, silver: 0, gold: 0, diamond: 0 }
+      return {
+        tier: 'wood',
+        representativeTier: 'wood',
+        tierWeights: zeroWeights,
+        positionLabel: '0 pontos • Caixa Básica',
+        positionPercentile: 0,
+        performanceFactor: 0,
+        powerScore: 0,
+        accuracyPct: 0,
+        levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
+        xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
+        isSolo: false,
+        rarityWeights: applyLevelRarityShift(BASE_TIER_RARITY_WEIGHTS.wood, safeLevel, 'defeat'),
+      }
+    }
+
+    const countryRatio = clampNum(countriesHit / roundsPlayed, 0, 1)
+    const modeBonus = isHardcore
+      ? 10
+      : geoMode === 'corrida_global'
+        ? Math.min(12, Math.max(0, roundsPlayed - 3) * 2.5)
+        : geoMode === 'sobrevivencia'
+          ? Math.min(10, Math.max(0, roundsPlayed - 2) * 2)
+          : 6
+    const geoPerf = Math.round(
+      clampNum(
+        scoreRatio * 56 +
+          countryRatio * 18 +
+          Math.min(14, perfectGuesses * 7 + citiesHit * 2.5) +
+          modeBonus,
+        0,
+        100
+      )
+    )
+
+    const rank = input.rank ?? gs.finalRank ?? (input.outcome === 'victory' || input.outcome === 'draw' ? 1 : 2)
+    const isTeamGeo = Boolean(input.teamBased ?? gs.teamBased)
+    const teamRank = input.teamRank ?? gs.teamRank
+    const totalTeams = input.totalTeams ?? gs.totalTeams
+
+    const placement = computeMultiplayerPlacement({
+      outcome: input.outcome,
+      rank,
+      totalParticipants,
+      teamBased: isTeamGeo,
+      teamRank,
+      totalTeams,
+      performanceFactor: geoPerf,
+      isSnake: false,
+    })
+
+    const geoPowerScore = Math.round(placement.positionScore * 0.52 + geoPerf * 0.48)
+    const geoTier = pickModalTier(placement.tierWeights)
+
+    return {
+      tier: geoTier,
+      representativeTier: geoTier,
+      tierWeights: placement.tierWeights,
+      positionLabel: placement.positionLabel,
+      positionPercentile: placement.positionPercentile,
+      performanceFactor: geoPerf,
+      powerScore: geoPowerScore,
+      accuracyPct: scorePct,
+      levelMultiplier: 1 + Math.min(safeLevel - 1, 40) * 0.015,
+      xpLevelMultiplier: 1 + Math.min(safeLevel - 1, 60) * 0.032,
+      isSolo: false,
+      rarityWeights: applyLevelRarityShift(
+        BASE_TIER_RARITY_WEIGHTS[geoTier],
+        safeLevel,
+        input.outcome
+      ),
+    }
+  }
+
   // 4. Duelos 1v1 & Arena Ao Vivo (1v1, 2v2, Sala de Aula)
   const scorePerf = Math.min(26, Math.round(avgScorePerQ / 8))
   const modeBonus = input.source === 'arena' ? 6 : 4
@@ -866,9 +1090,10 @@ function computeCurrencyRewardMultipliers(params: {
   coinsMultiplier?: number
 }): { xpMult: number; coinMult: number; safeXpConfigMult: number; safeCoinConfigMult: number } {
   const { evaluation, rarity, source = 'duel', xpMultiplier = 1, coinsMultiplier = 1 } = params
+  const isSoloCrate = source === 'solo' || Boolean(evaluation.isSolo)
   const accPct = Math.max(0, Math.min(100, evaluation.accuracyPct || 0))
   const accMult = 0.9 + (accPct / 100) * 0.35
-  const soloFactor = source === 'solo' ? 0.85 : 1
+  const soloFactor = isSoloCrate ? 0.85 : 1
   const rarityMult = RARITY_VALUE_MULT[rarity] ?? 1
   const xpLvlMult = evaluation.xpLevelMultiplier ?? evaluation.levelMultiplier ?? 1
   const coinLvlMult = evaluation.levelMultiplier ?? 1
@@ -940,11 +1165,13 @@ export function rollCrateReward(params: {
     ? passiveCatalog.filter(p => !ownedPassiveIds.has(p.id))
     : []
 
+  const isSoloCrate = source === 'solo' || Boolean(evaluation.isSolo)
+
   // Poderes passivos são sempre Lendários: só entram na disputa quando a raridade sorteada é Lendário
   const passiveWeight =
     rarity !== 'legendary' || unownedPassives.length === 0
       ? 0
-      : source === 'solo'
+      : isSoloCrate
         ? tier === 'wood'
           ? 8
           : 16
@@ -960,7 +1187,7 @@ export function rollCrateReward(params: {
   const snakeMult = includeSnakeItems ? 1 : 0
 
   const kindWeights: Array<{ value: CrateRewardKind; weight: number }> =
-    source === 'solo'
+    isSoloCrate
       ? [
           { value: 'xp', weight: safeXpConfigMult > 0 ? 48 : 0 },
           { value: 'coins', weight: safeCoinConfigMult > 0 ? 36 : 0 },

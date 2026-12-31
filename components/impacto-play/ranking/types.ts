@@ -12,7 +12,7 @@ export type RankingSort =
   | 'matches'
   | 'correct'
   | 'accuracy'
-export type RankingGameFilter = 'all' | 'quiz' | 'snake'
+export type RankingGameFilter = 'all' | 'quiz' | 'snake' | 'geoguess'
 export type RankingViewMode = 'players' | 'turmas'
 
 export interface RankingLevelProgress {
@@ -48,6 +48,15 @@ export interface RankingSnakeStats {
   xpEarned: number
 }
 
+export interface RankingGeoGuessStats {
+  matchesPlayed: number
+  wins: number
+  countriesCount: number
+  perfectGuesses: number
+  avgErrorKm: number
+  xpEarned: number
+}
+
 export interface RankingPlayer {
   position: number
   player_id: string
@@ -69,6 +78,7 @@ export interface RankingPlayer {
   win_rate: number
   quiz_stats?: RankingQuizStats
   snake_stats?: RankingSnakeStats
+  geoguess_stats?: RankingGeoGuessStats
   selected_avatar_url: string
   selected_background_url: string | null
   selected_border_url: string | null
@@ -212,6 +222,7 @@ export function getPlayerGameXp(
   gameFilter: RankingGameFilter = 'all'
 ): number {
   if (gameFilter === 'snake') return player.snake_stats?.xpEarned || 0
+  if (gameFilter === 'geoguess') return player.geoguess_stats?.xpEarned || 0
   if (gameFilter === 'quiz') return player.quiz_stats?.xpEarned ?? 0
   return player.xp || 0
 }
@@ -221,10 +232,13 @@ export function getPlayerGameWins(
   gameFilter: RankingGameFilter = 'all'
 ): number {
   if (gameFilter === 'snake') return player.snake_stats?.wins || 0
+  if (gameFilter === 'geoguess') return player.geoguess_stats?.wins || 0
   if (gameFilter === 'quiz') return player.quiz_stats?.wins ?? player.duel_wins ?? 0
   return (
     player.total_wins ??
-    Number(player.duel_wins || 0) + Number(player.snake_stats?.wins || 0)
+    Number(player.duel_wins || 0) +
+      Number(player.snake_stats?.wins || 0) +
+      Number(player.geoguess_stats?.wins || 0)
   )
 }
 
@@ -233,12 +247,15 @@ export function getPlayerGameMatches(
   gameFilter: RankingGameFilter = 'all'
 ): number {
   if (gameFilter === 'snake') return player.snake_stats?.matchesPlayed || 0
+  if (gameFilter === 'geoguess') return player.geoguess_stats?.matchesPlayed || 0
   if (gameFilter === 'quiz') {
     return player.quiz_stats?.matchesPlayed ?? player.duels_played ?? 0
   }
   return (
     player.total_matches ??
-    Number(player.duels_played || 0) + Number(player.snake_stats?.matchesPlayed || 0)
+    Number(player.duels_played || 0) +
+      Number(player.snake_stats?.matchesPlayed || 0) +
+      Number(player.geoguess_stats?.matchesPlayed || 0)
   )
 }
 

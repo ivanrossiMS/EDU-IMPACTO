@@ -179,13 +179,17 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
   }
 
   const isSnakeCanvasMatch = /^\/impacto-play\/snake\/[^/]+$/.test(pathname || '')
+  const isGeoGuessMatch =
+    /^\/impacto-play\/geo\/[^/]+$/.test(pathname || '') &&
+    !String(pathname || '').startsWith('/impacto-play/geo/admin')
 
   // Telas imersivas de partida ativa ocultam a sidebar para foco total
   const isImmersiveMatch =
     immersiveFromPage ||
     /^\/impacto-play\/arena\/[^/]+$/.test(pathname || '') ||
     /^\/impacto-play\/duelos\/[^/]+$/.test(pathname || '') ||
-    isSnakeCanvasMatch
+    isSnakeCanvasMatch ||
+    isGeoGuessMatch
 
   const playCtx = resolveClientPlayFamilyContext(currentUser, searchParams)
 
@@ -281,7 +285,7 @@ function ImpactoPlayLayoutInner({
     isFamilyContext &&
     Boolean(
       pathname &&
-        ['/impacto-play/professor', '/impacto-play/banco', '/impacto-play/configuracoes'].some(
+        ['/impacto-play/professor', '/impacto-play/banco', '/impacto-play/configuracoes', '/impacto-play/geo/admin'].some(
           p => pathname === p || pathname.startsWith(p + '/')
         )
     )

@@ -92,7 +92,7 @@ async function getActiveClientSessionFast(): Promise<any | null> {
   const now = Date.now()
   if (
     cachedClientSession &&
-    now - cachedClientSession.timestamp < 5_000 &&
+    now - cachedClientSession.timestamp < 30_000 &&
     isValidSessionObject(cachedClientSession.session) &&
     !isSessionExpiredOrExpiringSoon(cachedClientSession.session, 60)
   ) {

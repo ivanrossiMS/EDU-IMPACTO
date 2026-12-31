@@ -143,6 +143,8 @@ export function getPortalMeta(href: string, opts: { isStaff: boolean; isFamilyRe
         return { subtitle: 'Salas & desempenho', accent: 'indigo', section: 'progress' }
       case '/impacto-play/missoes':
         return { subtitle: 'Metas & conquistas', accent: 'emerald', section: 'progress', badgeKey: 'claimableMissions' }
+      case '/impacto-play/geo':
+        return { subtitle: 'Passaporte & evolução', accent: 'cyan', section: 'progress' }
       default:
         return { subtitle: 'Acompanhamento', accent: 'cyan', section: 'play' }
     }
@@ -178,7 +180,7 @@ export const MOBILE_PRIMARY_HREFS = {
   staff: ['/impacto-play', '/impacto-play/banco', '/impacto-play/professor', '/impacto-play/arena'],
 } as const
 
-export type PlayGameContext = 'quiz' | 'snake'
+export type PlayGameContext = 'quiz' | 'snake' | 'geoguess'
 
 export const PLAY_ACTIVE_GAME_STORAGE_KEY = 'impacto_play_active_game_v1'
 
@@ -202,6 +204,9 @@ export function getRouteGameContext(pathname: string | null | undefined): PlayGa
   }
   if (matchesPlayRoute(pathname, '/impacto-play/snake')) {
     return 'snake'
+  }
+  if (matchesPlayRoute(pathname, '/impacto-play/geo') || matchesPlayRoute(pathname, '/impacto-play/geoguess')) {
+    return 'geoguess'
   }
   return null
 }

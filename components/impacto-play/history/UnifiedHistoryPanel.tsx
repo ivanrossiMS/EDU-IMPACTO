@@ -36,21 +36,32 @@ import { PlayPaginationBar } from '@/components/impacto-play/PlayPaginationBar'
 import { HistoryStatsDashboard } from '@/components/impacto-play/history/HistoryStatsDashboard'
 import { RewardCratesHistoryView } from '@/components/impacto-play/history/RewardCratesHistoryView'
 import type {
+  GeoGuessDetailedStats,
   SnakeDetailedStats,
   UnifiedHistoryListItem,
   UnifiedHistoryMode,
   UnifiedHistoryStats,
 } from '@/lib/impacto-play/unifiedHistory'
 import { SNAKE_MODES, SNAKE_POWERS, type SnakePowerId } from '@/lib/impacto-play/snake/types'
+import { GEOGUESS_MODES, GEOGUESS_MOMENTS, type GeoMomentId } from '@/lib/impacto-play/geoguess/types'
+import { formatDistanceKm } from '@/lib/impacto-play/geoguess/scoring'
 import { PLAY_POWERS, PLAY_THEMES } from '@/lib/impacto-play/types'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
 interface UnifiedHistoryPanelProps {
   alunoId?: string
+  initialGame?: string
 }
 
 type HistoryTopTab = 'matches' | 'stats' | 'crates'
-type HistoryGameFilter = 'all' | 'quiz' | 'snake'
+type HistoryGameFilter = 'all' | 'quiz' | 'snake' | 'geoguess'
+
+function normalizeHistoryGameFilter(raw?: string | null): HistoryGameFilter {
+  const v = String(raw || '').trim().toLowerCase()
+  if (v === 'quiz' || v === 'snake') return v
+  if (v === 'geo' || v === 'geoguess') return 'geoguess'
+  return 'all'
+}
 
 const HISTORY_PAGE_SIZE = 15
 
@@ -301,7 +312,7 @@ function getOutcomeBadge(item: UnifiedHistoryListItem, isGuardian: boolean) {
   }
 }
 
-export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) {
+export function UnifiedHistoryPanel({ alunoId = '', initialGame = '' }: UnifiedHistoryPanelProps) {
   const router = useRouter()
   const reducedMotion = useReducedMotion()
   const { withPlayContext } = usePlayContextParams()
@@ -310,6 +321,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   const [totalUnfiltered, setTotalUnfiltered] = useState(0)
   const [stats, setStats] = useState<UnifiedHistoryStats>(EMPTY_STATS)
   const [snakeDetailedStats, setSnakeDetailedStats] = useState<SnakeDetailedStats | null>(null)
+  const [geoguessDetailedStats, setGeoguessDetailedStats] = useState<GeoGuessDetailedStats | null>(null)
   const [actorInfo, setActorInfo] = useState<{
     playerId: string
     actorRole: 'student' | 'guardian' | 'teacher' | 'admin'
@@ -320,7 +332,9 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   } | null>(null)
 
   const [activeTab, setActiveTab] = useState<HistoryTopTab>('matches')
-  const [gameFilter, setGameFilter] = useState<HistoryGameFilter>('all')
+  const [gameFilter, setGameFilter] = useState<HistoryGameFilter>(() =>
+    normalizeHistoryGameFilter(initialGame)
+  )
   const [modeFilter, setModeFilter] = useState<string>('all')
   const [staffScope, setStaffScope] = useState<'all' | 'mine'>('mine')
   const [currentPage, setCurrentPage] = useState(1)
@@ -361,6 +375,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
         )
         if (json.stats) setStats(json.stats)
         if (json.snakeDetailedStats) setSnakeDetailedStats(json.snakeDetailedStats)
+        if (json.geoguessDetailedStats) setGeoguessDetailedStats(json.geoguessDetailedStats)
         if (json.actor) setActorInfo(json.actor)
       } catch (err: any) {
         setErrorMsg(err?.message || 'Não foi possível carregar o histórico.')
@@ -423,8 +438,17 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   }, [snakeDetailedStats])
 
   const snakeMatchesCount = snakeDetailedStats?.matchesPlayed || 0
-  const combinedMatchesCount = stats.totalMatches + snakeMatchesCount
-  const combinedWinsCount = stats.winsCount + (snakeDetailedStats?.wins || 0)
+  const geoMatchesCount = geoguessDetailedStats?.matchesPlayed || 0
+  const combinedMatchesCount = stats.totalMatches + snakeMatchesCount + geoMatchesCount
+  const combinedWinsCount = stats.winsCount + (snakeDetailedStats?.wins || 0) + (geoguessDetailedStats?.wins || 0)
+
+  const geoModeCountMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const gm of geoguessDetailedStats?.modeBreakdown || []) {
+      map.set(gm.mode, gm.matches)
+    }
+    return map
+  }, [geoguessDetailedStats])
 
   const modeFilterOptions = useMemo(() => {
     const quizList = (
@@ -457,6 +481,18 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
       ]
     }
 
+    if (gameFilter === 'geoguess') {
+      return [
+        { id: 'all', label: 'Todos do Geo', emoji: '🌍', count: geoMatchesCount },
+        ...GEOGUESS_MODES.filter(gm => (geoModeCountMap.get(gm.id) || 0) > 0 || gm.group === 'aventura').map(gm => ({
+          id: gm.id,
+          label: gm.name,
+          emoji: gm.emoji,
+          count: geoModeCountMap.get(gm.id) || 0,
+        })),
+      ]
+    }
+
     // All games: show Quiz modes + played Snake modes
     const playedSnakeModes = SNAKE_MODES.filter(sm => (snakeModeCountMap.get(sm.id) || 0) > 0).map(sm => ({
       id: sm.id,
@@ -473,6 +509,8 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
   }, [
     combinedMatchesCount,
     gameFilter,
+    geoMatchesCount,
+    geoModeCountMap,
     isStaff,
     snakeMatchesCount,
     snakeModeCountMap,
@@ -577,6 +615,39 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
       ]
     }
 
+    if (gameFilter === 'geoguess') {
+      const gCount = geoguessDetailedStats?.matchesPlayed || 0
+      const gWins = geoguessDetailedStats?.wins || 0
+      const gCountries = geoguessDetailedStats?.countriesCount || 0
+      const gBestErr = geoguessDetailedStats?.bestErrorKm
+      return [
+        {
+          label: 'Impacto - Geo',
+          value: gCount.toLocaleString('pt-BR'),
+          icon: <Globe size={10} className="text-sky-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-slate-100',
+        },
+        {
+          label: 'Vitórias',
+          value: gWins.toLocaleString('pt-BR'),
+          icon: <Trophy size={10} className="text-amber-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-amber-300',
+        },
+        {
+          label: 'Países',
+          value: gCountries.toLocaleString('pt-BR'),
+          icon: <Target size={10} className="text-emerald-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-emerald-300',
+        },
+        {
+          label: 'Melhor Erro',
+          value: gBestErr !== null && gBestErr !== undefined ? formatDistanceKm(gBestErr) : '—',
+          icon: <Sparkles size={10} className="text-cyan-400/80 shrink-0" aria-hidden="true" />,
+          valueCls: 'text-cyan-300',
+        },
+      ]
+    }
+
     if (gameFilter === 'snake') {
       const sCount = snakeDetailedStats?.matchesPlayed || 0
       const sWins = snakeDetailedStats?.wins || 0
@@ -677,6 +748,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
     combinedMatchesCount,
     combinedWinsCount,
     gameFilter,
+    geoguessDetailedStats,
     isStaff,
     snakeDetailedStats,
     staffSummary,
@@ -872,13 +944,14 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                 <div
                   role="group"
                   aria-label="Filtrar por jogo"
-                  className="grid grid-cols-3 sm:inline-flex items-center bg-slate-950/80 p-1 rounded-xl border border-white/[0.08] w-full sm:w-auto"
+                  className="grid grid-cols-2 sm:inline-flex items-center bg-slate-950/80 p-1 rounded-xl border border-white/[0.08] w-full sm:w-auto gap-0.5"
                 >
                   {(
                     [
                       { id: 'all', label: 'Todos Jogos', short: '🎮 Todos' },
                       { id: 'quiz', label: '⚡ Impacto - Quiz', short: '⚡ Quiz' },
                       { id: 'snake', label: '🐍 IMPACTO - Snake', short: '🐍 Snake' },
+                      { id: 'geoguess', label: '🌍 Impacto - Geo', short: '🌍 Geo' },
                     ] as const
                   ).map(gf => {
                     const active = gameFilter === gf.id
@@ -896,7 +969,9 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                           active
                             ? gf.id === 'snake'
                               ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-100'
-                              : 'bg-cyan-500/20 border-cyan-400/45 text-cyan-100'
+                              : gf.id === 'geoguess'
+                                ? 'bg-sky-500/20 border-sky-400/45 text-sky-100'
+                                : 'bg-cyan-500/20 border-cyan-400/45 text-cyan-100'
                             : 'border-transparent text-slate-400 hover:text-white'
                         }`}
                       >
@@ -1090,13 +1165,20 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                 >
                   {paginatedItems.map((item, idx) => {
                   const isSnake = item.gameId === 'snake' && Boolean(item.snakeMeta)
+                  const isGeo = item.gameId === 'geoguess' && Boolean(item.geoguessMeta)
                   const snakeMeta = item.snakeMeta
+                  const geoMeta = item.geoguessMeta
                   const modeMeta = isSnake
                     ? {
                         label: `🐍 ${snakeMeta?.snakeModeLabel || 'Snake'}`,
                         cls: 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200',
                       }
-                    : MODE_BADGE_META[item.mode]
+                    : isGeo
+                      ? {
+                          label: `🌍 ${geoMeta?.geoModeLabel || 'Impacto - Geo'}`,
+                          cls: 'bg-sky-500/18 border-sky-400/40 text-sky-200',
+                        }
+                      : MODE_BADGE_META[item.mode]
                   const themeObj = PLAY_THEMES.find(t => t.id === item.theme) || PLAY_THEMES[0]
                   const diffMeta = DIFF_LABELS[item.difficulty] || DIFF_LABELS.medium
                   const outcomeBadge = getOutcomeBadge(item, isGuardian)
@@ -1128,7 +1210,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                             <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${modeMeta.cls}`}>
                               {modeMeta.label}
                             </span>
-                            {!isSnake && (
+                            {!isSnake && !isGeo && (
                               <>
                                 <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-white/12 text-[11px] font-bold text-slate-200">
                                   {themeObj.emoji} {themeObj.label}
@@ -1188,7 +1270,82 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         </div>
 
                         {/* Mode-Specific Visual Body */}
-                        {isSnake && snakeMeta ? (
+                        {isGeo && geoMeta ? (
+                          <div className="space-y-2.5">
+                            {item.outcome === 'in_progress' && geoMeta.isPendingSettlement ? (
+                              <div className="rounded-2xl bg-amber-950/35 border border-amber-400/35 p-3 grid grid-cols-3 gap-2 text-center">
+                                <div>
+                                  <div className="text-[10px] text-amber-200/80 font-bold">Pontos Parciais</div>
+                                  <div className="text-xs sm:text-sm font-black text-cyan-300 tabular-nums">
+                                    {geoMeta.totalScore.toLocaleString('pt-BR')}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-amber-200/80 font-bold">Status</div>
+                                  <div className="text-[11px] font-black text-amber-200 leading-tight mt-0.5">
+                                    {item.mode === 'solo' && !geoMeta.leftEarly
+                                      ? '⏸️ Pausada'
+                                      : geoMeta.geoMode === 'sobrevivencia' && geoMeta.aliveTotalCount
+                                        ? `Restam ${geoMeta.aliveTotalCount} vivos`
+                                        : geoMeta.geoMode === 'corrida_global' && typeof geoMeta.raceRemainingMs === 'number'
+                                          ? `⏱️ ${Math.floor(geoMeta.raceRemainingMs / 60000)}:${String(Math.floor((geoMeta.raceRemainingMs % 60000) / 1000)).padStart(2, '0')}`
+                                          : 'Aguardando fim'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-amber-200/80 font-bold">Recompensa</div>
+                                  <div className="text-[11px] font-black text-amber-300 leading-tight mt-0.5">
+                                    Aguardando fim
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="rounded-2xl bg-slate-950/65 border border-sky-400/20 p-3 grid grid-cols-4 gap-2 text-center">
+                                <div>
+                                  <div className="text-[10px] text-slate-400 font-bold">Pontuação</div>
+                                  <div className="text-xs sm:text-sm font-black text-cyan-300 tabular-nums">
+                                    {geoMeta.totalScore.toLocaleString('pt-BR')}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-slate-400 font-bold">Erro Médio</div>
+                                  <div className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums">
+                                    {formatDistanceKm(geoMeta.avgErrorKm)}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-slate-400 font-bold">Países</div>
+                                  <div className="text-xs sm:text-sm font-black text-sky-200 tabular-nums">
+                                    {geoMeta.countriesHit}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[10px] text-slate-400 font-bold">Recompensa</div>
+                                  <div className="text-xs sm:text-sm font-black text-amber-300 tabular-nums">
+                                    +{geoMeta.xpAwarded} XP
+                                  </div>
+                                  {geoMeta.coinsAwarded > 0 && (
+                                    <div className="text-[10px] font-bold text-yellow-300/90 tabular-nums">
+                                      +{geoMeta.coinsAwarded} 🪙
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                            {geoMeta.moments.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                {geoMeta.moments.slice(0, 4).map(m => (
+                                  <span
+                                    key={m}
+                                    className="px-2 py-0.5 rounded-lg bg-violet-500/15 border border-violet-400/30 text-violet-200"
+                                  >
+                                    {GEOGUESS_MOMENTS[m as GeoMomentId]?.emoji || '✨'} {GEOGUESS_MOMENTS[m as GeoMomentId]?.label || m}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : isSnake && snakeMeta ? (
                           <div className="space-y-2.5">
                             <div className="rounded-2xl bg-slate-950/65 border border-emerald-400/20 p-3 grid grid-cols-4 gap-2 text-center">
                               <div>
@@ -1397,7 +1554,7 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
                         )}
 
                         {/* Quiz Micro-Telemetry Row (only for Quiz items) */}
-                        {!isSnake &&
+                        {!isSnake && !isGeo &&
                           (item.maxStreak > 0 ||
                             item.avgTimeUsed > 0 ||
                             item.powersUsed.length > 0 ||
@@ -1430,7 +1587,50 @@ export function UnifiedHistoryPanel({ alunoId = '' }: UnifiedHistoryPanelProps) 
 
                       {/* Footer CTA / Status */}
                       <div className="pt-2.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        {isSnake && snakeMeta ? (
+                        {isGeo && geoMeta ? (
+                          item.outcome === 'in_progress' && geoMeta.isPendingSettlement && geoMeta.roomId ? (
+                            <div className="w-full flex items-center justify-between gap-2 text-xs">
+                              <span className="text-amber-200 font-bold">
+                                {geoMeta.leftEarly
+                                  ? '⏳ Resultado sai ao encerrar a sala'
+                                  : item.mode === 'solo'
+                                    ? '⏸️ Expedição pausada'
+                                    : '🎮 Partida em andamento'}
+                              </span>
+                              <Link
+                                href={withPlayContext(`/impacto-play/geo/${geoMeta.roomId}`, alunoId)}
+                                onClick={() => playSfx.click()}
+                                className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-100 font-black inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                {geoMeta.leftEarly ? '👁️ Acompanhar Sala' : '▶ Retomar Expedição'} <ArrowRight size={12} aria-hidden="true" />
+                              </Link>
+                            </div>
+                          ) : (
+                            <div className="w-full flex items-center justify-between gap-2 text-xs flex-wrap">
+                              <span className="text-sky-200 font-bold">
+                                #{geoMeta.finalRank}º • +{geoMeta.geoXpAwarded} Geo XP
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {geoMeta.roomId && (
+                                  <Link
+                                    href={withPlayContext(`/impacto-play/geo/${geoMeta.roomId}`, alunoId)}
+                                    onClick={() => playSfx.click()}
+                                    className="px-3 py-1.5 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/40 text-amber-100 font-black inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    🏆 Ver Pódio
+                                  </Link>
+                                )}
+                                <Link
+                                  href={withPlayContext('/impacto-play/geo?tab=passaporte', alunoId)}
+                                  onClick={() => playSfx.click()}
+                                  className="px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-100 font-black inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  Passaporte <ArrowRight size={12} aria-hidden="true" />
+                                </Link>
+                              </div>
+                            </div>
+                          )
+                        ) : isSnake && snakeMeta ? (
                           (() => {
                             const placementMeta = getSnakePlacementMeta(snakeMeta.finalRank)
                             return (

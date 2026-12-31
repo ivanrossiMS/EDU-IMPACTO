@@ -67,7 +67,7 @@ function isStaffAdminRole(perfil: string, cargo: string): boolean {
 }
 
 const TURMAS_CACHE_TTL_MS = 120_000
-const ALUNOS_CACHE_TTL_MS = 30_000
+const ALUNOS_CACHE_TTL_MS = 120_000
 const PROFILE_EXISTS_CACHE_TTL_MS = 60_000
 const MIRROR_AUTH_CACHE_TTL_MS = 60_000
 

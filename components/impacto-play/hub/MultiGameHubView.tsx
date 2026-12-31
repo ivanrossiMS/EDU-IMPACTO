@@ -21,7 +21,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
-import { QuizGameIcon, SnakeGameIcon } from '@/components/impacto-play/hub/GamePortalIcons'
+import { GeoGuessGameIcon, QuizGameIcon, SnakeGameIcon } from '@/components/impacto-play/hub/GamePortalIcons'
 import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCounter'
 import { getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 import {
@@ -50,13 +50,18 @@ interface MultiGameHubViewProps {
   missions: any[]
   achievements: any[]
   snakeStats: any
+  geoguessStats?: any
   quizStats: any
   snakeCosmetics?: SnakeCosmeticsSelection | null
   unlockedSnakeCosmeticsCount?: number
   openQuizRoomsCount?: number
   snakeEnabled?: boolean
+  geoguessEnabled?: boolean
+  openGeoGuessRoomsCount?: number
   snakeModesCount?: number
   snakePowersCount?: number
+  geoguessModesCount?: number
+  geoguessPowersCount?: number
   activeEvent?: any
   claimingMissionId: string | null
   claimingAllMissions: boolean
@@ -74,13 +79,18 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
   missions,
   achievements,
   snakeStats,
+  geoguessStats,
   quizStats,
   snakeCosmetics,
   unlockedSnakeCosmeticsCount = 6,
   openQuizRoomsCount = 0,
   snakeEnabled = true,
+  geoguessEnabled = true,
+  openGeoGuessRoomsCount = 0,
   snakeModesCount = 7,
   snakePowersCount = 19,
+  geoguessModesCount = 16,
+  geoguessPowersCount = 16,
   activeEvent,
   claimingMissionId,
   claimingAllMissions,
@@ -351,25 +361,25 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
           {/* PORTAL 1: IMPACTO - QUIZ */}
           <Link
             href={withAlunoParam('/impacto-play/quiz')}
             onClick={() => playSfx.click()}
-            className="group play-card rounded-3xl p-6 border border-violet-400/35 hover:border-violet-300/75 bg-gradient-to-br from-violet-600/20 via-indigo-950/45 to-slate-950 flex flex-col justify-between gap-5 relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-[0_18px_48px_-14px_rgba(139,92,246,0.48)]"
+            className="group play-card rounded-3xl p-5 xl:p-6 border border-violet-400/35 hover:border-violet-300/75 bg-gradient-to-br from-violet-600/20 via-indigo-950/45 to-slate-950 flex flex-col justify-between gap-5 relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-[0_18px_48px_-14px_rgba(139,92,246,0.48)]"
           >
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-violet-500/20 blur-3xl group-hover:bg-violet-400/30 transition-colors"
             />
             <div className="relative z-10 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="rounded-full bg-violet-500/25 border border-violet-400/45 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-200">
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <span className="inline-flex items-center min-w-0 truncate whitespace-nowrap rounded-full bg-violet-500/25 border border-violet-400/45 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-violet-200">
                   Conhecimento & Estratégia
                 </span>
                 {openQuizRoomsCount > 0 && (
-                  <span className="rounded-full bg-emerald-500/20 border border-emerald-400/45 px-2.5 py-0.5 text-[10px] font-black text-emerald-200">
-                    {openQuizRoomsCount} {openQuizRoomsCount === 1 ? 'sala ativa' : 'salas ativas'}
+                  <span className="inline-flex items-center shrink-0 whitespace-nowrap rounded-full bg-emerald-500/20 border border-emerald-400/45 px-2.5 py-0.5 text-[10px] font-black text-emerald-200">
+                    {openQuizRoomsCount} {openQuizRoomsCount === 1 ? 'sala' : 'salas'}
                   </span>
                 )}
               </div>
@@ -411,7 +421,7 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
             href={withAlunoParam('/impacto-play/snake')}
             onClick={() => playSfx.click()}
             className={cn(
-              'group play-card rounded-3xl p-6 border flex flex-col justify-between gap-5 relative overflow-hidden transition-all',
+              'group play-card rounded-3xl p-5 xl:p-6 border flex flex-col justify-between gap-5 relative overflow-hidden transition-all',
               snakeEnabled
                 ? 'border-emerald-400/35 hover:border-emerald-300/80 bg-gradient-to-br from-emerald-500/20 via-cyan-950/40 to-slate-950 hover:-translate-y-0.5 hover:shadow-[0_18px_48px_-14px_rgba(16,185,129,0.45)]'
                 : 'border-white/15 bg-slate-950/75 opacity-80'
@@ -422,16 +432,16 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
               className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-emerald-500/20 blur-3xl group-hover:bg-cyan-400/30 transition-colors"
             />
             <div className="relative z-10 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="rounded-full bg-emerald-500/25 border border-emerald-400/50 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-200">
-                  Arena Arcade Multiplayer
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <span className="inline-flex items-center min-w-0 truncate whitespace-nowrap rounded-full bg-emerald-500/25 border border-emerald-400/50 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-emerald-200">
+                  Arena Arcade
                 </span>
                 {!snakeEnabled ? (
-                  <span className="rounded-full bg-rose-500/20 border border-rose-400/45 px-2.5 py-0.5 text-[10px] font-black text-rose-200">
-                    Pausado pela escola
+                  <span className="inline-flex items-center shrink-0 whitespace-nowrap rounded-full bg-rose-500/20 border border-rose-400/45 px-2.5 py-0.5 text-[10px] font-black text-rose-200">
+                    Pausado
                   </span>
                 ) : (
-                  <span className="hidden sm:inline-flex rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[10px] font-black text-cyan-200">
+                  <span className="hidden sm:inline-flex items-center shrink-0 whitespace-nowrap rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[10px] font-black text-cyan-200">
                     {snakeModesCount} {snakeModesCount === 1 ? 'Modo' : 'Modos'}
                     {snakePowersCount > 0
                       ? ` · ${snakePowersCount} ${snakePowersCount === 1 ? 'Poder' : 'Poderes'}`
@@ -468,6 +478,71 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
               </div>
               <span className="ml-auto inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 via-cyan-500 to-blue-600 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-black text-white shadow-lg group-hover:brightness-110 transition">
                 Entrar no IMPACTO - Snake <ChevronRight size={16} aria-hidden="true" />
+              </span>
+            </div>
+          </Link>
+
+          {/* PORTAL 3: IMPACTO - GEO */}
+          <Link
+            href={withAlunoParam('/impacto-play/geo')}
+            onClick={() => playSfx.click()}
+            className={cn(
+              'group play-card rounded-3xl p-5 xl:p-6 border flex flex-col justify-between gap-5 relative overflow-hidden transition-all',
+              geoguessEnabled
+                ? 'border-cyan-400/35 hover:border-cyan-300/80 bg-gradient-to-br from-cyan-500/20 via-sky-950/45 to-slate-950 hover:-translate-y-0.5 hover:shadow-[0_18px_48px_-14px_rgba(6,182,212,0.48)]'
+                : 'border-white/15 bg-slate-950/75 opacity-80'
+            )}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-cyan-500/20 blur-3xl group-hover:bg-amber-400/25 transition-colors"
+            />
+            <div className="relative z-10 space-y-4">
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <span className="inline-flex items-center min-w-0 truncate whitespace-nowrap rounded-full bg-cyan-500/25 border border-cyan-400/50 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-cyan-200">
+                  Exploração 3D
+                </span>
+                {!geoguessEnabled ? (
+                  <span className="inline-flex items-center shrink-0 whitespace-nowrap rounded-full bg-rose-500/20 border border-rose-400/45 px-2.5 py-0.5 text-[10px] font-black text-rose-200">
+                    Pausado
+                  </span>
+                ) : openGeoGuessRoomsCount > 0 ? (
+                  <span className="inline-flex items-center shrink-0 whitespace-nowrap rounded-full bg-emerald-500/20 border border-emerald-400/45 px-2.5 py-0.5 text-[10px] font-black text-emerald-200">
+                    {openGeoGuessRoomsCount} {openGeoGuessRoomsCount === 1 ? 'sala' : 'salas'}
+                  </span>
+                ) : (
+                  <span className="hidden sm:inline-flex items-center shrink-0 whitespace-nowrap rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-black text-amber-200">
+                    {geoguessModesCount} {geoguessModesCount === 1 ? 'Modo' : 'Modos'}
+                    {geoguessPowersCount > 0
+                      ? ` · ${geoguessPowersCount} ${geoguessPowersCount === 1 ? 'Poder' : 'Poderes'}`
+                      : ''}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-4">
+                <GeoGuessGameIcon size="lg" />
+                <div className="min-w-0">
+                  <h3 className="text-2xl font-black text-white play-display">Impacto - Geo</h3>
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mt-0.5">
+                    Globo 3D, destinos reais verificados, mapas interativos, poderes, passaporte virtual e torneios interclasses.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/10">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] backdrop-blur-md border border-cyan-300/20 px-2.5 py-1 text-[11px] font-bold text-slate-200 tabular-nums whitespace-nowrap">
+                  🌍 {Number(geoguessStats?.countriesCount || 0)} países
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] backdrop-blur-md border border-amber-300/20 px-2.5 py-1 text-[11px] font-bold text-slate-200 tabular-nums whitespace-nowrap">
+                  <Trophy size={11} className="text-amber-300/80 shrink-0" aria-hidden="true" />
+                  <span>{Number(geoguessStats?.wins || 0)} vitórias</span>
+                </span>
+              </div>
+              <span className="ml-auto inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-500 via-sky-500 to-emerald-500 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-black text-slate-950 shadow-lg group-hover:brightness-110 transition">
+                Explorar o Mundo <ChevronRight size={16} aria-hidden="true" />
               </span>
             </div>
           </Link>
@@ -526,7 +601,7 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
         </div>
 
         {/* Resumos Individuais Separados por Jogo */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Resumo Quiz */}
           <div className="rounded-2xl bg-slate-950/65 border border-violet-400/25 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -637,6 +712,39 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
               )
             })()}
           </div>
+
+          {/* Resumo GeoGuess */}
+          <div className="rounded-2xl bg-slate-950/65 border border-sky-400/25 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-black text-sky-200 flex items-center gap-1.5">
+                🌍 Resumo · Impacto - Geo
+              </span>
+              <Link
+                href={withAlunoParam('/impacto-play/historico?game=geo')}
+                className="text-[11px] font-bold text-sky-300 hover:text-sky-200"
+              >
+                Histórico Geo →
+              </Link>
+            </div>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="rounded-xl bg-white/[0.04] p-2">
+                <div className="text-[10px] text-slate-400 font-bold">Partidas</div>
+                <div className="text-sm font-black text-white tabular-nums">{Number(geoguessStats?.matchesPlayed || 0)}</div>
+              </div>
+              <div className="rounded-xl bg-white/[0.04] p-2">
+                <div className="text-[10px] text-slate-400 font-bold">Vitórias</div>
+                <div className="text-sm font-black text-emerald-300 tabular-nums">{Number(geoguessStats?.wins || 0)}</div>
+              </div>
+              <div className="rounded-xl bg-white/[0.04] p-2">
+                <div className="text-[10px] text-slate-400 font-bold">Países</div>
+                <div className="text-sm font-black text-cyan-300 tabular-nums">{Number(geoguessStats?.countriesCount || 0)}</div>
+              </div>
+              <div className="rounded-xl bg-white/[0.04] p-2">
+                <div className="text-[10px] text-slate-400 font-bold">Geo XP</div>
+                <div className="text-sm font-black text-amber-200 tabular-nums">{Number(geoguessStats?.geoXp || 0).toLocaleString('pt-BR')}</div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -653,7 +761,7 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Estúdio Capivara */}
           <div className="rounded-2xl bg-slate-950/65 border border-pink-400/25 p-4 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
@@ -710,6 +818,29 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
               className="rounded-xl bg-cyan-500/20 hover:bg-cyan-500/32 border border-cyan-400/45 px-3.5 py-2 text-xs font-black text-cyan-100 shrink-0 transition"
             >
               Garagem →
+            </Link>
+          </div>
+
+          {/* Explorador GeoGuess */}
+          <div className="rounded-2xl bg-slate-950/65 border border-sky-400/25 p-4 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500/40 via-cyan-500/30 to-emerald-500/35 border border-sky-300/35 flex items-center justify-center text-2xl shadow-lg shrink-0">
+                🧭
+              </div>
+              <div className="min-w-0 space-y-1">
+                <div className="text-xs font-black text-sky-200 uppercase tracking-wider">Explorador Impacto - Geo</div>
+                <div className="text-sm font-black text-white truncate">Passaporte Virtual</div>
+                <p className="text-[11px] text-slate-300 truncate">
+                  {Number(geoguessStats?.countriesCount || 0)} países • {Number(geoguessStats?.monumentsCount || 0)} monumentos
+                </p>
+              </div>
+            </div>
+            <Link
+              href={withAlunoParam('/impacto-play/geo?tab=passaporte')}
+              onClick={() => playSfx.click()}
+              className="rounded-xl bg-sky-500/20 hover:bg-sky-500/32 border border-sky-400/45 px-3.5 py-2 text-xs font-black text-sky-100 shrink-0 transition"
+            >
+              Passaporte →
             </Link>
           </div>
         </div>
@@ -827,7 +958,7 @@ export const MultiGameHubView: React.FC<MultiGameHubViewProps> = ({
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[10px] font-black">
                       <span className="uppercase text-cyan-300">
-                        {m.game_id === 'snake' ? '🐍 Snake' : m.game_id === 'global' ? '🌟 Hub' : '⚡ Quiz'} · {tMeta.label}
+                        {m.game_id === 'snake' ? '🐍 Snake' : m.game_id === 'geoguess' ? '🌍 Geo' : m.game_id === 'global' ? '🌟 Hub' : '⚡ Quiz'} · {tMeta.label}
                       </span>
                       <span className="text-amber-300 tabular-nums">
                         +{m.reward_xp} XP • +{m.reward_coins} 🪙

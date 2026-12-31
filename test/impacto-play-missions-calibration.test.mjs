@@ -13,10 +13,14 @@ const {
   getMissionDifficultyTier,
   getMissionSlotGroup,
   inferPlayCatalogGameId,
+  isQualifiedGeoWin,
+  isValidCompletedGeoMatch,
   isValidCompletedSnakeMatch,
   selectActiveMissionsForPeriod,
   selectNextUnlockableAchievements,
 } = await import('../lib/impacto-play/achievementsEngine.ts')
+
+const { getEffectiveMissionTarget } = await import('../lib/impacto-play/playConfig.ts')
 
 const { calculateLevel, getXPForLevel } = await import('../lib/impacto-play/rewards.ts')
 
@@ -83,7 +87,7 @@ test('Catálogo de Missões recalibrado: IDs únicos, escopo completo e todos os
   assert.ok(PLAY_MISSIONS_CATALOG.length >= 35, 'Catálogo deve conter amplo conjunto de missões calibradas')
 
   const seenIds = new Set()
-  const byGame = { quiz: 0, snake: 0, global: 0 }
+  const byGame = { quiz: 0, snake: 0, geoguess: 0, global: 0 }
   const byType = { daily: 0, weekly: 0, epic: 0 }
   const sampleCounters = emptyCounters()
 
@@ -108,9 +112,10 @@ test('Catálogo de Missões recalibrado: IDs únicos, escopo completo e todos os
 
   assert.ok(byGame.quiz >= 18, 'Deve haver >= 18 missões de Quiz')
   assert.ok(byGame.snake >= 22, 'Deve haver >= 22 missões de Snake')
-  assert.ok(byGame.global >= 9, 'Deve haver >= 9 missões Multi-Jogos')
-  assert.ok(byType.daily >= 18 && byType.weekly >= 16 && byType.epic >= 15)
-  assert.ok(PLAY_ACHIEVEMENTS_CATALOG.length >= 90, 'Catálogo expandido deve ter >= 90 conquistas')
+  assert.ok(byGame.geoguess >= 20, 'Deve haver >= 20 missões de Impacto - Geo')
+  assert.ok(byGame.global >= 12, 'Deve haver >= 12 missões Multi-Jogos')
+  assert.ok(byType.daily >= 25 && byType.weekly >= 22 && byType.epic >= 23)
+  assert.ok(PLAY_ACHIEVEMENTS_CATALOG.length >= 150, 'Catálogo expandido deve ter >= 150 conquistas')
   const achIds = new Set(PLAY_ACHIEVEMENTS_CATALOG.map(a => a.id))
   assert.equal(achIds.size, PLAY_ACHIEVEMENTS_CATALOG.length, 'IDs das conquistas devem ser únicos')
 })
@@ -124,24 +129,24 @@ test('Rotação determinística de missões evita sobrecarga e calibra orçament
   const weeklies = active.filter(m => m.type === 'weekly')
   const epics = active.filter(m => m.type === 'epic')
 
-  assert.equal(dailies.length, 5, 'Deve ativar exatamente 5 missões diárias por dia (2 Quiz + 2 Snake + 1 Multi)')
-  assert.equal(weeklies.length, 6, 'Deve ativar exatamente 6 missões semanais por semana (2 Quiz + 2 Snake + 2 Multi)')
-  assert.equal(epics.length, 15, 'Deve manter as 15 missões épicas permanentes')
+  assert.equal(dailies.length, 7, 'Deve ativar exatamente 7 missões diárias por dia (2 Quiz + 2 Snake + 2 Geo + 1 Multi)')
+  assert.equal(weeklies.length, 8, 'Deve ativar exatamente 8 missões semanais por semana (2 Quiz + 2 Snake + 2 Geo + 2 Multi)')
+  assert.equal(epics.length, 23, 'Deve manter as 23 missões épicas permanentes')
 
   const dailySlots = new Set(dailies.map(m => getMissionSlotGroup(m)))
   const weeklySlots = new Set(weeklies.map(m => getMissionSlotGroup(m)))
-  assert.equal(dailySlots.size, 5, 'Não deve haver dois slots sobrepostos no mesmo dia')
-  assert.equal(weeklySlots.size, 6, 'Não deve haver dois slots sobrepostos na mesma semana')
+  assert.equal(dailySlots.size, 7, 'Não deve haver dois slots sobrepostos no mesmo dia')
+  assert.equal(weeklySlots.size, 8, 'Não deve haver dois slots sobrepostos na mesma semana')
 
   const dailyMaxXp = dailies.reduce((s, m) => s + m.reward_xp, 0)
   const dailyMaxCoins = dailies.reduce((s, m) => s + m.reward_coins, 0)
   const weeklyMaxXp = weeklies.reduce((s, m) => s + m.reward_xp, 0)
   const weeklyMaxCoins = weeklies.reduce((s, m) => s + m.reward_coins, 0)
 
-  assert.ok(dailyMaxXp <= 500, `Orçamento diário de XP deve ser equilibrado (<=500), veio ${dailyMaxXp}`)
-  assert.ok(dailyMaxCoins <= 200, `Orçamento diário de moedas deve ser equilibrado (<=200), veio ${dailyMaxCoins}`)
-  assert.ok(weeklyMaxXp <= 1700, `Orçamento semanal de XP deve ser equilibrado (<=1700), veio ${weeklyMaxXp}`)
-  assert.ok(weeklyMaxCoins <= 700, `Orçamento semanal de moedas deve ser equilibrado (<=700), veio ${weeklyMaxCoins}`)
+  assert.ok(dailyMaxXp <= 750, `Orçamento diário de XP deve ser equilibrado (<=750), veio ${dailyMaxXp}`)
+  assert.ok(dailyMaxCoins <= 300, `Orçamento diário de moedas deve ser equilibrado (<=300), veio ${dailyMaxCoins}`)
+  assert.ok(weeklyMaxXp <= 2400, `Orçamento semanal de XP deve ser equilibrado (<=2400), veio ${weeklyMaxXp}`)
+  assert.ok(weeklyMaxCoins <= 980, `Orçamento semanal de moedas deve ser equilibrado (<=980), veio ${weeklyMaxCoins}`)
 
   // Mesma semente gera exatamente a mesma seleção; dias diferentes variam
   const sameDay = selectActiveMissionsForPeriod(PLAY_MISSIONS_CATALOG, {
@@ -633,4 +638,102 @@ test('Conquistas por vez e calibração de nível: sem cascata de massa/abates e
     computeExpectedMissionCount('epic', undefeatedEpic.criteria, emptyCounters({ snakeUndefeatedWinsTotal: 5 }), undefeatedEpic.target_count),
     5
   )
+})
+
+test('Calibração Geo & Tríade: anti-farm, escala de metas e cadeias de conquistas sem cascata', () => {
+  // Partida Geo vazia / só timeouts não é válida
+  assert.equal(
+    isValidCompletedGeoMatch({
+      mode: 'explorador_mundial',
+      total_score: 0,
+      countries_hit: 0,
+      rounds_data: { '0': { timedOut: true, lat: null, lng: null } },
+    }),
+    false
+  )
+  assert.equal(
+    isValidCompletedGeoMatch({
+      mode: 'explorador_mundial',
+      total_score: 12000,
+      countries_hit: 3,
+      rounds_data: { '0': { timedOut: false, lat: -22.9, lng: -43.2 } },
+    }),
+    true
+  )
+
+  // Vitória solo exige Ouro/Platina (88%+), evitando farm fácil
+  assert.equal(
+    isQualifiedGeoWin(
+      { mode: 'explorador_mundial', is_winner: true, total_score: 15000, countries_hit: 3, rounds_data: { '0': { lat: 1, lng: 1 }, '1': { lat: 1, lng: 1 }, '2': { lat: 1, lng: 1 }, '3': { lat: 1, lng: 1 }, '4': { lat: 1, lng: 1 } } },
+      25000
+    ),
+    false
+  )
+  assert.equal(
+    isQualifiedGeoWin(
+      { mode: 'explorador_mundial', is_winner: true, total_score: 22500, countries_hit: 5, rounds_data: { '0': { lat: 1, lng: 1 }, '1': { lat: 1, lng: 1 }, '2': { lat: 1, lng: 1 }, '3': { lat: 1, lng: 1 }, '4': { lat: 1, lng: 1 } } },
+      25000
+    ),
+    true
+  )
+
+  // Desafio Diário aceita >= 72% (18k / 25k) como vitória qualificada
+  assert.equal(
+    isQualifiedGeoWin(
+      { mode: 'desafio_diario', is_winner: true, total_score: 18500, countries_hit: 4 },
+      25000
+    ),
+    true
+  )
+
+  // 1 partida típica de Geo (3 países, 1 cidade, 0 perfect) não completa missões difíceis
+  const afterOneGeoMatch = emptyCounters({
+    geoguessMatchesToday: 1,
+    geoguessCountriesHitToday: 3,
+    geoguessCitiesHitToday: 1,
+    geoguessPerfectToday: 0,
+    geoguessWinsToday: 0,
+  })
+  const completedGeo = PLAY_MISSIONS_CATALOG.filter(m => {
+    if (inferPlayCatalogGameId(m) !== 'geoguess') return false
+    const val = computeExpectedMissionCount(m.type, m.criteria, afterOneGeoMatch, m.target_count) ?? 0
+    return val >= m.target_count
+  })
+  assert.equal(completedGeo.length, 0)
+
+  // Missão da Tríade exige os 3 jogos
+  const triadDaily = PLAY_MISSIONS_CATALOG.find(m => m.id === 'daily-triad-play')
+  assert.equal(
+    computeExpectedMissionCount('daily', triadDaily.criteria, emptyCounters({ soloToday: 10, snakeMatchesToday: 10, geoguessMatchesToday: 0 }), triadDaily.target_count),
+    2
+  )
+  assert.equal(
+    computeExpectedMissionCount('daily', triadDaily.criteria, emptyCounters({ soloToday: 1, snakeMatchesToday: 1, geoguessMatchesToday: 1 }), triadDaily.target_count),
+    3
+  )
+
+  // Escala de dificuldade de metas configurável no Admin
+  assert.equal(getEffectiveMissionTarget(1, 100), 1)
+  assert.equal(getEffectiveMissionTarget(10, 0), 10)
+  assert.equal(getEffectiveMissionTarget(10, 50), 15)
+  assert.equal(getEffectiveMissionTarget(10, -50), 5)
+  assert.equal(getEffectiveMissionTarget(2, -50), 2)
+
+  // Cadeia de medalhas Geo não dispara em cascata
+  const medalChain1 = selectNextUnlockableAchievements(
+    PLAY_ACHIEVEMENTS_CATALOG.filter(a => a.id.startsWith('ach-geo-medals-')),
+    new Set(),
+    {
+      xp: 0, coins: 0, level: 1, streakBest: 0, duelWins: 0, totalCorrect: 0,
+      correctByTheme: {}, distinctThemesCorrect: 0, duelCompletedTotal: 0, duelSoloCompleted: 0,
+      duelChallengeCompleted: 0, duelRealtimeCompleted: 0, missionsCompletedTotal: 0,
+      epicMissionsCompleted: 0, itemsOwnedTotal: 0, itemsPurchasedTotal: 0,
+      hasRareItem: false, hasLegendaryItem: false, avatarCustomized: false, fullAvatarEquipped: false,
+      stickersEquippedCount: 0, earlyBirdCount: 0, nightOwlCount: 0, weekendStudyCount: 0,
+      rankingPosition: null, activeRankedPlayers: 0, unlockedNonSupremeCount: 0,
+      geoguessSilverPlusMedals: 20, geoguessGoldPlusMedals: 20, geoguessPlatinumMedals: 20,
+    },
+    { maxUnlock: 10 }
+  )
+  assert.deepEqual(medalChain1.map(a => a.id), ['ach-geo-medals-silver-5'])
 })

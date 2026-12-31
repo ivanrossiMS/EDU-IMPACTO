@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Bell, Bot, Clock, Eye, Gamepad2, Lock, Minus, Moon, Plus, RotateCcw, Shield, ShieldCheck, Sliders, Sparkles, Swords, Timer, Trophy, Tv, Users, Zap } from 'lucide-react'
+import { Bell, Bot, Clock, Eye, Gamepad2, Globe, Lock, Minus, Moon, Plus, RotateCcw, Shield, ShieldCheck, Sliders, Sparkles, Swords, Timer, Trophy, Tv, Users, Zap } from 'lucide-react'
 import { ALL_PLAY_POWER_IDS, sortPowersByEnergy } from '@/lib/impacto-play/powerConfig'
 import { PASSIVE_POWERS_LIST, type PassivePowerId } from '@/lib/impacto-play/passivePowers'
 import {
@@ -1951,6 +1951,12 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
                 title: 'Duelos 1×1 no IMPACTO - Snake',
                 desc: 'Notifica o aluno desafiado quando um colega cria um Duelo 1×1 exclusivo no Snake.',
                 icon: <Gamepad2 size={16} className="text-emerald-300" />,
+              },
+              {
+                key: 'geoDuelsEnabled',
+                title: 'Duelos 1×1 no Impacto - Geo',
+                desc: 'Notifica o colega convidado quando um Duelo 1×1 é criado no Geo e avisa o host quando ele entra no lobby.',
+                icon: <Globe size={16} className="text-sky-300" />,
               },
               {
                 key: 'missionsAndStreakEnabled',

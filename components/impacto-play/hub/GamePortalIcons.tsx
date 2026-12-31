@@ -454,3 +454,60 @@ export const QuizGameIcon: React.FC<GamePortalIconProps> = ({ size = 'lg', class
     </div>
   )
 }
+
+/**
+ * Ícone animado ultra moderno do Impacto GeoGuess:
+ * Globo orbital holográfico com meridianos girando, continentes luminosos e pin de localização pulsante.
+ */
+export const GeoGuessGameIcon: React.FC<GamePortalIconProps> = ({ size = 'lg', className }) => {
+  const uid = useId().replace(/:/g, '')
+  const globeGradId = `geo-globe-${uid}`
+  const ringGradId = `geo-ring-${uid}`
+  const sizeClass = size === 'md' ? 'w-14 h-14' : 'w-16 h-16'
+
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'play-game-icon-frame relative rounded-2xl overflow-hidden shrink-0 border border-cyan-400/55 bg-gradient-to-br from-[#06213d] via-[#073b4c] to-[#081529] flex items-center justify-center shadow-[0_10px_28px_-6px_rgba(6,182,212,0.58)] group-hover:scale-105 transition-transform duration-300',
+        sizeClass,
+        className
+      )}
+    >
+      <div className="play-quiz-aura pointer-events-none absolute w-11 h-11 rounded-full bg-gradient-to-tr from-cyan-400/45 via-emerald-400/35 to-sky-500/40 blur-md" />
+      <svg viewBox="0 0 64 64" className="relative z-10 w-full h-full" fill="none">
+        <defs>
+          <radialGradient id={globeGradId} cx="35%" cy="32%" r="70%">
+            <stop offset="0%" stopColor="#38bdf8" />
+            <stop offset="55%" stopColor="#0284c7" />
+            <stop offset="100%" stopColor="#082f49" />
+          </radialGradient>
+          <linearGradient id={ringGradId} x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#67e8f9" />
+            <stop offset="50%" stopColor="#34d399" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="#fbbf24" />
+          </linearGradient>
+        </defs>
+        <g className="play-quiz-orbit" style={{ transformOrigin: '32px 32px' }}>
+          <circle cx="32" cy="32" r="24" stroke={`url(#${ringGradId})`} strokeWidth="1.6" strokeDasharray="16 8 6 8" strokeLinecap="round" />
+          <circle cx="32" cy="8" r="2.1" fill="#fde047" />
+        </g>
+        <circle cx="32" cy="32" r="17" fill={`url(#${globeGradId})`} stroke="rgba(186,230,253,0.75)" strokeWidth="1.2" />
+        {/* Stylized continents */}
+        <path d="M23 26c2.5-3 6.5-4.5 9-2.5 1.8 1.5.8 4.2-1 6-1.5 1.5-.8 3.5-2.5 5-2 1.8-5.5 0-6-3-.4-2 .1-4.1.5-5.5Z" fill="#34d399" opacity="0.92" />
+        <path d="M35 22c3-.8 6.8 1 7.8 4 .8 2.5-.8 5.2-3 6.4-1.6.9-3.6-.3-4.3-2-.7-1.7.2-3.5-.8-5.2-.5-.9-.6-2.8.3-3.2Z" fill="#10b981" opacity="0.88" />
+        <path d="M36 36c2-.4 4.5.8 4.8 2.8.3 2-1.8 3.8-3.8 3.2-1.6-.5-2.6-2.3-2.2-4 .2-.9.6-1.8 1.2-2Z" fill="#6ee7b7" opacity="0.88" />
+        {/* Latitude/longitude arcs */}
+        <ellipse cx="32" cy="32" rx="8.5" ry="17" stroke="rgba(224,242,254,0.35)" strokeWidth="0.9" />
+        <line x1="15" y1="32" x2="49" y2="32" stroke="rgba(224,242,254,0.32)" strokeWidth="0.9" />
+        {/* Location Pin */}
+        <g className="play-quiz-bolt" style={{ transformOrigin: '41px 21px' }}>
+          <path d="M41 13c-3.1 0-5.5 2.4-5.5 5.4 0 3.7 5.5 9.1 5.5 9.1s5.5-5.4 5.5-9.1C46.5 15.4 44.1 13 41 13Z" fill="#facc15" stroke="#fffbeb" strokeWidth="1" />
+          <circle cx="41" cy="18.2" r="2" fill="#0f172a" />
+        </g>
+      </svg>
+      <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/20" />
+      <div className="play-icon-sheen pointer-events-none absolute inset-0" />
+    </div>
+  )
+}

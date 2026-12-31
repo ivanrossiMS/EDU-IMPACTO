@@ -30,8 +30,8 @@ export type UnifiedHistoryOutcome =
 
 export interface UnifiedHistoryListItem {
   id: string
-  gameId?: 'quiz' | 'snake'
-  sourceType: 'duel' | 'room' | 'snake'
+  gameId?: 'quiz' | 'snake' | 'geoguess'
+  sourceType: 'duel' | 'room' | 'snake' | 'geoguess'
   mode: UnifiedHistoryMode
   title: string
   theme: PlayTheme
@@ -87,6 +87,54 @@ export interface UnifiedHistoryListItem {
     finalRank: number
     playerName: string
   }
+  geoguessMeta?: {
+    geoMode: string
+    geoModeLabel: string
+    roomId?: string | null
+    isPendingSettlement?: boolean
+    leftEarly?: boolean
+    leftReason?: string | null
+    eliminatedRound?: number | null
+    aliveTotalCount?: number
+    raceRemainingMs?: number | null
+    avgErrorKm: number
+    bestErrorKm: number
+    countriesHit: number
+    perfectGuesses: number
+    finalRank: number
+    totalScore: number
+    durationSeconds: number
+    xpAwarded: number
+    coinsAwarded: number
+    geoXpAwarded: number
+    moments: string[]
+    powersUsed: string[]
+  }
+}
+
+export interface GeoGuessModeStatItem {
+  mode: string
+  label: string
+  matches: number
+  wins: number
+  bestScore: number
+  countriesHit: number
+}
+
+export interface GeoGuessDetailedStats {
+  matchesPlayed: number
+  wins: number
+  losses: number
+  winRatePct: number
+  countriesCount: number
+  monumentsCount: number
+  perfectGuesses: number
+  bestScore: number
+  avgErrorKm: number
+  bestErrorKm: number | null
+  geoXp: number
+  completedContinents: string[]
+  modeBreakdown: GeoGuessModeStatItem[]
 }
 
 export interface SnakeModeStatItem {
@@ -166,7 +214,7 @@ export interface UnifiedPowerStat {
 
 export interface UnifiedTrendPoint {
   id: string
-  sourceType: 'duel' | 'room' | 'snake'
+  sourceType: 'duel' | 'room' | 'snake' | 'geoguess'
   mode: UnifiedHistoryMode
   theme: PlayTheme
   label: string
@@ -811,6 +859,363 @@ export function computeSnakeDetailedStats(
   }
 }
 
+const GEOGUESS_MODE_LABELS: Record<string, string> = {
+  explorador_mundial: 'Explorador Mundial',
+  brasil_explorer: 'Mapa do Brasil',
+  duelo_geografico: 'Duelo Geográfico',
+  world_battle: 'World Battle',
+  sobrevivencia: 'Sobrevivência',
+  corrida_global: 'Corrida Global',
+  // 45 novos desafios temáticos
+  praias_paradisiacas: 'Praias Paradisíacas',
+  ilhas_mundo: 'Ilhas do Mundo',
+  vulcoes: 'Vulcões',
+  montanhas_famosas: 'Montanhas Famosas',
+  cachoeiras: 'Cachoeiras',
+  desertos: 'Desertos',
+  lagos_rios: 'Lagos e Rios',
+  florestas_tropicais: 'Florestas Tropicais',
+  cavernas: 'Cavernas',
+  parques_nacionais: 'Parques Nacionais',
+  geleiras: 'Geleiras',
+  dunas: 'Dunas',
+  maravilhas_naturais: 'Maravilhas Naturais',
+  torres_famosas: 'Torres Famosas',
+  pontes_famosas: 'Pontes Famosas',
+  arranha_ceus: 'Arranha-céus & Maiores Prédios',
+  monumentos_historicos: 'Monumentos Históricos',
+  castelos: 'Castelos',
+  palacios: 'Palácios',
+  catedrais_igrejas: 'Catedrais e Igrejas',
+  templos_religiosos: 'Templos Religiosos',
+  pracas_famosas: 'Praças Famosas',
+  museus: 'Museus',
+  piramides: 'Pirâmides',
+  patrimonios_unesco: 'Patrimônios da UNESCO',
+  maravilhas_mundo: 'Maravilhas do Mundo (Antigas e Novas)',
+  estadios_futebol: 'Estádios de Futebol',
+  estadios_olimpicos: 'Estádios Olímpicos',
+  autodromos_f1: 'Autódromos de Fórmula 1',
+  arenas_esportivas: 'Arenas Esportivas',
+  quadras_tenis: 'Quadras de Tênis Famosas',
+  estadios_copa: 'Estádios de Copa do Mundo',
+  centros_esportivos: 'Centros Esportivos',
+  shoppings: 'Shoppings',
+  parques_diversoes: 'Parques de Diversões',
+  parques_aquaticos: 'Parques Aquáticos',
+  cenarios_filmes: 'Cenários de Filmes',
+  locais_historicos: 'Locais Históricos',
+  universidades_famosas: 'Universidades Famosas',
+  zoologicos: 'Zoológicos',
+  aquarios: 'Aquários',
+  teatros: 'Teatros',
+  restaurantes_iconicos: 'Restaurantes Icônicos',
+  mercados_tradicionais: 'Mercados Tradicionais',
+  acontecimentos_historicos: 'Grandes Acontecimentos Históricos',
+  // Legados preservados para exibição de partidas antigas
+  monumentos_misteriosos: 'Monumentos Misteriosos',
+  capitais_mundo: 'Capitais do Mundo',
+  natureza_selvagem: 'Natureza Selvagem',
+  bandeiras_culturas: 'Bandeiras e Culturas',
+  vista_aerea: 'Vista Aérea',
+  zoom_misterioso: 'Zoom Misterioso',
+  passado_presente: 'Passado e Presente',
+  ilhas_misteriosas: 'Ilhas Misteriosas',
+  expedicao_polar: 'Expedição Polar',
+  cumes_montanhas: 'Cumes & Cordilheiras',
+  desertos_mundo: 'Desertos do Mundo',
+  praias_paraisos: 'Praias & Litorais',
+  florestas_selvas: 'Florestas & Selvas',
+  mundo_noturno: 'Mundo Noturno',
+  visao_fragmentada: 'Visão Fragmentada',
+  cartografo_cego: 'Cartógrafo Cego',
+  sem_fronteiras_pro: 'Planeta Sem Fronteiras',
+  desafio_relampago: 'Desafio Relâmpago 20s',
+  expedicao_cooperativa: 'Expedição Cooperativa',
+  interclasses: 'Interclasses',
+  desafio_diario: 'Desafio Diário',
+}
+
+export function buildGeoGuessMatchHistoryItem(
+  row: any,
+  actorAvatar?: PlayAvatarCompose | null
+): UnifiedHistoryListItem {
+  const gMode = String(row.mode || 'explorador_mundial')
+  const modeLabel = GEOGUESS_MODE_LABELS[gMode] || 'Impacto - Geo'
+  const finalRank = Math.max(1, Number(row.final_rank || (row.is_winner ? 1 : 2)))
+  const isWinner = Boolean(row.is_winner) || finalRank === 1
+  const totalScore = Math.max(0, Number(row.total_score || 0))
+  const avgErrorKm = Math.max(0, Math.round(Number(row.avg_error_km || 0)))
+  const rawBestErr = Number(row.best_error_km)
+  const bestErrorKm =
+    Number.isFinite(rawBestErr) && rawBestErr >= 0 ? Number(rawBestErr.toFixed(3)) : 0
+  const countriesHit = Math.max(0, Number(row.countries_hit || 0))
+  const perfectGuesses = Math.max(0, Number(row.perfect_guesses || 0))
+  const moments = Array.isArray(row.moments) ? row.moments.map(String) : []
+  const powersUsed = Array.isArray(row.powers_used) ? row.powers_used.map(String) : []
+  const created = String(row.joined_at || row.finished_at || new Date().toISOString())
+  const completed = String(row.finished_at || row.joined_at || created)
+
+  const outcome: UnifiedHistoryOutcome = isWinner
+    ? 'victory'
+    : gMode === 'duelo_geografico'
+      ? 'defeat'
+      : 'completed'
+
+  return {
+    id: String(row.id || row.room_id || `geo-${created}`),
+    gameId: 'geoguess',
+    sourceType: 'geoguess',
+    mode: gMode === 'duelo_geografico' ? '1v1' : 'classroom',
+    title: `Impacto - Geo · ${modeLabel}`,
+    theme: 'geografia',
+    difficulty: 'medium',
+    status: 'finished',
+    outcome,
+    createdAt: created,
+    completedAt: completed,
+    totalQuestions: 0,
+    answeredCount: 0,
+    correctCount: countriesHit,
+    accuracyPct: 0,
+    detailedScore: totalScore,
+    avgTimeUsed: 0,
+    maxStreak: 0,
+    powersUsed: [],
+    powersEnabled: true,
+    allowedPowers: [],
+    code: null,
+    turmaNome: String(row.turma || ''),
+    hostName: String(row.player_name || 'Explorador'),
+    participantCount: 1,
+    myRank: finalRank,
+    myTurnDone: true,
+    oppTurnDone: true,
+    isChallenger: true,
+    opponentName: null,
+    opponentScore: null,
+    opponentCorrect: null,
+    opponentAvatar: null,
+    myAvatar: (row.avatar_compose as PlayAvatarCompose) || actorAvatar || null,
+    winners: isWinner
+      ? [
+          {
+            playerId: String(row.player_id || ''),
+            playerName: String(row.player_name || 'Explorador'),
+            detailedScore: totalScore,
+            correctCount: countriesHit,
+            avatarCompose: (row.avatar_compose as PlayAvatarCompose) || actorAvatar || null,
+          },
+        ]
+      : [],
+    isDraw: false,
+    teamSummary: null,
+    hasDetailsAvailable: false,
+    isStaffRoomView: false,
+    avgRoomAccuracy: null,
+    geoguessMeta: {
+      geoMode: gMode,
+      geoModeLabel: modeLabel,
+      roomId: row.room_id ? String(row.room_id) : null,
+      eliminatedRound: row.eliminated_round ?? null,
+      avgErrorKm,
+      bestErrorKm,
+      countriesHit,
+      perfectGuesses,
+      finalRank,
+      totalScore,
+      durationSeconds: Number(row.duration_seconds || 0),
+      xpAwarded: Number(row.xp_awarded || 0),
+      coinsAwarded: Number(row.coins_awarded || 0),
+      geoXpAwarded: Number(row.geo_xp_awarded || 0),
+      moments,
+      powersUsed,
+    },
+  }
+}
+
+export function buildGeoGuessPendingHistoryItem(
+  pending: {
+    id: string
+    code?: string | null
+    mode: string
+    modeName?: string
+    title?: string
+    isSolo?: boolean
+    hasLeft?: boolean
+    leftReason?: string | null
+    myScore?: number
+    myRoundsCompleted?: number
+    myEliminatedRound?: number | null
+    aliveTotalCount?: number
+    raceRemainingMs?: number | null
+    createdAt?: string
+    startedAt?: string | null
+  },
+  actor: { playerId: string; displayName: string; turma?: string },
+  actorAvatar?: PlayAvatarCompose | null
+): UnifiedHistoryListItem {
+  const gMode = String(pending.mode || 'explorador_mundial')
+  const modeLabel = GEOGUESS_MODE_LABELS[gMode] || pending.modeName || 'Impacto - Geo'
+  const created = String(pending.startedAt || pending.createdAt || new Date().toISOString())
+  const totalScore = Math.max(0, Number(pending.myScore || 0))
+  return {
+    id: `geo-pending-${pending.id}`,
+    gameId: 'geoguess',
+    sourceType: 'geoguess',
+    mode: pending.isSolo ? 'solo' : gMode === 'duelo_geografico' ? '1v1' : 'classroom',
+    title: `Impacto - Geo · ${modeLabel}`,
+    theme: 'geografia',
+    difficulty: 'medium',
+    status: 'in_progress',
+    outcome: 'in_progress',
+    createdAt: created,
+    completedAt: null,
+    totalQuestions: 0,
+    answeredCount: Number(pending.myRoundsCompleted || 0),
+    correctCount: 0,
+    accuracyPct: 0,
+    detailedScore: totalScore,
+    avgTimeUsed: 0,
+    maxStreak: 0,
+    powersUsed: [],
+    powersEnabled: true,
+    allowedPowers: [],
+    code: pending.code || null,
+    turmaNome: String(actor.turma || ''),
+    hostName: String(actor.displayName || 'Explorador'),
+    participantCount: Math.max(1, Number(pending.aliveTotalCount || 1)),
+    myRank: null,
+    myTurnDone: Boolean(pending.hasLeft),
+    oppTurnDone: false,
+    isChallenger: true,
+    opponentName: null,
+    opponentScore: null,
+    opponentCorrect: null,
+    opponentAvatar: null,
+    myAvatar: actorAvatar || null,
+    winners: [],
+    isDraw: false,
+    teamSummary: null,
+    hasDetailsAvailable: false,
+    isStaffRoomView: false,
+    avgRoomAccuracy: null,
+    geoguessMeta: {
+      geoMode: gMode,
+      geoModeLabel: modeLabel,
+      roomId: pending.id,
+      isPendingSettlement: true,
+      leftEarly: Boolean(pending.hasLeft),
+      leftReason: pending.leftReason || null,
+      eliminatedRound: pending.myEliminatedRound ?? null,
+      aliveTotalCount: Number(pending.aliveTotalCount || 0),
+      raceRemainingMs: pending.raceRemainingMs ?? null,
+      avgErrorKm: 0,
+      bestErrorKm: 0,
+      countriesHit: 0,
+      perfectGuesses: 0,
+      finalRank: 1,
+      totalScore,
+      durationSeconds: 0,
+      xpAwarded: 0,
+      coinsAwarded: 0,
+      geoXpAwarded: 0,
+      moments: [],
+      powersUsed: [],
+    },
+  }
+}
+
+export function computeGeoGuessDetailedStats(
+  geoItems: UnifiedHistoryListItem[],
+  snapshot?: {
+    matchesPlayed?: number
+    wins?: number
+    losses?: number
+    bestScore?: number
+    extraStats?: Record<string, any>
+  } | null
+): GeoGuessDetailedStats {
+  const modeMap = new Map<string, GeoGuessModeStatItem>()
+  let itemWins = 0
+  let bestScoreFromItems = 0
+  let sumErr = 0
+  let bestErrFromItems: number | null = null
+  let sumCountries = 0
+  let sumPerfects = 0
+
+  let completedCount = 0
+  for (const item of geoItems) {
+    if (item.outcome === 'in_progress') continue
+    const m = item.geoguessMeta
+    if (!m) continue
+    completedCount += 1
+    const won = item.outcome === 'victory' || m.finalRank === 1
+    if (won) itemWins += 1
+    if (m.totalScore > bestScoreFromItems) bestScoreFromItems = m.totalScore
+    sumErr += m.avgErrorKm
+    const hasValidBestErr = m.bestErrorKm > 0 || m.perfectGuesses > 0 || m.totalScore > 0
+    if (hasValidBestErr && (bestErrFromItems === null || m.bestErrorKm < bestErrFromItems)) {
+      bestErrFromItems = m.bestErrorKm
+    }
+    sumCountries += m.countriesHit
+    sumPerfects += m.perfectGuesses
+
+    const ex = modeMap.get(m.geoMode) || {
+      mode: m.geoMode,
+      label: m.geoModeLabel,
+      matches: 0,
+      wins: 0,
+      bestScore: 0,
+      countriesHit: 0,
+    }
+    ex.matches += 1
+    if (won) ex.wins += 1
+    if (m.totalScore > ex.bestScore) ex.bestScore = m.totalScore
+    ex.countriesHit += m.countriesHit
+    modeMap.set(m.geoMode, ex)
+  }
+
+  const matchesPlayed = Math.max(completedCount, Number(snapshot?.matchesPlayed || 0))
+  const wins = Math.max(itemWins, Number(snapshot?.wins || 0))
+  const losses = Math.max(0, matchesPlayed - wins, Number(snapshot?.losses || 0))
+  const winRatePct = matchesPlayed > 0 ? Math.round((wins / matchesPlayed) * 100) : 0
+  const extra = snapshot?.extraStats || {}
+  const avgErrorKm =
+    completedCount > 0
+      ? Math.round(sumErr / completedCount)
+      : Number(extra.avgErrorKm || 0)
+  const hasValidExtraBestErr =
+    typeof extra.bestErrorKm === 'number' &&
+    extra.bestErrorKm >= 0 &&
+    (extra.bestErrorKm > 0 ||
+      Number(extra.perfectGuesses || 0) > 0 ||
+      (bestErrFromItems !== null && bestErrFromItems === 0))
+  const bestErrorKm = hasValidExtraBestErr
+    ? bestErrFromItems === null
+      ? extra.bestErrorKm
+      : Math.min(bestErrFromItems, extra.bestErrorKm)
+    : bestErrFromItems
+
+  return {
+    matchesPlayed,
+    wins,
+    losses,
+    winRatePct,
+    countriesCount: Math.max(sumCountries > 0 ? 1 : 0, Number(extra.countriesCount || 0)),
+    monumentsCount: Number(extra.monumentsCount || 0),
+    perfectGuesses: Math.max(sumPerfects, Number(extra.perfectGuesses || 0)),
+    bestScore: Math.max(bestScoreFromItems, Number(snapshot?.bestScore || 0)),
+    avgErrorKm,
+    bestErrorKm,
+    geoXp: Number(extra.geoXp || 0),
+    completedContinents: Array.isArray(extra.completedContinents) ? extra.completedContinents : [],
+    modeBreakdown: Array.from(modeMap.values()).sort(
+      (a, b) => b.matches - a.matches || b.bestScore - a.bestScore
+    ),
+  }
+}
+
 export function computeUnifiedHistoryStats(items: UnifiedHistoryListItem[]): UnifiedHistoryStats {
   const modes: UnifiedHistoryMode[] = ['solo', 'challenge', '1v1', '2v2', 'classroom']
   const modeBreakdown = {} as Record<UnifiedHistoryMode, UnifiedModeStat>
@@ -848,7 +1253,7 @@ export function computeUnifiedHistoryStats(items: UnifiedHistoryListItem[]): Uni
   let timeCount = 0
 
   for (const item of items) {
-    if (item.gameId === 'snake') continue
+    if (item.gameId === 'snake' || item.gameId === 'geoguess') continue
     const mb = modeBreakdown[item.mode]
     mb.count += 1
     if (item.outcome === 'in_progress') {
@@ -963,7 +1368,7 @@ export function computeUnifiedHistoryStats(items: UnifiedHistoryListItem[]): Uni
       date: i.completedAt || i.createdAt,
     }))
 
-  const quizMatchesCount = items.filter(i => i.gameId !== 'snake').length
+  const quizMatchesCount = items.filter(i => i.gameId !== 'snake' && i.gameId !== 'geoguess').length
 
   return {
     totalMatches: quizMatchesCount,

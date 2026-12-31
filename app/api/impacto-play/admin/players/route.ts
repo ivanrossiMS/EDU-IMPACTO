@@ -318,6 +318,9 @@ export async function POST(request: Request) {
             `snake_player_stats_${playerId}`,
             `quiz_player_stats_${playerId}`,
             `snake_cosmetics_${playerId}`,
+            `geoguess_player_stats_${playerId}`,
+            `geoguess_passport_${playerId}`,
+            `geoguess_cosmetics_${playerId}`,
           ])
           .then(() => undefined, () => undefined),
         sb
