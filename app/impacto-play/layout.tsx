@@ -200,7 +200,7 @@ function ImpactoPlayLayoutRoot({ children }: { children: React.ReactNode }) {
     <DataProvider enabled={shouldLoadErpData}>
       <ImpactoPlayLayoutInner
         hideSidebar={Boolean(isImmersiveMatch)}
-        isFullBleedCanvas={Boolean(isSnakeCanvasMatch)}
+        isFullBleedCanvas={Boolean(isSnakeCanvasMatch || isGeoGuessMatch)}
         isFamilyContext={playCtx.isFamily}
         activeAlunoId={playCtx.activeAlunoId}
         mirrorMode={playCtx.mirrorMode}
@@ -373,9 +373,11 @@ function ImpactoPlayLayoutInner({
       <main
         ref={mainScrollRef}
         className={
-          hideSidebar
-            ? 'w-full'
-            : 'play-main-scroll flex-1 h-[100dvh] overflow-y-auto overflow-x-hidden no-scrollbar'
+          isFullBleedCanvas
+            ? 'w-full h-[100dvh] overflow-hidden'
+            : hideSidebar
+              ? 'w-full'
+              : 'play-main-scroll flex-1 h-[100dvh] overflow-y-auto overflow-x-hidden no-scrollbar'
         }
         style={
           hideSidebar
@@ -396,9 +398,11 @@ function ImpactoPlayLayoutInner({
         )}
         <div
           className={
-            hideSidebar
-              ? 'w-full'
-              : 'play-main-inner max-w-7xl mx-auto px-3 pb-4 sm:p-6 lg:p-8'
+            isFullBleedCanvas
+              ? 'w-full h-full'
+              : hideSidebar
+                ? 'w-full'
+                : 'play-main-inner max-w-7xl mx-auto px-3 pb-4 sm:p-6 lg:p-8'
           }
         >
           <Suspense fallback={null}>

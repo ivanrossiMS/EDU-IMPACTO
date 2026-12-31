@@ -242,7 +242,7 @@ export const GeoTopCompass = React.memo(
           <div
             ref={containerRef}
             data-north-aligned="false"
-            className="geo-compass-glass relative w-[min(284px,80vw)] sm:w-[372px] md:w-[430px] h-[34px] rounded-2xl bg-slate-950/76 border border-white/15 backdrop-blur-xl shadow-[0_12px_34px_rgba(2,6,23,0.68),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden"
+            className="geo-compass-glass relative w-[min(272px,78vw)] sm:w-[372px] md:w-[430px] h-[30px] sm:h-[34px] rounded-2xl bg-slate-950/76 border border-white/15 backdrop-blur-xl shadow-[0_12px_34px_rgba(2,6,23,0.68),inset_0_1px_0_rgba(255,255,255,0.14)] overflow-hidden"
           >
             {/* Top horizon micro-bar */}
             <div
@@ -365,7 +365,7 @@ export const GeoTopCompass = React.memo(
           {/* Coupled live digital degree readout pill */}
           <span
             ref={readoutRef}
-            className="geo-compass-readout -mt-1.5 relative z-10 px-2.5 py-[2px] rounded-full bg-slate-950/92 border border-cyan-400/35 text-[10px] font-mono font-black tracking-wider tabular-nums text-cyan-100 shadow-lg transition-colors group-hover:border-cyan-300/70 group-hover:text-white"
+            className="geo-compass-readout -mt-1 relative z-10 px-2 sm:px-2.5 py-[1.5px] sm:py-[2px] rounded-full bg-slate-950/92 border border-cyan-400/35 text-[9.5px] sm:text-[10px] font-mono font-black tracking-wider tabular-nums text-cyan-100 shadow-lg transition-colors group-hover:border-cyan-300/70 group-hover:text-white"
           >
             {`${String(Math.round(normalizeDeg(initialHeadingDeg)) % 360).padStart(3, '0')}° ${cardinal8Pt(initialHeadingDeg)}`}
           </span>

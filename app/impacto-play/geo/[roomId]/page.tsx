@@ -170,6 +170,63 @@ function formatClockMMSS(totalSec: number): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
 }
 
+const GeoLiveClockDial: React.FC<{
+  tone: 'cyan' | 'sky' | 'amber' | 'rose'
+  paused?: boolean
+  urgent?: boolean
+}> = React.memo(({ tone, paused = false, urgent = false }) => {
+  const stroke =
+    tone === 'rose'
+      ? '#fda4af'
+      : tone === 'amber'
+        ? '#fcd34d'
+        : tone === 'sky'
+          ? '#7dd3fc'
+          : '#67e8f9'
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="w-[17px] h-[17px] sm:w-[19px] sm:h-[19px] shrink-0"
+    >
+      <circle cx="12" cy="12" r="9.5" stroke={stroke} strokeOpacity="0.28" strokeWidth="1.8" />
+      <circle
+        cx="12"
+        cy="12"
+        r="9.5"
+        stroke={stroke}
+        strokeWidth="1.8"
+        strokeDasharray="16 44"
+        strokeLinecap="round"
+        className="geo-clock-hand"
+        data-paused={paused ? 'true' : 'false'}
+        data-urgent={urgent ? 'true' : 'false'}
+      />
+      <line x1="12" y1="2.8" x2="12" y2="5.2" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" />
+      <line x1="12" y1="18.8" x2="12" y2="21.2" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeOpacity="0.55" />
+      <line x1="2.8" y1="12" x2="5.2" y2="12" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeOpacity="0.55" />
+      <line x1="18.8" y1="12" x2="21.2" y2="12" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeOpacity="0.55" />
+      <line
+        x1="12"
+        y1="12"
+        x2="12"
+        y2="6.2"
+        stroke={stroke}
+        strokeWidth="2"
+        strokeLinecap="round"
+        className="geo-clock-hand"
+        data-paused={paused ? 'true' : 'false'}
+        data-urgent={urgent ? 'true' : 'false'}
+      />
+      <circle cx="12" cy="12" r="1.8" fill={stroke} />
+    </svg>
+  )
+})
+GeoLiveClockDial.displayName = 'GeoLiveClockDial'
+
 const PREBOOT_TTL_MS = 20_000
 type PrebootEntry = {
   ts: number
@@ -5242,20 +5299,22 @@ function GeoGuessArenaInner() {
 
   if (isGuardianReadOnly) {
     return (
-      <GeoFamilyRoomView
-        room={room}
-        summary={matchSummary || room?.finishedSummary || null}
-        studentPlayerId={effectiveMyPlayerId}
-        studentDisplayName={myDisplayName}
-        errorMsg={errorMsg}
-        withPlayContext={withPlayContext}
-      />
+      <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0">
+        <GeoFamilyRoomView
+          room={room}
+          summary={matchSummary || room?.finishedSummary || null}
+          studentPlayerId={effectiveMyPlayerId}
+          studentDisplayName={myDisplayName}
+          errorMsg={errorMsg}
+          withPlayContext={withPlayContext}
+        />
+      </div>
     )
   }
 
   if (errorMsg || !room) {
     return (
-      <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 p-6 text-center bg-slate-950">
+      <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center gap-4 p-6 pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] text-center bg-slate-950">
         <div className="text-5xl">🧭</div>
         <h1 className="text-2xl font-black text-white">{errorMsg || 'Sala indisponível'}</h1>
         <button
@@ -5271,7 +5330,7 @@ function GeoGuessArenaInner() {
 
   if (showPodium && matchSummary) {
     return (
-      <>
+      <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0">
         <GeoSurvivalVictoryCinematic
           data={survivalVictoryFx}
           onDone={dismissSurvivalVictory}
@@ -5313,32 +5372,34 @@ function GeoGuessArenaInner() {
             }}
           />
         )}
-      </>
+      </div>
     )
   }
 
   // WAITING LOBBY SCREEN (multiplayer rooms)
   if (room.status === 'waiting') {
     return (
-      <GeoWaitingLobby
-        room={room}
-        myPlayerId={effectiveMyPlayerId}
-        onlineMembers={onlineMembers}
-        spectators={connectedSpectators}
-        isSpectator={isSpectator}
-        starting={startingMatch}
-        leaving={leavingRoom}
-        movingPlayerId={movingTeamPlayerId}
-        shufflingTeams={shufflingTeams}
-        onStart={() => void handleStartWaitingRoom()}
-        onLeave={() => void handleLeaveRoom('leave')}
-        onCloseRoom={() => void handleLeaveRoom('close')}
-        onSelectTeam={team => void handleSelectTeam(team)}
-        onMoveParticipantTeam={(targetPlayerId, team, swapWithPlayerId) =>
-          void handleMoveParticipantTeam(targetPlayerId, team, swapWithPlayerId)
-        }
-        onShuffleTeams={() => void handleShuffleTeams()}
-      />
+      <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0">
+        <GeoWaitingLobby
+          room={room}
+          myPlayerId={effectiveMyPlayerId}
+          onlineMembers={onlineMembers}
+          spectators={connectedSpectators}
+          isSpectator={isSpectator}
+          starting={startingMatch}
+          leaving={leavingRoom}
+          movingPlayerId={movingTeamPlayerId}
+          shufflingTeams={shufflingTeams}
+          onStart={() => void handleStartWaitingRoom()}
+          onLeave={() => void handleLeaveRoom('leave')}
+          onCloseRoom={() => void handleLeaveRoom('close')}
+          onSelectTeam={team => void handleSelectTeam(team)}
+          onMoveParticipantTeam={(targetPlayerId, team, swapWithPlayerId) =>
+            void handleMoveParticipantTeam(targetPlayerId, team, swapWithPlayerId)
+          }
+          onShuffleTeams={() => void handleShuffleTeams()}
+        />
+      </div>
     )
   }
 
@@ -5487,38 +5548,40 @@ function GeoGuessArenaInner() {
       />
 
       {isWaitingForFinalResults ? (
-        <GeoMatchWaitingScreen
-          mode={room.mode === 'corrida_global' ? 'corrida_global' : 'sobrevivencia'}
-          room={room}
-          myPlayerId={effectiveMyPlayerId}
-          myScore={myScore}
-          hasLeftMatch={hasLeftMatch}
-          isStaffSpectator={isStaffSpectator}
-          leavingRoom={leavingRoom}
-          finalizingResults={finalizingResults}
-          isBotOnlyRemaining={Boolean(room.survivalBotAutoplay)}
-          fastForwardingBots={fastForwardingBots}
-          lastEliminatedBanner={room.survivalLastEliminated || null}
-          activeHumansCount={activeLivingHumansCount}
-          onEnterLiveSpectate={
-            !isGuardianReadOnly && activeLivingHumansCount > 0
-              ? () => setWantsLiveSpectateFromWait(true)
-              : undefined
-          }
-          onFastForwardBots={
-            room.mode === 'sobrevivencia' && room.survivalBotAutoplay
-              ? () => void handleFastForwardSurvivalBots()
-              : undefined
-          }
-          onBackToLobby={() => {
-            explicitlyLeftRef.current = true
-            router.push(withPlayContext('/impacto-play/geo'))
-          }}
-          onLeaveMatch={() => void handleLeaveRoom('leave')}
-          onCloseRoom={isStaffSpectator ? () => void handleLeaveRoom('close') : undefined}
-        />
+        <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0">
+          <GeoMatchWaitingScreen
+            mode={room.mode === 'corrida_global' ? 'corrida_global' : 'sobrevivencia'}
+            room={room}
+            myPlayerId={effectiveMyPlayerId}
+            myScore={myScore}
+            hasLeftMatch={hasLeftMatch}
+            isStaffSpectator={isStaffSpectator}
+            leavingRoom={leavingRoom}
+            finalizingResults={finalizingResults}
+            isBotOnlyRemaining={Boolean(room.survivalBotAutoplay)}
+            fastForwardingBots={fastForwardingBots}
+            lastEliminatedBanner={room.survivalLastEliminated || null}
+            activeHumansCount={activeLivingHumansCount}
+            onEnterLiveSpectate={
+              !isGuardianReadOnly && activeLivingHumansCount > 0
+                ? () => setWantsLiveSpectateFromWait(true)
+                : undefined
+            }
+            onFastForwardBots={
+              room.mode === 'sobrevivencia' && room.survivalBotAutoplay
+                ? () => void handleFastForwardSurvivalBots()
+                : undefined
+            }
+            onBackToLobby={() => {
+              explicitlyLeftRef.current = true
+              router.push(withPlayContext('/impacto-play/geo'))
+            }}
+            onLeaveMatch={() => void handleLeaveRoom('leave')}
+            onCloseRoom={isStaffSpectator ? () => void handleLeaveRoom('close') : undefined}
+          />
+        </div>
       ) : reveal ? (
-        <>
+        <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0">
           <GeoRoundResultStage
             room={room}
             rc={rc}
@@ -5603,10 +5666,10 @@ function GeoGuessArenaInner() {
               </div>
             </div>
           )}
-        </>
+        </div>
       ) : room.status === 'finished' ? (
         room.closedBeforeStart ? (
-          <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 p-6 text-center bg-slate-950">
+          <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center gap-4 p-6 pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] text-center bg-slate-950">
             <div className="text-5xl">🚪</div>
             <h1 className="text-2xl font-black text-white">Sala encerrada antes do início</h1>
             <p className="text-sm text-slate-400 max-w-md">
@@ -5624,7 +5687,7 @@ function GeoGuessArenaInner() {
             </button>
           </div>
         ) : room.closedWithoutRounds ? (
-          <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 p-6 text-center bg-slate-950">
+          <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center gap-4 p-6 pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] text-center bg-slate-950">
             <div className="text-5xl">🧭</div>
             <h1 className="text-2xl font-black text-white">Partida encerrada sem rodadas concluídas</h1>
             <p className="text-sm text-slate-400 max-w-md">
@@ -5652,7 +5715,7 @@ function GeoGuessArenaInner() {
             </div>
           </div>
         ) : matchSummary || room.finishedSummary ? (
-          <>
+          <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0">
             <GeoPodiumCeremony
               roomId={room.id}
               mapProvider={mapProvider}
@@ -5692,25 +5755,27 @@ function GeoGuessArenaInner() {
                 }}
               />
             )}
-          </>
+          </div>
         ) : finalizingResults && (room.mode === 'corrida_global' || room.mode === 'sobrevivencia') ? (
-          <GeoMatchWaitingScreen
-            mode={room.mode === 'corrida_global' ? 'corrida_global' : 'sobrevivencia'}
-            room={room}
-            myPlayerId={effectiveMyPlayerId}
-            myScore={myScore}
-            hasLeftMatch={hasLeftMatch}
-            isStaffSpectator={isStaffSpectator}
-            leavingRoom={leavingRoom}
-            finalizingResults
-            onBackToLobby={() => {
-              explicitlyLeftRef.current = true
-              router.push(withPlayContext('/impacto-play/geo'))
-            }}
-            onLeaveMatch={() => void handleLeaveRoom('leave')}
-          />
+          <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0">
+            <GeoMatchWaitingScreen
+              mode={room.mode === 'corrida_global' ? 'corrida_global' : 'sobrevivencia'}
+              room={room}
+              myPlayerId={effectiveMyPlayerId}
+              myScore={myScore}
+              hasLeftMatch={hasLeftMatch}
+              isStaffSpectator={isStaffSpectator}
+              leavingRoom={leavingRoom}
+              finalizingResults
+              onBackToLobby={() => {
+                explicitlyLeftRef.current = true
+                router.push(withPlayContext('/impacto-play/geo'))
+              }}
+              onLeaveMatch={() => void handleLeaveRoom('leave')}
+            />
+          </div>
         ) : (
-          <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 p-6 text-center bg-slate-950">
+          <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center gap-4 p-6 pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] text-center bg-slate-950">
             <div className="text-5xl">🏁</div>
             <h1 className="text-2xl font-black text-white">Expedição encerrada</h1>
             <p className="text-sm text-slate-400 max-w-md">
@@ -5736,7 +5801,7 @@ function GeoGuessArenaInner() {
           </div>
         )
       ) : !rc ? (
-        <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 p-6 text-center bg-slate-950">
+        <div className="h-[100dvh] w-full overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center gap-4 p-6 pt-[max(52px,calc(env(safe-area-inset-top,0px)+12px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] text-center bg-slate-950">
           <div className="text-5xl">🛰️</div>
           <h1 className="text-2xl font-black text-white">Não foi possível carregar o cenário desta rodada</h1>
           <p className="text-sm text-slate-400 max-w-md">
@@ -5760,7 +5825,7 @@ function GeoGuessArenaInner() {
           </div>
         </div>
       ) : (
-        <div className="relative h-[100dvh] w-full overflow-hidden bg-slate-950">
+        <div className="geo-match-stage fixed inset-0 h-[100dvh] w-full overflow-hidden bg-slate-950">
 
       {/* 1. FULLSCREEN REAL DESTINATION PHOTO OR 360° STREET VIEW */}
       {rc && rc.isPanorama360 && !rc.isHistoricalMode && !rc.isMysteryZoom ? (
@@ -5798,7 +5863,11 @@ function GeoGuessArenaInner() {
           onSyncMissingRemoteNode={nodeId => void handleExpandStreetGraph(nodeId)}
           hideTopBadge
           sunAzimuthDeg={activeSunAzimuthDeg}
-          compassTopClass={room.mode === 'corrida_global' ? 'top-[72px] sm:top-[76px]' : 'top-[62px] sm:top-[68px]'}
+          compassTopClass={
+            room.mode === 'corrida_global'
+              ? 'top-[calc(var(--geo-hud-top)+62px)] sm:top-[82px]'
+              : 'top-[calc(var(--geo-hud-top)+54px)] sm:top-[70px]'
+          }
           clockPausedLabel={
             room.mode === 'corrida_global'
               ? submitting
@@ -5873,19 +5942,25 @@ function GeoGuessArenaInner() {
         onDismiss={handleDismissMoveRuleNotice}
       />
 
+      {/* Mobile-only top status bar scrim (keeps clock/5G/battery crisp over bright sky panoramas) */}
+      <div
+        aria-hidden="true"
+        className="sm:hidden pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--geo-hud-top)+10px)] bg-gradient-to-b from-slate-950/85 via-slate-950/45 to-transparent"
+      />
+
       {/* 2. TOP FLOATING HUD */}
       <header
-        style={{ top: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
+        style={{ top: 'var(--geo-hud-top)' }}
         className="absolute inset-x-2.5 sm:inset-x-3 z-20 flex flex-col gap-2 pointer-events-none"
       >
-        {/* Main 3-Zone Top Bar (timer inline on mobile to prevent overlap, centered on sm+) */}
-        <div className="relative flex items-center sm:items-start justify-between gap-1.5 sm:gap-2">
+        {/* Main 3-Zone Top Bar (clock truly centered on all viewports directly over compass caret) */}
+        <div className="relative min-h-[44px] sm:min-h-[48px] flex items-center sm:items-start justify-between gap-1 sm:gap-2">
           {/* Top-Left: Exit + Mode + Verification */}
-          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0 sm:max-w-[38vw]">
+          <div className="flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0 sm:max-w-[38vw]">
             <button
               type="button"
               onClick={handleRequestExit}
-              className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 text-white flex items-center justify-center shadow-xl backdrop-blur-md cursor-pointer shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 text-white flex items-center justify-center shadow-xl backdrop-blur-md cursor-pointer shrink-0"
               aria-label="Voltar ao lobby"
             >
               <ArrowLeft size={16} />
@@ -5953,12 +6028,20 @@ function GeoGuessArenaInner() {
             )}
           </div>
 
-          {/* Top-Center: Iconic GeoGuessr Countdown Pill (inline on mobile, centered on sm+) */}
-          <div className="pointer-events-auto sm:absolute sm:left-1/2 sm:-translate-x-1/2 sm:top-0 flex flex-col items-center gap-1 shrink-0">
+          {/* Top-Center: True-Centered Ultra-Modern Animated Chronometer Capsule */}
+          <div className="pointer-events-auto absolute left-1/2 -translate-x-1/2 top-0 z-10 flex flex-col items-center gap-1 shrink-0">
           {room.mode === 'corrida_global' ? (() => {
-            const isRaceUrgent = !isRaceClockPausedForUi && (raceRemainingSec ?? 99) <= 20
+            const raceSecVal = raceRemainingSec ?? Number(room.raceTotalTimeSec || 180)
+            const racePct = Math.max(
+              0,
+              Math.min(100, Math.round((raceSecVal / Math.max(1, Number(room.raceTotalTimeSec || 180))) * 100))
+            )
+            const isRaceUrgent = !isRaceClockPausedForUi && raceSecVal <= 20
+            const isRaceWarn = !isRaceClockPausedForUi && !isRaceUrgent && raceSecVal <= 45
+            const stateKey = isRaceClockPausedForUi ? 'paused' : isRaceUrgent ? 'urgent' : isRaceWarn ? 'warning' : 'normal'
             return (
               <div
+                data-state={stateKey}
                 title={
                   isRaceClockPausedForUi
                     ? submitting
@@ -5966,68 +6049,74 @@ function GeoGuessArenaInner() {
                       : 'Relógio pausado até carregar o cenário'
                     : undefined
                 }
-                className={`min-w-[104px] sm:min-w-[168px] rounded-2xl border backdrop-blur-md shadow-2xl overflow-hidden ${
+                className={`geo-clock-capsule min-w-[116px] sm:min-w-[182px] rounded-2xl border backdrop-blur-xl overflow-hidden transition-colors duration-300 ${
                   isRaceClockPausedForUi
                     ? 'bg-slate-950/90 border-amber-400/55'
                     : isRaceUrgent
-                      ? 'bg-rose-950/92 border-rose-400/75 animate-pulse'
-                      : 'bg-slate-950/88 border-sky-400/50'
+                      ? 'bg-gradient-to-b from-rose-950/95 via-slate-950/95 to-rose-950/90 border-rose-400/80'
+                      : isRaceWarn
+                        ? 'bg-gradient-to-b from-amber-950/80 via-slate-950/92 to-slate-950/95 border-amber-400/60'
+                        : 'bg-gradient-to-b from-slate-900/92 via-slate-950/90 to-sky-950/85 border-sky-400/55'
                 }`}
               >
-                <div className="px-2.5 sm:px-4 py-1 flex flex-col items-center">
+                <div className="px-3 sm:px-4 pt-1 pb-1.5 flex flex-col items-center">
                   <span
-                    className={`text-[7px] sm:text-[8px] font-black uppercase tracking-[0.16em] sm:tracking-[0.2em] leading-none ${
+                    className={`text-[7px] sm:text-[8px] font-black uppercase tracking-[0.18em] sm:tracking-[0.22em] leading-none ${
                       isRaceClockPausedForUi
                         ? 'text-amber-300'
                         : isRaceUrgent
                           ? 'text-rose-300'
-                          : 'text-sky-300'
+                          : isRaceWarn
+                            ? 'text-amber-300'
+                            : 'text-sky-300'
                     }`}
                   >
                     {isRaceClockPausedForUi ? 'Tempo Pausado' : 'Tempo Total'}
                   </span>
-                  <div className="flex items-center justify-center gap-1 sm:gap-1.5 mt-0.5">
+                  <div className="flex items-center justify-center gap-1.5 sm:gap-2 mt-0.5">
                     {isRaceClockPausedForUi ? (
-                      <Pause size={13} className="text-amber-300" />
+                      <Pause size={14} className="text-amber-300 shrink-0" />
                     ) : (
-                      <Clock size={13} className={isRaceUrgent ? 'text-rose-300' : 'text-sky-300'} />
+                      <GeoLiveClockDial
+                        tone={isRaceUrgent ? 'rose' : isRaceWarn ? 'amber' : 'sky'}
+                        urgent={isRaceUrgent}
+                      />
                     )}
                     <span
-                      className={`text-base sm:text-xl font-black font-mono tabular-nums leading-none ${
+                      key={isRaceUrgent ? Math.ceil(raceSecVal) : 'race-steady'}
+                      className={`text-lg sm:text-2xl font-black font-mono tabular-nums leading-none tracking-tight ${
+                        isRaceUrgent ? 'geo-clock-digit-tick text-rose-100 drop-shadow-[0_0_12px_rgba(244,63,94,0.8)]' :
                         isRaceClockPausedForUi
                           ? 'text-amber-100'
-                          : isRaceUrgent
-                            ? 'text-rose-200'
-                            : 'text-white'
+                          : isRaceWarn
+                            ? 'text-amber-100'
+                            : 'text-white drop-shadow-[0_0_10px_rgba(56,189,248,0.4)]'
                       }`}
                     >
-                      {formatClockMMSS(raceRemainingSec ?? Number(room.raceTotalTimeSec || 180))}
+                      {formatClockMMSS(raceSecVal)}
                     </span>
                   </div>
                 </div>
-                <div className="h-1 bg-white/10 w-full">
+                <div className="h-1.5 bg-white/10 w-full relative overflow-hidden">
                   <div
-                    className={`h-full transition-all duration-200 ${
+                    className={`geo-clock-bar-sheen h-full transition-all duration-300 relative ${
                       isRaceClockPausedForUi
-                        ? 'bg-amber-400/80'
+                        ? 'bg-gradient-to-r from-amber-500/80 to-amber-300/90'
                         : isRaceUrgent
-                          ? 'bg-rose-400'
-                          : 'bg-gradient-to-r from-sky-400 to-emerald-400'
+                          ? 'bg-gradient-to-r from-rose-600 via-rose-400 to-orange-300 shadow-[0_0_12px_rgba(244,63,94,0.85)]'
+                          : isRaceWarn
+                            ? 'bg-gradient-to-r from-amber-500 to-yellow-300'
+                            : 'bg-gradient-to-r from-sky-500 via-cyan-400 to-emerald-400 shadow-[0_0_12px_rgba(34,211,238,0.75)]'
                     }`}
-                    style={{
-                      width: `${Math.max(
-                        0,
-                        Math.min(
-                          100,
-                          Math.round(
-                            ((raceRemainingSec ?? Number(room.raceTotalTimeSec || 180)) /
-                              Math.max(1, Number(room.raceTotalTimeSec || 180))) *
-                              100
-                          )
-                        )
-                      )}%`,
-                    }}
-                  />
+                    style={{ width: `${racePct}%` }}
+                  >
+                    {!isRaceClockPausedForUi && racePct > 4 && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                      />
+                    )}
+                  </div>
                 </div>
               </div>
             )
@@ -6038,62 +6127,78 @@ function GeoGuessArenaInner() {
                   : remainingSec)
               : remainingSec
             const isTimerPausedUI = !isPostGuessSpectating && (!isRoundClockActive || submitting)
+            const isUrgent = !isTimerPausedUI && displayRemSec <= 10
+            const isWarn = !isTimerPausedUI && !isUrgent && displayRemSec <= 20
+            const pct = isTimerPausedUI
+              ? 100
+              : Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    Math.round(
+                      (displayRemSec / Math.max(1, Number(room.roundDurationSec || 60) + extraSeconds)) * 100
+                    )
+                  )
+                )
+            const stateKey = isTimerPausedUI ? 'paused' : isUrgent ? 'urgent' : isWarn ? 'warning' : 'normal'
             return (
             <div
+              data-state={stateKey}
               title={isTimerPausedUI ? 'Aguardando carregar cenário para iniciar o relógio' : undefined}
-              className={`min-w-[88px] sm:min-w-[138px] rounded-2xl border backdrop-blur-md shadow-2xl overflow-hidden ${
+              className={`geo-clock-capsule min-w-[108px] sm:min-w-[160px] rounded-2xl border backdrop-blur-xl overflow-hidden transition-colors duration-300 ${
                 isTimerPausedUI
-                  ? 'bg-slate-950/85 border-cyan-400/35'
-                  : displayRemSec <= 10
-                    ? 'bg-rose-950/90 border-rose-400/70 animate-pulse'
-                    : 'bg-slate-950/85 border-white/20'
+                  ? 'bg-slate-950/88 border-cyan-400/45'
+                  : isUrgent
+                    ? 'bg-gradient-to-b from-rose-950/95 via-slate-950/95 to-rose-950/90 border-rose-400/80'
+                    : isWarn
+                      ? 'bg-gradient-to-b from-amber-950/80 via-slate-950/92 to-slate-950/95 border-amber-400/60'
+                      : 'bg-gradient-to-b from-slate-900/92 via-slate-950/90 to-cyan-950/75 border-cyan-400/45'
               }`}
             >
-              <div className="px-2.5 sm:px-4 py-1.5 flex items-center justify-center gap-1 sm:gap-1.5">
+              <div className="px-3 sm:px-4 py-1.5 sm:py-2 flex items-center justify-center gap-1.5 sm:gap-2">
                 {isTimerPausedUI ? (
-                  <Loader2 size={13} className="animate-spin text-cyan-300" />
+                  <Loader2 size={15} className="animate-spin text-cyan-300 shrink-0" />
                 ) : (
-                  <Clock size={13} className={displayRemSec <= 10 ? 'text-rose-300' : 'text-cyan-300'} />
+                  <GeoLiveClockDial
+                    tone={isUrgent ? 'rose' : isWarn ? 'amber' : 'cyan'}
+                    urgent={isUrgent}
+                  />
                 )}
                 <span
-                  className={`text-base sm:text-xl font-black font-mono tabular-nums leading-none ${
-                    isTimerPausedUI
-                      ? 'text-cyan-100'
-                      : displayRemSec <= 10
-                        ? 'text-rose-200'
-                        : 'text-white'
+                  key={isUrgent ? Math.ceil(displayRemSec) : 'std-steady'}
+                  className={`text-lg sm:text-2xl font-black font-mono tabular-nums leading-none tracking-tight ${
+                    isUrgent
+                      ? 'geo-clock-digit-tick text-rose-100 drop-shadow-[0_0_12px_rgba(244,63,94,0.85)]'
+                      : isTimerPausedUI
+                        ? 'text-cyan-100'
+                        : isWarn
+                          ? 'text-amber-100 drop-shadow-[0_0_10px_rgba(251,191,36,0.45)]'
+                          : 'text-white drop-shadow-[0_0_10px_rgba(34,211,238,0.45)]'
                   }`}
                 >
                   {formatClockMMSS(displayRemSec)}
                 </span>
               </div>
-              <div className="h-1 bg-white/10 w-full">
+              <div className="h-1.5 bg-white/10 w-full relative overflow-hidden">
                 <div
-                  className={`h-full transition-all duration-200 ${
+                  className={`geo-clock-bar-sheen h-full transition-all duration-300 relative ${
                     isTimerPausedUI
-                      ? 'bg-cyan-400/70'
-                      : displayRemSec <= 10
-                        ? 'bg-rose-400'
-                        : displayRemSec <= 20
-                          ? 'bg-amber-400'
-                          : 'bg-emerald-400'
+                      ? 'bg-gradient-to-r from-cyan-500/75 to-sky-300/80'
+                      : isUrgent
+                        ? 'bg-gradient-to-r from-rose-600 via-rose-400 to-orange-300 shadow-[0_0_12px_rgba(244,63,94,0.85)]'
+                        : isWarn
+                          ? 'bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 shadow-[0_0_10px_rgba(245,158,11,0.7)]'
+                          : 'bg-gradient-to-r from-cyan-400 via-teal-400 to-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.75)]'
                   }`}
-                  style={{
-                    width: `${
-                      isTimerPausedUI
-                        ? 100
-                        : Math.max(
-                            0,
-                            Math.min(
-                              100,
-                              Math.round(
-                                (displayRemSec / Math.max(1, Number(room.roundDurationSec || 60) + extraSeconds)) * 100
-                              )
-                            )
-                          )
-                    }%`,
-                  }}
-                />
+                  style={{ width: `${pct}%` }}
+                >
+                  {!isTimerPausedUI && pct > 4 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                    />
+                  )}
+                </div>
               </div>
             </div>
             )
@@ -6107,8 +6212,8 @@ function GeoGuessArenaInner() {
           </div>
 
           {/* Top-Right: Iconic GeoGuessr Scoreboard Card + Audio */}
-          <div className="flex items-center sm:items-start gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
-            <div className="rounded-2xl bg-slate-950/85 border border-white/15 backdrop-blur-md shadow-2xl px-2.5 sm:px-4 py-1.5 sm:py-2 flex items-center gap-2 sm:gap-4">
+          <div className="flex items-center sm:items-start gap-1 sm:gap-2 pointer-events-auto shrink-0">
+            <div className="rounded-2xl bg-slate-950/85 border border-white/15 backdrop-blur-md shadow-2xl px-1.5 py-1 sm:px-4 sm:py-2 flex items-center gap-1.5 sm:gap-4">
               {room.unlimitedRounds ? (
                 <div className="hidden md:block text-right">
                   <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">Destinos</div>
@@ -6225,7 +6330,7 @@ function GeoGuessArenaInner() {
                 setGeoMusicMuted(next)
                 if (!next) startGeoMusic('explore', musicTrack)
               }}
-              className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 flex items-center justify-center cursor-pointer backdrop-blur-md shadow-xl shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 flex items-center justify-center cursor-pointer backdrop-blur-md shadow-xl shrink-0"
               aria-label={musicTrack === 'silencio' ? 'Trilha sonora desativada nas configurações' : 'Alternar música'}
               title={musicTrack === 'silencio' ? 'Trilha sonora desativada nas configurações' : undefined}
             >
@@ -6238,8 +6343,8 @@ function GeoGuessArenaInner() {
           </div>
         </div>
 
-        {/* Sub-HUD Row: Event Banner, Live Race Board, Second Chance Feedback & Clues (never collides with timer) */}
-        <div className="flex flex-col items-start gap-2 pointer-events-none max-w-[calc(100vw-20px)] sm:max-w-[38vw]">
+        {/* Sub-HUD Row: Event Banner, Live Race Board, Second Chance Feedback & Clues (never collides with timer or compass) */}
+        <div className="flex flex-col items-start gap-2 pointer-events-none max-w-[calc(100vw-20px)] sm:max-w-[38vw] mt-[58px] sm:mt-0">
           {room.mode === 'sobrevivencia' && (
             <span className="pointer-events-auto px-2.5 py-0.5 rounded-full bg-orange-500/25 border border-orange-400/55 text-orange-100 text-[10px] font-black inline-flex items-center gap-1 shadow-lg backdrop-blur-md">
               <Flame size={10} /> {room.aliveTotalCount ?? (room.participants || []).length} Vivos
@@ -6516,7 +6621,7 @@ function GeoGuessArenaInner() {
 
       {/* 3. BOTTOM-LEFT: Floating Powers Popover (next to Stage Zoom pill) + Coop Chat */}
       <div
-        className={`absolute bottom-[calc(max(0.75rem,env(safe-area-inset-bottom,0px))+56px)] left-3 sm:bottom-4 z-30 flex items-end gap-2 ${
+        className={`absolute bottom-[calc(var(--geo-hud-bottom)+52px)] left-3 sm:bottom-4 z-30 flex items-end gap-2 ${
           rc?.isPanorama360 && (rc?.hasPrevStep || rc?.hasNextStep)
             ? 'sm:left-[318px]'
             : 'sm:left-[228px]'
@@ -6705,8 +6810,8 @@ function GeoGuessArenaInner() {
             aria-busy={isMobileFloatingSaving || undefined}
             data-variant="default"
             onClick={() => setMobileMapOpen(true)}
-            style={{ bottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}
-            className={`lg:hidden fixed right-3 z-30 min-h-[48px] px-4 py-3 rounded-2xl font-black text-xs uppercase tracking-wider shadow-2xl flex items-center gap-2 transition ${
+            style={{ bottom: 'var(--geo-hud-bottom)' }}
+            className={`lg:hidden absolute right-3 z-30 min-h-[44px] px-3.5 py-2.5 rounded-2xl font-black text-xs uppercase tracking-wider shadow-2xl flex items-center gap-2 transition ${
               isMobileFloatingSaving
                 ? 'geo-guess-saving-btn cursor-wait text-emerald-50 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2'
                 : isPostGuessSpectating && activeSpectatePov?.selectedPin

@@ -306,3 +306,43 @@ test('wiring contracts: media route, street-graph, storageServer, viewer, and ma
   const roomsRouteSrc = readRepo('app/api/impacto-play/geoguess/rooms/route.ts')
   assert.ok(roomsRouteSrc.includes('warmGeoMediaTiles(d, 4)'))
 })
+
+test('CDN cache poisoning protection & mobile full-bleed viewport/HUD layout contracts', () => {
+  const mediaSrc = readRepo('app/api/impacto-play/geoguess/media/route.ts')
+  assert.ok(mediaSrc.includes("'CDN-Cache-Control': 'no-store'"), 'media route must disable shared CDN caching')
+  assert.ok(
+    mediaSrc.includes("'Netlify-CDN-Cache-Control': 'no-store'"),
+    'media route must disable Netlify Edge CDN caching'
+  )
+  assert.ok(mediaSrc.includes('private, max-age='), 'media route must use private browser cache headers')
+  assert.ok(
+    !mediaSrc.includes("'Cache-Control': 'public,"),
+    'media route must never emit Cache-Control: public (prevents cross-token/tile poisoning)'
+  )
+
+  const panoSrc = readRepo('components/impacto-play/geoguess/GeoPanorama360Stage.tsx')
+  assert.ok(panoSrc.includes("res.headers.get('X-Geo-Tile')"), 'tile loader must verify X-Geo-Tile header')
+  assert.ok(panoSrc.includes('ratio >= 1.75'), 'tile loader must reject full 2:1 equirectangular images')
+  assert.ok(panoSrc.includes('&v=2'), 'viewer must cache-bust previously poisoned browser URLs')
+
+  const layoutSrc = readRepo('app/impacto-play/layout.tsx')
+  assert.ok(
+    layoutSrc.includes('isSnakeCanvasMatch || isGeoGuessMatch'),
+    'layout must lock Geo matches to full-bleed 100dvh without vertical scroll'
+  )
+
+  const cssSrc = readRepo('app/impacto-play/play.css')
+  assert.ok(cssSrc.includes('.geo-match-stage'), 'play.css must define .geo-match-stage safe-area tokens')
+  assert.ok(cssSrc.includes('--geo-hud-top'), 'play.css must define --geo-hud-top')
+  assert.ok(cssSrc.includes('--geo-hud-bottom'), 'play.css must define --geo-hud-bottom')
+
+  const matchSrc = readRepo('app/impacto-play/geo/[roomId]/page.tsx')
+  assert.ok(matchSrc.includes('geo-match-stage fixed inset-0 h-[100dvh]'), 'active match stage must be fixed 100dvh')
+  assert.ok(matchSrc.includes("top: 'var(--geo-hud-top)'"), 'header must anchor to --geo-hud-top')
+  assert.ok(matchSrc.includes('top-[calc(var(--geo-hud-top)+54px)]'), 'compass must sit cleanly below enlarged top clock')
+  assert.ok(
+    matchSrc.includes('absolute left-1/2 -translate-x-1/2 top-0 z-10'),
+    'clock must be truly centered on all viewports'
+  )
+  assert.ok(matchSrc.includes('geo-clock-capsule'), 'clock must use animated chronometer capsule styling')
+})

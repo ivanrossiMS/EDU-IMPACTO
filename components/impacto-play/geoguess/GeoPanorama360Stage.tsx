@@ -482,9 +482,14 @@ async function loadTilePatchTexture(params: {
   signal: AbortSignal
   preset: QualityPreset
   maxGpuAniso: number
+  expectedTileKey: string
+  grid: GeoTileGrid
 }): Promise<{ texture: Texture; width: number; height: number } | null> {
   const res = await fetch(params.url, { credentials: 'same-origin', signal: params.signal })
   if (res.status === 204 || !res.ok || params.signal.aborted) return null
+  // Strict header guard: never paint a wrong/cached full-sphere response inside a tile patch
+  const servedTile = res.headers.get('X-Geo-Tile')
+  if (servedTile !== params.expectedTileKey) return null
   const blob = await res.blob()
   if (blob.size === 0 || params.signal.aborted) return null
 
@@ -496,6 +501,14 @@ async function loadTilePatchTexture(params: {
     URL.revokeObjectURL(objectUrl)
   }
   if (params.signal.aborted) return null
+
+  const nw = Math.max(1, img.naturalWidth || img.width)
+  const nh = Math.max(1, img.naturalHeight || img.height)
+  // Aspect-ratio sanity check: reject full 2:1 equirectangular images mistakenly returned for a tile
+  if (params.grid.cols >= 4 && params.grid.rows >= 2) {
+    const ratio = nw / nh
+    if (ratio >= 1.75) return null
+  }
 
   const tex = new Texture(img)
   tex.colorSpace = SRGBColorSpace
@@ -509,8 +522,8 @@ async function loadTilePatchTexture(params: {
 
   return {
     texture: tex,
-    width: Math.max(1, img.naturalWidth || img.width),
-    height: Math.max(1, img.naturalHeight || img.height),
+    width: nw,
+    height: nh,
   }
 }
 
@@ -792,8 +805,8 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
     const neighbors = graphNeighborsRef.current
     const isCompact = typeof window !== 'undefined' && window.innerWidth < 640
-    const radiusX = isCompact ? 86 : 116
-    const radiusY = isCompact ? 34 : 44
+    const radiusX = isCompact ? 76 : 116
+    const radiusY = isCompact ? 26 : 44
     let hasRearNeighbor = false
 
     neighbors.forEach((edge) => {
@@ -1095,7 +1108,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         const preset = QUALITY_PRESETS[qMode] || QUALITY_PRESETS.balanced
         const maxAllowedDim = Math.min(ctx.maxGpuTex, preset.maxTexDim)
         const maxW = qMode === 'ultra' ? 6144 : 4096
-        const hdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&quality=hd&strict=1&maxW=${maxW}`
+        const hdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
         const ac = new AbortController()
         hdAbortRef.current = ac
         const timeout = setTimeout(() => ac.abort(), 24_000)
@@ -1191,7 +1204,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
       const ac = new AbortController()
       session.inflight.set(next.key, { ac, tier: next.tier })
-      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(session.token)}&slot=primary&tileCol=${next.col}&tileRow=${next.row}`
+      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(session.token)}&slot=primary&tileCol=${next.col}&tileRow=${next.row}&v=2`
       const timeout = setTimeout(() => ac.abort(), 14_000)
 
       void loadTilePatchTexture({
@@ -1199,6 +1212,8 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         signal: ac.signal,
         preset,
         maxGpuAniso: ctx.maxGpuAniso,
+        expectedTileKey: next.key,
+        grid: session.grid,
       })
         .then(res => {
           clearTimeout(timeout)
@@ -1364,7 +1379,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       activeAbortControllersRef.current.delete(ac)
     }, 15_000)
     for (const { col, row } of coords) {
-      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&tileCol=${col}&tileRow=${row}`
+      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&tileCol=${col}&tileRow=${row}&v=2`
       void prewarmTileUrl(url, ac.signal)
     }
     void timer
@@ -1383,7 +1398,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       const ctx = sceneTexRef.current
       const preset = QUALITY_PRESETS[imageQualityRef.current] || QUALITY_PRESETS.balanced
       const maxAllowedDim = Math.min(ctx.maxGpuTex, 2048)
-      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary`
+      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&v=2`
       const controller = new AbortController()
       activeAbortControllersRef.current.add(controller)
       const timer = setTimeout(() => controller.abort(), 14_000)
@@ -1545,7 +1560,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           const maxW = qMode === 'ultra' ? 6144 : 4096
           const ac = new AbortController()
           hdPrewarmAbortRef.current = ac
-          const hdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(topTarget.mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}`
+          const hdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(topTarget.mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
           loadSphereTexture({
             url: hdUrl,
             signal: ac.signal,
@@ -2321,9 +2336,9 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     const preset = QUALITY_PRESETS[imageQuality] || QUALITY_PRESETS.balanced
     const maxAllowedDim = Math.min(ctx.maxGpuTex, preset.maxTexDim)
     const maxW = imageQuality === 'ultra' ? 6144 : 4096
-    const sdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary`
-    const hdStrictUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}`
-    const hdWithFallbackUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&maxW=${maxW}`
+    const sdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&v=2`
+    const hdStrictUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
+    const hdWithFallbackUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&maxW=${maxW}&v=2`
 
     const isSameTokenRendered = loadedRootTokenRef.current === mediaToken && Boolean(ctx.currentTex)
     if (!isSameTokenRendered) {
@@ -2642,7 +2657,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     const preset = QUALITY_PRESETS[imageQuality] || QUALITY_PRESETS.balanced
     const maxAllowedDim = Math.min(ctx.maxGpuTex, preset.maxTexDim)
     const maxW = imageQuality === 'ultra' ? 6144 : 4096
-    const hdStrictUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}`
+    const hdStrictUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
     const controller = new AbortController()
     let cancelled = false
 
@@ -3009,13 +3024,13 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       {graphEnabled && !loading && !isRevealed && !show2dFallback && (
         <div
           aria-label="Navegação na rua 360°"
-          className="pointer-events-none absolute inset-x-0 bottom-16 sm:bottom-12 z-10 h-36 flex items-center justify-center"
+          className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--geo-hud-bottom,14px)+58px)] sm:bottom-12 z-10 h-28 sm:h-36 flex items-center justify-center"
         >
-          <div className="relative w-[300px] sm:w-[340px] max-w-[96vw] h-full flex items-center justify-center">
+          <div className="relative w-[240px] sm:w-[340px] max-w-[96vw] h-full flex items-center justify-center">
             {/* Subtle radial compass guide ring on the ground plane */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[178px] sm:w-[238px] h-[72px] sm:h-[92px] rounded-[100%] border border-white/15 bg-slate-950/20 backdrop-blur-[1px]"
+              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[156px] sm:w-[238px] h-[60px] sm:h-[92px] rounded-[100%] border border-white/15 bg-slate-950/20 backdrop-blur-[1px]"
             />
             <div
               aria-hidden="true"
@@ -3040,7 +3055,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
                   title={`Andar ${edge.distanceM}m (${edge.kind === 'turn' ? 'virar para a rua ao lado' : 'seguir pela rua'})`}
                   aria-label={`Andar ${edge.distanceM} metros`}
                   style={{ left: '50%', top: '50%', opacity: 0, pointerEvents: 'none' }}
-                  className="group absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 backdrop-blur-md flex flex-col items-center justify-center shadow-[0_8px_24px_rgba(2,6,23,0.68)] transition-colors cursor-pointer bg-slate-950/65 hover:bg-emerald-500/45 border-white/80 hover:border-emerald-200 data-[dir=side]:bg-cyan-950/70 data-[dir=side]:border-cyan-300/85 data-[dir=side]:hover:bg-cyan-500/50 data-[dir=back]:bg-amber-950/70 data-[dir=back]:border-amber-300/80 data-[dir=back]:hover:bg-amber-500/45"
+                  className="group absolute w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 backdrop-blur-md flex flex-col items-center justify-center shadow-[0_8px_24px_rgba(2,6,23,0.68)] transition-colors cursor-pointer bg-slate-950/65 hover:bg-emerald-500/45 border-white/80 hover:border-emerald-200 data-[dir=side]:bg-cyan-950/70 data-[dir=side]:border-cyan-300/85 data-[dir=side]:hover:bg-cyan-500/50 data-[dir=back]:bg-amber-950/70 data-[dir=back]:border-amber-300/80 data-[dir=back]:hover:bg-amber-500/45"
                 >
                   <span className="inline-flex items-center justify-center">
                     {isPending ? (
@@ -3137,10 +3152,10 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       {/* Bottom-Left Controls: Zoom + Instant Walk Actions (hidden while locked to spectator POV or 2D fallback) */}
       {!spectatorFollowLocked && !show2dFallback && (
       <div
-        style={{ bottom: 'max(1rem, env(safe-area-inset-bottom, 0px))' }}
+        style={{ bottom: 'var(--geo-hud-bottom, max(0.875rem, env(safe-area-inset-bottom, 0px)))' }}
         onPointerDown={e => e.stopPropagation()}
         onDoubleClick={e => e.stopPropagation()}
-        className="absolute left-3 sm:left-4 z-20 flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 border border-white/15 rounded-2xl p-1 backdrop-blur-md shadow-xl"
+        className="absolute left-3 sm:left-4 z-20 h-11 sm:h-auto flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 border border-white/15 rounded-2xl p-1 backdrop-blur-md shadow-xl"
       >
         <button
           type="button"

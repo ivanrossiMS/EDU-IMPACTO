@@ -778,8 +778,9 @@ export const GeoTakeoffCinematic: React.FC<{
             exit={reduceMotion ? { opacity: 0 } : { scaleY: 0, opacity: 0 }}
             transition={{ duration: reduceMotion ? 0.1 : 0.28, ease: [0.22, 1, 0.36, 1] }}
             style={{ transformOrigin: 'top' }}
-            className="absolute top-0 inset-x-0 z-20 h-10 sm:h-11 bg-slate-950/92 border-b border-white/10 px-3 sm:px-5 flex items-center justify-between gap-3"
+            className="absolute top-0 inset-x-0 z-20 pt-[max(46px,calc(env(safe-area-inset-top,0px)+8px))] sm:pt-0 bg-slate-950/92 border-b border-white/10"
           >
+            <div className="h-10 sm:h-11 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               {onExit && (
                 <>
@@ -829,6 +830,7 @@ export const GeoTakeoffCinematic: React.FC<{
                 </span>
               )}
             </div>
+            </div>
           </motion.div>
 
           {/* Bottom Cinema Letterbox HUD */}
@@ -838,8 +840,9 @@ export const GeoTakeoffCinematic: React.FC<{
             exit={reduceMotion ? { opacity: 0 } : { scaleY: 0, opacity: 0 }}
             transition={{ duration: reduceMotion ? 0.1 : 0.28, ease: [0.22, 1, 0.36, 1] }}
             style={{ transformOrigin: 'bottom' }}
-            className="absolute bottom-0 inset-x-0 z-20 h-10 sm:h-11 bg-slate-950/92 border-t border-white/10 px-4 sm:px-6 flex items-center justify-between gap-3"
+            className="absolute bottom-0 inset-x-0 z-20 pb-[max(10px,env(safe-area-inset-bottom,0px))] sm:pb-0 bg-slate-950/92 border-t border-white/10"
           >
+            <div className="h-10 sm:h-11 px-3.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 font-mono text-[10px] sm:text-[11px] font-black uppercase tracking-[0.18em] text-slate-300 min-w-0 truncate">
               <span className="truncate">MODO · {modeName.toUpperCase()}</span>
               <span className="text-slate-600">|</span>
@@ -871,6 +874,7 @@ export const GeoTakeoffCinematic: React.FC<{
                     : 'PREPARE-SE'}
               </span>
             )}
+            </div>
           </motion.div>
 
           {/* Oversized Kinetic Round Numeral Watermark — revealed dramatically in Phase 2 */}
@@ -943,7 +947,7 @@ export const GeoTakeoffCinematic: React.FC<{
                 animate={{ scale: 1, y: 0, opacity: 1 }}
                 exit={reduceMotion ? { opacity: 0 } : { scale: 0.94, y: -14, opacity: 0 }}
                 transition={{ duration: reduceMotion ? 0.12 : 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="relative z-10 text-center flex flex-col items-center gap-4 sm:gap-5 px-6 max-w-2xl w-full py-12"
+                className="relative z-10 text-center flex flex-col items-center gap-4 sm:gap-5 px-6 max-w-2xl w-full pt-[92px] pb-[64px] sm:py-14"
               >
                 {/* Glowing Loading Eyebrow Pill with Sheen */}
                 <div

@@ -91,6 +91,22 @@ function setResolvedMediaCache(key: string, entry: Omit<ResolvedMediaCacheEntry,
   }
 }
 
+function buildMediaCacheHeaders(
+  maxAgeSec: number,
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  return {
+    'Cache-Control':
+      maxAgeSec >= 86400
+        ? 'private, max-age=86400, immutable'
+        : `private, max-age=${Math.max(0, Math.round(maxAgeSec))}`,
+    'CDN-Cache-Control': 'no-store',
+    'Netlify-CDN-Cache-Control': 'no-store',
+    Vary: 'Accept',
+    ...extra,
+  }
+}
+
 function attachTileHeaders(headers: Record<string, string>, base: Omit<ResolvedMediaCacheEntry, 'expiresAt'> | null, slot: string) {
   if (slot === 'primary' && base?.tileTemplate && base.tileCols && base.tileRows) {
     headers['X-Geo-Tile-Cols'] = String(base.tileCols)
@@ -312,10 +328,9 @@ export async function GET(request: Request) {
       ) {
         return new NextResponse(null, {
           status: 204,
-          headers: {
+          headers: buildMediaCacheHeaders(3600, {
             'X-Geo-Quality': 'none',
-            'Cache-Control': 'public, max-age=3600',
-          },
+          }),
         })
       }
 
@@ -344,14 +359,13 @@ export async function GET(request: Request) {
       void recordGeoApiUsage('media_proxy_hits', 1)
       return new NextResponse(Buffer.from(tileHit.bytes), {
         status: 200,
-        headers: {
+        headers: buildMediaCacheHeaders(86400, {
           'Content-Type': tileHit.contentType,
-          'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800, immutable',
           'X-Content-Type-Options': 'nosniff',
           'X-Geo-Quality': 'hd',
           'X-Geo-Tile': `${tileCol}_${tileRow}`,
           'X-Geo-Proxy-Cache': tileHit.fromCache ? 'hit' : 'miss',
-        },
+        }),
       })
     }
 
@@ -383,10 +397,9 @@ export async function GET(request: Request) {
       } else if (strictHd) {
         return new NextResponse(null, {
           status: 204,
-          headers: {
+          headers: buildMediaCacheHeaders(3600, {
             'X-Geo-Quality': 'none',
-            'Cache-Control': 'public, max-age=3600',
-          },
+          }),
         })
       } else {
         targetUrl = base.sdUrl
@@ -439,13 +452,12 @@ export async function GET(request: Request) {
         })
         if (fbHit) {
           void recordGeoApiUsage('media_proxy_hits', 1)
-          const headers: Record<string, string> = {
+          const headers = buildMediaCacheHeaders(86400, {
             'Content-Type': fbHit.contentType,
-            'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800, immutable',
             'X-Content-Type-Options': 'nosniff',
             'X-Geo-Quality': fbHit.servedQuality,
             'X-Geo-Proxy-Cache': fbHit.fromCache ? 'hit' : 'miss',
-          }
+          })
           attachTileHeaders(headers, base, slot)
           return new NextResponse(Buffer.from(fbHit.bytes), { status: 200, headers })
         }
@@ -496,14 +508,13 @@ export async function GET(request: Request) {
             void recordGeoApiUsage('media_proxy_hits', 1)
             return new NextResponse(Buffer.from(recHit.bytes), {
               status: 200,
-              headers: {
+              headers: buildMediaCacheHeaders(3600, {
                 'Content-Type': recHit.contentType,
-                'Cache-Control': 'public, max-age=3600',
                 'X-Content-Type-Options': 'nosniff',
                 'X-Geo-Quality': 'sd',
                 'X-Geo-Recovered': 'nearby-360',
                 'X-Geo-Proxy-Cache': recHit.fromCache ? 'hit' : 'miss',
-              },
+              }),
             })
           }
         }
@@ -530,14 +541,13 @@ export async function GET(request: Request) {
           void recordGeoApiUsage('media_proxy_hits', 1)
           return new NextResponse(Buffer.from(satHit.bytes), {
             status: 200,
-            headers: {
+            headers: buildMediaCacheHeaders(3600, {
               'Content-Type': satHit.contentType,
-              'Cache-Control': 'public, max-age=3600',
               'X-Content-Type-Options': 'nosniff',
               'X-Geo-Quality': 'sd',
               'X-Geo-Fallback': 'satellite',
               'X-Geo-Proxy-Cache': satHit.fromCache ? 'hit' : 'miss',
-            },
+            }),
           })
         }
       }
@@ -566,13 +576,12 @@ export async function GET(request: Request) {
     }
 
     void recordGeoApiUsage('media_proxy_hits', 1)
-    const headers: Record<string, string> = {
+    const headers = buildMediaCacheHeaders(86400, {
       'Content-Type': outContentType,
-      'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800, immutable',
       'X-Content-Type-Options': 'nosniff',
       'X-Geo-Quality': primaryHit.servedQuality,
       'X-Geo-Proxy-Cache': primaryHit.fromCache ? 'hit' : 'miss',
-    }
+    })
     attachTileHeaders(headers, base, slot)
     return new NextResponse(Buffer.from(outBytes), { status: 200, headers })
   } catch (err: any) {
