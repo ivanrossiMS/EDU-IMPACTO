@@ -21,18 +21,28 @@ EXCEPTION
 END $$;
 
 -- Deduplicate historical match_player rows before adding unique constraint
-DELETE FROM public.play_geoguess_match_players a
-USING public.play_geoguess_match_players b
-WHERE a.ctid < b.ctid
-  AND a.room_id = b.room_id
-  AND a.player_id = b.player_id;
+DO $$
+BEGIN
+  IF to_regclass('public.play_geoguess_match_players') IS NOT NULL THEN
+    DELETE FROM public.play_geoguess_match_players a
+    USING public.play_geoguess_match_players b
+    WHERE a.ctid < b.ctid
+      AND a.room_id = b.room_id
+      AND a.player_id = b.player_id;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_geoguess_match_players_room_player_uidx
-  ON public.play_geoguess_match_players (room_id, player_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_geoguess_match_players_room_player_uidx
+      ON public.play_geoguess_match_players (room_id, player_id);
+  END IF;
+END $$;
 
 -- Query indexes matching host cleanup and lobby/reconciliation scans
-CREATE INDEX IF NOT EXISTS idx_geoguess_rooms_host_status
-  ON public.play_geoguess_rooms (host_player_id, status);
+DO $$
+BEGIN
+  IF to_regclass('public.play_geoguess_rooms') IS NOT NULL THEN
+    CREATE INDEX IF NOT EXISTS idx_geoguess_rooms_host_status
+      ON public.play_geoguess_rooms (host_player_id, status);
 
-CREATE INDEX IF NOT EXISTS idx_geoguess_rooms_status_created
-  ON public.play_geoguess_rooms (status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_geoguess_rooms_status_created
+      ON public.play_geoguess_rooms (status, created_at DESC);
+  END IF;
+END $$;
