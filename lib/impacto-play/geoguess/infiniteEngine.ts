@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import net from 'node:net'
 import {
   ALL_GEOGUESS_EVENT_IDS,
   GEOGUESS_MODES,
@@ -18,6 +19,7 @@ import {
   normalizeGeoEventEffects,
   type GeoEventEffectsConfig,
 } from './geoEffectsConfig'
+import { computeSolarAltitudeDeg } from './geoIntelMeta'
 import {
   INFINITE_BRAZIL_ZONES,
   INFINITE_WORLD_ZONES,
@@ -28,7 +30,7 @@ import { extractPanoramaxTileMeta } from './panoTiling'
 
 export { INFINITE_BRAZIL_ZONES, INFINITE_WORLD_ZONES, type InfiniteZone } from './infiniteZones'
 
-const UA = 'ImpactoEduGeoGuess/1.0 (https://colegioimpacto.edu.br; educational-geography-game)'
+const UA = 'ImpactoEduGeoGuess/1.0 (+https://colegioimpacto.edu.br; contato@colegioimpacto.edu.br)'
 
 const COUNTRY_EDU_META: Record<
   string,
@@ -314,7 +316,7 @@ async function runPanoramaxThrottled<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 const PANORAMAX_DATETIME_SLICES = [
-  '2024-07-01T00:00:00Z/2026-12-31T23:59:59Z',
+  '2024-07-01T00:00:00Z/..',
   '2023-01-01T00:00:00Z/2024-06-30T23:59:59Z',
   '2018-01-01T00:00:00Z/2022-12-31T23:59:59Z',
   '',
@@ -422,15 +424,13 @@ export function clusterAndRankPanoramaxFeatures(
       return null
     }
 
-    // Reject dark nighttime captures unless explicitly playing night mode
+    // Reject dark nighttime captures using true NOAA solar altitude (handles Nordic summer/winter accurately)
     const rawDt = f?.properties?.datetime
     if (!allowNight && rawDt) {
       const dtMs = Date.parse(String(rawDt))
       if (Number.isFinite(dtMs)) {
-        const d = new Date(dtMs)
-        const utcHours = d.getUTCHours() + d.getUTCMinutes() / 60
-        const localHour = (((utcHours + Number(lng) / 15) % 24) + 24) % 24
-        if (localHour < 6.0 || localHour > 19.8) return null
+        const altDeg = computeSolarAltitudeDeg(Number(lat), Number(lng), new Date(dtMs))
+        if (altDeg < 3) return null
       }
     }
 
@@ -565,10 +565,11 @@ export async function fetchPanoramaxSpot(
     skipProbe?: boolean
   }
 ): Promise<RawStreetSpot | null> {
-  const zoneKey = opts?.zoneCacheKey || bbox.map(n => n.toFixed(3)).join(',')
+  const allowNight = Boolean(opts?.allowNight)
+  const baseZoneKey = opts?.zoneCacheKey || bbox.map(n => n.toFixed(3)).join(',')
+  const zoneKey = `${baseZoneKey}:${allowNight ? 'night' : 'day'}`
   const excludeUrls = opts?.excludeUrlHashes || new Set<string>()
   const excludeCols = opts?.excludeCollections || new Set<string>()
-  const allowNight = Boolean(opts?.allowNight)
   const doFetch = opts?.fetcher || fetch
 
   const pickFreshFromPool = (
@@ -719,18 +720,10 @@ export async function fetchPanoramaxSpot(
       })
       const picked = await pickVerifiedFreshFromPool(mergedPool, ':fresh')
       if (picked) return picked
-      const remainingHealthy = (poolCache.get(zoneKey)?.spots || []).filter(
-        s => !isUnhealthyGeoMediaHost(s.imageUrl)
-      )
-      if (hadAnyOk && !hadHttp429 && remainingHealthy.length === 0) {
-        markPanoramaxNegCache(zoneKey)
-      }
-      // If every clustered spot was already in excludeUrls/excludeCols or unreachable, return null
+      // Do not blacklist the entire zone just because one random sub-window/filter batch was exhausted
       return null
     }
-    if (hadAnyOk && !hadHttp429 && !cached?.spots?.some(s => !isUnhealthyGeoMediaHost(s.imageUrl))) {
-      markPanoramaxNegCache(zoneKey)
-    }
+    return null
   }
 
   if (hadAnyOk && !hadHttp429 && mergedRawFeatures.length === 0 && !cached?.spots?.length) {
@@ -948,7 +941,9 @@ export function buildStreetGraphExpansion(params: {
     const existingId = stacToNodeId.get(c.stacId)
     if (existingId) return existingId
     if (!canAddMore()) return null
-    const id = `n${nextIdx++}`
+    // Deterministic STAC-derived node ID prevents ID collisions across concurrent graph expansions
+    const baseId = `s_${crypto.createHash('sha1').update(`${params.provider}:${c.stacId}`).digest('hex').slice(0, 10)}`
+    const id = nodes[baseId] ? `n${nextIdx++}` : baseId
     nodes[id] = {
       id,
       stacId: c.stacId,
@@ -1270,26 +1265,34 @@ export async function fetchPanoramaxStreetGraph(params: {
   const maxLat = (anchor.lat + dLat).toFixed(5)
 
   const searchUrl = `https://api.panoramax.xyz/api/search?bbox=${minLng},${minLat},${maxLng},${maxLat}&filter=field_of_view%3D360&limit=100`
+  const fetchPmxJson = async (url: string, timeoutMs: number): Promise<any | null> => {
+    if (isPanoramaxRateLimited()) return null
+    try {
+      const r = await runPanoramaxThrottled(() =>
+        fetch(url, {
+          headers: { 'User-Agent': UA, Accept: 'application/json' },
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+      )
+      if (r.status === 429) {
+        gPanoramaxState.__impactoPanoramaxRateLimitUntil = Date.now() + PANORAMAX_429_COOLDOWN_MS
+        return null
+      }
+      if (!r.ok) return null
+      return await r.json()
+    } catch {
+      return null
+    }
+  }
+
   const requests: Array<Promise<any[]>> = [
-    fetch(searchUrl, {
-      headers: { 'User-Agent': UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(7000),
-    })
-      .then(r => (r.ok ? r.json() : null))
-      .then(j => (Array.isArray(j?.features) ? j.features : []))
-      .catch(() => []),
+    fetchPmxJson(searchUrl, 7000).then(j => (Array.isArray(j?.features) ? j.features : [])),
   ]
 
   if (anchor.collectionId && anchor.stacId) {
     const seqUrl = `https://api.panoramax.xyz/api/collections/${encodeURIComponent(anchor.collectionId)}/items?withPicture=${encodeURIComponent(anchor.stacId)}&limit=40`
     requests.push(
-      fetch(seqUrl, {
-        headers: { 'User-Agent': UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(7000),
-      })
-        .then(r => (r.ok ? r.json() : null))
-        .then(j => (Array.isArray(j?.features) ? j.features : []))
-        .catch(() => [])
+      fetchPmxJson(seqUrl, 7000).then(j => (Array.isArray(j?.features) ? j.features : []))
     )
   }
 
@@ -1317,17 +1320,8 @@ export async function fetchPanoramaxStreetGraph(params: {
 
   const fetchDirectItem = async (itemUrl: string): Promise<RawGraphCandidate | null> => {
     if (!itemUrl || !itemUrl.startsWith('https://api.panoramax.xyz/api/collections/')) return null
-    try {
-      const r = await fetch(itemUrl, {
-        headers: { 'User-Agent': UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(5000),
-      })
-      if (!r.ok) return null
-      const json = await r.json()
-      return parsePanoramaxFeatureToCandidate(json)
-    } catch {
-      return null
-    }
+    const json = await fetchPmxJson(itemUrl, 5000)
+    return json ? parsePanoramaxFeatureToCandidate(json) : null
   }
 
   const directMissingUrls = new Set<string>()
@@ -1459,25 +1453,40 @@ export async function fetchPanoramaxStep(stacItemUrl: string): Promise<{
   if (!stacItemUrl || !stacItemUrl.startsWith('https://api.panoramax.xyz/api/collections/')) {
     return null
   }
+  if (isPanoramaxRateLimited()) return null
   try {
-    const res = await fetch(stacItemUrl, {
-      headers: { 'User-Agent': UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(4000),
-    })
+    const res = await runPanoramaxThrottled(() =>
+      fetch(stacItemUrl, {
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      })
+    )
+    if (res.status === 429) {
+      gPanoramaxState.__impactoPanoramaxRateLimitUntil = Date.now() + PANORAMAX_429_COOLDOWN_MS
+      return null
+    }
     if (!res.ok) return null
     const f = await res.json()
     const sdHref = f?.assets?.sd?.href && String(f.assets.sd.href).startsWith('https://')
       ? String(f.assets.sd.href)
       : null
-    const hdHref = f?.assets?.hd?.href && String(f.assets.hd.href).startsWith('https://')
+    const rawHdHref = f?.assets?.hd?.href && String(f.assets.hd.href).startsWith('https://')
       ? String(f.assets.hd.href)
       : null
+    const hdHref = rawHdHref && !isUnhealthyGeoMediaHost(rawHdHref) ? rawHdHref : null
     const imageUrl = sdHref || hdHref
-    if (!imageUrl) return null
+    if (!imageUrl || isUnhealthyGeoMediaHost(imageUrl)) return null
     const links: Array<{ rel?: string; href?: string }> = Array.isArray(f?.links) ? f.links : []
     const prevUrl = links.find(l => l.rel === 'prev' && l.href?.startsWith('https://api.panoramax.xyz/api/collections/'))?.href || null
     const nextUrl = links.find(l => l.rel === 'next' && l.href?.startsWith('https://api.panoramax.xyz/api/collections/'))?.href || null
-    const fov = Number(f?.properties?.['pers:interior_orientation']?.field_of_view || 0)
+    const orient = f?.properties?.['pers:interior_orientation'] || {}
+    const fov = Number(orient.field_of_view || 0)
+    const dims = orient?.sensor_array_dimensions
+    const sensorW = Array.isArray(dims) && dims.length === 2 ? Number(dims[0] || 0) : 0
+    const sensorH = Array.isArray(dims) && dims.length === 2 ? Number(dims[1] || 0) : 0
+    const projectionType = String(f?.properties?.exif?.['Xmp.GPano.ProjectionType'] || '').toLowerCase()
+    const isEquirectByDims = sensorW >= 2048 && sensorH > 0 && sensorW >= sensorH * 1.9
+    const isPanorama360 = fov >= 340 || (fov === 0 && (isEquirectByDims || projectionType === 'equirectangular'))
     const headingRaw = f?.properties?.['view:azimuth']
     const tileMeta = extractPanoramaxTileMeta(f, isUnhealthyGeoMediaHost)
     return {
@@ -1488,7 +1497,7 @@ export async function fetchPanoramaxStep(stacItemUrl: string): Promise<{
       tileRows: tileMeta?.tileRows ?? null,
       prevUrl,
       nextUrl,
-      isPanorama360: fov >= 340,
+      isPanorama360,
       headingDeg: typeof headingRaw === 'number' && Number.isFinite(headingRaw) ? headingRaw : 0,
     }
   } catch {
@@ -1548,7 +1557,8 @@ export async function fetchGoogleStreetViewSpot(
     const meta = await metaRes.json()
     if (meta?.status !== 'OK' || !meta?.pano_id || !meta?.location) return null
 
-    const imageUrl = `https://maps.googleapis.com/maps/api/streetview?size=640x360&scale=2&fov=95&pitch=0&pano=${encodeURIComponent(String(meta.pano_id))}&key=${encodeURIComponent(apiKey)}`
+    // Never persist the raw Google Maps API key in room_config JSONB; media/route.ts injects it server-side only
+    const imageUrl = `https://maps.googleapis.com/maps/api/streetview?size=640x360&scale=2&fov=95&pitch=0&pano=${encodeURIComponent(String(meta.pano_id))}`
     return {
       sourceProvider: 'google_sv',
       lat: Number(meta.location.lat),
@@ -1652,19 +1662,38 @@ export async function fetchWikimediaGeoSpot(
 
 const NOMINATIM_CACHE_TTL_MS = 6 * 60 * 60_000
 const NOMINATIM_CACHE_MAX = 500
-const nominatimCache = new Map<string, { data: any; expiresAt: number }>()
+const NOMINATIM_MIN_INTERVAL_MS = 1050
+const gNominatim = globalThis as unknown as {
+  __impactoGeoNominatimCache?: Map<string, { data: any; expiresAt: number }>
+  __impactoGeoNominatimNextAt?: number
+}
+
+function getNominatimCache(): Map<string, { data: any; expiresAt: number }> {
+  if (!gNominatim.__impactoGeoNominatimCache) {
+    gNominatim.__impactoGeoNominatimCache = new Map()
+  }
+  return gNominatim.__impactoGeoNominatimCache
+}
 
 async function reverseGeocodeNominatim(lat: number, lng: number) {
-  const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`
+  const nominatimCache = getNominatimCache()
+  const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}`
   const cached = nominatimCache.get(cacheKey)
   if (cached && Date.now() < cached.expiresAt) {
     return cached.data
   }
   try {
+    const now = Date.now()
+    const nextAt = gNominatim.__impactoGeoNominatimNextAt || 0
+    const waitMs = Math.max(0, nextAt - now)
+    gNominatim.__impactoGeoNominatimNextAt = Math.max(now, nextAt) + NOMINATIM_MIN_INTERVAL_MS
+    if (waitMs > 0 && waitMs <= 2500) {
+      await new Promise(resolve => setTimeout(resolve, waitMs))
+    }
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}&accept-language=pt-BR`
     const res = await fetch(url, {
       headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(1500),
+      signal: AbortSignal.timeout(1800),
     })
     if (!res.ok) return null
     const j = await res.json()
@@ -1751,9 +1780,14 @@ export function selectBalancedInfiniteZones(params: {
   const recentCountries = params.recentCountryCodes || []
 
   if (!params.isWorldMode) {
-    // Prefer verified 360° zones when available in the restricted scope (country/continent/Brazil)
+    // Prefer verified 360° zones when available; in Brazil Explorer include all 5 regions when high/medium count < target
     const verified = params.zones.filter(z => z.coverage360 !== 'low')
-    const primaryPool = verified.length >= Math.min(target, 2) ? verified : params.zones
+    const primaryPool =
+      params.isBrazilMode && verified.length < target
+        ? params.zones
+        : verified.length >= Math.min(target, 2)
+          ? verified
+          : params.zones
     const ordered = orderZonesByFreshnessAndLru(primaryPool, recentZones, recentCountries, params.seed)
 
     if (params.isBrazilMode) {
@@ -2135,9 +2169,11 @@ export async function generateInfiniteMatchDestinations(params: {
     let spot: RawStreetSpot | null = null
 
     if (canGoogle) {
-      remainingGoogleBudget -= 1
       spot = await fetchGoogleStreetViewSpot(centerLat, centerLng)
-      if (spot) params.onUsage?.('google_sv_calls')
+      if (spot) {
+        remainingGoogleBudget = Math.max(0, remainingGoogleBudget - 1)
+        params.onUsage?.('google_sv_calls')
+      }
     }
 
     if (!spot && params.providerPref === 'mapillary_preferred' && process.env.MAPILLARY_ACCESS_TOKEN?.trim()) {
@@ -2229,6 +2265,8 @@ export async function generateInfiniteMatchDestinations(params: {
     if (usedImageUrls.has(finalSpot.imageUrl)) {
       return pickScopedCuratedFallback(activeZone.continent)
     }
+    // Reserve immediately before awaiting Nominatim to prevent concurrent duplicate picks
+    usedImageUrls.add(finalSpot.imageUrl)
 
     const geo = await reverseGeocodeNominatim(finalSpot.lat, finalSpot.lng)
     if (geo) params.onUsage?.('nominatim_calls')
@@ -2236,10 +2274,10 @@ export async function generateInfiniteMatchDestinations(params: {
     const geoCC = geo?.countryCode && /^[A-Z]{2}$/.test(geo.countryCode) ? geo.countryCode.toUpperCase() : ''
     // Reject cross-border leak when playing a strict single-country scope
     if (targetCC && geoCC && geoCC !== targetCC) {
+      usedImageUrls.delete(finalSpot.imageUrl)
       return pickScopedCuratedFallback(activeZone.continent)
     }
 
-    usedImageUrls.add(finalSpot.imageUrl)
     excludedUrlHashes.add(urlHash)
     if (finalSpot.collectionId) {
       excludedCollections.add(finalSpot.collectionId)
@@ -2563,9 +2601,34 @@ export function warmInfiniteCityFactsInBackground(sb: any, dests: GeoDestination
   }
 }
 
+function isBlockedIpv4(ip: string): boolean {
+  const octets = ip.split('.').map(n => Number(n))
+  if (octets.length !== 4 || octets.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true
+  const [a, b] = octets
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 100 && b >= 64 && b <= 127) return true // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a >= 224) return true // multicast & reserved
+  return false
+}
+
+function isBlockedIpv6(rawIp: string): boolean {
+  const ip = rawIp.toLowerCase()
+  if (ip === '::' || ip === '::1') return true
+  if (ip.startsWith('::ffff:')) return true // block all IPv4-mapped IPv6 addresses
+  if (ip.startsWith('fc') || ip.startsWith('fd')) return true // ULA fc00::/7
+  if (/^fe[89ab]/.test(ip)) return true // link-local fe80::/10
+  if (ip.startsWith('ff')) return true // multicast
+  const expandedZeroLoopback = /^0+:0+:0+:0+:0+:0+:0+:(0+|1)$/.test(ip)
+  if (expandedZeroLoopback) return true
+  return false
+}
+
 /**
  * Validação SSRF para imagens externas de provedores verificados (Panoramax, Wikimedia, Mapillary, Google SV).
- * Somente URLs salvas no servidor (assinadas por HMAC) chegam ao proxy de mídia.
+ * Somente URLs salvas no servidor (assinadas por AES-256-GCM) chegam ao proxy de mídia.
  */
 export function isSafeExternalImageUrl(raw: string): boolean {
   try {
@@ -2574,26 +2637,21 @@ export function isSafeExternalImageUrl(raw: string): boolean {
     if (u.username || u.password) return false
     if (u.port && u.port !== '443') return false
     const host = u.hostname.toLowerCase()
+    const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
     if (
-      host === 'localhost' ||
-      host === '0.0.0.0' ||
-      host === '::1' ||
-      host === '[::1]' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      host === 'metadata.google.internal' ||
-      host.startsWith('127.') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('169.254.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host.startsWith('fc00:') ||
-      host.startsWith('fe80:') ||
-      host.startsWith('[fc') ||
-      host.startsWith('[fe80')
+      !bare ||
+      bare === 'localhost' ||
+      bare.endsWith('.localhost') ||
+      bare.endsWith('.local') ||
+      bare.endsWith('.internal') ||
+      bare === 'metadata' ||
+      bare === 'metadata.google.internal'
     ) {
       return false
     }
+    const ipVer = net.isIP(bare)
+    if (ipVer === 4) return !isBlockedIpv4(bare)
+    if (ipVer === 6) return !isBlockedIpv6(bare)
     return true
   } catch {
     return false

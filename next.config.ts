@@ -32,7 +32,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ['pdfjs-dist', 'pdf2json'],
+  serverExternalPackages: ['pdfjs-dist', 'pdf2json', 'sharp'],
   // ── Performance ─────────────────────────────────────────────────
   experimental: {
     // Otimiza imports para melhor tree-shaking e bundle menor

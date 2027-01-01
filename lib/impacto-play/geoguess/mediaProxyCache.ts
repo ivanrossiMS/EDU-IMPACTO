@@ -1,5 +1,9 @@
 import { isSafeExternalImageUrl } from './infiniteEngine'
-import { resolveUpstreamImageResponse } from './imageMime'
+import {
+  clearGeoMediaHostFailure,
+  fetchWithSafeGeoRedirects,
+  resolveUpstreamImageResponse,
+} from './imageMime'
 import { buildPanoramaxTileUrl, getInitialCenterTileCoords } from './panoTiling'
 
 const MAX_CACHE_TOTAL_BYTES = 96 * 1024 * 1024 // 96 MB
@@ -8,7 +12,7 @@ const MAX_CACHE_ITEMS = 512
 const CACHE_TTL_MS = 10 * 60_000 // 10 min
 
 const DEFAULT_HEADERS = {
-  'User-Agent': 'ImpactoGeoGuess/1.0 (https://colegioimpacto.edu.br; educational-app)',
+  'User-Agent': 'ImpactoGeoGuess/1.0 (+https://colegioimpacto.edu.br; educational-app)',
   Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*',
 } as const
 
@@ -33,6 +37,10 @@ interface GlobalGeoMediaProxyCacheState {
     string,
     Promise<Omit<FetchGeoMediaResult, 'fromCache'> | null>
   >
+  inflightOptimizations: Map<
+    string,
+    Promise<{ bytes: Uint8Array; contentType: string }>
+  >
 }
 
 const gGeoMedia = globalThis as unknown as {
@@ -45,7 +53,10 @@ function getProxyCacheState(): GlobalGeoMediaProxyCacheState {
       mediaBytesCache: new Map<string, CachedGeoMediaEntry>(),
       mediaBytesCacheTotal: 0,
       inflightUpstreamFetches: new Map(),
+      inflightOptimizations: new Map(),
     }
+  } else if (!gGeoMedia.__impactoGeoMediaProxyCache.inflightOptimizations) {
+    gGeoMedia.__impactoGeoMediaProxyCache.inflightOptimizations = new Map()
   }
   return gGeoMedia.__impactoGeoMediaProxyCache
 }
@@ -141,10 +152,15 @@ export async function fetchOrCoalesceGeoMediaBytes(params: {
   const task = (async (): Promise<Omit<FetchGeoMediaResult, 'fromCache'> | null> => {
     let upstream: Response | null = null
     try {
-      upstream = await doFetch(params.url, {
-        headers: DEFAULT_HEADERS,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(params.timeoutMs),
+      upstream = await fetchWithSafeGeoRedirects({
+        url: params.url,
+        init: {
+          headers: DEFAULT_HEADERS,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(params.timeoutMs),
+        },
+        validateUrl: isSafeExternalImageUrl,
+        fetcher: doFetch,
       })
     } catch {
       upstream = null
@@ -170,6 +186,7 @@ export async function fetchOrCoalesceGeoMediaBytes(params: {
       return null
     }
 
+    clearGeoMediaHostFailure(params.url)
     setCachedGeoMediaBytes(params.url, bytes, resolved.contentType, params.servedQuality)
     return {
       bytes,
@@ -200,32 +217,45 @@ export async function optimizeMonolithicHdPanorama(params: {
   if (params.bytes.byteLength <= 1_200_000) {
     return { bytes: params.bytes, contentType: params.contentType }
   }
-  const safeMaxWidth = Math.max(2048, Math.min(8192, Math.round(params.maxWidth || 4096)))
-  try {
-    const sharpMod = await import('sharp')
-    const sharpFn = (sharpMod as any).default || sharpMod
-    let pipeline = sharpFn(Buffer.from(params.bytes)).resize({
-      width: safeMaxWidth,
-      withoutEnlargement: true,
-    })
-    let outContentType: string
-    if (params.preferWebp) {
-      pipeline = pipeline.webp({ quality: 82, effort: 2 })
-      outContentType = 'image/webp'
-    } else {
-      pipeline = pipeline.jpeg({ quality: 82, progressive: true, mozjpeg: true })
-      outContentType = 'image/jpeg'
-    }
-    const outBuf: Buffer = await pipeline.toBuffer()
-    if (outBuf.byteLength > 0 && outBuf.byteLength < params.bytes.byteLength * 0.85) {
-      const outBytes = new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength)
-      setCachedGeoMediaBytes(params.cacheKey, outBytes, outContentType, 'hd')
-      return { bytes: outBytes, contentType: outContentType }
-    }
-  } catch {
-    // Fall back transparently to original bytes if sharp is unavailable or input is unsupported
+  const st = getProxyCacheState()
+  const inflight = st.inflightOptimizations.get(params.cacheKey)
+  if (inflight) {
+    return inflight
   }
-  return { bytes: params.bytes, contentType: params.contentType }
+  const safeMaxWidth = Math.max(2048, Math.min(8192, Math.round(params.maxWidth || 4096)))
+  const task = (async () => {
+    try {
+      const sharpMod = await import('sharp')
+      const sharpFn = (sharpMod as any).default || sharpMod
+      let pipeline = sharpFn(
+        Buffer.from(params.bytes.buffer, params.bytes.byteOffset, params.bytes.byteLength)
+      ).resize({
+        width: safeMaxWidth,
+        withoutEnlargement: true,
+      })
+      let outContentType: string
+      if (params.preferWebp) {
+        pipeline = pipeline.webp({ quality: 82, effort: 2 })
+        outContentType = 'image/webp'
+      } else {
+        pipeline = pipeline.jpeg({ quality: 82, progressive: true, mozjpeg: true })
+        outContentType = 'image/jpeg'
+      }
+      const outBuf: Buffer = await pipeline.toBuffer()
+      if (outBuf.byteLength > 0 && outBuf.byteLength < params.bytes.byteLength * 0.85) {
+        const outBytes = new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength)
+        setCachedGeoMediaBytes(params.cacheKey, outBytes, outContentType, 'hd')
+        return { bytes: outBytes, contentType: outContentType }
+      }
+    } catch {
+      // Fall back transparently to original bytes if sharp is unavailable or input is unsupported
+    }
+    return { bytes: params.bytes, contentType: params.contentType }
+  })().finally(() => {
+    getProxyCacheState().inflightOptimizations.delete(params.cacheKey)
+  })
+  st.inflightOptimizations.set(params.cacheKey, task)
+  return task
 }
 
 export function warmGeoMediaUrl(
@@ -283,6 +313,7 @@ export function clearGeoMediaProxyCacheForTests(): void {
   st.mediaBytesCache.clear()
   st.mediaBytesCacheTotal = 0
   st.inflightUpstreamFetches.clear()
+  st.inflightOptimizations.clear()
 }
 
 export function getGeoMediaProxyCacheStats(): {

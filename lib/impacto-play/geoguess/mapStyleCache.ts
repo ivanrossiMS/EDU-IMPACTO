@@ -8,7 +8,7 @@ let prewarmed = false
 
 const STYLE_URL_BY_PROVIDER: Partial<Record<GeoMapProvider, string>> = {
   openfreemap: 'https://tiles.openfreemap.org/styles/liberty',
-  carto_voyager: 'https://tiles.openfreemap.org/styles/bright',
+  carto_voyager: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json',
 }
 
 function cloneStyle(style: any): any {

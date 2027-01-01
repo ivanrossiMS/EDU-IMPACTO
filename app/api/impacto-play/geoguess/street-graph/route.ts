@@ -230,6 +230,7 @@ export async function GET(request: Request) {
 
         // Re-read the latest room inside the room lock before saving so concurrent guesses/powers/expansions are never overwritten
         const builtNodeCount = Object.keys(built.nodes || {}).length
+        let finalGraph: GeoStreetGraphStore = built
         await withRoomLock(canonicalRoomId, async () => {
           const fresh = await loadGeoRoom(sb, canonicalRoomId)
           if (!fresh) return
@@ -244,12 +245,15 @@ export async function GET(request: Request) {
           const mergedNodes = { ...currentStored.nodes }
           for (const [id, n] of Object.entries(built.nodes || {})) {
             if (!mergedNodes[id]) {
+              if (Object.keys(mergedNodes).length >= 160) continue
               mergedNodes[id] = n
             } else {
               const existingEdges = mergedNodes[id].neighbors || []
               const mergedEdges = [...existingEdges]
               for (const e of n.neighbors || []) {
-                if (!mergedEdges.some(ex => ex.to === e.to)) mergedEdges.push(e)
+                if (mergedNodes[e.to] && !mergedEdges.some(ex => ex.to === e.to)) {
+                  mergedEdges.push(e)
+                }
               }
               mergedNodes[id] = {
                 ...mergedNodes[id],
@@ -267,11 +271,12 @@ export async function GET(request: Request) {
             expandedNodes: mergedExpanded,
           }
           fresh.room_config.streetGraphs[destId] = mergedGraph
+          finalGraph = mergedGraph
           cacheStreetGraphMedia(canonicalRoomId, destId, mergedGraph)
           await saveGeoRoom(sb, fresh)
         })
 
-        return built
+        return finalGraph
       })().finally(() => {
         inflightGraphFetches.delete(dedupeKey)
       })

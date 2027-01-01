@@ -70,15 +70,17 @@ interface GeoInteractiveMapProps {
   className?: string
 }
 
-function makeCircleGeoJson(lat: number, lng: number, radiusKm: number, steps = 64) {
+function makeCircleGeoJson(lat: number, lng: number, radiusKm: number, steps?: number) {
+  const safeRadiusKm = Math.max(0.5, Math.min(16_000, radiusKm))
+  const totalSteps = steps ?? (safeRadiusKm > 3000 ? 96 : 64)
   const coords: Array<[number, number]> = []
   const earth = 6371
   const latRad = (lat * Math.PI) / 180
   const lngRad = (lng * Math.PI) / 180
-  const ang = radiusKm / earth
+  const ang = safeRadiusKm / earth
 
-  for (let i = 0; i <= steps; i++) {
-    const brng = (i / steps) * Math.PI * 2
+  for (let i = 0; i <= totalSteps; i++) {
+    const brng = (i / totalSteps) * Math.PI * 2
     const pLat = Math.asin(Math.sin(latRad) * Math.cos(ang) + Math.cos(latRad) * Math.sin(ang) * Math.cos(brng))
     const pLng =
       lngRad +
@@ -86,7 +88,21 @@ function makeCircleGeoJson(lat: number, lng: number, radiusKm: number, steps = 6
         Math.sin(brng) * Math.sin(ang) * Math.cos(latRad),
         Math.cos(ang) - Math.sin(latRad) * Math.sin(pLat)
       )
-    coords.push([(pLng * 180) / Math.PI, (pLat * 180) / Math.PI])
+    let degLng = (pLng * 180) / Math.PI
+    // Normalize and unwrap continuously across the ±180° antimeridian to prevent horizontal streaks
+    degLng = (((degLng + 180) % 360) + 360) % 360 - 180
+    if (coords.length > 0) {
+      const prevLng = coords[coords.length - 1][0]
+      while (degLng - prevLng > 180) degLng -= 360
+      while (degLng - prevLng < -180) degLng += 360
+    }
+    const degLat = Math.max(-85, Math.min(85, (pLat * 180) / Math.PI))
+    coords.push([degLng, degLat])
+  }
+
+  // Ensure exact ring closure
+  if (coords.length > 1) {
+    coords[coords.length - 1] = [...coords[0]]
   }
 
   return {
@@ -128,40 +144,59 @@ function buildCurvedArcCoordinates(
   to: [number, number],
   steps = 64
 ): Array<[number, number]> {
-  const [x1, y1] = from
-  const [rawX2, y2] = to
-  let dx = rawX2 - x1
-  if (dx > 180) dx -= 360
-  if (dx < -180) dx += 360
-  const x2 = x1 + dx
-  const dy = y2 - y1
-  const dist = Math.hypot(dx, dy)
-  if (dist < 1e-6) return [from, [x2, y2]]
+  const [lon1Deg, lat1Deg] = from
+  const [lon2Deg, lat2Deg] = to
+  const toRad = (d: number) => (d * Math.PI) / 180
+  const toDeg = (r: number) => (r * 180) / Math.PI
 
+  const lat1 = toRad(Math.max(-85, Math.min(85, lat1Deg)))
+  const lon1 = toRad(lon1Deg)
+  const lat2 = toRad(Math.max(-85, Math.min(85, lat2Deg)))
+  const lon2 = toRad(lon2Deg)
+
+  const x1 = Math.cos(lat1) * Math.cos(lon1)
+  const y1 = Math.cos(lat1) * Math.sin(lon1)
+  const z1 = Math.sin(lat1)
+
+  const x2 = Math.cos(lat2) * Math.cos(lon2)
+  const y2 = Math.cos(lat2) * Math.sin(lon2)
+  const z2 = Math.sin(lat2)
+
+  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2))
+  const omega = Math.acos(dot)
   const coords: Array<[number, number]> = []
-  if (dist < 0.02) {
+
+  // Short distances: subtle planar curve keeps local pins legible without overlapping
+  if (omega < 0.008) {
+    let dx = lon2Deg - lon1Deg
+    if (dx > 180) dx -= 360
+    if (dx < -180) dx += 360
+    const dy = lat2Deg - lat1Deg
+    const dist = Math.hypot(dx, dy)
+    if (dist < 1e-6) return [from, [lon1Deg + dx, lat2Deg]]
     for (let i = 0; i <= steps; i++) {
       const t = i / steps
-      coords.push([x1 + dx * t, y1 + dy * t])
+      coords.push([lon1Deg + dx * t, lat1Deg + dy * t])
     }
     return coords
   }
 
-  const mx = (x1 + x2) / 2
-  const my = (y1 + y2) / 2
-  // Perpendicular offset for a clean arched trajectory
-  const offsetScale = Math.min(12, dist * 0.2)
-  const nx = -dy / dist
-  const ny = dx / dist
-  const sign = Math.abs(ny) < 0.05 ? 1 : ny >= 0 ? 1 : -1
-  const cx = mx + nx * offsetScale * sign
-  const cy = Math.max(-85, Math.min(85, my + ny * offsetScale * sign))
-
+  // Spherical Great-Circle SLERP with continuous antimeridian unwrapping
+  const sinOmega = Math.sin(omega)
   for (let i = 0; i <= steps; i++) {
     const t = i / steps
-    const inv = 1 - t
-    const lng = inv * inv * x1 + 2 * inv * t * cx + t * t * x2
-    const lat = inv * inv * y1 + 2 * inv * t * cy + t * t * y2
+    const a = sinOmega > 1e-6 ? Math.sin((1 - t) * omega) / sinOmega : 1 - t
+    const b = sinOmega > 1e-6 ? Math.sin(t * omega) / sinOmega : t
+    const x = a * x1 + b * x2
+    const y = a * y1 + b * y2
+    const z = a * z1 + b * z2
+    const lat = Math.max(-85, Math.min(85, toDeg(Math.atan2(z, Math.hypot(x, y)))))
+    let lng = toDeg(Math.atan2(y, x))
+    if (coords.length > 0) {
+      const prevLng = coords[coords.length - 1][0]
+      while (lng - prevLng > 180) lng -= 360
+      while (lng - prevLng < -180) lng += 360
+    }
     coords.push([lng, lat])
   }
   return coords
@@ -480,12 +515,14 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
 
     let map: maplibregl.Map | null = null
     let ro: ResizeObserver | null = null
+    let hasFallenBackVector = false
     let hasFallenBack = false
     let loaded = false
     let readyNotified = false
     let cancelled = false
     let resizeRaf: number | null = null
     let resizeTimer: ReturnType<typeof setTimeout> | null = null
+    let onMapContextLost: ((e: Event) => void) | null = null
 
     const notifyReady = () => {
       if (readyNotified || cancelled) return
@@ -543,14 +580,37 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
 
       map.on('error', () => {
-        // Fallback once to free keyless raster tiles if the initial vector style fails before loading
-        if (map && !loaded && !hasFallenBack && provider !== 'osm_raster') {
+        if (!map || loaded) return
+        // Tier 1: try distinct vector provider (Carto Voyager GL) first so borderless/silent events keep working
+        if (!hasFallenBackVector && provider === 'openfreemap') {
+          hasFallenBackVector = true
+          const altVectorUrl = getGeoMapStyleUrl('carto_voyager')
+          if (altVectorUrl) {
+            try {
+              map.setStyle(altVectorUrl)
+              return
+            } catch {}
+          }
+        }
+        // Tier 2: last-resort raster fallback
+        if (!hasFallenBack && provider !== 'osm_raster') {
           hasFallenBack = true
           try {
             map.setStyle(buildRasterStyle(isSilentMapRef.current))
           } catch {}
         }
       })
+
+      onMapContextLost = (ev: Event) => {
+        ev.preventDefault()
+        if (!cancelled) {
+          setFallback2d(true)
+          onReadyChangeRef.current?.(true)
+        }
+      }
+      try {
+        map.getCanvas().addEventListener('webglcontextlost', onMapContextLost, false)
+      } catch {}
 
       map.on('style.load', () => {
         origLayerVisRef.current.clear()
@@ -668,6 +728,11 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
         camEmitTimerRef.current = null
       }
       ro?.disconnect()
+      if (map && onMapContextLost) {
+        try {
+          map.getCanvas().removeEventListener('webglcontextlost', onMapContextLost, false)
+        } catch {}
+      }
       markersRef.current.forEach(m => m.remove())
       markersRef.current = []
       map?.remove()
@@ -2060,10 +2125,18 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
       const shockEnd = 1600
       const sweepPassDuration = 1300
       const totalDuration = 4200
+      let lastFramePushAt = 0
+      let heroArcFinalized = false
 
       const step = (now: number) => {
         if (cancelled || !map.getStyle()) return
         const elapsed = now - startTime
+        // Throttle GeoJSON worker serialization to ~30fps (prevents Chromebook/mobile stutter)
+        if (elapsed < totalDuration && now - lastFramePushAt < 32) {
+          animRaf = requestAnimationFrame(step)
+          return
+        }
+        lastFramePushAt = now
 
         try {
           if (elapsed < drawDuration) {
@@ -2088,8 +2161,11 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
           } else if (elapsed < shockEnd) {
             const u = Math.max(0, Math.min(1, (elapsed - drawDuration) / (shockEnd - drawDuration)))
             const easeOut = 1 - Math.pow(1 - u, 3)
-            heroSrc?.setData(makeLineFc(arc))
-            pulseSrc?.setData(emptyFc)
+            if (!heroArcFinalized) {
+              heroArcFinalized = true
+              heroSrc?.setData(makeLineFc(arc))
+              pulseSrc?.setData(emptyFc)
+            }
             fxSrc?.setData({
               type: 'FeatureCollection',
               features: [
@@ -2113,7 +2189,10 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
             const pulseCoords = sliceArcWindow(arc, windowStart, easedT)
             const sparkPt = sampleArcPoint(arc, easedT)
             const fade = Math.sin(rawT * Math.PI)
-            heroSrc?.setData(makeLineFc(arc))
+            if (!heroArcFinalized) {
+              heroArcFinalized = true
+              heroSrc?.setData(makeLineFc(arc))
+            }
             pulseSrc?.setData(makeLineFc(pulseCoords))
             fxSrc?.setData({
               type: 'FeatureCollection',
@@ -2127,7 +2206,10 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
             })
             animRaf = requestAnimationFrame(step)
           } else {
-            heroSrc?.setData(makeLineFc(arc))
+            if (!heroArcFinalized) {
+              heroArcFinalized = true
+              heroSrc?.setData(makeLineFc(arc))
+            }
             pulseSrc?.setData(emptyFc)
             fxSrc?.setData(emptyFc)
             animRaf = null
@@ -2153,8 +2235,10 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
     }
   }, [revealTargetKey, revealParticipantsKey, summaryRoundsKey, focusedRoundIndex, myPlayerId, mapInstanceReady, styleVersion])
 
-  // Equirectangular fallback when WebGL is unavailable
+  // Playable equirectangular SVG fallback when WebGL is unavailable
   if (fallback2d) {
+    const pinX = selectedPin ? ((selectedPin.lng + 180) / 360) * 100 : null
+    const pinY = selectedPin ? ((90 - selectedPin.lat) / 180) * 100 : null
     return (
       <div
         onClick={e => {
@@ -2166,16 +2250,33 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
           const lat = Number((90 - y * 180).toFixed(4))
           onSelectPin(lat, lng, doubleGuessActive ? activeSlot : 1)
         }}
-        className={`relative rounded-2xl overflow-hidden bg-sky-950 border border-cyan-400/30 cursor-crosshair ${className}`}
+        className={`relative rounded-2xl overflow-hidden bg-[#072647] border border-cyan-400/30 cursor-crosshair select-none ${className}`}
       >
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(14,165,233,0.35),rgba(2,6,23,0.95))]" />
-        <div className="relative z-10 h-full flex flex-col items-center justify-center p-4 text-center">
-          <p className="text-xs font-black text-cyan-200">Mapa 2D Simplificado (clique para marcar)</p>
-          {selectedPin && (
-            <p className="text-[11px] text-emerald-300 mt-1">
-              Pin: {selectedPin.lat.toFixed(2)}°, {selectedPin.lng.toFixed(2)}°
-            </p>
-          )}
+        <svg viewBox="0 0 360 180" preserveAspectRatio="none" className="w-full h-full block opacity-90" aria-hidden="true">
+          <rect width="360" height="180" fill="#06284d" />
+          {[30, 60, 90, 120, 150].map(y => (
+            <line key={`lat-${y}`} x1="0" y1={y} x2="360" y2={y} stroke="rgba(56,189,248,0.16)" strokeWidth="0.6" />
+          ))}
+          {[60, 120, 180, 240, 300].map(x => (
+            <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="180" stroke="rgba(56,189,248,0.16)" strokeWidth="0.6" />
+          ))}
+          <polygon points="102,80 118,79 130,89 145,96 142,104 138,113 128,123 118,131 113,145 106,142 107,128 109,108 99,95" fill="#10b981" fillOpacity="0.72" />
+          <polygon points="14,25 40,20 70,19 98,25 120,38 112,46 104,55 99,65 90,61 83,64 85,71 92,72 88,74 76,71 63,58 55,42 42,32 24,30" fill="#0ea5e9" fillOpacity="0.72" />
+          <polygon points="171,53 171,47 178,42 186,37 190,32 196,22 210,20 222,24 222,44 208,49 202,53 195,51 186,47 175,54" fill="#6366f1" fillOpacity="0.72" />
+          <polygon points="163,75 167,62 174,54 190,53 205,58 213,59 223,78 231,78 221,94 220,106 213,116 205,124 198,124 192,106 189,86 180,85 170,83" fill="#f59e0b" fillOpacity="0.72" />
+          <polygon points="208,49 222,48 222,24 248,19 285,16 320,18 352,25 324,36 314,48 306,55 301,66 288,78 283,88 275,74 266,68 257,82 248,66 235,68 224,76 215,59" fill="#f43f5e" fillOpacity="0.72" />
+          <polygon points="294,112 309,104 322,101 333,116 330,127 318,125 296,124" fill="#06b6d4" fillOpacity="0.72" />
+        </svg>
+        {pinX !== null && pinY !== null && (
+          <div
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-full text-lg leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
+            style={{ left: `${pinX}%`, top: `${pinY}%` }}
+          >
+            {markerEmoji}
+          </div>
+        )}
+        <div className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-slate-950/85 border border-cyan-400/35 text-[10px] font-black text-cyan-200">
+          Mapa 2D Simplificado (clique para marcar)
         </div>
       </div>
     )
@@ -2287,9 +2388,9 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
         </div>
       )}
 
-      {/* Distância Fantasma pill (sem direção) */}
+      {/* Distância Fantasma pill (sem direção — positioned bottom-right to avoid overlapping Globo/Pin controls) */}
       {ghostDistance && !revealTarget && (
-        <div className="absolute top-2.5 left-2.5 z-10 px-2.5 py-1 rounded-xl bg-violet-950/92 border border-violet-300/75 text-[10px] font-black text-violet-100 shadow-lg pointer-events-none">
+        <div className="absolute bottom-2.5 right-2.5 z-10 px-2.5 py-1 rounded-xl bg-violet-950/92 border border-violet-300/75 text-[10px] font-black text-violet-100 shadow-lg pointer-events-none">
           👻 {ghostDistance.label}
         </div>
       )}

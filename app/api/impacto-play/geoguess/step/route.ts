@@ -110,6 +110,11 @@ export async function POST(request: Request) {
       room.room_config.stepStates[stepKey] = updatedState
       await saveGeoRoom(sb, room)
 
+      const hasTileGrid = Boolean(
+        updatedState.currentTileTemplate &&
+          updatedState.currentTileCols &&
+          updatedState.currentTileRows
+      )
       return NextResponse.json({
         mediaToken: createGeoMediaToken(
           rMeta.destinationId,
@@ -119,7 +124,10 @@ export async function POST(request: Request) {
           undefined,
           actor.playerId
         ),
-        hasHdImage: Boolean(updatedState.currentImageHdUrl),
+        hasHdImage: Boolean(updatedState.currentImageHdUrl || hasTileGrid),
+        tileGrid: hasTileGrid
+          ? { cols: updatedState.currentTileCols!, rows: updatedState.currentTileRows! }
+          : null,
         isPanorama360: updatedState.isPanorama360,
         headingDeg: updatedState.headingDeg,
         hasPrevStep: Boolean(updatedState.prevUrl),

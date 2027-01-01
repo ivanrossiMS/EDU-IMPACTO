@@ -624,3 +624,26 @@ export function buildProgressiveEventClues(
     },
   ]
 }
+
+/**
+ * Calculates approximate solar altitude in degrees using a simplified NOAA spherical model.
+ * Positive values indicate daylight; >= 6° reliably excludes dusk/dawn/night even at high latitudes.
+ */
+export function computeSolarAltitudeDeg(lat: number, lng: number, date: Date): number {
+  const startOfYear = Date.UTC(date.getUTCFullYear(), 0, 0)
+  const dayOfYear = Math.floor((date.getTime() - startOfYear) / 86_400_000)
+  const utcHours =
+    date.getUTCHours() + date.getUTCMinutes() / 60 + date.getUTCSeconds() / 3600
+  const declRad = ((23.44 * Math.PI) / 180) * Math.sin(((2 * Math.PI) / 365) * (dayOfYear - 81))
+  const solarHour = (((utcHours + lng / 15) % 24) + 24) % 24
+  let hDeg = (solarHour - 12) * 15
+  if (hDeg > 180) hDeg -= 360
+  if (hDeg < -180) hDeg += 360
+  const latRad = (lat * Math.PI) / 180
+  const hRad = (hDeg * Math.PI) / 180
+  const sinAlt = Math.max(
+    -1,
+    Math.min(1, Math.sin(latRad) * Math.sin(declRad) + Math.cos(latRad) * Math.cos(declRad) * Math.cos(hRad))
+  )
+  return (Math.asin(sinAlt) * 180) / Math.PI
+}

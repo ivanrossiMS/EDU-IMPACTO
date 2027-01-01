@@ -126,7 +126,7 @@ export const CURATED_COUNTRY_INDEX: CuratedCountryIndexItem[] = [
   {
     "code": "TR",
     "name": "Turquia",
-    "continent": "Europa",
+    "continent": "Ásia",
     "curatedCount": 10
   },
   {

@@ -546,7 +546,20 @@ export function resolveGeoScopeConfig(
     const cc = scope.countryCode.toUpperCase()
     const bbox = getCountryBbox(cc)
     const [minLng, minLat, maxLng, maxLat] = bbox
-    const diagKm = Math.max(20, haversineDistanceKm(minLat, minLng, maxLat, maxLng))
+    const midLat = (minLat + maxLat) / 2
+    const midLng = (minLng + maxLng) / 2
+    const spanLng = Math.abs(maxLng - minLng)
+    const diagKm =
+      spanLng > 150
+        ? Math.max(
+            20,
+            Math.hypot(
+              haversineDistanceKm(midLat, minLng, midLat, midLng) +
+                haversineDistanceKm(midLat, midLng, midLat, maxLng),
+              haversineDistanceKm(minLat, midLng, maxLat, midLng)
+            )
+          )
+        : Math.max(20, haversineDistanceKm(minLat, minLng, maxLat, maxLng))
     const isLarge = diagKm > 2500
     const isMedium = diagKm >= 700
 

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AdditiveBlending,
   AmbientLight,
@@ -172,6 +172,12 @@ export const GeoGlobe3D: React.FC<GeoGlobe3DProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [webglFailed, setWebglFailed] = useState(false)
   const targetRotRef = useRef<{ x: number; y: number } | null>(null)
+  const pinsRef = useRef<GlobePin[]>(pins)
+  pinsRef.current = pins
+  const pinsKey = useMemo(
+    () => pins.slice(0, 36).map(p => `${p.id}:${p.lat}:${p.lng}:${p.color || ''}`).join('|'),
+    [pins]
+  )
 
   useEffect(() => {
     if (!focusContinent) {
@@ -283,9 +289,10 @@ export const GeoGlobe3D: React.FC<GeoGlobe3DProps> = ({
     scene.add(ring)
 
     // Pins & flight arcs
+    const activePins = pinsRef.current
     const defaultPins: GlobePin[] =
-      pins.length > 0
-        ? pins.slice(0, 36)
+      activePins.length > 0
+        ? activePins.slice(0, 36)
         : [
             { id: 'rio', name: 'Rio de Janeiro', country: 'Brasil', continent: 'América do Sul', lat: -22.95, lng: -43.21, color: '#34d399' },
             { id: 'par', name: 'Paris', country: 'França', continent: 'Europa', lat: 48.85, lng: 2.29, color: '#a78bfa' },
@@ -296,13 +303,17 @@ export const GeoGlobe3D: React.FC<GeoGlobe3DProps> = ({
           ]
 
     const pinGeo = new SphereGeometry(0.036, 12, 12)
+    const pinMats: MeshBasicMaterial[] = []
     defaultPins.forEach(p => {
       const mat = new MeshBasicMaterial({ color: p.color || '#facc15' })
+      pinMats.push(mat)
       const m = new Mesh(pinGeo, mat)
       m.position.copy(latLngToVec3(p.lat, p.lng, R * 1.015))
       globeGroup.add(m)
     })
 
+    const arcGeos: BufferGeometry[] = []
+    const arcMats: LineBasicMaterial[] = []
     if (showArcs && defaultPins.length >= 2) {
       const origin = latLngToVec3(-22.95, -43.21, R * 1.01)
       defaultPins.slice(0, 6).forEach((p, idx) => {
@@ -313,6 +324,8 @@ export const GeoGlobe3D: React.FC<GeoGlobe3DProps> = ({
         const points = curve.getPoints(32)
         const lineGeo = new BufferGeometry().setFromPoints(points)
         const lineMat = new LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.5 })
+        arcGeos.push(lineGeo)
+        arcMats.push(lineMat)
         globeGroup.add(new Line(lineGeo, lineMat))
       })
     }
@@ -460,9 +473,15 @@ export const GeoGlobe3D: React.FC<GeoGlobe3DProps> = ({
       starGeo.dispose()
       starMat.dispose()
       pinGeo.dispose()
+      pinMats.forEach(m => m.dispose())
+      arcGeos.forEach(g => g.dispose())
+      arcMats.forEach(m => m.dispose())
       renderer?.dispose()
+      try {
+        renderer?.forceContextLoss()
+      } catch {}
     }
-  }, [height, interactive, pins, showArcs])
+  }, [height, interactive, pinsKey, showArcs])
 
   if (webglFailed) {
     return (

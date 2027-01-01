@@ -2411,7 +2411,7 @@ test('Impacto GeoGuess: sniffing de MIME raster (OVH S3 binary/octet-stream), st
   // Source wiring checks
   const mediaSrc = readRepo('app/api/impacto-play/geoguess/media/route.ts')
   assert.ok(mediaSrc.includes('resolveUpstreamImageResponse'))
-  assert.ok(mediaSrc.includes('markUnhealthyGeoMediaHost'))
+  assert.ok(mediaSrc.includes('recordGeoMediaHostFailure'))
 
   const engineSrc = readRepo('lib/impacto-play/geoguess/infiniteEngine.ts')
   assert.ok(engineSrc.includes('isUnhealthyGeoMediaHost'))

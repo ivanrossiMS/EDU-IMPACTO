@@ -423,7 +423,6 @@ export function SidebarImpactoPlay() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_live_rooms' }, scheduleRealtimeRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_live_players' }, scheduleRealtimeRefresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'play_snake_rooms' }, scheduleRealtimeRefresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'play_geoguess_rooms' }, scheduleRealtimeRefresh)
       .subscribe()
 
     const onWindowFocus = () => {

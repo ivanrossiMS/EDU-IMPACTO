@@ -450,7 +450,8 @@ export async function GET(
         (viewerPart?.eliminatedRound !== null && viewerPart?.eliminatedRound !== undefined) ||
         Boolean(viewerPart?.raceFinishedAt) ||
         Boolean(
-          viewerPart &&
+          room.mode !== 'corrida_global' &&
+            viewerPart &&
             !viewerPart.isBot &&
             !viewerPart.hasLeft &&
             viewerPart.roundSubmissions?.[String(room.current_round)]
@@ -900,15 +901,27 @@ export async function PATCH(
           return NextResponse.json({ error: 'Sem permissão para pausar o cronômetro.' }, { status: 403 })
         }
         const totalMs = getGlobalRaceTotalMs(room as any)
+        const maxTotalPauseMs = Math.min(90_000, Math.round(totalMs * 0.5))
         if (room.mode === 'corrida_global' && room.status === 'playing') {
           const pauseIso = new Date(nowMs).toISOString()
           let mutated = false
-          if (activeMe && activeMe.raceClockStartedAt && !activeMe.racePauseStartedAt && !activeMe.raceFinishedAt) {
+          if (
+            activeMe &&
+            activeMe.raceClockStartedAt &&
+            !activeMe.racePauseStartedAt &&
+            !activeMe.raceFinishedAt &&
+            Number(activeMe.racePausedTotalMs || 0) < maxTotalPauseMs
+          ) {
             activeMe.racePauseStartedAt = pauseIso
             mutated = true
           }
           const humanCount = participants.filter(p => !p.isBot && !p.hasLeft).length
-          if (humanCount <= 1 && room.room_config.raceClockStartedAt && !room.room_config.racePauseStartedAt) {
+          if (
+            humanCount <= 1 &&
+            room.room_config.raceClockStartedAt &&
+            !room.room_config.racePauseStartedAt &&
+            Number(room.room_config.racePausedTotalMs || 0) < maxTotalPauseMs
+          ) {
             room.room_config.racePauseStartedAt = pauseIso
             mutated = true
           }
@@ -931,14 +944,16 @@ export async function PATCH(
           return NextResponse.json({ error: 'Sem permissão para retomar o cronômetro.' }, { status: 403 })
         }
         const totalMs = getGlobalRaceTotalMs(room as any)
+        const maxTotalPauseMs = Math.min(90_000, Math.round(totalMs * 0.5))
         if (room.mode === 'corrida_global' && room.status === 'playing') {
           let mutated = false
           if (activeMe && activeMe.racePauseStartedAt && !activeMe.raceFinishedAt) {
             const pauseStartMs = new Date(activeMe.racePauseStartedAt).getTime()
             const rawDeltaMs = Math.max(0, nowMs - pauseStartMs)
-            // Cap single pause credit at 25s (anti-cheat guard against indefinite loading pauses)
-            const deltaMs = Math.min(25_000, rawDeltaMs)
-            activeMe.racePausedTotalMs = Number(activeMe.racePausedTotalMs || 0) + deltaMs
+            const curPausedTotal = Number(activeMe.racePausedTotalMs || 0)
+            // Cap single pause at 25s AND cumulative pause budget across the match
+            const deltaMs = Math.max(0, Math.min(maxTotalPauseMs - curPausedTotal, Math.min(25_000, rawDeltaMs)))
+            activeMe.racePausedTotalMs = curPausedTotal + deltaMs
             if (activeMe.raceClockStartedAt) {
               const startMs = new Date(activeMe.raceClockStartedAt).getTime()
               const newPersonalEndMs = startMs + totalMs + activeMe.racePausedTotalMs
@@ -956,8 +971,12 @@ export async function PATCH(
           const humanCount = participants.filter(p => !p.isBot && !p.hasLeft).length
           if (humanCount <= 1 && room.room_config.racePauseStartedAt && room.room_config.raceEndsAt) {
             const pauseStartMs = new Date(room.room_config.racePauseStartedAt).getTime()
-            const deltaMs = Math.min(25_000, Math.max(0, nowMs - pauseStartMs))
-            room.room_config.racePausedTotalMs = Number(room.room_config.racePausedTotalMs || 0) + deltaMs
+            const curRoomPaused = Number(room.room_config.racePausedTotalMs || 0)
+            const deltaMs = Math.max(
+              0,
+              Math.min(25_000, Math.max(0, nowMs - pauseStartMs), maxTotalPauseMs - curRoomPaused)
+            )
+            room.room_config.racePausedTotalMs = curRoomPaused + deltaMs
             room.room_config.raceEndsAt = new Date(new Date(room.room_config.raceEndsAt).getTime() + deltaMs).toISOString()
             room.room_config.racePauseStartedAt = null
             mutated = true

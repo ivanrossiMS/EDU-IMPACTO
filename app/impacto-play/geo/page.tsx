@@ -29,8 +29,18 @@ import {
   GUARDIAN_MODE_CHANGE_EVENT,
   usePlayContextParams,
 } from '@/lib/impacto-play/guardianModeClient'
-import { GeoFamilyView } from '@/components/impacto-play/geoguess/GeoFamilyView'
-import { GeoPassportHeroCard, GeoPassportPanel } from '@/components/impacto-play/geoguess/GeoPassportPanel'
+const GeoFamilyView = dynamic(
+  () => import('@/components/impacto-play/geoguess/GeoFamilyView').then(m => m.GeoFamilyView),
+  { ssr: false }
+)
+const GeoPassportHeroCard = dynamic(
+  () => import('@/components/impacto-play/geoguess/GeoPassportPanel').then(m => m.GeoPassportHeroCard),
+  { ssr: false }
+)
+const GeoPassportPanel = dynamic(
+  () => import('@/components/impacto-play/geoguess/GeoPassportPanel').then(m => m.GeoPassportPanel),
+  { ssr: false }
+)
 import { GeoTakeoffCinematic } from '@/components/impacto-play/geoguess/GeoCinematics'
 import type { GeoSoloSetupTab } from '@/components/impacto-play/geoguess/GeoSoloSetupDialog'
 import { warmGeoMapResources } from '@/lib/impacto-play/geoguess/mapStyleCache'
@@ -292,7 +302,10 @@ function GeoGuessLobbyInner() {
     })
   }, [])
 
+  const roomsFetchInFlightRef = useRef(false)
   const refreshOpenRooms = useCallback(async (showSpinner = false) => {
+    if (roomsFetchInFlightRef.current && !showSpinner) return
+    roomsFetchInFlightRef.current = true
     if (showSpinner) setRefreshingRooms(true)
     try {
       const res = await apiFetch(withPlayContext('/api/impacto-play/geoguess/rooms'), { cache: 'no-store' })
@@ -317,6 +330,7 @@ function GeoGuessLobbyInner() {
     } catch {
       // Silent background refresh
     } finally {
+      roomsFetchInFlightRef.current = false
       if (showSpinner) setRefreshingRooms(false)
     }
   }, [withPlayContext, meApiUrl])
@@ -410,7 +424,7 @@ function GeoGuessLobbyInner() {
 
     const channel = supabase
       .channel('geoguess_open_rooms_lobby')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'play_geoguess_rooms' }, scheduleRefresh)
+      .on('broadcast', { event: 'lobby_changed' }, scheduleRefresh)
       .subscribe()
 
     return () => {
@@ -419,7 +433,7 @@ function GeoGuessLobbyInner() {
       window.removeEventListener('focus', onFocus)
       void supabase.removeChannel(channel)
     }
-  }, [activeTab, pendingCountForRealtime, Boolean(data), refreshOpenRooms])
+  }, [activeTab, pendingCountForRealtime, Boolean(data), data?.actor?.isGuardianReadOnly, refreshOpenRooms])
 
   useEffect(() => {
     const t = searchParams?.get('tab')
@@ -643,6 +657,21 @@ function GeoGuessLobbyInner() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Falha ao criar sala.')
       setCreateOpen(false)
+      if (json.room?.id) {
+        try {
+          sessionStorage.setItem(
+            `impacto_geo_preboot_${json.room.id}`,
+            JSON.stringify({
+              ts: Date.now(),
+              room: json.room,
+              sessionToken: json.sessionToken,
+              actor: json.actor || data?.actor || null,
+              rules: data?.rules || null,
+              fromTakeoff: false,
+            })
+          )
+        } catch {}
+      }
       toast.success(`Sala criada! PIN ${json.room?.code}`)
       router.push(withPlayContext(`/impacto-play/geo/${json.room.id}`))
     } catch (err: any) {

@@ -626,7 +626,15 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
   const distanceWalkedMRef = useRef(0)
   distanceWalkedMRef.current = distanceWalkedM
   const [pendingNodeId, setPendingNodeId] = useState<string | null>(null)
-  const [hoverHint, setHoverHint] = useState<{ x: number; y: number; distM: number; angleDeg: number } | null>(null)
+  const hoverHintElRef = useRef<HTMLDivElement | null>(null)
+  const hoverArrowRef = useRef<HTMLDivElement | null>(null)
+  const hoverDistRef = useRef<HTMLSpanElement | null>(null)
+  const prewarmTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
+
+  const hideHoverHint = useCallback(() => {
+    const el = hoverHintElRef.current
+    if (el) el.style.opacity = '0'
+  }, [])
 
   const compassRef = useRef<GeoTopCompassHandle | null>(null)
   const arrowBtnMapRef = useRef<Map<string, HTMLButtonElement>>(new Map())
@@ -954,6 +962,8 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
   const clearTexCache = useCallback(() => {
     abortTileSession()
+    for (const t of prewarmTimersRef.current) clearTimeout(t)
+    prewarmTimersRef.current.clear()
     detachActiveTileMeshes()
     for (const entry of tileTexCacheRef.current.values()) {
       entry.tex.dispose()
@@ -1377,12 +1387,13 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     activeAbortControllersRef.current.add(ac)
     const timer = setTimeout(() => {
       activeAbortControllersRef.current.delete(ac)
+      prewarmTimersRef.current.delete(timer)
     }, 15_000)
+    prewarmTimersRef.current.add(timer)
     for (const { col, row } of coords) {
       const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&tileCol=${col}&tileRow=${row}&v=2`
       void prewarmTileUrl(url, ac.signal)
     }
-    void timer
   }, [])
 
   const fetchNodeSdTexture = useCallback(
@@ -2130,8 +2141,10 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       const x = 500 * Math.sin(phi) * Math.cos(theta)
       const y = 500 * Math.cos(phi)
       const z = 500 * Math.sin(phi) * Math.sin(theta)
-      camera.fov = fovRef.current
-      camera.updateProjectionMatrix()
+      if (Math.abs(camera.fov - fovRef.current) > 0.01) {
+        camera.fov = fovRef.current
+        camera.updateProjectionMatrix()
+      }
 
       // Adaptive bicubic magnification & CAS sharpening driven by zoom and SD/HD state
       const zoomNorm = MathUtils.clamp((74 - fovRef.current) / 46, 0, 1)
@@ -2140,7 +2153,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       const bicubicW = isTransitioning ? 0 : MathUtils.clamp(zoomNorm * 1.15, 0, 1)
       const sharpHd = 0.28 + zoomNorm * 0.24
       mat.uniforms.uBicubicWeight.value = bicubicW
-      mat.uniforms.uSharpness.value = isHd ? sharpHd : 0.36 + zoomNorm * 0.22
+      mat.uniforms.uSharpness.value = isTransitioning ? 0 : isHd ? sharpHd : 0.36 + zoomNorm * 0.22
       mat.uniforms.uLodBias.value = isHd ? -0.6 : -0.45
 
       for (const tm of activeTileMeshesRef.current.values()) {
@@ -2199,8 +2212,26 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     }
     document.addEventListener('visibilitychange', onVis)
 
+    let contextLost = false
+    const onContextLost = (e: Event) => {
+      e.preventDefault()
+      contextLost = true
+      if (rafScheduledRef.current) {
+        cancelAnimationFrame(rafScheduledRef.current)
+        rafScheduledRef.current = 0
+      }
+      setWebglFailed(true)
+    }
+    const onContextRestored = () => {
+      contextLost = false
+      setWebglFailed(false)
+      scheduleRender()
+    }
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false)
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false)
+
     const onWheel = (e: WheelEvent) => {
-      if (spectatorFollowLockedRef.current) return
+      if (spectatorFollowLockedRef.current || contextLost) return
       e.preventDefault()
       const next = Math.max(minFovRef.current, Math.min(maxFov, fovRef.current + (e.deltaY > 0 ? 4 : -4)))
       fovRef.current = next
@@ -2229,6 +2260,8 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         cancelAnimationFrame(tileFadeRafRef.current)
         tileFadeRafRef.current = 0
       }
+      for (const t of prewarmTimersRef.current) clearTimeout(t)
+      prewarmTimersRef.current.clear()
       abortTileSession()
       hdAbortRef.current?.abort()
       hdPrewarmAbortRef.current?.abort()
@@ -2236,6 +2269,8 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         ac.abort()
       }
       activeAbortControllersRef.current.clear()
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false)
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false)
       document.removeEventListener('visibilitychange', onVis)
       container.removeEventListener('wheel', onWheel)
       ro.disconnect()
@@ -2258,6 +2293,9 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       mesh.geometry.dispose()
       mat.dispose()
       renderer.dispose()
+      try {
+        renderer.forceContextLoss()
+      } catch {}
       container.innerHTML = ''
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2475,7 +2513,20 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         if (imageQuality === 'ultra') {
           const knownGrid = rootTileGridPropRef.current || tileGridsByNodeRef.current.get('n0') || null
           if (knownGrid) {
-            // Ultra + tiled: load SD immediately AND stream Tier 0 viewport HD tiles in parallel
+            // Ultra + tiled: truly kick off Tier 0 HD tiles in parallel with fast SD base preview
+            let tier0DonePromise: Promise<void> | null = null
+            if (!deferHdUpgradeRef.current) {
+              tier0DonePromise = new Promise<void>(resolve => {
+                const capTimer = setTimeout(resolve, 2500)
+                startTiledHdForNode('n0', mediaToken, knownGrid, () => {
+                  clearTimeout(capTimer)
+                  resolve()
+                })
+              })
+            } else {
+              prewarmInitialTilesForNode(mediaToken, knownGrid, 6)
+            }
+
             const sdRes = await loadSdWithRetry(12_000)
             if (cancelled) return
             if (sdRes.skipped || !sdRes.texture) {
@@ -2487,22 +2538,17 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
             }
             const effGrid = sdRes.tileGrid || knownGrid
             tileGridsByNodeRef.current.set('n0', effGrid)
-            applyTexture(sdRes.texture, sdRes.width, sdRes.height, 'sd', false)
+            applyTexture(sdRes.texture, sdRes.width, sdRes.height, qualityStateRef.current === 'hd' ? 'hd' : 'sd', false)
             if (deferHdUpgradeRef.current) {
               setLoading(false)
               notifiedReadyTokenRef.current = mediaToken
               onReadyRef.current?.(mediaToken)
               pendingHdTokenRef.current = mediaToken
-              prewarmInitialTilesForNode(mediaToken, effGrid, 6)
               return
             }
-            await new Promise<void>(resolve => {
-              const capTimer = setTimeout(resolve, 2500)
-              startTiledHdForNode('n0', mediaToken, effGrid, () => {
-                clearTimeout(capTimer)
-                resolve()
-              })
-            })
+            if (tier0DonePromise) {
+              await tier0DonePromise
+            }
             if (!cancelled && notifiedReadyTokenRef.current !== mediaToken) {
               setLoading(false)
               notifiedReadyTokenRef.current = mediaToken
@@ -2833,6 +2879,11 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         }
         lastPtrRef.current = { x: e.clientX, y: e.clientY }
         downPtrRef.current = { x: e.clientX, y: e.clientY, moved: 0, id: e.pointerId, targetTag }
+        if (targetTag !== 'BUTTON') {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId)
+          } catch {}
+        }
       }}
       onPointerMove={e => {
         if (spectatorFollowLocked) return
@@ -2862,30 +2913,40 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           const sens = fovRef.current / 560
           yawRef.current -= dx * sens
           pitchRef.current = Math.max(-72, Math.min(72, pitchRef.current + dy * sens))
-          setHoverHint(null)
+          hideHoverHint()
           sceneTexRef.current.scheduleRender()
           emitLocalPov(false)
           return
         }
-        // Desktop road hover disc
+        // Desktop road hover disc (imperative DOM update — zero React re-renders)
         if (e.pointerType === 'mouse' && graphEnabled && !isRevealed) {
           const best = findRoadNeighborForClick(e.clientX, e.clientY)
           const rect = containerRef.current?.getBoundingClientRect()
-          if (best && rect) {
+          const hintEl = hoverHintElRef.current
+          if (best && rect && hintEl) {
             const lookDeg = (((headingRef.current + yawRef.current) % 360) + 360) % 360
             const rel = Math.max(-68, Math.min(68, angleDeltaSigned(best.bearingDeg, lookDeg)))
-            setHoverHint({
-              x: e.clientX - rect.left,
-              y: e.clientY - rect.top,
-              distM: best.distanceM,
-              angleDeg: rel,
-            })
-          } else if (hoverHint) {
-            setHoverHint(null)
+            const xPx = e.clientX - rect.left
+            const yPx = e.clientY - rect.top
+            hintEl.style.transform = `translate3d(${xPx.toFixed(1)}px, ${yPx.toFixed(1)}px, 0) translate(-50%, -50%)`
+            hintEl.style.opacity = '1'
+            if (hoverArrowRef.current) {
+              hoverArrowRef.current.style.transform = `rotate(${rel.toFixed(1)}deg)`
+            }
+            if (hoverDistRef.current) {
+              hoverDistRef.current.textContent = `${best.distanceM}m`
+            }
+          } else {
+            hideHoverHint()
           }
         }
       }}
       onPointerUp={e => {
+        try {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+          }
+        } catch {}
         activePointersRef.current.delete(e.pointerId)
         if (activePointersRef.current.size < 2) pinchDistRef.current = null
         const down = downPtrRef.current
@@ -2906,15 +2967,21 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         }
       }}
       onPointerCancel={e => {
+        try {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+          }
+        } catch {}
         activePointersRef.current.delete(e.pointerId)
         if (activePointersRef.current.size < 2) pinchDistRef.current = null
         downPtrRef.current = null
       }}
       onPointerLeave={() => {
-        activePointersRef.current.clear()
-        pinchDistRef.current = null
-        downPtrRef.current = null
-        setHoverHint(null)
+        if (activePointersRef.current.size === 0) {
+          pinchDistRef.current = null
+          downPtrRef.current = null
+        }
+        hideHoverHint()
       }}
       onDoubleClick={e => {
         if (spectatorFollowLocked) return
@@ -2939,25 +3006,23 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         }`}
       />
 
-      {/* Subtle Street View hover disc on road */}
-      {hoverHint && graphEnabled && !isRevealed && !show2dFallback && (
-        <div
-          aria-hidden="true"
-          className="hidden md:flex pointer-events-none absolute z-[9] -translate-x-1/2 -translate-y-1/2 items-center justify-center"
-          style={{ left: hoverHint.x, top: hoverHint.y }}
-        >
-          <div className="w-14 h-9 rounded-[100%] border-2 border-cyan-200/80 bg-cyan-400/18 backdrop-blur-[1px] flex items-center justify-center shadow-[0_0_22px_rgba(34,211,238,0.45)]">
-            <ChevronUp
-              size={18}
-              className="text-white drop-shadow"
-              style={{ transform: `rotate(${hoverHint.angleDeg}deg)` }}
-            />
+      {/* Subtle Street View hover disc on road (imperative DOM, zero React re-renders) */}
+      <div
+        ref={hoverHintElRef}
+        aria-hidden="true"
+        className="hidden md:flex pointer-events-none absolute top-0 left-0 z-[9] items-center justify-center will-change-transform"
+        style={{ opacity: 0, transition: 'opacity 90ms ease-out' }}
+      >
+        <div className="w-14 h-9 rounded-[100%] border-2 border-cyan-200/80 bg-cyan-400/18 backdrop-blur-[1px] flex items-center justify-center shadow-[0_0_22px_rgba(34,211,238,0.45)]">
+          <div ref={hoverArrowRef}>
+            <ChevronUp size={18} className="text-white drop-shadow" />
           </div>
-          <span className="absolute -bottom-5 px-1.5 py-0.5 rounded-full bg-slate-950/80 border border-white/15 text-[9px] font-black text-cyan-100 tabular-nums whitespace-nowrap">
-            {hoverHint.distM}m
-          </span>
         </div>
-      )}
+        <span
+          ref={hoverDistRef}
+          className="absolute -bottom-5 px-1.5 py-0.5 rounded-full bg-slate-950/80 border border-white/15 text-[9px] font-black text-cyan-100 tabular-nums whitespace-nowrap"
+        />
+      </div>
 
       {/* Loading overlay (only on initial round load, NEVER while walking!) */}
       {loading && !show2dFallback && (

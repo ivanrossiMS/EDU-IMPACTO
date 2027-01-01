@@ -72,7 +72,7 @@ export async function POST(request: Request) {
       rawSecondLng !== null && Number.isFinite(rawSecondLng) ? normalizeLongitude(rawSecondLng) : null
     const clientZoomScaleAtLock = Number(body?.zoomScaleAtLock || 1)
     const isSecondChance = Boolean(body?.isSecondChance)
-    const clientPauseLeadMs = Math.max(0, Math.min(3000, Number(body?.clientPauseLeadMs || 0)))
+    const clientPauseLeadMs = Math.max(0, Math.min(1500, Number(body?.clientPauseLeadMs || 0)))
 
     if (!roomId) {
       return NextResponse.json({ error: 'Sala inválida.' }, { status: 400 })
@@ -340,7 +340,6 @@ export async function POST(request: Request) {
       const roomPowerEffects = normalizeGeoPowerEffects(room.room_config?.powerEffects)
       const activePowers = me.activeRoundPowers?.[rKey] || {}
       const doubleAllowed = Boolean(activePowers.palpite_duplo?.enableDoubleGuess)
-      const useDouble = !isEmptyTimeout && doubleAllowed && Number.isFinite(secondLat) && Number.isFinite(secondLng)
 
       const alreadySub = me.roundSubmissions?.[rKey]
       if (alreadySub) {
@@ -349,6 +348,24 @@ export async function POST(request: Request) {
           { status: 409 }
         )
       }
+
+      // Enforce server-side round deadline for non-race timed modes
+      const serverBaseRoundDurSec =
+        getGeoEventTimeOverrideSec(rMeta.eventId, roomEventEffects) ??
+        Number(room.round_duration_sec || 60)
+      const serverMyExtraSec = Number(activePowers.tempo_extra?.extraSeconds || 0)
+      const serverRoundStartMs = room.round_started_at ? new Date(room.round_started_at).getTime() : 0
+      const serverDeadlineExceeded =
+        !isGlobalRace &&
+        !room.room_config?.noRoundTimer &&
+        serverRoundStartMs > 0 &&
+        Date.now() > serverRoundStartMs + (serverBaseRoundDurSec + serverMyExtraSec + 8) * 1000
+      const effectiveEmptyTimeout = isEmptyTimeout || serverDeadlineExceeded
+      const useDouble =
+        !effectiveEmptyTimeout &&
+        doubleAllowed &&
+        Number.isFinite(secondLat) &&
+        Number.isFinite(secondLng)
 
       // Cap zoomScaleAtLock server-side during zoom_misterioso so clients cannot spoof bonus
       let effectiveZoomScaleAtLock = Number.isFinite(clientZoomScaleAtLock)
@@ -364,14 +381,14 @@ export async function POST(request: Request) {
         effectiveZoomScaleAtLock = Math.min(effectiveZoomScaleAtLock, serverMaxZoom)
       }
 
-      const bestDist = isEmptyTimeout
+      const bestDist = effectiveEmptyTimeout
         ? 20015
         : Math.min(
             haversineDistanceKm(lat!, lng!, dest.lat, dest.lng),
             useDouble ? haversineDistanceKm(secondLat!, secondLng!, dest.lat, dest.lng) : Infinity
           )
 
-      const scoreRes = isEmptyTimeout
+      const scoreRes = effectiveEmptyTimeout
         ? { baseScore: 0, multiplier: 1, zoomBonus: 0, finalScore: 0, shieldSaved: false }
         : computeRoundScore({
             distanceKm: bestDist,
@@ -390,8 +407,8 @@ export async function POST(request: Request) {
       const isNewCountry = passport
         ? !passport.discoveredCountries.some(c => c.code === destCountryCode)
         : false
-      const hitCountry = !isEmptyTimeout && bestDist <= resolvedScope.countryThresholdKm
-      const hitCity = !isEmptyTimeout && bestDist <= resolvedScope.cityThresholdKm
+      const hitCountry = !effectiveEmptyTimeout && bestDist <= resolvedScope.countryThresholdKm
+      const hitCity = !effectiveEmptyTimeout && bestDist <= resolvedScope.cityThresholdKm
 
       // Compute continent combo streak
       let combo = hitCountry ? 1 : 0
@@ -409,7 +426,7 @@ export async function POST(request: Request) {
       const nextRank = nextStandings.findIndex(p => p.playerId === actor.playerId) + 1
       const rankDelta = prevRank > 0 && nextRank > 0 ? prevRank - nextRank : 0
 
-      const moments = isEmptyTimeout
+      const moments = effectiveEmptyTimeout
         ? []
         : evaluateSpecialMoments({
             distanceKm: bestDist,
@@ -424,8 +441,8 @@ export async function POST(request: Request) {
           })
 
       me.roundSubmissions[rKey] = {
-        lat: isEmptyTimeout ? null : lat,
-        lng: isEmptyTimeout ? null : lng,
+        lat: effectiveEmptyTimeout ? null : lat,
+        lng: effectiveEmptyTimeout ? null : lng,
         secondLat: useDouble ? secondLat : null,
         secondLng: useDouble ? secondLng : null,
         distanceKm: bestDist,
@@ -435,7 +452,7 @@ export async function POST(request: Request) {
         moments,
         shieldUsed: false,
         secondChanceUsed: false,
-        timedOut: isEmptyTimeout,
+        timedOut: effectiveEmptyTimeout,
         lockedAt: new Date().toISOString(),
       }
 
@@ -444,6 +461,20 @@ export async function POST(request: Request) {
         const raceNowMs = Date.now()
         const raceNowIso = new Date(raceNowMs).toISOString()
         const raceTotalMs = getGlobalRaceTotalMs(room as any)
+        const maxTotalPauseMs = Math.min(90_000, Math.round(raceTotalMs * 0.5))
+        // Consolidate & clear any pending pause before checking expiration so clock cannot stay frozen indefinitely
+        if (me.racePauseStartedAt && !me.raceFinishedAt) {
+          const prevPauseStartMs = new Date(me.racePauseStartedAt).getTime()
+          const rawPauseMs = Number.isFinite(prevPauseStartMs) ? Math.max(0, raceNowMs - prevPauseStartMs) : 0
+          const curPausedTotal = Number(me.racePausedTotalMs || 0)
+          const allowedDelta = Math.max(0, Math.min(15_000, rawPauseMs, maxTotalPauseMs - curPausedTotal))
+          me.racePausedTotalMs = curPausedTotal + allowedDelta
+          if (me.raceClockStartedAt) {
+            const newEndMs = new Date(me.raceClockStartedAt).getTime() + raceTotalMs + me.racePausedTotalMs
+            me.raceEndsAt = new Date(newEndMs).toISOString()
+          }
+          me.racePauseStartedAt = null
+        }
         const personalExpired = isParticipantRaceExpired(me, raceTotalMs, raceNowMs, 0)
         me.currentRoundIndex = roundIndex + 1
         me.energy = Math.min(
@@ -453,9 +484,12 @@ export async function POST(request: Request) {
         if (buzzerBeater || personalExpired) {
           me.raceFinishedAt = raceNowIso
           me.racePauseStartedAt = null
-        } else if (!me.racePauseStartedAt) {
-          // Pause the player's personal clock immediately from the click moment while saving & loading the next destination
-          me.racePauseStartedAt = new Date(raceNowMs - clientPauseLeadMs).toISOString()
+        } else {
+          // Pause the player's personal clock briefly from the click moment while saving & loading the next destination
+          const canPauseMore = Number(me.racePausedTotalMs || 0) < maxTotalPauseMs
+          if (canPauseMore) {
+            me.racePauseStartedAt = new Date(raceNowMs - clientPauseLeadMs).toISOString()
+          }
         }
         pruneStaleStreetGraphs(room)
         if (room.rounds_payload.length <= me.currentRoundIndex + 2) {

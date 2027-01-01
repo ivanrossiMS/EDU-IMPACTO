@@ -121,10 +121,20 @@ import {
   type GeoTournament,
 } from './types'
 
-const SECRET =
-  process.env.SUPABASE_SERVICE_ROLE_KEY?.slice(0, 32) ||
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.slice(0, 32) ||
+const RAW_SECRET_MATERIAL =
+  process.env.GEOGUESS_HMAC_SECRET ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_JWT_SECRET ||
   'impacto-geoguess-dev-secret-key'
+
+const SECRET_KEY = crypto.createHash('sha256').update(RAW_SECRET_MATERIAL).digest()
+
+function safeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8')
+  const bufB = Buffer.from(b, 'utf8')
+  if (bufA.length !== bufB.length) return false
+  return crypto.timingSafeEqual(bufA, bufB)
+}
 
 const VIRTUAL_ROOMS_KEY = 'geoguess_virtual_rooms_v1'
 export const ROOM_KEY_PREFIX = 'geoguess_room:'
@@ -313,7 +323,7 @@ function setRoomHotCache(room: StoredGeoRoom, indexSig?: string): void {
 export function createGeoSessionToken(playerId: string, roomId: string): string {
   const issuedAt = Date.now()
   const payload = `${playerId}:${roomId}:${issuedAt}`
-  const sig = crypto.createHmac('sha256', SECRET).update(payload).digest('hex').slice(0, 24)
+  const sig = crypto.createHmac('sha256', SECRET_KEY).update(payload).digest('hex').slice(0, 24)
   return `${payload}:${sig}`
 }
 
@@ -324,13 +334,13 @@ export function verifyGeoSessionToken(token: string, expectedPlayerId: string, e
   if (pid !== expectedPlayerId || rid !== expectedRoomId) return false
   if (!Number.isFinite(Number(ts))) return false
   const payload = `${pid}:${rid}:${ts}`
-  const expected = crypto.createHmac('sha256', SECRET).update(payload).digest('hex').slice(0, 24)
-  return sig === expected
+  const expected = crypto.createHmac('sha256', SECRET_KEY).update(payload).digest('hex').slice(0, 24)
+  return safeEqualStr(sig, expected)
 }
 
 /**
- * Token opaco para proxy de mídia: evita expor o nome do arquivo Wikimedia
- * (que frequentemente contém o nome da cidade/monumento) antes da revelação!
+ * Token opaco e criptografado (AES-256-GCM) para proxy de mídia: evita expor o slug/nome
+ * do destino ou do arquivo Wikimedia antes da revelação e impede adulteração.
  */
 export function createGeoMediaToken(
   destId: string,
@@ -346,9 +356,11 @@ export function createGeoMediaToken(
     if (stepPlayerId) parts.push(stepPlayerId)
   }
   const raw = parts.join('|')
-  const encoded = Buffer.from(raw, 'utf8').toString('base64url')
-  const sig = crypto.createHmac('sha256', SECRET).update(encoded).digest('base64url').slice(0, 16)
-  return `${encoded}.${sig}`
+  const iv = crypto.randomBytes(12)
+  const cipher = crypto.createCipheriv('aes-256-gcm', SECRET_KEY, iv)
+  const ciphertext = Buffer.concat([cipher.update(raw, 'utf8'), cipher.final()])
+  const authTag = cipher.getAuthTag()
+  return `v2.${iv.toString('base64url')}.${ciphertext.toString('base64url')}.${authTag.toString('base64url')}`
 }
 
 export function verifyGeoMediaToken(
@@ -362,12 +374,24 @@ export function verifyGeoMediaToken(
   stepPlayerId?: string
 } | null {
   const parts = String(token || '').split('.')
-  if (parts.length !== 2) return null
-  const [encoded, sig] = parts
-  const expected = crypto.createHmac('sha256', SECRET).update(encoded).digest('base64url').slice(0, 16)
-  if (sig !== expected) return null
+  if (parts.length !== 4 || parts[0] !== 'v2') return null
+  const [, ivB64, ctB64, tagB64] = parts
+  if (!ivB64 || !ctB64 || !tagB64) return null
   try {
-    const raw = Buffer.from(encoded, 'base64url').toString('utf8')
+    const iv = Buffer.from(ivB64, 'base64url')
+    const ciphertext = Buffer.from(ctB64, 'base64url')
+    const authTag = Buffer.from(tagB64, 'base64url')
+    if (iv.length !== 12 || authTag.length !== 16) return null
+    if (
+      iv.toString('base64url') !== ivB64 ||
+      ciphertext.toString('base64url') !== ctB64 ||
+      authTag.toString('base64url') !== tagB64
+    ) {
+      return null
+    }
+    const decipher = crypto.createDecipheriv('aes-256-gcm', SECRET_KEY, iv)
+    decipher.setAuthTag(authTag)
+    const raw = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
     const [destId, slot, roomId, stepStr, nodeId, stepPlayerId] = raw.split('|')
     if (!destId) return null
     if (slot !== 'primary' && slot !== 'secondary' && slot !== 'historical' && slot !== 'satellite') return null
@@ -3562,7 +3586,9 @@ export async function ensureUnlimitedRoundsBuffer(
           })
         : targetCountryCode
           ? approvedPool.filter(d => d.countryCode.toUpperCase() === targetCountryCode)
-          : approvedPool
+          : modeDef.mapScope === 'brazil'
+            ? approvedPool.filter(d => d.countryCode.toUpperCase() === 'BR')
+            : approvedPool
 
       extra = await generateInfiniteMatchDestinations({
         mode: room.mode,
@@ -4830,6 +4856,15 @@ export async function activateGeoPower(params: {
 
   const isGlobalRace = params.room.mode === 'corrida_global'
   const activeRoundIdx = isGlobalRace ? (me.currentRoundIndex ?? 0) : params.room.current_round
+  const syncBarrier = params.room.room_config?.roundSync
+  if (
+    !isGlobalRace &&
+    syncBarrier?.roundIndex === activeRoundIdx &&
+    !syncBarrier.countdownStartAt &&
+    !params.room.round_started_at
+  ) {
+    return { ok: false, error: 'Aguarde o carregamento da rodada para ativar poderes.' }
+  }
   const rKey = String(activeRoundIdx)
   if (me.roundSubmissions?.[rKey]) {
     return { ok: false, error: 'Você já confirmou seu palpite nesta rodada.' }
@@ -7015,7 +7050,7 @@ export async function recordGeoApiUsage(
   pendingUsageDeltas.set(dateKey, bucket)
   pendingUsageTotal += Math.abs(delta)
 
-  if (pendingUsageTotal >= 15) {
+  if (pendingUsageTotal >= 100) {
     void flushPendingGeoApiUsage()
     return
   }
@@ -7023,7 +7058,7 @@ export async function recordGeoApiUsage(
     usageFlushTimer = setTimeout(() => {
       usageFlushTimer = null
       void flushPendingGeoApiUsage()
-    }, 15_000)
+    }, 60_000)
     if (typeof (usageFlushTimer as any).unref === 'function') {
       ;(usageFlushTimer as any).unref()
     }

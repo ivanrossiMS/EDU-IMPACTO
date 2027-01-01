@@ -97,6 +97,10 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   const minZoomRef = useRef(mysteryMinZoom)
   minZoomRef.current = mysteryMinZoom
 
+  const handleSnapToNorth = useCallback(() => {
+    setPan({ x: 0, y: 0 })
+  }, [])
+
   const clampPan = useCallback((x: number, y: number, z: number) => {
     if (z <= 1.02) return { x: 0, y: 0 }
     const rect = stageRef.current?.getBoundingClientRect()
@@ -356,6 +360,9 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
         if (zoom <= 1.05) return
         setDragging(true)
         setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y })
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {}
       }}
       onPointerMove={e => {
         if (spectatorFollowLocked) return
@@ -380,11 +387,21 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
         setPan(clampPan(e.clientX - dragStart.x, e.clientY - dragStart.y, zoom))
       }}
       onPointerUp={e => {
+        try {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+          }
+        } catch {}
         activePointersRef.current.delete(e.pointerId)
         if (activePointersRef.current.size < 2) pinchDistRef.current = null
         if (activePointersRef.current.size === 0) setDragging(false)
       }}
       onPointerCancel={e => {
+        try {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId)
+          }
+        } catch {}
         activePointersRef.current.delete(e.pointerId)
         if (activePointersRef.current.size < 2) pinchDistRef.current = null
         if (activePointersRef.current.size === 0) setDragging(false)
@@ -588,13 +605,13 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
         </div>
       ) : null}
 
-      {/* Modern Animated Top Compass (fullBleed mode) */}
+      {/* Modern Animated Top Compass (fullBleed mode — omit real sunAzimuthDeg on synthetic 2D pan compass) */}
       {fullBleed && !isRevealed && (
         <GeoTopCompass
           initialHeadingDeg={0}
           ref={compassRef}
-          sunAzimuthDeg={sunAzimuthDeg}
-          onSnapToNorth={() => setPan({ x: 0, y: 0 })}
+          sunAzimuthDeg={null}
+          onSnapToNorth={handleSnapToNorth}
           topClassName="top-[62px] sm:top-[68px]"
         />
       )}

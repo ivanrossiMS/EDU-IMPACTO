@@ -68,6 +68,7 @@ export const GeoTopCompass = React.memo(
 
     const targetDegRef = useRef(normalizeDeg(initialHeadingDeg))
     const displayDegRef = useRef(normalizeDeg(initialHeadingDeg))
+    const lastPropHeadingRef = useRef(normalizeDeg(initialHeadingDeg))
     const velRef = useRef(0)
     const rafRef = useRef<number>(0)
     const reducedMotionRef = useRef(false)
@@ -199,6 +200,15 @@ export const GeoTopCompass = React.memo(
 
     useImperativeHandle(ref, () => ({ setTargetHeading }), [setTargetHeading])
 
+    // Sync genuine prop heading changes (new round / street step) without letting React overwrite live imperative transforms
+    useEffect(() => {
+      const nextNorm = normalizeDeg(Number.isFinite(initialHeadingDeg) ? initialHeadingDeg : 0)
+      if (Math.abs(signedDeltaDeg(nextNorm, lastPropHeadingRef.current)) > 0.01) {
+        lastPropHeadingRef.current = nextNorm
+        setTargetHeading(nextNorm, true)
+      }
+    }, [initialHeadingDeg, setTargetHeading])
+
     useEffect(() => {
       if (typeof window !== 'undefined' && window.matchMedia) {
         const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -258,9 +268,6 @@ export const GeoTopCompass = React.memo(
               <div
                 ref={trackRef}
                 className="absolute left-1/2 top-0 h-full will-change-transform"
-                style={{
-                  transform: `translate3d(${-((normalizeDeg(initialHeadingDeg) + 180) * PX_PER_DEG).toFixed(2)}px, 0, 0)`,
-                }}
               >
                 {ticks.map(t => (
                   <div
@@ -362,12 +369,12 @@ export const GeoTopCompass = React.memo(
             </div>
           </div>
 
-          {/* Coupled live digital degree readout pill */}
+          {/* Coupled live digital degree readout pill (imperatively updated to prevent re-render jumps) */}
           <span
             ref={readoutRef}
             className="geo-compass-readout -mt-1 relative z-10 px-2 sm:px-2.5 py-[1.5px] sm:py-[2px] rounded-full bg-slate-950/92 border border-cyan-400/35 text-[9.5px] sm:text-[10px] font-mono font-black tracking-wider tabular-nums text-cyan-100 shadow-lg transition-colors group-hover:border-cyan-300/70 group-hover:text-white"
           >
-            {`${String(Math.round(normalizeDeg(initialHeadingDeg)) % 360).padStart(3, '0')}° ${cardinal8Pt(initialHeadingDeg)}`}
+            000° N
           </span>
         </button>
       </div>

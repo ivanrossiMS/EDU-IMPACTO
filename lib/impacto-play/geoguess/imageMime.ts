@@ -15,16 +15,20 @@ const GENERIC_BINARY_MIMES = new Set([
 
 const UNHEALTHY_HOST_TTL_MS = 15 * 60_000
 const UNHEALTHY_HOST_MAX = 200
+const FAILURE_WINDOW_MS = 60_000
+const FAILURE_THRESHOLD = 3
 const VERIFIED_URL_TTL_MS = 10 * 60_000
 const VERIFIED_URL_MAX = 500
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 const DEFAULT_PROBE_HEADERS = {
-  'User-Agent': 'ImpactoGeoGuess/1.0 (https://colegioimpacto.edu.br; educational-app)',
+  'User-Agent': 'ImpactoGeoGuess/1.0 (+https://colegioimpacto.edu.br; educational-app)',
   Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*',
 } as const
 
 const gGeoMediaHealth = globalThis as unknown as {
   __impactoGeoUnhealthyMediaHosts?: Map<string, number>
+  __impactoGeoMediaHostFailures?: Map<string, { count: number; windowStart: number }>
   __impactoGeoVerifiedMediaUrls?: Map<string, number>
 }
 
@@ -33,6 +37,13 @@ function getUnhealthyMediaHosts(): Map<string, number> {
     gGeoMediaHealth.__impactoGeoUnhealthyMediaHosts = new Map<string, number>()
   }
   return gGeoMediaHealth.__impactoGeoUnhealthyMediaHosts
+}
+
+function getHostFailures(): Map<string, { count: number; windowStart: number }> {
+  if (!gGeoMediaHealth.__impactoGeoMediaHostFailures) {
+    gGeoMediaHealth.__impactoGeoMediaHostFailures = new Map()
+  }
+  return gGeoMediaHealth.__impactoGeoMediaHostFailures
 }
 
 function getVerifiedMediaUrls(): Map<string, number> {
@@ -48,7 +59,10 @@ export function isCoreGeoFallbackHost(rawUrl: string): boolean {
     return (
       h === 'upload.wikimedia.org' ||
       h === 'thumb.wikimedia.org' ||
-      h === 'server.arcgisonline.com'
+      h === 'server.arcgisonline.com' ||
+      h === 'maps.googleapis.com' ||
+      h === 'api.panoramax.xyz' ||
+      h.endsWith('.fbcdn.net')
     )
   } catch {
     return false
@@ -57,7 +71,41 @@ export function isCoreGeoFallbackHost(rawUrl: string): boolean {
 
 export function clearGeoMediaHealthCachesForTests(): void {
   getUnhealthyMediaHosts().clear()
+  getHostFailures().clear()
   getVerifiedMediaUrls().clear()
+}
+
+export async function fetchWithSafeGeoRedirects(params: {
+  url: string
+  init: RequestInit
+  validateUrl: (candidate: string) => boolean
+  fetcher?: typeof fetch
+  maxRedirects?: number
+}): Promise<Response | null> {
+  const doFetch = params.fetcher || fetch
+  const maxRedirects = params.maxRedirects ?? 3
+  let currentUrl = params.url
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!params.validateUrl(currentUrl)) return null
+    const res = await doFetch(currentUrl, {
+      ...params.init,
+      redirect: 'manual',
+    })
+    if (REDIRECT_STATUSES.has(res.status)) {
+      const loc = res.headers.get('location')
+      await safeCancelBody(res.body)
+      if (!loc || hop === maxRedirects) return null
+      try {
+        currentUrl = new URL(loc, currentUrl).toString()
+      } catch {
+        return null
+      }
+      continue
+    }
+    return res
+  }
+  return null
 }
 
 export function normalizeDeclaredImageMime(rawContentType: string | null | undefined): string | null {
@@ -263,10 +311,47 @@ export function markUnhealthyGeoMediaHost(urlOrHost: string): void {
   const unhealthyMediaHosts = getUnhealthyMediaHosts()
   unhealthyMediaHosts.delete(host)
   unhealthyMediaHosts.set(host, Date.now() + UNHEALTHY_HOST_TTL_MS)
+  getHostFailures().delete(host)
   if (unhealthyMediaHosts.size > UNHEALTHY_HOST_MAX) {
     const oldest = unhealthyMediaHosts.keys().next().value
     if (oldest) unhealthyMediaHosts.delete(oldest)
   }
+}
+
+/**
+ * Circuit-breaker por contagem: nunca bane um host em 404/403/429 pontuais.
+ * Apenas falhas consecutivas de rede (!hadResponse) ou 5xx dentro de 60s
+ * disparam blacklist temporária (e hosts centrais são sempre isentos).
+ */
+export function recordGeoMediaHostFailure(
+  urlOrHost: string,
+  status: number,
+  hadResponse: boolean
+): boolean {
+  if (isCoreGeoFallbackHost(urlOrHost)) return false
+  if (hadResponse && status < 500) return false
+  const host = extractHost(urlOrHost)
+  if (!host) return false
+  const failures = getHostFailures()
+  const now = Date.now()
+  const prev = failures.get(host)
+  if (!prev || now - prev.windowStart > FAILURE_WINDOW_MS) {
+    failures.set(host, { count: 1, windowStart: now })
+    return false
+  }
+  const nextCount = prev.count + 1
+  if (nextCount >= FAILURE_THRESHOLD) {
+    markUnhealthyGeoMediaHost(host)
+    return true
+  }
+  failures.set(host, { count: nextCount, windowStart: prev.windowStart })
+  return false
+}
+
+export function clearGeoMediaHostFailure(urlOrHost: string): void {
+  const host = extractHost(urlOrHost)
+  if (!host) return
+  getHostFailures().delete(host)
 }
 
 export function isUnhealthyGeoMediaHost(urlOrHost: string): boolean {
@@ -321,14 +406,25 @@ export async function probeGeoMediaImageUrl(
   let needsRangeGet = false
 
   try {
-    const res = await doFetch(url, {
-      method: 'HEAD',
-      headers: DEFAULT_PROBE_HEADERS,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
+    const res = await fetchWithSafeGeoRedirects({
+      url,
+      init: {
+        method: 'HEAD',
+        headers: DEFAULT_PROBE_HEADERS,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      validateUrl: candidate => candidate.startsWith('https://'),
+      fetcher: doFetch,
     })
 
+    if (!res) {
+      recordGeoMediaHostFailure(url, 0, false)
+      return false
+    }
+
     if (res.ok) {
+      clearGeoMediaHostFailure(url)
       if (res.headers.get('content-length')?.trim() === '0') {
         return false
       }
@@ -343,10 +439,8 @@ export async function probeGeoMediaImageUrl(
       needsRangeGet = true
     } else if (res.status === 405 || res.status === 501) {
       needsRangeGet = true
-    } else if (res.status >= 500 || res.status === 403) {
-      if (!isCoreGeoFallbackHost(url)) {
-        markUnhealthyGeoMediaHost(url)
-      }
+    } else if (res.status >= 500) {
+      recordGeoMediaHostFailure(url, res.status, true)
       return false
     } else {
       return false
@@ -363,23 +457,31 @@ export async function probeGeoMediaImageUrl(
   }
 
   try {
-    const getRes = await doFetch(url, {
-      method: 'GET',
-      headers: {
-        ...DEFAULT_PROBE_HEADERS,
-        Range: 'bytes=0-31',
+    const getRes = await fetchWithSafeGeoRedirects({
+      url,
+      init: {
+        method: 'GET',
+        headers: {
+          ...DEFAULT_PROBE_HEADERS,
+          Range: 'bytes=0-31',
+        },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(timeoutMs),
       },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
+      validateUrl: candidate => candidate.startsWith('https://'),
+      fetcher: doFetch,
     })
     const resolved = await resolveUpstreamImageResponse(getRes)
     if (resolved) {
+      clearGeoMediaHostFailure(url)
       await resolved.body.cancel().catch(() => {})
       cacheVerifiedGeoMediaUrl(url)
       return true
     }
-    if ((getRes.status >= 500 || getRes.status === 403) && !isCoreGeoFallbackHost(url)) {
-      markUnhealthyGeoMediaHost(url)
+    if (getRes && getRes.status >= 500) {
+      recordGeoMediaHostFailure(url, getRes.status, true)
+    } else if (!getRes) {
+      recordGeoMediaHostFailure(url, 0, false)
     }
     return false
   } catch {

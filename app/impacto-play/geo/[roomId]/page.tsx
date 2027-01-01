@@ -58,6 +58,7 @@ import type { GeoPerfect5kData } from '@/components/impacto-play/geoguess/GeoPer
 import type { GeoSurvivalEliminatedData } from '@/components/impacto-play/geoguess/GeoSurvivalEliminatedCinematic'
 import type { GeoSurvivalVictoryData } from '@/components/impacto-play/geoguess/GeoSurvivalVictoryCinematic'
 import { warmGeoMapResources } from '@/lib/impacto-play/geoguess/mapStyleCache'
+import { buildGeoPreloadUrl } from '@/lib/impacto-play/geoguess/mediaUrl'
 
 const GeoPanorama360Stage = dynamic(
   () => import('@/components/impacto-play/geoguess/GeoPanorama360Stage').then(m => m.GeoPanorama360Stage),
@@ -69,10 +70,6 @@ const GeoInteractiveMap = dynamic(
 )
 const GeoRoundResultStage = dynamic(
   () => import('@/components/impacto-play/geoguess/GeoRoundResultStage').then(m => m.GeoRoundResultStage),
-  { ssr: false }
-)
-const GeoRaceRoundResult = dynamic(
-  () => import('@/components/impacto-play/geoguess/GeoRaceRoundResult').then(m => m.GeoRaceRoundResult),
   { ssr: false }
 )
 const GeoMatchWaitingScreen = dynamic(
@@ -492,7 +489,7 @@ function GeoGuessArenaInner() {
       }
       if (hasLevelUp) {
         const levelUpPayload = {
-          playerId: myPlayerId,
+          playerId: room?.myPlayerId || myPlayerId,
           oldLevel: summary.oldLevel || summary.newLevel - 1,
           newLevel: summary.newLevel,
           xpEarned: summary.xpAwarded,
@@ -507,7 +504,7 @@ function GeoGuessArenaInner() {
         }
       }
     },
-    [room?.id, myPlayerId, myDisplayName, launchLevelUp]
+    [room?.id, room?.myPlayerId, myPlayerId, myDisplayName, launchLevelUp]
   )
   const [eventSplashOpen, setEventSplashOpen] = useState(false)
   const [eventSplashDoneRoundKey, setEventSplashDoneRoundKey] = useState('')
@@ -629,7 +626,6 @@ function GeoGuessArenaInner() {
   const hydrateAbortRef = useRef<AbortController | null>(null)
   const inflightRoomFetchRef = useRef<Promise<any | null> | null>(null)
   const [raceReveal, setRaceReveal] = useState<GeoRoundReveal | null>(null)
-  const [prevRaceRank, setPrevRaceRank] = useState<number | null>(null)
   const [raceBoardOpen, setRaceBoardOpen] = useState(true)
   const [raceFlashPill, setRaceFlashPill] = useState<string | null>(null)
   const raceFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1375,20 +1371,27 @@ function GeoGuessArenaInner() {
   isRaceClockPausedForUiRef.current = isRaceClockPausedForUi
   const raceHumanCount = Number(room?.humanCount ?? 1)
 
+  const teamPinProposalsList = useMemo(
+    () => Object.values(teamPinProposals),
+    [teamPinProposals]
+  )
+  const handleToggleSecondaryImg = useCallback(() => setUseSecondaryImg(v => !v), [])
+
   const preloadMediaToken = useCallback(
     (
       token: string | null | undefined,
-      opts?: { isPanorama360?: boolean; isHistoricalMode?: boolean; hasHistoricalImage?: boolean }
+      opts?: { isPanorama360?: boolean; isHistoricalMode?: boolean; hasHistoricalImage?: boolean; isMysteryZoom?: boolean; hasTileGrid?: boolean }
     ) => {
       if (!token) return
-      const isHist = Boolean(opts?.isHistoricalMode && opts?.hasHistoricalImage)
-      const isPano = Boolean(opts?.isPanorama360 && !isHist)
-      const slot = isHist ? 'historical' : 'primary'
-      const needsHd = isPano
-        ? imageQuality === 'ultra'
-        : slot === 'primary' && imageQuality !== 'eco'
-      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=${slot}${needsHd ? '&quality=hd' : ''}`
-      if (isPano) {
+      const { url, mode } = buildGeoPreloadUrl(token, {
+        isPanorama360: Boolean(opts?.isPanorama360),
+        isHistoricalMode: Boolean(opts?.isHistoricalMode),
+        hasHistoricalImage: Boolean(opts?.hasHistoricalImage),
+        isMysteryZoom: Boolean(opts?.isMysteryZoom),
+        imageQuality,
+        hasTileGrid: Boolean(opts?.hasTileGrid),
+      })
+      if (mode === 'pano') {
         void preloadGeoPanoramaBlob(url)
       } else {
         const img = new Image()
@@ -1532,10 +1535,23 @@ function GeoGuessArenaInner() {
     } catch {}
   }, [])
 
+  // Away beacon: bound ONLY to room.id so phase transitions (waiting→playing→revealing) never mark active players away
+  useEffect(() => {
+    if (!room?.id) return
+    const targetRoomId = room.id
+    explicitlyLeftRef.current = false
+    const onPageHide = () => sendAwayBeacon(targetRoomId)
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      sendAwayBeacon(targetRoomId)
+    }
+  }, [room?.id, sendAwayBeacon])
+
+  // Presence heartbeat while match is active
   useEffect(() => {
     if (!room?.id || room.status === 'finished') return
     const targetRoomId = room.id
-    explicitlyLeftRef.current = false
 
     const sendHeartbeat = () => {
       if (explicitlyLeftRef.current || leavingRoomRef.current || roomRef.current?.status === 'finished') return
@@ -1551,17 +1567,12 @@ function GeoGuessArenaInner() {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') sendHeartbeat()
     }
-    const onPageHide = () => sendAwayBeacon(targetRoomId)
-
     document.addEventListener('visibilitychange', onVisibility)
-    window.addEventListener('pagehide', onPageHide)
     return () => {
       clearInterval(hbTimer)
       document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('pagehide', onPageHide)
-      sendAwayBeacon(targetRoomId)
     }
-  }, [room?.id, room?.status, sendAwayBeacon])
+  }, [room?.id, room?.status])
 
   const handlePauseSoloAndExit = useCallback(() => {
     if (!room?.id || leavingRoomRef.current) return
@@ -2112,19 +2123,19 @@ function GeoGuessArenaInner() {
               loadedRoom.currentRoundClient.isHistoricalMode && loadedRoom.currentRoundClient.hasHistoricalImage
                 ? 'historical'
                 : 'primary'
-            const isPanoRound = Boolean(
-              loadedRoom.currentRoundClient.isPanorama360 &&
-                !loadedRoom.currentRoundClient.isHistoricalMode &&
-                !loadedRoom.currentRoundClient.isMysteryZoom
-            )
             const effQuality = (preboot?.rules?.imageQuality as GeoImageQuality) || imageQuality
-            const preloadQuality =
-              preloadSlot === 'primary' &&
-              (effQuality === 'ultra' || (effQuality === 'balanced' && !isPanoRound))
-                ? '&quality=hd'
-                : ''
-            const preloadUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(loadedRoom.currentRoundClient.mediaToken)}&slot=${preloadSlot}${preloadQuality}`
-            if (isPanoRound) {
+            const { url: preloadUrl, mode: preloadMode } = buildGeoPreloadUrl(
+              loadedRoom.currentRoundClient.mediaToken,
+              {
+                isPanorama360: Boolean(loadedRoom.currentRoundClient.isPanorama360),
+                isHistoricalMode: Boolean(loadedRoom.currentRoundClient.isHistoricalMode),
+                hasHistoricalImage: Boolean(loadedRoom.currentRoundClient.hasHistoricalImage),
+                isMysteryZoom: Boolean(loadedRoom.currentRoundClient.isMysteryZoom),
+                imageQuality: effQuality,
+                hasTileGrid: Boolean(loadedRoom.currentRoundClient.tileGrid),
+              }
+            )
+            if (preloadMode === 'pano') {
               void preloadGeoPanoramaBlob(preloadUrl)
             } else {
               const img = new Image()
@@ -2338,6 +2349,20 @@ function GeoGuessArenaInner() {
         if (roomRef.current?.status === 'finished') return
         if (!req?.targetPlayerId || req.targetPlayerId !== myPid) return
         if (isSpectatingOrLockedRef.current) return
+        // Only respond with live POV/pins to staff, spectators, eliminated/finished players, or once round is revealed
+        const reqId = String(req?.requesterId || '')
+        const curParticipants: any[] = Array.isArray(roomRef.current?.participants) ? roomRef.current.participants : []
+        const requesterPart = curParticipants.find((p: any) => String(p.playerId) === reqId)
+        const requesterIsActiveCompetitor =
+          requesterPart &&
+          !requesterPart.isBot &&
+          !requesterPart.hasLeft &&
+          (requesterPart.eliminatedRound === null || requesterPart.eliminatedRound === undefined) &&
+          !requesterPart.raceFinished &&
+          !requesterPart.lockedGuess
+        if (requesterIsActiveCompetitor && roomRef.current?.status === 'playing') {
+          return
+        }
         lastPovRequestAtRef.current = Date.now()
         sendPovFrameRef.current(true)
         setPovRequestNonce(n => n + 1)
@@ -2661,7 +2686,7 @@ function GeoGuessArenaInner() {
     void apiFetch(withSpectateQuery(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(j => {
-        if (j?.room) setRoom(j.room)
+        if (j?.room) applyRoomSnapshot(j.room)
       })
       .catch(() => {})
     const retryTimer = setTimeout(() => {
@@ -2681,12 +2706,16 @@ function GeoGuessArenaInner() {
     if (!isLiveSpectatorMirror || !spectateTargetId || room?.mode !== 'corrida_global' || room?.status !== 'playing') return
     if (typeof spectateFrameRound !== 'number') return
     if (spectateFrameRound === (room?.currentRoundClient?.roundIndex ?? -1)) return
+    let cancelled = false
     void apiFetch(withSpectateQuery(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(j => {
-        if (j?.room) setRoom(j.room)
+        if (j?.room && !cancelled) applyRoomSnapshot(j.room)
       })
       .catch(() => {})
+    return () => {
+      cancelled = true
+    }
   }, [isLiveSpectatorMirror, spectateTargetId, spectateFrameRound, room?.id, room?.mode, room?.status, room?.currentRoundClient?.roundIndex, withSpectateQuery])
 
   // Live POV broadcaster for human players while any spectator is connected
@@ -2883,15 +2912,19 @@ function GeoGuessArenaInner() {
   // Auto-poll waiting lobby so players/bots always stay synced
   useEffect(() => {
     if (!room?.id || room.status !== 'waiting') return
+    let cancelled = false
+    let inFlight = false
+    let localAc: AbortController | null = null
     const timer = setInterval(async () => {
-      if (explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (cancelled || inFlight || explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      inFlight = true
+      localAc = new AbortController()
       try {
-        const controller = new AbortController()
-        pollAbortRef.current = controller
-        const r = await apiFetch(withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: controller.signal })
-        if (!r.ok || explicitlyLeftRef.current || leavingRoomRef.current) return
+        const r = await apiFetch(withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: localAc.signal })
+        if (!r.ok || cancelled || explicitlyLeftRef.current || leavingRoomRef.current) return
         const j = await r.json()
-        if (!j.room) return
+        if (!j.room || cancelled) return
         if (j.room.status === 'finished') {
           explicitlyLeftRef.current = true
           toast.info('Esta sala foi encerrada pelo organizador.')
@@ -2907,6 +2940,8 @@ function GeoGuessArenaInner() {
               isPanorama360: Boolean(j.room.currentRoundClient.isPanorama360),
               isHistoricalMode: Boolean(j.room.currentRoundClient.isHistoricalMode),
               hasHistoricalImage: Boolean(j.room.currentRoundClient.hasHistoricalImage),
+              isMysteryZoom: Boolean(j.room.currentRoundClient.isMysteryZoom),
+              hasTileGrid: Boolean(j.room.currentRoundClient.tileGrid),
             })
           }
           if (j.room.mode === 'corrida_global') {
@@ -2940,23 +2975,34 @@ function GeoGuessArenaInner() {
             j.room.mode === 'corrida_global'
           )
         }
-      } catch {}
+      } catch {
+      } finally {
+        inFlight = false
+      }
     }, 2500)
-    return () => clearInterval(timer)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      localAc?.abort()
+    }
   }, [room?.id, room?.status, triggerTakeoff, router])
 
   // Auto-poll while waiting for other humans to lock their guess
   useEffect(() => {
     if (!room?.id || !waitingForOthers) return
+    let cancelled = false
+    let inFlight = false
+    let localAc: AbortController | null = null
     const timer = setInterval(async () => {
-      if (explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (cancelled || inFlight || explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      inFlight = true
+      localAc = new AbortController()
       try {
-        const controller = new AbortController()
-        pollAbortRef.current = controller
-        const r = await apiFetch(withSpectateQuery(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: controller.signal })
-        if (!r.ok || explicitlyLeftRef.current || leavingRoomRef.current) return
+        const r = await apiFetch(withSpectateQuery(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: localAc.signal })
+        if (!r.ok || cancelled || explicitlyLeftRef.current || leavingRoomRef.current) return
         const j = await r.json()
-        if (!j.room) return
+        if (!j.room || cancelled) return
         if (j.room.status === 'finished' && (j.room.closedBeforeStart || j.room.closedReason === 'host_closed')) {
           explicitlyLeftRef.current = true
           toast.info('Esta sala foi encerrada pelo organizador.')
@@ -2974,14 +3020,22 @@ function GeoGuessArenaInner() {
           }
           if (j.room.status === 'finished') setIsMatchFinished(true)
         }
-      } catch {}
+      } catch {
+      } finally {
+        inFlight = false
+      }
     }, 2000)
-    return () => clearInterval(timer)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      localAc?.abort()
+    }
   }, [room?.id, waitingForOthers, router])
 
   // Safety timeout trigger while waiting for other humans so frozen tabs never stall a round
   useEffect(() => {
     if (!room?.id || !waitingForOthers || room.mode === 'corrida_global') return
+    let cancelled = false
     const delayMs = Math.max(12_000, (Math.max(0, remainingSec) + 15) * 1000)
     const timer = setTimeout(() => {
       void apiFetch(withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${room.id}`), {
@@ -2991,8 +3045,8 @@ function GeoGuessArenaInner() {
       })
         .then(r => (r.ok ? r.json() : null))
         .then(j => {
-          if (!j?.room) return
-          setRoom(j.room)
+          if (!j?.room || cancelled) return
+          applyRoomSnapshot(j.room)
           if (!j.room.waitingForOthers && (j.room.status === 'revealing' || j.room.status === 'finished')) {
             setWaitingForOthers(false)
             if (j.room.currentReveal) {
@@ -3004,7 +3058,10 @@ function GeoGuessArenaInner() {
         })
         .catch(() => {})
     }, delayMs)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [room?.id, room?.mode, waitingForOthers, remainingSec])
 
   // Dedicated 2s waiting poll for Corrida Global finishers & Sobrevivência eliminated/departed players
@@ -3012,14 +3069,17 @@ function GeoGuessArenaInner() {
     if (!room?.id || !isWaitingForFinalResults || room.status === 'finished') return
     const targetRoomId = room.id
     let cancelled = false
+    let inFlight = false
+    let localAc: AbortController | null = null
     const poll = async () => {
-      if (explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (cancelled || inFlight || explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      inFlight = true
+      localAc = new AbortController()
       try {
-        const controller = new AbortController()
-        pollAbortRef.current = controller
         const r = await apiFetch(
           withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${targetRoomId}`),
-          { cache: 'no-store', signal: controller.signal }
+          { cache: 'no-store', signal: localAc.signal }
         )
         if (!r.ok || cancelled || explicitlyLeftRef.current || leavingRoomRef.current) return
         const j = await r.json()
@@ -3048,7 +3108,7 @@ function GeoGuessArenaInner() {
             )
             if (claimRes.ok && !cancelled) {
               const cj = await claimRes.json()
-              if (cj.room) setRoom(cj.room)
+              if (cj.room) applyRoomSnapshot(cj.room)
               if (cj.matchSummary) {
                 setMatchSummary(cj.matchSummary)
                 triggerMatchFinishCelebrations(cj.matchSummary)
@@ -3064,29 +3124,37 @@ function GeoGuessArenaInner() {
           }
           if (!cancelled) setFinalizingResults(false)
         }
-      } catch {}
+      } catch {
+      } finally {
+        inFlight = false
+      }
     }
     const timer = setInterval(() => void poll(), 2000)
     return () => {
       cancelled = true
       clearInterval(timer)
+      localAc?.abort()
     }
   }, [room?.id, room?.status, isWaitingForFinalResults, applyActorSummary, triggerMatchFinishCelebrations, markMatchSeenInLobby])
 
   // Auto-poll for spectators or eliminated survival players during active round
   useEffect(() => {
     if (!room?.id || !isEffectiveSpectator || isWaitingForFinalResults || room.status !== 'playing' || room.mode === 'corrida_global') return
+    let cancelled = false
+    let inFlight = false
+    let localAc: AbortController | null = null
     const timer = setInterval(async () => {
-      if (explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (cancelled || inFlight || explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      inFlight = true
+      localAc = new AbortController()
       try {
-        const controller = new AbortController()
-        pollAbortRef.current = controller
-        const r = await apiFetch(withSpectateQuery(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: controller.signal })
-        if (!r.ok || explicitlyLeftRef.current || leavingRoomRef.current) return
+        const r = await apiFetch(withSpectateQuery(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: localAc.signal })
+        if (!r.ok || cancelled || explicitlyLeftRef.current || leavingRoomRef.current) return
         const j = await r.json()
-        if (!j.room) return
+        if (!j.room || cancelled) return
         if (j.actor) applyActorSummary(j.actor)
-        setRoom(j.room)
+        applyRoomSnapshot(j.room)
         if (j.room.status === 'revealing' && j.room.currentReveal) {
           setReveal(j.room.currentReveal)
           geoSfx.routeSweep()
@@ -3094,23 +3162,34 @@ function GeoGuessArenaInner() {
           setIsMatchFinished(true)
           if (j.room.currentReveal) setReveal(j.room.currentReveal)
         }
-      } catch {}
+      } catch {
+      } finally {
+        inFlight = false
+      }
     }, 2500)
-    return () => clearInterval(timer)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      localAc?.abort()
+    }
   }, [room?.id, isEffectiveSpectator, isWaitingForFinalResults, room?.status, room?.mode, withSpectateQuery])
 
   // Auto-poll all multiplayer players during revealing phase so readiness counters and round advance stay in sync
   useEffect(() => {
     if (!room?.id || room.isSolo || room.mode === 'corrida_global' || !reveal || room.status !== 'revealing') return
+    let cancelled = false
+    let inFlight = false
+    let localAc: AbortController | null = null
     const timer = setInterval(async () => {
-      if (explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (cancelled || inFlight || explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      inFlight = true
+      localAc = new AbortController()
       try {
-        const controller = new AbortController()
-        pollAbortRef.current = controller
-        const r = await apiFetch(withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: controller.signal })
-        if (!r.ok || explicitlyLeftRef.current || leavingRoomRef.current) return
+        const r = await apiFetch(withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: localAc.signal })
+        if (!r.ok || cancelled || explicitlyLeftRef.current || leavingRoomRef.current) return
         const j = await r.json()
-        if (!j.room) return
+        if (!j.room || cancelled) return
         if (j.actor) applyActorSummary(j.actor)
         if (j.room.status === 'playing' && j.room.currentRound !== reveal.roundIndex) {
           applyRoomSnapshot(j.room)
@@ -3142,9 +3221,16 @@ function GeoGuessArenaInner() {
           applyRoomSnapshot(j.room)
           setIsMatchFinished(true)
         }
-      } catch {}
+      } catch {
+      } finally {
+        inFlight = false
+      }
     }, 2500)
-    return () => clearInterval(timer)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      localAc?.abort()
+    }
   }, [room?.id, room?.isSolo, room?.mode, room?.status, reveal, isEliminatedInSurvival, hasLeftMatch, triggerTakeoff, applyActorSummary, recordRoundSyncRelease])
 
   // Auto-claim summary & rewards for non-host players when match finishes
@@ -3586,16 +3672,20 @@ function GeoGuessArenaInner() {
     return () => clearInterval(tick)
   }, [room?.id, room?.mode, room?.status, room?.raceRemainingMs, room?.raceTotalTimeSec, room?.roundDurationSec, room?.raceClockStarted, room?.racePaused, room?.myRaceFinished, isWaitingForRoundSync, showTakeoff, isRaceClockPausedForUi, submitting, raceClockStarted, hasLeftMatch, freezeRaceClock, triggerMatchFinishCelebrations])
 
-  // Global Race: lightweight live scoreboard & clock sync polling (every 4s)
+  // Global Race: lightweight live scoreboard & clock sync polling (every 4s — skipped while dedicated 2s waiter is active)
   useEffect(() => {
-    if (!room?.id || room.mode !== 'corrida_global' || room.status !== 'playing') return
+    if (!room?.id || room.mode !== 'corrida_global' || room.status !== 'playing' || isWaitingForFinalResults) return
+    let cancelled = false
+    let inFlight = false
+    let localAc: AbortController | null = null
     const timer = setInterval(async () => {
-      if (explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (cancelled || inFlight || explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      inFlight = true
+      localAc = new AbortController()
       try {
-        const controller = new AbortController()
-        pollAbortRef.current = controller
-        const r = await apiFetch(withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: controller.signal })
-        if (!r.ok || explicitlyLeftRef.current || leavingRoomRef.current) return
+        const r = await apiFetch(withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${room.id}`), { cache: 'no-store', signal: localAc.signal })
+        if (!r.ok || cancelled || explicitlyLeftRef.current || leavingRoomRef.current) return
         const j = await r.json()
         if (!j.room) return
         if (typeof j.room.raceRemainingMs === 'number' && j.room.status === 'playing') {
@@ -3675,12 +3765,19 @@ function GeoGuessArenaInner() {
               setShowPodium(true)
             }
           }
-          setFinalizingResults(false)
+          if (!cancelled) setFinalizingResults(false)
         }
-      } catch {}
+      } catch {
+      } finally {
+        inFlight = false
+      }
     }, 4000)
-    return () => clearInterval(timer)
-  }, [room?.id, room?.mode, room?.status, triggerMatchFinishCelebrations, markMatchSeenInLobby])
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+      localAc?.abort()
+    }
+  }, [room?.id, room?.mode, room?.status, isWaitingForFinalResults, triggerMatchFinishCelebrations, markMatchSeenInLobby])
 
   // Start & run countdown timer only when takeoff is done and stage + map are playable
   useEffect(() => {
@@ -4239,6 +4336,12 @@ function GeoGuessArenaInner() {
             roundIndex: room.currentRound,
             isMatchFinished: Boolean(json.isMatchFinished),
           })
+        } else {
+          bridgeRef.current?.broadcastLocked({
+            playerId: effectiveMyPlayerId,
+            playerName: myDisplayName.split(' ')[0],
+            roundIndex: room.currentRound,
+          })
         }
 
         const moments: GeoMomentId[] = json.reveal?.myMoments || []
@@ -4271,12 +4374,6 @@ function GeoGuessArenaInner() {
           geoSfx.continentMastered()
           toast.success(`🌍 Continente dominado: ${json.reveal.continentCompleted}!`)
         }
-
-        bridgeRef.current?.broadcastLocked({
-          playerId: myPlayerId,
-          playerName: myDisplayName.split(' ')[0],
-          roundIndex: room.currentRound,
-        })
 
         if (json.isMatchFinished && json.matchSummary) {
           triggerMatchFinishCelebrations(json.matchSummary, {
@@ -4603,20 +4700,18 @@ function GeoGuessArenaInner() {
 
       // Non-blocking warm-up of next destination image while the stage & map mount
       if (nextRoundClient?.mediaToken) {
-        const nextPreloadSlot =
-          nextRoundClient.isHistoricalMode && nextRoundClient.hasHistoricalImage
-            ? 'historical'
-            : 'primary'
-        const nextIsPano = Boolean(
-          nextRoundClient.isPanorama360 && !nextRoundClient.isHistoricalMode && !nextRoundClient.isMysteryZoom
+        const { url: nextPreloadUrl, mode: nextPreloadMode } = buildGeoPreloadUrl(
+          nextRoundClient.mediaToken,
+          {
+            isPanorama360: Boolean(nextRoundClient.isPanorama360),
+            isHistoricalMode: Boolean(nextRoundClient.isHistoricalMode),
+            hasHistoricalImage: Boolean(nextRoundClient.hasHistoricalImage),
+            isMysteryZoom: Boolean(nextRoundClient.isMysteryZoom),
+            imageQuality,
+            hasTileGrid: Boolean(nextRoundClient.tileGrid),
+          }
         )
-        const nextPreloadQuality =
-          nextPreloadSlot === 'primary' &&
-          (imageQuality === 'ultra' || (imageQuality === 'balanced' && !nextIsPano))
-            ? '&quality=hd'
-            : ''
-        const nextPreloadUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(nextRoundClient.mediaToken)}&slot=${nextPreloadSlot}${nextPreloadQuality}`
-        if (nextIsPano) {
+        if (nextPreloadMode === 'pano') {
           void preloadGeoPanoramaBlob(nextPreloadUrl)
         } else {
           const img = new Image()
@@ -4847,26 +4942,32 @@ function GeoGuessArenaInner() {
     if (!room?.id || room.status !== 'finished' || !room.isLobbyRoom || room.closedBeforeStart) return
     const targetRoomId = room.id
     let cancelled = false
+    let inFlight = false
+    let localAc: AbortController | null = null
     const poll = async () => {
-      if (explicitlyLeftRef.current || leavingRoomRef.current) return
+      if (cancelled || inFlight || explicitlyLeftRef.current || leavingRoomRef.current) return
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      inFlight = true
+      localAc = new AbortController()
       try {
-        const controller = new AbortController()
-        pollAbortRef.current = controller
         const r = await apiFetch(
           withPlayContextRef.current(`/api/impacto-play/geoguess/rooms/${targetRoomId}`),
-          { cache: 'no-store', signal: controller.signal }
+          { cache: 'no-store', signal: localAc.signal }
         )
         if (!r.ok || cancelled || explicitlyLeftRef.current || leavingRoomRef.current) return
         const j = await r.json()
         if (cancelled) return
         setRematchInfo((j?.room?.rematchRoom ?? null) as GeoRematchRoomInfo | null)
-      } catch {}
+      } catch {
+      } finally {
+        inFlight = false
+      }
     }
     const timer = setInterval(() => void poll(), 5000)
     return () => {
       cancelled = true
       clearInterval(timer)
+      localAc?.abort()
     }
   }, [room?.id, room?.status, room?.isLobbyRoom, room?.closedBeforeStart])
 
@@ -5637,24 +5738,41 @@ function GeoGuessArenaInner() {
                 className="relative w-full max-w-4xl h-[70dvh] rounded-3xl overflow-hidden border border-white/20 shadow-2xl"
                 onClick={e => e.stopPropagation()}
               >
-                <GeoDestinationStage
-                  mediaToken={rc.mediaToken}
-                  secondaryMediaToken={null}
-                  hasSecondaryImage={rc.hasSecondaryImage}
-                  hasHistoricalImage={rc.hasHistoricalImage}
-                  historicalYear={rc.historicalYear}
-                  eventId={rc.eventId}
-                  isMysteryZoom={false}
-                  isHistoricalMode={rc.isHistoricalMode}
-                  isAerialMode={rc.isAerialMode}
-                  useSecondary={useSecondaryImg}
-                  superZoomUnlocked
-                  isRevealed
-                  elapsedRatio={1}
-                  imageQuality={imageQuality}
-                  onToggleSecondary={() => setUseSecondaryImg(v => !v)}
-                  className="w-full h-full"
-                />
+                {rc.isPanorama360 && !rc.isHistoricalMode ? (
+                  <GeoPanorama360Stage
+                    mediaToken={rc.mediaToken}
+                    headingDeg={rc.headingDeg}
+                    eventId={rc.eventId}
+                    superZoomUnlocked
+                    isRevealed
+                    elapsedRatio={1}
+                    sourceProvider={rc.sourceProvider}
+                    imageQuality={imageQuality}
+                    hasHdImage={rc.hasHdImage}
+                    tileGrid={rc.tileGrid}
+                    allowStreetWalk={false}
+                    className="w-full h-full"
+                  />
+                ) : (
+                  <GeoDestinationStage
+                    mediaToken={rc.mediaToken}
+                    secondaryMediaToken={null}
+                    hasSecondaryImage={rc.hasSecondaryImage}
+                    hasHistoricalImage={rc.hasHistoricalImage}
+                    historicalYear={rc.historicalYear}
+                    eventId={rc.eventId}
+                    isMysteryZoom={false}
+                    isHistoricalMode={rc.isHistoricalMode}
+                    isAerialMode={rc.isAerialMode}
+                    useSecondary={useSecondaryImg}
+                    superZoomUnlocked
+                    isRevealed
+                    elapsedRatio={1}
+                    imageQuality={imageQuality}
+                    onToggleSecondary={handleToggleSecondaryImg}
+                    className="w-full h-full"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setReviewPhotoOpen(false)}
@@ -5901,7 +6019,7 @@ function GeoGuessArenaInner() {
           fragmentedInitialBlocks={room.eventEffects?.fragmentedInitialBlocks}
           imageQuality={imageQuality}
           onZoomChange={setZoomScale}
-          onToggleSecondary={() => setUseSecondaryImg(v => !v)}
+          onToggleSecondary={handleToggleSecondaryImg}
           onReady={handleStageReady}
           onPovEmit={handleLocalPhotoPovEmit}
           povRequestNonce={povRequestNonce}
@@ -6767,7 +6885,7 @@ function GeoGuessArenaInner() {
             eliminatedBounds={EMPTY_ELIM_BOUNDS}
             eliminatedBrazilRegions={EMPTY_STRINGS}
             mapPowerPulse={mapPowerPulse}
-            teamPinProposals={Object.values(teamPinProposals)}
+            teamPinProposals={teamPinProposalsList}
             markerEmoji={markerEmoji}
             scopeBounds={rc?.scopeBounds || null}
             onReadyChange={setDesktopMapReady}
@@ -6945,7 +7063,7 @@ function GeoGuessArenaInner() {
                 eliminatedBounds={EMPTY_ELIM_BOUNDS}
                 eliminatedBrazilRegions={EMPTY_STRINGS}
                 mapPowerPulse={mapPowerPulse}
-                teamPinProposals={Object.values(teamPinProposals)}
+                teamPinProposals={teamPinProposalsList}
                 markerEmoji={markerEmoji}
                 scopeBounds={rc?.scopeBounds || null}
                 remoteCamera={remoteMapCamera}

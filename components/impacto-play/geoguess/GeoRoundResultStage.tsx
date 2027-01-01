@@ -274,6 +274,8 @@ const AnimatedRoundScore: React.FC<{
   )
 })
 
+const NOOP_SELECT_PIN = () => {}
+
 export const GeoRoundResultStage: React.FC<GeoRoundResultStageProps> = ({
   room,
   rc,
@@ -373,7 +375,7 @@ export const GeoRoundResultStage: React.FC<GeoRoundResultStageProps> = ({
           mapScope={rc?.mapScope || 'world'}
           provider={mapProvider}
           selectedPin={null}
-          onSelectPin={() => {}}
+          onSelectPin={NOOP_SELECT_PIN}
           disabled
           myPlayerId={myPlayerId}
           revealTarget={revealTargetObj}
@@ -642,10 +644,10 @@ export const GeoRoundResultStage: React.FC<GeoRoundResultStageProps> = ({
                 <span aria-hidden="true" className="absolute top-0 bottom-0 left-3/4 w-px bg-white/15 z-10" />
 
                 <motion.div
-                  initial={{ width: reduceMotion ? `${barPct}%` : '0%' }}
-                  animate={{ width: `${barPct}%` }}
+                  initial={{ scaleX: reduceMotion ? barPct / 100 : 0 }}
+                  animate={{ scaleX: barPct / 100 }}
                   transition={{ duration: reduceMotion ? 0.1 : 0.9, ease: [0.22, 1, 0.36, 1] }}
-                  className={`relative h-full rounded-full bg-gradient-to-r ${tier.barGradient} overflow-hidden`}
+                  className={`relative h-full w-full origin-left rounded-full bg-gradient-to-r ${tier.barGradient} overflow-hidden`}
                   style={{ boxShadow: `0 0 20px ${tier.glowColor}` }}
                 >
                   {!reduceMotion && (

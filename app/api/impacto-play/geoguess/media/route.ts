@@ -6,8 +6,7 @@ import {
   isSafeExternalImageUrl,
 } from '@/lib/impacto-play/geoguess/infiniteEngine'
 import {
-  isCoreGeoFallbackHost,
-  markUnhealthyGeoMediaHost,
+  recordGeoMediaHostFailure,
   resolveUpstreamImageResponse,
 } from '@/lib/impacto-play/geoguess/imageMime'
 import {
@@ -91,18 +90,48 @@ function setResolvedMediaCache(key: string, entry: Omit<ResolvedMediaCacheEntry,
   }
 }
 
+function zeroCopyBuffer(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength)
+}
+
+function isGoogleStreetViewUrl(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase() === 'maps.googleapis.com'
+  } catch {
+    return false
+  }
+}
+
+function attachGoogleKeyIfNeeded(rawUrl: string): string {
+  if (!isGoogleStreetViewUrl(rawUrl)) return rawUrl
+  const apiKey = process.env.GOOGLE_MAPS_API_KEY?.trim()
+  if (!apiKey) return rawUrl
+  try {
+    const u = new URL(rawUrl)
+    if (!u.searchParams.has('key')) {
+      u.searchParams.set('key', apiKey)
+    }
+    return u.toString()
+  } catch {
+    return rawUrl
+  }
+}
+
 function buildMediaCacheHeaders(
   maxAgeSec: number,
-  extra: Record<string, string> = {}
+  extra: Record<string, string> = {},
+  varyAccept = false
 ): Record<string, string> {
   return {
     'Cache-Control':
       maxAgeSec >= 86400
         ? 'private, max-age=86400, immutable'
-        : `private, max-age=${Math.max(0, Math.round(maxAgeSec))}`,
+        : maxAgeSec <= 0
+          ? 'private, no-store'
+          : `private, max-age=${Math.max(0, Math.round(maxAgeSec))}`,
     'CDN-Cache-Control': 'no-store',
     'Netlify-CDN-Cache-Control': 'no-store',
-    Vary: 'Accept',
+    ...(varyAccept ? { Vary: 'Accept' } : {}),
     ...extra,
   }
 }
@@ -345,10 +374,7 @@ export async function GET(request: Request) {
         servedQuality: 'hd',
         resolveResponse: res => resolveUpstreamImageResponse(res),
         onFailure: (status, _ok, hadResponse) => {
-          // Do NOT ban host on a single tile 404 — only on network error or 5xx
-          if (!isCoreGeoFallbackHost(tileUrl) && (!hadResponse || status >= 500)) {
-            markUnhealthyGeoMediaHost(tileUrl)
-          }
+          recordGeoMediaHostFailure(tileUrl, status, hadResponse)
         },
       })
 
@@ -356,8 +382,7 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Tile HD indisponível.' }, { status: 502 })
       }
 
-      void recordGeoApiUsage('media_proxy_hits', 1)
-      return new NextResponse(Buffer.from(tileHit.bytes), {
+      return new NextResponse(zeroCopyBuffer(tileHit.bytes), {
         status: 200,
         headers: buildMediaCacheHeaders(86400, {
           'Content-Type': tileHit.contentType,
@@ -414,6 +439,33 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'URL de mídia não autorizada.' }, { status: 403 })
     }
 
+    // Never cache Google Street View Static API responses (ToS compliance + inject key server-side only)
+    if (isGoogleStreetViewUrl(targetUrl)) {
+      const signedGoogleUrl = attachGoogleKeyIfNeeded(targetUrl)
+      try {
+        const gRes = await fetch(signedGoogleUrl, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(12_000),
+        })
+        const resolved = await resolveUpstreamImageResponse(gRes)
+        if (!resolved) {
+          return NextResponse.json({ error: 'Falha ao obter Street View.' }, { status: 502 })
+        }
+        const ab = await new Response(resolved.body).arrayBuffer()
+        const gBytes = new Uint8Array(ab)
+        return new NextResponse(zeroCopyBuffer(gBytes), {
+          status: 200,
+          headers: buildMediaCacheHeaders(0, {
+            'Content-Type': resolved.contentType,
+            'X-Content-Type-Options': 'nosniff',
+            'X-Geo-Quality': 'sd',
+          }),
+        })
+      } catch {
+        return NextResponse.json({ error: 'Falha ao obter Street View.' }, { status: 502 })
+      }
+    }
+
     // Stream/cache via LRU + in-flight coalescing without Next.js Data Cache (2 MB cap rejects HD 3-8 MB panoramas).
     let primaryHadResponse = false
     const primaryHit = await fetchOrCoalesceGeoMediaBytes({
@@ -421,13 +473,9 @@ export async function GET(request: Request) {
       timeoutMs: servedQuality === 'hd' ? 22_000 : 12_000,
       servedQuality,
       resolveResponse: res => resolveUpstreamImageResponse(res),
-      onFailure: (primaryStatus, primaryOk, hadResponse) => {
+      onFailure: (primaryStatus, _primaryOk, hadResponse) => {
         primaryHadResponse = hadResponse
-        if (!isCoreGeoFallbackHost(targetUrl)) {
-          if (!hadResponse || primaryStatus >= 500 || primaryOk || primaryStatus !== 0) {
-            markUnhealthyGeoMediaHost(targetUrl)
-          }
-        }
+        recordGeoMediaHostFailure(targetUrl, primaryStatus, hadResponse)
       },
     })
 
@@ -444,10 +492,8 @@ export async function GET(request: Request) {
           timeoutMs: fallbackQuality === 'hd' ? 20_000 : 12_000,
           servedQuality: fallbackQuality,
           resolveResponse: res => resolveUpstreamImageResponse(res),
-          onFailure: (fbStatus, fbOk, hadResponse) => {
-            if (!isCoreGeoFallbackHost(fallbackPrimaryUrl!) && (!hadResponse || fbStatus >= 500 || fbOk)) {
-              markUnhealthyGeoMediaHost(fallbackPrimaryUrl!)
-            }
+          onFailure: (fbStatus, _fbOk, hadResponse) => {
+            recordGeoMediaHostFailure(fallbackPrimaryUrl!, fbStatus, hadResponse)
           },
         })
         if (fbHit) {
@@ -459,7 +505,7 @@ export async function GET(request: Request) {
             'X-Geo-Proxy-Cache': fbHit.fromCache ? 'hit' : 'miss',
           })
           attachTileHeaders(headers, base, slot)
-          return new NextResponse(Buffer.from(fbHit.bytes), { status: 200, headers })
+          return new NextResponse(zeroCopyBuffer(fbHit.bytes), { status: 200, headers })
         }
       }
 
@@ -498,15 +544,13 @@ export async function GET(request: Request) {
             timeoutMs: 12_000,
             servedQuality: 'sd',
             resolveResponse: res => resolveUpstreamImageResponse(res),
-            onFailure: (recStatus, recOk, hadResponse) => {
-              if (!isCoreGeoFallbackHost(recoveredSpot.imageUrl) && (!hadResponse || recStatus >= 500 || recOk)) {
-                markUnhealthyGeoMediaHost(recoveredSpot.imageUrl)
-              }
+            onFailure: (recStatus, _recOk, hadResponse) => {
+              recordGeoMediaHostFailure(recoveredSpot.imageUrl, recStatus, hadResponse)
             },
           })
           if (recHit) {
             void recordGeoApiUsage('media_proxy_hits', 1)
-            return new NextResponse(Buffer.from(recHit.bytes), {
+            return new NextResponse(zeroCopyBuffer(recHit.bytes), {
               status: 200,
               headers: buildMediaCacheHeaders(3600, {
                 'Content-Type': recHit.contentType,
@@ -539,7 +583,7 @@ export async function GET(request: Request) {
         })
         if (satHit) {
           void recordGeoApiUsage('media_proxy_hits', 1)
-          return new NextResponse(Buffer.from(satHit.bytes), {
+          return new NextResponse(zeroCopyBuffer(satHit.bytes), {
             status: 200,
             headers: buildMediaCacheHeaders(3600, {
               'Content-Type': satHit.contentType,
@@ -557,11 +601,11 @@ export async function GET(request: Request) {
 
     let outBytes = primaryHit.bytes
     let outContentType = primaryHit.contentType
-    if (
+    const shouldOptimizeHd =
       primaryHit.servedQuality === 'hd' &&
       slot === 'primary' &&
       outBytes.byteLength > 1_200_000
-    ) {
+    if (shouldOptimizeHd) {
       const preferWebp = (request.headers.get('accept') || '').includes('image/webp')
       const optKey = `opt:${targetUrl}:w${requestedMaxW}:${preferWebp ? 'webp' : 'jpg'}`
       const optimized = await optimizeMonolithicHdPanorama({
@@ -576,14 +620,18 @@ export async function GET(request: Request) {
     }
 
     void recordGeoApiUsage('media_proxy_hits', 1)
-    const headers = buildMediaCacheHeaders(86400, {
-      'Content-Type': outContentType,
-      'X-Content-Type-Options': 'nosniff',
-      'X-Geo-Quality': primaryHit.servedQuality,
-      'X-Geo-Proxy-Cache': primaryHit.fromCache ? 'hit' : 'miss',
-    })
+    const headers = buildMediaCacheHeaders(
+      86400,
+      {
+        'Content-Type': outContentType,
+        'X-Content-Type-Options': 'nosniff',
+        'X-Geo-Quality': primaryHit.servedQuality,
+        'X-Geo-Proxy-Cache': primaryHit.fromCache ? 'hit' : 'miss',
+      },
+      shouldOptimizeHd
+    )
     attachTileHeaders(headers, base, slot)
-    return new NextResponse(Buffer.from(outBytes), { status: 200, headers })
+    return new NextResponse(zeroCopyBuffer(outBytes), { status: 200, headers })
   } catch (err: any) {
     console.error('[geoguess/media]', err)
     return NextResponse.json({ error: 'Erro no proxy de imagem.' }, { status: 500 })
