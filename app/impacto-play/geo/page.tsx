@@ -49,7 +49,9 @@ import {
   setCachedGeoLobbyData,
   waitForPendingGeoExit,
 } from '@/lib/impacto-play/geoguess/lobbyCache'
-import type { GeoScopeSelection } from '@/lib/impacto-play/geoguess/scopes'
+import { reconcileSoloMedals, type GeoScopeSelection } from '@/lib/impacto-play/geoguess/scopes'
+import { GeoDifficultyBadge } from '@/components/impacto-play/geoguess/GeoDifficultySelector'
+import type { GeoDifficulty } from '@/lib/impacto-play/geoguess/types'
 import { CRATE_TIER_META, type CrateTier } from '@/lib/impacto-play/rewardCrate'
 
 const GeoCreateRoomDialog = dynamic(
@@ -170,7 +172,7 @@ function GeoGuessLobbyInner() {
     }
   })
   const [createOpen, setCreateOpen] = useState(false)
-  const [createInitialMode, setCreateInitialMode] = useState<GeoModeId>('world_battle')
+  const [createInitialMode, setCreateInitialMode] = useState<GeoModeId>('duelo_geografico')
   const [creatingRoom, setCreatingRoom] = useState(false)
   const [useInfiniteEngine, setUseInfiniteEngine] = useState(true)
   const [soloSetupOpen, setSoloSetupOpen] = useState(false)
@@ -446,6 +448,7 @@ function GeoGuessLobbyInner() {
       geoScope?: GeoScopeSelection | null
       roundCount?: number
       roundDurationSec?: number
+      difficulty?: GeoDifficulty
       useInfiniteOverride?: boolean
       allowStreetWalk?: boolean
       powersEnabled?: boolean
@@ -513,6 +516,7 @@ function GeoGuessLobbyInner() {
           geoScope: opts?.geoScope || null,
           roundCount: opts?.roundCount,
           roundDurationSec: opts?.roundDurationSec,
+          ...(opts?.difficulty ? { difficulty: opts.difficulty } : {}),
           useInfiniteEngine: is360,
           allowStreetWalk: is360 ? opts?.allowStreetWalk !== false : false,
           powersEnabled: Boolean(opts?.powersEnabled),
@@ -690,10 +694,15 @@ function GeoGuessLobbyInner() {
     )
   }
 
-  if (data.actor?.isGuardianReadOnly) {
+  const reconciledPassport = data.passport
+    ? { ...data.passport, soloMedals: reconcileSoloMedals(data.passport.soloMedals) }
+    : data.passport
+  const normalizedData = data.passport ? { ...data, passport: reconciledPassport } : data
+
+  if (normalizedData.actor?.isGuardianReadOnly) {
     return (
       <GeoFamilyView
-        data={data}
+        data={normalizedData}
         initialTabParam={searchParams?.get('tab')}
         withPlayContext={withPlayContext}
       />
@@ -726,8 +735,8 @@ function GeoGuessLobbyInner() {
 
   const allowedModes: GeoModeId[] = rules.allowedModes || GEOGUESS_MODES.map(m => m.id)
   const multiPriority: GeoModeId[] = [
-    'world_battle',
     'duelo_geografico',
+    'world_battle',
     'sobrevivencia',
     'corrida_global',
     'expedicao_cooperativa',
@@ -738,7 +747,7 @@ function GeoGuessLobbyInner() {
     (rules.allowStudentCreateRoom !== false &&
       multiPriority.some(m => allowedModes.includes(m)))
   const rankInfo = data.rankInfo
-  const passport = data.passport
+  const passport = normalizedData.passport
   const openRooms = data.openRooms || []
   const pendingMatches: any[] = Array.isArray(data.pendingMatches) ? data.pendingMatches : []
   const recentSettledMatches: any[] = (Array.isArray(data.recentSettledMatches) ? data.recentSettledMatches : []).filter(
@@ -855,9 +864,9 @@ function GeoGuessLobbyInner() {
               title={!canCreateRoom ? 'Criação de salas indisponível pelas regras da escola' : undefined}
               onClick={() => {
                 if (!canCreateRoom) return
-                const defaultMultiMode = isStaff || allowedModes.includes('world_battle')
-                  ? 'world_battle'
-                  : multiPriority.find(m => allowedModes.includes(m)) || 'world_battle'
+                const defaultMultiMode = isStaff || allowedModes.includes('duelo_geografico')
+                  ? 'duelo_geografico'
+                  : multiPriority.find(m => allowedModes.includes(m)) || 'duelo_geografico'
                 setCreateInitialMode(defaultMultiMode)
                 setCreateOpen(true)
               }}
@@ -1145,6 +1154,7 @@ function GeoGuessLobbyInner() {
                           <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/35">
                             {rMode?.emoji} {rMode?.shortName || r.mode}
                           </span>
+                          <GeoDifficultyBadge difficulty={r.difficulty} compact />
                           <span className={`px-2 py-0.5 rounded-full border ${
                             isWaiting
                               ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
@@ -1364,6 +1374,7 @@ function GeoGuessLobbyInner() {
         soloMedals={soloMedals}
         infiniteEnabled={rules.infiniteModeEnabled !== false}
         defaultUseInfinite={useInfiniteEngine}
+        defaultDifficulty="easy"
         schoolPowersEnabled={rules.powersEnabled !== false}
         schoolEventsEnabled={rules.eventsEnabled !== false}
         availablePowers={rules.allowedPowers}
@@ -1376,6 +1387,7 @@ function GeoGuessLobbyInner() {
             geoScope: payload.geoScope,
             roundCount: payload.roundCount,
             roundDurationSec: payload.roundDurationSec,
+            difficulty: payload.difficulty,
             useInfiniteOverride: payload.useInfiniteEngine,
             allowStreetWalk: payload.allowStreetWalk,
             powersEnabled: payload.powersEnabled,

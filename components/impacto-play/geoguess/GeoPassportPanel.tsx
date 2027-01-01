@@ -119,7 +119,7 @@ const MEDALS_PAGE_SIZE = 6
 const STAMPS_PAGE_SIZE = 16
 const MONUMENTS_PAGE_SIZE = 8
 const MAIN_CONTINENTS = ALL_GEO_CONTINENTS.filter(c => c !== 'Antártida')
-const MEDAL_THRESHOLDS = [50, 72, 88, 96] as const
+const MEDAL_THRESHOLDS = GEO_MEDAL_TIERS.map(t => t.minPct)
 
 type MedalFilter = 'all' | Exclude<GeoSoloMedalTier, 'none'>
 type StampSort = 'precision' | 'visits' | 'name'

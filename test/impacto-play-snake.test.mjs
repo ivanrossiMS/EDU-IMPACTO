@@ -628,6 +628,7 @@ test('Sidebar game context persists across shared links and clears only on Hub J
   assert.match(sidebarSrc, /clearActiveGameContext/)
   assert.match(sidebarSrc, /tab\.id !== 'missoes'/)
   assert.equal(sidebarSrc.includes("key: 'snake:create'"), false)
+  assert.equal(sidebarSrc.includes("key: 'snake:quick-play'"), false)
   assert.match(sidebarSrc, /isRoomsTab \? 'Salas'/)
   assert.match(sidebarSrc, /tab\.id === 'salas'/)
 
@@ -644,6 +645,18 @@ test('Sidebar game context persists across shared links and clears only on Hub J
     snakePageSrc.indexOf("activeTab === 'jogar'") <
       snakePageSrc.indexOf('aria-labelledby="snake-preview-title"'),
     'Pré-visualização ao vivo deve aparecer apenas na aba Início (não em Salas)'
+  )
+  assert.match(
+    snakePageSrc,
+    /aria-labelledby="snake-instant-entry-title"\s+className="hidden md:flex/,
+    'Card de Acesso Rápido deve ficar oculto no mobile'
+  )
+  assert.ok(
+    snakePageSrc.indexOf('<div className="md:hidden">') >
+      snakePageSrc.indexOf("activeTab === 'jogar'") &&
+      snakePageSrc.indexOf('<div className="md:hidden">') <
+        snakePageSrc.indexOf("activeTab === 'salas'"),
+    'Card Salas Ao Vivo Abertas deve aparecer no mobile na aba Início'
   )
 
   const roomsPanelSrc = readRepo('components/impacto-play/snake/SnakeRoomsTabPanel.tsx')

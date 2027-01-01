@@ -272,15 +272,16 @@ export async function GET(request: Request) {
     })
 
     const levelProgress = getLevelProgress(profile.xp || 0)
+    const resolvedQuizWins = Math.max(Number(profile.duel_wins || 0), quizStats.wins)
     const totalCompetitiveWins = getTotalCompetitiveWins(
-      profile.duel_wins,
+      resolvedQuizWins,
       snakeStats.wins,
       geoguessStats.wins
     )
     const tierInfo = {
       ...getTierByWins(totalCompetitiveWins),
       totalWins: totalCompetitiveWins,
-      quizWins: Number(profile.duel_wins || 0),
+      quizWins: resolvedQuizWins,
       snakeWins: Number(snakeStats.wins || 0),
       geoguessWins: Number(geoguessStats.wins || 0),
     }
@@ -304,6 +305,7 @@ export async function GET(request: Request) {
           ...geoguessStats,
           countriesCount: geoguessPassport.discoveredCountries.length,
           destinationsCount: geoguessPassport.discoveredDestinations.length,
+          monumentsCount: geoguessPassport.discoveredMonuments.length,
         },
         snakeCosmetics: snakeCosmeticsRes.cosmetics,
         snakeUnlockedCosmetics: snakeCosmeticsRes.unlockedCosmetics,

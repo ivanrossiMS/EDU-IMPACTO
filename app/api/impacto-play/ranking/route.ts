@@ -682,6 +682,7 @@ export async function GET(request: Request) {
             totalWins: myAccountRow.total_wins,
             quizWins: myAccountRow.duel_wins,
             snakeWins: myAccountRow.snake_stats.wins,
+            geoWins: myAccountRow.geoguess_stats?.wins || 0,
             xp: myAccountRow.xp,
             level: myAccountRow.level,
             streak: myAccountRow.streak,

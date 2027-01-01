@@ -327,7 +327,7 @@ export const GeoPowersBar: React.FC<GeoPowersBarProps> = ({
           onClick={() => {
             if (!disabled) setOpen(v => !v)
           }}
-          className={`play-power-sheen min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-2xl border backdrop-blur-md shadow-xl flex items-center gap-2 text-xs font-black transition disabled:opacity-50 disabled:cursor-not-allowed ${
+          className={`play-power-sheen min-h-[44px] sm:min-h-[40px] px-3.5 py-2 rounded-2xl border backdrop-blur-md shadow-xl flex items-center gap-2 text-xs font-black transition disabled:opacity-50 disabled:cursor-not-allowed ${
             disabled
               ? 'bg-slate-950/75 border-white/15 text-slate-400'
               : loadingPowerId

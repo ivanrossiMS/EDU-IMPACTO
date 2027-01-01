@@ -11,6 +11,10 @@ export interface InfiniteZone {
   bbox: [number, number, number, number]
   /** Empirical Panoramax 360° coverage density */
   coverage360?: 'high' | 'medium' | 'low'
+  /** Recognizability/tourism tier used by Easy / Medium / Hard selector */
+  fameTier?: 'iconic' | 'famous' | 'regional' | 'obscure'
+  /** Famous landmark coordinates inside the zone for Easy/Medium 360° anchoring */
+  touristAnchors?: Array<{ name: string; lat: number; lng: number; radiusM?: number }>
 }
 
 export const INFINITE_BRAZIL_ZONES: InfiniteZone[] = [
@@ -180,3 +184,285 @@ export const INFINITE_WORLD_ZONES: InfiniteZone[] = [
   { id: 'nc_noumea', label: 'Nouméa', continent: 'Oceania', countryCode: 'NC', country: 'Nova Caledônia', bbox: [166.10, -22.40, 166.80, -21.90], coverage360: 'high' },
   { id: 'pf_tahiti', label: 'Taiti', continent: 'Oceania', countryCode: 'PF', country: 'Polinésia Francesa', bbox: [-149.70, -17.90, -149.10, -17.40], coverage360: 'high' },
 ]
+
+export const ZONE_FAME_TIERS: Record<string, 'iconic' | 'famous' | 'regional' | 'obscure'> = {
+  // Brasil (35 zonas)
+  br_sp_cap: 'iconic',
+  br_rj_cap: 'iconic',
+  br_df_bsb: 'iconic',
+  br_pr_foz: 'iconic',
+  br_ba_salvador: 'iconic',
+  br_mg_bh: 'famous',
+  br_ce_fortaleza: 'famous',
+  br_pr_curitiba: 'famous',
+  br_sc_floripa: 'famous',
+  br_rs_poa: 'famous',
+  br_pe_recife: 'famous',
+  br_mg_ouro_preto: 'famous',
+  br_rs_gramado: 'famous',
+  br_am_manaus: 'famous',
+  br_rj_petropolis: 'famous',
+  br_sp_campinas: 'regional',
+  br_sp_santos: 'regional',
+  br_rj_niteroi: 'regional',
+  br_es_vitoria: 'regional',
+  br_go_goiania: 'regional',
+  br_rn_natal: 'regional',
+  br_pb_jp: 'regional',
+  br_al_maceio: 'regional',
+  br_pa_belem: 'regional',
+  br_ma_saoluis: 'regional',
+  br_sp_ribeirao: 'obscure',
+  br_mg_uberlandia: 'obscure',
+  br_pr_londrina: 'obscure',
+  br_sc_blumenau: 'obscure',
+  br_mt_cuiaba: 'obscure',
+  br_ms_cg: 'obscure',
+  br_se_aracaju: 'obscure',
+  br_pi_teresina: 'obscure',
+  br_to_palmas: 'obscure',
+  br_ro_pv: 'obscure',
+
+  // Mundo — Iconic
+  ar_buenos_aires: 'iconic',
+  us_nyc: 'iconic',
+  us_sf: 'iconic',
+  us_la: 'iconic',
+  us_miami: 'iconic',
+  fr_paris: 'iconic',
+  gb_london: 'iconic',
+  it_rome: 'iconic',
+  nl_amsterdam: 'iconic',
+  pt_lisbon: 'iconic',
+  es_madrid: 'iconic',
+  es_barcelona: 'iconic',
+  de_berlin: 'iconic',
+  cz_prague: 'iconic',
+  at_vienna: 'iconic',
+  gr_athens: 'iconic',
+  jp_tokyo: 'iconic',
+  jp_kyoto: 'iconic',
+  tr_istanbul: 'iconic',
+  ae_dubai: 'iconic',
+  sg_singapore: 'iconic',
+  kr_seoul: 'iconic',
+  eg_cairo: 'iconic',
+  au_sydney: 'iconic',
+  hk_hongkong: 'iconic',
+
+  // Mundo — Famous
+  cl_santiago: 'famous',
+  pe_lima: 'famous',
+  co_bogota: 'famous',
+  us_chicago: 'famous',
+  us_boston: 'famous',
+  us_seattle: 'famous',
+  ca_toronto: 'famous',
+  ca_montreal: 'famous',
+  ca_vancouver: 'famous',
+  mx_cdmx: 'famous',
+  fr_lyon: 'famous',
+  fr_marseille: 'famous',
+  pt_porto: 'famous',
+  es_seville: 'famous',
+  de_munich: 'famous',
+  it_milan: 'famous',
+  it_florence: 'famous',
+  be_brussels: 'famous',
+  ch_geneva: 'famous',
+  ch_zurich: 'famous',
+  dk_copenhagen: 'famous',
+  se_stockholm: 'famous',
+  no_oslo: 'famous',
+  ie_dublin: 'famous',
+  hu_budapest: 'famous',
+  gb_edinburgh: 'famous',
+  pl_warsaw: 'famous',
+  tw_taipei: 'famous',
+  jp_osaka: 'famous',
+  th_bangkok: 'famous',
+  in_delhi: 'famous',
+  za_capetown: 'famous',
+  ma_marrakech: 'famous',
+  au_melbourne: 'famous',
+  nz_auckland: 'famous',
+  nz_wellington: 'famous',
+
+  // Mundo — Regional
+  ar_cordoba: 'regional',
+  ar_mendoza: 'regional',
+  ar_rosario: 'regional',
+  cl_valparaiso: 'regional',
+  uy_montevideo: 'regional',
+  co_medellin: 'regional',
+  ec_quito: 'regional',
+  us_portland: 'regional',
+  us_austin: 'regional',
+  mx_central: 'regional',
+  cr_sanjose: 'regional',
+  pa_panama: 'regional',
+  fr_bordeaux: 'regional',
+  fi_helsinki: 'regional',
+  hr_zagreb: 'regional',
+  ee_tallinn: 'regional',
+  gr_peloponnese: 'regional',
+  pl_lodz_central: 'regional',
+  jp_nagoya: 'regional',
+  tw_taichung: 'regional',
+  tw_tainan: 'regional',
+  tw_kaohsiung: 'regional',
+  tr_izmir: 'regional',
+  th_chiangmai: 'regional',
+  ph_manila: 'regional',
+  ge_tbilisi: 'regional',
+  id_jakarta: 'regional',
+  za_western_cape: 'regional',
+  ke_nairobi: 'regional',
+  sn_dakar: 'regional',
+  nz_christchurch: 'regional',
+
+  // Mundo — Obscure / Remote
+  gf_cayenne: 'obscure',
+  gp_guadeloupe: 'obscure',
+  mq_martinique: 'obscure',
+  is_iceland: 'obscure',
+  ro_transylvania: 'obscure',
+  bg_blacksea: 'obscure',
+  tn_sahel: 'obscure',
+  re_reunion: 'obscure',
+  mu_portlouis: 'obscure',
+  yt_mayotte: 'obscure',
+  ma_north: 'obscure',
+  nc_noumea: 'obscure',
+  pf_tahiti: 'obscure',
+}
+
+export const ZONE_TOURIST_ANCHORS: Record<string, Array<{ name: string; lat: number; lng: number; radiusM?: number }>> = {
+  br_sp_cap: [
+    { name: 'MASP / Av. Paulista', lat: -23.5614, lng: -46.6559, radiusM: 450 },
+    { name: 'Parque Ibirapuera', lat: -23.5874, lng: -46.6576, radiusM: 550 },
+    { name: 'Praça da Sé', lat: -23.5503, lng: -46.6339, radiusM: 400 },
+  ],
+  br_mg_bh: [
+    { name: 'Praça da Liberdade', lat: -19.9322, lng: -43.9381, radiusM: 450 },
+    { name: 'Lagoa da Pampulha', lat: -19.8583, lng: -43.9791, radiusM: 550 },
+  ],
+  br_df_bsb: [
+    { name: 'Congresso Nacional', lat: -15.7998, lng: -47.8645, radiusM: 550 },
+    { name: 'Catedral de Brasília', lat: -15.7983, lng: -47.8756, radiusM: 450 },
+  ],
+  br_ce_fortaleza: [
+    { name: 'Orla de Iracema', lat: -3.7224, lng: -38.5105, radiusM: 500 },
+    { name: 'Praia do Meireles', lat: -3.7263, lng: -38.4968, radiusM: 500 },
+  ],
+  ar_buenos_aires: [
+    { name: 'Obelisco / Av. 9 de Julio', lat: -34.6037, lng: -58.3816, radiusM: 450 },
+    { name: 'Plaza de Mayo', lat: -34.6083, lng: -58.3712, radiusM: 450 },
+    { name: 'Caminito (La Boca)', lat: -34.6393, lng: -58.3626, radiusM: 400 },
+  ],
+  us_nyc: [
+    { name: 'Times Square', lat: 40.758, lng: -73.9855, radiusM: 400 },
+    { name: 'Central Park South', lat: 40.766, lng: -73.9765, radiusM: 500 },
+    { name: 'Brooklyn Bridge', lat: 40.7061, lng: -73.9969, radiusM: 450 },
+  ],
+  us_sf: [
+    { name: 'Golden Gate Bridge', lat: 37.808, lng: -122.476, radiusM: 600 },
+    { name: 'Pier 39 / Embarcadero', lat: 37.8087, lng: -122.4098, radiusM: 450 },
+  ],
+  us_chicago: [
+    { name: 'Millennium Park', lat: 41.8826, lng: -87.6226, radiusM: 450 },
+    { name: 'Michigan Ave / Riverwalk', lat: 41.8881, lng: -87.6244, radiusM: 450 },
+  ],
+  us_boston: [
+    { name: 'Boston Common', lat: 42.3551, lng: -71.0656, radiusM: 450 },
+    { name: 'Faneuil Hall', lat: 42.3601, lng: -71.0548, radiusM: 400 },
+  ],
+  ca_toronto: [
+    { name: 'CN Tower', lat: 43.6426, lng: -79.3871, radiusM: 450 },
+    { name: 'Yonge-Dundas Square', lat: 43.6561, lng: -79.3802, radiusM: 400 },
+  ],
+  fr_paris: [
+    { name: 'Torre Eiffel', lat: 48.8584, lng: 2.2945, radiusM: 450 },
+    { name: 'Arco do Triunfo', lat: 48.8738, lng: 2.295, radiusM: 400 },
+    { name: 'Museu do Louvre', lat: 48.8606, lng: 2.3376, radiusM: 450 },
+    { name: 'Notre-Dame', lat: 48.853, lng: 2.3499, radiusM: 400 },
+  ],
+  gb_london: [
+    { name: 'Big Ben / Westminster', lat: 51.5007, lng: -0.1246, radiusM: 450 },
+    { name: 'Tower Bridge', lat: 51.5055, lng: -0.0754, radiusM: 450 },
+    { name: 'Piccadilly Circus', lat: 51.5101, lng: -0.1342, radiusM: 400 },
+  ],
+  pt_lisbon: [
+    { name: 'Praça do Comércio', lat: 38.7078, lng: -9.1366, radiusM: 450 },
+    { name: 'Torre de Belém', lat: 38.6916, lng: -9.216, radiusM: 450 },
+    { name: 'Rossio', lat: 38.7139, lng: -9.1394, radiusM: 400 },
+  ],
+  es_madrid: [
+    { name: 'Puerta del Sol', lat: 40.4169, lng: -3.7035, radiusM: 400 },
+    { name: 'Plaza Mayor', lat: 40.4155, lng: -3.7074, radiusM: 400 },
+    { name: 'Fuente de Cibeles', lat: 40.4193, lng: -3.6931, radiusM: 400 },
+  ],
+  de_berlin: [
+    { name: 'Portão de Brandemburgo', lat: 52.5163, lng: 13.3777, radiusM: 450 },
+    { name: 'Alexanderplatz', lat: 52.5219, lng: 13.4132, radiusM: 450 },
+  ],
+  nl_amsterdam: [
+    { name: 'Dam Square', lat: 52.3731, lng: 4.8926, radiusM: 400 },
+    { name: 'Centraal Station', lat: 52.3791, lng: 4.9003, radiusM: 450 },
+  ],
+  at_vienna: [
+    { name: 'Stephansplatz', lat: 48.2085, lng: 16.3731, radiusM: 400 },
+    { name: 'Ringstraße / Ópera', lat: 48.2036, lng: 16.3691, radiusM: 450 },
+  ],
+  cz_prague: [
+    { name: 'Ponte Carlos', lat: 50.0865, lng: 14.4114, radiusM: 400 },
+    { name: 'Praça da Cidade Velha', lat: 50.0875, lng: 14.4214, radiusM: 400 },
+  ],
+  it_rome: [
+    { name: 'Coliseu', lat: 41.8902, lng: 12.4922, radiusM: 450 },
+    { name: 'Fontana di Trevi', lat: 41.9009, lng: 12.4833, radiusM: 350 },
+    { name: 'Piazza Navona', lat: 41.8992, lng: 12.4731, radiusM: 400 },
+  ],
+  se_stockholm: [
+    { name: 'Gamla Stan', lat: 59.3251, lng: 18.0711, radiusM: 450 },
+    { name: 'Palácio Real', lat: 59.3268, lng: 18.0717, radiusM: 450 },
+  ],
+  dk_copenhagen: [
+    { name: 'Nyhavn', lat: 55.6798, lng: 12.5906, radiusM: 400 },
+    { name: 'Rådhuspladsen', lat: 55.6761, lng: 12.5683, radiusM: 450 },
+  ],
+  jp_tokyo: [
+    { name: 'Shibuya Crossing', lat: 35.6595, lng: 139.7004, radiusM: 400 },
+    { name: 'Tokyo Tower', lat: 35.6586, lng: 139.7454, radiusM: 450 },
+    { name: 'Asakusa / Senso-ji', lat: 35.7148, lng: 139.7967, radiusM: 450 },
+  ],
+  jp_kyoto: [
+    { name: 'Kiyomizu-dera / Higashiyama', lat: 34.9949, lng: 135.785, radiusM: 500 },
+    { name: 'Gion / Yasaka', lat: 35.0037, lng: 135.7785, radiusM: 450 },
+  ],
+  tw_taipei: [
+    { name: 'Taipei 101', lat: 25.0339, lng: 121.5645, radiusM: 450 },
+    { name: 'Memorial Chiang Kai-shek', lat: 25.0346, lng: 121.5218, radiusM: 450 },
+  ],
+  tr_istanbul: [
+    { name: 'Sultanahmet / Hagia Sophia', lat: 41.0086, lng: 28.9802, radiusM: 450 },
+    { name: 'Torre de Gálata', lat: 41.0256, lng: 28.9741, radiusM: 400 },
+  ],
+  au_sydney: [
+    { name: 'Sydney Opera House', lat: -33.8568, lng: 151.2153, radiusM: 500 },
+    { name: 'Darling Harbour', lat: -33.8731, lng: 151.2013, radiusM: 450 },
+  ],
+  au_melbourne: [
+    { name: 'Flinders Street Station', lat: -37.8183, lng: 144.9671, radiusM: 450 },
+  ],
+  nz_auckland: [
+    { name: 'Sky Tower', lat: -36.8485, lng: 174.7622, radiusM: 450 },
+  ],
+}
+
+for (const zone of [...INFINITE_BRAZIL_ZONES, ...INFINITE_WORLD_ZONES]) {
+  zone.fameTier = ZONE_FAME_TIERS[zone.id] || zone.fameTier || 'regional'
+  if (ZONE_TOURIST_ANCHORS[zone.id]) {
+    zone.touristAnchors = ZONE_TOURIST_ANCHORS[zone.id]
+  }
+}

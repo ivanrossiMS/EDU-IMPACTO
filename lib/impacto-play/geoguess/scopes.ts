@@ -36,7 +36,7 @@ export const GEO_MEDAL_TIERS: GeoMedalTierMeta[] = [
     id: 'bronze',
     label: 'Bronze',
     emoji: '🥉',
-    minPct: 50,
+    minPct: 40,
     color: '#fb923c',
     ringClass: 'border-orange-400/65 bg-orange-500/20 text-orange-100',
     badgeClass: 'bg-orange-500/20 border-orange-400/55 text-orange-100',
@@ -47,7 +47,7 @@ export const GEO_MEDAL_TIERS: GeoMedalTierMeta[] = [
     id: 'silver',
     label: 'Prata',
     emoji: '🥈',
-    minPct: 72,
+    minPct: 60,
     color: '#cbd5e1',
     ringClass: 'border-slate-300/70 bg-slate-400/20 text-slate-100',
     badgeClass: 'bg-slate-400/20 border-slate-300/60 text-slate-100',
@@ -58,7 +58,7 @@ export const GEO_MEDAL_TIERS: GeoMedalTierMeta[] = [
     id: 'gold',
     label: 'Ouro',
     emoji: '🥇',
-    minPct: 88,
+    minPct: 80,
     color: '#facc15',
     ringClass: 'border-amber-400/75 bg-amber-500/22 text-amber-100',
     badgeClass: 'bg-amber-500/20 border-amber-400/65 text-amber-100',
@@ -91,13 +91,27 @@ export function getMedalMeta(tier: GeoSoloMedalTier): GeoMedalTierMeta | null {
   return GEO_MEDAL_TIERS.find(m => m.id === tier) || null
 }
 
+export function computeSoloMedalPct(score: number, maxPossibleScore: number): number {
+  const safeMax = Math.max(1, Number(maxPossibleScore || 0))
+  const safeScore = Math.max(0, Number(score || 0))
+  const exactPct = Math.min(100, (safeScore / safeMax) * 100)
+  const rounded = Math.min(100, Math.round(exactPct))
+  if (safeScore < safeMax && rounded >= 100) return 99
+  for (const m of GEO_MEDAL_TIERS) {
+    if (exactPct < m.minPct && rounded >= m.minPct) {
+      return m.minPct - 1
+    }
+  }
+  return rounded
+}
+
 export function evaluateSoloMedal(score: number, maxPossibleScore: number): GeoSoloMedalTier {
   const safeMax = Math.max(1, Number(maxPossibleScore || 0))
   const pct = (Math.max(0, Number(score || 0)) / safeMax) * 100
   if (pct >= 96) return 'platinum'
-  if (pct >= 88) return 'gold'
-  if (pct >= 72) return 'silver'
-  if (pct >= 50) return 'bronze'
+  if (pct >= 80) return 'gold'
+  if (pct >= 60) return 'silver'
+  if (pct >= 40) return 'bronze'
   return 'none'
 }
 
@@ -105,9 +119,141 @@ export function compareMedalTier(a: GeoSoloMedalTier, b: GeoSoloMedalTier): numb
   return (GEO_MEDAL_ORDER[a] ?? 0) - (GEO_MEDAL_ORDER[b] ?? 0)
 }
 
+export function mergeSoloMedalRecord(
+  existingMedal: GeoSoloMedalRecord | null | undefined,
+  params: {
+    scopeKey: string
+    scopeType: GeoSoloMedalRecord['scopeType']
+    scopeLabel: string
+    countryCode?: string
+    score: number
+    maxPossibleScore: number
+    nowIso?: string
+  }
+): {
+  record: GeoSoloMedalRecord
+  soloMedal: GeoSoloMedalTier
+  previousSoloMedal: GeoSoloMedalTier
+  medalUpgraded: boolean
+  isNewRecord: boolean
+  currentPct: number
+} {
+  const safeScore = Math.max(0, Math.round(Number(params.score || 0)))
+  const safeMax = Math.max(1, Math.round(Number(params.maxPossibleScore || 0)))
+  const nowIso = params.nowIso || new Date().toISOString()
+
+  const existingBestScore = Math.max(0, Number(existingMedal?.bestScore || 0))
+  const existingMax = Number(existingMedal?.maxPossibleScore || 0)
+  const existingStoredPct = Math.min(100, Math.max(0, Number(existingMedal?.bestPct || 0)))
+  const existingHasConsistentPair = Boolean(
+    existingMedal && existingMax > 0 && existingBestScore >= 0 && existingBestScore <= existingMax
+  )
+  const existingExactPct = existingHasConsistentPair
+    ? Math.min(100, (existingBestScore / existingMax) * 100)
+    : existingStoredPct
+  const existingNormalizedPct = existingHasConsistentPair
+    ? computeSoloMedalPct(existingBestScore, existingMax)
+    : Math.min(100, Math.max(0, Math.round(existingStoredPct)))
+
+  let previousSoloMedal: GeoSoloMedalTier = existingMedal?.medal || 'none'
+  if (existingMedal && !existingHasConsistentPair) {
+    const cappedTier = evaluateSoloMedal(existingStoredPct, 100)
+    if (compareMedalTier(previousSoloMedal, cappedTier) > 0) {
+      previousSoloMedal = cappedTier
+    }
+  } else if (existingMedal && existingHasConsistentPair) {
+    const evaluatedExisting = evaluateSoloMedal(existingBestScore, existingMax)
+    if (compareMedalTier(evaluatedExisting, previousSoloMedal) > 0) {
+      previousSoloMedal = evaluatedExisting
+    }
+  }
+
+  const currentExactPct = Math.min(100, (safeScore / safeMax) * 100)
+  const currentPct = computeSoloMedalPct(safeScore, safeMax)
+  const soloMedal = evaluateSoloMedal(safeScore, safeMax)
+  const medalUpgraded = compareMedalTier(soloMedal, previousSoloMedal) > 0
+  const isNewRecord =
+    !existingMedal ||
+    currentExactPct > existingExactPct + 1e-9 ||
+    (Math.abs(currentExactPct - existingExactPct) <= 1e-9 && safeScore > existingBestScore)
+
+  const bestScore = isNewRecord ? safeScore : existingBestScore
+  const bestMax = isNewRecord ? safeMax : existingMax
+  const bestPct = isNewRecord ? currentPct : existingNormalizedPct
+  const bestTier: GeoSoloMedalTier =
+    compareMedalTier(soloMedal, previousSoloMedal) >= 0 ? soloMedal : previousSoloMedal
+
+  const record: GeoSoloMedalRecord = {
+    scopeKey: params.scopeKey,
+    scopeType: params.scopeType,
+    scopeLabel: params.scopeLabel,
+    countryCode: params.countryCode,
+    bestScore,
+    maxPossibleScore: bestMax,
+    bestPct,
+    medal: bestTier,
+    attempts: (existingMedal?.attempts || 0) + 1,
+    achievedAt:
+      isNewRecord || medalUpgraded || !existingMedal?.achievedAt
+        ? nowIso
+        : existingMedal.achievedAt,
+  }
+
+  return {
+    record,
+    soloMedal,
+    previousSoloMedal,
+    medalUpgraded,
+    isNewRecord,
+    currentPct,
+  }
+}
+
+export function reconcileSoloMedals(
+  soloMedals?: Record<string, GeoSoloMedalRecord> | null
+): Record<string, GeoSoloMedalRecord> {
+  if (!soloMedals || typeof soloMedals !== 'object') return {}
+  let changed = false
+  const out: Record<string, GeoSoloMedalRecord> = {}
+  for (const [key, rec] of Object.entries(soloMedals)) {
+    if (!rec || typeof rec !== 'object') continue
+    const storedTier: GeoSoloMedalTier = rec.medal || 'none'
+    const bestScore = Number(rec.bestScore || 0)
+    const maxScore = Number(rec.maxPossibleScore || 0)
+    const storedPct = Math.min(100, Math.max(0, Number(rec.bestPct || 0)))
+    const hasConsistentPair = maxScore > 0 && bestScore >= 0 && bestScore <= maxScore
+
+    if (hasConsistentPair) {
+      const evaluatedTier = evaluateSoloMedal(bestScore, maxScore)
+      const effectiveTier =
+        compareMedalTier(evaluatedTier, storedTier) >= 0 ? evaluatedTier : storedTier
+      const normalizedPct =
+        compareMedalTier(storedTier, evaluatedTier) <= 0
+          ? computeSoloMedalPct(bestScore, maxScore)
+          : storedPct
+      if (effectiveTier !== storedTier || normalizedPct !== rec.bestPct) {
+        changed = true
+        out[key] = { ...rec, medal: effectiveTier, bestPct: normalizedPct }
+      } else {
+        out[key] = rec
+      }
+    } else {
+      const allowedTier = evaluateSoloMedal(storedPct, 100)
+      if (allowedTier !== storedTier) {
+        changed = true
+        out[key] = { ...rec, medal: allowedTier }
+      } else {
+        out[key] = rec
+      }
+    }
+  }
+  return changed ? out : soloMedals
+}
+
 export function getNextMedalInfo(pct: number): {
   nextTier: GeoSoloMedalTier | null
   minPct: number
+  pctNeeded: number
   label: string
   emoji: string
   pointsNeeded: (maxScore: number, currentScore: number) => number
@@ -117,6 +263,7 @@ export function getNextMedalInfo(pct: number): {
       return {
         nextTier: m.id,
         minPct: m.minPct,
+        pctNeeded: Math.max(1, Math.ceil(m.minPct - Math.max(0, pct))),
         label: m.label,
         emoji: m.emoji,
         pointsNeeded: (maxScore, currentScore) =>
@@ -127,6 +274,7 @@ export function getNextMedalInfo(pct: number): {
   return {
     nextTier: null,
     minPct: 100,
+    pctNeeded: 0,
     label: 'Platina Máxima',
     emoji: '💎',
     pointsNeeded: () => 0,

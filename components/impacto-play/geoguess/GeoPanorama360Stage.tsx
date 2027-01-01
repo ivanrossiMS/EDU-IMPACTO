@@ -2848,6 +2848,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         onZoomChange={onZoomChange}
         onReady={onReady}
         hideTopBadge={hideTopBadge}
+        compassTopClass={compassTopClass}
         clockPausedLabel={clockPausedLabel}
         className={className}
       />
@@ -3192,7 +3193,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           )}
         </div>
       ) : (superZoomUnlocked || isFragmented) ? (
-        <div className="absolute top-[132px] left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 pointer-events-none">
+        <div className="absolute top-[var(--geo-below-compass-top,162px)] left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 pointer-events-none">
           {superZoomUnlocked && (
             <span className="px-2.5 py-1 rounded-full bg-violet-600/85 border border-violet-300/60 text-white text-[10px] font-black shadow-lg">
               🔭 Lupa 4.5× Ativa
@@ -3220,7 +3221,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         style={{ bottom: 'var(--geo-hud-bottom, max(0.875rem, env(safe-area-inset-bottom, 0px)))' }}
         onPointerDown={e => e.stopPropagation()}
         onDoubleClick={e => e.stopPropagation()}
-        className="absolute left-3 sm:left-4 z-20 h-11 sm:h-auto flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 border border-white/15 rounded-2xl p-1 backdrop-blur-md shadow-xl"
+        className="absolute left-3 sm:left-4 z-20 h-11 sm:h-10 flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 border border-white/15 rounded-2xl p-1 backdrop-blur-md shadow-xl"
       >
         <button
           type="button"
@@ -3375,6 +3376,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           onZoomChange={onZoomChange}
           onReady={onReady}
           hideTopBadge={hideTopBadge}
+          compassTopClass={compassTopClass}
           clockPausedLabel={clockPausedLabel}
           className="absolute inset-0 z-30 w-full h-full"
         />

@@ -56,7 +56,7 @@ export const GeoTopCompass = React.memo(
       neighbors = [],
       sunAzimuthDeg = null,
       onSnapToNorth,
-      topClassName = 'top-[62px] sm:top-[68px]',
+      topClassName = 'top-[calc(var(--geo-hud-top,56px)+54px)] sm:top-[74px]',
       className = '',
     },
     ref
@@ -237,7 +237,7 @@ export const GeoTopCompass = React.memo(
 
     return (
       <div
-        className={`absolute left-1/2 -translate-x-1/2 z-20 ${topClassName} pointer-events-auto flex flex-col items-center ${className}`}
+        className={`absolute left-1/2 -translate-x-1/2 z-[18] ${topClassName} pointer-events-auto flex flex-col items-center ${className}`}
       >
         <button
           type="button"

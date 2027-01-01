@@ -1,6 +1,7 @@
 import { calculateLevel, getPeriodKey } from './rewards'
 import { applyRewardMultiplier, getEffectiveMissionTarget, getEffectiveRewardMultipliers } from './playConfig'
 import { evaluateGeoCareerProgress, type GeoCareerProgressionConfig } from './geoguess/types'
+import { reconcileSoloMedals } from './geoguess/scopes'
 import { isSyntheticLiveRoomDuelRow } from './unifiedHistory'
 
 export type PlayCatalogGameId = 'global' | 'quiz' | 'snake' | 'geoguess'
@@ -1462,6 +1463,7 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   },
   {
     id: 'ach-geo-10',
+    game_id: 'quiz',
     title: 'Cidadão do Mundo',
     description: 'Explorou o planeta com 25 acertos em Geografia.',
     icon: '🌍',
@@ -1473,6 +1475,7 @@ export const PLAY_ACHIEVEMENTS_CATALOG: PlayAchievementSeed[] = [
   },
   {
     id: 'ach-geo-50',
+    game_id: 'quiz',
     title: 'Efeito Bússola',
     description: '100 acertos formidáveis em Geografia!',
     icon: '🧭',
@@ -3146,7 +3149,7 @@ export function inferPlayCatalogGameId(def: {
   const cat = String(def.category || '').toLowerCase()
   const crit = String(def.criteria || '').toLowerCase()
   const id = String(def.id || '').toLowerCase()
-  if (cat === 'geoguess' || crit.startsWith('geoguess_') || id.includes('-geo-')) return 'geoguess'
+  if (cat === 'geoguess' || crit.startsWith('geoguess_')) return 'geoguess'
   if (cat === 'snake' || crit.startsWith('snake_') || id.includes('-snake-')) return 'snake'
   if (
     cat === 'questoes' ||
@@ -3160,6 +3163,7 @@ export function inferPlayCatalogGameId(def: {
   ) {
     return 'quiz'
   }
+  if (id.includes('-geo-')) return 'geoguess'
   return 'global'
 }
 
@@ -3491,7 +3495,7 @@ export function selectNextUnlockableAchievements<
   return eligible.slice(0, maxUnlock)
 }
 
-const PLAY_CATALOG_SEED_SIGNATURE = `v6-missions-geo-career:${PLAY_MISSIONS_CATALOG.length}:${PLAY_ACHIEVEMENTS_CATALOG.length}:${PLAY_MISSIONS_CATALOG[PLAY_MISSIONS_CATALOG.length - 1]?.id || ''}:${PLAY_ACHIEVEMENTS_CATALOG[PLAY_ACHIEVEMENTS_CATALOG.length - 1]?.id || ''}`
+const PLAY_CATALOG_SEED_SIGNATURE = `v7-missions-geo-career:${PLAY_MISSIONS_CATALOG.length}:${PLAY_ACHIEVEMENTS_CATALOG.length}:${PLAY_MISSIONS_CATALOG[PLAY_MISSIONS_CATALOG.length - 1]?.id || ''}:${PLAY_ACHIEVEMENTS_CATALOG[PLAY_ACHIEVEMENTS_CATALOG.length - 1]?.id || ''}`
 
 export interface MissionEvaluationCounters {
   soloToday: number
@@ -3708,7 +3712,7 @@ export function isQualifiedGeoWin(m: any, maxPossibleScoreOverride?: number): bo
   }
   if (mode === 'desafio_diario') {
     const maxScore = Math.max(5000, Number(maxPossibleScoreOverride || 25000))
-    return totalScore >= Math.round(maxScore * 0.72)
+    return totalScore >= Math.round(maxScore * 0.6)
   }
   const roundsData = m.rounds_data ?? m.roundsData
   const roundsCount =
@@ -3716,7 +3720,7 @@ export function isQualifiedGeoWin(m: any, maxPossibleScoreOverride?: number): bo
       ? Math.max(1, Array.isArray(roundsData) ? roundsData.length : Object.keys(roundsData).length)
       : 5
   const maxScore = Math.max(5000, Number(maxPossibleScoreOverride || roundsCount * 5000))
-  return totalScore >= Math.round(maxScore * 0.88)
+  return totalScore >= Math.round(maxScore * 0.8)
 }
 
 export function isValidCompletedSnakeMatch(sm: any): boolean {
@@ -4897,10 +4901,9 @@ export async function syncAndEvaluateAchievements(
       : fbGeoPassport?.stats && typeof fbGeoPassport.stats === 'object'
         ? fbGeoPassport.stats
         : {}) as Record<string, any>
-  const geoSoloMedals = (rawGeoPassportStats.soloMedals || fbGeoPassport?.soloMedals || {}) as Record<
-    string,
-    { medal?: string }
-  >
+  const geoSoloMedals = reconcileSoloMedals(
+    (rawGeoPassportStats.soloMedals || fbGeoPassport?.soloMedals || {}) as Record<string, any>
+  )
   let geoguessSilverPlusMedals = 0
   let geoguessGoldPlusMedals = 0
   let geoguessPlatinumMedals = 0

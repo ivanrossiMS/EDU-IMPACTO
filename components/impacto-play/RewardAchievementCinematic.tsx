@@ -164,6 +164,21 @@ function getAchievementTheme(category?: string, isMulti = false): ThemePalette {
     }
   }
   switch (category) {
+    case 'geoguess':
+      return {
+        kicker: 'Impacto Geo',
+        chargeLabel: 'Carimbando Conquista Mundial...',
+        borderClass: 'border-sky-400/65',
+        badgeClass: 'bg-sky-500/22 border-sky-300/55 text-sky-100',
+        titleGradient: 'from-sky-200 via-cyan-100 to-emerald-200',
+        accentHex: '#38bdf8',
+        secondaryHex: '#22d3ee',
+        tertiaryHex: '#34d399',
+        glowRgba: 'rgba(56, 189, 248, 0.46)',
+        backdropRadial:
+          'radial-gradient(circle at 50% 36%, rgba(14,165,233,0.26), rgba(16,185,129,0.16) 42%, rgba(2,6,23,0.96) 82%)',
+        particleColors: ['#38bdf8', '#22d3ee', '#34d399', '#fbbf24', '#ffffff'],
+      }
     case 'snake':
       return {
         kicker: 'Arena Snake',
@@ -289,6 +304,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   missoes: 'Missões',
   cross_game: 'Multi-Jogos',
   snake: 'Arena Snake',
+  geoguess: 'Impacto Geo',
   supremo: 'Supremo',
 }
 

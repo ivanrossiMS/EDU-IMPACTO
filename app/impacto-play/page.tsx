@@ -35,6 +35,7 @@ import { FormattedCounter } from '@/components/impacto-play/ranking/FormattedCou
 import { HubSkeleton, TeacherHubSkeleton } from '@/components/impacto-play/hub/HubSkeleton'
 import { GeoGuessGameIcon, QuizGameIcon, SnakeGameIcon } from '@/components/impacto-play/hub/GamePortalIcons'
 import { MultiGameHubView } from '@/components/impacto-play/hub/MultiGameHubView'
+import { StudentSummaryStatsCard } from '@/components/impacto-play/hub/StudentSummaryStatsCard'
 import { TeacherDashboardHub } from '@/components/impacto-play/hub/TeacherDashboardHub'
 import { PLAY_THEMES, getTierByWins, getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 import { getMissionProgressState } from '@/lib/impacto-play/missionUtils'
@@ -434,8 +435,6 @@ function ImpactoPlayHubInner() {
     openGeoGuessRooms = [],
     snakeStats,
     geoguessStats,
-    snakeCosmetics,
-    snakeUnlockedCosmetics = [],
     quizStats,
   } = data
   const isGuardian = Boolean(actor?.isGuardianReadOnly)
@@ -452,6 +451,7 @@ function ImpactoPlayHubInner() {
         ? playConfigSummary.rules.snakeAllowedPowers.length
         : 19
   const geoguessEnabled = playConfigSummary?.rules?.geoguessEnabled !== false
+  const rankingEnabled = playConfigSummary?.rules?.rankingEnabled !== false
   const geoguessModesCount = Array.isArray(playConfigSummary?.rules?.geoguessAllowedModes)
     ? playConfigSummary.rules.geoguessAllowedModes.length
     : 16
@@ -465,6 +465,18 @@ function ImpactoPlayHubInner() {
   const sortedAchievements = [...achievements].sort(
     (a: any, b: any) => Number(Boolean(b.unlocked)) - Number(Boolean(a.unlocked))
   )
+  const resolvedQuizMatches = Number(quizStats?.matchesPlayed ?? profile?.duels_played ?? 0)
+  const resolvedQuizWins = Number(quizStats?.wins ?? profile?.duel_wins ?? 0)
+  const resolvedGeoWins = Number(geoguessStats?.wins || 0)
+  const resolvedTotalWins = getTotalCompetitiveWins(
+    resolvedQuizWins,
+    snakeStats?.wins,
+    resolvedGeoWins
+  )
+  const resolvedTotalMatches =
+    resolvedQuizMatches +
+    Number(snakeStats?.matchesPlayed || 0) +
+    Number(geoguessStats?.matchesPlayed || 0)
 
   // ──────────────────────────────────────────────────────────────────────────
   // VISÃO DO RESPONSÁVEL (SOMENTE ACOMPANHAMENTO FAMILIAR)
@@ -475,9 +487,11 @@ function ImpactoPlayHubInner() {
     const xpPct = Math.min(100, Math.max(4, Number(levelProgress.percentage || 0)))
     const turmaDisplay = formatTurmaSerie(actor.turma || profile.turma, actor.serie || profile.serie)
     const firstName = String(profile.display_name || 'Estudante').split(' ')[0]
-    const totalCompetitiveWins = getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)
-    const totalMatches = Number(profile.duels_played || 0) + Number(snakeStats?.matchesPlayed || 0)
+    const totalCompetitiveWins = resolvedTotalWins
+    const totalMatches = resolvedTotalMatches
     const resolvedTier = tierInfo?.tier || getTierByWins(totalCompetitiveWins).tier
+    const hasNonQuizMatches =
+      Number(snakeStats?.matchesPlayed || 0) > 0 || Number(geoguessStats?.matchesPlayed || 0) > 0
 
     const studentSelectOptions: PlaySelectOption[] = linkedStudents.map((s: any) => ({
       value: String(s.id),
@@ -742,6 +756,20 @@ function ImpactoPlayHubInner() {
           </div>
         </header>
 
+        {/* Resumo & Estatísticas do Aluno (Consolidado + Por Jogo) */}
+        <StudentSummaryStatsCard
+          profile={profile}
+          tierInfo={tierInfo}
+          achievements={achievements}
+          quizStats={quizStats}
+          snakeStats={snakeStats}
+          geoguessStats={geoguessStats}
+          rankingEnabled={rankingEnabled}
+          isGuardian
+          onOpenTiersModal={() => setShowTiersModal(true)}
+          withAlunoParam={withAlunoParam}
+        />
+
         {/* Atividade Recente e Conquistas */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
           <div className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 flex flex-col justify-between gap-4 sm:gap-5">
@@ -777,11 +805,26 @@ function ImpactoPlayHubInner() {
                   🎮
                 </div>
                 <div className="space-y-1 max-w-sm">
-                  <h3 className="text-sm font-extrabold text-white">Nenhuma partida registrada ainda</h3>
+                  <h3 className="text-sm font-extrabold text-white">
+                    {hasNonQuizMatches
+                      ? 'Nenhum duelo ou treino Quiz recente'
+                      : 'Nenhuma partida registrada ainda'}
+                  </h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Quando {profile.display_name.split(' ')[0]} participar de um Treino Solo, Duelo ou Arena Kahoot em sala, os resultados e taxas de acerto aparecerão aqui.
+                    {hasNonQuizMatches
+                      ? `As partidas de ${firstName} no IMPACTO - Snake e no Impacto - Geo já estão contabilizadas no resumo acima e disponíveis no histórico completo.`
+                      : `Quando ${firstName} participar de um Treino Solo, Duelo ou Arena Kahoot em sala, os resultados e taxas de acerto aparecerão aqui.`}
                   </p>
                 </div>
+                {hasNonQuizMatches && (
+                  <Link
+                    href={withAlunoParam('/impacto-play/historico')}
+                    onClick={() => playSfx.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/40 px-3.5 py-2 text-xs font-black text-cyan-100 transition mt-1"
+                  >
+                    Ver Histórico Completo <ChevronRight size={14} aria-hidden="true" />
+                  </Link>
+                )}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -859,74 +902,6 @@ function ImpactoPlayHubInner() {
           </div>
         </div>
 
-        {/* Impacto - Geo · Acompanhamento Geográfico (Visão Família) */}
-        <section
-          aria-label="Acompanhamento geográfico no Impacto - Geo"
-          className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-5 border border-cyan-400/25 bg-gradient-to-br from-cyan-950/35 via-slate-950/75 to-slate-950/85 relative overflow-hidden"
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/60 to-transparent"
-          />
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/18 border border-cyan-400/35 text-cyan-200 flex items-center justify-center shrink-0">
-                <Globe size={19} aria-hidden="true" />
-              </div>
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-black text-white play-display">
-                    Impacto - Geo · Acompanhamento Geográfico
-                  </h2>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-[10px] font-black uppercase tracking-wider text-cyan-200">
-                    {String(geoguessStats?.explorerTitle || 'Explorador')}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Evolução de {firstName} pelo globo, países carimbados, precisão e relatório de expedições.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
-              <div className="grid grid-cols-4 gap-2 sm:gap-2.5 text-center">
-                <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-2.5 py-2 min-w-[64px]">
-                  <div className="text-[10px] font-semibold text-slate-400">Países</div>
-                  <div className="text-sm font-black text-cyan-200 tabular-nums">
-                    {Number(geoguessStats?.countriesCount || 0)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-2.5 py-2 min-w-[64px]">
-                  <div className="text-[10px] font-semibold text-slate-400">Partidas</div>
-                  <div className="text-sm font-black text-white tabular-nums">
-                    {Number(geoguessStats?.matchesPlayed || 0)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-2.5 py-2 min-w-[64px]">
-                  <div className="text-[10px] font-semibold text-slate-400">Vitórias</div>
-                  <div className="text-sm font-black text-emerald-300 tabular-nums">
-                    {Number(geoguessStats?.wins || 0)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] px-2.5 py-2 min-w-[74px]">
-                  <div className="text-[10px] font-semibold text-slate-400">Geo XP</div>
-                  <div className="text-sm font-black text-amber-200 tabular-nums">
-                    {Number(geoguessStats?.geoXp || 0).toLocaleString('pt-BR')}
-                  </div>
-                </div>
-              </div>
-
-              <Link
-                href={withAlunoParam('/impacto-play/geo')}
-                onClick={() => playSfx.click()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/40 px-3.5 py-2.5 text-xs font-black text-cyan-100 whitespace-nowrap transition"
-              >
-                Ver Passaporte &amp; Relatório Geo <ChevronRight size={14} aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-        </section>
-
         {/* Missões do Período na Visão Família */}
         {(() => {
           const getMissionMetrics = (m: any) => {
@@ -971,7 +946,7 @@ function ImpactoPlayHubInner() {
                   </div>
                 </div>
                 <Link
-                  href={`/impacto-play/missoes?alunoId=${encodeURIComponent(actor.playerId)}`}
+                  href={withAlunoParam('/impacto-play/missoes')}
                   className="text-xs font-bold text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1"
                 >
                   Ver missões <ChevronRight size={14} aria-hidden="true" />
@@ -1045,9 +1020,10 @@ function ImpactoPlayHubInner() {
 
         <TiersAndLevelsModal
           open={showTiersModal}
-          wins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
-          quizWins={profile.duel_wins || 0}
+          wins={resolvedTotalWins}
+          quizWins={resolvedQuizWins}
           snakeWins={snakeStats?.wins || 0}
+          geoWins={resolvedGeoWins}
           xp={profile.xp || 0}
           level={levelProgress.level}
           streak={profile.streak || 0}
@@ -1370,15 +1346,10 @@ function ImpactoPlayHubInner() {
         snakeStats={snakeStats}
         geoguessStats={geoguessStats}
         quizStats={quizStats}
-        snakeCosmetics={snakeCosmetics}
-        unlockedSnakeCosmeticsCount={
-          Array.isArray(snakeUnlockedCosmetics) && snakeUnlockedCosmetics.length > 0
-            ? snakeUnlockedCosmetics.length
-            : 6
-        }
         openQuizRoomsCount={openRoomsCount}
         snakeEnabled={snakeEnabled}
         geoguessEnabled={geoguessEnabled}
+        rankingEnabled={rankingEnabled}
         openGeoGuessRoomsCount={Array.isArray(openGeoGuessRooms) ? openGeoGuessRooms.length : 0}
         snakeModesCount={snakeModesCount}
         snakePowersCount={snakePowersCount}
@@ -1395,9 +1366,10 @@ function ImpactoPlayHubInner() {
 
       <TiersAndLevelsModal
         open={showTiersModal}
-        wins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
-        quizWins={profile.duel_wins || 0}
+        wins={resolvedTotalWins}
+        quizWins={resolvedQuizWins}
         snakeWins={snakeStats?.wins || 0}
+        geoWins={resolvedGeoWins}
         xp={profile.xp || 0}
         level={levelProgress.level}
         streak={profile.streak || 0}

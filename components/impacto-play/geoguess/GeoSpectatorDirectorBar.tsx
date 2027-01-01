@@ -168,7 +168,7 @@ export const GeoSpectatorDirectorBar: React.FC<GeoSpectatorDirectorBarProps> = (
       onPointerDown={e => e.stopPropagation()}
       onDoubleClick={e => e.stopPropagation()}
       className={cn(
-        'fixed z-[38] left-1/2 -translate-x-1/2 lg:left-4 lg:translate-x-0 bottom-[66px] lg:bottom-4',
+        'fixed z-[38] left-1/2 -translate-x-1/2 lg:left-4 lg:translate-x-0 bottom-[calc(var(--geo-hud-bottom,14px)+54px)] lg:bottom-4',
         minimized
           ? 'w-auto max-w-[calc(100vw-1.5rem)]'
           : 'w-[calc(100vw-1.5rem)] max-w-[420px] lg:w-auto lg:min-w-[360px] lg:max-w-[min(calc(100vw-340px),560px)]'

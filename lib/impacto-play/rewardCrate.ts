@@ -5,6 +5,7 @@ import {
   type PassivePowerId,
 } from './passivePowers'
 import { buildSnakeCatalog, type SnakeCatalogItem } from './snake/cosmeticsMeta'
+import { computeSoloMedalPct } from './geoguess/scopes'
 import type { SnakeCosmeticCategory } from './snake/types'
 
 export type CrateTier = 'wood' | 'bronze' | 'silver' | 'gold' | 'diamond'
@@ -767,7 +768,7 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
     const totalScore = Math.max(0, Number(gs.totalScore ?? input.detailedScore ?? 0))
     const maxPossibleScore = Math.max(5000, Number(gs.maxPossibleScore || roundsPlayed * 5000))
     const scoreRatio = clampNum(totalScore / maxPossibleScore, 0, 1)
-    const scorePct = Math.round(scoreRatio * 100)
+    const scorePct = computeSoloMedalPct(totalScore, maxPossibleScore)
     const countriesHit = Math.max(0, Number(gs.countriesHit ?? input.correctCount ?? 0))
     const citiesHit = Math.max(0, Number(gs.citiesHit ?? 0))
     const perfectGuesses = Math.max(0, Number(gs.perfectGuesses ?? 0))
@@ -796,15 +797,15 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
       } else if (scorePct < 30) {
         geoSoloWeights = { wood: 90, bronze: 10, silver: 0, gold: 0, diamond: 0 }
         geoSoloLabel = `🧭 Expedição Solo • ${scorePct}%`
-      } else if (scorePct < 50) {
+      } else if (scorePct < 40) {
         geoSoloWeights = { wood: 72, bronze: 26, silver: 2, gold: 0, diamond: 0 }
         geoSoloLabel = `🧭 Expedição Solo • ${scorePct}%`
-      } else if (scorePct < 72) {
+      } else if (scorePct < 60) {
         geoSoloWeights = hardBoost
           ? { wood: 12, bronze: 64, silver: 24, gold: 0, diamond: 0 }
           : { wood: 18, bronze: 68, silver: 14, gold: 0, diamond: 0 }
         geoSoloLabel = `🥉 Expedição Solo • ${scorePct}% (Bronze)`
-      } else if (scorePct < 88) {
+      } else if (scorePct < 80) {
         geoSoloWeights = hardBoost
           ? { wood: 0, bronze: 36, silver: 64, gold: 0, diamond: 0 }
           : { wood: 2, bronze: 46, silver: 52, gold: 0, diamond: 0 }
@@ -841,7 +842,7 @@ export function evaluateCrateTier(input: CrateEvaluationInput): CrateEvaluationR
               ? { common: 74, rare: 22, epic: 4, legendary: 0 }
               : { common: 88, rare: 12, epic: 0, legendary: 0 },
           safeLevel,
-          scorePct >= 88 ? 'podium' : 'solo'
+          scorePct >= 80 ? 'podium' : 'solo'
         ),
       }
     }

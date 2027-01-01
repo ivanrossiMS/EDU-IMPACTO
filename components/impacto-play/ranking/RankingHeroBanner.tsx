@@ -6,27 +6,21 @@ import { useRouter } from 'next/navigation'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { useReducedMotion } from 'framer-motion'
 import {
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Crown,
-  Flame,
   Gamepad2,
   ShieldCheck,
   Sparkles,
-  Swords,
   Trophy,
   Users,
-  Zap,
 } from 'lucide-react'
 import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
-import { FormattedCounter } from './FormattedCounter'
 import type {
   RankingActorInfo,
   RankingGameFilter,
   RankingPlayer,
   RankingSort,
-  RankingSummaryStats,
 } from './types'
 import { cn } from '@/lib/utils'
 
@@ -34,7 +28,6 @@ interface RankingHeroBannerProps {
   actor: RankingActorInfo
   myEntry: RankingPlayer | null
   rivalAbove: RankingPlayer | null
-  summaryStats: RankingSummaryStats
   sortBy: RankingSort
   gameFilter: RankingGameFilter
   scopeLabel: string
@@ -45,7 +38,6 @@ interface RankingHeroBannerProps {
 export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
   actor,
   myEntry,
-  summaryStats,
   gameFilter,
   scopeLabel,
   onOpenTiersModal,
@@ -67,48 +59,6 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
           ? 'Impacto - Quiz'
           : 'Todos os Jogos'
 
-  const xpTelemetryLabel =
-    gameFilter === 'snake'
-      ? 'XP Snake'
-      : gameFilter === 'geoguess'
-        ? 'XP Geo'
-        : gameFilter === 'quiz'
-          ? 'XP Quiz'
-          : 'XP Escola'
-
-  const playersTelemetryLabel =
-    gameFilter === 'snake'
-      ? 'Na Arena'
-      : gameFilter === 'geoguess'
-        ? 'No Geo'
-        : gameFilter === 'quiz'
-          ? 'No Quiz'
-          : 'Alunos'
-
-  const fourthKpi =
-    gameFilter === 'snake'
-      ? {
-          value: summaryStats.totalEliminations ?? 0,
-          suffix: '',
-          label: 'Abates',
-          icon: <Flame size={9} className="text-orange-400/80 shrink-0" aria-hidden="true" />,
-        }
-      : gameFilter === 'quiz'
-        ? {
-            value: summaryStats.totalCorrect ?? 0,
-            suffix: '',
-            label: 'Acertos',
-            icon: <CheckCircle2 size={9} className="text-emerald-400/80 shrink-0" aria-hidden="true" />,
-          }
-        : {
-            value: summaryStats.highestStreak,
-            suffix: 'd',
-            label: 'Recorde',
-            icon: <Flame size={9} className="text-orange-400/80 shrink-0" aria-hidden="true" />,
-          }
-
-  const totalWinsKpi = summaryStats.totalWins ?? summaryStats.totalDuelsWon ?? 0
-
   return (
     <header className="play-card rounded-2xl sm:rounded-3xl p-4 sm:p-6 relative overflow-hidden border border-white/12">
       {/* Subtle Ambient Glows */}
@@ -122,7 +72,7 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
       />
 
       <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-4 sm:gap-6">
-        {/* Left: Title + Single-Row Discreet Telemetry Strip */}
+        {/* Left: Title & Scope Header */}
         <div className="space-y-3 min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/12 border border-amber-400/30 text-amber-200/90 text-[10px] font-extrabold uppercase tracking-wider">
@@ -171,49 +121,6 @@ export const RankingHeroBanner: React.FC<RankingHeroBannerProps> = ({
                       ? 'Líderes do Impacto - Quiz em XP, vitórias competitivas e acertos.'
                       : 'Placar unificado entre Impacto - Quiz, IMPACTO - Snake e Impacto - Geo. Toque para abrir o Card 3D.'}
               </p>
-            </div>
-          </div>
-
-          {/* Single-Row Compact Telemetry Bar */}
-          <div className="grid grid-cols-4 divide-x divide-white/[0.07] rounded-xl bg-white/[0.025] border border-white/[0.06] py-1.5 sm:max-w-xl">
-            <div className="px-1.5 sm:px-3 flex flex-col items-center justify-center text-center min-w-0">
-              <span className="text-xs sm:text-sm font-extrabold text-slate-100 tabular-nums leading-tight truncate max-w-full">
-                <FormattedCounter value={summaryStats.totalPlayers} />
-              </span>
-              <span className="text-[9px] sm:text-[10px] font-medium text-slate-400 inline-flex items-center gap-1 mt-0.5 max-w-full truncate">
-                <Users size={9} className="text-violet-400/80 shrink-0" aria-hidden="true" />
-                <span className="truncate">{playersTelemetryLabel}</span>
-              </span>
-            </div>
-
-            <div className="px-1.5 sm:px-3 flex flex-col items-center justify-center text-center min-w-0">
-              <span className="text-xs sm:text-sm font-extrabold text-cyan-200/90 tabular-nums leading-tight truncate max-w-full">
-                <FormattedCounter value={summaryStats.totalSchoolXp} />
-              </span>
-              <span className="text-[9px] sm:text-[10px] font-medium text-slate-400 inline-flex items-center gap-1 mt-0.5 max-w-full truncate">
-                <Zap size={9} className="text-cyan-400/80 shrink-0" aria-hidden="true" />
-                <span className="truncate">{xpTelemetryLabel}</span>
-              </span>
-            </div>
-
-            <div className="px-1.5 sm:px-3 flex flex-col items-center justify-center text-center min-w-0">
-              <span className="text-xs sm:text-sm font-extrabold text-rose-200/90 tabular-nums leading-tight truncate max-w-full">
-                <FormattedCounter value={totalWinsKpi} />
-              </span>
-              <span className="text-[9px] sm:text-[10px] font-medium text-slate-400 inline-flex items-center gap-1 mt-0.5 max-w-full truncate">
-                <Swords size={9} className="text-rose-400/80 shrink-0" aria-hidden="true" />
-                <span className="truncate">Vitórias</span>
-              </span>
-            </div>
-
-            <div className="px-1.5 sm:px-3 flex flex-col items-center justify-center text-center min-w-0">
-              <span className="text-xs sm:text-sm font-extrabold text-orange-200/90 tabular-nums leading-tight truncate max-w-full">
-                <FormattedCounter value={fourthKpi.value} suffix={fourthKpi.suffix} />
-              </span>
-              <span className="text-[9px] sm:text-[10px] font-medium text-slate-400 inline-flex items-center gap-1 mt-0.5 max-w-full truncate">
-                {fourthKpi.icon}
-                <span className="truncate">{fourthKpi.label}</span>
-              </span>
             </div>
           </div>
         </div>

@@ -335,14 +335,32 @@ test('CDN cache poisoning protection & mobile full-bleed viewport/HUD layout con
   assert.ok(cssSrc.includes('.geo-match-stage'), 'play.css must define .geo-match-stage safe-area tokens')
   assert.ok(cssSrc.includes('--geo-hud-top'), 'play.css must define --geo-hud-top')
   assert.ok(cssSrc.includes('--geo-hud-bottom'), 'play.css must define --geo-hud-bottom')
+  assert.ok(cssSrc.includes('--geo-below-compass-top'), 'play.css must define --geo-below-compass-top')
 
   const matchSrc = readRepo('app/impacto-play/geo/[roomId]/page.tsx')
   assert.ok(matchSrc.includes('geo-match-stage fixed inset-0 h-[100dvh]'), 'active match stage must be fixed 100dvh')
   assert.ok(matchSrc.includes("top: 'var(--geo-hud-top)'"), 'header must anchor to --geo-hud-top')
   assert.ok(matchSrc.includes('top-[calc(var(--geo-hud-top)+54px)]'), 'compass must sit cleanly below enlarged top clock')
   assert.ok(
-    matchSrc.includes('absolute left-1/2 -translate-x-1/2 top-0 z-10'),
-    'clock must be truly centered on all viewports'
+    matchSrc.includes('grid-cols-[minmax(2.25rem,1fr)_auto_1fr]'),
+    'top bar must use a 3-column grid so clock and scoreboard never collide on narrow mobile'
+  )
+  assert.ok(
+    matchSrc.includes('justify-self-center'),
+    'clock must stay centered in the middle grid column'
   )
   assert.ok(matchSrc.includes('geo-clock-capsule'), 'clock must use animated chronometer capsule styling')
+
+  const destSrc = readRepo('components/impacto-play/geoguess/GeoDestinationStage.tsx')
+  assert.ok(destSrc.includes('compassTopClass?: string'), 'GeoDestinationStage must accept compassTopClass')
+  assert.ok(destSrc.includes('topClassName={compassTopClass}'), 'GeoDestinationStage must forward compassTopClass to GeoTopCompass')
+  assert.ok(
+    destSrc.includes('var(--geo-hud-bottom'),
+    'GeoDestinationStage full-bleed zoom controls must anchor to --geo-hud-bottom'
+  )
+
+  assert.ok(
+    panoSrc.includes('compassTopClass={compassTopClass}'),
+    'GeoPanorama360Stage must forward compassTopClass to GeoDestinationStage fallbacks'
+  )
 })

@@ -15,6 +15,7 @@ import {
 } from '@/lib/impacto-play/geoguess/storageServer'
 import { warmGeoMediaTiles } from '@/lib/impacto-play/geoguess/mediaProxyCache'
 import { GEOGUESS_MODES, type GeoEventId, type GeoModeId, type GeoPowerId } from '@/lib/impacto-play/geoguess/types'
+import { normalizeGeoDifficulty } from '@/lib/impacto-play/geoguess/difficultyEngine'
 import { notifyGeoDuelCreated } from '@/lib/impacto-play/pushEngine'
 
 export const dynamic = 'force-dynamic'
@@ -170,6 +171,10 @@ export async function POST(request: Request) {
       invitedPlayerName = String(oppRow.nome || body?.invitedPlayerName || 'Desafiado').trim()
     }
 
+    const difficulty = modeDef.requiredDifficulty
+      ? modeDef.requiredDifficulty
+      : normalizeGeoDifficulty(body?.difficulty, studentSegment === 'ef1' ? 'easy' : 'medium')
+
     const room = await createGeoRoom({
       sb,
       host: {
@@ -196,6 +201,7 @@ export async function POST(request: Request) {
       allowBots: false,
       botCount: 0,
       botDifficulty: body?.botDifficulty || 'medium',
+      difficulty,
       allowedContinents: Array.isArray(body?.allowedContinents) ? body.allowedContinents : undefined,
       selectedDestinationIds:
         actor.isStaff && Array.isArray(body?.selectedDestinationIds)

@@ -34,6 +34,7 @@ interface GeoDestinationStageProps {
   spectatorFollowLocked?: boolean
   hideTopBadge?: boolean
   sunAzimuthDeg?: number | null
+  compassTopClass?: string
   clockPausedLabel?: string
   className?: string
 }
@@ -67,6 +68,7 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   spectatorFollowLocked = false,
   hideTopBadge = false,
   sunAzimuthDeg = null,
+  compassTopClass,
   clockPausedLabel,
   className = '',
 }) => {
@@ -581,7 +583,7 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
           )}
         </div>
       ) : (isHistoricalMode || (isMysteryZoom && !isRevealed) || superZoomUnlocked || isFragmented) ? (
-        <div className="absolute top-[132px] left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 pointer-events-none">
+        <div className="absolute top-[var(--geo-below-compass-top,162px)] left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center justify-center gap-1.5 pointer-events-none">
           {isHistoricalMode && (
             <span className="px-2.5 py-1 rounded-full bg-amber-950/85 border border-amber-400/50 text-amber-200 text-[10px] font-black backdrop-blur-md">
               🕰️ Arquivo {historicalYear ? `~${historicalYear}` : 'Histórico'}
@@ -612,18 +614,22 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
           ref={compassRef}
           sunAzimuthDeg={null}
           onSnapToNorth={handleSnapToNorth}
-          topClassName="top-[62px] sm:top-[68px]"
+          topClassName={compassTopClass}
         />
       )}
 
       {/* Zoom Controls */}
       {!spectatorFollowLocked && (
       <div
-        style={fullBleed ? { bottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' } : undefined}
+        style={
+          fullBleed
+            ? { bottom: 'var(--geo-hud-bottom, max(0.875rem, env(safe-area-inset-bottom, 0px)))' }
+            : undefined
+        }
         onPointerDown={e => e.stopPropagation()}
         onDoubleClick={e => e.stopPropagation()}
-        className={`absolute z-10 flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 border border-white/15 rounded-2xl p-1 backdrop-blur-md ${
-          fullBleed ? 'left-3 sm:left-4' : 'bottom-3 right-3'
+        className={`absolute z-20 flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 border border-white/15 rounded-2xl p-1 backdrop-blur-md shadow-xl ${
+          fullBleed ? 'left-3 sm:left-4 h-11 sm:h-10' : 'bottom-3 right-3'
         }`}
       >
         {hasSecondaryImage && (secondaryUnlocked || isRevealed) && onToggleSecondary && (
@@ -645,10 +651,10 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
               return next
             })
           }
-          className="w-9 h-9 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+          className="w-8 h-8 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
           aria-label="Reduzir zoom"
         >
-          <Minus size={14} />
+          <Minus size={13} />
         </button>
         <span className="text-[10px] font-black text-slate-200 w-8 sm:w-9 text-center tabular-nums">
           {zoom.toFixed(1)}×
@@ -656,10 +662,10 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
         <button
           type="button"
           onClick={() => setZoom(z => Math.min(maxZoom, Number((z + 0.5).toFixed(2))))}
-          className="w-9 h-9 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+          className="w-8 h-8 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
           aria-label="Aumentar zoom"
         >
-          <Plus size={14} />
+          <Plus size={13} />
         </button>
         <button
           type="button"
@@ -668,10 +674,10 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
             setZoom(minZ)
             setPan({ x: 0, y: 0 })
           }}
-          className="w-9 h-9 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+          className="w-8 h-8 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
           aria-label="Resetar visão"
         >
-          <RotateCcw size={13} />
+          <RotateCcw size={12} />
         </button>
       </div>
       )}

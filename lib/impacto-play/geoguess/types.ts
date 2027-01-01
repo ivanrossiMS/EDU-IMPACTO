@@ -3038,6 +3038,7 @@ export interface GeoRoomConfig {
   }
   botCount?: number
   botDifficulty?: GeoDifficulty
+  difficulty?: GeoDifficulty
   dailyDateKey?: string | null
   teacherThemeLabel?: string | null
   isLobbyRoom?: boolean

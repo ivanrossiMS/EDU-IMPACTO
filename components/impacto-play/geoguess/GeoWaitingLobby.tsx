@@ -31,6 +31,7 @@ import type { GeoPresenceMember } from '@/lib/impacto-play/geoguess/realtime'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 import { GeoAirportPinCard } from './GeoAirportPinCard'
+import { GeoDifficultyBadge } from './GeoDifficultySelector'
 
 type TeamName = 'Equipe Azul' | 'Equipe Âmbar'
 
@@ -395,6 +396,8 @@ export const GeoWaitingLobby: React.FC<GeoWaitingLobbyProps> = ({
                 )}
                 <span>{room.modeDef?.name}</span>
               </span>
+
+              <GeoDifficultyBadge difficulty={room.difficulty} compact />
 
               <span aria-hidden="true" className="hidden sm:inline-block h-3 w-px bg-white/12" />
 

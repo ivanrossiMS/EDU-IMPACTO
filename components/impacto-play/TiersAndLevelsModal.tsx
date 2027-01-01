@@ -25,6 +25,7 @@ interface TiersAndLevelsModalProps {
   wins: number
   quizWins?: number
   snakeWins?: number
+  geoWins?: number
   xp: number
   level?: number
   streak?: number
@@ -39,6 +40,7 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
   wins,
   quizWins,
   snakeWins,
+  geoWins,
   xp,
   level,
   streak = 0,
@@ -174,9 +176,10 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
                       ? `Faltam ${winsToNextTier} ${winsToNextTier === 1 ? 'vitória' : 'vitórias'} para ${nextTier.emoji} ${nextTier.name}`
                       : 'Você atingiu o Tier máximo da Arena!'}
                   </span>
-                  {(quizWins !== undefined || snakeWins !== undefined) && (
+                  {(quizWins !== undefined || snakeWins !== undefined || geoWins !== undefined) && (
                     <span className="text-[10px] font-bold text-slate-400 tabular-nums">
                       Quiz: {quizWins ?? 0} • Snake: {snakeWins ?? 0}
+                      {geoWins !== undefined ? ` • Geo: ${geoWins}` : ''}
                     </span>
                   )}
                 </div>
@@ -324,8 +327,9 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
                   <p className="text-xs text-slate-300 leading-relaxed">
                     Os Tiers somam suas vitórias em <strong className="text-white">todos os modos de jogo</strong>. Cada
                     vitória em <strong className="text-cyan-300">Duelos 1v1</strong>, nas{' '}
-                    <strong className="text-pink-300">Salas Ao Vivo (1v1 / 2v2 / Arena)</strong> ou no{' '}
-                    <strong className="text-emerald-300">🐍 IMPACTO - Snake</strong> soma +1 vitória para desbloquear a
+                    <strong className="text-pink-300">Salas Ao Vivo (1v1 / 2v2 / Arena)</strong>, no{' '}
+                    <strong className="text-emerald-300">🐍 IMPACTO - Snake</strong> ou no{' '}
+                    <strong className="text-sky-300">🌍 Impacto - Geo</strong> soma +1 vitória para desbloquear a
                     próxima medalha até <strong className="text-orange-300">⚔️ Grão-Mestre</strong>.
                   </p>
                 </div>
@@ -399,11 +403,13 @@ export const TiersAndLevelsModal: React.FC<TiersAndLevelsModalProps> = ({
 
                   <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-3.5 space-y-1.5">
                     <div className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
-                      <span aria-hidden="true">🐍</span> IMPACTO - Snake
+                      <span aria-hidden="true">🐍</span> IMPACTO - Snake &amp; <span aria-hidden="true">🌍</span> Geo
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      Todos os 7 modos Snake somam <strong className="text-white">XP compartilhado</strong> por massa máxima,
-                      abates, Mega Núcleos, tempo vivo e bônus de vitória na arena!
+                      Todos os modos de <strong className="text-white">Snake</strong> e{' '}
+                      <strong className="text-sky-300">Impacto - Geo</strong> somam{' '}
+                      <strong className="text-white">XP compartilhado</strong> por abates, massa, países descobertos,
+                      palpites precisos e vitórias na arena!
                     </p>
                   </div>
 

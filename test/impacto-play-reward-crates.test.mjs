@@ -1003,7 +1003,7 @@ test('Impacto - Geo Solo crates cap at Silver, scale monotonically by score %, a
   assert.equal(zero.isSolo, true)
   assert.equal(zero.tierWeights.wood, 100)
 
-  const bands = [5000, 10000, 15000, 20000, 23000, 24500].map(score => {
+  const bands = [5000, 8500, 10000, 15000, 20000, 24500].map(score => {
     const ev = evaluateCrateTier({
       source: 'geoguess',
       outcome: 'solo',
@@ -1034,6 +1034,11 @@ test('Impacto - Geo Solo crates cap at Silver, scale monotonically by score %, a
       `Geo Solo ${bands[i].score} (${bands[i].q.toFixed(2)}) must exceed ${bands[i - 1].score} (${bands[i - 1].q.toFixed(2)})`
     )
   }
+
+  assert.match(bands.find(b => b.score === 10000).ev.positionLabel, /\(Bronze\)/)
+  assert.match(bands.find(b => b.score === 15000).ev.positionLabel, /\(Prata\)/)
+  assert.match(bands.find(b => b.score === 20000).ev.positionLabel, /\(Ouro\)/)
+  assert.match(bands.find(b => b.score === 24500).ev.positionLabel, /\(Platina!\)/)
 
   const dailyHigh = evaluateCrateTier({
     source: 'geoguess',

@@ -288,8 +288,8 @@ function ImpactoQuizPortalInner() {
     openRooms = [],
   } = data
 
-  const quizMissions = missions.filter((m: any) => m.game_id !== 'snake')
-  const quizAchievements = achievements.filter((a: any) => a.game_id !== 'snake')
+  const quizMissions = missions.filter((m: any) => m.game_id !== 'snake' && m.game_id !== 'geoguess')
+  const quizAchievements = achievements.filter((a: any) => a.game_id !== 'snake' && a.game_id !== 'geoguess')
   const unlockedCount = quizAchievements.filter((a: any) => a.unlocked).length
 
   return (
@@ -309,7 +309,7 @@ function ImpactoQuizPortalInner() {
       <StudentHubHero
         profile={profile}
         levelProgress={levelProgress}
-        totalWins={getTotalCompetitiveWins(profile.duel_wins, data.snakeStats?.wins)}
+        totalWins={getTotalCompetitiveWins(profile.duel_wins, data.snakeStats?.wins, data.geoguessStats?.wins)}
         unlockedAchievementsCount={unlockedCount}
         totalAchievementsCount={quizAchievements.length}
         pinInput={pinInput}
@@ -335,9 +335,10 @@ function ImpactoQuizPortalInner() {
 
       <TiersAndLevelsModal
         open={showTiersModal}
-        wins={getTotalCompetitiveWins(profile.duel_wins, data.snakeStats?.wins)}
+        wins={getTotalCompetitiveWins(profile.duel_wins, data.snakeStats?.wins, data.geoguessStats?.wins)}
         quizWins={profile.duel_wins || 0}
         snakeWins={data.snakeStats?.wins || 0}
+        geoWins={data.geoguessStats?.wins || 0}
         xp={profile.xp || 0}
         level={levelProgress.level}
         streak={profile.streak || 0}

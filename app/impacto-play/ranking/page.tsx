@@ -362,7 +362,6 @@ function RankingInner() {
             actor={actor}
             myEntry={myEntry}
             rivalAbove={rivalAbove}
-            summaryStats={data.summaryStats}
             sortBy={effectiveSort}
             gameFilter={gameFilter}
             scopeLabel={scopeLabel}
@@ -940,6 +939,7 @@ function RankingInner() {
             }
             quizWins={myEntry?.duel_wins ?? data.myAccountSummary?.quizWins ?? 0}
             snakeWins={myEntry?.snake_stats?.wins ?? data.myAccountSummary?.snakeWins ?? 0}
+            geoWins={myEntry?.geoguess_stats?.wins ?? data.myAccountSummary?.geoWins ?? 0}
             xp={myEntry?.xp ?? data.myAccountSummary?.xp ?? 0}
             level={myEntry?.level ?? data.myAccountSummary?.level ?? 1}
             streak={myEntry?.streak ?? data.myAccountSummary?.streak ?? 0}

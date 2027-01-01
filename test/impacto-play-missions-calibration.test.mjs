@@ -661,26 +661,33 @@ test('Calibração Geo & Tríade: anti-farm, escala de metas e cadeias de conqui
     true
   )
 
-  // Vitória solo exige Ouro/Platina (88%+), evitando farm fácil
+  // Vitória solo exige Ouro/Platina (80%+ / 20.000+ pts em 5 rodadas), evitando farm fácil
   assert.equal(
     isQualifiedGeoWin(
-      { mode: 'explorador_mundial', is_winner: true, total_score: 15000, countries_hit: 3, rounds_data: { '0': { lat: 1, lng: 1 }, '1': { lat: 1, lng: 1 }, '2': { lat: 1, lng: 1 }, '3': { lat: 1, lng: 1 }, '4': { lat: 1, lng: 1 } } },
+      { mode: 'explorador_mundial', is_winner: true, total_score: 19999, countries_hit: 3, rounds_data: { '0': { lat: 1, lng: 1 }, '1': { lat: 1, lng: 1 }, '2': { lat: 1, lng: 1 }, '3': { lat: 1, lng: 1 }, '4': { lat: 1, lng: 1 } } },
       25000
     ),
     false
   )
   assert.equal(
     isQualifiedGeoWin(
-      { mode: 'explorador_mundial', is_winner: true, total_score: 22500, countries_hit: 5, rounds_data: { '0': { lat: 1, lng: 1 }, '1': { lat: 1, lng: 1 }, '2': { lat: 1, lng: 1 }, '3': { lat: 1, lng: 1 }, '4': { lat: 1, lng: 1 } } },
+      { mode: 'explorador_mundial', is_winner: true, total_score: 20000, countries_hit: 5, rounds_data: { '0': { lat: 1, lng: 1 }, '1': { lat: 1, lng: 1 }, '2': { lat: 1, lng: 1 }, '3': { lat: 1, lng: 1 }, '4': { lat: 1, lng: 1 } } },
       25000
     ),
     true
   )
 
-  // Desafio Diário aceita >= 72% (18k / 25k) como vitória qualificada
+  // Desafio Diário aceita >= 60% (15k / 25k) como vitória qualificada
   assert.equal(
     isQualifiedGeoWin(
-      { mode: 'desafio_diario', is_winner: true, total_score: 18500, countries_hit: 4 },
+      { mode: 'desafio_diario', is_winner: true, total_score: 14999, countries_hit: 3 },
+      25000
+    ),
+    false
+  )
+  assert.equal(
+    isQualifiedGeoWin(
+      { mode: 'desafio_diario', is_winner: true, total_score: 15000, countries_hit: 4 },
       25000
     ),
     true

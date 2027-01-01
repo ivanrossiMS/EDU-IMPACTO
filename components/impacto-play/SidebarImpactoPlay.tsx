@@ -26,7 +26,6 @@ import {
   Settings,
   History,
   Eye,
-  Play,
   BookOpen,
   Lightbulb,
 } from 'lucide-react'
@@ -71,7 +70,6 @@ import {
 import {
   SNAKE_LOBBY_SYNC_EVENT,
   SNAKE_LOBBY_TABS,
-  dispatchSnakeQuickPlay,
   dispatchSnakeTabSelect,
   getSnakeLobbyTabSubtitle,
   getSnakePowersTabMeta,
@@ -197,11 +195,10 @@ export function SidebarImpactoPlay() {
   const [snakeLobbyMeta, setSnakeLobbyMeta] = useState<{
     openRoomsCount: number
     claimableMissionsCount: number
-    quickPlayLoading: boolean
     activePowersCount?: number
     powerDurationSec?: number
     hasPowersGuideContent?: boolean
-  }>({ openRoomsCount: 0, claimableMissionsCount: 0, quickPlayLoading: false })
+  }>({ openRoomsCount: 0, claimableMissionsCount: 0 })
   const [mobileScrollState, setMobileScrollState] = useState<{
     left: boolean
     right: boolean
@@ -512,7 +509,7 @@ export function SidebarImpactoPlay() {
   const urlSnakeTabParam = isSnakeLobby ? searchParams?.get('tab') : null
   useEffect(() => {
     if (!isSnakeLobby) {
-      setSnakeLobbyMeta({ openRoomsCount: 0, claimableMissionsCount: 0, quickPlayLoading: false })
+      setSnakeLobbyMeta({ openRoomsCount: 0, claimableMissionsCount: 0 })
       return
     }
     setActiveSnakeTab(normalizeSnakeLobbyTab(urlSnakeTabParam))
@@ -529,7 +526,6 @@ export function SidebarImpactoPlay() {
       if (
         typeof detail.openRoomsCount === 'number' ||
         typeof detail.claimableMissionsCount === 'number' ||
-        typeof detail.quickPlayLoading === 'boolean' ||
         typeof detail.activePowersCount === 'number' ||
         typeof detail.powerDurationSec === 'number' ||
         typeof detail.hasPowersGuideContent === 'boolean'
@@ -541,10 +537,6 @@ export function SidebarImpactoPlay() {
             typeof detail.claimableMissionsCount === 'number'
               ? detail.claimableMissionsCount
               : prev.claimableMissionsCount,
-          quickPlayLoading:
-            typeof detail.quickPlayLoading === 'boolean'
-              ? detail.quickPlayLoading
-              : prev.quickPlayLoading,
           activePowersCount:
             typeof detail.activePowersCount === 'number'
               ? detail.activePowersCount
@@ -873,44 +865,9 @@ export function SidebarImpactoPlay() {
   const snakeSidebarTabs = SNAKE_LOBBY_TABS.filter(
     tab => tab.id !== 'missoes' && (tab.id !== 'poderes' || snakeHasPowersGuideContent)
   )
-  const homeSnakeTab = snakeSidebarTabs.find(tab => tab.id === 'jogar')
-  const salasSnakeTab = snakeSidebarTabs.find(tab => tab.id === 'salas')
-  const otherSnakeTabs = snakeSidebarTabs.filter(
-    tab => tab.id !== 'jogar' && tab.id !== 'salas'
-  )
 
   const snakeNavItems: NavItem[] = showSnakeNav
-    ? [
-        ...(homeSnakeTab ? [buildSnakeTabNavItem(homeSnakeTab)] : []),
-        {
-          key: 'snake:quick-play',
-          label: snakeLobbyMeta.quickPlayLoading ? 'Conectando...' : 'Partida Rápida',
-          shortLabel: snakeLobbyMeta.quickPlayLoading ? 'Entrando' : 'Rápida',
-          href: '/impacto-play/snake?quick=1',
-          icon: snakeLobbyMeta.quickPlayLoading ? (
-            <Loader2 size={18} className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Play size={18} fill="currentColor" aria-hidden="true" />
-          ),
-          subtitle: 'Arena Global rápida',
-          accent: 'emerald',
-          featured: true,
-          isBusy: snakeLobbyMeta.quickPlayLoading,
-          isActiveOverride: false,
-          onClickOverride: e => {
-            if (isSnakeLobby) {
-              e.preventDefault()
-              if (snakeLobbyMeta.quickPlayLoading) return
-              playSfx.power()
-              dispatchSnakeQuickPlay()
-            } else {
-              playSfx.power()
-            }
-          },
-        },
-        ...(salasSnakeTab ? [buildSnakeTabNavItem(salasSnakeTab)] : []),
-        ...otherSnakeTabs.map(buildSnakeTabNavItem),
-      ]
+    ? snakeSidebarTabs.map(buildSnakeTabNavItem)
     : []
 
   const getBadgeCount = (badgeKey?: SidebarBadgeKey): number => {

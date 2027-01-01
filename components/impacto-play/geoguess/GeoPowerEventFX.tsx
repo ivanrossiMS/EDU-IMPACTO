@@ -1366,7 +1366,7 @@ export const GeoSignalTransmissionToast: React.FC<{
           onClick={() => onDismissRef.current()}
           role="status"
           aria-live="polite"
-          className={`fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-[92] max-w-[min(92vw,460px)] w-full cursor-pointer rounded-2xl border px-4 py-3 backdrop-blur-xl shadow-2xl overflow-hidden ${
+          className={`fixed top-[max(162px,calc(env(safe-area-inset-top,0px)+118px))] sm:top-[136px] left-1/2 -translate-x-1/2 z-[92] max-w-[min(92vw,460px)] w-full cursor-pointer rounded-2xl border px-4 py-3 backdrop-blur-xl shadow-2xl overflow-hidden ${
             isBoss
               ? 'bg-slate-950/94 border-amber-400/75 shadow-[0_0_40px_rgba(250,204,21,0.38)]'
               : 'bg-slate-950/94 border-sky-400/75 shadow-[0_0_38px_rgba(56,189,248,0.38)]'

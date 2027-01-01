@@ -39,11 +39,14 @@ import {
 import {
   BRAZIL_REGIONS,
   compareMedalTier,
+  computeSoloMedalPct,
   evaluateSoloMedal,
   getAvailableCountries,
   getContinentMasteryTarget,
   getNextMedalInfo,
   getScopeKey,
+  mergeSoloMedalRecord,
+  reconcileSoloMedals,
   resolveGeoScopeConfig,
 } from '../lib/impacto-play/geoguess/scopes.ts'
 import { buildGeoCosmeticsCatalog } from '../lib/impacto-play/geoguess/cosmetics.ts'
@@ -68,6 +71,7 @@ import {
 import {
   PLAY_ACHIEVEMENTS_CATALOG,
   PLAY_MISSIONS_CATALOG,
+  inferPlayCatalogGameId,
 } from '../lib/impacto-play/achievementsEngine.ts'
 import {
   COUNTRY_SIGN_CLUES,
@@ -555,10 +559,13 @@ test('Impacto GeoGuess: partida finalizada não gera tela preta e sempre fornece
 })
 
 test('Impacto GeoGuess: medalhas solo (Bronze/Prata/Ouro/Platina), escopos por país/região e calibração', () => {
-  assert.equal(evaluateSoloMedal(10000, 25000), 'none')
-  assert.equal(evaluateSoloMedal(12500, 25000), 'bronze')
-  assert.equal(evaluateSoloMedal(18000, 25000), 'silver')
-  assert.equal(evaluateSoloMedal(22000, 25000), 'gold')
+  assert.equal(evaluateSoloMedal(9999, 25000), 'none')
+  assert.equal(evaluateSoloMedal(10000, 25000), 'bronze')
+  assert.equal(evaluateSoloMedal(14999, 25000), 'bronze')
+  assert.equal(evaluateSoloMedal(15000, 25000), 'silver')
+  assert.equal(evaluateSoloMedal(19999, 25000), 'silver')
+  assert.equal(evaluateSoloMedal(20000, 25000), 'gold')
+  assert.equal(evaluateSoloMedal(23999, 25000), 'gold')
   assert.equal(evaluateSoloMedal(24000, 25000), 'platinum')
   assert.equal(evaluateSoloMedal(25000, 25000), 'platinum')
 
@@ -569,7 +576,181 @@ test('Impacto GeoGuess: medalhas solo (Bronze/Prata/Ouro/Platina), escopos por p
 
   const next = getNextMedalInfo(75)
   assert.equal(next.nextTier, 'gold')
-  assert.equal(next.pointsNeeded(25000, 18750), 3250)
+  assert.equal(next.pointsNeeded(25000, 18750), 1250)
+  assert.equal(getNextMedalInfo(35).nextTier, 'bronze')
+  assert.equal(getNextMedalInfo(55).nextTier, 'silver')
+  assert.equal(getNextMedalInfo(85).nextTier, 'platinum')
+  assert.equal(getNextMedalInfo(96).nextTier, null)
+
+  const reconciled = reconcileSoloMedals({
+    world: {
+      scopeKey: 'world',
+      scopeType: 'world',
+      scopeLabel: 'Todo o Mundo',
+      bestScore: 21418,
+      maxPossibleScore: 25000,
+      bestPct: 86,
+      medal: 'silver',
+      attempts: 12,
+      achievedAt: '2026-12-01T00:00:00.000Z',
+    },
+    'country:BR': {
+      scopeKey: 'country:BR',
+      scopeType: 'country',
+      scopeLabel: 'Brasil',
+      countryCode: 'BR',
+      bestScore: 10000,
+      maxPossibleScore: 25000,
+      bestPct: 40,
+      medal: 'none',
+      attempts: 2,
+      achievedAt: '2026-12-01T00:00:00.000Z',
+    },
+    'country:JP': {
+      scopeKey: 'country:JP',
+      scopeType: 'country',
+      scopeLabel: 'Japão',
+      countryCode: 'JP',
+      bestScore: 15000,
+      maxPossibleScore: 25000,
+      bestPct: 60,
+      medal: 'bronze',
+      attempts: 3,
+      achievedAt: '2026-12-01T00:00:00.000Z',
+    },
+    'country:PT': {
+      scopeKey: 'country:PT',
+      scopeType: 'country',
+      scopeLabel: 'Portugal',
+      countryCode: 'PT',
+      bestScore: 9999,
+      maxPossibleScore: 25000,
+      bestPct: 40,
+      medal: 'none',
+      attempts: 1,
+      achievedAt: '2026-12-01T00:00:00.000Z',
+    },
+  })
+  assert.equal(reconciled.world.medal, 'gold')
+  assert.equal(reconciled['country:BR'].medal, 'bronze')
+  assert.equal(reconciled['country:JP'].medal, 'silver')
+  assert.equal(reconciled['country:PT'].medal, 'none')
+  assert.equal(reconciled['country:PT'].bestPct, 39)
+
+  // Multi-round percentages and boundary rounding (3, 5, 8, 10 rounds)
+  assert.equal(computeSoloMedalPct(23900, 25000), 95)
+  assert.equal(evaluateSoloMedal(23900, 25000), 'gold')
+  assert.equal(computeSoloMedalPct(24000, 25000), 96)
+  assert.equal(evaluateSoloMedal(24000, 25000), 'platinum')
+  assert.equal(computeSoloMedalPct(14999, 15000), 99)
+  assert.equal(evaluateSoloMedal(14999, 15000), 'platinum')
+  assert.equal(computeSoloMedalPct(32000, 40000), 80)
+  assert.equal(evaluateSoloMedal(32000, 40000), 'gold')
+  assert.equal(computeSoloMedalPct(38399, 40000), 95)
+  assert.equal(evaluateSoloMedal(38399, 40000), 'gold')
+  assert.equal(computeSoloMedalPct(38400, 40000), 96)
+  assert.equal(evaluateSoloMedal(38400, 40000), 'platinum')
+  assert.equal(computeSoloMedalPct(40000, 50000), 80)
+  assert.equal(evaluateSoloMedal(40000, 50000), 'gold')
+  assert.equal(computeSoloMedalPct(48000, 50000), 96)
+  assert.equal(evaluateSoloMedal(48000, 50000), 'platinum')
+  assert.equal(getNextMedalInfo(86).pctNeeded, 10)
+  assert.equal(getNextMedalInfo(96).pctNeeded, 0)
+
+  // mergeSoloMedalRecord keeps bestScore and maxPossibleScore paired from the same match
+  const r8Gold = mergeSoloMedalRecord(null, {
+    scopeKey: 'world',
+    scopeType: 'world',
+    scopeLabel: 'Todo o Mundo',
+    score: 32000,
+    maxPossibleScore: 40000,
+    nowIso: '2026-12-01T10:00:00.000Z',
+  })
+  assert.equal(r8Gold.record.bestPct, 80)
+  assert.equal(r8Gold.record.medal, 'gold')
+
+  const r5HigherPct = mergeSoloMedalRecord(r8Gold.record, {
+    scopeKey: 'world',
+    scopeType: 'world',
+    scopeLabel: 'Todo o Mundo',
+    score: 21418,
+    maxPossibleScore: 25000,
+    nowIso: '2026-12-02T10:00:00.000Z',
+  })
+  assert.equal(r5HigherPct.isNewRecord, true)
+  assert.equal(r5HigherPct.record.bestScore, 21418)
+  assert.equal(r5HigherPct.record.maxPossibleScore, 25000)
+  assert.equal(r5HigherPct.record.bestPct, 86)
+  assert.equal(r5HigherPct.record.medal, 'gold')
+
+  const r5TiePct = mergeSoloMedalRecord(r8Gold.record, {
+    scopeKey: 'world',
+    scopeType: 'world',
+    scopeLabel: 'Todo o Mundo',
+    score: 20000,
+    maxPossibleScore: 25000,
+    nowIso: '2026-12-02T10:00:00.000Z',
+  })
+  assert.equal(r5TiePct.isNewRecord, false)
+  assert.equal(r5TiePct.record.bestScore, 32000)
+  assert.equal(r5TiePct.record.maxPossibleScore, 40000)
+  assert.equal(r5TiePct.record.bestPct, 80)
+  assert.equal(r5TiePct.record.medal, 'gold')
+
+  const r10LowerPct = mergeSoloMedalRecord(r5HigherPct.record, {
+    scopeKey: 'world',
+    scopeType: 'world',
+    scopeLabel: 'Todo o Mundo',
+    score: 42000,
+    maxPossibleScore: 50000,
+    nowIso: '2026-12-03T10:00:00.000Z',
+  })
+  assert.equal(r10LowerPct.isNewRecord, false)
+  assert.equal(r10LowerPct.record.bestScore, 21418)
+  assert.equal(r10LowerPct.record.maxPossibleScore, 25000)
+  assert.equal(r10LowerPct.record.bestPct, 86)
+
+  const r8Platinum = mergeSoloMedalRecord(r5HigherPct.record, {
+    scopeKey: 'world',
+    scopeType: 'world',
+    scopeLabel: 'Todo o Mundo',
+    score: 38400,
+    maxPossibleScore: 40000,
+    nowIso: '2026-12-04T10:00:00.000Z',
+  })
+  assert.equal(r8Platinum.isNewRecord, true)
+  assert.equal(r8Platinum.medalUpgraded, true)
+  assert.equal(r8Platinum.record.bestScore, 38400)
+  assert.equal(r8Platinum.record.maxPossibleScore, 40000)
+  assert.equal(r8Platinum.record.bestPct, 96)
+  assert.equal(r8Platinum.record.medal, 'platinum')
+
+  // Legacy corrupted record (bestScore > maxPossibleScore) must never promote to platinum
+  const healedLegacy = reconcileSoloMedals({
+    world: {
+      scopeKey: 'world',
+      scopeType: 'world',
+      scopeLabel: 'Todo o Mundo',
+      bestScore: 32000,
+      maxPossibleScore: 25000,
+      bestPct: 86,
+      medal: 'platinum',
+      attempts: 12,
+      achievedAt: '2026-12-01T00:00:00.000Z',
+    },
+  })
+  assert.equal(healedLegacy.world.medal, 'gold')
+
+  // Regression check: GeoSoloSetupDialog must compute next-medal gap in % instead of projected pts
+  const soloDialogSrc = readRepo('components/impacto-play/geoguess/GeoSoloSetupDialog.tsx')
+  assert.ok(
+    !soloDialogSrc.includes('worldNextInfo.pointsNeeded(matchMaxPossible'),
+    'GeoSoloSetupDialog não deve projetar pontos faltantes usando matchMaxPossible sobre bestPct'
+  )
+  assert.ok(
+    soloDialogSrc.includes('Faltam +${worldNextPctGap}%'),
+    'GeoSoloSetupDialog deve exibir a diferença percentual para a próxima medalha'
+  )
 
   assert.equal(getScopeKey({ type: 'world', value: 'world', label: 'Mundo' }), 'world')
   assert.equal(getScopeKey({ type: 'continent', value: 'Europa', label: 'Europa' }), 'continent:Europa')
@@ -1941,6 +2122,24 @@ test('Impacto GeoGuess: poderes e efeitos vêm desativados por padrão e são co
       soloSrc.includes('const [eventsEnabled, setEventsEnabled] = useState<boolean>(false)'),
     'GeoSoloSetupDialog deve iniciar poderes e efeitos como false'
   )
+  assert.ok(
+    soloSrc.includes("defaultDifficulty = 'easy'") &&
+      soloSrc.includes('const [roundCount, setRoundCount] = useState(5)') &&
+      soloSrc.includes('const [roundDurationSec, setRoundDurationSec] = useState(45)'),
+    'GeoSoloSetupDialog deve iniciar com dificuldade fácil, 5 rodadas e 45s'
+  )
+  const step2Idx = soloSrc.indexOf('key="wizard-step-2"')
+  const step3Idx = soloSrc.indexOf('key="wizard-step-3"')
+  assert.ok(step2Idx > -1 && step3Idx > step2Idx, 'wizard-step-2 e wizard-step-3 devem existir em ordem')
+  const step2Slice = soloSrc.slice(step2Idx, step3Idx)
+  const step3Slice = soloSrc.slice(step3Idx)
+  assert.ok(
+    step2Slice.includes('title="Poderes Especiais"') &&
+      step2Slice.includes('title="Efeitos de Arena"') &&
+      !step3Slice.includes('title="Poderes Especiais"') &&
+      !step3Slice.includes('title="Efeitos de Arena"'),
+    'Poderes Especiais e Efeitos de Arena devem ficar no passo 2, fora do passo 3'
+  )
 
   const chalSrc = readRepo('components/impacto-play/geoguess/GeoChallengesDialog.tsx')
   assert.ok(
@@ -1958,6 +2157,30 @@ test('Impacto GeoGuess: poderes e efeitos vêm desativados por padrão e são co
     createSrc.includes('const [powersEnabled, setPowersEnabled] = useState(false)') &&
       createSrc.includes('const [eventsEnabled, setEventsEnabled] = useState(false)'),
     'GeoCreateRoomDialog deve iniciar poderes e efeitos como false'
+  )
+  const createStep1Idx = createSrc.indexOf('key="wizard-step-1"')
+  const createStep2Idx = createSrc.indexOf('key="wizard-step-2"')
+  const createStep3Idx = createSrc.indexOf('key="wizard-step-3"')
+  const createStep4Idx = createSrc.indexOf('key="wizard-step-4"')
+  assert.ok(
+    createStep1Idx > -1 &&
+      createStep2Idx > createStep1Idx &&
+      createStep3Idx > createStep2Idx &&
+      createStep4Idx > createStep3Idx,
+    'GeoCreateRoomDialog deve estruturar wizard-step-1 a wizard-step-4 em ordem crescente'
+  )
+  const createStep3Slice = createSrc.slice(createStep3Idx, createStep4Idx)
+  const createStep4Slice = createSrc.slice(createStep4Idx)
+  assert.ok(
+    createStep3Slice.includes('title="Poderes Ativos"') &&
+      createStep3Slice.includes('title="Eventos Especiais"') &&
+      !createStep4Slice.includes('title="Poderes Ativos"') &&
+      !createStep4Slice.includes('title="Eventos Especiais"'),
+    'Poderes Ativos e Eventos Especiais devem ficar no passo 3, fora do passo 4'
+  )
+  assert.ok(
+    createSrc.includes('aria-current={isActive ? \'step\' : undefined}'),
+    'GeoCreateRoomDialog deve marcar o passo ativo com aria-current'
   )
 
   const roomsApiSrc = readRepo('app/api/impacto-play/geoguess/rooms/route.ts')
@@ -3428,4 +3651,59 @@ test('Impacto GeoGuess: resiliência de hosts Panoramax mortos (probeGeoMediaIma
   )
 
   clearGeoMediaHealthCachesForTests()
+})
+
+test('Impacto GeoGuess: filtro no Mural de Conquistas, classificação correta e tema cinematográfico', () => {
+  const geoAchievements = PLAY_ACHIEVEMENTS_CATALOG.filter(
+    a => inferPlayCatalogGameId(a) === 'geoguess'
+  )
+  assert.equal(geoAchievements.length, 32, 'Deve haver exatamente 32 conquistas exclusivas do Impacto Geo')
+  assert.ok(
+    geoAchievements.every(a => a.category === 'geoguess'),
+    'Todas as conquistas classificadas como geoguess devem pertencer à categoria geoguess'
+  )
+
+  const geoQuizIds = ['ach-geo-10', 'ach-geo-50']
+  for (const id of geoQuizIds) {
+    const ach = PLAY_ACHIEVEMENTS_CATALOG.find(a => a.id === id)
+    assert.ok(ach, `Conquista ${id} deve existir no catálogo`)
+    assert.equal(ach.category, 'materias')
+    assert.equal(ach.criteria, 'geography_correct')
+    assert.equal(inferPlayCatalogGameId(ach), 'quiz', `${id} deve ser classificada como quiz`)
+  }
+
+  const missoesSrc = readRepo('app/impacto-play/missoes/page.tsx')
+  const muralIdx = missoesSrc.indexOf('aria-labelledby="tab-conquistas"')
+  assert.ok(muralIdx > -1, 'Mural de Conquistas tabpanel deve existir')
+  const muralSrc = missoesSrc.slice(muralIdx)
+  assert.ok(
+    muralSrc.includes("id: 'geoguess' as ScopeGameFilter") &&
+      muralSrc.includes('🌍 Impacto Geo'),
+    'Mural de Conquistas deve exibir o filtro 🌍 Impacto Geo'
+  )
+  assert.ok(
+    missoesSrc.includes("=== 'geo'") && missoesSrc.includes("setGameFilter('geoguess')"),
+    'missoes/page.tsx deve normalizar o parâmetro ?game=geo para geoguess'
+  )
+  assert.ok(
+    missoesSrc.includes('Explorar Mural ({unlockedList.length}/{scopedAchievements.length})'),
+    'Botão Explorar Mural deve usar scopedAchievements.length no denominador'
+  )
+
+  const cinematicSrc = readRepo('components/impacto-play/RewardAchievementCinematic.tsx')
+  assert.ok(
+    cinematicSrc.includes("case 'geoguess':"),
+    'RewardAchievementCinematic deve definir tema para geoguess'
+  )
+  assert.ok(
+    cinematicSrc.includes("geoguess: 'Impacto Geo'"),
+    'RewardAchievementCinematic deve definir label para geoguess'
+  )
+
+  const quizPageSrc = readRepo('app/impacto-play/quiz/page.tsx')
+  assert.ok(
+    quizPageSrc.includes("m.game_id !== 'snake' && m.game_id !== 'geoguess'") &&
+      quizPageSrc.includes("a.game_id !== 'snake' && a.game_id !== 'geoguess'"),
+    'quiz/page.tsx deve excluir missões e conquistas de geoguess'
+  )
 })

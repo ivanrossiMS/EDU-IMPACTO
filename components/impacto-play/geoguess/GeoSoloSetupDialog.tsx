@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
+  ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   Compass,
@@ -28,6 +30,7 @@ import {
   getAvailableCountries,
   getMedalMeta,
   getNextMedalInfo,
+  reconcileSoloMedals,
   type GeoScopeSelection,
   type GeoSoloMedalRecord,
 } from '@/lib/impacto-play/geoguess/scopes'
@@ -41,14 +44,43 @@ import {
   GEOGUESS_POWERS,
   countryCodeToFlagEmoji,
   type GeoContinent,
+  type GeoDifficulty,
   type GeoEventId,
   type GeoModeId,
   type GeoPowerId,
 } from '@/lib/impacto-play/geoguess/types'
+import { GEO_DIFFICULTY_META } from '@/lib/impacto-play/geoguess/difficultyEngine'
+import {
+  GeoDifficultyBadge,
+  GeoDifficultySelector,
+} from './GeoDifficultySelector'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
 export type GeoSoloSetupTab = 'world' | 'continents' | 'countries'
+
+type SoloWizardStep = 1 | 2 | 3
+
+const WIZARD_STEPS: Array<{ id: SoloWizardStep; label: string; shortLabel: string; subtitle: string }> = [
+  {
+    id: 1,
+    label: 'Destino',
+    shortLabel: 'Destino',
+    subtitle: 'Passo 1 de 3 · Escolha onde você quer explorar no planeta',
+  },
+  {
+    id: 2,
+    label: 'Partida',
+    shortLabel: 'Partida',
+    subtitle: 'Passo 2 de 3 · Escolha como quer jogar a partida',
+  },
+  {
+    id: 3,
+    label: 'Resumo',
+    shortLabel: 'Resumo',
+    subtitle: 'Passo 3 de 3 · Confira todas as configurações antes de iniciar',
+  },
+]
 
 type CountrySortFilter = 'all' | 'medaled' | 'highest'
 
@@ -107,6 +139,7 @@ interface GeoSoloSetupDialogProps {
   soloMedals?: Record<string, GeoSoloMedalRecord>
   infiniteEnabled?: boolean
   defaultUseInfinite?: boolean
+  defaultDifficulty?: GeoDifficulty
   schoolPowersEnabled?: boolean
   schoolEventsEnabled?: boolean
   availablePowers?: GeoPowerId[]
@@ -118,6 +151,7 @@ interface GeoSoloSetupDialogProps {
     geoScope: GeoScopeSelection
     roundCount: number
     roundDurationSec: number
+    difficulty: GeoDifficulty
     useInfiniteEngine: boolean
     allowStreetWalk: boolean
     powersEnabled: boolean
@@ -156,6 +190,21 @@ function formatPts(value: number): string {
 
 function formatDurationLabel(sec: number): string {
   return sec >= 120 ? `${sec / 60}m` : `${sec}s`
+}
+
+const SOLO_ROUND_PACE_TAGS: Record<number, string> = {
+  3: 'Expressa',
+  5: 'Clássica',
+  8: 'Longa',
+  10: 'Maratona',
+}
+
+const SOLO_DURATION_PACE_TAGS: Record<number, string> = {
+  30: 'Relâmpago',
+  45: 'Padrão',
+  60: 'Tático',
+  90: 'Calmo',
+  120: 'Relaxado',
 }
 
 interface GeoOptionSwitchRowProps {
@@ -340,6 +389,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   soloMedals = {},
   infiniteEnabled = true,
   defaultUseInfinite = true,
+  defaultDifficulty = 'easy',
   schoolPowersEnabled = true,
   schoolEventsEnabled = true,
   availablePowers,
@@ -349,11 +399,14 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   onStart,
 }) => {
   const dlgRef = useRef<HTMLDialogElement | null>(null)
-  const configSectionRef = useRef<HTMLElement | null>(null)
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null)
   const powerPickerId = useId()
   const eventPickerId = useId()
+  const roundSelectId = useId()
+  const durationSelectId = useId()
   const prefersReducedMotion = Boolean(useReducedMotion())
 
+  const [step, setStep] = useState<SoloWizardStep>(1)
   const [tab, setTab] = useState<GeoSoloSetupTab>(initialTab)
   const [selectedScope, setSelectedScope] = useState<GeoScopeSelection>(() =>
     initialScope || {
@@ -366,9 +419,14 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   const [continentFilter, setContinentFilter] = useState<'all' | GeoContinent>('all')
   const [countrySort, setCountrySort] = useState<CountrySortFilter>('all')
   const [roundCount, setRoundCount] = useState(5)
-  const [roundDurationSec, setRoundDurationSec] = useState(60)
+  const [roundDurationSec, setRoundDurationSec] = useState(45)
+  const [difficulty, setDifficulty] = useState<GeoDifficulty>(defaultDifficulty)
   const [useInfinite, setUseInfinite] = useState(defaultUseInfinite)
   const [allowStreetWalk, setAllowStreetWalk] = useState(true)
+
+  useEffect(() => {
+    setDifficulty(defaultDifficulty)
+  }, [defaultDifficulty])
 
   const schoolPowerPool = useMemo<GeoPowerId[]>(() => {
     if (Array.isArray(availablePowers)) {
@@ -450,8 +508,12 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
 
   useEffect(() => {
     if (!open) return
+    setStep(1)
     setTab(initialTab)
     setCountrySearch('')
+    setDifficulty(defaultDifficulty)
+    setRoundCount(5)
+    setRoundDurationSec(45)
     setPowersEnabled(false)
     setShowPowerPicker(false)
     setEventsEnabled(false)
@@ -462,9 +524,23 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
       setSelectedScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
     } else if (initialTab === 'continents' && selectedScope.type !== 'continent') {
       setSelectedScope({ type: 'continent', value: 'América do Sul', label: 'América do Sul' })
+    } else if (initialTab === 'countries' && selectedScope.type !== 'country') {
+      setSelectedScope({
+        type: 'country',
+        value: 'BR',
+        label: countriesByCode.get('BR')?.name || 'Brasil',
+        countryCode: 'BR',
+      })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, initialScope])
+
+  useEffect(() => {
+    bodyScrollRef.current?.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    })
+  }, [step, prefersReducedMotion])
 
   useEffect(() => {
     setUseInfinite(defaultUseInfinite)
@@ -530,6 +606,11 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     }
   }, [onClose])
 
+  const normalizedSoloMedals = useMemo(
+    () => reconcileSoloMedals(soloMedals),
+    [soloMedals]
+  )
+
   const filteredCountries = useMemo(() => {
     const q = countrySearch
       .trim()
@@ -540,7 +621,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     const list = countries.filter(c => {
       if (continentFilter !== 'all' && c.continent !== continentFilter) return false
       if (countrySort === 'medaled') {
-        const rec = soloMedals[`country:${c.code}`]
+        const rec = normalizedSoloMedals[`country:${c.code}`]
         if (!rec || rec.medal === 'none') return false
       }
       if (!q) return true
@@ -553,12 +634,12 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
 
     if (countrySort === 'highest') {
       return [...list].sort((a, b) => {
-        const recA = soloMedals[`country:${a.code}`]
-        const recB = soloMedals[`country:${b.code}`]
-        const scoreDiff = (recB?.bestScore || 0) - (recA?.bestScore || 0)
-        if (scoreDiff !== 0) return scoreDiff
+        const recA = normalizedSoloMedals[`country:${a.code}`]
+        const recB = normalizedSoloMedals[`country:${b.code}`]
         const pctDiff = (recB?.bestPct || 0) - (recA?.bestPct || 0)
         if (pctDiff !== 0) return pctDiff
+        const scoreDiff = (recB?.bestScore || 0) - (recA?.bestScore || 0)
+        if (scoreDiff !== 0) return scoreDiff
         return a.name.localeCompare(b.name, 'pt-BR')
       })
     }
@@ -575,25 +656,25 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     }
 
     return list
-  }, [countries, countrySearch, continentFilter, countrySort, soloMedals, useInfinite])
+  }, [countries, countrySearch, continentFilter, countrySort, normalizedSoloMedals, useInfinite])
 
   const medalCounts = useMemo(() => {
     const counts = { platinum: 0, gold: 0, silver: 0, bronze: 0, total: 0 }
-    for (const [key, r] of Object.entries(soloMedals || {})) {
+    for (const [key, r] of Object.entries(normalizedSoloMedals || {})) {
       if (!r?.medal || r.medal === 'none') continue
       if (key.startsWith('brazil_region:') || key.startsWith('challenge:')) continue
       counts[r.medal] += 1
       counts.total += 1
     }
     return counts
-  }, [soloMedals])
+  }, [normalizedSoloMedals])
 
   const conqueredContinentsCount = useMemo(() => {
     return ALL_GEO_CONTINENTS.filter(cont => {
-      const rec = soloMedals[`continent:${cont}`]
+      const rec = normalizedSoloMedals[`continent:${cont}`]
       return rec && rec.medal !== 'none'
     }).length
-  }, [soloMedals])
+  }, [normalizedSoloMedals])
 
   const selectedKey =
     selectedScope.type === 'country' && selectedScope.countryCode
@@ -601,9 +682,21 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
       : selectedScope.type === 'continent'
         ? `continent:${selectedScope.value}`
         : 'world'
-  const selectedRecord = soloMedals[selectedKey]
-  const worldRecord = soloMedals.world
-  const worldNextInfo = getNextMedalInfo(worldRecord?.bestPct || 0)
+  const selectedRecord = normalizedSoloMedals[selectedKey]
+  const worldRecord = normalizedSoloMedals.world
+  const worldBestPct = worldRecord?.bestPct || 0
+  const worldNextInfo = getNextMedalInfo(worldBestPct)
+  const worldHasConsistentPair = Boolean(
+    worldRecord &&
+      Number(worldRecord.maxPossibleScore || 0) > 0 &&
+      Number(worldRecord.bestScore || 0) <= Number(worldRecord.maxPossibleScore || 0)
+  )
+  const worldNextPctGap = worldNextInfo.nextTier
+    ? Math.max(1, worldNextInfo.minPct - worldBestPct)
+    : 0
+  const worldNextTargetPts = worldNextInfo.nextTier
+    ? Math.ceil((matchMaxPossible * worldNextInfo.minPct) / 100)
+    : 0
 
   const selectedBadgeIcon = useMemo(() => {
     if (selectedScope.type === 'country' && selectedScope.countryCode) {
@@ -633,12 +726,32 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     return 'Planeta inteiro'
   }, [selectedScope, countriesByCode, continentStats, useInfinite])
 
-  const handleTabChange = useCallback((nextTab: GeoSoloSetupTab) => {
-    setTab(nextTab)
-    if (nextTab === 'world') {
-      setSelectedScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
-    }
-  }, [])
+  const handleTabChange = useCallback(
+    (nextTab: GeoSoloSetupTab) => {
+      setTab(nextTab)
+      if (nextTab === 'world') {
+        setSelectedScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
+      } else if (nextTab === 'continents') {
+        setSelectedScope(prev =>
+          prev.type === 'continent'
+            ? prev
+            : { type: 'continent', value: 'América do Sul', label: 'América do Sul' }
+        )
+      } else if (nextTab === 'countries') {
+        setSelectedScope(prev =>
+          prev.type === 'country'
+            ? prev
+            : {
+                type: 'country',
+                value: 'BR',
+                label: countriesByCode.get('BR')?.name || 'Brasil',
+                countryCode: 'BR',
+              }
+        )
+      }
+    },
+    [countriesByCode]
+  )
 
   // Power toggles & presets
   const handleMasterPowersToggle = (checked: boolean) => {
@@ -725,11 +838,10 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     setSelectedEvents(next)
   }
 
-  const scrollToConfigOnMobile = () => {
-    configSectionRef.current?.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block: 'start',
-    })
+  const handleStepChange = (nextStep: SoloWizardStep) => {
+    if (nextStep === step) return
+    playSfx.click()
+    setStep(nextStep)
   }
 
   const handleLaunch = () => {
@@ -750,6 +862,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
       geoScope: selectedScope,
       roundCount,
       roundDurationSec,
+      difficulty,
       useInfiniteEngine: infiniteEnabled && useInfinite,
       allowStreetWalk: infiniteEnabled && useInfinite ? allowStreetWalk : false,
       powersEnabled: finalPowersOn,
@@ -774,6 +887,14 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   const powersAvailable = schoolPowersEnabled && schoolPowerPool.length > 0
   const eventsAvailable = schoolEventsEnabled && schoolEventPool.length > 0
 
+  const activeStepMeta = WIZARD_STEPS.find(s => s.id === step) || WIZARD_STEPS[0]
+  const diffMeta = GEO_DIFFICULTY_META[difficulty]
+  const diffMultLabel =
+    diffMeta.xpMultiplier === 1
+      ? '1× XP'
+      : `${diffMeta.xpMultiplier.toFixed(2).replace(/\.?0+$/, '')}× XP`
+  const progressPct = (step / 3) * 100
+
   return (
     <dialog
       ref={dlgRef}
@@ -792,7 +913,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
         {/* Ambient Decorative Layers */}
         <div
           aria-hidden="true"
-          className="pointer-events-none h-[3px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-300 shrink-0"
+          className="hidden sm:block pointer-events-none h-[3px] w-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-300 shrink-0"
         />
         <div
           aria-hidden="true"
@@ -807,172 +928,239 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
           className="pointer-events-none absolute -top-24 right-0 w-72 h-72 rounded-full bg-emerald-500/14 blur-3xl"
         />
 
-        {/* Header */}
+        {/* Header + 3-Step Visual Stepper */}
         <header
-          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
-          className="relative z-10 px-4 sm:px-6 pb-3 sm:pt-4 sm:pb-3.5 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 bg-gradient-to-r from-cyan-950/45 via-transparent to-emerald-950/30 shrink-0"
+          className="geo-modal-header relative z-10 px-4 sm:px-6 pt-3 pb-3 sm:pt-4 border-b border-white/[0.08] space-y-3 bg-gradient-to-r from-cyan-950/45 via-transparent to-emerald-950/30 shrink-0"
         >
-          <div className="flex items-start justify-between gap-2 min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-3">
             <div className="space-y-1 min-w-0">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-[10px] font-black uppercase tracking-wider text-cyan-200">
                 <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
                   <span className="geo-solo-beacon-ping absolute inline-flex h-full w-full rounded-full bg-cyan-300 opacity-75" />
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
                 </span>
-                <Compass size={11} className="shrink-0" />
-                <span className="sm:hidden">Modo Solo</span>
-                <span className="hidden sm:inline">Modo Solo • Caça às Medalhas</span>
+                <Compass size={11} className="shrink-0" aria-hidden="true" />
+                <span>Modo Solo</span>
               </div>
 
               <h2
                 id="geo-solo-setup-title"
-                className="text-lg sm:text-[1.5rem] font-black text-white play-display tracking-tight leading-tight [text-wrap:balance]"
+                className="text-lg sm:text-[1.4rem] font-black text-white play-display tracking-tight leading-tight [text-wrap:balance]"
               >
-                <span className="sm:hidden">
-                  Escolha Seu{' '}
-                  <span className="bg-gradient-to-r from-cyan-300 via-sky-200 to-emerald-300 bg-clip-text text-transparent">
-                    Destino
-                  </span>
-                </span>
-                <span className="hidden sm:inline">
-                  Escolha Seu{' '}
-                  <span className="bg-gradient-to-r from-cyan-300 via-sky-200 to-emerald-300 bg-clip-text text-transparent">
-                    Destino no Planeta
-                  </span>
+                Nova Expedição{' '}
+                <span className="bg-gradient-to-r from-cyan-300 via-sky-200 to-emerald-300 bg-clip-text text-transparent">
+                  Solo
                 </span>
               </h2>
 
-              <p className="hidden sm:block text-xs text-slate-400 font-medium">
-                Selecione onde explorar e personalize poderes e efeitos de arena para sua partida solo.
+              <p className="text-[11px] sm:text-xs text-slate-300/90 font-medium leading-snug">
+                {activeStepMeta.subtitle}
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fechar"
-              className="sm:hidden w-10 h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-slate-200 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div
-              className="flex items-center justify-between sm:justify-start gap-2 sm:gap-2.5 w-full sm:w-auto px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 backdrop-blur-md text-[11px] font-black tabular-nums"
-              aria-label="Resumo de medalhas conquistadas"
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="text-cyan-200 inline-flex items-center gap-1" title="Platina">
+            <div className="flex items-center gap-2 shrink-0">
+              <div
+                className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-[11px] font-black tabular-nums"
+                aria-label="Resumo de medalhas conquistadas"
+              >
+                <span className="text-cyan-200 inline-flex items-center gap-0.5" title="Platina">
                   <span aria-hidden="true">💎</span>
                   {medalCounts.platinum}
                 </span>
-                <span className="text-amber-300 inline-flex items-center gap-1" title="Ouro">
+                <span className="text-amber-300 inline-flex items-center gap-0.5" title="Ouro">
                   <span aria-hidden="true">🥇</span>
                   {medalCounts.gold}
                 </span>
-                <span className="text-slate-200 inline-flex items-center gap-1" title="Prata">
+                <span className="text-slate-200 inline-flex items-center gap-0.5" title="Prata">
                   <span aria-hidden="true">🥈</span>
                   {medalCounts.silver}
                 </span>
-                <span className="text-orange-300 inline-flex items-center gap-1" title="Bronze">
+                <span className="text-orange-300 inline-flex items-center gap-0.5" title="Bronze">
                   <span aria-hidden="true">🥉</span>
                   {medalCounts.bronze}
                 </span>
-              </div>
-              <div className="flex items-center gap-2">
                 <span className="h-3.5 w-px bg-white/15" aria-hidden="true" />
                 <span className="text-[10px] font-bold text-slate-300">
                   {medalCounts.total}/{totalTargets}
                 </span>
               </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fechar"
-              className="hidden sm:flex w-9 h-9 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 hover:border-white/25 text-slate-300 hover:text-white items-center justify-center transition cursor-pointer shrink-0"
-            >
-              <X size={16} />
-            </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fechar"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-slate-200 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+              >
+                <X size={17} aria-hidden="true" />
+              </button>
+            </div>
           </div>
+
+          {/* Mobile compact medal tally */}
+          <div
+            className="flex sm:hidden items-center justify-between px-2.5 py-1 rounded-xl bg-slate-950/75 border border-white/[0.08] text-[10.5px] font-black tabular-nums"
+            aria-label="Resumo de medalhas conquistadas"
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="text-cyan-200 inline-flex items-center gap-0.5">
+                <span aria-hidden="true">💎</span>
+                {medalCounts.platinum}
+              </span>
+              <span className="text-amber-300 inline-flex items-center gap-0.5">
+                <span aria-hidden="true">🥇</span>
+                {medalCounts.gold}
+              </span>
+              <span className="text-slate-200 inline-flex items-center gap-0.5">
+                <span aria-hidden="true">🥈</span>
+                {medalCounts.silver}
+              </span>
+              <span className="text-orange-300 inline-flex items-center gap-0.5">
+                <span aria-hidden="true">🥉</span>
+                {medalCounts.bronze}
+              </span>
+            </div>
+            <span className="text-[10px] font-bold text-slate-300">
+              {medalCounts.total}/{totalTargets}
+            </span>
+          </div>
+
+          {/* Interactive 3-Step Navigation */}
+          <nav aria-label="Passos da configuração" className="space-y-1.5">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-950/80 border border-white/10">
+              {WIZARD_STEPS.map(s => {
+                const isActive = step === s.id
+                const isDone = s.id < step
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-current={isActive ? 'step' : undefined}
+                    onClick={() => handleStepChange(s.id)}
+                    className={cn(
+                      'relative z-10 px-2 py-2 min-h-[38px] rounded-xl text-[11px] sm:text-xs font-black inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300',
+                      isActive
+                        ? 'text-white'
+                        : isDone
+                          ? 'text-emerald-200 hover:text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                    )}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="geo-solo-step-pill"
+                        transition={motionSpring}
+                        aria-hidden="true"
+                        className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-cyan-500/30 via-sky-500/25 to-emerald-500/25 border border-cyan-400/55 shadow-[0_0_20px_rgba(34,211,238,0.2)]"
+                      />
+                    )}
+                    <span
+                      className={cn(
+                        'w-5 h-5 rounded-full text-[10px] font-black inline-flex items-center justify-center shrink-0 border tabular-nums',
+                        isActive
+                          ? 'bg-cyan-400/25 border-cyan-300/60 text-cyan-100'
+                          : isDone
+                            ? 'bg-emerald-500/25 border-emerald-400/55 text-emerald-200'
+                            : 'bg-white/[0.06] border-white/12 text-slate-400'
+                      )}
+                    >
+                      {isDone ? <Check size={11} strokeWidth={3} aria-hidden="true" /> : s.id}
+                    </span>
+                    <span className="sm:hidden truncate">{s.shortLabel}</span>
+                    <span className="hidden sm:inline truncate">{s.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="h-1 rounded-full bg-white/[0.07] overflow-hidden" aria-hidden="true">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-[width] duration-300 ease-out"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </nav>
         </header>
 
-        {/* Main Split-Pane Body */}
-        <div className="relative z-10 flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-y-auto lg:overflow-hidden geo-solo-scroll">
-          {/* LEFT PANE: 1 · Destino no Planeta */}
-          <section
-            aria-label="Escolha de destino no planeta"
-            className="lg:col-span-7 flex flex-col lg:min-h-0 lg:border-r lg:border-white/[0.08]"
-          >
-            <div className="px-4 sm:px-6 pt-3.5 pb-2 space-y-2.5 shrink-0">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums">
-                    1
-                  </span>
-                  <h2 className="text-xs font-black uppercase tracking-wider text-slate-200">
-                    Destino no Planeta
-                  </h2>
-                </div>
-                <span className="text-[10px] font-bold text-slate-500 hidden sm:inline">
-                  Medalha & recorde próprio por destino
-                </span>
-              </div>
-
-              {/* Animated Segmented Tabs */}
-              <div
-                role="tablist"
-                aria-label="Tipo de destino"
-                className="grid grid-cols-3 p-1 rounded-2xl bg-slate-950/85 border border-white/10 gap-1"
+        {/* Single Scrollable Step Body */}
+        <div
+          ref={bodyScrollRef}
+          className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain geo-solo-scroll px-4 sm:px-6 py-4"
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            {/* STEP 1: DESTINO NO PLANETA */}
+            {step === 1 && (
+              <motion.section
+                key="wizard-step-1"
+                aria-label="Passo 1: Escolha o destino no planeta"
+                initial={prefersReducedMotion ? false : { opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 12 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-3"
               >
-                {tabs.map(t => {
-                  const active = tab === t.id
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => handleTabChange(t.id)}
-                      className={`relative z-10 px-1.5 sm:px-3 py-2 min-h-[40px] rounded-xl text-[11px] sm:text-xs font-black inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                        active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="geo-solo-tab-pill"
-                          transition={motionSpring}
-                          aria-hidden="true"
-                          className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-cyan-500/30 via-sky-500/25 to-emerald-500/25 border border-cyan-400/55 shadow-[0_0_24px_rgba(34,211,238,0.22)]"
-                        />
-                      )}
-                      <span className={active ? 'text-cyan-300 hidden min-[390px]:inline-flex' : 'text-slate-400 hidden min-[390px]:inline-flex'}>
-                        {t.icon}
-                      </span>
-                      <span className="sm:hidden">{t.mobileLabel}</span>
-                      <span className="hidden sm:inline">{t.label}</span>
-                      {typeof t.count === 'number' && (
-                        <span
-                          className={`px-1 sm:px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black tabular-nums leading-none ${
-                            active
-                              ? 'bg-cyan-400/25 text-cyan-100'
-                              : 'bg-white/[0.06] text-slate-400'
-                          }`}
-                        >
-                          {t.count}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums">
+                      1
+                    </span>
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-200">
+                      Onde você quer explorar?
+                    </h3>
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-500 hidden sm:inline">
+                    Medalha & recorde próprio por destino
+                  </span>
+                </div>
 
-            {/* Scrollable Destination Content */}
-            <div className="geo-solo-scroll lg:flex-1 lg:overflow-y-auto overscroll-contain px-4 sm:px-6 pt-1 pb-4">
-              <AnimatePresence mode="wait" initial={false}>
+                {/* Animated Segmented Tabs */}
+                <div
+                  role="tablist"
+                  aria-label="Tipo de destino"
+                  className="grid grid-cols-3 p-1 rounded-2xl bg-slate-950/85 border border-white/10 gap-1"
+                >
+                  {tabs.map(t => {
+                    const active = tab === t.id
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleTabChange(t.id)}
+                        className={`relative z-10 px-1.5 sm:px-3 py-2 min-h-[40px] rounded-xl text-[11px] sm:text-xs font-black inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                          active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="geo-solo-tab-pill"
+                            transition={motionSpring}
+                            aria-hidden="true"
+                            className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-cyan-500/30 via-sky-500/25 to-emerald-500/25 border border-cyan-400/55 shadow-[0_0_24px_rgba(34,211,238,0.22)]"
+                          />
+                        )}
+                        <span className={active ? 'text-cyan-300 hidden min-[390px]:inline-flex' : 'text-slate-400 hidden min-[390px]:inline-flex'}>
+                          {t.icon}
+                        </span>
+                        <span className="sm:hidden">{t.mobileLabel}</span>
+                        <span className="hidden sm:inline">{t.label}</span>
+                        {typeof t.count === 'number' && (
+                          <span
+                            className={`px-1 sm:px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black tabular-nums leading-none ${
+                              active
+                                ? 'bg-cyan-400/25 text-cyan-100'
+                                : 'bg-white/[0.06] text-slate-400'
+                            }`}
+                          >
+                            {t.count}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Tab Content */}
+                <AnimatePresence mode="wait" initial={false}>
                 {/* TAB: TODO O MUNDO */}
                 {tab === 'world' && (
                   <motion.div
@@ -1043,7 +1231,20 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                               <span className="hidden sm:inline text-[10px] font-bold text-slate-400">pts</span>
                             </div>
                             <div className="text-[9px] sm:text-[10px] font-bold text-slate-500 tabular-nums truncate">
-                              de {formatPts(worldRecord?.maxPossibleScore || matchMaxPossible)}
+                              {!worldRecord ? (
+                                `de ${formatPts(matchMaxPossible)}`
+                              ) : worldHasConsistentPair ? (
+                                <>
+                                  de {formatPts(worldRecord.maxPossibleScore)}
+                                  {worldRecord.maxPossibleScore % 5000 === 0 && (
+                                    <span className="hidden sm:inline">
+                                      {' '}· {worldRecord.maxPossibleScore / 5000} rod.
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                `${worldBestPct}% de precisão`
+                              )}
                             </div>
                           </div>
 
@@ -1052,12 +1253,12 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                               Melhor Precisão
                             </div>
                             <div className="mt-0.5 text-sm sm:text-lg font-black text-cyan-200 tabular-nums leading-tight">
-                              {worldRecord?.bestPct || 0}%
+                              {worldBestPct}%
                             </div>
                             <div className="text-[9px] sm:text-[10px] font-bold text-slate-500 truncate">
-                              {worldNextInfo.nextTier
-                                ? `Meta: ${worldNextInfo.emoji} ${worldNextInfo.minPct}%`
-                                : 'Nível máximo'}
+                              {worldRecord?.medal === 'platinum' || !worldNextInfo.nextTier
+                                ? 'Nível máximo'
+                                : `Meta: ${worldNextInfo.emoji} ${worldNextInfo.minPct}%`}
                             </div>
                           </div>
 
@@ -1075,19 +1276,16 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                         </div>
 
                         <div className="space-y-1.5">
-                          <ScoreProgressBar pct={worldRecord?.bestPct || 0} size="sm" showTicks />
+                          <ScoreProgressBar pct={worldBestPct} size="sm" showTicks />
                           <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold text-slate-300">
                             <span className="leading-snug">
-                              {worldNextInfo.nextTier
-                                ? `Faltam ${formatPts(
-                                    worldNextInfo.pointsNeeded(
-                                      matchMaxPossible,
-                                      Math.round(((worldRecord?.bestPct || 0) * matchMaxPossible) / 100)
-                                    )
-                                  )} pts para ${worldNextInfo.emoji} ${worldNextInfo.label} (em ${roundCount} rod.)`
-                                : '💎 Platina Máxima alcançada no Mundo!'}
+                              {worldRecord?.medal === 'platinum' || !worldNextInfo.nextTier
+                                ? '💎 Platina Máxima alcançada no Mundo!'
+                                : worldBestPct > 0
+                                  ? `Faltam +${worldNextPctGap}% para ${worldNextInfo.emoji} ${worldNextInfo.label} (meta ≥${worldNextInfo.minPct}% · ${formatPts(worldNextTargetPts)} pts em ${roundCount} rod.)`
+                                  : `Alcance ≥${worldNextInfo.minPct}% para ${worldNextInfo.emoji} ${worldNextInfo.label} (${formatPts(worldNextTargetPts)} pts em ${roundCount} rod.)`}
                             </span>
-                            <span className="tabular-nums text-cyan-200 shrink-0">{worldRecord?.bestPct || 0}%</span>
+                            <span className="tabular-nums text-cyan-200 shrink-0">{worldBestPct}%</span>
                           </div>
                         </div>
                       </div>
@@ -1096,17 +1294,17 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                     {/* 4 Medal Tier Cards */}
                     <section
                       aria-label="Metas de medalhas"
-                      className="rounded-2xl bg-slate-950/55 border border-white/[0.08] p-3 space-y-2"
+                      className="rounded-xl bg-slate-950/45 border border-white/[0.06] px-2.5 py-2 space-y-1.5"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-slate-400 px-0.5">
+                      <div className="flex items-center justify-between gap-2 text-[9.5px] font-bold text-slate-400/90 px-0.5">
                         <span className="uppercase tracking-wider font-extrabold truncate">
-                          Metas • {roundCount} rod. (máx. {formatPts(matchMaxPossible)} pts)
+                          Metas por precisão (%) • {roundCount} rod. (máx. {formatPts(matchMaxPossible)} pts)
                         </span>
                         <span className="hidden sm:inline text-slate-500 shrink-0">
                           Mundo, Continentes e Países
                         </span>
                       </div>
-                      <ul className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <ul className="grid grid-cols-4 gap-1.5">
                         {GEO_MEDAL_TIERS.map(m => {
                           const requiredPts = Math.ceil((matchMaxPossible * m.minPct) / 100)
                           const achieved =
@@ -1115,53 +1313,52 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                           return (
                             <li
                               key={m.id}
-                              className={`relative rounded-xl border px-2.5 py-2 overflow-hidden transition min-w-0 ${
+                              title={`${m.label}: ≥${m.minPct}% (${formatPts(requiredPts)} pts)`}
+                              className={`relative rounded-lg border px-1.5 py-1.5 sm:px-2 text-center overflow-hidden transition min-w-0 ${
                                 achieved
-                                  ? 'bg-white/[0.07] text-white'
-                                  : 'bg-slate-950/70 border-white/[0.08] text-slate-300'
+                                  ? 'bg-white/[0.045] text-white'
+                                  : 'bg-slate-950/55 border-white/[0.06] text-slate-300'
                               }`}
                               style={
                                 achieved
                                   ? {
-                                      borderColor: `${m.color}59`,
-                                      boxShadow: `0 0 14px -6px ${m.glow}`,
+                                      borderColor: `${m.color}38`,
                                     }
                                   : undefined
                               }
                             >
                               <span
                                 aria-hidden="true"
-                                className="pointer-events-none absolute inset-x-0 top-0 h-[2px]"
+                                className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px]"
                                 style={{
                                   backgroundColor: m.color,
-                                  opacity: achieved ? 0.9 : 0.35,
+                                  opacity: achieved ? 0.65 : 0.22,
                                 }}
                               />
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="inline-flex items-center gap-1 min-w-0">
-                                  <span className="text-sm leading-none shrink-0" aria-hidden="true">
-                                    {m.emoji}
-                                  </span>
-                                  <span
-                                    className="text-[11px] font-bold tracking-tight truncate"
-                                    style={{ color: achieved ? '#ffffff' : m.color }}
-                                  >
-                                    {m.label}
-                                  </span>
-                                  {achieved && (
-                                    <Check
-                                      size={10}
-                                      className="text-emerald-300 shrink-0"
-                                      aria-label="Conquistada"
-                                    />
-                                  )}
+                              <div className="inline-flex items-center justify-center gap-0.5 max-w-full min-w-0">
+                                <span className="text-[11px] leading-none shrink-0" aria-hidden="true">
+                                  {m.emoji}
                                 </span>
-                                <span className="text-[11px] font-black text-white/90 tabular-nums shrink-0">
-                                  ≥{m.minPct}%
+                                <span
+                                  className="text-[10px] font-bold tracking-tight truncate"
+                                  style={{ color: achieved ? '#ffffff' : `${m.color}cc` }}
+                                >
+                                  {m.label}
                                 </span>
+                                {achieved && (
+                                  <Check
+                                    size={9}
+                                    className="text-emerald-300 shrink-0"
+                                    aria-label="Conquistada"
+                                  />
+                                )}
                               </div>
-                              <div className="text-[10px] font-semibold text-slate-400 tabular-nums mt-0.5 text-right">
-                                {formatPts(requiredPts)} pts
+                              <div className="text-[10.5px] sm:text-[11px] font-black text-white/95 tabular-nums leading-tight mt-0.5 truncate">
+                                ≥{m.minPct}%
+                              </div>
+                              <div className="text-[9px] font-semibold text-slate-400 tabular-nums leading-none mt-0.5 truncate">
+                                {formatPts(requiredPts)}
+                                <span className="ml-0.5 hidden sm:inline">pts</span>
                               </div>
                             </li>
                           )
@@ -1201,7 +1398,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                         const meta = CONTINENT_META[cont]
                         const stats = continentStats.get(cont) || { countryCount: 0, areaCount: 0 }
                         const key = `continent:${cont}`
-                        const rec = soloMedals[key]
+                        const rec = normalizedSoloMedals[key]
                         const active =
                           selectedScope.type === 'continent' && selectedScope.value === cont
                         const hasPts = (rec?.bestScore || 0) > 0
@@ -1426,7 +1623,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {filteredCountries.map(c => {
                           const key = `country:${c.code}`
-                          const rec = soloMedals[key]
+                          const rec = normalizedSoloMedals[key]
                           const active =
                             selectedScope.type === 'country' && selectedScope.countryCode === c.code
                           const hasPts = (rec?.bestScore || 0) > 0
@@ -1520,227 +1717,234 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                     )}
                   </motion.div>
                 )}
-              </AnimatePresence>
-            </div>
-          </section>
+                </AnimatePresence>
+              </motion.section>
+            )}
 
-          {/* RIGHT PANE: 2 · Configurações da Partida */}
-          <section
-            ref={configSectionRef}
-            aria-label="Configurações da partida solo"
-            className="lg:col-span-5 flex flex-col lg:min-h-0 bg-slate-950/40 border-t lg:border-t-0 border-white/[0.08]"
-          >
-            <div className="geo-solo-scroll lg:flex-1 lg:overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
-              {/* Section Heading */}
-              <div className="flex items-start justify-between gap-2">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-200 inline-flex items-center justify-center tabular-nums">
-                      2
-                    </span>
-                    <h2 className="text-xs font-black uppercase tracking-wider text-slate-200">
-                      Configurações da Partida
-                    </h2>
-                  </div>
-                  <p className="text-[11px] text-slate-400 font-medium pl-7">
-                    Ajuste visão, ritmo, poderes e efeitos de arena.
-                  </p>
-                </div>
-                <SlidersHorizontal size={15} className="text-cyan-300/80 shrink-0 mt-0.5" aria-hidden="true" />
-              </div>
-
-              {/* Modo de Visão */}
-              {infiniteEnabled && (
-                <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3 space-y-2">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Modo de Visão
-                  </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Modo de visão da expedição"
-                    className="grid grid-cols-2 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={useInfinite}
-                      onClick={() => setUseInfinite(true)}
-                      className={`relative z-10 px-2.5 py-2.5 min-h-[44px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
-                        useInfinite ? 'text-white' : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {useInfinite && (
-                        <motion.span
-                          layoutId="geo-solo-engine-pill"
-                          transition={motionSpring}
-                          aria-hidden="true"
-                          className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-cyan-500/35 to-emerald-500/30 border border-cyan-400/60 shadow-[0_0_20px_rgba(34,211,238,0.2)]"
-                        />
-                      )}
-                      <Orbit
-                        size={16}
-                        className={useInfinite ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
-                      />
-                      <span className="min-w-0 leading-tight">
-                        <span className="block text-[11px] font-black truncate">
-                          Street View 360°
-                        </span>
-                        <span className="block text-[9px] font-bold opacity-75 truncate">
-                          Ruas reais
-                        </span>
+            {/* STEP 2: CONFIGURAÇÃO DA PARTIDA */}
+            {step === 2 && (
+              <motion.section
+                key="wizard-step-2"
+                aria-label="Passo 2: Configuração da partida"
+                initial={prefersReducedMotion ? false : { opacity: 0, x: 12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-3.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-200 inline-flex items-center justify-center tabular-nums">
+                        2
                       </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={!useInfinite}
-                      onClick={() => setUseInfinite(false)}
-                      className={`relative z-10 px-2.5 py-2.5 min-h-[44px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
-                        !useInfinite ? 'text-amber-50' : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {!useInfinite && (
-                        <motion.span
-                          layoutId="geo-solo-engine-pill"
-                          transition={motionSpring}
-                          aria-hidden="true"
-                          className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-amber-500/35 to-orange-500/25 border border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.2)]"
-                        />
-                      )}
-                      <Landmark
-                        size={16}
-                        className={!useInfinite ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
-                      />
-                      <span className="min-w-0 leading-tight">
-                        <span className="block text-[11px] font-black truncate">
-                          Lugares Famosos
-                        </span>
-                        <span className="block text-[9px] font-bold opacity-75 truncate">
-                          Monumentos
-                        </span>
-                      </span>
-                    </button>
-                  </div>
-
-                  {useInfinite && (
-                    <div className="mt-1 rounded-xl bg-slate-950/65 border border-white/[0.08] overflow-hidden">
-                      <GeoOptionSwitchRow
-                        icon={
-                          <Footprints
-                            size={16}
-                            className={allowStreetWalk ? 'text-emerald-300' : 'text-slate-500'}
-                          />
-                        }
-                        iconContainerClass={
-                          allowStreetWalk
-                            ? 'bg-emerald-500/18 border-emerald-400/40'
-                            : 'bg-slate-950/70 border-white/10'
-                        }
-                        title="Andar no 360°"
-                        description={
-                          allowStreetWalk
-                            ? 'Caminhada ilimitada e instantânea pelas ruas'
-                            : 'Modo Fixo (No Move) — gire sem sair do lugar'
-                        }
-                        checked={allowStreetWalk}
-                        onColorClass="bg-emerald-400"
-                        onChange={setAllowStreetWalk}
-                      />
+                      <h3 className="text-xs font-black uppercase tracking-wider text-slate-200">
+                        Configuração da Partida
+                      </h3>
                     </div>
-                  )}
-                </div>
-              )}
-
-              {/* Ritmo da Partida (Rodadas + Tempo) */}
-              <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Ritmo da Partida
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-black text-emerald-200 tabular-nums">
-                    Máx. {formatPts(matchMaxPossible)} pts
-                  </span>
-                </div>
-
-                {/* Rodadas */}
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-300 inline-flex items-center gap-1.5">
-                    <Layers size={12} className="text-cyan-300" /> Rodadas
+                    <p className="text-[11px] text-slate-400 font-medium pl-7">
+                      Escolha visão, dificuldade, rodadas, tempo, poderes e efeitos da partida.
+                    </p>
                   </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Quantidade de rodadas"
-                    className="grid grid-cols-4 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
-                  >
-                    {[3, 5, 8, 10].map(n => {
-                      const active = roundCount === n
-                      return (
-                        <button
-                          key={n}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => setRoundCount(n)}
-                          className={`py-2 min-h-[38px] rounded-lg text-xs font-black tabular-nums transition cursor-pointer ${
-                            active
-                              ? 'bg-cyan-500/25 border border-cyan-400/55 text-white shadow'
-                              : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          {n}
-                        </button>
-                      )
-                    })}
+                  <SlidersHorizontal size={15} className="text-cyan-300/80 shrink-0 mt-0.5" aria-hidden="true" />
+                </div>
+
+                {/* Modo de Visão */}
+                {infiniteEnabled && (
+                  <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-2.5">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Modo de Visão
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label="Modo de visão da expedição"
+                      className="grid grid-cols-2 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={useInfinite}
+                        onClick={() => setUseInfinite(true)}
+                        className={`relative z-10 px-2.5 py-2.5 min-h-[46px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
+                          useInfinite ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {useInfinite && (
+                          <motion.span
+                            layoutId="geo-solo-engine-pill"
+                            transition={motionSpring}
+                            aria-hidden="true"
+                            className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-cyan-500/35 to-emerald-500/30 border border-cyan-400/60 shadow-[0_0_20px_rgba(34,211,238,0.2)]"
+                          />
+                        )}
+                        <Orbit
+                          size={17}
+                          className={useInfinite ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-[11px] sm:text-xs font-black truncate">
+                            Street View 360°
+                          </span>
+                          <span className="block text-[9.5px] font-bold opacity-75 truncate">
+                            Ruas reais
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={!useInfinite}
+                        onClick={() => setUseInfinite(false)}
+                        className={`relative z-10 px-2.5 py-2.5 min-h-[46px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
+                          !useInfinite ? 'text-amber-50' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {!useInfinite && (
+                          <motion.span
+                            layoutId="geo-solo-engine-pill"
+                            transition={motionSpring}
+                            aria-hidden="true"
+                            className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-amber-500/35 to-orange-500/25 border border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.2)]"
+                          />
+                        )}
+                        <Landmark
+                          size={17}
+                          className={!useInfinite ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-[11px] sm:text-xs font-black truncate">
+                            Lugares Famosos
+                          </span>
+                          <span className="block text-[9.5px] font-bold opacity-75 truncate">
+                            Monumentos
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+
+                    {useInfinite && (
+                      <div className="mt-1 rounded-xl bg-slate-950/65 border border-white/[0.08] overflow-hidden">
+                        <GeoOptionSwitchRow
+                          icon={
+                            <Footprints
+                              size={16}
+                              className={allowStreetWalk ? 'text-emerald-300' : 'text-slate-500'}
+                            />
+                          }
+                          iconContainerClass={
+                            allowStreetWalk
+                              ? 'bg-emerald-500/18 border-emerald-400/40'
+                              : 'bg-slate-950/70 border-white/10'
+                          }
+                          title="Andar no 360°"
+                          description={
+                            allowStreetWalk
+                              ? 'Caminhada livre pelas ruas em 360°'
+                              : 'Modo Fixo (No Move) — gire sem sair do lugar'
+                          }
+                          checked={allowStreetWalk}
+                          onColorClass="bg-emerald-400"
+                          onChange={setAllowStreetWalk}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Dificuldade dos Locais */}
+                <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5">
+                  <GeoDifficultySelector
+                    value={difficulty}
+                    onChange={setDifficulty}
+                  />
+                </div>
+
+                {/* Ritmo da Partida (Rodadas + Tempo) */}
+                <div className="rounded-2xl bg-gradient-to-b from-slate-900/80 to-slate-950/85 border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Ritmo da Partida
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-black text-emerald-200 tabular-nums">
+                      Máx. {formatPts(matchMaxPossible)} pts
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1.5 min-w-0">
+                      <label
+                        htmlFor={roundSelectId}
+                        className="text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 max-w-full"
+                      >
+                        <span className="w-5 h-5 rounded-md bg-cyan-500/15 border border-cyan-400/25 inline-flex items-center justify-center shrink-0">
+                          <Layers size={12} className="text-cyan-300 shrink-0" aria-hidden="true" />
+                        </span>
+                        <span className="truncate">Rodadas</span>
+                      </label>
+                      <select
+                        id={roundSelectId}
+                        name="roundCount"
+                        value={roundCount}
+                        onChange={e => {
+                          playSfx.click()
+                          setRoundCount(Number(e.target.value))
+                        }}
+                        className="geo-modern-select geo-modern-select--cyan"
+                      >
+                        {[3, 5, 8, 10].map(n => (
+                          <option key={n} value={n} data-tag={SOLO_ROUND_PACE_TAGS[n]}>
+                            {n} rodadas
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5 min-w-0">
+                      <label
+                        htmlFor={durationSelectId}
+                        className="text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 max-w-full"
+                      >
+                        <span className="w-5 h-5 rounded-md bg-sky-500/15 border border-sky-400/25 inline-flex items-center justify-center shrink-0">
+                          <Timer size={12} className="text-sky-300 shrink-0" aria-hidden="true" />
+                        </span>
+                        <span className="truncate">Tempo por rodada</span>
+                      </label>
+                      <select
+                        id={durationSelectId}
+                        name="roundDurationSec"
+                        value={roundDurationSec}
+                        onChange={e => {
+                          playSfx.click()
+                          setRoundDurationSec(Number(e.target.value))
+                        }}
+                        className="geo-modern-select geo-modern-select--sky"
+                      >
+                        {[30, 45, 60, 90, 120].map(s => (
+                          <option key={s} value={s} data-tag={SOLO_DURATION_PACE_TAGS[s]}>
+                            {formatDurationLabel(s)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </div>
 
-                {/* Tempo por rodada */}
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-300 inline-flex items-center gap-1.5">
-                    <Timer size={12} className="text-sky-300" /> Tempo por rodada
-                  </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Tempo por rodada"
-                    className="grid grid-cols-5 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
-                  >
-                    {[30, 45, 60, 90, 120].map(s => {
-                      const active = roundDurationSec === s
-                      return (
-                        <button
-                          key={s}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => setRoundDurationSec(s)}
-                          className={`py-2 min-h-[38px] rounded-lg text-[11px] font-black tabular-nums transition cursor-pointer ${
-                            active
-                              ? 'bg-cyan-500/25 border border-cyan-400/55 text-white shadow'
-                              : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          {formatDurationLabel(s)}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
+                {/* Poderes & Efeitos de Partida */}
+                {powersAvailable || eventsAvailable ? (
+                  <div className="rounded-2xl bg-slate-900/70 border border-white/10 overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-white/[0.06]">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Poderes & Efeitos de Partida
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-500">
+                        Opcional · OFF por padrão
+                      </span>
+                    </div>
 
-              {/* Poderes & Efeitos de Arena */}
-              {(powersAvailable || eventsAvailable) && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between px-0.5">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Poderes & Efeitos de Arena
-                  </span>
-                  <span className="text-[10px] font-bold text-slate-500">
-                    Opcional · Desativado por padrão
-                  </span>
-                </div>
-
-                <div className="rounded-2xl bg-slate-900/75 border border-white/10 divide-y divide-white/[0.08] overflow-hidden">
+                    <div className="divide-y divide-white/[0.08]">
                   {/* ROW 1: Poderes Especiais */}
                   {powersAvailable && (
                   <div>
@@ -1974,7 +2178,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                         </div>
 
                         {/* Individual Arena Events Grid */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto geo-solo-scroll pr-0.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto geo-solo-scroll pr-0.5">
                           {schoolEventPool.map(evId => {
                             const def = GEOGUESS_EVENTS[evId]
                             if (!def) return null
@@ -2019,122 +2223,324 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                     )}
                   </div>
                   )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-slate-900/60 border border-white/10 px-3.5 py-3 flex items-center gap-2.5 text-xs text-slate-300">
+                    <Sparkles size={15} className="text-cyan-300 shrink-0" aria-hidden="true" />
+                    <span>
+                      Os poderes e efeitos de arena estão desativados pela escola — esta partida será no <strong className="text-white">modo puro</strong>!
+                    </span>
+                  </div>
+                )}
+              </motion.section>
+            )}
+
+            {/* STEP 3: RESUMO TOTAL */}
+            {step === 3 && (
+              <motion.section
+                key="wizard-step-3"
+                aria-label="Passo 3: Resumo total da partida"
+                initial={prefersReducedMotion ? false : { opacity: 0, x: 12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -12 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-4"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums">
+                      3
+                    </span>
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-200">
+                      Revisão Final
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-slate-400 font-medium pl-7">
+                    Confira destino, configurações e extras antes de iniciar.
+                  </p>
                 </div>
-              </div>
-              )}
-            </div>
-          </section>
+
+                {/* Resumo Total da Partida */}
+                <section
+                  aria-label="Resumo total da partida"
+                  className="rounded-2xl bg-gradient-to-br from-cyan-500/[0.10] via-slate-900/90 to-emerald-500/[0.08] border border-cyan-400/30 p-4 space-y-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Trophy size={14} className="text-amber-300 shrink-0" aria-hidden="true" />
+                      <h4 className="text-xs font-black uppercase tracking-wider text-white truncate">
+                        Resumo da Partida
+                      </h4>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/18 border border-emerald-400/35 text-[10px] font-black text-emerald-200 tabular-nums shrink-0">
+                      Máx. {formatPts(matchMaxPossible)} pts
+                    </span>
+                  </div>
+
+                  {/* Destino escolhido */}
+                  <div className="rounded-xl bg-slate-950/65 border border-white/[0.09] p-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-11 h-11 rounded-xl bg-white/[0.06] border border-white/12 flex items-center justify-center text-2xl shrink-0"
+                        aria-hidden="true"
+                      >
+                        {selectedBadgeIcon}
+                      </span>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm font-black text-white truncate">
+                            {selectedScope.label}
+                          </span>
+                          <MedalBadge record={selectedRecord} compact />
+                        </div>
+                        <div className="text-[10.5px] font-semibold text-slate-400 truncate tabular-nums">
+                          {selectedSubMeta ? `${selectedSubMeta} · ` : ''}
+                          Recorde: {formatPts(selectedRecord?.bestScore || 0)} pts
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleStepChange(1)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[10.5px] font-black text-cyan-200 transition cursor-pointer shrink-0"
+                    >
+                      Alterar
+                    </button>
+                  </div>
+
+                  {/* Grade 2x2 de configurações */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Configurações escolhidas
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleStepChange(2)}
+                        className="text-[10.5px] font-black text-cyan-300 hover:text-cyan-200 transition cursor-pointer"
+                      >
+                        Editar
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2 min-w-0">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Visão
+                        </div>
+                        <div className="text-xs font-black text-white truncate mt-0.5">
+                          {infiniteEnabled && useInfinite ? 'Street View 360°' : 'Lugares Famosos'}
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-400 truncate">
+                          {infiniteEnabled && useInfinite
+                            ? allowStreetWalk
+                              ? 'Andar livre'
+                              : 'Modo fixo'
+                            : 'Monumentos'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2 min-w-0">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Dificuldade
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                          <GeoDifficultyBadge difficulty={difficulty} compact />
+                          <span className="text-[10px] font-black text-slate-300 tabular-nums">
+                            {diffMultLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2 min-w-0">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Rodadas e Tempo
+                        </div>
+                        <div className="text-xs font-black text-white tabular-nums mt-0.5 truncate">
+                          {roundCount} rodadas
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-400 tabular-nums truncate">
+                          {formatDurationLabel(roundDurationSec)} por rodada
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2 min-w-0">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Extras
+                        </div>
+                        <div className="text-[11px] font-black text-white tabular-nums mt-0.5 truncate">
+                          ⚡{' '}
+                          {powersAvailable
+                            ? powersEnabled
+                              ? `${activePowersCount} poderes`
+                              : 'OFF'
+                            : 'OFF'}
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-400 tabular-nums truncate">
+                          ✨{' '}
+                          {eventsAvailable
+                            ? eventsEnabled
+                              ? `${activeEventsCount} eventos`
+                              : 'Arena OFF'
+                            : 'Arena OFF'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Faixa discreta de metas em 1 linha */}
+                  <div className="space-y-1.5">
+                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 px-0.5 tabular-nums">
+                      Metas de medalhas (%) • {roundCount} rod.
+                    </div>
+                    <ul className="grid grid-cols-4 gap-1.5">
+                      {GEO_MEDAL_TIERS.map(m => {
+                        const requiredPts = Math.ceil((matchMaxPossible * m.minPct) / 100)
+                        const achieved =
+                          selectedRecord &&
+                          GEO_MEDAL_ORDER[selectedRecord.medal] >= GEO_MEDAL_ORDER[m.id]
+                        return (
+                          <li
+                            key={m.id}
+                            title={`${m.label}: ≥${m.minPct}% (${formatPts(requiredPts)} pts)`}
+                            className={`relative rounded-lg border px-1.5 py-1.5 sm:px-2 text-center overflow-hidden min-w-0 ${
+                              achieved
+                                ? 'bg-white/[0.05] text-white'
+                                : 'bg-slate-950/55 border-white/[0.06] text-slate-300'
+                            }`}
+                            style={
+                              achieved
+                                ? {
+                                    borderColor: `${m.color}40`,
+                                  }
+                                : undefined
+                            }
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px]"
+                              style={{
+                                backgroundColor: m.color,
+                                opacity: achieved ? 0.7 : 0.22,
+                              }}
+                            />
+                            <div className="inline-flex items-center justify-center gap-0.5 max-w-full min-w-0">
+                              <span className="text-[11px] leading-none shrink-0" aria-hidden="true">
+                                {m.emoji}
+                              </span>
+                              <span
+                                className="text-[10px] font-bold tracking-tight truncate"
+                                style={{ color: achieved ? '#ffffff' : `${m.color}cc` }}
+                              >
+                                {m.label}
+                              </span>
+                              {achieved && (
+                                <Check
+                                  size={9}
+                                  className="text-emerald-300 shrink-0"
+                                  aria-label="Conquistada"
+                                />
+                              )}
+                            </div>
+                            <div className="text-[10.5px] sm:text-[11px] font-black text-white/95 tabular-nums leading-tight mt-0.5 truncate">
+                              ≥{m.minPct}%
+                            </div>
+                            <div className="text-[9px] font-semibold text-slate-400 tabular-nums leading-none mt-0.5 truncate">
+                              {formatPts(requiredPts)}
+                              <span className="ml-0.5 hidden sm:inline">pts</span>
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                </section>
+              </motion.section>
+            )}
+          </AnimatePresence>
         </div>
 
-        {/* Pinned Launch Footer */}
+        {/* Pinned Step-Aware Footer */}
         <footer
-          style={{ paddingBottom: 'max(0.875rem, env(safe-area-inset-bottom, 0px))' }}
-          className="relative z-10 px-4 sm:px-6 pt-3 sm:py-3.5 border-t border-white/10 bg-[#040914]/98 sm:bg-[#040914]/95 backdrop-blur-md shrink-0"
+          className="geo-modal-footer relative z-10 px-4 sm:px-6 pt-3 pb-3.5 sm:py-3.5 border-t border-white/10 bg-[#040914]/98 sm:bg-[#040914]/95 backdrop-blur-md shrink-0"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {/* Selected Destination + Live Summary Chips */}
-            <div className="flex items-center gap-3 min-w-0">
-              <span
-                className="w-10 h-10 rounded-xl sm:rounded-2xl bg-white/[0.06] border border-white/12 flex items-center justify-center text-2xl shrink-0"
-                aria-hidden="true"
-              >
-                {selectedBadgeIcon}
-              </span>
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                  <span className="text-xs sm:text-sm font-black text-white truncate">
-                    {selectedScope.label}
+          {step === 1 && (
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs font-black text-white max-w-[160px] sm:max-w-[240px]"
+                  title={selectedScope.label}
+                >
+                  <span className="text-base leading-none shrink-0" aria-hidden="true">
+                    {selectedBadgeIcon}
                   </span>
-                  {selectedRecord && selectedRecord.medal !== 'none' && (
-                    <MedalBadge record={selectedRecord} compact />
-                  )}
-                  <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 tabular-nums">
-                    <Trophy size={10} className="text-amber-300" />
-                    {formatPts(selectedRecord?.bestScore || 0)} pts
-                  </span>
-                  {selectedSubMeta && (
-                    <span className="hidden xl:inline text-[10px] font-bold text-slate-500">
-                      • {selectedSubMeta}
-                    </span>
-                  )}
-                </div>
-
-                {/* Config Chips (tap on mobile to jump to section 2) */}
-                <div className="flex flex-wrap items-center gap-1 text-[10px] font-black tabular-nums">
-                  <button
-                    type="button"
-                    onClick={scrollToConfigOnMobile}
-                    className="lg:cursor-default inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-slate-200 cursor-pointer"
-                  >
-                    {infiniteEnabled && useInfinite
-                      ? allowStreetWalk
-                        ? '🌍 360° · Livre'
-                        : '🌍 360° · Fixo'
-                      : '🏛️ Famosos'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={scrollToConfigOnMobile}
-                    className="lg:cursor-default inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-slate-200 cursor-pointer"
-                  >
-                    {roundCount} rod. · {formatDurationLabel(roundDurationSec)}
-                  </button>
-                  {powersAvailable && (
-                  <button
-                    type="button"
-                    onClick={scrollToConfigOnMobile}
-                    className={cn(
-                      'lg:cursor-default inline-flex items-center gap-1 px-2 py-0.5 rounded-full border cursor-pointer',
-                      powersEnabled && powersAvailable
-                        ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
-                        : 'bg-white/[0.04] border-white/10 text-slate-400'
-                    )}
-                  >
-                    ⚡ Poderes {powersEnabled && powersAvailable ? 'ON' : 'OFF'}
-                  </button>
-                  )}
-                  {eventsAvailable && (
-                  <button
-                    type="button"
-                    onClick={scrollToConfigOnMobile}
-                    className={cn(
-                      'lg:cursor-default inline-flex items-center gap-1 px-2 py-0.5 rounded-full border cursor-pointer',
-                      eventsEnabled && eventsAvailable
-                        ? 'bg-violet-500/15 border-violet-400/40 text-violet-200'
-                        : 'bg-white/[0.04] border-white/10 text-slate-400'
-                    )}
-                  >
-                    ✨ Arena {eventsEnabled && eventsAvailable ? 'ON' : 'OFF'}
-                  </button>
-                  )}
-                </div>
+                  <span className="truncate">{selectedScope.label}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="hidden sm:inline-flex px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-bold text-slate-300 hover:text-white transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
               </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2 shrink-0 w-full sm:w-auto">
               <button
                 type="button"
-                onClick={onClose}
-                className="hidden sm:inline-flex px-4 py-2.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 text-xs font-bold text-slate-200 transition cursor-pointer"
+                onClick={() => handleStepChange(2)}
+                className="min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
               >
-                Cancelar
+                <span>Próximo: Configurar</span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="flex items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleStepChange(1)}
+                className="min-h-[46px] px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs sm:text-sm font-black text-slate-200 hover:text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>Voltar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStepChange(3)}
+                className="flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+              >
+                <span>Próximo: Resumo</span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="flex items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleStepChange(2)}
+                className="min-h-[46px] px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs sm:text-sm font-black text-slate-200 hover:text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>Voltar</span>
               </button>
               <button
                 type="button"
                 disabled={launching}
                 onClick={handleLaunch}
-                className="play-power-sheen w-full sm:w-auto min-h-[46px] sm:min-h-0 px-6 py-3 sm:py-2.5 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(34,211,238,0.32)] transition cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                className="play-power-sheen flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-7 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(34,211,238,0.32)] transition cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
               >
                 {launching ? (
-                  <Loader2 size={16} className="animate-spin" />
+                  <Loader2 size={16} className="animate-spin" aria-hidden="true" />
                 ) : (
-                  <Play size={16} fill="currentColor" />
+                  <Play size={16} fill="currentColor" aria-hidden="true" />
                 )}
-                Iniciar Expedição Solo
+                <span>Iniciar Expedição Solo</span>
               </button>
             </div>
-          </div>
+          )}
         </footer>
       </div>
     </dialog>

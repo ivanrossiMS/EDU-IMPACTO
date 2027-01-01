@@ -25,6 +25,7 @@ import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import type { CrateApiPayload } from '@/components/impacto-play/RewardCrateModal'
 import { GeoInteractiveMap } from '@/components/impacto-play/geoguess/GeoInteractiveMap'
 import { formatDistanceKm } from '@/lib/impacto-play/geoguess/scoring'
+import { GEO_MEDAL_TIERS, computeSoloMedalPct } from '@/lib/impacto-play/geoguess/scopes'
 import { geoSfx } from '@/lib/impacto-play/geoguess/soundEngine'
 import { CRATE_TIER_META, RARITY_META, type CrateTier } from '@/lib/impacto-play/rewardCrate'
 import { cn } from '@/lib/utils'
@@ -209,7 +210,7 @@ function computeExplorerArchetype(
       subtitle: 'Reconhece qualquer bandeira, língua ou paisagem!',
     }
   }
-  if (pct >= 72) {
+  if (pct >= 60) {
     return {
       emoji: '⚡',
       title: 'Olhar de Águia',
@@ -223,12 +224,11 @@ function computeExplorerArchetype(
   }
 }
 
-const MILESTONES = [
-  { pct: 50, emoji: '🥉', label: 'Bronze' },
-  { pct: 72, emoji: '🥈', label: 'Prata' },
-  { pct: 88, emoji: '🥇', label: 'Ouro' },
-  { pct: 96, emoji: '💎', label: 'Platina' },
-]
+const MILESTONES = GEO_MEDAL_TIERS.map(t => ({
+  pct: t.minPct,
+  emoji: t.emoji,
+  label: t.label,
+}))
 
 function formatDuration(sec?: number): string {
   const s = Math.max(0, Math.round(sec || 0))
@@ -250,9 +250,9 @@ function getDistanceVibe(km: number): string {
 function computeStars(totalScore: number, pct: number): number {
   if (totalScore <= 0) return 0
   if (pct >= 96) return 5
-  if (pct >= 82) return 4
-  if (pct >= 62) return 3
-  if (pct >= 35) return 2
+  if (pct >= 80) return 4
+  if (pct >= 60) return 3
+  if (pct >= 40) return 2
   return 1
 }
 
@@ -260,17 +260,19 @@ function computeNextGoalText(totalScore: number, maxScore: number, pct: number, 
   if (totalScore <= 0 && (roundsCount ?? 0) === 0) {
     return 'Jogue uma partida completa para desbloquear medalhas!'
   }
-  if (pct >= 96) return '💎 Topo absoluto! Você atingiu a maestria Platina!'
+  const exactPct = (Math.max(0, totalScore) / Math.max(1, maxScore)) * 100
+  if (exactPct >= 96) return '💎 Topo absoluto! Você atingiu a maestria Platina!'
   const target =
-    pct >= 88
+    exactPct >= 80
       ? { label: 'Platina 💎', pct: 96 }
-      : pct >= 72
-        ? { label: 'Ouro 🥇', pct: 88 }
-        : pct >= 50
-          ? { label: 'Prata 🥈', pct: 72 }
-          : { label: 'Bronze 🥉', pct: 50 }
+      : exactPct >= 60
+        ? { label: 'Ouro 🥇', pct: 80 }
+        : exactPct >= 40
+          ? { label: 'Prata 🥈', pct: 60 }
+          : { label: 'Bronze 🥉', pct: 40 }
   const neededScore = Math.max(1, Math.ceil((target.pct / 100) * maxScore) - totalScore)
-  return `Faltam ${neededScore.toLocaleString('pt-BR')} pts para ${target.label}`
+  const pctGap = Math.max(1, target.pct - pct)
+  return `Faltam +${pctGap}% (${neededScore.toLocaleString('pt-BR')} pts) para ${target.label}`
 }
 
 function resolveCeremonyTheme(params: {
@@ -286,6 +288,7 @@ function resolveCeremonyTheme(params: {
   const { isSolo, isWinner, rank, pct, totalScore, maxScore, soloMedal, roundsCount } = params
 
   const effectiveWinner = Boolean(isWinner) && totalScore > 0
+  const exactPct = (Math.max(0, totalScore) / Math.max(1, maxScore)) * 100
   const stars = computeStars(totalScore, pct)
   const nextGoalText = computeNextGoalText(totalScore, maxScore, pct, roundsCount)
 
@@ -318,13 +321,13 @@ function resolveCeremonyTheme(params: {
       ? soloMedal
       : !isSolo && effectiveWinner
         ? 'gold'
-        : pct >= 96
+        : exactPct >= 96
           ? 'platinum'
-          : pct >= 88
+          : exactPct >= 80
             ? 'gold'
-            : pct >= 72
+            : exactPct >= 60
               ? 'silver'
-              : pct >= 50
+              : exactPct >= 40
                 ? 'bronze'
                 : 'explorer'
 
@@ -357,10 +360,10 @@ function resolveCeremonyTheme(params: {
       tierId: 'gold',
       emoji: isSolo ? '🥇' : '👑',
       badgeLabel: isSolo ? 'Medalha de Ouro' : effectiveWinner ? 'Campeão da Expedição!' : 'Medalha de Ouro',
-      headline: effectiveWinner && !isSolo ? (pct >= 72 ? 'CAMPEÃO SUPREMO!' : 'CAMPEÃO DA EXPEDIÇÃO!') : 'EXPEDIÇÃO DOURADA!',
+      headline: effectiveWinner && !isSolo ? (pct >= 60 ? 'CAMPEÃO SUPREMO!' : 'CAMPEÃO DA EXPEDIÇÃO!') : 'EXPEDIÇÃO DOURADA!',
       funSubline:
         effectiveWinner && !isSolo
-          ? pct >= 72
+          ? pct >= 60
             ? 'Navegação impecável! Você dominou o globo com estilo.'
             : 'Vitória garantida na arena! Melhore sua precisão para alcançar Ouro e Platina!'
           : 'Navegação impecável! Você dominou o globo com estilo.',
@@ -552,7 +555,8 @@ export const GeoPodiumCeremony: React.FC<GeoPodiumCeremonyProps> = ({
     ? podiumList[0]
     : null
   const maxScore = Number(summary.maxPossibleScore || 0) || Math.max(5000, displayRoundsCount * 5000 || 25000)
-  const pct = Math.min(100, Math.round((totalScore / Math.max(1, maxScore)) * 100))
+  const pct = computeSoloMedalPct(totalScore, maxScore)
+  const exactPct = (Math.max(0, totalScore) / Math.max(1, maxScore)) * 100
 
   const archetype = useMemo(
     () => computeExplorerArchetype(summary, pct, displayRoundsCount),
@@ -1535,7 +1539,7 @@ export const GeoPodiumCeremony: React.FC<GeoPodiumCeremonyProps> = ({
 
             <div className="relative h-3.5 sm:h-4 text-[9px] sm:text-[10px] font-bold text-slate-400">
               {MILESTONES.map(ms => {
-                const reached = pct >= ms.pct
+                const reached = exactPct >= ms.pct
                 return (
                   <span
                     key={ms.pct}

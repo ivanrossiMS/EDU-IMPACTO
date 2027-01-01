@@ -58,7 +58,7 @@ const CATEGORY_LABEL_MAP: Record<string, { label: string; badgeClass: string }> 
   ranking: { label: 'Ranking', badgeClass: 'text-yellow-300 bg-yellow-500/15 border-yellow-400/30' },
   geral: { label: 'Geral', badgeClass: 'text-sky-300 bg-sky-500/15 border-sky-400/30' },
   snake: { label: 'IMPACTO Snake', badgeClass: 'text-emerald-300 bg-emerald-500/18 border-emerald-400/40' },
-  geoguess: { label: 'Geo', badgeClass: 'text-sky-300 bg-sky-500/18 border-sky-400/40' },
+  geoguess: { label: 'Impacto Geo', badgeClass: 'text-sky-300 bg-sky-500/18 border-sky-400/40' },
   cross_game: { label: 'Multi-Jogos', badgeClass: 'text-indigo-300 bg-indigo-500/18 border-indigo-400/40' },
   supremo: { label: 'Supremo', badgeClass: 'text-amber-200 bg-amber-500/20 border-amber-400/45' },
 }
@@ -103,7 +103,9 @@ function MissoesInner() {
     rawGameParam === 'geoguess' ||
     rawGameParam === 'global'
       ? rawGameParam
-      : 'all'
+      : rawGameParam === 'geo'
+        ? 'geoguess'
+        : 'all'
   const searchInputId = useId()
 
   const [missions, setMissions] = useState<any[]>([])
@@ -127,6 +129,8 @@ function MissoesInner() {
     const g = searchParams?.get('game')
     if (g === 'quiz' || g === 'snake' || g === 'geoguess' || g === 'global') {
       setGameFilter(g)
+    } else if (g === 'geo') {
+      setGameFilter('geoguess')
     }
   }, [searchParams])
 
@@ -623,12 +627,13 @@ function MissoesInner() {
         <div
           role="tablist"
           aria-label="Seções de Missões e Conquistas"
-          className="relative z-10 inline-flex w-full sm:w-auto p-1 rounded-2xl bg-slate-950/80 border border-white/12 gap-1"
+          className="relative z-10 flex sm:inline-flex w-full sm:w-auto p-1 rounded-2xl bg-slate-950/85 border border-white/12 shadow-inner gap-1"
         >
           {[
             {
               id: 'missoes' as MainTab,
               label: 'Missões',
+              shortLabel: 'Missões',
               icon: Target,
               badge:
                 claimableMissions.length > 0
@@ -639,6 +644,7 @@ function MissoesInner() {
             {
               id: 'conquistas' as MainTab,
               label: 'Mural de Conquistas',
+              shortLabel: 'Conquistas',
               icon: Trophy,
               badge: `${unlockedList.length}/${scopedAchievements.length}`,
               badgeHighlight: false,
@@ -663,30 +669,37 @@ function MissoesInner() {
                   setActiveTab(tab.id)
                 }}
                 className={cn(
-                  'play-arena-tab relative flex-1 sm:flex-initial px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 transition-colors cursor-pointer',
-                  selected ? 'text-white' : 'text-slate-300 hover:text-white'
+                  'play-arena-tab relative flex-auto sm:flex-initial min-w-0 px-2.5 sm:px-5 py-2.5 rounded-[12px] text-xs sm:text-sm font-black inline-flex items-center justify-center gap-1.5 sm:gap-2 overflow-hidden transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300',
+                  selected ? 'text-white' : 'text-slate-300 hover:text-white hover:bg-white/[0.04]'
                 )}
               >
                 {selected && !reducedMotion && (
                   <motion.span
                     layoutId="missoes-main-tab-pill"
                     transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                    className="absolute inset-0 rounded-xl bg-gradient-to-r from-violet-600/80 via-indigo-600/80 to-cyan-600/70 border border-white/20 shadow-lg -z-0"
+                    className="absolute inset-0 rounded-[12px] bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500/90 border border-white/25 shadow-[0_6px_20px_-6px_rgba(99,102,241,0.75),inset_0_1px_0_rgba(255,255,255,0.28)] -z-0"
                   />
                 )}
                 {selected && reducedMotion && (
-                  <span className="absolute inset-0 rounded-xl bg-gradient-to-r from-violet-600/80 to-cyan-600/70 border border-white/20 -z-0" />
+                  <span className="absolute inset-0 rounded-[12px] bg-gradient-to-r from-violet-600 via-indigo-600 to-cyan-500/90 border border-white/25 shadow-[0_6px_20px_-6px_rgba(99,102,241,0.75),inset_0_1px_0_rgba(255,255,255,0.28)] -z-0" />
                 )}
-                <Icon size={16} className="relative z-10 shrink-0" aria-hidden="true" />
-                <span className="relative z-10 whitespace-nowrap">{tab.label}</span>
+                <Icon
+                  size={15}
+                  className={cn('relative z-10 shrink-0', selected ? 'text-white' : 'text-slate-400')}
+                  aria-hidden="true"
+                />
+                <span className="relative z-10 whitespace-nowrap truncate">
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </span>
                 <span
                   className={cn(
-                    'relative z-10 px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums whitespace-nowrap',
+                    'relative z-10 shrink-0 px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums whitespace-nowrap border',
                     tab.badgeHighlight
-                      ? 'bg-emerald-400 text-slate-950'
+                      ? 'bg-emerald-400 text-slate-950 border-emerald-200/70'
                       : selected
-                        ? 'bg-white/20 text-white'
-                        : 'bg-white/10 text-slate-300'
+                        ? 'bg-slate-950/30 text-white border-white/20'
+                        : 'bg-white/8 text-slate-300 border-white/10'
                   )}
                 >
                   {tab.badge}
@@ -736,33 +749,52 @@ function MissoesInner() {
               <span className="text-[11px] font-semibold text-slate-400">
                 Rotação ativa • {dailyActiveCount} diárias hoje • {weeklyActiveCount} semanais
               </span>
-              <div className="flex flex-wrap items-center gap-1 bg-slate-950/85 p-1 rounded-xl border border-white/12">
-                {(
-                  [
-                    { id: 'all' as ScopeGameFilter, label: 'Todos' },
-                    { id: 'quiz' as ScopeGameFilter, label: '⚡ Quiz' },
-                    { id: 'snake' as ScopeGameFilter, label: '🐍 Snake' },
-                    { id: 'geoguess' as ScopeGameFilter, label: '🌍 Geo' },
-                    { id: 'global' as ScopeGameFilter, label: '🌟 Multi' },
-                  ] as const
-                ).map(g => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => {
-                      playSfx.click()
-                      setGameFilter(g.id)
-                    }}
-                    className={cn(
-                      'px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer',
-                      gameFilter === g.id
-                        ? 'bg-cyan-400 text-slate-950 shadow'
-                        : 'text-slate-300 hover:text-white'
-                    )}
-                  >
-                    {g.label}
-                  </button>
-                ))}
+              <div
+                role="group"
+                aria-label="Filtrar missões por jogo"
+                className="w-full sm:w-auto max-w-full bg-slate-950/85 p-1 rounded-full border border-white/12 shadow-inner"
+              >
+                <div className="play-pills-scroller flex flex-nowrap items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar snap-x snap-proximity rounded-full">
+                  {(
+                    [
+                      { id: 'all' as ScopeGameFilter, icon: '', label: 'Todos', fullLabel: 'Todos os Jogos', title: 'Todos os Jogos' },
+                      { id: 'quiz' as ScopeGameFilter, icon: '⚡', label: 'Quiz', fullLabel: 'Impacto Quiz', title: '⚡ Impacto Quiz' },
+                      { id: 'snake' as ScopeGameFilter, icon: '🐍', label: 'Snake', fullLabel: 'IMPACTO Snake', title: '🐍 IMPACTO Snake' },
+                      { id: 'geoguess' as ScopeGameFilter, icon: '🌍', label: 'Geo', fullLabel: 'Impacto Geo', title: '🌍 Impacto Geo' },
+                      { id: 'global' as ScopeGameFilter, icon: '🌟', label: 'Multi', fullLabel: 'Multi & Geral', title: '🌟 Multi & Geral' },
+                    ] as const
+                  ).map(g => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      aria-pressed={gameFilter === g.id}
+                      aria-label={g.fullLabel}
+                      title={g.title}
+                      onClick={e => {
+                        playSfx.click()
+                        setGameFilter(g.id)
+                        e.currentTarget.scrollIntoView({
+                          behavior: reducedMotion ? 'auto' : 'smooth',
+                          block: 'nearest',
+                          inline: 'nearest',
+                        })
+                      }}
+                      className={cn(
+                        'shrink-0 flex-1 sm:flex-initial snap-start inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-full border text-[11px] font-black leading-none transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300',
+                        gameFilter === g.id
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-200/80 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
+                          : 'border-transparent text-slate-300 hover:text-white hover:bg-white/6'
+                      )}
+                    >
+                      {g.icon && (
+                        <span aria-hidden="true" className="text-[11px] leading-none shrink-0">
+                          {g.icon}
+                        </span>
+                      )}
+                      <span>{g.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -876,7 +908,7 @@ function MissoesInner() {
                   onClick={switchToConquistas}
                   className="px-3.5 py-2 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/40 text-amber-200 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <span>Explorar Mural ({unlockedList.length}/{achievements.length})</span>
+                  <span>Explorar Mural ({unlockedList.length}/{scopedAchievements.length})</span>
                   <ArrowRight size={13} aria-hidden="true" />
                 </button>
               </div>
@@ -997,34 +1029,55 @@ function MissoesInner() {
 
             {/* Game Scope Filter + Overall Progress Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-1 bg-slate-950/85 p-1 rounded-xl border border-white/12">
-                {(
-                  [
-                    { id: 'all' as ScopeGameFilter, label: 'Todos os Jogos' },
-                    { id: 'quiz' as ScopeGameFilter, label: '⚡ Impacto Quiz' },
-                    { id: 'snake' as ScopeGameFilter, label: '🐍 IMPACTO Snake' },
-                    { id: 'global' as ScopeGameFilter, label: '🌟 Multi & Geral' },
-                  ] as const
-                ).map(g => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => {
-                      playSfx.click()
-                      setGameFilter(g.id)
-                    }}
-                    className={cn(
-                      'px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer whitespace-nowrap',
-                      gameFilter === g.id
-                        ? 'bg-cyan-400 text-slate-950 shadow'
-                        : 'text-slate-300 hover:text-white'
-                    )}
-                  >
-                    {g.label}
-                  </button>
-                ))}
+              <div
+                role="group"
+                aria-label="Filtrar conquistas por jogo"
+                className="w-full sm:w-auto max-w-full bg-slate-950/85 p-1 rounded-full border border-white/12 shadow-inner"
+              >
+                <div className="play-pills-scroller flex flex-nowrap items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar snap-x snap-proximity rounded-full">
+                  {(
+                    [
+                      { id: 'all' as ScopeGameFilter, icon: '', shortLabel: 'Todos', fullLabel: 'Todos os Jogos', title: 'Todos os Jogos' },
+                      { id: 'quiz' as ScopeGameFilter, icon: '⚡', shortLabel: 'Quiz', fullLabel: 'Impacto Quiz', title: '⚡ Impacto Quiz' },
+                      { id: 'snake' as ScopeGameFilter, icon: '🐍', shortLabel: 'Snake', fullLabel: 'IMPACTO Snake', title: '🐍 IMPACTO Snake' },
+                      { id: 'geoguess' as ScopeGameFilter, icon: '🌍', shortLabel: 'Geo', fullLabel: 'Impacto Geo', title: '🌍 Impacto Geo' },
+                      { id: 'global' as ScopeGameFilter, icon: '🌟', shortLabel: 'Multi', fullLabel: 'Multi & Geral', title: '🌟 Multi & Geral' },
+                    ] as const
+                  ).map(g => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      aria-pressed={gameFilter === g.id}
+                      aria-label={g.fullLabel}
+                      title={g.title}
+                      onClick={e => {
+                        playSfx.click()
+                        setGameFilter(g.id)
+                        e.currentTarget.scrollIntoView({
+                          behavior: reducedMotion ? 'auto' : 'smooth',
+                          block: 'nearest',
+                          inline: 'nearest',
+                        })
+                      }}
+                      className={cn(
+                        'shrink-0 flex-1 sm:flex-initial snap-start inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-full border text-[11px] font-black leading-none transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-300',
+                        gameFilter === g.id
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-200/80 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
+                          : 'border-transparent text-slate-300 hover:text-white hover:bg-white/6'
+                      )}
+                    >
+                      {g.icon && (
+                        <span aria-hidden="true" className="text-[11px] leading-none shrink-0">
+                          {g.icon}
+                        </span>
+                      )}
+                      <span className="xl:hidden">{g.shortLabel}</span>
+                      <span className="hidden xl:inline">{g.fullLabel}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+              <span className="text-[11px] font-semibold text-slate-400 tabular-nums shrink-0">
                 Exibindo {filteredAchievements.length} troféu(s)
               </span>
             </div>

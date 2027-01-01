@@ -156,6 +156,7 @@ export interface RankingResponse {
     totalWins: number
     quizWins: number
     snakeWins: number
+    geoWins?: number
     xp: number
     level: number
     streak: number

@@ -1,24 +1,32 @@
 'use client'
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { motion, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   Clock,
   Compass,
   Flag,
+  Flame,
   Footprints,
   Globe,
+  Handshake,
   Infinity as InfinityIcon,
+  Landmark,
   Layers,
   Loader2,
   Lock,
   Orbit,
   Plus,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  Swords,
+  Ticket,
   Timer,
+  Trophy,
   Users,
   X,
   Zap,
@@ -26,6 +34,7 @@ import {
 import { apiFetch } from '@/lib/api/apiClient'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { getAvailableCountries } from '@/lib/impacto-play/geoguess/scopes'
+import { GEO_DIFFICULTY_META } from '@/lib/impacto-play/geoguess/difficultyEngine'
 import {
   ALL_GEO_CONTINENTS,
   ALL_GEOGUESS_EVENT_IDS,
@@ -40,6 +49,10 @@ import {
   type GeoSegment,
   type GeoTeamFormat,
 } from '@/lib/impacto-play/geoguess/types'
+import {
+  GeoDifficultyBadge,
+  GeoDifficultySelector,
+} from './GeoDifficultySelector'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
@@ -60,6 +73,7 @@ interface GeoCreateRoomDialogProps {
     title: string
     roundCount: number
     roundDurationSec: number
+    difficulty?: GeoDifficulty
     isPrivate: boolean
     allowBots?: boolean
     botCount?: number
@@ -85,92 +99,185 @@ interface GeoCreateRoomDialogProps {
   }) => void
 }
 
-type MobileStep = 'mode' | 'config'
+type CreateWizardStep = 1 | 2 | 3 | 4
 type ScopeTab = 'world' | 'continents' | 'country'
+
+const CREATE_WIZARD_STEPS: Array<{
+  id: CreateWizardStep
+  label: string
+  shortLabel: string
+  subtitle: string
+}> = [
+  {
+    id: 1,
+    label: 'Modo & Sala',
+    shortLabel: 'Modo',
+    subtitle: 'Passo 1 de 4 · Escolha como vocês vão jogar e quem pode entrar',
+  },
+  {
+    id: 2,
+    label: 'Mapa & Visão',
+    shortLabel: 'Mapa',
+    subtitle: 'Passo 2 de 4 · Escolha onde explorar e se será 360° ou monumentos',
+  },
+  {
+    id: 3,
+    label: 'Regras',
+    shortLabel: 'Regras',
+    subtitle: 'Passo 3 de 4 · Ajuste tempo, dificuldade e extras da partida',
+  },
+  {
+    id: 4,
+    label: 'Resumo',
+    shortLabel: 'Pronto',
+    subtitle: 'Passo 4 de 4 · Confira tudo antes de abrir o Lobby com PIN',
+  },
+]
 
 const MULTIPLAYER_CARD_MODES: Array<{
   id: GeoModeId
   label: string
+  cardTitle: string
+  infinite?: boolean
   emoji: string
+  icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>
   sub: string
   activeClass: string
+  iconIdleClass: string
   iconActiveClass: string
+  accentBarClass: string
   checkClass: string
 }> = [
   {
     id: 'duelo_geografico',
     label: 'Duelo 1×1',
+    cardTitle: 'Duelo 1×1',
     emoji: '⚔️',
-    sub: 'Quem pontuar mais vence',
-    activeClass: 'bg-rose-500/[0.12] border-rose-400/55',
-    iconActiveClass: 'bg-rose-500/20 border-rose-400/35',
+    icon: Swords,
+    sub: 'Você contra 1 colega',
+    activeClass:
+      'bg-gradient-to-br from-rose-500/[0.20] via-rose-500/[0.08] to-slate-950/70 border-rose-400/70 shadow-[0_8px_22px_rgba(244,63,94,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]',
+    iconIdleClass: 'bg-rose-500/[0.10] border-rose-400/20 text-rose-300/85',
+    iconActiveClass:
+      'bg-rose-500/25 border-rose-300/55 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.28)]',
+    accentBarClass: 'bg-rose-400',
     checkClass: 'bg-rose-400 text-slate-950',
   },
   {
     id: 'world_battle',
     label: 'Sala X×X',
+    cardTitle: 'Sala X×X',
     emoji: '🌐',
-    sub: '2×2 até 6×6 ou FFA',
-    activeClass: 'bg-violet-500/[0.13] border-violet-400/60',
-    iconActiveClass: 'bg-violet-500/20 border-violet-400/35',
+    icon: Globe,
+    sub: '2×2 até 6×6 ou Livre',
+    activeClass:
+      'bg-gradient-to-br from-violet-500/[0.22] via-violet-500/[0.09] to-slate-950/70 border-violet-400/70 shadow-[0_8px_22px_rgba(139,92,246,0.20),inset_0_1px_0_rgba(255,255,255,0.14)]',
+    iconIdleClass: 'bg-violet-500/[0.10] border-violet-400/20 text-violet-300/85',
+    iconActiveClass:
+      'bg-violet-500/25 border-violet-300/55 text-violet-200 shadow-[0_0_12px_rgba(139,92,246,0.28)]',
+    accentBarClass: 'bg-violet-400',
     checkClass: 'bg-violet-400 text-slate-950',
   },
   {
     id: 'sobrevivencia',
     label: 'Sobrevivência ∞',
+    cardTitle: 'Sobrevivência',
+    infinite: true,
     emoji: '🔥',
+    icon: Flame,
     sub: 'Eliminação até restar 1',
-    activeClass: 'bg-cyan-500/[0.12] border-cyan-400/55',
-    iconActiveClass: 'bg-cyan-500/20 border-cyan-400/35',
+    activeClass:
+      'bg-gradient-to-br from-cyan-500/[0.20] via-cyan-500/[0.08] to-slate-950/70 border-cyan-400/70 shadow-[0_8px_22px_rgba(34,211,238,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]',
+    iconIdleClass: 'bg-cyan-500/[0.10] border-cyan-400/20 text-cyan-300/85',
+    iconActiveClass:
+      'bg-cyan-500/25 border-cyan-300/55 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.28)]',
+    accentBarClass: 'bg-cyan-300',
     checkClass: 'bg-cyan-300 text-slate-950',
   },
   {
     id: 'corrida_global',
     label: 'Corrida Global ∞',
+    cardTitle: 'Corrida Global',
+    infinite: true,
     emoji: '⏱️',
-    sub: 'Pontue contra o relógio',
-    activeClass: 'bg-sky-500/[0.12] border-sky-400/55',
-    iconActiveClass: 'bg-sky-500/20 border-sky-400/35',
+    icon: Timer,
+    sub: 'Pontos contra o relógio',
+    activeClass:
+      'bg-gradient-to-br from-sky-500/[0.20] via-sky-500/[0.08] to-slate-950/70 border-sky-400/70 shadow-[0_8px_22px_rgba(56,189,248,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]',
+    iconIdleClass: 'bg-sky-500/[0.10] border-sky-400/20 text-sky-300/85',
+    iconActiveClass:
+      'bg-sky-500/25 border-sky-300/55 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.28)]',
+    accentBarClass: 'bg-sky-300',
     checkClass: 'bg-sky-300 text-slate-950',
   },
   {
     id: 'expedicao_cooperativa',
     label: 'Cooperativo',
+    cardTitle: 'Cooperativo',
     emoji: '🤝',
-    sub: 'Equipes com chat',
-    activeClass: 'bg-emerald-500/[0.12] border-emerald-400/55',
-    iconActiveClass: 'bg-emerald-500/20 border-emerald-400/35',
+    icon: Handshake,
+    sub: 'Equipes juntas com chat',
+    activeClass:
+      'bg-gradient-to-br from-emerald-500/[0.20] via-emerald-500/[0.08] to-slate-950/70 border-emerald-400/70 shadow-[0_8px_22px_rgba(16,185,129,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]',
+    iconIdleClass: 'bg-emerald-500/[0.10] border-emerald-400/20 text-emerald-300/85',
+    iconActiveClass:
+      'bg-emerald-500/25 border-emerald-300/55 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.28)]',
+    accentBarClass: 'bg-emerald-400',
     checkClass: 'bg-emerald-400 text-slate-950',
   },
   {
     id: 'interclasses',
     label: 'Interclasses',
+    cardTitle: 'Interclasses',
     emoji: '🏆',
-    sub: 'Turmas e segmentos',
-    activeClass: 'bg-amber-500/[0.12] border-amber-400/55',
-    iconActiveClass: 'bg-amber-500/20 border-amber-400/35',
+    icon: Trophy,
+    sub: 'Disputa entre turmas',
+    activeClass:
+      'bg-gradient-to-br from-amber-500/[0.20] via-amber-500/[0.08] to-slate-950/70 border-amber-400/70 shadow-[0_8px_22px_rgba(245,158,11,0.18),inset_0_1px_0_rgba(255,255,255,0.14)]',
+    iconIdleClass: 'bg-amber-500/[0.10] border-amber-400/20 text-amber-300/85',
+    iconActiveClass:
+      'bg-amber-500/25 border-amber-300/55 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.28)]',
+    accentBarClass: 'bg-amber-300',
     checkClass: 'bg-amber-300 text-slate-950',
   },
 ]
 
-const TEAM_FORMATS: Array<{ id: GeoTeamFormat; label: string; size: number | null }> = [
-  { id: '2v2', label: '2×2', size: 2 },
-  { id: '3v3', label: '3×3', size: 3 },
-  { id: '4v4', label: '4×4', size: 4 },
-  { id: '5v5', label: '5×5', size: 5 },
-  { id: '6v6', label: '6×6', size: 6 },
-  { id: 'ffa', label: 'Livre (FFA)', size: null },
+const TEAM_FORMATS: Array<{
+  id: GeoTeamFormat
+  label: string
+  subLabel: string
+  size: number | null
+}> = [
+  { id: '2v2', label: '2×2', subLabel: '4 vagas', size: 2 },
+  { id: '3v3', label: '3×3', subLabel: '6 vagas', size: 3 },
+  { id: '4v4', label: '4×4', subLabel: '8 vagas', size: 4 },
+  { id: '5v5', label: '5×5', subLabel: '10 vagas', size: 5 },
+  { id: '6v6', label: '6×6', subLabel: '12 vagas', size: 6 },
+  { id: 'ffa', label: 'Livre (FFA)', subLabel: 'Livre', size: null },
 ]
 
 const RACE_TIME_PRESETS = [120, 180, 300, 420, 600]
 const ROUND_PRESETS = [3, 5, 6, 8, 10]
 const DURATION_PRESETS = [20, 30, 40, 45, 60, 75, 90, 120]
-const SEGMENT_OPTIONS: Array<{ id: 'all' | GeoSegment; label: string }> = [
-  { id: 'all', label: 'Todos' },
-  { id: 'ef1', label: 'EF1' },
-  { id: 'ef2', label: 'EF2' },
-  { id: 'em', label: 'EM' },
-]
+
+const ROUND_PACE_TAGS: Record<number, string> = {
+  3: 'Expressa',
+  5: 'Clássica',
+  6: 'Equilibrada',
+  8: 'Longa',
+  10: 'Maratona',
+}
+
+const DURATION_PACE_TAGS: Record<number, string> = {
+  20: 'Turbo',
+  30: 'Relâmpago',
+  40: 'Ágil',
+  45: 'Padrão',
+  60: 'Tático',
+  75: 'Estratégico',
+  90: 'Calmo',
+  120: 'Relaxado',
+}
 
 let cachedSupportsDisplayTransition: boolean | undefined
 
@@ -225,7 +332,7 @@ const GeoSwitchRow: React.FC<GeoSwitchRowProps> = ({
   const descId = useId()
 
   return (
-    <div className="flex items-center justify-between gap-3 px-3.5 py-3 min-h-[58px]">
+    <div className="flex items-center justify-between gap-3 px-3.5 py-3 min-h-[60px]">
       <div
         onClick={() => {
           if (disabled) return
@@ -299,7 +406,7 @@ const GeoSwitchRow: React.FC<GeoSwitchRowProps> = ({
 
 export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   open,
-  initialMode = 'world_battle',
+  initialMode = 'duelo_geografico',
   isStaff = false,
   allowedModes,
   infiniteEnabled = true,
@@ -312,16 +419,24 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   onSubmit,
 }) => {
   const dlgRef = useRef<HTMLDialogElement | null>(null)
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null)
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const hasNavigatedStepRef = useRef(false)
   const { withPlayContext } = usePlayContextParams()
   const modeRadioName = useId()
   const roomTitleInputId = useId()
+  const roomTitleHelpId = useId()
   const inviteSearchId = useId()
+  const inviteHelpId = useId()
   const countrySearchId = useId()
   const teacherThemeId = useId()
   const raceSliderId = useId()
+  const roundSelectId = useId()
+  const durationSelectId = useId()
   const prefersReducedMotion = Boolean(useReducedMotion())
 
-  const [mobileStep, setMobileStep] = useState<MobileStep>('mode')
+  const [step, setStep] = useState<CreateWizardStep>(1)
+  const [stepDirection, setStepDirection] = useState<1 | -1>(1)
   const [mode, setMode] = useState<GeoModeId>(initialMode)
   const [title, setTitle] = useState('')
   const [roundCount, setRoundCount] = useState(5)
@@ -329,7 +444,6 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   const [totalMinutes, setTotalMinutes] = useState(3)
   const [teamFormat, setTeamFormat] = useState<GeoTeamFormat>('2v2')
   const [isPrivate, setIsPrivate] = useState(false)
-  const [segment, setSegment] = useState<'all' | GeoSegment>('all')
   const [scopeTab, setScopeTab] = useState<ScopeTab>('world')
   const [scopeCountry, setScopeCountry] = useState<string>('world')
   const [countrySearch, setCountrySearch] = useState('')
@@ -351,6 +465,7 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
 
   const [powersEnabled, setPowersEnabled] = useState(false)
   const [eventsEnabled, setEventsEnabled] = useState(false)
+  const [difficulty, setDifficulty] = useState<GeoDifficulty>('medium')
   const [useInfiniteEngine, setUseInfiniteEngine] = useState(infiniteEnabled)
   const [allowStreetWalk, setAllowStreetWalk] = useState(true)
   const [teacherThemeLabel, setTeacherThemeLabel] = useState('')
@@ -410,8 +525,16 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
 
   useEffect(() => {
     if (open) {
-      setMobileStep('mode')
+      setStep(1)
+      setStepDirection(1)
+      hasNavigatedStepRef.current = false
       setTitle('')
+      setIsPrivate(false)
+      setScopeTab('world')
+      setScopeCountry('world')
+      setAllowedContinents([])
+      setUseInfiniteEngine(infiniteEnabled)
+      setAllowStreetWalk(true)
       setTeacherThemeLabel('')
       setInvitedPlayerId(null)
       setInvitedPlayerName(null)
@@ -421,9 +544,22 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
       setAllowedTurmas([])
       setPowersEnabled(false)
       setEventsEnabled(false)
+      setDifficulty('medium')
       applyDefaultsForMode(initialMode)
     }
-  }, [initialMode, open])
+  }, [initialMode, open, infiniteEnabled])
+
+  useEffect(() => {
+    bodyScrollRef.current?.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    })
+    if (!hasNavigatedStepRef.current) return
+    const raf = window.requestAnimationFrame(() => {
+      stepHeadingRef.current?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [step, prefersReducedMotion])
 
   useEffect(() => {
     if (!infiniteEnabled) setUseInfiniteEngine(false)
@@ -442,6 +578,7 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   const isSurvival = mode === 'sobrevivencia'
   const isGlobalRace = mode === 'corrida_global'
   const isInterclasses = mode === 'interclasses'
+  const isCoop = mode === 'expedicao_cooperativa'
   const effectivePrivate = isPrivate || (isDuel && Boolean(invitedPlayerId))
   const selectedTeamMeta = TEAM_FORMATS.find(f => f.id === teamFormat) || TEAM_FORMATS[0]
   const humanFormatBadge = isDuel
@@ -453,6 +590,14 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
       : isSurvival || isGlobalRace
         ? 'Humanos ∞'
         : 'Equipes'
+
+  const handleStepChange = (nextStep: CreateWizardStep) => {
+    if (nextStep === step) return
+    playSfx.click()
+    hasNavigatedStepRef.current = true
+    setStepDirection(nextStep > step ? 1 : -1)
+    setStep(nextStep)
+  }
 
   useEffect(() => {
     if (!open || mode !== 'interclasses') return
@@ -611,11 +756,12 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
       title,
       roundCount: isGlobalRace ? 12 : isSurvival ? 6 : roundCount,
       roundDurationSec: isGlobalRace ? totalMinutes * 60 : roundDurationSec,
+      difficulty,
       isPrivate: effectivePrivate,
       allowBots: false,
       botCount: 0,
       botDifficulty: 'medium',
-      segment,
+      segment: 'all',
       allowedContinents,
       geoScope,
       powersEnabled: effectivePowers,
@@ -641,9 +787,23 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   const activeModeCard =
     visibleCards.find(c => c.id === mode) ||
     MULTIPLAYER_CARD_MODES.find(c => c.id === mode) ||
-    MULTIPLAYER_CARD_MODES[1]
+    MULTIPLAYER_CARD_MODES[0]
 
   const selectedCountryMeta = scopeCountry !== 'world' ? countriesByCode.get(scopeCountry) : null
+  const scopeSummaryEmoji = selectedCountryMeta
+    ? selectedCountryMeta.flag
+    : allowedContinents.length === 1
+      ? CONTINENT_META[allowedContinents[0]]?.emoji || '🧭'
+      : allowedContinents.length > 1
+        ? '🧭'
+        : '🌍'
+  const scopeSummaryText = selectedCountryMeta
+    ? selectedCountryMeta.name
+    : allowedContinents.length === 1
+      ? allowedContinents[0]
+      : allowedContinents.length > 1
+        ? `${allowedContinents.length} continentes: ${allowedContinents.map(c => CONTINENT_META[c]?.short || c).join(', ')}`
+        : 'Todo o Mundo'
   const scopeSummaryLabel = selectedCountryMeta
     ? `${selectedCountryMeta.flag} ${selectedCountryMeta.name}`
     : allowedContinents.length === 1
@@ -651,6 +811,15 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
       : allowedContinents.length > 1
         ? `🧭 ${allowedContinents.length} continentes`
         : '🌍 Mundo'
+
+  const activeStepMeta = CREATE_WIZARD_STEPS.find(s => s.id === step) || CREATE_WIZARD_STEPS[0]
+  const progressPct = (step / 4) * 100
+  const diffMeta = GEO_DIFFICULTY_META[difficulty]
+  const diffMultLabel =
+    diffMeta.xpMultiplier === 1
+      ? '1× XP'
+      : `${diffMeta.xpMultiplier.toFixed(2).replace(/\.?0+$/, '')}× XP`
+  const hasAnyExtras = powersAvailable || (!isGlobalRace && eventsAvailable)
 
   const motionSpring = prefersReducedMotion
     ? { duration: 0 }
@@ -674,7 +843,7 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
         {/* Ambient Decorative Layers */}
         <div
           aria-hidden="true"
-          className="pointer-events-none h-[3px] w-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-cyan-400 shrink-0"
+          className="hidden sm:block pointer-events-none h-[3px] w-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-cyan-400 shrink-0"
         />
         <div
           aria-hidden="true"
@@ -689,1142 +858,1672 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
           className="pointer-events-none absolute -top-24 right-0 w-72 h-72 rounded-full bg-cyan-500/15 blur-3xl"
         />
 
-        {/* Header */}
+        {/* Header + 4-Step Visual Stepper */}
         <header
-          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
-          className="relative z-10 px-4 sm:px-6 pb-3 sm:pt-4 sm:pb-3.5 border-b border-white/[0.08] flex items-start justify-between gap-3 bg-gradient-to-r from-violet-950/45 via-transparent to-cyan-950/30 shrink-0"
+          className="geo-modal-header relative z-10 px-4 sm:px-6 pt-3 pb-3 sm:pt-4 border-b border-white/[0.08] space-y-3 bg-gradient-to-r from-violet-950/45 via-transparent to-cyan-950/30 shrink-0"
         >
-          <div className="space-y-1 min-w-0">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/40 text-[10px] font-black uppercase tracking-wider text-violet-200">
-              <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-                <span className="geo-solo-beacon-ping absolute inline-flex h-full w-full rounded-full bg-violet-300 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-violet-400" />
-              </span>
-              <Users size={11} className="shrink-0" aria-hidden="true" />
-              <span>{isStaff ? 'Professor • Expedição da Turma' : 'Multiplayer • Lobby com PIN'}</span>
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/40 text-[10px] font-black uppercase tracking-wider text-violet-200">
+                <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                  <span className="geo-solo-beacon-ping absolute inline-flex h-full w-full rounded-full bg-violet-300 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-violet-400" />
+                </span>
+                <Users size={11} className="shrink-0" aria-hidden="true" />
+                <span>{isStaff ? 'Professor • Expedição da Turma' : 'Multiplayer • Lobby com PIN'}</span>
+              </div>
+
+              <h2
+                id="geo-create-room-title"
+                className="text-lg sm:text-[1.4rem] font-black text-white play-display tracking-tight leading-tight [text-wrap:balance]"
+              >
+                {isStaff ? (
+                  <>
+                    Criar Expedição da{' '}
+                    <span className="bg-gradient-to-r from-violet-300 via-fuchsia-200 to-cyan-300 bg-clip-text text-transparent">
+                      Turma
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Criar Sala{' '}
+                    <span className="bg-gradient-to-r from-violet-300 via-fuchsia-200 to-cyan-300 bg-clip-text text-transparent">
+                      Multiplayer
+                    </span>
+                  </>
+                )}
+              </h2>
+
+              <p className="text-[11px] sm:text-xs text-slate-300/90 font-medium leading-snug">
+                {activeStepMeta.subtitle}
+              </p>
             </div>
 
-            <h2
-              id="geo-create-room-title"
-              className="text-lg sm:text-[1.45rem] font-black text-white play-display tracking-tight leading-tight [text-wrap:balance]"
-            >
-              {isStaff ? (
-                <>
-                  Criar Expedição da{' '}
-                  <span className="bg-gradient-to-r from-violet-300 via-fuchsia-200 to-cyan-300 bg-clip-text text-transparent">
-                    Turma
-                  </span>
-                </>
-              ) : (
-                <>
-                  Criar Sala{' '}
-                  <span className="bg-gradient-to-r from-violet-300 via-fuchsia-200 to-cyan-300 bg-clip-text text-transparent">
-                    Multiplayer
-                  </span>
-                </>
-              )}
-            </h2>
-            <p className="text-[11px] sm:text-xs text-slate-400 font-medium">
-              Toda sala abre em Lobby de Espera — você controla quando iniciar.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 sm:border-white/10 text-slate-200 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-violet-300"
-          >
-            <X size={18} className="sm:w-4 sm:h-4" aria-hidden="true" />
-          </button>
-        </header>
-
-        {/* Mobile-First 2-Step Segmented Switcher (< lg) */}
-        <div className="relative z-10 lg:hidden px-4 pt-3 pb-2 border-b border-white/[0.06] bg-slate-950/60 shrink-0">
-          <div
-            role="tablist"
-            aria-label="Etapas de criação da sala"
-            className="grid grid-cols-2 p-1 rounded-2xl bg-slate-950/90 border border-white/10 gap-1"
-          >
             <button
               type="button"
-              role="tab"
-              aria-selected={mobileStep === 'mode'}
-              onClick={() => {
-                playSfx.click()
-                setMobileStep('mode')
-              }}
-              className={cn(
-                'relative z-10 min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer',
-                mobileStep === 'mode' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
-              )}
+              onClick={onClose}
+              aria-label="Fechar"
+              className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 sm:border-white/10 text-slate-200 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-violet-300"
             >
-              {mobileStep === 'mode' && (
-                <motion.span
-                  layoutId="geo-create-mobile-step"
-                  transition={motionSpring}
-                  aria-hidden="true"
-                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-violet-500/35 to-fuchsia-500/30 border border-violet-300/60 shadow-[0_0_18px_rgba(139,92,246,0.22)]"
-                />
-              )}
-              <span aria-hidden="true">{activeModeCard.emoji}</span>
-              <span className="truncate">1 · Modo & Sala</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mobileStep === 'config'}
-              onClick={() => {
-                playSfx.click()
-                setMobileStep('config')
-              }}
-              className={cn(
-                'relative z-10 min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer',
-                mobileStep === 'config' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
-              )}
-            >
-              {mobileStep === 'config' && (
-                <motion.span
-                  layoutId="geo-create-mobile-step"
-                  transition={motionSpring}
-                  aria-hidden="true"
-                  className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-cyan-500/35 to-emerald-500/30 border border-cyan-300/60 shadow-[0_0_18px_rgba(34,211,238,0.2)]"
-                />
-              )}
-              <span className="truncate">2 · Regras & Mapa</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-black/35 border border-white/15 text-[10px] font-black text-cyan-200 tabular-nums shrink-0">
-                👥 {humanFormatBadge}
-              </span>
+              <X size={18} className="sm:w-4 sm:h-4" aria-hidden="true" />
             </button>
           </div>
-        </div>
 
-        {/* Main 2-Pane Body */}
-        <div className="relative z-10 flex-1 min-h-0 lg:grid lg:grid-cols-12 overflow-hidden">
-          {/* LEFT PANE: 1 · Modo & Sala */}
-          <section
-            aria-label="Modo e configuração da sala"
-            className={cn(
-              'lg:col-span-6 h-full lg:h-auto lg:min-h-0 flex-col lg:border-r lg:border-white/[0.08]',
-              mobileStep === 'mode' ? 'flex' : 'hidden lg:flex'
-            )}
-          >
-            <div className="geo-create-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-3.5 space-y-3.5">
-              {/* Section Heading (desktop) */}
-              <div className="hidden lg:flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-md bg-violet-500/20 border border-violet-400/45 text-[10px] font-black text-violet-200 inline-flex items-center justify-center tabular-nums">
-                    1
-                  </span>
-                  <h2 className="text-xs font-black uppercase tracking-wider text-slate-200">
-                    Modo & Sala
-                  </h2>
-                </div>
-                <span className="text-[10px] font-bold text-slate-500">
-                  Escolha o formato da disputa
-                </span>
-              </div>
-
-              {/* Mode Selector Cards */}
-              <fieldset className="space-y-1.5">
-                <legend className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  Modo de Jogo
-                </legend>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-1.5">
-                  {visibleCards.map(card => {
-                    const active = mode === card.id
-                    return (
-                      <label
-                        key={card.id}
-                        className={cn(
-                          'relative rounded-xl px-2.5 py-2 border transition-colors cursor-pointer flex items-center gap-2 min-h-[52px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-violet-300 has-[:focus-visible]:outline-offset-1',
-                          active
-                            ? card.activeClass
-                            : 'bg-white/[0.025] border-white/[0.08] hover:bg-white/[0.055] hover:border-white/[0.16]'
-                        )}
-                      >
-                        <input
-                          type="radio"
-                          name={modeRadioName}
-                          value={card.id}
-                          checked={active}
-                          onChange={() => {
-                            playSfx.click()
-                            applyDefaultsForMode(card.id)
-                          }}
-                          className="sr-only"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'w-7 h-7 rounded-lg border flex items-center justify-center text-sm leading-none shrink-0',
-                            active
-                              ? card.iconActiveClass
-                              : 'bg-white/[0.04] border-white/[0.08]'
-                          )}
-                        >
-                          {card.emoji}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className={cn(
-                              'block text-[11px] sm:text-xs font-bold leading-tight truncate',
-                              active ? 'text-white' : 'text-slate-200'
-                            )}
-                          >
-                            {card.label}
-                          </span>
-                          <span className="block text-[10px] text-slate-400 leading-tight truncate mt-0.5">
-                            {card.sub}
-                          </span>
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 transition-colors',
-                            active ? card.checkClass : 'border border-white/15 bg-transparent'
-                          )}
-                        >
-                          {active && <Check size={10} strokeWidth={3} />}
-                        </span>
-                      </label>
-                    )
-                  })}
-                </div>
-              </fieldset>
-
-              {/* Mode Highlights Strip */}
-              {(isSurvival || isGlobalRace || isDuel || isWorldBattle) && (
-                <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
-                  {isSurvival && (
-                    <>
-                      <span className="px-2 py-0.5 rounded-full bg-sky-500/18 border border-sky-400/40 text-sky-100 inline-flex items-center gap-1">
-                        <InfinityIcon size={11} aria-hidden="true" /> Sem limite de humanos
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-rose-500/18 border border-rose-400/40 text-rose-100 inline-flex items-center gap-1">
-                        <InfinityIcon size={11} aria-hidden="true" /> Rodadas ilimitadas até restar 1
-                      </span>
-                    </>
-                  )}
-                  {isGlobalRace && (
-                    <>
-                      <span className="px-2 py-0.5 rounded-full bg-sky-500/18 border border-sky-400/40 text-sky-100 inline-flex items-center gap-1">
-                        <InfinityIcon size={11} aria-hidden="true" /> Sem limite de humanos
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/18 border border-amber-400/40 text-amber-100 inline-flex items-center gap-1">
-                        <Clock size={11} aria-hidden="true" /> Sem timer por rodada
-                      </span>
-                    </>
-                  )}
-                  {isDuel && (
-                    <span className="px-2 py-0.5 rounded-full bg-rose-500/18 border border-rose-400/40 text-rose-100 inline-flex items-center gap-1">
-                      ⚔️ Frente a frente • 1×1 exclusivo contra outro jogador
-                    </span>
-                  )}
-                  {isWorldBattle && (
-                    <span className="px-2 py-0.5 rounded-full bg-violet-500/18 border border-violet-400/40 text-violet-100 inline-flex items-center gap-1">
-                      🌐 Equipes {selectedTeamMeta.label} • Lobby com PIN
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Room Title */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor={roomTitleInputId}
-                  className="text-[10px] font-black uppercase tracking-wider text-slate-400 block"
-                >
-                  Nome da Sala{' '}
-                  <span className="font-semibold normal-case tracking-normal text-slate-500">
-                    (opcional)
-                  </span>
-                </label>
-                <div className="relative">
-                  <input
-                    id={roomTitleInputId}
-                    type="text"
-                    value={title}
-                    onChange={e => setTitle(e.target.value)}
-                    placeholder={
-                      isDuel
-                        ? 'Ex: Duelo Relâmpago 1×1'
-                        : isWorldBattle
-                          ? `Ex: Arena ${teamFormat.replace('v', '×')} da Turma`
-                          : isSurvival
-                            ? 'Ex: Sobrevivência Aberta'
-                            : isGlobalRace
-                              ? `Ex: Corrida Global ${totalMinutes} min`
-                              : 'Ex: Expedição de Geografia'
-                    }
-                    className="w-full rounded-xl pl-3.5 pr-10 py-2.5 min-h-[44px] text-base sm:text-sm"
-                  />
-                  {title && (
+          {/* Interactive 4-Step Navigation */}
+          <nav aria-label="Passos de criação da sala" className="space-y-1.5">
+            <ol className="grid grid-cols-4 gap-1 sm:gap-1.5 p-1 rounded-2xl bg-slate-950/80 border border-white/10 list-none m-0">
+              {CREATE_WIZARD_STEPS.map(s => {
+                const isActive = step === s.id
+                const isDone = s.id < step
+                return (
+                  <li key={s.id} className="min-w-0">
                     <button
                       type="button"
-                      onClick={() => setTitle('')}
-                      aria-label="Limpar nome da sala"
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+                      aria-current={isActive ? 'step' : undefined}
+                      onClick={() => handleStepChange(s.id)}
+                      className={cn(
+                        'relative z-10 w-full px-1.5 sm:px-2 py-2 min-h-[38px] rounded-xl text-[10.5px] sm:text-xs font-black inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-violet-300',
+                        isActive
+                          ? 'text-white'
+                          : isDone
+                            ? 'text-emerald-200 hover:text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                      )}
                     >
-                      <X size={13} aria-hidden="true" />
+                      {isActive && (
+                        <motion.span
+                          layoutId="geo-create-step-pill"
+                          transition={motionSpring}
+                          aria-hidden="true"
+                          className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-violet-500/35 via-fuchsia-500/28 to-cyan-500/28 border border-violet-300/60 shadow-[0_0_20px_rgba(139,92,246,0.24)]"
+                        />
+                      )}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'w-[18px] h-[18px] sm:w-5 sm:h-5 rounded-full text-[9.5px] sm:text-[10px] font-black inline-flex items-center justify-center shrink-0 border tabular-nums',
+                          isActive
+                            ? 'bg-violet-400/30 border-violet-200/70 text-white'
+                            : isDone
+                              ? 'bg-emerald-500/25 border-emerald-400/55 text-emerald-200'
+                              : 'bg-white/[0.06] border-white/12 text-slate-400'
+                        )}
+                      >
+                        {isDone ? <Check size={11} strokeWidth={3} /> : s.id}
+                      </span>
+                      <span className="sm:hidden truncate">{s.shortLabel}</span>
+                      <span className="hidden sm:inline truncate">{s.label}</span>
                     </button>
-                  )}
-                </div>
-              </div>
+                  </li>
+                )
+              })}
+            </ol>
 
-              {/* Access Toggle: Public vs Private */}
-              <div className="space-y-1.5">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
-                  Privacidade da Sala
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-label="Privacidade da sala"
-                  className="grid grid-cols-2 gap-2"
-                >
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={!effectivePrivate}
-                    disabled={Boolean(invitedPlayerId)}
-                    onClick={() => {
-                      playSfx.click()
-                      setIsPrivate(false)
-                    }}
-                    className={cn(
-                      'rounded-2xl p-3 border text-left transition cursor-pointer flex items-center gap-2.5 min-h-[56px] focus-visible:outline-2 focus-visible:outline-emerald-300',
-                      !effectivePrivate
-                        ? 'bg-emerald-500/18 border-emerald-400/65 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.14)]'
-                        : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/20 disabled:opacity-50 disabled:cursor-not-allowed'
-                    )}
-                  >
-                    <Globe size={16} className="shrink-0" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-black leading-tight">Sala Pública</div>
-                      <div className="text-[10px] opacity-80 leading-snug mt-0.5">
-                        Com ou sem PIN
-                      </div>
-                    </div>
-                  </button>
+            <div
+              role="progressbar"
+              aria-valuenow={step}
+              aria-valuemin={1}
+              aria-valuemax={4}
+              aria-label="Progresso da criação da sala"
+              className="h-1 rounded-full bg-white/[0.07] overflow-hidden"
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-cyan-400 transition-[width] duration-300 ease-out"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </nav>
+        </header>
 
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={effectivePrivate}
-                    onClick={() => {
-                      playSfx.click()
-                      setIsPrivate(true)
-                    }}
-                    className={cn(
-                      'rounded-2xl p-3 border text-left transition cursor-pointer flex items-center gap-2.5 min-h-[56px] focus-visible:outline-2 focus-visible:outline-amber-300',
-                      effectivePrivate
-                        ? 'bg-amber-500/18 border-amber-400/65 text-amber-100 shadow-[0_0_20px_rgba(245,158,11,0.14)]'
-                        : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/20'
-                    )}
-                  >
-                    <Lock size={16} className="shrink-0" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-black leading-tight">Sala Privada</div>
-                      <div className="text-[10px] opacity-80 leading-snug mt-0.5">
-                        {invitedPlayerId ? 'Automática c/ convite' : 'Somente com PIN'}
-                      </div>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Contextual: Format X×X for world_battle */}
-              {isWorldBattle && (
-                <div className="rounded-2xl bg-violet-950/30 border border-violet-400/30 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-violet-200">
-                      Formato da Sala (X×X)
+        {/* Single Scrollable Step Body */}
+        <div
+          ref={bodyScrollRef}
+          className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain geo-create-scroll px-4 sm:px-6 py-4"
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            {/* STEP 1: MODO & SALA */}
+            {step === 1 && (
+              <motion.section
+                key="wizard-step-1"
+                aria-label="Passo 1: Modo e sala"
+                initial={prefersReducedMotion ? false : { opacity: 0, x: stepDirection * 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: stepDirection * -14 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-5 h-5 rounded-md bg-violet-500/20 border border-violet-400/45 text-[10px] font-black text-violet-200 inline-flex items-center justify-center tabular-nums shrink-0">
+                      1
                     </span>
-                    <span className="text-[10px] font-bold text-violet-300/80 tabular-nums">
-                      {selectedTeamMeta.size ? `${selectedTeamMeta.size * 2} vagas` : 'Livre'}
-                    </span>
+                    <h3
+                      ref={stepHeadingRef}
+                      tabIndex={-1}
+                      className="text-xs font-black uppercase tracking-wider text-slate-100 focus:outline-none truncate"
+                    >
+                      Como vocês vão jogar?
+                    </h3>
                   </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Formato de equipes"
-                    className="grid grid-cols-3 gap-1.5"
-                  >
-                    {TEAM_FORMATS.map(fmt => {
-                      const active = teamFormat === fmt.id
+                  <span className="text-[10.5px] font-bold text-slate-400 shrink-0 hidden sm:inline">
+                    Toque no modo favorito
+                  </span>
+                </div>
+
+                {/* Mode Selector Cards */}
+                <fieldset className="border-0 p-0 m-0">
+                  <legend className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2">
+                    Modo de Jogo
+                  </legend>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2">
+                    {visibleCards.map(card => {
+                      const active = mode === card.id
+                      const Icon = card.icon
                       return (
-                        <button
-                          key={fmt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => {
-                            playSfx.click()
-                            setTeamFormat(fmt.id)
-                          }}
+                        <label
+                          key={card.id}
                           className={cn(
-                            'min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-black cursor-pointer transition',
+                            'group relative overflow-hidden rounded-xl sm:rounded-2xl pl-2.5 pr-2 py-2 sm:px-3 sm:py-2.5 border transition-[background-color,border-color,box-shadow,transform] duration-200 cursor-pointer flex items-center gap-2 sm:gap-2.5 min-h-[54px] sm:min-h-[62px] select-none active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-violet-300 has-[:focus-visible]:outline-offset-2',
                             active
-                              ? 'bg-violet-500/35 border-violet-300 text-white shadow'
-                              : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                              ? card.activeClass
+                              : 'bg-slate-900/55 border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] hover:bg-slate-800/75 hover:border-white/[0.18]'
                           )}
                         >
-                          {fmt.label}
-                        </button>
+                          <input
+                            type="radio"
+                            name={modeRadioName}
+                            value={card.id}
+                            checked={active}
+                            onChange={() => {
+                              playSfx.click()
+                              applyDefaultsForMode(card.id)
+                            }}
+                            className="sr-only"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full transition-opacity duration-200 motion-reduce:transition-none',
+                              card.accentBarClass,
+                              active ? 'opacity-100' : 'opacity-0'
+                            )}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl border flex items-center justify-center shrink-0 transition-[background-color,border-color,color,box-shadow] duration-200 motion-reduce:transition-none',
+                              active
+                                ? card.iconActiveClass
+                                : cn(card.iconIdleClass, 'group-hover:border-white/20')
+                            )}
+                          >
+                            <Icon size={16} strokeWidth={2.25} className="sm:w-[18px] sm:h-[18px]" />
+                          </span>
+                          <span className="min-w-0 flex-1 block">
+                            <span
+                              className={cn(
+                                'block pr-4 sm:pr-4.5 text-[11.5px] sm:text-xs font-extrabold leading-tight tracking-tight [overflow-wrap:break-word]',
+                                active ? 'text-white' : 'text-slate-100'
+                              )}
+                            >
+                              {card.cardTitle}
+                              {card.infinite && (
+                                <span
+                                  aria-label="infinito"
+                                  className={cn(
+                                    'inline-flex items-center justify-center align-middle ml-1 px-1 py-px rounded text-[9px] font-black leading-none border',
+                                    active
+                                      ? 'bg-white/15 border-white/30 text-white'
+                                      : 'bg-white/[0.06] border-white/12 text-slate-300'
+                                  )}
+                                >
+                                  ∞
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className={cn(
+                                'block text-[10px] sm:text-[11px] font-medium leading-[1.25] mt-0.5 [overflow-wrap:break-word]',
+                                active ? 'text-slate-200/90' : 'text-slate-400'
+                              )}
+                            >
+                              {card.sub}
+                            </span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'absolute top-1.5 right-1.5 sm:top-2 sm:right-2 w-4 h-4 sm:w-[18px] sm:h-[18px] rounded-full inline-flex items-center justify-center transition-[opacity,transform] duration-200 motion-reduce:transition-none',
+                              card.checkClass,
+                              active
+                                ? 'opacity-100 scale-100 shadow-sm'
+                                : 'opacity-0 scale-75 pointer-events-none'
+                            )}
+                          >
+                            <Check size={10} strokeWidth={3.25} />
+                          </span>
+                        </label>
                       )
                     })}
                   </div>
-                </div>
-              )}
+                </fieldset>
 
-              {/* Contextual: Invite friend for 1v1 */}
-              {isDuel && (
-                <div className="rounded-2xl bg-cyan-950/30 border border-cyan-400/25 p-3.5 space-y-2.5">
-                  <label htmlFor={inviteSearchId} className="text-xs font-black text-cyan-200 block">
-                    Convidar Colega 1×1 (opcional)
-                  </label>
-                  {invitedPlayerId ? (
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-cyan-500/20 border border-cyan-400/45 px-3 py-2.5 min-h-[44px] text-xs">
-                      <span className="font-black text-cyan-100 truncate">⚔️ {invitedPlayerName}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playSfx.click()
-                          setInvitedPlayerId(null)
-                          setInvitedPlayerName(null)
-                        }}
-                        className="shrink-0 px-2 py-1 rounded-lg bg-black/25 hover:bg-black/40 text-cyan-200 hover:text-white font-bold cursor-pointer"
-                      >
-                        Remover
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="relative">
-                      <Search
-                        size={14}
-                        aria-hidden="true"
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                      />
-                      <input
-                        id={inviteSearchId}
-                        type="text"
-                        value={studentQuery}
-                        onChange={e => setStudentQuery(e.target.value)}
-                        placeholder="Buscar colega pelo nome..."
-                        className="w-full rounded-xl pl-9 pr-9 py-2.5 min-h-[44px] text-base sm:text-sm"
-                      />
-                      {searchingStudents && (
-                        <Loader2
-                          size={14}
-                          aria-hidden="true"
-                          className="animate-spin absolute right-3 top-1/2 -translate-y-1/2 text-cyan-300"
-                        />
-                      )}
-                    </div>
-                  )}
-                  {!invitedPlayerId && studentResults.length > 0 && (
-                    <div className="space-y-1 max-h-36 overflow-y-auto geo-create-scroll">
-                      {studentResults.map(s => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => {
-                            playSfx.click()
-                            setInvitedPlayerId(s.id)
-                            setInvitedPlayerName(s.nome)
-                            setStudentQuery('')
-                            setStudentResults([])
-                          }}
-                          className="w-full text-left px-3 py-2 min-h-[42px] rounded-xl bg-white/[0.05] hover:bg-cyan-500/20 border border-transparent hover:border-cyan-400/35 text-xs flex items-center justify-between gap-2 cursor-pointer transition"
-                        >
-                          <span className="font-bold text-white truncate">{s.nome}</span>
-                          <span className="text-[10px] font-bold text-slate-400 shrink-0">{s.turma}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Contextual: Turmas for interclasses */}
-              {mode === 'interclasses' && (
-                <div className="rounded-2xl bg-amber-950/25 border border-amber-400/25 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-amber-200">
-                      Turmas Participantes (opcional)
-                    </span>
-                    {allowedTurmas.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playSfx.click()
-                          setAllowedTurmas([])
-                        }}
-                        className="text-[10px] font-black text-amber-300 hover:text-amber-100 cursor-pointer"
-                      >
-                        Limpar ({allowedTurmas.length})
-                      </button>
-                    )}
-                  </div>
-                  {availableTurmas.length === 0 ? (
-                    <p className="text-[11px] text-slate-400">
-                      Todas as turmas poderão entrar via PIN.
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto geo-create-scroll">
-                      {availableTurmas.map(t => {
-                        const active = allowedTurmas.includes(t)
-                        return (
-                          <button
-                            key={t}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => {
-                              playSfx.click()
-                              setAllowedTurmas(prev =>
-                                prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]
-                              )
-                            }}
-                            className={cn(
-                              'min-h-[38px] px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition',
-                              active
-                                ? 'bg-amber-500/28 border-amber-300/70 text-amber-100'
-                                : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                            )}
-                          >
-                            {t}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Contextual: Teacher Theme */}
-              {isStaff && (
-                <div>
-                  <label htmlFor={teacherThemeId} className="text-xs font-bold text-cyan-300 block mb-1.5">
-                    Tema da Aula (exibido aos alunos)
-                  </label>
-                  <input
-                    id={teacherThemeId}
-                    type="text"
-                    value={teacherThemeLabel}
-                    onChange={e => setTeacherThemeLabel(e.target.value)}
-                    placeholder="Ex: Biomas Mundiais e Climas"
-                    className="w-full rounded-xl px-3.5 py-2.5 min-h-[44px] text-base sm:text-sm"
-                  />
-                </div>
-              )}
-
-              {/* Mobile helper button to jump to Step 2 */}
-              <button
-                type="button"
-                onClick={() => {
-                  playSfx.click()
-                  setMobileStep('config')
-                }}
-                className="lg:hidden w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/12 text-xs font-black text-cyan-200 inline-flex items-center justify-center gap-2 cursor-pointer transition"
-              >
-                <span>Personalizar regras e mapa</span>
-                <ArrowRight size={14} aria-hidden="true" />
-              </button>
-            </div>
-          </section>
-
-          {/* RIGHT PANE: 2 · Regras & Mapa */}
-          <section
-            aria-label="Regras e território da sala"
-            className={cn(
-              'lg:col-span-6 h-full lg:h-auto lg:min-h-0 flex-col bg-slate-950/40',
-              mobileStep === 'config' ? 'flex' : 'hidden lg:flex'
-            )}
-          >
-            <div className="geo-create-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 space-y-4">
-              {/* Section Heading (desktop) */}
-              <div className="hidden lg:flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums">
-                    2
-                  </span>
-                  <h2 className="text-xs font-black uppercase tracking-wider text-slate-200">
-                    Regras & Mapa
-                  </h2>
-                </div>
-                <span className="text-[10px] font-bold text-slate-500">
-                  Configuração rápida em 1 toque
-                </span>
-              </div>
-
-              {/* Card 1: Ritmo da Partida */}
-              <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Ritmo da Partida
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-black text-cyan-200 tabular-nums">
-                    {isGlobalRace
-                      ? `${totalMinutes} min total`
-                      : isSurvival
-                        ? `∞ · ${formatDurationShort(roundDurationSec)}/palpite`
-                        : `${roundCount}r · ${formatDurationShort(roundDurationSec)}`}
-                  </span>
-                </div>
-
-                {isGlobalRace ? (
-                  <div className="space-y-2.5">
+                {/* Contextual Block per Mode */}
+                {isWorldBattle && (
+                  <div className="rounded-2xl bg-violet-950/30 border border-violet-400/30 p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor={raceSliderId} className="text-[11px] font-bold text-sky-200 inline-flex items-center gap-1.5">
-                        <Clock size={12} aria-hidden="true" /> Tempo Total da Corrida
-                      </label>
-                      <span className="text-sm font-black text-white tabular-nums">{totalMinutes} min</span>
+                      <span className="text-xs font-black text-violet-100">
+                        Tamanho dos Times (X×X)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-violet-500/20 border border-violet-400/35 text-[10px] font-black text-violet-200 tabular-nums">
+                        {selectedTeamMeta.size
+                          ? `${selectedTeamMeta.size * 2} jogadores`
+                          : 'Todos contra todos'}
+                      </span>
                     </div>
                     <div
                       role="radiogroup"
-                      aria-label="Atalhos de tempo total"
-                      className="grid grid-cols-5 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
+                      aria-label="Tamanho dos times"
+                      className="grid grid-cols-3 gap-1.5"
                     >
-                      {RACE_TIME_PRESETS.map(sec => {
-                        const mins = sec / 60
-                        const active = totalMinutes === mins
+                      {TEAM_FORMATS.map(fmt => {
+                        const active = teamFormat === fmt.id
                         return (
                           <button
-                            key={sec}
+                            key={fmt.id}
                             type="button"
                             role="radio"
                             aria-checked={active}
                             onClick={() => {
                               playSfx.click()
-                              setTotalMinutes(mins)
+                              setTeamFormat(fmt.id)
                             }}
                             className={cn(
-                              'min-h-[38px] py-1.5 rounded-lg text-[11px] font-black tabular-nums cursor-pointer transition',
+                              'min-h-[44px] px-2.5 py-2 rounded-xl border cursor-pointer transition flex flex-col items-center justify-center leading-tight focus-visible:outline-2 focus-visible:outline-violet-300',
                               active
-                                ? 'bg-sky-500/30 border border-sky-300/70 text-white shadow'
-                                : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
+                                ? 'bg-violet-500/35 border-violet-300 text-white shadow'
+                                : 'bg-white/[0.05] border-white/10 text-slate-200 hover:bg-white/10'
                             )}
                           >
-                            {mins}m
+                            <span className="text-xs font-black">{fmt.label}</span>
+                            <span
+                              className={cn(
+                                'text-[9.5px] font-bold mt-0.5',
+                                active ? 'text-violet-100' : 'text-slate-400'
+                              )}
+                            >
+                              {fmt.subLabel}
+                            </span>
                           </button>
                         )
                       })}
                     </div>
+                  </div>
+                )}
+
+                {isDuel && (
+                  <div className="rounded-2xl bg-cyan-950/30 border border-cyan-400/25 p-3.5 space-y-2.5">
+                    <div className="space-y-0.5">
+                      <label htmlFor={inviteSearchId} className="text-xs font-black text-cyan-200 block">
+                        Convidar um Colega{' '}
+                        <span className="font-semibold text-cyan-200/70">(opcional)</span>
+                      </label>
+                      <p id={inviteHelpId} className="text-[11px] font-medium text-slate-400">
+                        Se deixar vazio, qualquer colega entra com o PIN.
+                      </p>
+                    </div>
+                    {invitedPlayerId ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl bg-cyan-500/20 border border-cyan-400/45 px-3 py-2.5 min-h-[44px] text-xs">
+                        <span className="font-black text-cyan-100 truncate">⚔️ {invitedPlayerName}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSfx.click()
+                            setInvitedPlayerId(null)
+                            setInvitedPlayerName(null)
+                          }}
+                          className="shrink-0 px-2.5 py-1 rounded-lg bg-black/25 hover:bg-black/40 text-cyan-100 hover:text-white font-bold cursor-pointer"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    ) : (
+                      <search>
+                        <div className="relative">
+                          <Search
+                            size={15}
+                            aria-hidden="true"
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                          />
+                          <input
+                            id={inviteSearchId}
+                            type="search"
+                            value={studentQuery}
+                            aria-describedby={inviteHelpId}
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            enterKeyHint="search"
+                            onChange={e => setStudentQuery(e.target.value)}
+                            placeholder="Buscar colega pelo nome..."
+                            className="w-full rounded-xl pl-9 pr-9 py-2.5 min-h-[44px] text-base sm:text-sm"
+                          />
+                          {searchingStudents && (
+                            <Loader2
+                              size={15}
+                              aria-hidden="true"
+                              className="animate-spin absolute right-3 top-1/2 -translate-y-1/2 text-cyan-300"
+                            />
+                          )}
+                        </div>
+                      </search>
+                    )}
+                    {!invitedPlayerId && studentResults.length > 0 && (
+                      <div className="space-y-1 max-h-40 overflow-y-auto geo-create-scroll">
+                        {studentResults.map(s => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              playSfx.click()
+                              setInvitedPlayerId(s.id)
+                              setInvitedPlayerName(s.nome)
+                              setStudentQuery('')
+                              setStudentResults([])
+                            }}
+                            className="w-full text-left px-3 py-2 min-h-[44px] rounded-xl bg-white/[0.05] hover:bg-cyan-500/20 border border-transparent hover:border-cyan-400/35 text-xs flex items-center justify-between gap-2 cursor-pointer transition"
+                          >
+                            <span className="font-bold text-white truncate">{s.nome}</span>
+                            <span className="text-[10px] font-bold text-slate-400 shrink-0">{s.turma}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isInterclasses && (
+                  <div className="rounded-2xl bg-amber-950/25 border border-amber-400/25 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-amber-200">
+                        Turmas Participantes{' '}
+                        <span className="font-semibold text-amber-200/70">(opcional)</span>
+                      </span>
+                      {allowedTurmas.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSfx.click()
+                            setAllowedTurmas([])
+                          }}
+                          className="text-[11px] font-black text-amber-300 hover:text-amber-100 cursor-pointer"
+                        >
+                          Limpar ({allowedTurmas.length})
+                        </button>
+                      )}
+                    </div>
+                    {availableTurmas.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">
+                        Todas as turmas poderão entrar com o PIN.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto geo-create-scroll">
+                        {availableTurmas.map(t => {
+                          const active = allowedTurmas.includes(t)
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                playSfx.click()
+                                setAllowedTurmas(prev =>
+                                  prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]
+                                )
+                              }}
+                              className={cn(
+                                'min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition',
+                                active
+                                  ? 'bg-amber-500/28 border-amber-300/70 text-amber-100'
+                                  : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                              )}
+                            >
+                              {t}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(isSurvival || isGlobalRace || isCoop) && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-slate-900/70 border border-white/[0.08] px-3 py-2.5 text-[11px] font-bold">
+                    {isSurvival && (
+                      <>
+                        <span className="px-2 py-0.5 rounded-full bg-sky-500/18 border border-sky-400/40 text-sky-100 inline-flex items-center gap-1">
+                          <InfinityIcon size={12} aria-hidden="true" /> Sem limite de jogadores
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500/18 border border-rose-400/40 text-rose-100 inline-flex items-center gap-1">
+                          <InfinityIcon size={12} aria-hidden="true" /> Rodadas até restar 1 vencedor
+                        </span>
+                      </>
+                    )}
+                    {isGlobalRace && (
+                      <>
+                        <span className="px-2 py-0.5 rounded-full bg-sky-500/18 border border-sky-400/40 text-sky-100 inline-flex items-center gap-1">
+                          <InfinityIcon size={12} aria-hidden="true" /> Sem limite de jogadores
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/18 border border-amber-400/40 text-amber-100 inline-flex items-center gap-1">
+                          <Clock size={12} aria-hidden="true" /> Faça pontos até o tempo acabar
+                        </span>
+                      </>
+                    )}
+                    {isCoop && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/18 border border-emerald-400/40 text-emerald-100 inline-flex items-center gap-1">
+                        🤝 Jogue em equipe e converse pelo chat da sala
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Privacy Toggle */}
+                <div className="space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                    Quem pode entrar?
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Quem pode entrar na sala"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!effectivePrivate}
+                      disabled={Boolean(invitedPlayerId)}
+                      onClick={() => {
+                        playSfx.click()
+                        setIsPrivate(false)
+                      }}
+                      className={cn(
+                        'rounded-2xl p-3 border text-left transition cursor-pointer flex items-center gap-3 min-h-[62px] focus-visible:outline-2 focus-visible:outline-emerald-300',
+                        !effectivePrivate
+                          ? 'bg-emerald-500/16 border-emerald-400/65 text-emerald-50 shadow-[0_0_20px_rgba(16,185,129,0.14)]'
+                          : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/20 disabled:opacity-50 disabled:cursor-not-allowed'
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'w-9 h-9 rounded-xl border flex items-center justify-center shrink-0',
+                          !effectivePrivate
+                            ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                            : 'bg-white/[0.05] border-white/10 text-slate-400'
+                        )}
+                      >
+                        <Globe size={17} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-black leading-tight">Sala Pública</span>
+                        <span className="block text-[10.5px] opacity-80 leading-snug mt-0.5">
+                          Aparece no lobby e aceita PIN
+                        </span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0',
+                          !effectivePrivate
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'border border-white/20'
+                        )}
+                      >
+                        {!effectivePrivate && <Check size={11} strokeWidth={3} />}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={effectivePrivate}
+                      onClick={() => {
+                        playSfx.click()
+                        setIsPrivate(true)
+                      }}
+                      className={cn(
+                        'rounded-2xl p-3 border text-left transition cursor-pointer flex items-center gap-3 min-h-[62px] focus-visible:outline-2 focus-visible:outline-amber-300',
+                        effectivePrivate
+                          ? 'bg-amber-500/16 border-amber-400/65 text-amber-50 shadow-[0_0_20px_rgba(245,158,11,0.14)]'
+                          : 'bg-white/[0.04] border-white/10 text-slate-300 hover:border-white/20'
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'w-9 h-9 rounded-xl border flex items-center justify-center shrink-0',
+                          effectivePrivate
+                            ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                            : 'bg-white/[0.05] border-white/10 text-slate-400'
+                        )}
+                      >
+                        <Lock size={17} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-black leading-tight">Sala Privada</span>
+                        <span className="block text-[10.5px] opacity-80 leading-snug mt-0.5">
+                          {invitedPlayerId ? 'Ativada pelo convite 1×1' : 'Só entra quem tiver o PIN'}
+                        </span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0',
+                          effectivePrivate
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'border border-white/20'
+                        )}
+                      >
+                        {effectivePrivate && <Check size={11} strokeWidth={3} />}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Room Title (Optional) */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor={roomTitleInputId}
+                    className="text-[10px] font-black uppercase tracking-wider text-slate-400 block"
+                  >
+                    Nome da Sala{' '}
+                    <span className="font-semibold normal-case tracking-normal text-slate-500">
+                      (Opcional)
+                    </span>
+                  </label>
+                  <div className="relative">
                     <input
-                      id={raceSliderId}
-                      type="range"
-                      min={1}
-                      max={15}
-                      step={1}
-                      value={totalMinutes}
-                      aria-valuetext={`${totalMinutes} minutos`}
-                      onChange={e => setTotalMinutes(Number(e.target.value))}
-                      style={
-                        {
-                          '--attr-min': 1,
-                          '--attr-max': 15,
-                          '--control-value': totalMinutes,
-                          '--slider-fill-color': '#38bdf8',
-                        } as React.CSSProperties
+                      id={roomTitleInputId}
+                      type="text"
+                      maxLength={60}
+                      enterKeyHint="next"
+                      aria-describedby={roomTitleHelpId}
+                      value={title}
+                      onChange={e => setTitle(e.target.value)}
+                      placeholder={
+                        isDuel
+                          ? 'Ex: Duelo Relâmpago 1×1'
+                          : isWorldBattle
+                            ? `Ex: Arena ${teamFormat.replace('v', '×')} da Turma`
+                            : isSurvival
+                              ? 'Ex: Sobrevivência Aberta'
+                              : isGlobalRace
+                                ? `Ex: Corrida Global ${totalMinutes} min`
+                                : 'Ex: Expedição de Geografia'
                       }
-                      className="geo-range-slider"
+                      className="w-full rounded-xl pl-3.5 pr-10 py-2.5 min-h-[44px] text-base sm:text-sm"
+                    />
+                    {title && (
+                      <button
+                        type="button"
+                        onClick={() => setTitle('')}
+                        aria-label="Limpar nome da sala"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <p id={roomTitleHelpId} className="text-[10.5px] font-medium text-slate-500">
+                    Se deixar vazio, criamos um nome automático.
+                  </p>
+                </div>
+
+                {/* Contextual: Teacher Theme */}
+                {isStaff && (
+                  <div className="space-y-1.5">
+                    <label htmlFor={teacherThemeId} className="text-xs font-bold text-cyan-300 block">
+                      Tema da Aula (exibido aos alunos)
+                    </label>
+                    <input
+                      id={teacherThemeId}
+                      type="text"
+                      enterKeyHint="next"
+                      value={teacherThemeLabel}
+                      onChange={e => setTeacherThemeLabel(e.target.value)}
+                      placeholder="Ex: Biomas Mundiais e Climas"
+                      className="w-full rounded-xl px-3.5 py-2.5 min-h-[44px] text-base sm:text-sm"
                     />
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    {!isSurvival && (
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold text-slate-300 inline-flex items-center gap-1.5">
-                          <Layers size={12} className="text-cyan-300" aria-hidden="true" /> Rodadas
-                        </span>
-                        <div
-                          role="radiogroup"
-                          aria-label="Quantidade de rodadas"
-                          className="grid grid-cols-5 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
+                )}
+              </motion.section>
+            )}
+
+            {/* STEP 2: MAPA & VISÃO */}
+            {step === 2 && (
+              <motion.section
+                key="wizard-step-2"
+                aria-label="Passo 2: Mapa e visão"
+                initial={prefersReducedMotion ? false : { opacity: 0, x: stepDirection * 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: stepDirection * -14 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums shrink-0">
+                      2
+                    </span>
+                    <h3
+                      ref={stepHeadingRef}
+                      tabIndex={-1}
+                      className="text-xs font-black uppercase tracking-wider text-slate-100 focus:outline-none truncate"
+                    >
+                      Onde a partida vai acontecer?
+                    </h3>
+                  </div>
+                  <span className="text-[10.5px] font-black text-cyan-200 truncate max-w-[160px] shrink-0">
+                    {scopeSummaryLabel}
+                  </span>
+                </div>
+
+                {/* Card: Território & Destinos */}
+                <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Território & Destinos
+                    </span>
+                    <span className="text-[10.5px] font-bold text-slate-400">
+                      Escolha onde cair no mapa
+                    </span>
+                  </div>
+
+                  {/* Animated Scope Tabs */}
+                  <div
+                    role="tablist"
+                    aria-label="Recorte geográfico"
+                    className="grid grid-cols-3 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
+                  >
+                    {(
+                      [
+                        { id: 'world', label: 'Planeta', icon: <Globe size={13} aria-hidden="true" /> },
+                        { id: 'continents', label: 'Continentes', icon: <Compass size={13} aria-hidden="true" /> },
+                        { id: 'country', label: 'País', icon: <Flag size={13} aria-hidden="true" /> },
+                      ] as Array<{ id: ScopeTab; label: string; icon: React.ReactNode }>
+                    ).map(t => {
+                      const active = scopeTab === t.id
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleScopeTabChange(t.id)}
+                          className={cn(
+                            'relative z-10 min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300',
+                            active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                          )}
                         >
-                          {ROUND_PRESETS.map(n => {
-                            const active = roundCount === n
+                          {active && (
+                            <motion.span
+                              layoutId="geo-create-scope-pill"
+                              transition={motionSpring}
+                              aria-hidden="true"
+                              className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-cyan-500/32 to-emerald-500/25 border border-cyan-400/60 shadow-[0_0_18px_rgba(34,211,238,0.18)]"
+                            />
+                          )}
+                          <span className={active ? 'text-cyan-200' : 'text-slate-400'}>{t.icon}</span>
+                          <span className="truncate">{t.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <AnimatePresence mode="wait" initial={false}>
+                    {scopeTab === 'world' && (
+                      <motion.div
+                        key="scope-world"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        transition={{ duration: prefersReducedMotion ? 0.08 : 0.16 }}
+                        className="rounded-2xl bg-gradient-to-br from-cyan-500/18 via-slate-950/75 to-emerald-950/45 border border-cyan-400/40 p-4 flex items-center gap-3.5"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-300/35 flex items-center justify-center text-3xl shrink-0"
+                        >
+                          🌍
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-black text-white">Todo o Mundo</span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-300/45 text-[10px] font-black text-emerald-100">
+                              <Check size={10} strokeWidth={3} aria-hidden="true" /> Selecionado
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] font-medium text-cyan-100/85 leading-snug">
+                            Destinos surpresa de todos os continentes do planeta!
+                          </p>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {scopeTab === 'continents' && (
+                      <motion.div
+                        key="scope-continents"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        transition={{ duration: prefersReducedMotion ? 0.08 : 0.16 }}
+                        className="space-y-2.5"
+                      >
+                        <p className="text-[11px] font-medium text-slate-300">
+                          Toque nos continentes que quiser incluir (pode marcar vários!).
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {selectableContinents.map(c => {
+                            const meta = CONTINENT_META[c]
+                            const active = allowedContinents.includes(c)
                             return (
                               <button
-                                key={n}
+                                key={c}
                                 type="button"
-                                role="radio"
-                                aria-checked={active}
-                                onClick={() => {
-                                  playSfx.click()
-                                  setRoundCount(n)
-                                }}
+                                aria-pressed={active}
+                                onClick={() => toggleContinent(c)}
                                 className={cn(
-                                  'min-h-[40px] py-2 rounded-lg text-xs font-black tabular-nums cursor-pointer transition',
+                                  'relative overflow-hidden min-h-[52px] px-3 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2 cursor-pointer transition-all focus-visible:outline-2 focus-visible:outline-cyan-300',
                                   active
-                                    ? 'bg-cyan-500/25 border border-cyan-400/60 text-white shadow'
-                                    : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
+                                    ? 'bg-cyan-500/20 border-cyan-300/75 text-white shadow-[0_6px_20px_rgba(34,211,238,0.16)]'
+                                    : 'bg-slate-950/55 border-white/10 text-slate-200 hover:bg-white/[0.08] hover:border-white/20'
                                 )}
                               >
-                                {n}
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute inset-x-0 top-0 h-[3px]"
+                                  style={{ backgroundColor: meta?.color || '#22d3ee', opacity: active ? 0.95 : 0.4 }}
+                                />
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <span className="text-xl leading-none shrink-0" aria-hidden="true">
+                                    {meta?.emoji || '🗺️'}
+                                  </span>
+                                  <span className="text-xs font-black truncate">{c}</span>
+                                </span>
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0',
+                                    active ? 'bg-cyan-400 text-slate-950' : 'border border-white/20'
+                                  )}
+                                >
+                                  {active && <Check size={11} strokeWidth={3} />}
+                                </span>
                               </button>
                             )
                           })}
                         </div>
-                      </div>
+                        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                          <span className="font-bold text-slate-400">
+                            {allowedContinents.length === 0
+                              ? 'Nenhum marcado = planeta inteiro.'
+                              : `${allowedContinents.length} ${allowedContinents.length === 1 ? 'continente marcado' : 'continentes marcados'}.`}
+                          </span>
+                          {allowedContinents.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSfx.click()
+                                setAllowedContinents([])
+                              }}
+                              className="font-black text-cyan-300 hover:text-cyan-100 cursor-pointer"
+                            >
+                              Limpar (todos)
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
                     )}
 
-                    <div className="space-y-1.5">
-                      <span className="text-[11px] font-bold text-slate-300 inline-flex items-center gap-1.5">
-                        <Timer size={12} className="text-sky-300" aria-hidden="true" /> Tempo / Palpite
+                    {scopeTab === 'country' && (
+                      <motion.div
+                        key="scope-country"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        transition={{ duration: prefersReducedMotion ? 0.08 : 0.16 }}
+                        className="space-y-2.5"
+                      >
+                        {selectedCountryMeta && (
+                          <div className="flex items-center justify-between gap-2 rounded-xl bg-cyan-500/18 border border-cyan-400/45 px-3 py-2 text-xs">
+                            <span className="font-black text-cyan-100 truncate inline-flex items-center gap-1.5">
+                              <span className="text-base" aria-hidden="true">{selectedCountryMeta.flag}</span>
+                              <span>País escolhido: {selectedCountryMeta.name}</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSfx.click()
+                                setScopeCountry('world')
+                              }}
+                              className="shrink-0 px-2 py-1 rounded-lg bg-black/25 hover:bg-black/40 text-[10.5px] font-black text-cyan-100 cursor-pointer"
+                            >
+                              Usar Planeta
+                            </button>
+                          </div>
+                        )}
+
+                        <search>
+                          <div className="relative">
+                            <Search
+                              size={15}
+                              aria-hidden="true"
+                              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                            />
+                            <input
+                              id={countrySearchId}
+                              type="search"
+                              aria-label="Buscar país"
+                              autoCorrect="off"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              enterKeyHint="search"
+                              value={countrySearch}
+                              onChange={e => setCountrySearch(e.target.value)}
+                              placeholder="Buscar país pelo nome (ex: Brasil, Japão)..."
+                              className="w-full rounded-xl pl-9 pr-9 py-2.5 min-h-[44px] text-base sm:text-sm"
+                            />
+                            {countrySearch && (
+                              <button
+                                type="button"
+                                onClick={() => setCountrySearch('')}
+                                aria-label="Limpar busca de país"
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 cursor-pointer"
+                              >
+                                <X size={13} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        </search>
+
+                        {filteredCountries.length > 0 ? (
+                          <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto geo-create-scroll pr-0.5">
+                            {filteredCountries.map(c => {
+                              const active = scopeCountry === c.code
+                              return (
+                                <button
+                                  key={c.code}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    playSfx.click()
+                                    setScopeCountry(active ? 'world' : c.code)
+                                    setAllowedContinents([])
+                                  }}
+                                  className={cn(
+                                    'min-h-[44px] px-2.5 py-2 rounded-xl border text-left flex items-center justify-between gap-1.5 cursor-pointer transition',
+                                    active
+                                      ? 'bg-cyan-500/22 border-cyan-300/75 text-white shadow'
+                                      : 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/10 hover:border-white/20'
+                                  )}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <span className="text-lg leading-none shrink-0" aria-hidden="true">
+                                      {c.flag}
+                                    </span>
+                                    <span className="text-xs font-bold truncate">{c.name}</span>
+                                  </span>
+                                  {active && (
+                                    <Check size={13} className="text-cyan-300 shrink-0" strokeWidth={3} aria-hidden="true" />
+                                  )}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : (
+                          <div className="rounded-xl bg-slate-950/60 border border-dashed border-white/15 py-6 px-3 text-center space-y-2">
+                            <p className="text-xs font-bold text-slate-300">
+                              Nenhum país encontrado.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setCountrySearch('')}
+                              className="px-3.5 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/45 text-[11px] font-black text-cyan-100 cursor-pointer"
+                            >
+                              Limpar busca
+                            </button>
+                          </div>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {/* Card: Modo de Visão & Caminhada */}
+                {infiniteEnabled ? (
+                  <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Como vocês vão explorar?
                       </span>
+                    </div>
+
+                    <div
+                      role="radiogroup"
+                      aria-label="Modo de visão da sala"
+                      className="grid grid-cols-2 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={useInfiniteEngine}
+                        onClick={() => {
+                          playSfx.click()
+                          setUseInfiniteEngine(true)
+                        }}
+                        className={cn(
+                          'relative z-10 px-2.5 py-2.5 min-h-[52px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300',
+                          useInfiniteEngine ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                        )}
+                      >
+                        {useInfiniteEngine && (
+                          <motion.span
+                            layoutId="geo-create-vision-pill"
+                            transition={motionSpring}
+                            aria-hidden="true"
+                            className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-cyan-500/35 to-emerald-500/30 border border-cyan-400/60 shadow-[0_0_20px_rgba(34,211,238,0.2)]"
+                          />
+                        )}
+                        <Orbit
+                          size={18}
+                          className={useInfiniteEngine ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-[11.5px] sm:text-xs font-black truncate">
+                            Street View 360°
+                          </span>
+                          <span className="block text-[10px] font-bold opacity-80 truncate">
+                            Ruas reais em 360°
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={!useInfiniteEngine}
+                        onClick={() => {
+                          playSfx.click()
+                          setUseInfiniteEngine(false)
+                        }}
+                        className={cn(
+                          'relative z-10 px-2.5 py-2.5 min-h-[52px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300',
+                          !useInfiniteEngine ? 'text-amber-50' : 'text-slate-400 hover:text-slate-200'
+                        )}
+                      >
+                        {!useInfiniteEngine && (
+                          <motion.span
+                            layoutId="geo-create-vision-pill"
+                            transition={motionSpring}
+                            aria-hidden="true"
+                            className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-amber-500/35 to-orange-500/25 border border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.2)]"
+                          />
+                        )}
+                        <Landmark
+                          size={18}
+                          className={!useInfiniteEngine ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-[11.5px] sm:text-xs font-black truncate">
+                            Lugares Famosos
+                          </span>
+                          <span className="block text-[10px] font-bold opacity-80 truncate">
+                            Monumentos famosos
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+
+                    {useInfiniteEngine && (
+                      <div className="rounded-xl bg-slate-950/65 border border-white/[0.08] overflow-hidden">
+                        <GeoSwitchRow
+                          icon={
+                            <Footprints
+                              size={16}
+                              className={allowStreetWalk ? 'text-emerald-300' : 'text-slate-500'}
+                            />
+                          }
+                          iconContainerClass={
+                            allowStreetWalk
+                              ? 'bg-emerald-500/18 border-emerald-400/40'
+                              : 'bg-slate-950/70 border-white/10'
+                          }
+                          title="Andar no 360°"
+                          description={
+                            allowStreetWalk
+                              ? 'Caminhar livremente pelas ruas'
+                              : 'Modo Fixo — apenas girar a câmera'
+                          }
+                          checked={allowStreetWalk}
+                          onColorClass="bg-emerald-400"
+                          onChange={setAllowStreetWalk}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-slate-900/65 border border-white/10 px-3.5 py-3 flex items-center gap-3 text-xs text-slate-300">
+                    <span
+                      aria-hidden="true"
+                      className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0"
+                    >
+                      <Landmark size={17} />
+                    </span>
+                    <span className="leading-snug">
+                      A partida usará <strong className="text-white">Lugares Famosos e Monumentos</strong>{' '}
+                      (Street View 360° desativado pela coordenação escolar).
+                    </span>
+                  </div>
+                )}
+              </motion.section>
+            )}
+
+            {/* STEP 3: REGRAS & EXTRAS */}
+            {step === 3 && (
+              <motion.section
+                key="wizard-step-3"
+                aria-label="Passo 3: Regras e extras"
+                initial={prefersReducedMotion ? false : { opacity: 0, x: stepDirection * 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: stepDirection * -14 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-200 inline-flex items-center justify-center tabular-nums shrink-0">
+                        3
+                      </span>
+                      <h3
+                        ref={stepHeadingRef}
+                        tabIndex={-1}
+                        className="text-xs font-black uppercase tracking-wider text-slate-100 focus:outline-none truncate"
+                      >
+                        Ajuste as regras da partida
+                      </h3>
+                    </div>
+                    <p className="text-[11px] text-slate-400 font-medium pl-7">
+                      Já vem tudo pronto — mude só o que quiser!
+                    </p>
+                  </div>
+                  <SlidersHorizontal size={15} className="text-emerald-300/80 shrink-0 mt-0.5" aria-hidden="true" />
+                </div>
+
+                {/* Card 1: Ritmo da Partida */}
+                <div className="rounded-2xl bg-gradient-to-b from-slate-900/80 to-slate-950/85 border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Ritmo da Partida
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-black text-cyan-200 tabular-nums">
+                      {isGlobalRace
+                        ? `${totalMinutes} min total`
+                        : isSurvival
+                          ? `∞ · ${formatDurationShort(roundDurationSec)}/palpite`
+                          : `${roundCount} rodadas · ${formatDurationShort(roundDurationSec)}`}
+                    </span>
+                  </div>
+
+                  {isGlobalRace ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={raceSliderId}
+                          className="text-xs font-bold text-sky-200 inline-flex items-center gap-1.5"
+                        >
+                          <Clock size={13} aria-hidden="true" /> Tempo Total da Corrida
+                        </label>
+                        <span className="text-base font-black text-white tabular-nums">
+                          {totalMinutes} min
+                        </span>
+                      </div>
                       <div
                         role="radiogroup"
-                        aria-label="Tempo por palpite"
-                        className="grid grid-cols-4 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
+                        aria-label="Atalhos de tempo total"
+                        className="grid grid-cols-5 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
                       >
-                        {DURATION_PRESETS.map(s => {
-                          const active = roundDurationSec === s
+                        {RACE_TIME_PRESETS.map(sec => {
+                          const mins = sec / 60
+                          const active = totalMinutes === mins
                           return (
                             <button
-                              key={s}
+                              key={sec}
                               type="button"
                               role="radio"
                               aria-checked={active}
                               onClick={() => {
                                 playSfx.click()
-                                setRoundDurationSec(s)
+                                setTotalMinutes(mins)
                               }}
                               className={cn(
-                                'min-h-[38px] py-1.5 rounded-lg text-[11px] font-black tabular-nums cursor-pointer transition',
+                                'min-h-[42px] py-1.5 rounded-lg text-xs font-black tabular-nums cursor-pointer transition',
                                 active
-                                  ? 'bg-cyan-500/25 border border-cyan-400/60 text-white shadow'
-                                  : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
+                                  ? 'bg-sky-500/35 border border-sky-300/75 text-white shadow'
+                                  : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.06]'
                               )}
                             >
-                              {formatDurationShort(s)}
+                              {mins}m
                             </button>
                           )
                         })}
                       </div>
+                      <div className="space-y-0.5">
+                        <input
+                          id={raceSliderId}
+                          type="range"
+                          min={1}
+                          max={15}
+                          step={1}
+                          value={totalMinutes}
+                          aria-valuetext={`${totalMinutes} minutos`}
+                          onChange={e => setTotalMinutes(Number(e.target.value))}
+                          style={
+                            {
+                              '--attr-min': 1,
+                              '--attr-max': 15,
+                              '--control-value': totalMinutes,
+                              '--slider-fill-color': '#38bdf8',
+                            } as React.CSSProperties
+                          }
+                          className="geo-range-slider"
+                        />
+                        <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 tabular-nums -mt-1">
+                          <span>1 min</span>
+                          <span>15 min</span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : isSurvival ? (
+                    <div className="space-y-2.5">
+                      <div className="rounded-xl bg-rose-500/10 border border-rose-400/25 px-3 py-2.5 text-xs font-bold text-rose-100 flex items-center gap-2">
+                        <span aria-hidden="true">♾️</span>
+                        <span>Rodadas ilimitadas até restar apenas 1 vencedor!</span>
+                      </div>
+                      <div className="space-y-1.5 min-w-0">
+                        <label
+                          htmlFor={durationSelectId}
+                          className="text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 max-w-full"
+                        >
+                          <span className="w-5 h-5 rounded-md bg-sky-500/15 border border-sky-400/25 inline-flex items-center justify-center shrink-0">
+                            <Timer size={12} className="text-sky-300 shrink-0" aria-hidden="true" />
+                          </span>
+                          <span className="truncate">Tempo por palpite</span>
+                        </label>
+                        <select
+                          id={durationSelectId}
+                          name="roundDurationSec"
+                          value={roundDurationSec}
+                          onChange={e => {
+                            playSfx.click()
+                            setRoundDurationSec(Number(e.target.value))
+                          }}
+                          className="geo-modern-select geo-modern-select--sky"
+                        >
+                          {DURATION_PRESETS.map(s => (
+                            <option key={s} value={s} data-tag={DURATION_PACE_TAGS[s]}>
+                              {formatDurationShort(s)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="space-y-1.5 min-w-0">
+                        <label
+                          htmlFor={roundSelectId}
+                          className="text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 max-w-full"
+                        >
+                          <span className="w-5 h-5 rounded-md bg-cyan-500/15 border border-cyan-400/25 inline-flex items-center justify-center shrink-0">
+                            <Layers size={12} className="text-cyan-300 shrink-0" aria-hidden="true" />
+                          </span>
+                          <span className="truncate">Rodadas</span>
+                        </label>
+                        <select
+                          id={roundSelectId}
+                          name="roundCount"
+                          value={roundCount}
+                          onChange={e => {
+                            playSfx.click()
+                            setRoundCount(Number(e.target.value))
+                          }}
+                          className="geo-modern-select geo-modern-select--cyan"
+                        >
+                          {ROUND_PRESETS.map(n => (
+                            <option key={n} value={n} data-tag={ROUND_PACE_TAGS[n]}>
+                              {n} rodadas
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5 min-w-0">
+                        <label
+                          htmlFor={durationSelectId}
+                          className="text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 max-w-full"
+                        >
+                          <span className="w-5 h-5 rounded-md bg-sky-500/15 border border-sky-400/25 inline-flex items-center justify-center shrink-0">
+                            <Timer size={12} className="text-sky-300 shrink-0" aria-hidden="true" />
+                          </span>
+                          <span className="truncate">Tempo por palpite</span>
+                        </label>
+                        <select
+                          id={durationSelectId}
+                          name="roundDurationSec"
+                          value={roundDurationSec}
+                          onChange={e => {
+                            playSfx.click()
+                            setRoundDurationSec(Number(e.target.value))
+                          }}
+                          className="geo-modern-select geo-modern-select--sky"
+                        >
+                          {DURATION_PRESETS.map(s => (
+                            <option key={s} value={s} data-tag={DURATION_PACE_TAGS[s]}>
+                              {formatDurationShort(s)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Card 2: Dificuldade dos Locais */}
+                <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5">
+                  <GeoDifficultySelector
+                    value={difficulty}
+                    onChange={setDifficulty}
+                  />
+                </div>
+
+                {/* Card 3: Extras da Partida */}
+                {hasAnyExtras ? (
+                  <div className="rounded-2xl bg-slate-900/70 border border-white/10 overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-white/[0.06]">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Extras da Partida
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-500">
+                        Opcional · OFF por padrão
+                      </span>
+                    </div>
+                    <div className="divide-y divide-white/[0.08]">
+                      {powersAvailable && (
+                        <GeoSwitchRow
+                          icon={
+                            <Zap
+                              size={16}
+                              className={powersEnabled ? 'text-amber-300' : 'text-slate-500'}
+                            />
+                          }
+                          iconContainerClass={
+                            powersEnabled
+                              ? 'bg-amber-500/18 border-amber-400/40'
+                              : 'bg-slate-950/70 border-white/10'
+                          }
+                          title="Poderes Ativos"
+                          description={
+                            powersEnabled
+                              ? 'Radar, bússola, tempo extra e mais'
+                              : 'Partida pura sem poderes (padrão)'
+                          }
+                          checked={powersEnabled}
+                          onColorClass="bg-amber-400"
+                          onChange={setPowersEnabled}
+                        />
+                      )}
+
+                      {!isGlobalRace && eventsAvailable && (
+                        <GeoSwitchRow
+                          icon={
+                            <Sparkles
+                              size={16}
+                              className={eventsEnabled ? 'text-violet-300' : 'text-slate-500'}
+                            />
+                          }
+                          iconContainerClass={
+                            eventsEnabled
+                              ? 'bg-violet-500/18 border-violet-400/40'
+                              : 'bg-slate-950/70 border-white/10'
+                          }
+                          title="Eventos Especiais"
+                          description={
+                            eventsEnabled
+                              ? 'Efeitos de arena e bônus dinâmicos'
+                              : 'Rodadas padrão sem eventos (padrão)'
+                          }
+                          checked={eventsEnabled}
+                          onColorClass="bg-violet-400"
+                          onChange={setEventsEnabled}
+                        />
+                      )}
                     </div>
                   </div>
-                )}
-
-                {/* Segmento Escolar */}
-                <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
-                  <span className="text-[11px] font-bold text-slate-300 block">
-                    Segmento Escolar
-                  </span>
-                  <div
-                    role="radiogroup"
-                    aria-label="Segmento escolar"
-                    className="grid grid-cols-4 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
-                  >
-                    {SEGMENT_OPTIONS.map(opt => {
-                      const active = segment === opt.id
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => {
-                            playSfx.click()
-                            setSegment(opt.id)
-                          }}
-                          className={cn(
-                            'min-h-[38px] py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition',
-                            active
-                              ? 'bg-violet-500/30 border border-violet-300/60 text-white shadow'
-                              : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Card 2: Território & Destinos */}
-              <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                    Território & Destinos
-                  </span>
-                  <span className="text-[10px] font-black text-cyan-200 truncate max-w-[180px]">
-                    {scopeSummaryLabel}
-                  </span>
-                </div>
-
-                <div
-                  role="radiogroup"
-                  aria-label="Recorte geográfico"
-                  className="grid grid-cols-3 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
-                >
-                  {(
-                    [
-                      { id: 'world', label: 'Planeta', icon: <Globe size={12} aria-hidden="true" /> },
-                      { id: 'continents', label: 'Continentes', icon: <Compass size={12} aria-hidden="true" /> },
-                      { id: 'country', label: 'País', icon: <Flag size={12} aria-hidden="true" /> },
-                    ] as Array<{ id: ScopeTab; label: string; icon: React.ReactNode }>
-                  ).map(t => {
-                    const active = scopeTab === t.id
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => handleScopeTabChange(t.id)}
-                        className={cn(
-                          'min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] font-black inline-flex items-center justify-center gap-1 cursor-pointer transition',
-                          active
-                            ? 'bg-cyan-500/25 border border-cyan-400/55 text-white shadow'
-                            : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.06]'
-                        )}
-                      >
-                        {t.icon}
-                        <span className="truncate">{t.label}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {scopeTab === 'world' && (
-                  <div className="rounded-xl bg-cyan-500/10 border border-cyan-400/25 px-3 py-2.5 flex items-center gap-2.5 text-xs text-cyan-100">
-                    <span className="text-lg shrink-0" aria-hidden="true">🌍</span>
-                    <span className="font-bold leading-snug">
-                      Destinos variados do planeta inteiro
+                ) : (
+                  <div className="rounded-2xl bg-slate-900/60 border border-white/10 px-3.5 py-3 flex items-center gap-2.5 text-xs text-slate-300">
+                    <Sparkles size={15} className="text-cyan-300 shrink-0" aria-hidden="true" />
+                    <span>
+                      Os poderes e eventos estão desativados — esta partida será no{' '}
+                      <strong className="text-white">modo puro</strong>!
                     </span>
                   </div>
                 )}
+              </motion.section>
+            )}
 
-                {scopeTab === 'continents' && (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectableContinents.map(c => {
-                        const meta = CONTINENT_META[c]
-                        const active = allowedContinents.includes(c)
-                        return (
-                          <button
-                            key={c}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => toggleContinent(c)}
-                            className={cn(
-                              'min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition',
-                              active
-                                ? 'bg-cyan-500/25 border-cyan-300/75 text-white shadow'
-                                : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
-                            )}
-                          >
-                            <span aria-hidden="true">{meta?.emoji || '🗺️'}</span>
-                            <span>{c}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                    {allowedContinents.length > 0 ? (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playSfx.click()
-                            setAllowedContinents([])
-                          }}
-                          className="text-[11px] font-black text-cyan-300 hover:text-cyan-100 cursor-pointer"
-                        >
-                          Limpar (todos)
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="text-[10px] text-slate-400">
-                        Nenhum selecionado = planeta inteiro.
-                      </p>
-                    )}
+            {/* STEP 4: RESUMO & ABRIR LOBBY */}
+            {step === 4 && (
+              <motion.section
+                key="wizard-step-4"
+                aria-label="Passo 4: Resumo da sala"
+                initial={prefersReducedMotion ? false : { opacity: 0, x: stepDirection * 14 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: stepDirection * -14 }}
+                transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-4"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums shrink-0">
+                      4
+                    </span>
+                    <h3
+                      ref={stepHeadingRef}
+                      tabIndex={-1}
+                      className="text-xs font-black uppercase tracking-wider text-slate-100 focus:outline-none truncate"
+                    >
+                      Tudo pronto! Confira sua sala
+                    </h3>
                   </div>
-                )}
+                  <p className="text-[11px] text-slate-400 font-medium pl-7">
+                    Toque em Alterar se quiser ajustar qualquer detalhe.
+                  </p>
+                </div>
 
-                {scopeTab === 'country' && (
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search
-                        size={14}
-                        aria-hidden="true"
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                      />
-                      <input
-                        id={countrySearchId}
-                        type="text"
-                        aria-label="Buscar país"
-                        value={countrySearch}
-                        onChange={e => setCountrySearch(e.target.value)}
-                        placeholder="Buscar país pelo nome..."
-                        className="w-full rounded-xl pl-9 pr-9 py-2.5 min-h-[44px] text-base sm:text-sm"
-                      />
-                      {countrySearch && (
-                        <button
-                          type="button"
-                          onClick={() => setCountrySearch('')}
-                          aria-label="Limpar busca de país"
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 cursor-pointer"
+                {/* Main Summary Card */}
+                <div className="rounded-2xl bg-gradient-to-br from-violet-500/[0.11] via-slate-900/90 to-cyan-500/[0.09] border border-violet-400/30 p-4 space-y-3.5">
+                  {/* Bloco 1: Modo & Sala */}
+                  <div className="rounded-xl bg-slate-950/65 border border-white/[0.09] p-3 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className="w-11 h-11 rounded-xl bg-white/[0.06] border border-white/12 flex items-center justify-center text-2xl shrink-0"
                         >
-                          <X size={13} aria-hidden="true" />
-                        </button>
+                          {activeModeCard.emoji}
+                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-sm font-black text-white truncate">
+                            {activeModeCard.label}
+                          </div>
+                          <div className="text-[11px] font-medium text-slate-400 truncate">
+                            {title.trim() ? title.trim() : 'Nome automático'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleStepChange(1)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[10.5px] font-black text-violet-200 transition cursor-pointer shrink-0"
+                      >
+                        Alterar
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-black">
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-full border',
+                          effectivePrivate
+                            ? 'bg-amber-500/18 border-amber-400/40 text-amber-200'
+                            : 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
+                        )}
+                      >
+                        {effectivePrivate ? '🔒 Privada · PIN' : '🌐 Pública'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-violet-500/18 border border-violet-400/35 text-violet-100 tabular-nums">
+                        {isDuel
+                          ? '⚔️ 1×1'
+                          : isWorldBattle
+                            ? `👥 ${selectedTeamMeta.label}${selectedTeamMeta.size ? ` · ${selectedTeamMeta.size * 2} vagas` : ''}`
+                            : `👥 ${humanFormatBadge}`}
+                      </span>
+                      {invitedPlayerName && (
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-500/18 border border-cyan-400/40 text-cyan-100">
+                          ⚔️ Convite: {invitedPlayerName}
+                        </span>
+                      )}
+                      {isInterclasses && allowedTurmas.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/18 border border-amber-400/35 text-amber-100">
+                          🏫 {allowedTurmas.length}{' '}
+                          {allowedTurmas.length === 1 ? 'turma' : 'turmas'}
+                        </span>
+                      )}
+                      {isStaff && teacherThemeLabel.trim() && (
+                        <span className="px-2 py-0.5 rounded-full bg-sky-500/18 border border-sky-400/35 text-sky-100 truncate max-w-full">
+                          📚 {teacherThemeLabel.trim()}
+                        </span>
                       )}
                     </div>
-
-                    {filteredCountries.length > 0 ? (
-                      <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto geo-create-scroll pr-0.5">
-                        {filteredCountries.map(c => {
-                          const active = scopeCountry === c.code
-                          return (
-                            <button
-                              key={c.code}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => {
-                                playSfx.click()
-                                setScopeCountry(active ? 'world' : c.code)
-                                setAllowedContinents([])
-                              }}
-                              className={cn(
-                                'min-h-[42px] px-2.5 py-2 rounded-xl border text-left flex items-center justify-between gap-1.5 cursor-pointer transition',
-                                active
-                                  ? 'bg-cyan-500/22 border-cyan-300/75 text-white shadow'
-                                  : 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10 hover:border-white/20'
-                              )}
-                            >
-                              <span className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-base leading-none shrink-0" aria-hidden="true">
-                                  {c.flag}
-                                </span>
-                                <span className="text-[11px] font-bold truncate">{c.name}</span>
-                              </span>
-                              {active && (
-                                <Check size={12} className="text-cyan-300 shrink-0" aria-hidden="true" />
-                              )}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-slate-950/60 border border-dashed border-white/15 py-5 px-3 text-center space-y-2">
-                        <p className="text-[11px] font-bold text-slate-300">
-                          Nenhum país encontrado.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setCountrySearch('')}
-                          className="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-100 cursor-pointer"
-                        >
-                          Limpar busca
-                        </button>
-                      </div>
-                    )}
                   </div>
-                )}
-              </div>
 
-              {/* Card 4: Recursos da Sala */}
-              <div className="space-y-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block px-0.5">
-                  Recursos da Sala
-                </span>
-                <div className="rounded-2xl bg-slate-900/75 border border-white/10 divide-y divide-white/[0.08] overflow-hidden">
-                  <GeoSwitchRow
-                    icon={
-                      <Orbit
-                        size={16}
-                        className={useInfiniteEngine && infiniteEnabled ? 'text-cyan-300' : 'text-slate-500'}
-                      />
-                    }
-                    iconContainerClass={
-                      useInfiniteEngine && infiniteEnabled
-                        ? 'bg-cyan-500/18 border-cyan-400/40'
-                        : 'bg-slate-950/70 border-white/10'
-                    }
-                    title="Street View 360°"
-                    description={
-                      !infiniteEnabled
-                        ? 'Desativado pela coordenação escolar'
-                        : useInfiniteEngine
-                          ? 'Ruas reais e exploração infinita'
-                          : 'Modo lugares famosos e monumentos'
-                    }
-                    checked={useInfiniteEngine && infiniteEnabled}
-                    disabled={!infiniteEnabled}
-                    onColorClass="bg-cyan-400"
-                    onChange={setUseInfiniteEngine}
-                  />
-
-                  <GeoSwitchRow
-                    icon={
-                      <Footprints
-                        size={16}
-                        className={
-                          useInfiniteEngine && infiniteEnabled && allowStreetWalk
-                            ? 'text-emerald-300'
-                            : 'text-slate-500'
-                        }
-                      />
-                    }
-                    iconContainerClass={
-                      useInfiniteEngine && infiniteEnabled && allowStreetWalk
-                        ? 'bg-emerald-500/18 border-emerald-400/40'
-                        : 'bg-slate-950/70 border-white/10'
-                    }
-                    title="Andar no 360°"
-                    description={
-                      !(useInfiniteEngine && infiniteEnabled)
-                        ? 'Disponível com Street View 360° ativo'
-                        : allowStreetWalk
-                          ? 'Caminhada ilimitada e instantânea pelas ruas'
-                          : 'Modo Fixo (No Move) — apenas girar 360°'
-                    }
-                    checked={useInfiniteEngine && infiniteEnabled && allowStreetWalk}
-                    disabled={!(useInfiniteEngine && infiniteEnabled)}
-                    onColorClass="bg-emerald-400"
-                    onChange={setAllowStreetWalk}
-                  />
-
-                  {powersAvailable && (
-                  <GeoSwitchRow
-                    icon={
-                      <Zap
-                        size={16}
-                        className={powersEnabled ? 'text-amber-300' : 'text-slate-500'}
-                      />
-                    }
-                    iconContainerClass={
-                      powersEnabled
-                        ? 'bg-amber-500/18 border-amber-400/40'
-                        : 'bg-slate-950/70 border-white/10'
-                    }
-                    title="Poderes Ativos"
-                    description={
-                      powersEnabled
-                        ? 'Radar, bússola, tempo extra e mais'
-                        : 'Partida pura sem poderes (padrão)'
-                    }
-                    checked={powersEnabled}
-                    onColorClass="bg-amber-400"
-                    onChange={setPowersEnabled}
-                  />
-                  )}
-
-                  {!isGlobalRace && eventsAvailable && (
-                    <GeoSwitchRow
-                      icon={
-                        <Sparkles
-                          size={16}
-                          className={eventsEnabled ? 'text-violet-300' : 'text-slate-500'}
-                        />
-                      }
-                      iconContainerClass={
-                        eventsEnabled
-                          ? 'bg-violet-500/18 border-violet-400/40'
-                          : 'bg-slate-950/70 border-white/10'
-                      }
-                      title="Eventos Especiais"
-                      description={
-                        eventsEnabled
-                          ? 'Efeitos de arena e bônus dinâmicos'
-                          : 'Rodadas padrão sem eventos (padrão)'
-                      }
-                      checked={eventsEnabled}
-                      onColorClass="bg-violet-400"
-                      onChange={setEventsEnabled}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {/* Sticky Pinned Footer */}
-        <footer
-          style={{ paddingBottom: 'max(0.875rem, env(safe-area-inset-bottom, 0px))' }}
-          className="relative z-10 px-4 sm:px-6 pt-3 sm:py-3.5 border-t border-white/10 bg-[#040914]/98 sm:bg-[#040914]/95 backdrop-blur-md shrink-0"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            {/* Live Summary Chips */}
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                aria-hidden="true"
-                className="w-10 h-10 rounded-xl sm:rounded-2xl bg-white/[0.06] border border-white/12 flex items-center justify-center text-xl shrink-0"
-              >
-                {activeModeCard.emoji}
-              </span>
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-xs sm:text-sm font-black text-white truncate">
-                    {activeModeCard.label}
-                  </span>
-                  <span
-                    className={cn(
-                      'px-1.5 py-0.5 rounded-full border text-[9px] font-black shrink-0',
-                      effectivePrivate
-                        ? 'bg-amber-500/18 border-amber-400/40 text-amber-200'
-                        : 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
-                    )}
-                  >
-                    {effectivePrivate ? '🔒 PIN' : '🌐 Pública'}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1 text-[10px] font-black tabular-nums">
-                  <button
-                    type="button"
-                    onClick={() => setMobileStep('config')}
-                    className="lg:cursor-default px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-slate-200 cursor-pointer"
-                  >
-                    {isGlobalRace
-                      ? `${totalMinutes}m total`
-                      : isSurvival
-                        ? `∞ · ${formatDurationShort(roundDurationSec)}`
-                        : `${roundCount}r · ${formatDurationShort(roundDurationSec)}`}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileStep('mode')}
-                    className="lg:cursor-default px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 cursor-pointer"
-                  >
-                    👥 {humanFormatBadge}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileStep('config')}
-                    className="lg:cursor-default px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-slate-200 cursor-pointer truncate max-w-[140px]"
-                  >
-                    {scopeSummaryLabel}
-                  </button>
-                  {useInfiniteEngine && infiniteEnabled && (
+                  {/* Bloco 2: Mapa & Visão */}
+                  <div className="rounded-xl bg-slate-950/65 border border-white/[0.09] p-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className="w-11 h-11 rounded-xl bg-cyan-500/12 border border-cyan-400/25 flex items-center justify-center text-2xl shrink-0"
+                      >
+                        {scopeSummaryEmoji}
+                      </span>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-xs sm:text-sm font-black text-white truncate">
+                          {scopeSummaryText}
+                        </div>
+                        <div className="text-[11px] font-medium text-slate-400 truncate">
+                          {useInfiniteEngine && infiniteEnabled
+                            ? `Street View 360° · ${allowStreetWalk ? 'Andar livre' : 'Modo Fixo'}`
+                            : 'Lugares Famosos'}
+                        </div>
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setMobileStep('config')}
-                      className="lg:cursor-default px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 cursor-pointer"
+                      onClick={() => handleStepChange(2)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[10.5px] font-black text-cyan-200 transition cursor-pointer shrink-0"
                     >
-                      🌍 360° · {allowStreetWalk ? 'Andar' : 'Fixo'}
+                      Alterar
                     </button>
-                  )}
-                </div>
-              </div>
-            </div>
+                  </div>
 
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2 shrink-0 w-full sm:w-auto">
+                  {/* Bloco 3: Grade 2x2 de Regras & Extras */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Regras e extras
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleStepChange(3)}
+                        className="text-[10.5px] font-black text-cyan-300 hover:text-cyan-200 transition cursor-pointer"
+                      >
+                        Editar
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2.5 min-w-0">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Ritmo
+                        </div>
+                        <div className="text-xs font-black text-white tabular-nums mt-0.5 truncate">
+                          {isGlobalRace
+                            ? `${totalMinutes} min total`
+                            : isSurvival
+                              ? 'Rodadas ∞'
+                              : `${roundCount} rodadas`}
+                        </div>
+                        <div className="text-[10.5px] font-semibold text-slate-400 tabular-nums truncate">
+                          {isGlobalRace
+                            ? 'Sem timer por rodada'
+                            : `${formatDurationShort(roundDurationSec)} por palpite`}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2.5 min-w-0">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Dificuldade
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                          <GeoDifficultyBadge difficulty={difficulty} compact />
+                          <span className="text-[10.5px] font-black text-slate-300 tabular-nums">
+                            {diffMultLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="col-span-2 rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2.5 min-w-0">
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Extras
+                        </div>
+                        <div className="text-[11px] font-black text-white mt-0.5 truncate">
+                          ⚡ Poderes {powersEnabled && powersAvailable ? 'ON' : 'OFF'}
+                        </div>
+                        <div className="text-[10.5px] font-semibold text-slate-400 truncate">
+                          ✨{' '}
+                          {isGlobalRace
+                            ? 'Sem eventos'
+                            : `Eventos ${eventsEnabled && eventsAvailable ? 'ON' : 'OFF'}`}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Friendly Lobby Hint */}
+                <div className="rounded-2xl bg-cyan-500/[0.09] border border-cyan-400/28 px-3.5 py-3 flex items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="w-9 h-9 rounded-xl bg-cyan-500/18 border border-cyan-400/35 flex items-center justify-center text-cyan-200 shrink-0"
+                  >
+                    <Ticket size={17} />
+                  </span>
+                  <p className="text-xs font-semibold text-cyan-50/95 leading-snug">
+                    🎟️ A sala abre no <strong>Lobby de Espera</strong> com código PIN. A partida só
+                    começa quando você apertar <strong>Iniciar</strong>!
+                  </p>
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Sticky Step-Aware Footer */}
+        <footer
+          className="geo-modal-footer relative z-10 px-4 sm:px-6 pt-3 pb-3.5 sm:py-3.5 border-t border-white/10 bg-[#040914]/98 sm:bg-[#040914]/95 backdrop-blur-md shrink-0"
+        >
+          {step === 1 && (
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs font-black text-white max-w-[170px] sm:max-w-[240px]">
+                  <span className="text-base leading-none shrink-0" aria-hidden="true">
+                    {activeModeCard.emoji}
+                  </span>
+                  <span className="truncate">{activeModeCard.label}</span>
+                  {isWorldBattle && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-violet-500/25 border border-violet-400/40 text-[9.5px] font-black text-violet-100 shrink-0">
+                      {humanFormatBadge}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="hidden sm:inline-flex px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-bold text-slate-300 hover:text-white transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={onClose}
-                className="hidden sm:inline-flex px-4 py-2.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 text-xs font-bold text-slate-200 transition cursor-pointer"
+                onClick={() => handleStepChange(2)}
+                className="min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
               >
-                Cancelar
+                <span>Próximo: Mapa</span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="flex items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleStepChange(1)}
+                className="min-h-[46px] px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs sm:text-sm font-black text-slate-200 hover:text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>Voltar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStepChange(3)}
+                className="flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+              >
+                <span>Próximo: Regras</span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="flex items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleStepChange(2)}
+                className="min-h-[46px] px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs sm:text-sm font-black text-slate-200 hover:text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>Voltar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStepChange(4)}
+                className="flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+              >
+                <span>Próximo: Resumo</span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {step === 4 && (
+            <div className="flex items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleStepChange(3)}
+                className="min-h-[46px] px-4 rounded-2xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs sm:text-sm font-black text-slate-200 hover:text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>Voltar</span>
               </button>
               <button
                 type="button"
                 disabled={creating}
                 onClick={handleSubmit}
-                className="play-power-sheen w-full sm:w-auto min-h-[48px] sm:min-h-[42px] px-6 py-3 sm:py-2.5 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(34,211,238,0.32)] transition cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                className="play-power-sheen flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-7 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 text-xs sm:text-sm font-black inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(34,211,238,0.32)] transition cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
               >
                 {creating ? (
                   <Loader2 size={16} className="animate-spin" aria-hidden="true" />
@@ -1834,7 +2533,7 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                 <span>Abrir Lobby da Sala</span>
               </button>
             </div>
-          </div>
+          )}
         </footer>
       </div>
     </dialog>

@@ -18,6 +18,7 @@ import {
   LayoutGrid,
   Loader2,
   Lock,
+  Palette,
   Pause,
   Play,
   Sparkles,
@@ -1295,6 +1296,31 @@ function SnakeLobbyInner() {
     )
   }
 
+  const snakeRoomsPanelProps = {
+    isStaff: Boolean(actor?.isStaff),
+    hasProfile: Boolean(profile),
+    canCreateRoom: snakeCanCreateRoom,
+    onQuickPlay: () => void handleQuickPlay('arena_global'),
+    onOpenCreateRoom: () => setCreateDialogOpen(true),
+    pinInput,
+    onPinChange: setPinInput,
+    pinError,
+    onClearPinError: () => setPinError(null),
+    onValidatePinBlur: () => {
+      if (cleanPin.length > 0 && cleanPin.length < 6) {
+        setPinError('Código incompleto — digite os 6 dígitos do PIN.')
+      }
+    },
+    onSubmitPin: handlePinSubmit,
+    pinInputRef,
+    busyAction,
+    visibleRooms,
+    serverOffsetMs,
+    refreshingRooms,
+    onRefreshRooms: () => void loadRoomsOnly({ manual: true }),
+    withPlayContext,
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-6">
       {/* Top Bar: Título limpo à esquerda + navegação organizada à direita */}
@@ -1395,74 +1421,118 @@ function SnakeLobbyInner() {
 
       {/* Stage (apenas na aba Início): Pré-Visualização ao Vivo + Acesso Rápido */}
       {activeTab === 'jogar' && (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <section
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-stretch">
+        <article
           aria-labelledby="snake-preview-title"
-          className="lg:col-span-7 play-card rounded-3xl p-4 sm:p-5 border border-cyan-400/20 flex flex-col justify-between relative overflow-hidden"
+          className="snake-preview-card lg:col-span-7 play-card rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-cyan-400/20 flex flex-col justify-between gap-2.5 sm:gap-3 relative overflow-hidden"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div>
-              <span className="text-[10px] font-black uppercase tracking-widest text-cyan-300">
-                Pré-Visualização ao Vivo
-              </span>
-              <h2 id="snake-preview-title" className="text-base font-black text-white">
-                {equippedSkin.name} · {equippedHead.emoji} {equippedHead.name}
+          <header className="flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex-1">
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-cyan-300/90 leading-none">
+                <span
+                  aria-hidden="true"
+                  className={
+                    previewPaused
+                      ? 'w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0'
+                      : 'w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)] shrink-0'
+                  }
+                />
+                <span>Prévia ao Vivo</span>
+              </div>
+              <h2
+                id="snake-preview-title"
+                className="mt-1 text-sm sm:text-[15px] font-black text-white leading-tight flex flex-wrap items-center gap-x-1.5 gap-y-0.5 [text-wrap:balance]"
+              >
+                <span>{equippedSkin.name}</span>
+                <span className="text-white/30" aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-slate-200 font-bold text-xs sm:text-sm">
+                  <span aria-hidden="true">{equippedHead.emoji}</span>
+                  <span>{equippedHead.name}</span>
+                </span>
               </h2>
             </div>
             <button
               type="button"
-              onClick={() => jumpToTab('personalizar', 'skin')}
-              className="min-h-[36px] rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 px-3.5 py-1.5 text-xs font-black text-cyan-200 cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+              aria-label="Trocar skin e cabeça da cobra"
+              onClick={() => {
+                playSfx.click()
+                jumpToTab('personalizar', 'skin')
+              }}
+              className="shrink-0 inline-flex items-center gap-1.5 min-h-[36px] rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/35 hover:border-cyan-300/60 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-black text-cyan-200 hover:text-white cursor-pointer transition active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
             >
-              Trocar Skin / Cabeça
+              <Palette size={13} className="text-cyan-300 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">Visual</span>
+              <span className="hidden sm:inline">Trocar Skin</span>
             </button>
-          </div>
+          </header>
 
-          <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-slate-950/90">
+          <div className="relative rounded-xl sm:rounded-2xl overflow-hidden border border-white/10 bg-slate-950/90 flex-1 min-h-0 flex">
             <canvas
               ref={previewCanvasRef}
               width={640}
               height={240}
               aria-label="Pré-visualização animada da cobra com a skin, cabeça e rastro selecionados"
-              className="w-full h-48 sm:h-56 lg:h-64 object-cover block"
+              className="w-full h-[128px] sm:h-44 lg:h-full lg:min-h-[200px] lg:max-h-[240px] object-cover block"
             />
             <button
               type="button"
               onClick={() => setPreviewPaused(prev => !prev)}
               aria-label={previewPaused ? 'Reproduzir pré-visualização da cobra' : 'Pausar pré-visualização da cobra'}
-              className="absolute bottom-2.5 right-2.5 min-h-[32px] min-w-[32px] rounded-xl bg-slate-950/75 hover:bg-slate-900 border border-white/15 px-2.5 py-1 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 backdrop-blur-md cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+              className="snake-preview-pause-btn absolute bottom-2 right-2 min-h-[28px] rounded-lg bg-slate-950/75 hover:bg-slate-900/90 border border-white/15 px-2 py-1 text-[10.5px] font-bold text-slate-200 inline-flex items-center gap-1 backdrop-blur-md cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
             >
-              {previewPaused ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
+              {previewPaused ? <Play size={11} aria-hidden="true" /> : <Pause size={11} aria-hidden="true" />}
               <span>{previewPaused ? 'Reproduzir' : 'Pausar'}</span>
             </button>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 flex-1 min-w-[210px]">
-              <label htmlFor={sizeSliderId} className="text-[11px] font-black text-slate-300 shrink-0">
-                Simular Tamanho ({getSnakeWidthScale(previewMass).toFixed(1)}× largura):
-              </label>
-              <input
-                id={sizeSliderId}
-                type="range"
-                min={140}
-                max={4800}
-                step={40}
-                value={previewMass}
-                onChange={e => setPreviewMass(Number(e.target.value))}
-                className="flex-1 accent-cyan-400 cursor-pointer"
-              />
-            </div>
-            <span className="text-[11px] font-bold text-slate-400 tabular-nums">
-              Recorde: {Number(snakeStats?.bestMass || 0).toLocaleString('pt-BR')} massa
-            </span>
-          </div>
-        </section>
+          {(() => {
+            const previewWidthScale = getSnakeWidthScale(previewMass).toFixed(1)
+            const previewMassPct = Math.min(100, Math.max(0, ((previewMass - 140) / (4800 - 140)) * 100))
+            return (
+              <footer className="snake-preview-controls rounded-xl bg-white/[0.035] border border-white/[0.08] px-2.5 py-2 sm:px-3 sm:py-2">
+                <label
+                  htmlFor={sizeSliderId}
+                  className="snake-preview-label inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-300 whitespace-nowrap"
+                >
+                  <span>Tamanho</span>
+                  <span className="rounded-md bg-cyan-500/15 border border-cyan-400/30 px-1.5 py-0.5 text-[10.5px] font-black text-cyan-200 tabular-nums leading-none">
+                    {previewWidthScale}×
+                  </span>
+                </label>
+                <div className="snake-preview-slider-wrap flex items-center">
+                  <input
+                    id={sizeSliderId}
+                    type="range"
+                    min={140}
+                    max={4800}
+                    step={40}
+                    value={previewMass}
+                    aria-valuetext={`${previewWidthScale} vezes a largura base (${previewMass.toLocaleString('pt-BR')} massa)`}
+                    onChange={e => setPreviewMass(Number(e.target.value))}
+                    style={{ '--slider-progress': `${previewMassPct}%` } as React.CSSProperties}
+                    className="play-range-slider snake-preview-slider"
+                  />
+                </div>
+                <div
+                  className="snake-preview-record inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 whitespace-nowrap tabular-nums"
+                  title="Recorde pessoal de massa"
+                >
+                  <Trophy size={11} className="text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Recorde</span>
+                  <span className="font-black text-slate-200">
+                    {Number(snakeStats?.bestMass || 0).toLocaleString('pt-BR')}
+                  </span>
+                  <span className="hidden sm:inline text-slate-500 font-semibold">massa</span>
+                </div>
+              </footer>
+            )
+          })()}
+        </article>
 
-        {/* Right Card: Acesso rápido limpo (Arena Global + Salas + Loadout) */}
+        {/* Right Card (Desktop/Tablet): Acesso rápido limpo (Arena Global + Salas + Loadout) */}
         <section
           aria-labelledby="snake-instant-entry-title"
-          className="lg:col-span-5 play-card rounded-3xl p-5 sm:p-6 border border-white/12 flex flex-col justify-between gap-4"
+          className="hidden md:flex lg:col-span-5 play-card rounded-3xl p-5 sm:p-6 border border-white/12 flex-col justify-between gap-4"
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1580,6 +1650,11 @@ function SnakeLobbyInner() {
             </div>
           </div>
         </section>
+
+        {/* Mobile Home Card: Salas Ao Vivo Abertas (Criar Sala, Entrar com PIN, Partida Rápida) */}
+        <div className="md:hidden">
+          <SnakeRoomsTabPanel {...snakeRoomsPanelProps} />
+        </div>
       </div>
       )}
 
@@ -1892,30 +1967,7 @@ function SnakeLobbyInner() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22 }}
         >
-          <SnakeRoomsTabPanel
-            isStaff={Boolean(actor?.isStaff)}
-            hasProfile={Boolean(profile)}
-            canCreateRoom={snakeCanCreateRoom}
-            onQuickPlay={() => void handleQuickPlay('arena_global')}
-            onOpenCreateRoom={() => setCreateDialogOpen(true)}
-            pinInput={pinInput}
-            onPinChange={setPinInput}
-            pinError={pinError}
-            onClearPinError={() => setPinError(null)}
-            onValidatePinBlur={() => {
-              if (cleanPin.length > 0 && cleanPin.length < 6) {
-                setPinError('Código incompleto — digite os 6 dígitos do PIN.')
-              }
-            }}
-            onSubmitPin={handlePinSubmit}
-            pinInputRef={pinInputRef}
-            busyAction={busyAction}
-            visibleRooms={visibleRooms}
-            serverOffsetMs={serverOffsetMs}
-            refreshingRooms={refreshingRooms}
-            onRefreshRooms={() => void loadRoomsOnly({ manual: true })}
-            withPlayContext={withPlayContext}
-          />
+          <SnakeRoomsTabPanel {...snakeRoomsPanelProps} />
         </motion.div>
       )}
 

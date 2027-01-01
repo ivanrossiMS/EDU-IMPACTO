@@ -5092,6 +5092,7 @@ function GeoGuessArenaInner() {
           geoScope: room.geoScope || null,
           roundCount: room.roundCount,
           roundDurationSec: room.baseRoundDurationSec || room.roundDurationSec,
+          ...(room.difficulty ? { difficulty: room.difficulty } : {}),
           powersEnabled: Boolean(room.powersEnabled),
           eventsEnabled: Boolean(room.eventsEnabled),
           allowedPowers: Array.isArray(room.allowedPowers) ? room.allowedPowers : undefined,
@@ -5943,7 +5944,10 @@ function GeoGuessArenaInner() {
           </div>
         </div>
       ) : (
-        <div className="geo-match-stage fixed inset-0 h-[100dvh] w-full overflow-hidden bg-slate-950">
+        <div
+          data-race={room.mode === 'corrida_global' ? 'true' : undefined}
+          className="geo-match-stage fixed inset-0 h-[100dvh] w-full overflow-hidden bg-slate-950"
+        >
 
       {/* 1. FULLSCREEN REAL DESTINATION PHOTO OR 360° STREET VIEW */}
       {rc && rc.isPanorama360 && !rc.isHistoricalMode && !rc.isMysteryZoom ? (
@@ -5984,7 +5988,7 @@ function GeoGuessArenaInner() {
           compassTopClass={
             room.mode === 'corrida_global'
               ? 'top-[calc(var(--geo-hud-top)+62px)] sm:top-[82px]'
-              : 'top-[calc(var(--geo-hud-top)+54px)] sm:top-[70px]'
+              : 'top-[calc(var(--geo-hud-top)+54px)] sm:top-[74px]'
           }
           clockPausedLabel={
             room.mode === 'corrida_global'
@@ -6015,6 +6019,11 @@ function GeoGuessArenaInner() {
           hideBottomHint
           hideTopBadge
           sunAzimuthDeg={activeSunAzimuthDeg}
+          compassTopClass={
+            room.mode === 'corrida_global'
+              ? 'top-[calc(var(--geo-hud-top)+62px)] sm:top-[82px]'
+              : 'top-[calc(var(--geo-hud-top)+54px)] sm:top-[74px]'
+          }
           elapsedRatio={elapsedRatio}
           fragmentedInitialBlocks={room.eventEffects?.fragmentedInitialBlocks}
           imageQuality={imageQuality}
@@ -6063,7 +6072,7 @@ function GeoGuessArenaInner() {
       {/* Mobile-only top status bar scrim (keeps clock/5G/battery crisp over bright sky panoramas) */}
       <div
         aria-hidden="true"
-        className="sm:hidden pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--geo-hud-top)+10px)] bg-gradient-to-b from-slate-950/85 via-slate-950/45 to-transparent"
+        className="sm:hidden pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--geo-hud-top)+58px)] bg-gradient-to-b from-slate-950/75 via-slate-950/35 to-transparent"
       />
 
       {/* 2. TOP FLOATING HUD */}
@@ -6071,21 +6080,21 @@ function GeoGuessArenaInner() {
         style={{ top: 'var(--geo-hud-top)' }}
         className="absolute inset-x-2.5 sm:inset-x-3 z-20 flex flex-col gap-2 pointer-events-none"
       >
-        {/* Main 3-Zone Top Bar (clock truly centered on all viewports directly over compass caret) */}
-        <div className="relative min-h-[44px] sm:min-h-[48px] flex items-center sm:items-start justify-between gap-1 sm:gap-2">
+        {/* Main 3-Zone Top Bar (collision-free grid with centered clock aligned to compass caret) */}
+        <div className="relative min-h-[42px] sm:min-h-[48px] grid grid-cols-[minmax(2.25rem,1fr)_auto_1fr] sm:grid-cols-[minmax(0,1fr)_auto_1fr] items-center gap-1.5 sm:gap-2">
           {/* Top-Left: Exit + Mode + Verification */}
-          <div className="flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0 sm:max-w-[38vw]">
+          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0 justify-self-start">
             <button
               type="button"
               onClick={handleRequestExit}
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 text-white flex items-center justify-center shadow-xl backdrop-blur-md cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 text-white flex items-center justify-center shadow-xl backdrop-blur-md cursor-pointer shrink-0"
               aria-label="Voltar ao lobby"
             >
               <ArrowLeft size={16} />
             </button>
 
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/82 border border-white/15 text-xs font-black text-white backdrop-blur-md shadow-xl">
-              <span>{room.modeDef?.emoji}</span>
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/82 border border-white/15 text-xs font-black text-white backdrop-blur-md shadow-xl min-w-0 max-w-full overflow-hidden">
+              <span className="shrink-0">{room.modeDef?.emoji}</span>
               <span className="truncate">{room.modeDef?.name}</span>
               {room.teacherThemeLabel && (
                 <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 text-amber-100 text-[9px] font-black truncate max-w-[140px]">
@@ -6095,7 +6104,7 @@ function GeoGuessArenaInner() {
             </div>
 
             {isPostGuessSpectating && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/88 border border-cyan-400/50 text-cyan-100 text-[10px] font-black backdrop-blur-md shadow-xl">
+              <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/88 border border-cyan-400/50 text-cyan-100 text-[10px] font-black backdrop-blur-md shadow-xl">
                 <Eye size={11} className="text-cyan-300 shrink-0" />
                 <span className="truncate max-w-[160px] sm:max-w-none">
                   🔒 Palpite travado · Assistindo {activeSpectateHuman ? activeSpectateHuman.playerName.split(' ')[0] : 'ao vivo'}
@@ -6147,7 +6156,7 @@ function GeoGuessArenaInner() {
           </div>
 
           {/* Top-Center: True-Centered Ultra-Modern Animated Chronometer Capsule */}
-          <div className="pointer-events-auto absolute left-1/2 -translate-x-1/2 top-0 z-10 flex flex-col items-center gap-1 shrink-0">
+          <div className="pointer-events-auto relative z-10 justify-self-center flex flex-col items-center shrink-0">
           {room.mode === 'corrida_global' ? (() => {
             const raceSecVal = raceRemainingSec ?? Number(room.raceTotalTimeSec || 180)
             const racePct = Math.max(
@@ -6167,7 +6176,7 @@ function GeoGuessArenaInner() {
                       : 'Relógio pausado até carregar o cenário'
                     : undefined
                 }
-                className={`geo-clock-capsule min-w-[116px] sm:min-w-[182px] rounded-2xl border backdrop-blur-xl overflow-hidden transition-colors duration-300 ${
+                className={`geo-clock-capsule min-w-[112px] sm:min-w-[182px] rounded-2xl border backdrop-blur-xl overflow-hidden transition-colors duration-300 ${
                   isRaceClockPausedForUi
                     ? 'bg-slate-950/90 border-amber-400/55'
                     : isRaceUrgent
@@ -6177,7 +6186,7 @@ function GeoGuessArenaInner() {
                         : 'bg-gradient-to-b from-slate-900/92 via-slate-950/90 to-sky-950/85 border-sky-400/55'
                 }`}
               >
-                <div className="px-3 sm:px-4 pt-1 pb-1.5 flex flex-col items-center">
+                <div className="px-2.5 sm:px-4 pt-1 pb-1.5 flex flex-col items-center">
                   <span
                     className={`text-[7px] sm:text-[8px] font-black uppercase tracking-[0.18em] sm:tracking-[0.22em] leading-none ${
                       isRaceClockPausedForUi
@@ -6263,7 +6272,7 @@ function GeoGuessArenaInner() {
             <div
               data-state={stateKey}
               title={isTimerPausedUI ? 'Aguardando carregar cenário para iniciar o relógio' : undefined}
-              className={`geo-clock-capsule min-w-[108px] sm:min-w-[160px] rounded-2xl border backdrop-blur-xl overflow-hidden transition-colors duration-300 ${
+              className={`geo-clock-capsule min-w-[100px] sm:min-w-[160px] rounded-2xl border backdrop-blur-xl overflow-hidden transition-colors duration-300 ${
                 isTimerPausedUI
                   ? 'bg-slate-950/88 border-cyan-400/45'
                   : isUrgent
@@ -6273,7 +6282,7 @@ function GeoGuessArenaInner() {
                       : 'bg-gradient-to-b from-slate-900/92 via-slate-950/90 to-cyan-950/75 border-cyan-400/45'
               }`}
             >
-              <div className="px-3 sm:px-4 py-1.5 sm:py-2 flex items-center justify-center gap-1.5 sm:gap-2">
+              <div className="px-2.5 sm:px-4 py-1.5 sm:py-2 flex items-center justify-center gap-1.5 sm:gap-2">
                 {isTimerPausedUI ? (
                   <Loader2 size={15} className="animate-spin text-cyan-300 shrink-0" />
                 ) : (
@@ -6323,15 +6332,15 @@ function GeoGuessArenaInner() {
           })()}
 
           {timeBoostFlash && (
-            <span className="px-2.5 py-0.5 rounded-full bg-sky-500/90 text-slate-950 text-[10px] font-black shadow-lg animate-bounce">
+            <span className="absolute top-full left-1/2 -translate-x-1/2 mt-1 whitespace-nowrap z-30 px-2.5 py-0.5 rounded-full bg-sky-500/90 text-slate-950 text-[10px] font-black shadow-lg animate-bounce">
               ⏳ +15s ADICIONADOS!
             </span>
           )}
           </div>
 
           {/* Top-Right: Iconic GeoGuessr Scoreboard Card + Audio */}
-          <div className="flex items-center sm:items-start gap-1 sm:gap-2 pointer-events-auto shrink-0">
-            <div className="rounded-2xl bg-slate-950/85 border border-white/15 backdrop-blur-md shadow-2xl px-1.5 py-1 sm:px-4 sm:py-2 flex items-center gap-1.5 sm:gap-4">
+          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto justify-self-end shrink-0">
+            <div className="min-h-[36px] sm:min-h-[44px] rounded-2xl bg-slate-950/85 border border-white/15 backdrop-blur-md shadow-2xl px-2 py-1 sm:px-4 sm:py-2 flex items-center gap-1.5 sm:gap-4">
               {room.unlimitedRounds ? (
                 <div className="hidden md:block text-right">
                   <div className="text-[9px] font-black uppercase tracking-wider text-slate-400">Destinos</div>
@@ -6448,7 +6457,7 @@ function GeoGuessArenaInner() {
                 setGeoMusicMuted(next)
                 if (!next) startGeoMusic('explore', musicTrack)
               }}
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 flex items-center justify-center cursor-pointer backdrop-blur-md shadow-xl shrink-0"
+              className="w-9 h-9 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-white/15 flex items-center justify-center cursor-pointer backdrop-blur-md shadow-xl shrink-0"
               aria-label={musicTrack === 'silencio' ? 'Trilha sonora desativada nas configurações' : 'Alternar música'}
               title={musicTrack === 'silencio' ? 'Trilha sonora desativada nas configurações' : undefined}
             >
@@ -6462,7 +6471,22 @@ function GeoGuessArenaInner() {
         </div>
 
         {/* Sub-HUD Row: Event Banner, Live Race Board, Second Chance Feedback & Clues (never collides with timer or compass) */}
-        <div className="flex flex-col items-start gap-2 pointer-events-none max-w-[calc(100vw-20px)] sm:max-w-[38vw] mt-[58px] sm:mt-0">
+        <div
+          className={`flex flex-col items-start gap-2 pointer-events-none max-w-[calc(100vw-20px)] lg:max-w-[min(300px,calc(50vw-235px))] ${
+            room.mode === 'corrida_global'
+              ? 'mt-[64px] sm:mt-[66px] lg:mt-0'
+              : 'mt-[56px] sm:mt-[58px] lg:mt-0'
+          }`}
+        >
+          {isPostGuessSpectating && (
+            <span className="lg:hidden pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-cyan-950/88 border border-cyan-400/50 text-cyan-100 text-[10px] font-black backdrop-blur-md shadow-xl">
+              <Eye size={11} className="text-cyan-300 shrink-0" />
+              <span className="truncate max-w-[220px]">
+                🔒 Palpite travado · Assistindo {activeSpectateHuman ? activeSpectateHuman.playerName.split(' ')[0] : 'ao vivo'}
+              </span>
+            </span>
+          )}
+
           {room.mode === 'sobrevivencia' && (
             <span className="pointer-events-auto px-2.5 py-0.5 rounded-full bg-orange-500/25 border border-orange-400/55 text-orange-100 text-[10px] font-black inline-flex items-center gap-1 shadow-lg backdrop-blur-md">
               <Flame size={10} /> {room.aliveTotalCount ?? (room.participants || []).length} Vivos
@@ -6739,10 +6763,27 @@ function GeoGuessArenaInner() {
 
       {/* 3. BOTTOM-LEFT: Floating Powers Popover (next to Stage Zoom pill) + Coop Chat */}
       <div
-        className={`absolute bottom-[calc(var(--geo-hud-bottom)+52px)] left-3 sm:bottom-4 z-30 flex items-end gap-2 ${
-          rc?.isPanorama360 && (rc?.hasPrevStep || rc?.hasNextStep)
-            ? 'sm:left-[318px]'
-            : 'sm:left-[228px]'
+        className={`absolute bottom-[calc(var(--geo-hud-bottom)+52px)] left-3 sm:bottom-[var(--geo-hud-bottom)] z-30 flex items-end gap-2 ${
+          (() => {
+            const is360Active = Boolean(
+              rc && rc.isPanorama360 && !rc.isHistoricalMode && !rc.isMysteryZoom
+            )
+            if (is360Active) {
+              const hasWalkControls =
+                room.allowStreetWalk !== false &&
+                Boolean(
+                  (activeStreetGraph && Object.keys(activeStreetGraph.nodes).length > 1) ||
+                    loadingStreetGraph ||
+                    rc?.hasPrevStep ||
+                    rc?.hasNextStep
+                )
+              if (hasWalkControls) return 'sm:left-[344px]'
+              if (room.allowStreetWalk === false) return 'sm:left-[252px]'
+              return 'sm:left-[184px]'
+            }
+            if (rc?.hasSecondaryImage && secondaryUnlocked) return 'sm:left-[256px]'
+            return 'sm:left-[184px]'
+          })()
         }`}
       >
         {!isEffectiveSpectator && !isPostGuessSpectating && room.powersEnabled && (() => {
@@ -7188,7 +7229,7 @@ function GeoGuessArenaInner() {
       {/* Rapid-fire floating pill for Corrida Global */}
       {raceFlashPill && room.mode === 'corrida_global' && (
         <div
-          style={{ top: 'max(4.5rem, env(safe-area-inset-top, 0px))' }}
+          style={{ top: 'var(--geo-below-compass-top)' }}
           className="fixed left-1/2 -translate-x-1/2 z-40 pointer-events-none px-4 py-2 rounded-full bg-emerald-500/95 border border-emerald-200/80 text-slate-950 text-xs sm:text-sm font-black shadow-[0_10px_30px_rgba(16,185,129,0.5)] backdrop-blur-md animate-bounce whitespace-nowrap"
         >
           {raceFlashPill}

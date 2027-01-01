@@ -20,6 +20,7 @@ import {
   GEO_MEDAL_TIERS,
   getMedalMeta,
   getNextMedalInfo,
+  reconcileSoloMedals,
   type GeoSoloMedalRecord,
 } from '@/lib/impacto-play/geoguess/scopes'
 import {
@@ -426,16 +427,21 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
     return counts
   }, [thematicChallenges])
 
+  const normalizedSoloMedals = useMemo(
+    () => reconcileSoloMedals(soloMedals),
+    [soloMedals]
+  )
+
   const challengeMedalCounts = useMemo(() => {
     const counts = { platinum: 0, gold: 0, silver: 0, bronze: 0, total: 0 }
     for (const c of thematicChallenges) {
-      const rec = soloMedals[`challenge:${c.id}`]
+      const rec = normalizedSoloMedals[`challenge:${c.id}`]
       if (!rec || rec.medal === 'none') continue
       counts[rec.medal] += 1
       counts.total += 1
     }
     return counts
-  }, [thematicChallenges, soloMedals])
+  }, [thematicChallenges, normalizedSoloMedals])
 
   const medalBreakdownTooltip = `Platina: ${challengeMedalCounts.platinum} · Ouro: ${challengeMedalCounts.gold} · Prata: ${challengeMedalCounts.silver} · Bronze: ${challengeMedalCounts.bronze}`
 
@@ -450,11 +456,11 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
         return false
       }
       if (quickFilter === 'medaled') {
-        const rec = soloMedals[`challenge:${c.id}`]
+        const rec = normalizedSoloMedals[`challenge:${c.id}`]
         if (!rec || rec.medal === 'none') return false
       }
       if (quickFilter === 'unmedaled') {
-        const rec = soloMedals[`challenge:${c.id}`]
+        const rec = normalizedSoloMedals[`challenge:${c.id}`]
         if (rec && rec.medal !== 'none') return false
       }
       if (!q) return true
@@ -463,9 +469,9 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
       )
       return hay.includes(q)
     })
-  }, [thematicChallenges, category, quickFilter, search, soloMedals])
+  }, [thematicChallenges, category, quickFilter, search, normalizedSoloMedals])
 
-  const selectedRecord = soloMedals[`challenge:${selectedMode.id}`]
+  const selectedRecord = normalizedSoloMedals[`challenge:${selectedMode.id}`]
   const selectedMedalMeta = selectedRecord ? getMedalMeta(selectedRecord.medal) : null
   const selectedNextMedal = getNextMedalInfo(selectedRecord?.bestPct || 0)
   const selectedDiffMeta = DIFFICULTY_META[selectedMode.challengeDifficulty || 'medium']
@@ -546,7 +552,7 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
   const showDailySpotlight =
     Boolean(dailyMode) && category === 'all' && quickFilter === 'all' && !search.trim()
 
-  const dailyRecord = soloMedals['challenge:desafio_diario']
+  const dailyRecord = normalizedSoloMedals['challenge:desafio_diario']
 
   return (
     <dialog
@@ -565,8 +571,7 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
       <div className="relative flex flex-col h-[100dvh] sm:h-[min(88dvh,720px)] rounded-none sm:rounded-2xl bg-[#0b1120] border-0 sm:border border-white/[0.10] text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden">
         {/* Header */}
         <header
-          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
-          className="px-4 sm:px-5 pb-3 sm:py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0"
+          className="geo-modal-header px-4 sm:px-5 pt-3 pb-3 sm:py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0"
         >
           <div className="flex items-center gap-3 min-w-0">
             <h2
@@ -591,7 +596,7 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="w-8 h-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 focus-visible:outline-offset-2"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-amber-400 focus-visible:outline-offset-2"
           >
             <X size={16} />
           </button>
@@ -778,7 +783,7 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
                   {filteredChallenges.map(m => {
                     const active = selectedMode.id === m.id
                     const enabled = isStaff || allowedSet.has(m.id)
-                    const rec = soloMedals[`challenge:${m.id}`]
+                    const rec = normalizedSoloMedals[`challenge:${m.id}`]
                     const medalMeta = rec ? getMedalMeta(rec.medal) : null
                     const diffMeta = DIFFICULTY_META[m.challengeDifficulty || 'medium']
                     const bestPct = rec?.bestPct || 0
@@ -1140,8 +1145,7 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
 
         {/* Footer */}
         <footer
-          style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}
-          className="px-4 sm:px-5 pt-3 sm:py-3 border-t border-white/[0.08] bg-[#090e1a] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0"
+          className="geo-modal-footer px-4 sm:px-5 pt-3 pb-3 sm:py-3 border-t border-white/[0.08] bg-[#090e1a] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0"
         >
           <div className="flex items-center gap-1.5 text-xs text-slate-400 min-w-0 truncate tabular-nums">
             <span aria-hidden="true" className="text-sm shrink-0">

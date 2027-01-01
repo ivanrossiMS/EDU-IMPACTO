@@ -58,6 +58,11 @@ import {
 } from './geoIntelMeta'
 import { resolveStudentSegment, turmaMatchesAllowed } from './scoring'
 import {
+  GEO_DIFFICULTY_META,
+  getGeoDifficultyRewardMultiplier,
+  normalizeGeoDifficulty,
+} from './difficultyEngine'
+import {
   bearingToCardinalPt,
   computeBearingDegrees,
   computeBotRaceProgress,
@@ -81,6 +86,8 @@ import {
   evaluateSoloMedal,
   getContinentMasteryTarget,
   getScopeKey,
+  mergeSoloMedalRecord,
+  reconcileSoloMedals,
   resolveGeoScopeConfig,
   type GeoScopeSelection,
   type GeoSoloMedalRecord,
@@ -1173,7 +1180,7 @@ export async function loadGeoPassport(sb: any, playerId: string): Promise<GeoPas
         const rawStats = data.stats && typeof data.stats === 'object' ? (data.stats as Record<string, any>) : {}
         const soloMedals: Record<string, GeoSoloMedalRecord> =
           rawStats.soloMedals && typeof rawStats.soloMedals === 'object'
-            ? rawStats.soloMedals
+            ? reconcileSoloMedals(rawStats.soloMedals)
             : {}
         const { soloMedals: _omit, ...cleanStats } = rawStats
         const passport: GeoPassportData = {
@@ -1205,9 +1212,9 @@ export async function loadGeoPassport(sb: any, playerId: string): Promise<GeoPas
       const d = cfg.valor as any
       const soloMedals =
         d.soloMedals && typeof d.soloMedals === 'object'
-          ? d.soloMedals
+          ? reconcileSoloMedals(d.soloMedals)
           : d.stats?.soloMedals && typeof d.stats.soloMedals === 'object'
-            ? d.stats.soloMedals
+            ? reconcileSoloMedals(d.stats.soloMedals)
             : {}
       const passport: GeoPassportData = {
         ...createEmptyGeoPassport(),
@@ -2262,6 +2269,7 @@ export async function listVisibleGeoRooms(
         unlimitedRounds: Boolean(r.room_config?.unlimitedRounds),
         totalTimeSec: r.room_config?.totalTimeSec ?? null,
         noRoundTimer: Boolean(r.room_config?.noRoundTimer),
+        difficulty: normalizeGeoDifficulty(r.room_config?.difficulty, 'medium'),
         geoScopeLabel: scopeLabel,
         isInvited:
           r.room_config?.invitedPlayerId === actor.playerId ||
@@ -2354,6 +2362,7 @@ export async function createGeoRoom(params: {
   allowBots?: boolean
   botCount?: number
   botDifficulty?: GeoDifficulty
+  difficulty?: GeoDifficulty
   allowedContinents?: GeoContinent[]
   selectedDestinationIds?: string[]
   excludeDestinationIds?: string[]
@@ -2532,6 +2541,8 @@ export async function createGeoRoom(params: {
   const stepStates: NonNullable<GeoRoomConfig['stepStates']> = {}
   let selectedRounds: Array<{ destination: GeoDestination; eventId: GeoEventId | null }>
 
+  const effectiveDifficulty: GeoDifficulty =
+    modeDef.requiredDifficulty || normalizeGeoDifficulty(params.difficulty, 'medium')
   const combinedHistory = getCombinedRecentGeoHistory(params.host.playerId, passport.stats)
   if (canUseInfinite) {
     const usageSummary = earlyUsageSummary || (await getGeoApiUsageSummary(params.sb))
@@ -2565,6 +2576,8 @@ export async function createGeoRoom(params: {
       recentUrlHashes: combinedHistory.urlHashes,
       recentCollectionIds: combinedHistory.collections,
       recentCountryCodes: combinedHistory.countries,
+      difficulty: effectiveDifficulty,
+      roundOffset: 0,
       fastTimeoutMs: isGlobalRace ? 3400 : 3800,
       providerPref: cfg.rules.geoguessStreetViewProvider || 'auto_free',
       googleMonthlyCap: cfg.rules.geoguessGoogleMonthlyCap ?? 4500,
@@ -2624,6 +2637,8 @@ export async function createGeoRoom(params: {
       discoveredIds: passport.discoveredDestinations,
       recentIds: combinedHistory.ids,
       recentCountryCodes: combinedHistory.countries,
+      difficulty: effectiveDifficulty,
+      roundOffset: 0,
       eventsEnabled: effectiveEventsEnabled,
       allowedEvents: params.allowedEvents,
       schoolAllowedEvents: effectiveSchoolAllowedEvents,
@@ -2787,6 +2802,7 @@ export async function createGeoRoom(params: {
       eventEffects: effectiveEventEffects,
       botCount: 0,
       botDifficulty: params.botDifficulty || 'medium',
+      difficulty: effectiveDifficulty,
       dailyDateKey: dailyKey,
       teacherThemeLabel: params.teacherThemeLabel || null,
       useInfiniteEngine: canUseInfinite,
@@ -3457,6 +3473,7 @@ export async function resolveOrCreateGeoRematchRoom(params: {
       schoolAllowedEvents: cfg.rules.geoguessEventsEnabled ? schoolAllowedEvents : [],
       eventEffects: oldRoom.room_config?.eventEffects ?? cfg.rules.geoguessEventEffects,
       teacherThemeLabel: oldRoom.room_config?.teacherThemeLabel || null,
+      difficulty: normalizeGeoDifficulty(oldRoom.room_config?.difficulty, 'medium'),
       autoStart: false,
       isLobbyRoom: true,
       useInfiniteEngine:
@@ -3603,6 +3620,8 @@ export async function ensureUnlimitedRoundsBuffer(
         recentUrlHashes: combinedBufUrls,
         recentCollectionIds: combinedBufCols,
         recentCountryCodes: hostHistory.countries,
+        difficulty: normalizeGeoDifficulty(room.room_config?.difficulty, 'medium'),
+        roundOffset: room.rounds_payload.length,
         fastTimeoutMs: 2200,
         providerPref: cfg.rules.geoguessStreetViewProvider || 'auto_free',
         googleMonthlyCap: cfg.rules.geoguessGoogleMonthlyCap ?? 4500,
@@ -3632,6 +3651,8 @@ export async function ensureUnlimitedRoundsBuffer(
       excludeDestinationIds: existingIds,
       recentIds: hostHistory.ids,
       recentCountryCodes: hostHistory.countries,
+      difficulty: normalizeGeoDifficulty(room.room_config?.difficulty, 'medium'),
+      roundOffset: room.rounds_payload.length,
       eventsEnabled: !isGlobalRace && room.room_config?.eventsEnabled === true,
       allowedEvents: room.room_config?.allowedEvents,
       schoolAllowedEvents: schoolEvsBuf,
@@ -4590,6 +4611,11 @@ export async function sanitizeRoomForClient(
       : [],
     invitedPlayerId: room.room_config?.invitedPlayerId || null,
     invitedPlayerName: room.room_config?.invitedPlayerName || null,
+    difficulty: room.room_config?.difficulty || modeDef.requiredDifficulty || 'medium',
+    difficultyMeta:
+      GEO_DIFFICULTY_META[
+        normalizeGeoDifficulty(room.room_config?.difficulty || modeDef.requiredDifficulty, 'medium')
+      ],
     rematchRoom,
     isRematch: Boolean(room.room_config?.rematchSourceRoomId),
     rematchCount: Number(room.room_config?.rematchCount || 0),
@@ -5358,6 +5384,8 @@ export async function finalizeGeoMatchForPlayer(params: {
     getPlayerGeoStats(sb, playerId),
   ])
   const mult = getEffectiveRewardMultipliers(cfg, 'geoguess')
+  const matchDifficulty = normalizeGeoDifficulty(room.room_config?.difficulty, 'medium')
+  const diffMult = getGeoDifficultyRewardMultiplier(matchDifficulty)
   const careerCfg = cfg.rules.geoguessCareer
   const matchPreview = {
     mode: room.mode,
@@ -5375,13 +5403,22 @@ export async function finalizeGeoMatchForPlayer(params: {
   const rawCoins = isValidGeoMatch
     ? Math.min(95, Math.round(8 + me.totalScore / 540 + countriesHit * 4 + perfectGuesses * 8 + (isQualifiedWin ? 18 : 0)))
     : Math.min(5, Math.round(me.totalScore / 500))
-  const xpAwarded = applyRewardMultiplier(rawXp, mult.xpMultiplier)
-  const coinsAwarded = applyRewardMultiplier(rawCoins, mult.coinsMultiplier)
+  const xpAwarded = applyRewardMultiplier(
+    rawXp,
+    mult.xpMultiplier * (isValidGeoMatch ? diffMult.xpMultiplier : 1)
+  )
+  const coinsAwarded = applyRewardMultiplier(
+    rawCoins,
+    mult.coinsMultiplier * (isValidGeoMatch ? diffMult.coinsMultiplier : 1)
+  )
   const geoXpGainFactor = Math.max(0.1, (100 + Number(careerCfg?.geoXpGainAdjustPct || 0)) / 100)
   const baseGeoXp = isValidGeoMatch
     ? Math.round(35 + me.totalScore / 135 + perfectGuesses * 20 + (isQualifiedWin ? 30 : 0))
     : 0
-  const geoXpAwarded = Math.max(0, Math.round(baseGeoXp * geoXpGainFactor))
+  const geoXpAwarded = Math.max(
+    0,
+    Math.round(baseGeoXp * geoXpGainFactor * (isValidGeoMatch ? diffMult.xpMultiplier : 1))
+  )
 
   // Capture career progress BEFORE updating passport
   const prevCareer = evaluateGeoCareerProgress(passport, careerCfg)
@@ -5391,21 +5428,7 @@ export async function finalizeGeoMatchForPlayer(params: {
   if (isSolo) {
     passport.soloMedals = passport.soloMedals || {}
     const existingMedal = passport.soloMedals[scopeKey]
-    previousSoloMedal = existingMedal?.medal || 'none'
-    const currentPct = Math.min(100, Math.round((me.totalScore / Math.max(1, maxPossibleScore)) * 100))
-    soloMedal = evaluateSoloMedal(me.totalScore, maxPossibleScore)
-    medalUpgraded = compareMedalTier(soloMedal, previousSoloMedal) > 0
-    isNewRecord = !existingMedal || currentPct > existingMedal.bestPct || (currentPct === existingMedal.bestPct && me.totalScore > existingMedal.bestScore)
-    const bestPct = existingMedal ? Math.max(existingMedal.bestPct, currentPct) : currentPct
-    const bestScore = existingMedal && existingMedal.bestPct > currentPct
-      ? existingMedal.bestScore
-      : Math.max(existingMedal?.bestScore || 0, me.totalScore)
-    const bestMax = existingMedal && existingMedal.bestPct > currentPct
-      ? existingMedal.maxPossibleScore
-      : maxPossibleScore
-    const bestTier: GeoSoloMedalTier = compareMedalTier(soloMedal, previousSoloMedal) >= 0 ? soloMedal : previousSoloMedal
-
-    passport.soloMedals[scopeKey] = {
+    const merged = mergeSoloMedalRecord(existingMedal, {
       scopeKey,
       scopeType: isChallengeScope
         ? 'challenge'
@@ -5414,13 +5437,14 @@ export async function finalizeGeoMatchForPlayer(params: {
       countryCode: isChallengeScope
         ? undefined
         : room.room_config?.geoScope?.countryCode || (room.mode === 'brasil_explorer' ? 'BR' : undefined),
-      bestScore,
-      maxPossibleScore: bestMax,
-      bestPct,
-      medal: bestTier,
-      attempts: (existingMedal?.attempts || 0) + 1,
-      achievedAt: new Date().toISOString(),
-    }
+      score: me.totalScore,
+      maxPossibleScore,
+    })
+    previousSoloMedal = merged.previousSoloMedal
+    soloMedal = merged.soloMedal
+    medalUpgraded = merged.medalUpgraded
+    isNewRecord = merged.isNewRecord
+    passport.soloMedals[scopeKey] = merged.record
   }
   const destMap = await loadAllGeoDestinationsMap(sb)
 
@@ -5734,7 +5758,7 @@ export async function finalizeGeoMatchForPlayer(params: {
           ? 1
           : 0,
       geoguess_daily_match:
-        isValidGeoMatch && room.mode === 'desafio_diario' && me.totalScore >= 15000 ? 1 : 0,
+        isValidGeoMatch && room.mode === 'desafio_diario' && me.totalScore >= Math.round(maxPossibleScore * 0.6) ? 1 : 0,
       geoguess_challenge_match: isValidGeoMatch && isChallengeMatch ? 1 : 0,
       geoguess_hardcore_match: isValidGeoMatch && isHardcoreMatch ? 1 : 0,
     }
@@ -5954,6 +5978,8 @@ export async function finalizeGeoMatchForPlayer(params: {
     xpAwarded,
     coinsAwarded,
     geoXpAwarded,
+    difficulty: matchDifficulty,
+    difficultyXpMultiplier: diffMult.xpMultiplier,
     geoRankUp: geoRankUpPayload,
     newlyDiscoveredCountries,
     newContinentsCompleted,
@@ -6045,6 +6071,8 @@ export async function finalizeGeoMatchForPlayer(params: {
     xpAwarded,
     coinsAwarded,
     geoXpAwarded,
+    difficulty: matchDifficulty,
+    difficultyXpMultiplier: diffMult.xpMultiplier,
     geoRankUp: geoRankUpPayload,
     newlyDiscoveredCountries,
     newContinentsCompleted,
