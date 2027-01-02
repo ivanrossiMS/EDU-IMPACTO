@@ -89,7 +89,7 @@ import {
 } from '@/lib/impacto-play/powerConfig'
 import { computeRoomRemainingSeconds } from '@/lib/impacto-play/roomTiming'
 import { resolveRoomWinners } from '@/lib/impacto-play/roomHistory'
-import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
+import { notifyPlayHudRefresh, triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   MIRROR_ALUNO_COOKIE,
@@ -127,6 +127,9 @@ export default function LiveRoomPage() {
   const [room, setRoom] = useState<any>(null)
   const [isHost, setIsHost] = useState(false)
   const [isStaffViewer, setIsStaffViewer] = useState(false)
+  const [isPlayerInRoom, setIsPlayerInRoom] = useState(false)
+  const [serverStaffObserver, setServerStaffObserver] = useState(false)
+  const hudRefreshNotifiedRoomRef = useRef<string>('')
   const [myPlayerId, setMyPlayerId] = useState('')
   const [players, setPlayers] = useState<any[]>([])
   const [questions, setQuestions] = useState<any[]>([])
@@ -293,7 +296,13 @@ export default function LiveRoomPage() {
       setRoom(json.room)
       setIsHost(Boolean(json.isHost))
       setIsStaffViewer(Boolean(json.isStaff))
+      setIsPlayerInRoom(Boolean(json.isPlayerInRoom))
+      setServerStaffObserver(Boolean(json.isStaffObserver))
       setMyPlayerId(json.myPlayerId || '')
+      if (json.room?.status === 'finished' && hudRefreshNotifiedRoomRef.current !== String(json.room.id)) {
+        hudRefreshNotifiedRoomRef.current = String(json.room.id)
+        notifyPlayHudRefresh()
+      }
       setPlayers(json.players || [])
       setQuestions(json.questions || [])
       setHasReserve(Boolean(json.hasReserve))
@@ -487,7 +496,11 @@ export default function LiveRoomPage() {
   const myAnswered = Boolean(me?.has_answered_current)
   const currentQIdx = room?.current_question ?? 0
   const currentQ = swappedQByIdx[currentQIdx] || questions[currentQIdx]
-  const isStaffObserver = Boolean(isStaffViewer && !isHost)
+  const isStaffObserver = Boolean(
+    isStaffViewer &&
+      !isHost &&
+      (serverStaffObserver || (!isPlayerInRoom && !players.some(p => p.player_id === myPlayerId)))
+  )
   const isClassroomHostScreen = Boolean(room?.mode === 'classroom' && (isHost || isStaffObserver) && currentQ)
   const isClassroomRoom = room?.mode === 'classroom'
   const effectivePassives = isClassroomRoom ? [] : activePassives
@@ -1435,14 +1448,16 @@ export default function LiveRoomPage() {
           : !resolvedIsDraw && resolvedWinners.some(w => w.playerId === myPlayerId))
     )
     const isClassroomHost = room.mode === 'classroom' && isHost
+    const isStaffPlayingThisRoom = Boolean(isStaffViewer && !isClassroomHost && !isStaffObserver)
     const canClaimArenaCrate = Boolean(
-      !isClassroomHost && !isStaffViewer && meRowFinished && !meRowFinished.has_forfeit && roomCrateEligible
+      !isClassroomHost && !isStaffObserver && meRowFinished && !meRowFinished.has_forfeit && roomCrateEligible
     )
     return (
       <div className="min-h-screen flex items-center justify-center p-4 sm:p-8">
         <DuelResultCinematic
           open={showRoomCinematic}
           outcome={isMatchDraw ? 'draw' : iWon ? 'victory' : 'podium'}
+          isStaffNoXp={isStaffPlayingThisRoom}
           headline={
             isMatchDraw
               ? 'Empate na Arena!'
@@ -1498,7 +1513,7 @@ export default function LiveRoomPage() {
           />
         )}
         {!isClassroomHost &&
-          !isStaffViewer &&
+          !isStaffObserver &&
           !isClassroomRoom &&
           passiveState.pirateTreasureStatus === 'unlocked' &&
           room?.id && (
@@ -1522,7 +1537,7 @@ export default function LiveRoomPage() {
             </span>
             <div className="flex items-center gap-2 flex-wrap justify-end">
               {!isClassroomHost &&
-                !isStaffViewer &&
+                !isStaffObserver &&
                 !isClassroomRoom &&
                 passiveState.pirateTreasureStatus === 'unlocked' &&
                 room?.id &&
@@ -1548,7 +1563,7 @@ export default function LiveRoomPage() {
                 </button>
               )}
               {!isClassroomHost &&
-                !isStaffViewer &&
+                !isStaffObserver &&
                 meRowFinished &&
                 !meRowFinished.has_forfeit &&
                 !canClaimArenaCrate &&

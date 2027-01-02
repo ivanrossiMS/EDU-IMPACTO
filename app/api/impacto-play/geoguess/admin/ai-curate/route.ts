@@ -10,6 +10,7 @@ import {
   recordGeoApiUsage,
   upsertGeoDestination,
 } from '@/lib/impacto-play/geoguess/storageServer'
+import { evaluateGeoPhotoQuality } from '@/lib/impacto-play/geoguess/photoQualityGuard'
 import type { GeoDestination } from '@/lib/impacto-play/geoguess/types'
 
 export const dynamic = 'force-dynamic'
@@ -39,6 +40,17 @@ export async function POST(request: Request) {
         }
         if (!d.imageUrl?.startsWith('https://')) {
           issues.push({ id: d.id, name: d.name, issue: 'URL de imagem ausente ou não-HTTPS.' })
+        } else {
+          const pq = evaluateGeoPhotoQuality({ url: d.imageUrl, title: d.name })
+          if (!pq.ok) {
+            issues.push({ id: d.id, name: d.name, issue: `Foto principal suspeita: ${pq.reason || 'fora do contexto geográfico'}.` })
+          }
+        }
+        if (d.imageSecondaryUrl) {
+          const pq2 = evaluateGeoPhotoQuality({ url: d.imageSecondaryUrl, title: d.name })
+          if (!pq2.ok) {
+            issues.push({ id: d.id, name: d.name, issue: `Foto secundária suspeita: ${pq2.reason || 'fora do contexto geográfico'}.` })
+          }
         }
         if (Math.abs(d.lat) > 90 || Math.abs(d.lng) > 180) {
           issues.push({ id: d.id, name: d.name, issue: 'Coordenadas fora dos limites geográficos.' })
@@ -75,13 +87,61 @@ export async function POST(request: Request) {
     const lat = wikiJson?.coordinates?.lat ?? null
     const lng = wikiJson?.coordinates?.lon ?? null
     const rawThumb = wikiJson?.thumbnail?.source || wikiJson?.originalimage?.source || ''
-    const imageUrl = rawThumb ? String(rawThumb).replace(/\/\d+px-/, '/1280px-').split('?')[0] : ''
+    let imageUrl = rawThumb ? String(rawThumb).replace(/\/\d+px-/, '/1280px-').split('?')[0] : ''
 
     if (!imageUrl || typeof lat !== 'number' || typeof lng !== 'number') {
       return NextResponse.json(
         { error: 'Não encontramos fotografia real e coordenadas verificadas na Wikipedia para esse local. Tente o nome em inglês ou busque manualmente na aba Wikimedia.' },
         { status: 404 }
       )
+    }
+
+    const leadCheck = evaluateGeoPhotoQuality({
+      url: imageUrl,
+      title: wikiJson?.title || placeName,
+      width: wikiJson?.originalimage?.width ?? null,
+      height: wikiJson?.originalimage?.height ?? null,
+    })
+    if (!leadCheck.ok) {
+      let replacementUrl = ''
+      let bestScore = -1
+      try {
+        const imgsRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&format=json&generator=images&gimlimit=15&titles=${encodeURIComponent(wikiJson?.title || placeName)}&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=1280`,
+          { headers: { 'User-Agent': UA } }
+        )
+        if (imgsRes.ok) {
+          const imgsJson = await imgsRes.json()
+          for (const p of Object.values(imgsJson?.query?.pages || {}) as any[]) {
+            const info = p?.imageinfo?.[0]
+            if (!info || info.mime !== 'image/jpeg') continue
+            const candUrl = String(info.thumburl || info.url || '').split('?')[0]
+            if (!candUrl.startsWith('https://')) continue
+            const q = evaluateGeoPhotoQuality({
+              url: candUrl,
+              title: String(p?.title || ''),
+              description: String(info.extmetadata?.ImageDescription?.value || '').replace(/<[^>]+>/g, ' '),
+              categories: String(info.extmetadata?.Categories?.value || ''),
+              objectName: String(info.extmetadata?.ObjectName?.value || ''),
+              width: Number(info.width || 0),
+              height: Number(info.height || 0),
+              mime: info.mime,
+            })
+            if (q.ok && q.score > bestScore) {
+              bestScore = q.score
+              replacementUrl = candUrl
+            }
+          }
+        }
+      } catch {}
+
+      if (!replacementUrl) {
+        return NextResponse.json(
+          { error: `A imagem principal da Wikipedia foi rejeitada pelo filtro de qualidade geográfica (${leadCheck.reason || 'fora do contexto'}) e nenhuma foto externa limpa foi encontrada. Escolha outra imagem manualmente na aba Wikimedia.` },
+          { status: 422 }
+        )
+      }
+      imageUrl = replacementUrl
     }
 
     // 2. Enriquecer pistas pedagógicas com Gemini (nunca gera imagem artificial!)

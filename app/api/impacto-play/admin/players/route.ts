@@ -125,8 +125,9 @@ export async function GET(request: Request) {
       loadAllQuizStatsMap(sb, pagePlayers),
     ])
 
-    const snakeMatchesFromMap = Array.from(snakeStatsMap.values()).reduce(
-      (sum, s) => sum + Number(s.matchesPlayed || 0),
+    const studentIdsSet = new Set(list.map(p => String(p.player_id)))
+    const snakeMatchesFromMap = Array.from(snakeStatsMap.entries()).reduce(
+      (sum, [pid, s]) => (studentIdsSet.has(pid) ? sum + Number(s.matchesPlayed || 0) : sum),
       0
     )
 

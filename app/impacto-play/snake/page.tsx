@@ -1000,7 +1000,7 @@ function SnakeLobbyInner() {
   const levelProgress = meData?.levelProgress
   const snakeStats = meData?.snakeStats
   const actor = meData?.actor
-  const isReadOnly = Boolean(actor?.isStaff || actor?.isGuardianReadOnly || actor?.isMirrorSession)
+  const isReadOnly = Boolean(actor?.isGuardianReadOnly || actor?.isMirrorSession)
   const coins = Number(profile?.coins || 0)
   const playRules = meData?.playConfigSummary?.rules || {}
   const snakeEnabledForStudent = Boolean(actor?.isStaff) || playRules.snakeEnabled !== false
@@ -1355,6 +1355,7 @@ function SnakeLobbyInner() {
         activeTab !== 'poderes' && (
           <SnakeHubHero
             profile={profile}
+            isStaffMode={isStaffActor}
             levelProgress={levelProgress}
             snakeStats={snakeStats}
             totalWins={getTotalCompetitiveWins(profile.duel_wins, snakeStats?.wins)}
@@ -1671,7 +1672,9 @@ function SnakeLobbyInner() {
           powerDurationSec: snakePowerDurationSec,
         }
         const lobbyTabs = SNAKE_LOBBY_TABS.filter(
-          tab => tab.id !== 'poderes' || hasPowersGuideContent
+          tab =>
+            (tab.id !== 'poderes' || hasPowersGuideContent) &&
+            (tab.id !== 'missoes' || !isStaffActor)
         ).map(tab => {
           const powersMeta = tab.id === 'poderes' ? getSnakePowersTabMeta(lobbyMeta) : null
           return {
@@ -1994,10 +1997,10 @@ function SnakeLobbyInner() {
             bestMass={Number(snakeStats?.bestMass || 0)}
             avatarUrl={profile?.selected_avatar_url || '/play/avatars/default-impacto.png'}
             isReadOnly={isReadOnly}
-            shopEnabled={snakeShopEnabled}
+            shopEnabled={isStaffActor ? true : snakeShopEnabled}
             shopPriceAdjustPct={snakeShopPriceAdjustPct}
             onCosmeticsUpdated={handleCosmeticsUpdated}
-            onGoToMissions={() => jumpToTab('missoes')}
+            onGoToMissions={() => jumpToTab(isStaffActor ? 'jogar' : 'missoes')}
           />
         </motion.div>
       )}

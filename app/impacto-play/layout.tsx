@@ -277,7 +277,7 @@ function ImpactoPlayLayoutInner({
     isStaffUser &&
     Boolean(
       pathname &&
-        ['/impacto-play/solo', '/impacto-play/duelos', '/impacto-play/avatar', '/impacto-play/missoes'].some(
+        ['/impacto-play/missoes'].some(
           p => pathname === p || pathname.startsWith(p + '/')
         )
     )

@@ -65,6 +65,7 @@ export interface SnakeCreateRoomPayload {
   botDifficulty: SnakeBotDifficulty
   allowedPowers: SnakePowerId[]
   roomConfig: SnakeRoomConfig
+  spectatorHost?: boolean
 }
 
 interface SearchStudentOption {
@@ -377,9 +378,11 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
     effectivePowersAllowed ? availablePowerIds : []
   )
   const [showPowerPicker, setShowPowerPicker] = useState(false)
+  const [spectatorHost, setSpectatorHost] = useState(false)
 
   useEffect(() => {
     if (!open) return
+    setSpectatorHost(false)
     const initialMode = availableModes[0] || SNAKE_MODES[0]
     setMode(initialMode.id)
     setTitle('')
@@ -605,6 +608,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
       durationSeconds,
       botDifficulty,
       allowedPowers: powersEnabled ? allowedPowers : [],
+      spectatorHost: isStaff ? spectatorHost : false,
       roomConfig: {
         startingMass: defaultStartingMass,
         botCount: effectiveBotCount,
@@ -645,10 +649,10 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
         <div className="px-5 sm:px-6 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-slate-950/50 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/35 flex items-center justify-center text-cyan-300 shrink-0">
-              {isStaff ? <Tv size={18} aria-hidden="true" /> : <Gamepad2 size={18} aria-hidden="true" />}
+              {isStaff && spectatorHost ? <Tv size={18} aria-hidden="true" /> : <Gamepad2 size={18} aria-hidden="true" />}
             </div>
             <h1 id={titleId} className="text-base sm:text-lg font-black text-white play-display truncate">
-              {isStaff ? 'Abrir Sala na Lousa' : 'Criar Sala Personalizada'}
+              {isStaff && spectatorHost ? 'Abrir Sala na Lousa' : 'Criar Sala Personalizada'}
             </h1>
           </div>
 
@@ -666,6 +670,63 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
         {/* Form + Pinned Footer */}
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="flex-1 overflow-y-auto no-scrollbar px-5 sm:px-6 py-4 sm:py-5 space-y-4">
+            {/* Collaborator Participation Mode */}
+            {isStaff && (
+              <div className="rounded-2xl bg-amber-500/8 border border-amber-400/25 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+                    <Sparkles size={13} className="text-amber-300" aria-hidden="true" />
+                    <span>Participação do Colaborador</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-amber-200/80">
+                    Sem XP • Fora do Ranking
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={!spectatorHost}
+                    onClick={() => {
+                      playSfx.click()
+                      setSpectatorHost(false)
+                    }}
+                    className={cn(
+                      'rounded-xl border px-3 py-2 text-left text-xs font-bold flex items-center gap-2 cursor-pointer transition',
+                      !spectatorHost
+                        ? 'bg-emerald-500/20 border-emerald-400/60 text-white'
+                        : 'bg-slate-950/60 border-white/10 text-slate-300 hover:text-white'
+                    )}
+                  >
+                    <Gamepad2 size={15} className={!spectatorHost ? 'text-emerald-300 shrink-0' : 'text-slate-400 shrink-0'} aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block leading-tight">Jogar na sala</span>
+                      <span className="block text-[10px] font-medium text-slate-300/90">Ganha moedas, sem XP</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={spectatorHost}
+                    onClick={() => {
+                      playSfx.click()
+                      setSpectatorHost(true)
+                    }}
+                    className={cn(
+                      'rounded-xl border px-3 py-2 text-left text-xs font-bold flex items-center gap-2 cursor-pointer transition',
+                      spectatorHost
+                        ? 'bg-cyan-500/20 border-cyan-400/60 text-white'
+                        : 'bg-slate-950/60 border-white/10 text-slate-300 hover:text-white'
+                    )}
+                  >
+                    <Tv size={15} className={spectatorHost ? 'text-cyan-300 shrink-0' : 'text-slate-400 shrink-0'} aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block leading-tight">Apenas Lousa</span>
+                      <span className="block text-[10px] font-medium text-slate-300/90">Modo espectador / telão</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 1. Modo da Partida + Explicação logo abaixo */}
             <div className="space-y-2">
               <div className="space-y-1.5">
@@ -1298,7 +1359,7 @@ export const SnakeCreateRoomDialog: React.FC<SnakeCreateRoomDialogProps> = ({
                 ) : (
                   <>
                     <Sparkles size={15} aria-hidden="true" />
-                    <span>{isStaff ? 'Abrir Sala na Lousa' : 'Criar Sala & Jogar'}</span>
+                    <span>{isStaff && spectatorHost ? 'Abrir Sala na Lousa' : 'Criar Sala & Jogar'}</span>
                   </>
                 )}
               </button>

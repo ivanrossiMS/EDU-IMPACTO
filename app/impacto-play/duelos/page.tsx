@@ -78,6 +78,7 @@ function DuelosInner() {
   const [myPlayerId, setMyPlayerId] = useState('')
   const [isReadOnly, setIsReadOnly] = useState(false)
   const [isMirrorSession, setIsMirrorSession] = useState(false)
+  const [isStaffNoXp, setIsStaffNoXp] = useState(false)
   const [tab, setTab] = useState<DuelTab>('all')
   const [loading, setLoading] = useState(true)
   const [decliningId, setDecliningId] = useState<string | null>(null)
@@ -135,6 +136,7 @@ function DuelosInner() {
         setMyPlayerId(json.myPlayerId || '')
         setIsReadOnly(Boolean(json.isReadOnly))
         setIsMirrorSession(Boolean(json.isMirrorSession))
+        setIsStaffNoXp(Boolean(json.isStaffNoXp))
       }
       if (cfgRes && cfgRes.ok) {
         const cfgJson = await cfgRes.json()
@@ -452,10 +454,16 @@ function DuelosInner() {
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-base font-black text-white">{tier.motText}</span>
-              {myProfile?.level && (
-                <span className="px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-[10px] font-black text-cyan-200">
-                  Nív. {myProfile.level}
+              {isStaffNoXp ? (
+                <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/35 text-[10px] font-black text-amber-200">
+                  Colaborador • Sem XP
                 </span>
+              ) : (
+                myProfile?.level && (
+                  <span className="px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-[10px] font-black text-cyan-200">
+                    Nív. {myProfile.level}
+                  </span>
+                )
               )}
             </div>
             <div className="text-xs font-semibold text-slate-300 mt-0.5">

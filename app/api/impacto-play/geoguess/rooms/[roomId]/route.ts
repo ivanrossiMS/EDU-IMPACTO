@@ -54,7 +54,10 @@ import {
 export const dynamic = 'force-dynamic'
 
 async function ensurePlayerReceiptAndSummary(sb: any, room: any, actor: any) {
-  if (!actor.isStaff) {
+  const isParticipant = (room.room_config?.participants || []).some(
+    (p: any) => !p.isBot && p.playerId === actor.playerId
+  )
+  if (isParticipant) {
     const { data: existingReceipt } = await sb
       .from('configuracoes')
       .select('valor')
@@ -68,7 +71,7 @@ async function ensurePlayerReceiptAndSummary(sb: any, room: any, actor: any) {
         room,
         playerId: actor.playerId,
         playerName: actor.displayName,
-        turma: actor.turma,
+        turma: actor.isStaff ? '' : actor.turma,
         avatarCompose: {
           avatarUrl: profile?.selected_avatar_url,
           backgroundUrl: profile?.selected_background_url,
@@ -741,7 +744,7 @@ export async function PATCH(
               isHistoricalMode: useHistorical,
               hasHistoricalImage: Boolean(dest.imageHistoricalUrl),
             }
-            warmGeoMediaTiles(dest, 4)
+            warmGeoMediaTiles(dest, 6)
           }
         }
         const dur = (performance.now() - tLeaveStart).toFixed(1)
@@ -838,7 +841,7 @@ export async function PATCH(
         const r0Meta = room.rounds_payload[0]
         if (r0Meta) {
           void resolveRoomDestination(sb, room, r0Meta.destinationId)
-            .then(d => warmGeoMediaTiles(d, 4))
+            .then(d => warmGeoMediaTiles(d, 6))
             .catch(() => undefined)
         }
       } else if (action === 'player_round_ready') {
@@ -1270,7 +1273,7 @@ export async function PATCH(
                 const nextMeta = room.rounds_payload[advRes.nextIdx]
                 if (nextMeta) {
                   void resolveRoomDestination(sb, room, nextMeta.destinationId)
-                    .then(d => warmGeoMediaTiles(d, 4))
+                    .then(d => warmGeoMediaTiles(d, 6))
                     .catch(() => undefined)
                 }
               }

@@ -725,6 +725,7 @@ export function SidebarImpactoPlay() {
     : isStaff
       ? [
           { label: 'Hub dos Jogos', shortLabel: 'Jogos', href: '/impacto-play', icon: <LayoutGrid size={19} /> },
+          { label: 'Capivara & Loja', shortLabel: 'Avatar', href: '/impacto-play/avatar', icon: <Sparkles size={19} /> },
           { label: 'Banco de Questões', shortLabel: 'Banco', href: '/impacto-play/banco', icon: <Library size={19} /> },
           { label: 'Arena Kahoot (Turma)', shortLabel: 'Kahoot', href: '/impacto-play/professor', icon: <Tv size={19} /> },
           { label: 'Entrar por PIN', shortLabel: 'Salas', href: '/impacto-play/arena', icon: <Zap size={19} /> },
@@ -742,7 +743,7 @@ export function SidebarImpactoPlay() {
           { label: 'Histórico', shortLabel: 'Histórico', href: '/impacto-play/historico', icon: <History size={19} /> },
         ]
 
-  const showQuizNav = !effectiveResponsibleReadOnly && !isStaff && activeGame === 'quiz'
+  const showQuizNav = !effectiveResponsibleReadOnly && activeGame === 'quiz'
   const showSnakeNav = !effectiveResponsibleReadOnly && activeGame === 'snake'
   const showGeoGuessNav = !effectiveResponsibleReadOnly && activeGame === 'geoguess'
 

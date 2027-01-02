@@ -7,6 +7,7 @@ import {
   parsePanoramaxItemIds,
   type StreetGraphAnchor,
 } from '@/lib/impacto-play/geoguess/infiniteEngine'
+import { warmGeoMediaTiles } from '@/lib/impacto-play/geoguess/mediaProxyCache'
 import {
   cacheStreetGraphMedia,
   createGeoMediaToken,
@@ -25,6 +26,17 @@ import type {
 export const dynamic = 'force-dynamic'
 
 const inflightGraphFetches = new Map<string, Promise<GeoStreetGraphStore | null>>()
+
+function warmTopGraphNeighbors(graph: GeoStreetGraphStore, anchorNodeId?: string | null): void {
+  const anchorNode = (anchorNodeId && graph.nodes?.[anchorNodeId]) || graph.nodes?.[graph.rootNodeId]
+  if (!anchorNode?.neighbors?.length) return
+  for (const edge of anchorNode.neighbors.slice(0, 2)) {
+    const neighbor = graph.nodes?.[edge.to]
+    if (!neighbor?.imageUrl) continue
+    const relYaw = (((edge.bearingDeg - (neighbor.headingDeg || 0)) % 360) + 540) % 360 - 180
+    warmGeoMediaTiles(neighbor, 4, { yawDeg: relYaw })
+  }
+}
 
 function sanitizeGraphForClient(
   roomId: string,
@@ -160,6 +172,7 @@ export async function GET(request: Request) {
     const canonicalRoomId = room.id
     if (alreadySatisfied && existingGraph) {
       cacheStreetGraphMedia(canonicalRoomId, destId, existingGraph)
+      warmTopGraphNeighbors(existingGraph, expandFrom || existingGraph.rootNodeId)
       return NextResponse.json({
         graph: sanitizeGraphForClient(canonicalRoomId, destId, existingGraph),
       })
@@ -210,19 +223,20 @@ export async function GET(request: Request) {
         const provider: 'panoramax' | 'mapillary' =
           dyn.sourceProvider === 'mapillary' ? 'mapillary' : 'panoramax'
 
+        const initialAddedNodes = expandFrom ? 36 : 48
         const built =
           provider === 'mapillary'
             ? await fetchMapillaryStreetGraph({
                 anchor,
                 existingGraph,
                 maxTotalNodes: 160,
-                maxAddedNodes: 36,
+                maxAddedNodes: initialAddedNodes,
               })
             : await fetchPanoramaxStreetGraph({
                 anchor,
                 existingGraph,
                 maxTotalNodes: 160,
-                maxAddedNodes: 36,
+                maxAddedNodes: initialAddedNodes,
               })
 
         void recordGeoApiUsage(provider === 'mapillary' ? 'mapillary_calls' : 'panoramax_calls', 1)
@@ -288,6 +302,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ graph: null })
     }
 
+    warmTopGraphNeighbors(resultGraph, expandFrom || resultGraph.rootNodeId)
     return NextResponse.json({
       graph: sanitizeGraphForClient(canonicalRoomId, destId, resultGraph),
     })

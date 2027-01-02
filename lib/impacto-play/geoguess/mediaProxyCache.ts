@@ -4,11 +4,15 @@ import {
   fetchWithSafeGeoRedirects,
   resolveUpstreamImageResponse,
 } from './imageMime'
-import { buildPanoramaxTileUrl, getInitialCenterTileCoords } from './panoTiling'
+import {
+  buildPanoramaxTileUrl,
+  getInitialCenterTileCoords,
+  getPrioritizedTileCoordsForView,
+} from './panoTiling'
 
-const MAX_CACHE_TOTAL_BYTES = 96 * 1024 * 1024 // 96 MB
+const MAX_CACHE_TOTAL_BYTES = 128 * 1024 * 1024 // 128 MB
 const MAX_CACHE_ITEM_BYTES = 12 * 1024 * 1024 // 12 MB
-const MAX_CACHE_ITEMS = 512
+const MAX_CACHE_ITEMS = 2048
 const CACHE_TTL_MS = 10 * 60_000 // 10 min
 
 const DEFAULT_HEADERS = {
@@ -235,14 +239,14 @@ export async function optimizeMonolithicHdPanorama(params: {
       })
       let outContentType: string
       if (params.preferWebp) {
-        pipeline = pipeline.webp({ quality: 82, effort: 2 })
+        pipeline = pipeline.webp({ quality: 88, effort: 2, smartSubsample: true })
         outContentType = 'image/webp'
       } else {
-        pipeline = pipeline.jpeg({ quality: 82, progressive: true, mozjpeg: true })
+        pipeline = pipeline.jpeg({ quality: 88, progressive: true, mozjpeg: true })
         outContentType = 'image/jpeg'
       }
       const outBuf: Buffer = await pipeline.toBuffer()
-      if (outBuf.byteLength > 0 && outBuf.byteLength < params.bytes.byteLength * 0.85) {
+      if (outBuf.byteLength > 0 && outBuf.byteLength < params.bytes.byteLength * 0.90) {
         const outBytes = new Uint8Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength)
         setCachedGeoMediaBytes(params.cacheKey, outBytes, outContentType, 'hd')
         return { bytes: outBytes, contentType: outContentType }
@@ -277,22 +281,36 @@ export function warmGeoMediaTiles(
   dest:
     | {
         imageUrl?: string | null
+        imageHdUrl?: string | null
         tileTemplate?: string | null
         tileCols?: number | null
         tileRows?: number | null
       }
     | null
     | undefined,
-  maxTiles = 4
+  maxTiles = 6,
+  opts?: { yawDeg?: number; pitchDeg?: number; fovDeg?: number }
 ): void {
   if (!dest) return
   warmGeoMediaUrl(dest.imageUrl, 'sd')
   if (dest.tileTemplate && dest.tileCols && dest.tileRows) {
-    const coords = getInitialCenterTileCoords(dest.tileCols, dest.tileRows, maxTiles)
+    const coords =
+      typeof opts?.yawDeg === 'number' && Number.isFinite(opts.yawDeg)
+        ? getPrioritizedTileCoordsForView({
+            yawDeg: opts.yawDeg,
+            pitchDeg: opts.pitchDeg ?? 0,
+            fovDeg: opts.fovDeg ?? 74,
+            cols: dest.tileCols,
+            rows: dest.tileRows,
+            maxTiles,
+          })
+        : getInitialCenterTileCoords(dest.tileCols, dest.tileRows, maxTiles)
     for (const { col, row } of coords) {
       const tileUrl = buildPanoramaxTileUrl(dest.tileTemplate, col, row)
       warmGeoMediaUrl(tileUrl, 'hd')
     }
+  } else if (dest.imageHdUrl && dest.imageHdUrl !== dest.imageUrl) {
+    warmGeoMediaUrl(dest.imageHdUrl, 'hd')
   }
 }
 

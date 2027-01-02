@@ -31,7 +31,6 @@ import type { GeoPresenceMember } from '@/lib/impacto-play/geoguess/realtime'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 import { GeoAirportPinCard } from './GeoAirportPinCard'
-import { GeoDifficultyBadge } from './GeoDifficultySelector'
 
 type TeamName = 'Equipe Azul' | 'Equipe Âmbar'
 
@@ -296,19 +295,16 @@ export const GeoWaitingLobby: React.FC<GeoWaitingLobbyProps> = ({
   if (room.useInfiniteEngine) {
     headerSpecs.push({
       key: 'street-view',
-      icon: <Compass size={13} strokeWidth={1.75} />,
-      label: 'Street View 360°',
-    })
-    headerSpecs.push({
-      key: 'street-walk',
-      icon:
-        room.allowStreetWalk !== false ? (
-          <Footprints size={13} strokeWidth={1.75} />
-        ) : (
-          <Lock size={13} strokeWidth={1.75} />
-        ),
-      label: room.allowStreetWalk !== false ? 'Caminhada livre' : 'Fixo (No Move)',
+      icon: <Footprints size={13} strokeWidth={1.75} />,
+      label: room.allowStreetWalk !== false ? 'Andar 360°' : '360° Fixo',
       accentClass: room.allowStreetWalk !== false ? undefined : 'text-amber-200/90',
+    })
+  } else {
+    headerSpecs.push({
+      key: 'mode-2d',
+      icon: <Lock size={13} strokeWidth={1.75} />,
+      label: room.geoScope?.type === 'famous' ? 'Lugares Famosos · 2D' : 'Sem Mover · 2D',
+      accentClass: 'text-amber-200/90',
     })
   }
 
@@ -396,8 +392,6 @@ export const GeoWaitingLobby: React.FC<GeoWaitingLobbyProps> = ({
                 )}
                 <span>{room.modeDef?.name}</span>
               </span>
-
-              <GeoDifficultyBadge difficulty={room.difficulty} compact />
 
               <span aria-hidden="true" className="hidden sm:inline-block h-3 w-px bg-white/12" />
 

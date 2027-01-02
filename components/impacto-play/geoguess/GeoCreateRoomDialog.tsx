@@ -3,11 +3,13 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
   Clock,
   Compass,
+  Eye,
   Flag,
   Flame,
   Footprints,
@@ -18,6 +20,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Maximize2,
   Orbit,
   Plus,
   Search,
@@ -34,7 +37,6 @@ import {
 import { apiFetch } from '@/lib/api/apiClient'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
 import { getAvailableCountries } from '@/lib/impacto-play/geoguess/scopes'
-import { GEO_DIFFICULTY_META } from '@/lib/impacto-play/geoguess/difficultyEngine'
 import {
   ALL_GEO_CONTINENTS,
   ALL_GEOGUESS_EVENT_IDS,
@@ -49,10 +51,6 @@ import {
   type GeoSegment,
   type GeoTeamFormat,
 } from '@/lib/impacto-play/geoguess/types'
-import {
-  GeoDifficultyBadge,
-  GeoDifficultySelector,
-} from './GeoDifficultySelector'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
@@ -73,7 +71,6 @@ interface GeoCreateRoomDialogProps {
     title: string
     roundCount: number
     roundDurationSec: number
-    difficulty?: GeoDifficulty
     isPrivate: boolean
     allowBots?: boolean
     botCount?: number
@@ -96,11 +93,12 @@ interface GeoCreateRoomDialogProps {
     unlimitedRounds?: boolean
     totalTimeSec?: number | null
     noRoundTimer?: boolean
+    playAsSpectator?: boolean
   }) => void
 }
 
 type CreateWizardStep = 1 | 2 | 3 | 4
-type ScopeTab = 'world' | 'continents' | 'country'
+type ScopeTab = 'world' | 'famous' | 'continents' | 'country'
 
 const CREATE_WIZARD_STEPS: Array<{
   id: CreateWizardStep
@@ -124,7 +122,7 @@ const CREATE_WIZARD_STEPS: Array<{
     id: 3,
     label: 'Regras',
     shortLabel: 'Regras',
-    subtitle: 'Passo 3 de 4 · Ajuste tempo, dificuldade e extras da partida',
+    subtitle: 'Passo 3 de 4 · Ajuste tempo e extras da partida',
   },
   {
     id: 4,
@@ -272,8 +270,8 @@ const DURATION_PACE_TAGS: Record<number, string> = {
   20: 'Turbo',
   30: 'Relâmpago',
   40: 'Ágil',
-  45: 'Padrão',
-  60: 'Tático',
+  45: 'Rápido',
+  60: 'Padrão',
   75: 'Estratégico',
   90: 'Calmo',
   120: 'Relaxado',
@@ -421,6 +419,12 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   const dlgRef = useRef<HTMLDialogElement | null>(null)
   const bodyScrollRef = useRef<HTMLDivElement | null>(null)
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null)
+  const scopeCardRef = useRef<HTMLDivElement | null>(null)
+  const scopeFirstTabRef = useRef<HTMLButtonElement | null>(null)
+  const focusScopePendingRef = useRef(false)
+  const visionCardRef = useRef<HTMLDivElement | null>(null)
+  const visionFirstBtnRef = useRef<HTMLButtonElement | null>(null)
+  const focusVisionPendingRef = useRef(false)
   const hasNavigatedStepRef = useRef(false)
   const { withPlayContext } = usePlayContextParams()
   const modeRadioName = useId()
@@ -433,6 +437,8 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   const raceSliderId = useId()
   const roundSelectId = useId()
   const durationSelectId = useId()
+  const scopeErrorId = useId()
+  const visionErrorId = useId()
   const prefersReducedMotion = Boolean(useReducedMotion())
 
   const [step, setStep] = useState<CreateWizardStep>(1)
@@ -440,12 +446,13 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   const [mode, setMode] = useState<GeoModeId>(initialMode)
   const [title, setTitle] = useState('')
   const [roundCount, setRoundCount] = useState(5)
-  const [roundDurationSec, setRoundDurationSec] = useState(45)
+  const [roundDurationSec, setRoundDurationSec] = useState(60)
   const [totalMinutes, setTotalMinutes] = useState(3)
   const [teamFormat, setTeamFormat] = useState<GeoTeamFormat>('2v2')
   const [isPrivate, setIsPrivate] = useState(false)
-  const [scopeTab, setScopeTab] = useState<ScopeTab>('world')
-  const [scopeCountry, setScopeCountry] = useState<string>('world')
+  const [scopeTab, setScopeTab] = useState<ScopeTab | null>(null)
+  const [scopeCountry, setScopeCountry] = useState<string | null>(null)
+  const [scopeError, setScopeError] = useState(false)
   const [countrySearch, setCountrySearch] = useState('')
   const [allowedContinents, setAllowedContinents] = useState<GeoContinent[]>([])
   const schoolPowerPool = useMemo<GeoPowerId[]>(() => {
@@ -465,10 +472,13 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
 
   const [powersEnabled, setPowersEnabled] = useState(false)
   const [eventsEnabled, setEventsEnabled] = useState(false)
-  const [difficulty, setDifficulty] = useState<GeoDifficulty>('medium')
-  const [useInfiniteEngine, setUseInfiniteEngine] = useState(infiniteEnabled)
-  const [allowStreetWalk, setAllowStreetWalk] = useState(true)
+  const [useInfiniteEngine, setUseInfiniteEngine] = useState<boolean | null>(null)
+  const [allowStreetWalk, setAllowStreetWalk] = useState(false)
+  const [visionError, setVisionError] = useState(false)
+  const requiresVisionSelection = scopeTab !== 'famous' && infiniteEnabled
+  const visionSelectionMissing = requiresVisionSelection && useInfiniteEngine === null
   const [teacherThemeLabel, setTeacherThemeLabel] = useState('')
+  const [playAsSpectator, setPlayAsSpectator] = useState(false)
   const [studentQuery, setStudentQuery] = useState('')
   const [studentResults, setStudentResults] = useState<Array<{ id: string; nome: string; turma?: string }>>([])
   const [searchingStudents, setSearchingStudents] = useState(false)
@@ -482,6 +492,13 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
     () => new Map(countries.map(c => [c.code, c])),
     [countries]
   )
+
+  const hasValidScopeSelection =
+    scopeTab === 'world' ||
+    scopeTab === 'famous' ||
+    (scopeTab === 'continents' && allowedContinents.length > 0) ||
+    (scopeTab === 'country' && Boolean(scopeCountry && countriesByCode.has(scopeCountry)))
+  const scopeSelectionMissing = !hasValidScopeSelection
 
   const selectableContinents = useMemo(
     () => ALL_GEO_CONTINENTS.filter(c => c !== 'Antártida'),
@@ -508,13 +525,13 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
     setMode(m)
     if (m === 'duelo_geografico') {
       setRoundCount(5)
-      setRoundDurationSec(45)
+      setRoundDurationSec(60)
     } else if (m === 'world_battle') {
       setTeamFormat('2v2')
       setRoundCount(6)
-      setRoundDurationSec(45)
+      setRoundDurationSec(60)
     } else if (m === 'sobrevivencia') {
-      setRoundDurationSec(40)
+      setRoundDurationSec(60)
     } else if (m === 'corrida_global') {
       setTotalMinutes(3)
     } else {
@@ -530,11 +547,15 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
       hasNavigatedStepRef.current = false
       setTitle('')
       setIsPrivate(false)
-      setScopeTab('world')
-      setScopeCountry('world')
+      setScopeTab(null)
+      setScopeCountry(null)
       setAllowedContinents([])
-      setUseInfiniteEngine(infiniteEnabled)
-      setAllowStreetWalk(true)
+      setScopeError(false)
+      focusScopePendingRef.current = false
+      setUseInfiniteEngine(null)
+      setAllowStreetWalk(false)
+      setVisionError(false)
+      focusVisionPendingRef.current = false
       setTeacherThemeLabel('')
       setInvitedPlayerId(null)
       setInvitedPlayerName(null)
@@ -544,12 +565,12 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
       setAllowedTurmas([])
       setPowersEnabled(false)
       setEventsEnabled(false)
-      setDifficulty('medium')
       applyDefaultsForMode(initialMode)
     }
   }, [initialMode, open, infiniteEnabled])
 
   useEffect(() => {
+    if ((focusVisionPendingRef.current || focusScopePendingRef.current) && step === 2) return
     bodyScrollRef.current?.scrollTo({
       top: 0,
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
@@ -562,8 +583,19 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   }, [step, prefersReducedMotion])
 
   useEffect(() => {
-    if (!infiniteEnabled) setUseInfiniteEngine(false)
+    if (hasValidScopeSelection) setScopeError(false)
+  }, [hasValidScopeSelection])
+
+  useEffect(() => {
+    if (!infiniteEnabled) {
+      setUseInfiniteEngine(false)
+      setVisionError(false)
+    }
   }, [infiniteEnabled])
+
+  useEffect(() => {
+    if (!requiresVisionSelection) setVisionError(false)
+  }, [requiresVisionSelection])
 
   useEffect(() => {
     if (!schoolPowersEnabled) setPowersEnabled(false)
@@ -591,8 +623,54 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
         ? 'Humanos ∞'
         : 'Equipes'
 
+  const promptScopeSelection = () => {
+    setScopeError(true)
+    if (step !== 2) {
+      focusScopePendingRef.current = true
+      hasNavigatedStepRef.current = true
+      setStepDirection(2 > step ? 1 : -1)
+      setStep(2)
+      return
+    }
+    window.requestAnimationFrame(() => {
+      scopeCardRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      })
+      scopeFirstTabRef.current?.focus({ preventScroll: true })
+    })
+  }
+
+  const promptVisionSelection = () => {
+    setVisionError(true)
+    if (step !== 2) {
+      focusVisionPendingRef.current = true
+      hasNavigatedStepRef.current = true
+      setStepDirection(2 > step ? 1 : -1)
+      setStep(2)
+      return
+    }
+    window.requestAnimationFrame(() => {
+      visionCardRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      })
+      visionFirstBtnRef.current?.focus({ preventScroll: true })
+    })
+  }
+
   const handleStepChange = (nextStep: CreateWizardStep) => {
     if (nextStep === step) return
+    if (nextStep > 2 && scopeSelectionMissing) {
+      playSfx.click()
+      promptScopeSelection()
+      return
+    }
+    if (nextStep > 2 && visionSelectionMissing) {
+      playSfx.click()
+      promptVisionSelection()
+      return
+    }
     playSfx.click()
     hasNavigatedStepRef.current = true
     setStepDirection(nextStep > step ? 1 : -1)
@@ -717,11 +795,12 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
   const handleScopeTabChange = (nextTab: ScopeTab) => {
     playSfx.click()
     setScopeTab(nextTab)
-    if (nextTab === 'world') {
-      setScopeCountry('world')
+    setScopeError(false)
+    if (nextTab === 'world' || nextTab === 'famous') {
+      setScopeCountry(null)
       setAllowedContinents([])
     } else if (nextTab === 'continents') {
-      setScopeCountry('world')
+      setScopeCountry(null)
     } else if (nextTab === 'country') {
       setAllowedContinents([])
     }
@@ -729,50 +808,64 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
 
   const toggleContinent = (c: GeoContinent) => {
     playSfx.click()
-    setScopeCountry('world')
+    setScopeCountry(null)
+    setScopeError(false)
     setAllowedContinents(prev => (prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c]))
   }
 
   const handleSubmit = () => {
-    const countryMeta = scopeCountry !== 'world' ? countriesByCode.get(scopeCountry) : null
+    if (scopeSelectionMissing) {
+      playSfx.click()
+      promptScopeSelection()
+      return
+    }
+    if (visionSelectionMissing) {
+      playSfx.click()
+      promptVisionSelection()
+      return
+    }
+    const countryMeta = scopeCountry ? countriesByCode.get(scopeCountry) || null : null
     const multiContinentLabel =
       allowedContinents.length > 1
         ? `${allowedContinents.length} continentes: ${allowedContinents.slice(0, 3).join(', ')}${allowedContinents.length > 3 ? '…' : ''}`
         : ''
-    const geoScope: GeoScopeSelection | null = countryMeta
-      ? { type: 'country', value: countryMeta.code, label: countryMeta.name, countryCode: countryMeta.code }
-      : allowedContinents.length === 1
-        ? { type: 'continent', value: allowedContinents[0], label: allowedContinents[0] }
-        : allowedContinents.length > 1
-          ? { type: 'world', value: 'world', label: multiContinentLabel }
-          : { type: 'world', value: 'world', label: 'Todo o Mundo' }
+    const isFamousScope = scopeTab === 'famous'
+    const geoScope: GeoScopeSelection | null = isFamousScope
+      ? { type: 'famous', value: 'famous', label: 'Lugares Famosos' }
+      : countryMeta
+        ? { type: 'country', value: countryMeta.code, label: countryMeta.name, countryCode: countryMeta.code }
+        : allowedContinents.length === 1
+          ? { type: 'continent', value: allowedContinents[0], label: allowedContinents[0] }
+          : allowedContinents.length > 1
+            ? { type: 'world', value: 'world', label: multiContinentLabel }
+            : { type: 'world', value: 'world', label: 'Todo o Mundo' }
 
     const effectivePowers = powersEnabled && powersAvailable
     const effectiveEvents = !isGlobalRace && eventsEnabled && eventsAvailable
-    const effectiveInfinite = useInfiniteEngine && infiniteEnabled
+    const effectiveInfinite = !isFamousScope && useInfiniteEngine === true && infiniteEnabled
 
     onSubmit({
       mode,
       title,
       roundCount: isGlobalRace ? 12 : isSurvival ? 6 : roundCount,
       roundDurationSec: isGlobalRace ? totalMinutes * 60 : roundDurationSec,
-      difficulty,
       isPrivate: effectivePrivate,
       allowBots: false,
       botCount: 0,
       botDifficulty: 'medium',
       segment: 'all',
-      allowedContinents,
+      allowedContinents: isFamousScope ? [] : allowedContinents,
       geoScope,
       powersEnabled: effectivePowers,
       eventsEnabled: effectiveEvents,
       isLobbyRoom: true,
+      playAsSpectator: isStaff ? playAsSpectator : false,
       teacherThemeLabel,
       invitedPlayerId: isDuel ? invitedPlayerId : null,
       invitedPlayerName: isDuel ? invitedPlayerName : null,
       allowedTurmas: isInterclasses && allowedTurmas.length > 0 ? allowedTurmas : undefined,
       useInfiniteEngine: effectiveInfinite,
-      allowStreetWalk: effectiveInfinite ? allowStreetWalk : false,
+      allowStreetWalk: effectiveInfinite,
       teamFormat: isDuel ? '1v1' : isWorldBattle ? teamFormat : isSurvival || isGlobalRace ? 'ffa' : null,
       teamSize: isWorldBattle ? selectedTeamMeta.size : null,
       openHumanCapacity: isSurvival || isGlobalRace,
@@ -789,36 +882,41 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
     MULTIPLAYER_CARD_MODES.find(c => c.id === mode) ||
     MULTIPLAYER_CARD_MODES[0]
 
-  const selectedCountryMeta = scopeCountry !== 'world' ? countriesByCode.get(scopeCountry) : null
-  const scopeSummaryEmoji = selectedCountryMeta
-    ? selectedCountryMeta.flag
-    : allowedContinents.length === 1
-      ? CONTINENT_META[allowedContinents[0]]?.emoji || '🧭'
-      : allowedContinents.length > 1
-        ? '🧭'
-        : '🌍'
-  const scopeSummaryText = selectedCountryMeta
-    ? selectedCountryMeta.name
-    : allowedContinents.length === 1
-      ? allowedContinents[0]
-      : allowedContinents.length > 1
-        ? `${allowedContinents.length} continentes: ${allowedContinents.map(c => CONTINENT_META[c]?.short || c).join(', ')}`
-        : 'Todo o Mundo'
-  const scopeSummaryLabel = selectedCountryMeta
-    ? `${selectedCountryMeta.flag} ${selectedCountryMeta.name}`
-    : allowedContinents.length === 1
-      ? `${CONTINENT_META[allowedContinents[0]]?.emoji || '🧭'} ${CONTINENT_META[allowedContinents[0]]?.short || allowedContinents[0]}`
-      : allowedContinents.length > 1
-        ? `🧭 ${allowedContinents.length} continentes`
-        : '🌍 Mundo'
+  const selectedCountryMeta = scopeCountry ? countriesByCode.get(scopeCountry) || null : null
+  const scopeSummaryEmoji =
+    scopeTab === 'famous'
+      ? '🏛️'
+      : selectedCountryMeta
+        ? selectedCountryMeta.flag
+        : allowedContinents.length === 1
+          ? CONTINENT_META[allowedContinents[0]]?.emoji || '🧭'
+          : allowedContinents.length > 1
+            ? '🧭'
+            : '🌍'
+  const scopeSummaryText =
+    scopeTab === 'famous'
+      ? 'Lugares Famosos'
+      : selectedCountryMeta
+        ? selectedCountryMeta.name
+        : allowedContinents.length === 1
+          ? allowedContinents[0]
+          : allowedContinents.length > 1
+            ? `${allowedContinents.length} continentes: ${allowedContinents.map(c => CONTINENT_META[c]?.short || c).join(', ')}`
+            : 'Todo o Mundo'
+  const scopeSummaryLabel = scopeSelectionMissing
+    ? 'Escolha um território'
+    : scopeTab === 'famous'
+      ? '🏛️ Lugares Famosos'
+      : selectedCountryMeta
+        ? `${selectedCountryMeta.flag} ${selectedCountryMeta.name}`
+        : allowedContinents.length === 1
+          ? `${CONTINENT_META[allowedContinents[0]]?.emoji || '🧭'} ${CONTINENT_META[allowedContinents[0]]?.short || allowedContinents[0]}`
+          : allowedContinents.length > 1
+            ? `🧭 ${allowedContinents.length} continentes`
+            : '🌍 Mundo'
 
   const activeStepMeta = CREATE_WIZARD_STEPS.find(s => s.id === step) || CREATE_WIZARD_STEPS[0]
   const progressPct = (step / 4) * 100
-  const diffMeta = GEO_DIFFICULTY_META[difficulty]
-  const diffMultLabel =
-    diffMeta.xpMultiplier === 1
-      ? '1× XP'
-      : `${diffMeta.xpMultiplier.toFixed(2).replace(/\.?0+$/, '')}× XP`
   const hasAnyExtras = powersAvailable || (!isGlobalRace && eventsAvailable)
 
   const motionSpring = prefersReducedMotion
@@ -1479,21 +1577,62 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                   </p>
                 </div>
 
-                {/* Contextual: Teacher Theme */}
+                {/* Contextual: Teacher Theme & Participation Mode */}
                 {isStaff && (
-                  <div className="space-y-1.5">
-                    <label htmlFor={teacherThemeId} className="text-xs font-bold text-cyan-300 block">
-                      Tema da Aula (exibido aos alunos)
-                    </label>
-                    <input
-                      id={teacherThemeId}
-                      type="text"
-                      enterKeyHint="next"
-                      value={teacherThemeLabel}
-                      onChange={e => setTeacherThemeLabel(e.target.value)}
-                      placeholder="Ex: Biomas Mundiais e Climas"
-                      className="w-full rounded-xl px-3.5 py-2.5 min-h-[44px] text-base sm:text-sm"
-                    />
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-bold text-amber-200 block">
+                        Sua Participação (Modo Colaborador)
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={!playAsSpectator}
+                          onClick={() => {
+                            playSfx.click()
+                            setPlayAsSpectator(false)
+                          }}
+                          className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
+                            !playAsSpectator
+                              ? 'bg-emerald-500/18 border-emerald-400/55 text-emerald-100'
+                              : 'bg-white/[0.04] border-white/12 text-slate-300 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          <div className="text-xs font-black">🎮 Jogar na Sala</div>
+                          <div className="text-[10.5px] opacity-80">Ganha moedas • Sem XP / Ranking</div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={playAsSpectator}
+                          onClick={() => {
+                            playSfx.click()
+                            setPlayAsSpectator(true)
+                          }}
+                          className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
+                            playAsSpectator
+                              ? 'bg-amber-500/18 border-amber-400/55 text-amber-100'
+                              : 'bg-white/[0.04] border-white/12 text-slate-300 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          <div className="text-xs font-black">📺 Apenas Telão</div>
+                          <div className="text-[10.5px] opacity-80">Espectador e controlador da sala</div>
+                        </button>
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor={teacherThemeId} className="text-xs font-bold text-cyan-300 block">
+                        Tema da Aula (exibido aos alunos)
+                      </label>
+                      <input
+                        id={teacherThemeId}
+                        type="text"
+                        enterKeyHint="next"
+                        value={teacherThemeLabel}
+                        onChange={e => setTeacherThemeLabel(e.target.value)}
+                        placeholder="Ex: Biomas Mundiais e Climas"
+                        className="w-full rounded-xl px-3.5 py-2.5 min-h-[44px] text-base sm:text-sm"
+                      />
+                    </div>
                   </div>
                 )}
               </motion.section>
@@ -1529,33 +1668,73 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                 </div>
 
                 {/* Card: Território & Destinos */}
-                <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-3">
+                <div
+                  ref={scopeCardRef}
+                  className={cn(
+                    'rounded-2xl border p-3.5 space-y-3 transition-colors',
+                    scopeError
+                      ? 'bg-rose-950/20 border-rose-400/70 ring-2 ring-rose-400/25'
+                      : 'bg-slate-900/70 border-white/10'
+                  )}
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
                       Território & Destinos
                     </span>
-                    <span className="text-[10.5px] font-bold text-slate-400">
-                      Escolha onde cair no mapa
-                    </span>
+                    {scopeSelectionMissing ? (
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-full border text-[9.5px] font-black uppercase tracking-wide shrink-0',
+                          scopeError
+                            ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                            : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                        )}
+                      >
+                        Obrigatório
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-400/35 text-emerald-200 text-[9.5px] font-black uppercase tracking-wide shrink-0">
+                        <Check size={10} strokeWidth={3} aria-hidden="true" />
+                        <span>Selecionado</span>
+                      </span>
+                    )}
                   </div>
 
                   {/* Animated Scope Tabs */}
                   <div
                     role="tablist"
                     aria-label="Recorte geográfico"
-                    className="grid grid-cols-3 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
+                    aria-invalid={scopeError ? 'true' : 'false'}
+                    aria-describedby={scopeError ? scopeErrorId : undefined}
+                    className="grid grid-cols-2 sm:grid-cols-4 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
                   >
                     {(
                       [
                         { id: 'world', label: 'Planeta', icon: <Globe size={13} aria-hidden="true" /> },
+                        { id: 'famous', label: 'Famosos', icon: <Landmark size={13} aria-hidden="true" /> },
                         { id: 'continents', label: 'Continentes', icon: <Compass size={13} aria-hidden="true" /> },
                         { id: 'country', label: 'País', icon: <Flag size={13} aria-hidden="true" /> },
                       ] as Array<{ id: ScopeTab; label: string; icon: React.ReactNode }>
-                    ).map(t => {
+                    ).map((t, idx) => {
                       const active = scopeTab === t.id
                       return (
                         <button
                           key={t.id}
+                          ref={
+                            idx === 0
+                              ? el => {
+                                  scopeFirstTabRef.current = el
+                                  if (el && focusScopePendingRef.current) {
+                                    focusScopePendingRef.current = false
+                                    scopeCardRef.current?.scrollIntoView({
+                                      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+                                      block: 'center',
+                                    })
+                                    el.focus({ preventScroll: true })
+                                  }
+                                }
+                              : undefined
+                          }
                           type="button"
                           role="tab"
                           aria-selected={active}
@@ -1581,6 +1760,21 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                   </div>
 
                   <AnimatePresence mode="wait" initial={false}>
+                    {scopeTab === null && (
+                      <motion.div
+                        key="scope-empty"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        transition={{ duration: prefersReducedMotion ? 0.08 : 0.16 }}
+                        className="rounded-xl bg-slate-950/55 border border-dashed border-white/15 px-4 py-5 text-center space-y-1.5"
+                      >
+                        <Compass size={20} className="mx-auto text-cyan-300/80" aria-hidden="true" />
+                        <p className="text-xs font-bold text-slate-200">
+                          Escolha Planeta, Famosos, Continentes ou País acima para definir o mapa da sala.
+                        </p>
+                      </motion.div>
+                    )}
                     {scopeTab === 'world' && (
                       <motion.div
                         key="scope-world"
@@ -1605,6 +1799,35 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                           </div>
                           <p className="text-[11.5px] font-medium text-cyan-100/85 leading-snug">
                             Destinos surpresa de todos os continentes do planeta!
+                          </p>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {scopeTab === 'famous' && (
+                      <motion.div
+                        key="scope-famous"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                        transition={{ duration: prefersReducedMotion ? 0.08 : 0.16 }}
+                        className="rounded-2xl bg-gradient-to-br from-amber-500/18 via-slate-950/75 to-orange-950/45 border border-amber-400/40 p-4 flex items-center gap-3.5"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-300/35 flex items-center justify-center text-3xl shrink-0"
+                        >
+                          🏛️
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-black text-white">Lugares Famosos</span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/45 text-[10px] font-black text-amber-100">
+                              2D com Zoom
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] font-medium text-amber-100/85 leading-snug">
+                            Monumentos e ícones mundiais em fotos 2D ajustadas à tela (sem cortes), com zoom e lupa!
                           </p>
                         </div>
                       </motion.div>
@@ -1666,7 +1889,7 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                         <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
                           <span className="font-bold text-slate-400">
                             {allowedContinents.length === 0
-                              ? 'Nenhum marcado = planeta inteiro.'
+                              ? 'Selecione ao menos 1 continente.'
                               : `${allowedContinents.length} ${allowedContinents.length === 1 ? 'continente marcado' : 'continentes marcados'}.`}
                           </span>
                           {allowedContinents.length > 0 && (
@@ -1678,7 +1901,7 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                               }}
                               className="font-black text-cyan-300 hover:text-cyan-100 cursor-pointer"
                             >
-                              Limpar (todos)
+                              Limpar seleção
                             </button>
                           )}
                         </div>
@@ -1704,11 +1927,11 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                               type="button"
                               onClick={() => {
                                 playSfx.click()
-                                setScopeCountry('world')
+                                setScopeCountry(null)
                               }}
                               className="shrink-0 px-2 py-1 rounded-lg bg-black/25 hover:bg-black/40 text-[10.5px] font-black text-cyan-100 cursor-pointer"
                             >
-                              Usar Planeta
+                              Limpar
                             </button>
                           </div>
                         )}
@@ -1757,8 +1980,9 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                                   aria-pressed={active}
                                   onClick={() => {
                                     playSfx.click()
-                                    setScopeCountry(active ? 'world' : c.code)
+                                    setScopeCountry(active ? null : c.code)
                                     setAllowedContinents([])
+                                    setScopeError(false)
                                   }}
                                   className={cn(
                                     'min-h-[44px] px-2.5 py-2 rounded-xl border text-left flex items-center justify-between gap-1.5 cursor-pointer transition',
@@ -1797,36 +2021,110 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                       </motion.div>
                     )}
                   </AnimatePresence>
+                  {scopeError && (
+                    <p
+                      id={scopeErrorId}
+                      role="alert"
+                      className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5"
+                    >
+                      <AlertCircle size={13} className="shrink-0" aria-hidden="true" />
+                      <span>
+                        {scopeTab === 'continents'
+                          ? 'Selecione ao menos 1 continente para continuar.'
+                          : scopeTab === 'country'
+                            ? 'Selecione um país para continuar.'
+                            : 'Escolha onde a partida vai acontecer para continuar.'}
+                      </span>
+                    </p>
+                  )}
                 </div>
 
-                {/* Card: Modo de Visão & Caminhada */}
-                {infiniteEnabled ? (
-                  <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-2.5">
+                {/* Card: Modo de Visão */}
+                {scopeTab === 'famous' ? (
+                  <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-3.5 flex items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-200 shrink-0"
+                    >
+                      <Maximize2 size={16} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-amber-100">
+                        Imagens 2D Ajustadas à Tela com Zoom
+                      </div>
+                      <p className="text-[11px] text-amber-100/75 leading-snug mt-0.5">
+                        Toda a sala vê monumentos inteiros sem cortes, com presets de zoom (1×, 2×, 3×).
+                      </p>
+                    </div>
+                  </div>
+                ) : infiniteEnabled ? (
+                  <div
+                    ref={visionCardRef}
+                    className={cn(
+                      'rounded-2xl border p-3.5 space-y-2.5 transition-colors',
+                      visionError
+                        ? 'bg-rose-950/20 border-rose-400/70 ring-2 ring-rose-400/25'
+                        : 'bg-slate-900/70 border-white/10'
+                    )}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                        Como vocês vão explorar?
+                        Modo de Visão · Como vocês vão explorar?
                       </span>
+                      {useInfiniteEngine === null ? (
+                        <span
+                          className={cn(
+                            'px-2 py-0.5 rounded-full border text-[9.5px] font-black uppercase tracking-wide shrink-0',
+                            visionError
+                              ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                              : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                          )}
+                        >
+                          Obrigatório
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-400/35 text-emerald-200 text-[9.5px] font-black uppercase tracking-wide shrink-0">
+                          <Check size={10} strokeWidth={3} aria-hidden="true" />
+                          <span>Selecionado</span>
+                        </span>
+                      )}
                     </div>
 
                     <div
                       role="radiogroup"
                       aria-label="Modo de visão da sala"
+                      aria-required="true"
+                      aria-invalid={visionError ? 'true' : 'false'}
+                      aria-describedby={visionError ? visionErrorId : undefined}
                       className="grid grid-cols-2 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
                     >
                       <button
+                        ref={el => {
+                          visionFirstBtnRef.current = el
+                          if (el && focusVisionPendingRef.current) {
+                            focusVisionPendingRef.current = false
+                            visionCardRef.current?.scrollIntoView({
+                              behavior: prefersReducedMotion ? 'auto' : 'smooth',
+                              block: 'center',
+                            })
+                            el.focus({ preventScroll: true })
+                          }
+                        }}
                         type="button"
                         role="radio"
-                        aria-checked={useInfiniteEngine}
+                        aria-checked={useInfiniteEngine === true}
                         onClick={() => {
                           playSfx.click()
                           setUseInfiniteEngine(true)
+                          setAllowStreetWalk(true)
+                          setVisionError(false)
                         }}
                         className={cn(
                           'relative z-10 px-2.5 py-2.5 min-h-[52px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300',
-                          useInfiniteEngine ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                          useInfiniteEngine === true ? 'text-white' : 'text-slate-400 hover:text-slate-200'
                         )}
                       >
-                        {useInfiniteEngine && (
+                        {useInfiniteEngine === true && (
                           <motion.span
                             layoutId="geo-create-vision-pill"
                             transition={motionSpring}
@@ -1836,15 +2134,15 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                         )}
                         <Orbit
                           size={18}
-                          className={useInfiniteEngine ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          className={useInfiniteEngine === true ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
                           aria-hidden="true"
                         />
                         <span className="min-w-0 leading-tight">
                           <span className="block text-[11.5px] sm:text-xs font-black truncate">
-                            Street View 360°
+                            Andar 360°
                           </span>
                           <span className="block text-[10px] font-bold opacity-80 truncate">
-                            Ruas reais em 360°
+                            Ruas reais · Caminhada livre
                           </span>
                         </span>
                       </button>
@@ -1852,17 +2150,19 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                       <button
                         type="button"
                         role="radio"
-                        aria-checked={!useInfiniteEngine}
+                        aria-checked={useInfiniteEngine === false}
                         onClick={() => {
                           playSfx.click()
                           setUseInfiniteEngine(false)
+                          setAllowStreetWalk(false)
+                          setVisionError(false)
                         }}
                         className={cn(
                           'relative z-10 px-2.5 py-2.5 min-h-[52px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300',
-                          !useInfiniteEngine ? 'text-amber-50' : 'text-slate-400 hover:text-slate-200'
+                          useInfiniteEngine === false ? 'text-amber-50' : 'text-slate-400 hover:text-slate-200'
                         )}
                       >
-                        {!useInfiniteEngine && (
+                        {useInfiniteEngine === false && (
                           <motion.span
                             layoutId="geo-create-vision-pill"
                             transition={motionSpring}
@@ -1870,47 +2170,30 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                             className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-amber-500/35 to-orange-500/25 border border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.2)]"
                           />
                         )}
-                        <Landmark
+                        <Eye
                           size={18}
-                          className={!useInfiniteEngine ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          className={useInfiniteEngine === false ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
                           aria-hidden="true"
                         />
                         <span className="min-w-0 leading-tight">
                           <span className="block text-[11.5px] sm:text-xs font-black truncate">
-                            Lugares Famosos
+                            Sem Mover
                           </span>
                           <span className="block text-[10px] font-bold opacity-80 truncate">
-                            Monumentos famosos
+                            Imagens 2D · Ajustado c/ zoom
                           </span>
                         </span>
                       </button>
                     </div>
-
-                    {useInfiniteEngine && (
-                      <div className="rounded-xl bg-slate-950/65 border border-white/[0.08] overflow-hidden">
-                        <GeoSwitchRow
-                          icon={
-                            <Footprints
-                              size={16}
-                              className={allowStreetWalk ? 'text-emerald-300' : 'text-slate-500'}
-                            />
-                          }
-                          iconContainerClass={
-                            allowStreetWalk
-                              ? 'bg-emerald-500/18 border-emerald-400/40'
-                              : 'bg-slate-950/70 border-white/10'
-                          }
-                          title="Andar no 360°"
-                          description={
-                            allowStreetWalk
-                              ? 'Caminhar livremente pelas ruas'
-                              : 'Modo Fixo — apenas girar a câmera'
-                          }
-                          checked={allowStreetWalk}
-                          onColorClass="bg-emerald-400"
-                          onChange={setAllowStreetWalk}
-                        />
-                      </div>
+                    {visionError && (
+                      <p
+                        id={visionErrorId}
+                        role="alert"
+                        className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5"
+                      >
+                        <AlertCircle size={13} className="shrink-0" aria-hidden="true" />
+                        <span>Selecione um modo de visão (Andar 360° ou Sem Mover) para continuar.</span>
+                      </p>
                     )}
                   </div>
                 ) : (
@@ -2141,15 +2424,7 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                   )}
                 </div>
 
-                {/* Card 2: Dificuldade dos Locais */}
-                <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5">
-                  <GeoDifficultySelector
-                    value={difficulty}
-                    onChange={setDifficulty}
-                  />
-                </div>
-
-                {/* Card 3: Extras da Partida */}
+                {/* Card 2: Extras da Partida */}
                 {hasAnyExtras ? (
                   <div className="rounded-2xl bg-slate-900/70 border border-white/10 overflow-hidden">
                     <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-2 border-b border-white/[0.06]">
@@ -2334,9 +2609,11 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                           {scopeSummaryText}
                         </div>
                         <div className="text-[11px] font-medium text-slate-400 truncate">
-                          {useInfiniteEngine && infiniteEnabled
-                            ? `Street View 360° · ${allowStreetWalk ? 'Andar livre' : 'Modo Fixo'}`
-                            : 'Lugares Famosos'}
+                          {scopeTab === 'famous'
+                            ? 'Lugares Famosos (2D) · Ajustado c/ zoom'
+                            : useInfiniteEngine === true && infiniteEnabled
+                              ? 'Andar 360° · Ruas reais'
+                              : 'Sem Mover (2D) · Ajustado c/ zoom'}
                         </div>
                       </div>
                     </div>
@@ -2383,18 +2660,6 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
                       </div>
 
                       <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2.5 min-w-0">
-                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-                          Dificuldade
-                        </div>
-                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                          <GeoDifficultyBadge difficulty={difficulty} compact />
-                          <span className="text-[10.5px] font-black text-slate-300 tabular-nums">
-                            {diffMultLabel}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="col-span-2 rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2.5 min-w-0">
                         <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
                           Extras
                         </div>
@@ -2479,8 +2744,12 @@ export const GeoCreateRoomDialog: React.FC<GeoCreateRoomDialogProps> = ({
               </button>
               <button
                 type="button"
+                aria-disabled={scopeSelectionMissing || visionSelectionMissing || undefined}
                 onClick={() => handleStepChange(3)}
-                className="flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                className={cn(
+                  'flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2',
+                  (scopeSelectionMissing || visionSelectionMissing) && 'opacity-75 hover:opacity-95'
+                )}
               >
                 <span>Próximo: Regras</span>
                 <ArrowRight size={16} aria-hidden="true" />

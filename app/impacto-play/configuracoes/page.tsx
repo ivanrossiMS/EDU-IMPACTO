@@ -518,8 +518,8 @@ function AdminPlayConfigInner() {
                     }
                     className="w-full rounded-xl px-3 py-2"
                   >
-                    <option value="openfreemap">OpenFreeMap (Vetorial • Grátis)</option>
-                    <option value="carto_voyager">OpenFreeMap Bright (Vetorial • Grátis)</option>
+                    <option value="openfreemap">OpenFreeMap Geo Moderno (Vetorial • PT-BR • Grátis)</option>
+                    <option value="carto_voyager">Carto Voyager (Vetorial • Grátis)</option>
                     <option value="osm_raster">OpenStreetMap (Raster • Grátis)</option>
                   </select>
                 </label>

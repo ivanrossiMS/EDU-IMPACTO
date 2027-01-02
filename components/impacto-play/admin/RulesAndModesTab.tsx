@@ -21,6 +21,8 @@ import {
   ALL_SNAKE_POWER_IDS,
   SNAKE_BOT_DIFFICULTIES,
   SNAKE_MODES,
+  SNAKE_MUSIC_TRACK_OPTIONS,
+  normalizeSnakeMusicTrackId,
   type SnakeBotDifficulty,
   type SnakeGameMode,
 } from '@/lib/impacto-play/snake/types'
@@ -72,6 +74,7 @@ import {
   type SnakeDefaultDurationSec,
 } from '@/lib/impacto-play/playConfig'
 import { SnakeMovementSpeedSection } from './SnakeMovementSpeedSection'
+import { SnakeMusicConfigSection } from './SnakeMusicConfigSection'
 import { cn } from '@/lib/utils'
 
 interface AnimationDurationCardProps {
@@ -1135,16 +1138,41 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             </p>
           </div>
 
-          <span
-            className={cn(
-              'px-3 py-1 rounded-full border text-xs font-black',
-              rules.snakeEnabled
-                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
-                : 'bg-rose-500/20 border-rose-400/45 text-rose-200'
-            )}
-          >
-            {rules.snakeEnabled ? '● Jogo Liberado' : 'Pausado para Alunos'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('snake-music-config')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+              className={cn(
+                'px-3 py-1 rounded-full border text-xs font-black transition cursor-pointer',
+                rules.snakeMusicEnabled !== false
+                  ? 'bg-cyan-500/18 border-cyan-400/40 text-cyan-200 hover:bg-cyan-500/28'
+                  : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+              )}
+            >
+              {rules.snakeMusicEnabled !== false
+                ? `🎵 Música: ${
+                    SNAKE_MUSIC_TRACK_OPTIONS.find(
+                      o => o.id === normalizeSnakeMusicTrackId(rules.snakeMusicTrack)
+                    )?.shortLabel || 'Neon Funk'
+                  }`
+                : '🔇 Música: OFF'}
+            </button>
+
+            <span
+              className={cn(
+                'px-3 py-1 rounded-full border text-xs font-black',
+                rules.snakeEnabled
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+              )}
+            >
+              {rules.snakeEnabled ? '● Jogo Liberado' : 'Pausado para Alunos'}
+            </span>
+          </div>
         </div>
 
         {/* 7 Snake Modes */}
@@ -1410,6 +1438,9 @@ export const RulesAndModesTab: React.FC<RulesAndModesTabProps> = ({ config, onCh
             />
           </label>
         </div>
+
+        {/* Snake Dynamic Background Music */}
+        <SnakeMusicConfigSection config={config} onChange={onChange} />
 
         {/* Snake Movement Speeds */}
         <SnakeMovementSpeedSection

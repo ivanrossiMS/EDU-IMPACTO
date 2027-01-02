@@ -47,10 +47,10 @@ export const GeoMovementRuleNotice: React.FC<GeoMovementRuleNoticeProps> = ({
   }, [visible])
 
   const eyebrowLabel = canMove
-    ? '360° Livre'
+    ? 'Andar 360°'
     : is360Stage
-      ? 'Modo Fixo'
-      : 'Cenário Fixo'
+      ? '360° Fixo'
+      : 'Sem Mover'
 
   const subtitle = canMove
     ? 'Caminhe pelas ruas · Gire 360°'
@@ -60,7 +60,7 @@ export const GeoMovementRuleNotice: React.FC<GeoMovementRuleNoticeProps> = ({
         ? 'Revelação progressiva · Sem deslocamento'
         : isHistoricalMode
           ? 'Foto histórica · Use apenas o zoom'
-          : 'Cenário fixo · Use apenas o zoom'
+          : 'Imagem 2D ajustada · Use o zoom para investigar'
 
   return (
     <AnimatePresence>

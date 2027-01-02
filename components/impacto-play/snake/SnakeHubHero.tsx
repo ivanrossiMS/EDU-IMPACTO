@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 
 interface SnakeHubHeroProps {
   profile: any
+  isStaffMode?: boolean
   levelProgress: {
     level: number
     xpInLevel: number
@@ -51,6 +52,7 @@ function formatStreakLabel(streak: number) {
 
 export const SnakeHubHero: React.FC<SnakeHubHeroProps> = ({
   profile,
+  isStaffMode = false,
   levelProgress,
   snakeStats,
   totalWins,
@@ -63,7 +65,7 @@ export const SnakeHubHero: React.FC<SnakeHubHeroProps> = ({
   withAlunoParam,
 }) => {
   const reducedMotion = useReducedMotion()
-  const firstName = String(profile?.display_name || 'Estudante').split(' ')[0]
+  const firstName = String(profile?.display_name || (isStaffMode ? 'Colaborador' : 'Estudante')).split(' ')[0]
 
   const currentLevel = Number(levelProgress?.level || profile?.level || 1)
   const xpInLevel = Number(levelProgress?.xpInLevel ?? 0)
@@ -141,7 +143,51 @@ export const SnakeHubHero: React.FC<SnakeHubHeroProps> = ({
             </span>
           </Link>
 
-          {/* Right Column: Unified Status Bar + 3-Stat Telemetry + XP Progress */}
+          {/* Right Column: Collaborator Mode OR Unified Status Bar + 3-Stat Telemetry + XP Progress */}
+          {isStaffMode ? (
+            <div className="min-w-0 flex-1 flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/10 backdrop-blur-md border border-amber-400/25 px-2.5 sm:px-3.5 py-2 text-[11px] font-semibold text-amber-100">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <Sparkles size={12} className="text-amber-300 shrink-0" aria-hidden="true" />
+                  <span className="font-black">Modo Colaborador</span>
+                  <span className="hidden sm:inline text-amber-200/80 font-medium">
+                    • Sem XP / Fora do Ranking
+                  </span>
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSfx.click()
+                    onOpenSnakeShop()
+                  }}
+                  title={`${Number(profile.coins || 0).toLocaleString('pt-BR')} moedas — abrir loja do Snake`}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-950/50 border border-amber-400/35 px-2 py-0.5 text-amber-200 hover:bg-amber-500/20 hover:text-white transition cursor-pointer tabular-nums whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
+                >
+                  <Coins size={12} className="text-amber-300 shrink-0" aria-hidden="true" />
+                  <span className="font-black"><FormattedCounter value={profile.coins || 0} /></span>
+                  <span className="text-amber-200/80 font-semibold">moedas</span>
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-slate-950/45 border border-white/[0.08] px-3 py-2.5 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <p className="text-[11px] sm:text-xs text-slate-300 leading-snug">
+                  Jogue normalmente na arena para acumular <strong className="text-amber-300">moedas</strong> e personalizar sua cobra e Capivara — sem somar XP nem aparecer no ranking dos alunos.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSfx.click()
+                    onOpenSnakeShop()
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/35 px-3 py-1.5 text-[11px] font-black text-cyan-200 hover:text-white shrink-0 cursor-pointer transition"
+                >
+                  <span>Garagem Snake</span>
+                  <ChevronRight size={12} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : (
           <div className="min-w-0 flex-1 flex flex-col gap-2">
             {/* 1. Unified Metadata Strip: Tier · Streak · Coins */}
             <div className="flex items-center justify-between rounded-xl bg-white/[0.04] backdrop-blur-md border border-white/[0.08] px-2 sm:px-3 py-1.5 text-[11px] font-semibold text-slate-300">
@@ -293,6 +339,7 @@ export const SnakeHubHero: React.FC<SnakeHubHeroProps> = ({
               </div>
             </div>
           </div>
+          )}
         </div>
       </div>
     </motion.section>

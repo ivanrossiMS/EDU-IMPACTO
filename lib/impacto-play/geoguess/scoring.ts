@@ -2,6 +2,7 @@ import {
   ALL_GEOGUESS_EVENT_IDS,
   GEOGUESS_EVENTS,
   GEOGUESS_MODES,
+  type GeoCategoryTag,
   type GeoDestination,
   type GeoDifficulty,
   type GeoEventId,
@@ -17,11 +18,6 @@ import {
   type GeoEventEffectsConfig,
   type GeoPowerEffectsConfig,
 } from './geoEffectsConfig'
-import {
-  buildRoundDifficultyCurve,
-  scoreDestinationFame,
-  type RoundDifficultySlot,
-} from './difficultyEngine'
 
 const EARTH_RADIUS_KM = 6371
 
@@ -731,6 +727,26 @@ function orderByRecentLru(
     .map(x => x.d)
 }
 
+const FAMOUS_LANDMARK_CATEGORIES = new Set<GeoCategoryTag>([
+  'monumento',
+  'maravilhas_mundo',
+  'patrimonios_unesco',
+  'torres_famosas',
+  'pontes_famosas',
+  'castelos',
+  'palacios',
+  'catedrais_igrejas',
+  'templos_religiosos',
+  'piramides',
+  'estadios_futebol',
+  'pracas_famosas',
+  'arranha_ceus',
+  'museus',
+  'maravilhas_naturais',
+  'historico',
+  'capital',
+])
+
 export function pickDestinationsForMatch(params: {
   allDestinations: GeoDestination[]
   mode: GeoModeId
@@ -744,13 +760,12 @@ export function pickDestinationsForMatch(params: {
   discoveredIds?: string[]
   recentIds?: string[]
   recentCountryCodes?: string[]
-  difficulty?: GeoDifficulty
-  roundOffset?: number
   eventsEnabled?: boolean
   allowedEvents?: GeoEventId[]
   schoolAllowedEvents?: GeoEventId[]
   eventEffects?: GeoEventEffectsConfig | null
   isUnlimitedMode?: boolean
+  isFamousMode?: boolean
   seed: string
 }): Array<{ destination: GeoDestination; eventId: GeoEventId | null }> {
   const modeDef = GEOGUESS_MODES.find(m => m.id === params.mode) || GEOGUESS_MODES[0]
@@ -817,6 +832,13 @@ export function pickDestinationsForMatch(params: {
         pool = brPool
         strictScopeActive = true
       }
+    } else if (params.isFamousMode) {
+      const famousPool = pool.filter(d =>
+        d.categories.some(c => FAMOUS_LANDMARK_CATEGORIES.has(c))
+      )
+      if (famousPool.length >= params.roundCount) {
+        pool = famousPool
+      }
     } else if (modeDef.isHistoricalMode) {
       const histPool = pool.filter(d => Boolean(d.imageHistoricalUrl))
       if (histPool.length >= 3) {
@@ -829,10 +851,6 @@ export function pickDestinationsForMatch(params: {
         pool = catPool
         strictScopeActive = true
       }
-    }
-    if (modeDef.requiredDifficulty) {
-      const diffPool = pool.filter(d => d.difficulty === modeDef.requiredDifficulty)
-      if (diffPool.length >= 3) pool = diffPool
     }
     // Filtro de segmento aplicado APÓS o filtro temático para nunca diluir um desafio com destinos fora do tema
     if (params.segment && params.segment !== 'all') {
@@ -904,123 +922,13 @@ export function pickDestinationsForMatch(params: {
           ? 'brazil'
           : 'world'
 
-  const useDifficultyCurve =
-    Boolean(params.difficulty) &&
-    !modeDef.requiredDifficulty &&
-    params.mode !== 'desafio_diario' &&
-    !(params.selectedDestinationIds && params.selectedDestinationIds.length > 0)
-
-  const selectWithDifficultyCurve = (
-    curve: RoundDifficultySlot[],
-    sourceOrdered: GeoDestination[]
-  ): GeoDestination[] => {
-    const chosen: GeoDestination[] = []
-    const usedIds = new Set<string>()
-    const usedCountries = new Set<string>()
-    const usedRegions = new Set<string>()
-    const contCounts = new Map<string, number>()
-    let brCount = 0
-    const maxSa = params.roundCount <= 10 ? 1 : 2
-
-    const isFreshItem = (d: GeoDestination) => !recentSet.has(d.id)
-
-    const rankBySlot = (items: GeoDestination[], slot: RoundDifficultySlot, idx: number): GeoDestination[] => {
-      const wantHighFame = slot.tier === 'S' || slot.tier === 'A'
-      const wantLowFame = slot.tier === 'D'
-      return [...items]
-        .map(d => {
-          const freshRank = !discoveredSet.has(d.id) && isFreshItem(d) ? 0 : isFreshItem(d) ? 1 : 2
-          const lruIdx = recentIndexMap.get(d.id) ?? 9999
-          const fame = scoreDestinationFame(d)
-          const fameBucket = wantHighFame ? -Math.floor(fame / 15) : wantLowFame ? Math.floor(fame / 15) : 0
-          return {
-            d,
-            freshRank,
-            fameBucket,
-            lruIdx: freshRank === 2 ? -lruIdx : 0,
-            jitter: seededHash(`${params.seed}:dcurve:${idx}:${d.id}`),
-          }
-        })
-        .sort((a, b) => {
-          if (a.freshRank !== b.freshRank) return a.freshRank - b.freshRank
-          if (a.fameBucket !== b.fameBucket) return a.fameBucket - b.fameBucket
-          if (a.freshRank === 2 && a.lruIdx !== b.lruIdx) return a.lruIdx - b.lruIdx
-          return a.jitter - b.jitter
-        })
-        .map(x => x.d)
-    }
-
-    for (let idx = 0; idx < curve.length; idx++) {
-      const slot = curve[idx]
-      let found: GeoDestination | undefined
-
-      for (const prefDiff of slot.preferredCurated) {
-        const diffCandidates = rankBySlot(
-          sourceOrdered.filter(d => d.difficulty === prefDiff && !usedIds.has(d.id)),
-          slot,
-          idx
-        )
-        if (diffCandidates.length === 0) continue
-
-        if (spreadMode === 'world') {
-          found =
-            diffCandidates.find(d => {
-              const cc = d.countryCode.toUpperCase()
-              if (usedCountries.has(cc)) return false
-              if (d.continent === 'Antártida' && slot.tier !== 'D') return false
-              if (d.continent === 'América do Sul' && (contCounts.get('América do Sul') || 0) >= maxSa) return false
-              if (cc === 'BR' && brCount >= 1) return false
-              if ((contCounts.get(d.continent) || 0) >= Math.max(2, Math.ceil(params.roundCount / 3))) return false
-              return true
-            }) ||
-            diffCandidates.find(d => !usedCountries.has(d.countryCode.toUpperCase()) && (d.continent !== 'Antártida' || slot.tier === 'D')) ||
-            diffCandidates[0]
-        } else if (spreadMode === 'brazil') {
-          found =
-            diffCandidates.find(d => {
-              const reg = resolveBrazilRegion(d.stateRegion) || String(d.stateRegion || '')
-              return Boolean(reg && !usedRegions.has(reg))
-            }) || diffCandidates[0]
-        } else {
-          found = diffCandidates[0]
-        }
-        if (found) break
-      }
-
-      if (!found) {
-        found = sourceOrdered.find(d => !usedIds.has(d.id)) || sourceOrdered[idx % sourceOrdered.length]
-      }
-      if (!found) break
-
-      chosen.push(found)
-      usedIds.add(found.id)
-      const cc = found.countryCode.toUpperCase()
-      usedCountries.add(cc)
-      contCounts.set(found.continent, (contCounts.get(found.continent) || 0) + 1)
-      if (cc === 'BR') brCount += 1
-      if (spreadMode === 'brazil') {
-        const reg = resolveBrazilRegion(found.stateRegion) || String(found.stateRegion || '')
-        if (reg) usedRegions.add(reg)
-      }
-    }
-    return chosen
-  }
-
-  const picked = useDifficultyCurve
-    ? selectWithDifficultyCurve(
-        buildRoundDifficultyCurve(params.difficulty!, params.roundCount, {
-          roundOffset: params.roundOffset,
-          isUnlimitedMode: params.isUnlimitedMode,
-        }),
-        ordered
-      )
-    : selectWithGeographicSpread(
-        ordered,
-        params.roundCount,
-        spreadMode,
-        params.seed,
-        params.mode === 'desafio_diario' ? undefined : recentSet
-      )
+  const picked = selectWithGeographicSpread(
+    ordered,
+    params.roundCount,
+    spreadMode,
+    params.seed,
+    params.mode === 'desafio_diario' ? undefined : recentSet
+  )
 
   // Eventos especiais durante a partida (balanceados e compatíveis com o destino)
   const normEv = normalizeGeoEventEffects(params.eventEffects)

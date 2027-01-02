@@ -70,6 +70,7 @@ interface SnakeMatchFinishCinematicProps {
   summary: SnakeMatchResultSummary
   xpAwarded: number
   coinsAwarded: number
+  isStaffNoXp?: boolean
   leveledUp?: boolean
   oldLevel?: number
   newLevel?: number
@@ -422,6 +423,7 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
   summary,
   xpAwarded,
   coinsAwarded,
+  isStaffNoXp = false,
   leveledUp,
   newLevel,
   submittingFinish,
@@ -722,14 +724,20 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {leveledUp && newLevel && (
+                      {!isStaffNoXp && leveledUp && newLevel && (
                         <span className="rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[10px] font-black px-2 py-0.5">
                           ✨ Subiu de nível!
                         </span>
                       )}
-                      <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 text-slate-950 text-[11px] font-black px-2.5 py-0.5 shadow tabular-nums">
-                        <span>Nv.{displayLevel}</span>
-                      </span>
+                      {isStaffNoXp ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/45 text-amber-200 text-[10px] font-black px-2.5 py-0.5 shadow">
+                          <span>Colaborador</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 text-slate-950 text-[11px] font-black px-2.5 py-0.5 shadow tabular-nums">
+                          <span>Nv.{displayLevel}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -849,26 +857,42 @@ export const SnakeMatchFinishCinematic: React.FC<SnakeMatchFinishCinematicProps>
               transition={{ delay: 0.14 }}
               className="relative z-10 grid grid-cols-2 gap-2.5 sm:gap-3"
             >
-              <div className="rounded-2xl bg-gradient-to-r from-cyan-500/22 via-sky-500/12 to-indigo-500/18 border border-cyan-400/45 p-3 sm:p-4 flex items-center justify-between gap-2 sm:gap-3 shadow-lg min-w-0">
-                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                  <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-cyan-500/25 border border-cyan-300/45 text-cyan-200 flex items-center justify-center shrink-0">
+              {isStaffNoXp ? (
+                <div className="rounded-2xl bg-gradient-to-r from-amber-500/12 via-slate-900/75 to-slate-900/75 border border-amber-400/35 p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3 shadow-lg min-w-0">
+                  <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-amber-500/18 border border-amber-300/35 text-amber-200 flex items-center justify-center shrink-0">
                     <Sparkles size={18} className="sm:w-[22px] sm:h-[22px]" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-cyan-200 truncate">
-                      XP Ganho
+                    <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-200 truncate">
+                      Modo Colaborador
                     </div>
-                    <div className="text-lg sm:text-2xl font-black text-white tabular-nums leading-tight">
-                      +<AnimatedNumber to={xpAwarded} /> XP
+                    <div className="text-xs sm:text-sm font-bold text-slate-200 leading-snug">
+                      Sem XP e fora do ranking
                     </div>
                   </div>
                 </div>
-                {leveledUp && newLevel && (
-                  <span className="hidden sm:inline-flex shrink-0 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[10px] font-black px-2.5 py-1 shadow">
-                    SUBIU P/ NV.{newLevel}!
-                  </span>
-                )}
-              </div>
+              ) : (
+                <div className="rounded-2xl bg-gradient-to-r from-cyan-500/22 via-sky-500/12 to-indigo-500/18 border border-cyan-400/45 p-3 sm:p-4 flex items-center justify-between gap-2 sm:gap-3 shadow-lg min-w-0">
+                  <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                    <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-cyan-500/25 border border-cyan-300/45 text-cyan-200 flex items-center justify-center shrink-0">
+                      <Sparkles size={18} className="sm:w-[22px] sm:h-[22px]" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-cyan-200 truncate">
+                        XP Ganho
+                      </div>
+                      <div className="text-lg sm:text-2xl font-black text-white tabular-nums leading-tight">
+                        +<AnimatedNumber to={xpAwarded} /> XP
+                      </div>
+                    </div>
+                  </div>
+                  {leveledUp && newLevel && (
+                    <span className="hidden sm:inline-flex shrink-0 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[10px] font-black px-2.5 py-1 shadow">
+                      SUBIU P/ NV.{newLevel}!
+                    </span>
+                  )}
+                </div>
+              )}
 
               <div className="rounded-2xl bg-gradient-to-r from-amber-500/22 via-yellow-500/12 to-orange-500/18 border border-amber-400/45 p-3 sm:p-4 flex items-center justify-between gap-2 sm:gap-3 shadow-lg min-w-0">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">

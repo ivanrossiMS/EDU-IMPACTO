@@ -78,6 +78,7 @@ import {
   INFINITE_BRAZIL_ZONES,
   INFINITE_WORLD_ZONES,
   buildStreetGraphExpansion,
+  clusterAndRankPanoramaxFeatures,
   fetchPanoramaxSpot,
   isSafeExternalImageUrl,
 } from '../lib/impacto-play/geoguess/infiniteEngine.ts'
@@ -1454,7 +1455,6 @@ test('Impacto GeoGuess: Central de Desafios substituída pelos 45 novos desafios
   const validCats = new Set(['natureza', 'arquitetura', 'esportes', 'cultura_lazer'])
   for (const mode of thematicModes) {
     assert.ok(validCats.has(mode.challengeCategory), `challengeCategory inválida em ${mode.id}: ${mode.challengeCategory}`)
-    assert.ok(mode.challengeDifficulty, `challengeDifficulty ausente em ${mode.id}`)
     assert.equal(mode.useCuratedOnly, true, `${mode.id} deve usar useCuratedOnly=true`)
     assert.equal(mode.requiredCategory, mode.id, `requiredCategory deve corresponder 1:1 a ${mode.id}`)
     assert.ok(mode.mechanicsHighlight && mode.mechanicsHighlight.length > 10, `mechanicsHighlight ausente em ${mode.id}`)
@@ -2125,8 +2125,8 @@ test('Impacto GeoGuess: poderes e efeitos vêm desativados por padrão e são co
   assert.ok(
     soloSrc.includes("defaultDifficulty = 'easy'") &&
       soloSrc.includes('const [roundCount, setRoundCount] = useState(5)') &&
-      soloSrc.includes('const [roundDurationSec, setRoundDurationSec] = useState(45)'),
-    'GeoSoloSetupDialog deve iniciar com dificuldade fácil, 5 rodadas e 45s'
+      soloSrc.includes('const [roundDurationSec, setRoundDurationSec] = useState(60)'),
+    'GeoSoloSetupDialog deve iniciar com dificuldade fácil, 5 rodadas e 60s'
   )
   const step2Idx = soloSrc.indexOf('key="wizard-step-2"')
   const step3Idx = soloSrc.indexOf('key="wizard-step-3"')
@@ -2143,9 +2143,9 @@ test('Impacto GeoGuess: poderes e efeitos vêm desativados por padrão e são co
 
   const chalSrc = readRepo('components/impacto-play/geoguess/GeoChallengesDialog.tsx')
   assert.ok(
-    chalSrc.includes('const [powersEnabled, setPowersEnabled] = useState<boolean>(false)') &&
-      chalSrc.includes('const [eventsEnabled, setEventsEnabled] = useState<boolean>(false)'),
-    'GeoChallengesDialog deve iniciar poderes e efeitos como false'
+    chalSrc.includes('() => schoolPowersEnabled && schoolPowerPool.length > 0') &&
+      chalSrc.includes('() => schoolEventsEnabled && schoolEventPool.length > 0'),
+    'GeoChallengesDialog deve iniciar poderes e efeitos ativos quando liberados pela escola'
   )
   assert.ok(
     !chalSrc.includes('powersEnabled: schoolPowersEnabled && schoolPowerPool.length > 0'),
@@ -3706,4 +3706,123 @@ test('Impacto GeoGuess: filtro no Mural de Conquistas, classificação correta e
       quizPageSrc.includes("a.game_id !== 'snake' && a.game_id !== 'geoguess'"),
     'quiz/page.tsx deve excluir missões e conquistas de geoguess'
   )
+})
+
+test('clusterAndRankPanoramaxFeatures requireWalkable rejects isolated 360° captures', () => {
+  const makeFeature = ({ id, collection, lng, lat, links }) => ({
+    id,
+    collection,
+    geometry: { type: 'Point', coordinates: [lng, lat] },
+    properties: {
+      datetime: '2025-06-21T12:00:00Z',
+      'pers:interior_orientation': {
+        field_of_view: 360,
+        sensor_array_dimensions: [8192, 4096],
+      },
+      'pers:pitch': 0,
+      'pers:roll': 0,
+      'view:azimuth': 90,
+      exif: { 'Xmp.GPano.ProjectionType': 'equirectangular' },
+    },
+    assets: {
+      sd: { href: `https://panoramax.openstreetmap.fr/api/pictures/${id}/sd.jpg` },
+      hd: { href: `https://panoramax.openstreetmap.fr/api/pictures/${id}/hd.jpg` },
+    },
+    links,
+  })
+
+  const isolated = makeFeature({
+    id: 'iso-1',
+    collection: 'col-iso',
+    lat: 48.8584,
+    lng: 2.2945,
+    links: [],
+  })
+  assert.equal(
+    clusterAndRankPanoramaxFeatures([isolated], { requireWalkable: true }).length,
+    0
+  )
+
+  const walkable = makeFeature({
+    id: 'walk-1',
+    collection: 'col-walk',
+    lat: 48.8584,
+    lng: 2.2945,
+    links: [
+      { rel: 'prev', href: 'https://api.panoramax.xyz/api/collections/col-walk/items/p0' },
+      { rel: 'next', href: 'https://api.panoramax.xyz/api/collections/col-walk/items/p2' },
+    ],
+  })
+  const res = clusterAndRankPanoramaxFeatures([isolated, walkable], { requireWalkable: true })
+  assert.equal(res.length, 1)
+  assert.ok(res[0].imageUrl.includes('/walk-1/'))
+  assert.ok(res[0].prevUrl && res[0].nextUrl)
+})
+
+test('buildStreetGraphExpansion uses adaptive 6m stride on short pedestrian sequences', () => {
+  const baseLat = 48.8584
+  const baseLng = 2.2945
+  const candidates = Array.from({ length: 5 }, (_, i) => ({
+    stacId: `ped_${i}`,
+    collectionId: 'col_ped',
+    lat: baseLat + i * 0.000063,
+    lng: baseLng,
+    imageUrl: `https://panoramax.openstreetmap.fr/api/pictures/ped_${i}/sd.jpg`,
+    imageHdUrl: null,
+    headingDeg: 0,
+    rank: i,
+    datetimeMs: 1700000000000 + i * 1000,
+    prevUrl: i > 0 ? `https://api.panoramax.xyz/api/collections/col_ped/items/ped_${i - 1}` : null,
+    nextUrl: i < 4 ? `https://api.panoramax.xyz/api/collections/col_ped/items/ped_${i + 1}` : null,
+  }))
+  const graph = buildStreetGraphExpansion({
+    anchor: {
+      nodeId: 'n0',
+      stacId: 'ped_0',
+      collectionId: 'col_ped',
+      lat: candidates[0].lat,
+      lng: candidates[0].lng,
+      imageUrl: candidates[0].imageUrl,
+      headingDeg: 0,
+      nextUrl: candidates[0].nextUrl,
+    },
+    candidates,
+    provider: 'panoramax',
+  })
+  assert.ok(
+    Object.keys(graph.nodes).length >= 4,
+    `Esperado >= 4 nós navegáveis em praça pedestre, obteve ${Object.keys(graph.nodes).length}`
+  )
+})
+
+test('Impacto Geo modos não possuem mais sistema de dificuldade', () => {
+  for (const mode of GEOGUESS_MODES) {
+    assert.equal('challengeDifficulty' in mode, false, `${mode.id} não deve ter challengeDifficulty`)
+    assert.equal('requiredDifficulty' in mode, false, `${mode.id} não deve ter requiredDifficulty`)
+  }
+
+  assert.equal(
+    fs.existsSync(path.join(process.cwd(), 'components/impacto-play/geoguess/GeoDifficultySelector.tsx')),
+    false,
+    'GeoDifficultySelector.tsx deve ter sido removido'
+  )
+  assert.equal(
+    fs.existsSync(path.join(process.cwd(), 'lib/impacto-play/geoguess/difficultyEngine.ts')),
+    false,
+    'difficultyEngine.ts deve ter sido removido'
+  )
+
+  for (const rel of [
+    'components/impacto-play/geoguess/GeoSoloSetupDialog.tsx',
+    'components/impacto-play/geoguess/GeoCreateRoomDialog.tsx',
+    'components/impacto-play/geoguess/GeoChallengesDialog.tsx',
+    'components/impacto-play/geoguess/GeoWaitingLobby.tsx',
+    'app/impacto-play/geo/page.tsx',
+  ]) {
+    const src = readRepo(rel)
+    assert.ok(!src.includes('GeoDifficultySelector'), `${rel} não deve referenciar GeoDifficultySelector`)
+    assert.ok(!src.includes('GeoDifficultyBadge'), `${rel} não deve referenciar GeoDifficultyBadge`)
+    assert.ok(!src.includes('difficultyEngine'), `${rel} não deve referenciar difficultyEngine`)
+    assert.ok(!src.includes('challengeDifficulty'), `${rel} não deve referenciar challengeDifficulty`)
+  }
 })

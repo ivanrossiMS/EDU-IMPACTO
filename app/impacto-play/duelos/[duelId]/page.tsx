@@ -79,7 +79,7 @@ import {
   type PassiveTriggeredEvent,
 } from '@/lib/impacto-play/passivePowers'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
-import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
+import { notifyPlayHudRefresh, triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import {
   createDefaultPassivePowerEffects,
@@ -156,12 +156,14 @@ function TurnDuelGameInner() {
   const [myPlayerId, setMyPlayerId] = useState('')
   const [isReadOnly, setIsReadOnly] = useState(false)
   const [isMirrorSession, setIsMirrorSession] = useState(false)
+  const [isStaffNoXp, setIsStaffNoXp] = useState(false)
   const [challengerProfile, setChallengerProfile] = useState<DuelPlayerProfile | null>(null)
   const [challengedProfile, setChallengedProfile] = useState<DuelPlayerProfile | null>(null)
   const [rewardsConfig, setRewardsConfig] = useState<any>(null)
   const [myRewardSummary, setMyRewardSummary] = useState<{
     xpEarned: number
     coinsEarned: number
+    isStaffNoXp?: boolean
     leveledUp?: boolean
     oldLevel?: number
     newLevel?: number
@@ -337,6 +339,7 @@ function TurnDuelGameInner() {
     setMyPlayerId(pid)
     setIsReadOnly(Boolean(json.isReadOnly) || Boolean(json.isMirrorSession))
     setIsMirrorSession(Boolean(json.isMirrorSession))
+    setIsStaffNoXp(Boolean(json.isStaffNoXp))
     setChallengerProfile(json.challengerProfile || null)
     setChallengedProfile(json.challengedProfile || null)
     setRewardsConfig(json.rewards || null)
@@ -820,6 +823,7 @@ function TurnDuelGameInner() {
         }
         if (json.myRewardSummary) {
           setMyRewardSummary(json.myRewardSummary)
+          notifyPlayHudRefresh()
           if (typeof json.myRewardSummary.crateEligible === 'boolean') {
             setDuelCrateEligible(json.myRewardSummary.crateEligible)
           }
@@ -1311,14 +1315,17 @@ function TurnDuelGameInner() {
       [...questions, ...(reserveQuestion ? [reserveQuestion] : [])].map(item => [item.id, item])
     )
 
+    const effectiveStaffNoXp = Boolean(isStaffNoXp || myRewardSummary?.isStaffNoXp)
     const estimatedRewards = (() => {
-      if (myRewardSummary) return myRewardSummary
+      if (myRewardSummary) {
+        return effectiveStaffNoXp ? { ...myRewardSummary, xpEarned: 0 } : myRewardSummary
+      }
       if (!isCompleted || !rewardsConfig) return null
       const myScore = isChallenger ? duel.challenger_score || 0 : duel.challenged_score || 0
       const baseXp = won ? rewardsConfig.winXP : draw ? rewardsConfig.drawXP : rewardsConfig.loseXP
       const baseCoins = won ? rewardsConfig.winCoins : draw ? rewardsConfig.drawCoins : rewardsConfig.loseCoins
       return {
-        xpEarned: baseXp + myScore * rewardsConfig.xpPerCorrect,
+        xpEarned: effectiveStaffNoXp ? 0 : baseXp + myScore * rewardsConfig.xpPerCorrect,
         coinsEarned: baseCoins + myScore * rewardsConfig.coinsPerCorrect,
       }
     })()
@@ -1446,8 +1453,9 @@ function TurnDuelGameInner() {
               : null
           }
           secondaryScore={cinSecondaryScore}
-          xpEarned={estimatedRewards?.xpEarned}
+          xpEarned={effectiveStaffNoXp ? 0 : estimatedRewards?.xpEarned}
           coinsEarned={estimatedRewards?.coinsEarned}
+          isStaffNoXp={effectiveStaffNoXp}
           accuracy={myAns.length > 0 ? myStats.accuracy : undefined}
           onDismiss={() => {
             setResultCinematic(null)
@@ -1459,6 +1467,7 @@ function TurnDuelGameInner() {
             }
             const showAchievementsOrCrate = () => {
               if (
+                !effectiveStaffNoXp &&
                 !achievementsShownRef.current &&
                 myRewardSummary?.newlyUnlockedAchievementDetails &&
                 myRewardSummary.newlyUnlockedAchievementDetails.length > 0
@@ -1469,7 +1478,7 @@ function TurnDuelGameInner() {
                 openDuelCrateIfPending()
               }
             }
-            if (myRewardSummary?.leveledUp && myRewardSummary.newLevel) {
+            if (!effectiveStaffNoXp && myRewardSummary?.leveledUp && myRewardSummary.newLevel) {
               triggerLevelUpCinematic({
                 playerId: myProfile?.player_id || myPlayerId,
                 oldLevel: myRewardSummary.oldLevel ?? Math.max(1, myRewardSummary.newLevel - 1),

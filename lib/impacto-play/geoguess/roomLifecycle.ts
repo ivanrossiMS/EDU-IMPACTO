@@ -726,7 +726,7 @@ export function applyParticipantLeave(
     room.room_config.racePauseStartedAt = null
   }
 
-  if (activeHumans.length === 0 && !actor.isStaff) {
+  if (activeHumans.length === 0 && (!actor.isStaff || Boolean(leavingEntry))) {
     const aliveOnExit = participants.filter(
       p => !p.hasLeft && (p.eliminatedRound === null || p.eliminatedRound === undefined)
     )

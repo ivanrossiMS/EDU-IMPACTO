@@ -44,6 +44,7 @@ interface ArenaRoomCardProps {
   confirmCancelId: string | null
   cancellingId: string | null
   onJoinRoom: (roomId: string) => void
+  onSpectateRoom?: (roomId: string) => void
   onRequestCancel: (roomId: string | null) => void
   onConfirmCancel: (roomId: string) => void
 }
@@ -103,6 +104,7 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
   confirmCancelId,
   cancellingId,
   onJoinRoom,
+  onSpectateRoom,
   onRequestCancel,
   onConfirmCancel,
 }) => {
@@ -488,6 +490,17 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
                 </button>
               ))}
 
+            {isStaffViewer && !canOpenTelao && !isParticipant && onSpectateRoom && (
+              <button
+                type="button"
+                disabled={Boolean(joiningRoomId)}
+                onClick={() => onSpectateRoom(room.id)}
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-white/8 hover:bg-white/14 border border-white/15 text-xs font-bold text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-45"
+              >
+                <span>Assistir</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={!canEnter || Boolean(joiningRoomId)}
@@ -510,10 +523,17 @@ export const ArenaRoomCard: React.FC<ArenaRoomCardProps> = ({
                   <ArrowRight size={14} aria-hidden="true" />
                 </>
               ) : isStaffViewer ? (
-                <>
-                  <span>Visualizar Sala</span>
-                  <ArrowRight size={14} aria-hidden="true" />
-                </>
+                isParticipant ? (
+                  <>
+                    <span>Voltar p/ Sala</span>
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    <span>Entrar p/ Jogar</span>
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </>
+                )
               ) : isGuardianReadOnly && !isParticipant ? (
                 <span>Somente leitura</span>
               ) : isFull && !isParticipant ? (

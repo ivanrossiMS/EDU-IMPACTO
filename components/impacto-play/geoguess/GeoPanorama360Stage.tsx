@@ -37,10 +37,16 @@ import {
 } from 'lucide-react'
 import { GeoDestinationStage } from './GeoDestinationStage'
 import { GeoTopCompass, type GeoTopCompassHandle } from './GeoTopCompass'
-import { fetchGeoPanoramaBlob, prewarmTileUrl } from '@/lib/impacto-play/geoguess/clientMediaCache'
+import {
+  fetchGeoPanoramaBlob,
+  fetchGeoTileBlob,
+  prewarmTileUrl,
+  type GeoFetchPriority,
+} from '@/lib/impacto-play/geoguess/clientMediaCache'
 import {
   computePrioritizedTilesForCamera,
   getInitialCenterTileCoords,
+  getPrioritizedTileCoordsForView,
   type GeoTileGrid,
   type PrioritizedTile,
 } from '@/lib/impacto-play/geoguess/panoTiling'
@@ -165,7 +171,7 @@ vec2 clampPoleV(vec2 uv, vec2 invSize) {
 }
 
 // 5-tap Catmull-Rom bicubic magnification filter (crisp zoom without ringing)
-vec4 sampleBicubic5Tap(sampler2D tex, vec2 uv, vec2 texSize, vec2 invSize) {
+vec4 sampleBicubic5Tap(sampler2D tex, vec2 uv, vec2 texSize, vec2 invSize, float lodBias) {
   vec2 samplePos = uv * texSize;
   vec2 texPos1 = floor(samplePos - 0.5) + 0.5;
   vec2 f = samplePos - texPos1;
@@ -190,15 +196,15 @@ vec4 sampleBicubic5Tap(sampler2D tex, vec2 uv, vec2 texSize, vec2 invSize) {
   float totalW = cw0x + cw12x + cw3x + cw0y + cw3y;
 
   vec4 col = vec4(0.0);
-  col += texture2D(tex, clampPoleV(vec2(texPos12.x, texPos0.y), invSize)) * cw0y;
-  col += texture2D(tex, clampPoleV(vec2(texPos0.x, texPos12.y), invSize)) * cw0x;
-  col += texture2D(tex, clampPoleV(vec2(texPos12.x, texPos12.y), invSize)) * cw12x;
-  col += texture2D(tex, clampPoleV(vec2(texPos3.x, texPos12.y), invSize)) * cw3x;
-  col += texture2D(tex, clampPoleV(vec2(texPos12.x, texPos3.y), invSize)) * cw3y;
+  col += texture2D(tex, clampPoleV(vec2(texPos12.x, texPos0.y), invSize), lodBias) * cw0y;
+  col += texture2D(tex, clampPoleV(vec2(texPos0.x, texPos12.y), invSize), lodBias) * cw0x;
+  col += texture2D(tex, clampPoleV(vec2(texPos12.x, texPos12.y), invSize), lodBias) * cw12x;
+  col += texture2D(tex, clampPoleV(vec2(texPos3.x, texPos12.y), invSize), lodBias) * cw3x;
+  col += texture2D(tex, clampPoleV(vec2(texPos12.x, texPos3.y), invSize), lodBias) * cw3y;
   return col / max(totalW, 1e-4);
 }
 
-// FidelityFX-inspired Contrast Adaptive Sharpening in linear space
+// FidelityFX-inspired Contrast Adaptive Sharpening in linear space with noise-floor gating & anti-ringing clamp
 vec3 sampleEnhanced(sampler2D tex, vec2 uv, vec2 texSize) {
   vec2 safeSize = max(texSize, vec2(1.0));
   vec2 invSize = 1.0 / safeSize;
@@ -206,7 +212,7 @@ vec3 sampleEnhanced(sampler2D tex, vec2 uv, vec2 texSize) {
   vec3 baseCol = texture2D(tex, cUv, uLodBias).rgb;
 
   if (uBicubicWeight > 0.01 && safeSize.x > 4.0) {
-    vec3 biCol = sampleBicubic5Tap(tex, cUv, safeSize, invSize).rgb;
+    vec3 biCol = sampleBicubic5Tap(tex, cUv, safeSize, invSize, uLodBias).rgb;
     baseCol = mix(baseCol, biCol, clamp(uBicubicWeight, 0.0, 1.0));
   }
 
@@ -224,9 +230,14 @@ vec3 sampleEnhanced(sampler2D tex, vec2 uv, vec2 texSize) {
 
     float mn = min(lC, min(min(lN, lS), min(lE, lW)));
     float mx = max(lC, max(max(lN, lS), max(lE, lW)));
+    float contrast = mx - mn;
+    float noiseGate = smoothstep(0.015, 0.055, contrast);
     float amp = clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0);
-    float w = -sqrt(amp) * mix(0.0, 0.19, clamp(uSharpness, 0.0, 1.0));
-    baseCol = clamp((baseCol + w * (n + s + e + wTap)) / max(1.0 + 4.0 * w, 0.2), 0.0, 1.0);
+    float w = -sqrt(amp) * mix(0.0, 0.24, clamp(uSharpness, 0.0, 1.0)) * noiseGate;
+    vec3 sharpCol = (baseCol + w * (n + s + e + wTap)) / max(1.0 + 4.0 * w, 0.2);
+    vec3 minRgb = min(baseCol, min(min(n, s), min(e, wTap)));
+    vec3 maxRgb = max(baseCol, max(max(n, s), max(e, wTap)));
+    baseCol = clamp(sharpCol, max(vec3(0.0), minRgb * 0.96), min(vec3(1.0), maxRgb * 1.04));
   }
 
   return baseCol;
@@ -259,7 +270,7 @@ vec2 clampTileUv(vec2 uv, vec2 invSize) {
   return clamp(uv, invSize * 0.5, vec2(1.0) - invSize * 0.5);
 }
 
-vec4 sampleTileBicubic5Tap(sampler2D tex, vec2 uv, vec2 texSize, vec2 invSize) {
+vec4 sampleTileBicubic5Tap(sampler2D tex, vec2 uv, vec2 texSize, vec2 invSize, float lodBias) {
   vec2 samplePos = uv * texSize;
   vec2 texPos1 = floor(samplePos - 0.5) + 0.5;
   vec2 f = samplePos - texPos1;
@@ -284,11 +295,11 @@ vec4 sampleTileBicubic5Tap(sampler2D tex, vec2 uv, vec2 texSize, vec2 invSize) {
   float totalW = cw0x + cw12x + cw3x + cw0y + cw3y;
 
   vec4 col = vec4(0.0);
-  col += texture2D(tex, clampTileUv(vec2(texPos12.x, texPos0.y), invSize)) * cw0y;
-  col += texture2D(tex, clampTileUv(vec2(texPos0.x, texPos12.y), invSize)) * cw0x;
-  col += texture2D(tex, clampTileUv(vec2(texPos12.x, texPos12.y), invSize)) * cw12x;
-  col += texture2D(tex, clampTileUv(vec2(texPos3.x, texPos12.y), invSize)) * cw3x;
-  col += texture2D(tex, clampTileUv(vec2(texPos12.x, texPos3.y), invSize)) * cw3y;
+  col += texture2D(tex, clampTileUv(vec2(texPos12.x, texPos0.y), invSize), lodBias) * cw0y;
+  col += texture2D(tex, clampTileUv(vec2(texPos0.x, texPos12.y), invSize), lodBias) * cw0x;
+  col += texture2D(tex, clampTileUv(vec2(texPos12.x, texPos12.y), invSize), lodBias) * cw12x;
+  col += texture2D(tex, clampTileUv(vec2(texPos3.x, texPos12.y), invSize), lodBias) * cw3x;
+  col += texture2D(tex, clampTileUv(vec2(texPos12.x, texPos3.y), invSize), lodBias) * cw3y;
   return col / max(totalW, 1e-4);
 }
 
@@ -299,7 +310,7 @@ void main() {
   vec3 baseCol = texture2D(uTex, cUv, uLodBias).rgb;
 
   if (uBicubicWeight > 0.01 && safeSize.x > 4.0) {
-    vec3 biCol = sampleTileBicubic5Tap(uTex, cUv, safeSize, invSize).rgb;
+    vec3 biCol = sampleTileBicubic5Tap(uTex, cUv, safeSize, invSize, uLodBias).rgb;
     baseCol = mix(baseCol, biCol, clamp(uBicubicWeight, 0.0, 1.0));
   }
 
@@ -323,9 +334,14 @@ void main() {
 
     float mn = min(lC, min(min(lN, lS), min(lE, lW)));
     float mx = max(lC, max(max(lN, lS), max(lE, lW)));
+    float contrast = mx - mn;
+    float noiseGate = smoothstep(0.015, 0.055, contrast);
     float amp = clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0);
-    float w = -sqrt(amp) * mix(0.0, 0.19, clamp(effSharp, 0.0, 1.0));
-    baseCol = clamp((baseCol + w * (n + s + e + wTap)) / max(1.0 + 4.0 * w, 0.2), 0.0, 1.0);
+    float w = -sqrt(amp) * mix(0.0, 0.24, clamp(effSharp, 0.0, 1.0)) * noiseGate;
+    vec3 sharpCol = (baseCol + w * (n + s + e + wTap)) / max(1.0 + 4.0 * w, 0.2);
+    vec3 minRgb = min(baseCol, min(min(n, s), min(e, wTap)));
+    vec3 maxRgb = max(baseCol, max(max(n, s), max(e, wTap)));
+    baseCol = clamp(sharpCol, max(vec3(0.0), minRgb * 0.96), min(vec3(1.0), maxRgb * 1.04));
   }
 
   gl_FragColor = vec4(baseCol, clamp(uOpacity, 0.0, 1.0));
@@ -333,11 +349,11 @@ void main() {
 }
 `
 
-const MAX_TEXTURE_CACHE = 8
+const MAX_TEXTURE_CACHE = 14
 
 function createOrientedTilePatchGeometry(col: number, row: number, cols: number, rows: number): SphereGeometry {
-  const segW = cols >= 16 ? 4 : 8
-  const segH = rows >= 8 ? 4 : 8
+  const segW = cols >= 16 ? 8 : 12
+  const segH = rows >= 8 ? 8 : 12
   const geo = new SphereGeometry(
     499,
     segW,
@@ -395,12 +411,112 @@ function yieldToMain(): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, 0))
 }
 
+let bitmapFlipYSupportPromise: Promise<boolean> | null = null
+
+function checkBitmapFlipYSupport(): Promise<boolean> {
+  if (bitmapFlipYSupportPromise) return bitmapFlipYSupportPromise
+  bitmapFlipYSupportPromise = (async () => {
+    try {
+      if (
+        typeof createImageBitmap !== 'function' ||
+        typeof document === 'undefined'
+      ) {
+        return false
+      }
+      const src = document.createElement('canvas')
+      src.width = 2
+      src.height = 2
+      const sCtx = src.getContext('2d')
+      if (!sCtx) return false
+      sCtx.fillStyle = '#ff0000'
+      sCtx.fillRect(0, 0, 2, 1)
+      sCtx.fillStyle = '#0000ff'
+      sCtx.fillRect(0, 1, 2, 1)
+
+      const bmp = await createImageBitmap(src, { imageOrientation: 'flipY' })
+      try {
+        const dst = document.createElement('canvas')
+        dst.width = 2
+        dst.height = 2
+        const dCtx = dst.getContext('2d')
+        if (!dCtx) return false
+        dCtx.drawImage(bmp, 0, 0)
+        const px = dCtx.getImageData(0, 0, 1, 1).data
+        return px[0] < 50 && px[2] > 200
+      } finally {
+        bmp.close?.()
+      }
+    } catch {
+      return false
+    }
+  })()
+  return bitmapFlipYSupportPromise
+}
+
+function disposeTextureWithBitmap(tex: Texture | null | undefined): void {
+  if (!tex) return
+  try {
+    if (typeof ImageBitmap !== 'undefined' && tex.image instanceof ImageBitmap) {
+      tex.image.close()
+    }
+  } catch {}
+  tex.dispose()
+}
+
+async function decodeBlobForTexture(
+  blob: Blob,
+  opts?: { allowBitmapFastPath?: boolean }
+): Promise<{
+  source: ImageBitmap | HTMLImageElement
+  width: number
+  height: number
+  flipY: boolean
+  close?: () => void
+}> {
+  if (opts?.allowBitmapFastPath !== false && (await checkBitmapFlipYSupport())) {
+    try {
+      const bmp = await createImageBitmap(blob, {
+        imageOrientation: 'flipY',
+        premultiplyAlpha: 'none',
+      })
+      return {
+        source: bmp,
+        width: Math.max(1, bmp.width),
+        height: Math.max(1, bmp.height),
+        flipY: false,
+        close: () => {
+          try {
+            bmp.close()
+          } catch {}
+        },
+      }
+    } catch {
+      // Fall back to HTMLImageElement decoding below
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(blob)
+  let img: HTMLImageElement
+  try {
+    img = await decodeImageElement(objectUrl)
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+  return {
+    source: img,
+    width: Math.max(1, img.naturalWidth || img.width),
+    height: Math.max(1, img.naturalHeight || img.height),
+    flipY: true,
+  }
+}
+
 async function loadSphereTexture(params: {
   url: string
   signal: AbortSignal
   maxAllowedDim: number
   preset: QualityPreset
   maxGpuAniso: number
+  priority?: GeoFetchPriority
   yieldBeforeGpu?: boolean
   forceNoMipmaps?: boolean
 }): Promise<{
@@ -411,34 +527,37 @@ async function loadSphereTexture(params: {
   height: number
   tileGrid: GeoTileGrid | null
 }> {
-  const { blob, servedQuality, skipped, tileGrid } = await fetchGeoPanoramaBlob(params.url, params.signal)
+  const { blob, servedQuality, skipped, tileGrid } = await fetchGeoPanoramaBlob(
+    params.url,
+    params.signal,
+    undefined,
+    { priority: params.priority ?? 'high' }
+  )
   if (skipped || params.signal.aborted) {
     return { skipped: true, texture: null, servedQuality, width: 1, height: 1, tileGrid }
   }
 
-  // Decode via HTMLImageElement to avoid Safari/WebKit WebGL flipY orientation quirks.
-  const objectUrl = URL.createObjectURL(blob)
-  let img: HTMLImageElement
-  try {
-    img = await decodeImageElement(objectUrl)
-  } finally {
-    URL.revokeObjectURL(objectUrl)
-  }
-
+  // Decode off-main-thread with createImageBitmap when runtime flipY self-test passes, else HTMLImageElement.
+  const decoded = await decodeBlobForTexture(blob, { allowBitmapFastPath: true })
   if (params.signal.aborted) {
+    decoded.close?.()
     return { skipped: true, texture: null, servedQuality, width: 1, height: 1, tileGrid }
   }
 
-  const nw = img.naturalWidth || img.width
-  const nh = img.naturalHeight || img.height
-  let texSource: HTMLImageElement | HTMLCanvasElement = img
-  let finalW = Math.max(1, nw)
-  let finalH = Math.max(1, nh)
+  const nw = decoded.width
+  const nh = decoded.height
+  let texSource: ImageBitmap | HTMLImageElement | HTMLCanvasElement = decoded.source
+  let texFlipY = decoded.flipY
+  let finalW = nw
+  let finalH = nh
 
   if (nw > params.maxAllowedDim || nh > params.maxAllowedDim) {
     if (params.yieldBeforeGpu) {
       await yieldToMain()
-      if (params.signal.aborted) return { skipped: true, texture: null, servedQuality, width: 1, height: 1, tileGrid }
+      if (params.signal.aborted) {
+        decoded.close?.()
+        return { skipped: true, texture: null, servedQuality, width: 1, height: 1, tileGrid }
+      }
     }
     const scale = Math.min(params.maxAllowedDim / Math.max(1, nw), params.maxAllowedDim / Math.max(1, nh))
     const tw = Math.max(1, Math.round(nw * scale))
@@ -450,8 +569,15 @@ async function loadSphereTexture(params: {
     if (c2d) {
       c2d.imageSmoothingEnabled = true
       c2d.imageSmoothingQuality = 'high'
-      c2d.drawImage(img, 0, 0, tw, th)
+      if (!decoded.flipY) {
+        // Bitmap is already pre-flipped vertically for WebGL flipY=false; flip back when rasterizing to 2D canvas
+        c2d.translate(0, th)
+        c2d.scale(1, -1)
+      }
+      c2d.drawImage(decoded.source, 0, 0, tw, th)
+      decoded.close?.()
       texSource = canvas
+      texFlipY = true
       finalW = tw
       finalH = th
     }
@@ -459,11 +585,15 @@ async function loadSphereTexture(params: {
 
   if (params.yieldBeforeGpu) {
     await yieldToMain()
-    if (params.signal.aborted) return { skipped: true, texture: null, servedQuality, width: 1, height: 1, tileGrid }
+    if (params.signal.aborted) {
+      if (texSource === decoded.source) decoded.close?.()
+      return { skipped: true, texture: null, servedQuality, width: 1, height: 1, tileGrid }
+    }
   }
 
   const useMip = params.forceNoMipmaps ? false : params.preset.useMipmaps
   const tex = new Texture(texSource)
+  tex.flipY = texFlipY
   tex.colorSpace = SRGBColorSpace
   tex.generateMipmaps = useMip
   tex.minFilter = useMip ? LinearMipmapLinearFilter : LinearFilter
@@ -484,33 +614,38 @@ async function loadTilePatchTexture(params: {
   maxGpuAniso: number
   expectedTileKey: string
   grid: GeoTileGrid
+  priority?: GeoFetchPriority
 }): Promise<{ texture: Texture; width: number; height: number } | null> {
-  const res = await fetch(params.url, { credentials: 'same-origin', signal: params.signal })
-  if (res.status === 204 || !res.ok || params.signal.aborted) return null
+  const res = await fetchGeoTileBlob(params.url, {
+    signal: params.signal,
+    priority: params.priority ?? 'auto',
+  })
+  if (res.skipped || params.signal.aborted) return null
   // Strict header guard: never paint a wrong/cached full-sphere response inside a tile patch
   const servedTile = res.headers.get('X-Geo-Tile')
   if (servedTile !== params.expectedTileKey) return null
-  const blob = await res.blob()
+  const blob = res.blob
   if (blob.size === 0 || params.signal.aborted) return null
 
-  const objectUrl = URL.createObjectURL(blob)
-  let img: HTMLImageElement
-  try {
-    img = await decodeImageElement(objectUrl)
-  } finally {
-    URL.revokeObjectURL(objectUrl)
+  const decoded = await decodeBlobForTexture(blob, { allowBitmapFastPath: true })
+  if (params.signal.aborted) {
+    decoded.close?.()
+    return null
   }
-  if (params.signal.aborted) return null
 
-  const nw = Math.max(1, img.naturalWidth || img.width)
-  const nh = Math.max(1, img.naturalHeight || img.height)
+  const nw = decoded.width
+  const nh = decoded.height
   // Aspect-ratio sanity check: reject full 2:1 equirectangular images mistakenly returned for a tile
   if (params.grid.cols >= 4 && params.grid.rows >= 2) {
     const ratio = nw / nh
-    if (ratio >= 1.75) return null
+    if (ratio >= 1.75) {
+      decoded.close?.()
+      return null
+    }
   }
 
-  const tex = new Texture(img)
+  const tex = new Texture(decoded.source)
+  tex.flipY = decoded.flipY
   tex.colorSpace = SRGBColorSpace
   tex.generateMipmaps = params.preset.useMipmaps
   tex.minFilter = params.preset.useMipmaps ? LinearMipmapLinearFilter : LinearFilter
@@ -629,11 +764,45 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
   const hoverHintElRef = useRef<HTMLDivElement | null>(null)
   const hoverArrowRef = useRef<HTMLDivElement | null>(null)
   const hoverDistRef = useRef<HTMLSpanElement | null>(null)
+  const clickRippleElRef = useRef<HTMLDivElement | null>(null)
+  const panVelRef = useRef({ yaw: 0, pitch: 0 })
+  const lastMoveTsRef = useRef(0)
+  const inertiaRafRef = useRef(0)
+  const targetFovRef = useRef(74)
+  const fovAnimRafRef = useRef(0)
+  const queuedStepRef = useRef<{ nodeId?: string; dir?: 'forward' | 'backward' | 'left' | 'right' } | null>(null)
+  const stepToNodeRef = useRef<((targetNodeId: string, opts?: { isUndo?: boolean; isReset?: boolean; isRemoteMirror?: boolean }) => Promise<void>) | null>(null)
+  const stepByDirectionRef = useRef<((dir: 'forward' | 'backward' | 'left' | 'right') => void) | null>(null)
   const prewarmTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
 
   const hideHoverHint = useCallback(() => {
     const el = hoverHintElRef.current
     if (el) el.style.opacity = '0'
+  }, [])
+
+  const stopInertia = useCallback(() => {
+    if (inertiaRafRef.current) {
+      cancelAnimationFrame(inertiaRafRef.current)
+      inertiaRafRef.current = 0
+    }
+    panVelRef.current.yaw = 0
+    panVelRef.current.pitch = 0
+  }, [])
+
+  const triggerClickRipple = useCallback((clientX: number, clientY: number) => {
+    const el = clickRippleElRef.current
+    const container = containerRef.current
+    if (!el || !container) return
+    const rect = container.getBoundingClientRect()
+    const xPx = clientX - rect.left
+    const yPx = clientY - rect.top
+    el.style.transition = 'none'
+    el.style.opacity = '0.9'
+    el.style.transform = `translate3d(${xPx.toFixed(1)}px, ${yPx.toFixed(1)}px, 0) translate(-50%, -50%) scale(0.45)`
+    void el.offsetWidth
+    el.style.transition = 'transform 340ms cubic-bezier(0.16, 1, 0.3, 1), opacity 340ms ease-out'
+    el.style.opacity = '0'
+    el.style.transform = `translate3d(${xPx.toFixed(1)}px, ${yPx.toFixed(1)}px, 0) translate(-50%, -50%) scale(1.45)`
   }, [])
 
   const compassRef = useRef<GeoTopCompassHandle | null>(null)
@@ -657,12 +826,16 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
   const tileGridsByNodeRef = useRef<Map<string, GeoTileGrid>>(new Map())
   const rootTileGridPropRef = useRef<GeoTileGrid | null>(tileGrid || null)
   rootTileGridPropRef.current = tileGrid || null
+  const tileUploadQueueRef = useRef<Array<() => void>>([])
+  const tileUploadRafRef = useRef<number>(0)
+  const tileRetryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
   const pendingTileSessionRef = useRef<{
     nodeId: string
     token: string
     grid: GeoTileGrid
     visibleKeys: Set<string>
     failedKeys: Set<string>
+    retryCounts: Map<string, number>
     inflight: Map<string, { ac: AbortController; tier: 0 | 1 | 2 }>
     completedTiles: Set<string>
     queue: PrioritizedTile[]
@@ -904,7 +1077,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     for (const [k, entry] of entries) {
       if (cache.size <= MAX_TEXTURE_CACHE) break
       if (entry.tex === ctx.currentTex || entry.tex === ctx.transitionTex) continue
-      entry.tex.dispose()
+      disposeTextureWithBitmap(entry.tex)
       cache.delete(k)
     }
   }, [])
@@ -918,7 +1091,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     for (const [k, entry] of entries) {
       if (cache.size <= limit) break
       if (k.startsWith(activeNodePrefix)) continue
-      entry.tex.dispose()
+      disposeTextureWithBitmap(entry.tex)
       cache.delete(k)
     }
   }, [])
@@ -946,6 +1119,15 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       clearTimeout(neighborPreloadTimerRef.current)
       neighborPreloadTimerRef.current = null
     }
+    if (tileUploadRafRef.current) {
+      cancelAnimationFrame(tileUploadRafRef.current)
+      tileUploadRafRef.current = 0
+    }
+    tileUploadQueueRef.current.length = 0
+    for (const rt of tileRetryTimersRef.current) {
+      clearTimeout(rt)
+    }
+    tileRetryTimersRef.current.clear()
     const session = pendingTileSessionRef.current
     if (session) {
       for (const inf of session.inflight.values()) {
@@ -960,19 +1142,37 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     }
   }, [])
 
+  const scheduleTileGpuTask = useCallback((task: () => void) => {
+    tileUploadQueueRef.current.push(task)
+    if (tileUploadRafRef.current) return
+    const flush = () => {
+      tileUploadRafRef.current = 0
+      const budget = 2
+      for (let i = 0; i < budget; i++) {
+        const next = tileUploadQueueRef.current.shift()
+        if (!next) break
+        next()
+      }
+      if (tileUploadQueueRef.current.length > 0) {
+        tileUploadRafRef.current = requestAnimationFrame(flush)
+      }
+    }
+    tileUploadRafRef.current = requestAnimationFrame(flush)
+  }, [])
+
   const clearTexCache = useCallback(() => {
     abortTileSession()
     for (const t of prewarmTimersRef.current) clearTimeout(t)
     prewarmTimersRef.current.clear()
     detachActiveTileMeshes()
     for (const entry of tileTexCacheRef.current.values()) {
-      entry.tex.dispose()
+      disposeTextureWithBitmap(entry.tex)
     }
     tileTexCacheRef.current.clear()
     tileGridsByNodeRef.current.clear()
     const ctx = sceneTexRef.current
     for (const entry of texCacheRef.current.values()) {
-      entry.tex.dispose()
+      disposeTextureWithBitmap(entry.tex)
     }
     texCacheRef.current.clear()
     inflightSdRef.current.clear()
@@ -1016,8 +1216,8 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           uTex: { value: entry.tex },
           uTexSize: { value: new Vector2(entry.width, entry.height) },
           uBicubicWeight: { value: 0 },
-          uSharpness: { value: 0.28 },
-          uLodBias: { value: -0.6 },
+          uSharpness: { value: 0.42 },
+          uLodBias: { value: -0.85 },
           uOpacity: { value: reduced ? tileOpacityScaleRef.current : 0 },
         },
         vertexShader: VERTEX_SHADER,
@@ -1044,7 +1244,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           const scale = tileOpacityScaleRef.current
           for (const tm of activeTileMeshesRef.current.values()) {
             if (tm.fadeStartAt > 0) {
-              const t = Math.min(1, (now - tm.fadeStartAt) / 110)
+              const t = Math.min(1, (now - tm.fadeStartAt) / 75)
               tm.targetOpacity = t
               tm.mat.uniforms.uOpacity.value = t * scale
               if (t >= 1) tm.fadeStartAt = 0
@@ -1117,7 +1317,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         if (!ctx.mat) return
         const preset = QUALITY_PRESETS[qMode] || QUALITY_PRESETS.balanced
         const maxAllowedDim = Math.min(ctx.maxGpuTex, preset.maxTexDim)
-        const maxW = qMode === 'ultra' ? 6144 : 4096
+        const maxW = qMode === 'ultra' ? 6144 : 5760
         const hdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
         const ac = new AbortController()
         hdAbortRef.current = ac
@@ -1134,7 +1334,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         })
           .then(res => {
             if (ac.signal.aborted || activeNodeIdRef.current !== nodeId || transitionActiveRef.current) {
-              res.texture?.dispose()
+              disposeTextureWithBitmap(res.texture)
               return
             }
             if (!res.skipped && res.texture && res.servedQuality === 'hd') {
@@ -1155,12 +1355,12 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
                 ctx.renderFrame()
               }
               if (prevEntry && prevEntry.tex !== res.texture && prevEntry.tex !== ctx.transitionTex) {
-                prevEntry.tex.dispose()
+                disposeTextureWithBitmap(prevEntry.tex)
               }
               evictCacheIfNeeded()
               updateQualityState('hd')
             } else {
-              res.texture?.dispose()
+              disposeTextureWithBitmap(res.texture)
               updateQualityState('sd')
             }
           })
@@ -1204,7 +1404,31 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     const hasPendingTier0 = session.queue.some(
       t => t.tier === 0 && !session.completedTiles.has(t.key) && !session.failedKeys.has(t.key) && !session.inflight.has(t.key)
     )
-    const maxConcurrency = hasPendingTier0 ? 6 : session.queue.some(t => t.tier === 1 && !session.completedTiles.has(t.key) && !session.failedKeys.has(t.key)) ? 3 : 2
+    const maxConcurrency = hasPendingTier0 ? 6 : session.queue.some(t => t.tier === 1 && !session.completedTiles.has(t.key) && !session.failedKeys.has(t.key)) ? 4 : 2
+
+    const handleTileFailure = (tileKey: string) => {
+      const retries = session.retryCounts.get(tileKey) || 0
+      if (retries < 1) {
+        session.retryCounts.set(tileKey, retries + 1)
+        const rt = setTimeout(() => {
+          tileRetryTimersRef.current.delete(rt)
+          if (pendingTileSessionRef.current === session) {
+            pumpTileSession()
+          }
+        }, 450)
+        tileRetryTimersRef.current.add(rt)
+        return
+      }
+      session.failedKeys.add(tileKey)
+      if (session.failedKeys.size > 2 && session.completedTiles.size < 2) {
+        const { nodeId, token } = session
+        abortTileSession()
+        detachActiveTileMeshes()
+        startMonolithicHdForNode(nodeId, token, true)
+        return
+      }
+      pumpTileSession()
+    }
 
     while (session.inflight.size < maxConcurrency) {
       const next = session.queue.find(
@@ -1216,6 +1440,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       session.inflight.set(next.key, { ac, tier: next.tier })
       const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(session.token)}&slot=primary&tileCol=${next.col}&tileRow=${next.row}&v=2`
       const timeout = setTimeout(() => ac.abort(), 14_000)
+      const priority: GeoFetchPriority = next.tier === 0 ? 'high' : next.tier === 1 ? 'auto' : 'low'
 
       void loadTilePatchTexture({
         url,
@@ -1224,30 +1449,23 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         maxGpuAniso: ctx.maxGpuAniso,
         expectedTileKey: next.key,
         grid: session.grid,
+        priority,
       })
         .then(res => {
           clearTimeout(timeout)
           if (pendingTileSessionRef.current !== session || ac.signal.aborted) {
-            res?.texture?.dispose()
+            disposeTextureWithBitmap(res?.texture)
             return
           }
           session.inflight.delete(next.key)
           if (!res) {
-            session.failedKeys.add(next.key)
-            if (session.failedKeys.size > 2 && session.completedTiles.size < 2) {
-              const { nodeId, token } = session
-              abortTileSession()
-              detachActiveTileMeshes()
-              startMonolithicHdForNode(nodeId, token, true)
-              return
-            }
-            pumpTileSession()
+            handleTileFailure(next.key)
             return
           }
 
           const cacheKey = `${session.nodeId}:${next.key}`
           const prev = tileTexCacheRef.current.get(cacheKey)
-          if (prev && prev.tex !== res.texture) prev.tex.dispose()
+          if (prev && prev.tex !== res.texture) disposeTextureWithBitmap(prev.tex)
           const cacheEntry: TileTexCacheEntry = {
             tex: res.texture,
             width: res.width,
@@ -1257,8 +1475,20 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           tileTexCacheRef.current.set(cacheKey, cacheEntry)
           session.completedTiles.add(next.key)
           if (activeNodeIdRef.current === session.nodeId && !transitionActiveRef.current) {
-            attachTileMesh(session.nodeId, next.col, next.row, session.grid, cacheEntry, false)
-            sceneTexRef.current.scheduleRender()
+            const tileCol = next.col
+            const tileRow = next.row
+            const sessionNodeId = session.nodeId
+            const sessionGrid = session.grid
+            scheduleTileGpuTask(() => {
+              if (activeNodeIdRef.current !== sessionNodeId || transitionActiveRef.current) return
+              if (sceneTexRef.current.renderer) {
+                try {
+                  sceneTexRef.current.renderer.initTexture(cacheEntry.tex)
+                } catch {}
+              }
+              attachTileMesh(sessionNodeId, tileCol, tileRow, sessionGrid, cacheEntry, false)
+              sceneTexRef.current.scheduleRender()
+            })
           }
           evictTileCacheIfNeeded()
           pumpTileSession()
@@ -1267,18 +1497,10 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           clearTimeout(timeout)
           if (pendingTileSessionRef.current !== session || ac.signal.aborted) return
           session.inflight.delete(next.key)
-          session.failedKeys.add(next.key)
-          if (session.failedKeys.size > 2 && session.completedTiles.size < 2) {
-            const { nodeId, token } = session
-            abortTileSession()
-            detachActiveTileMeshes()
-            startMonolithicHdForNode(nodeId, token, true)
-            return
-          }
-          pumpTileSession()
+          handleTileFailure(next.key)
         })
     }
-  }, [abortTileSession, attachTileMesh, detachActiveTileMeshes, evictTileCacheIfNeeded, startMonolithicHdForNode, updateQualityState])
+  }, [abortTileSession, attachTileMesh, detachActiveTileMeshes, evictTileCacheIfNeeded, scheduleTileGpuTask, startMonolithicHdForNode, updateQualityState])
 
   const reprioritizeTiles = useCallback(() => {
     const session = pendingTileSessionRef.current
@@ -1294,13 +1516,23 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     session.visibleKeys = visibleKeys
     session.queue = queue
 
+    // Allow zoomed-in users a fresh retry on previously failed visible tiles
+    if (fovRef.current < 52) {
+      for (const k of visibleKeys) {
+        if (session.failedKeys.has(k) && (session.retryCounts.get(k) || 0) < 2) {
+          session.failedKeys.delete(k)
+          session.retryCounts.set(k, (session.retryCounts.get(k) || 0) + 1)
+        }
+      }
+    }
+
     const needsVisible = queue.some(
       t => t.tier === 0 && !session.completedTiles.has(t.key) && !session.failedKeys.has(t.key) && !session.inflight.has(t.key)
     )
     if (needsVisible) {
-      // Abort offscreen Tier 2 (or Tier 1 if still congested) requests to free connection slots immediately
+      // Abort offscreen Tier 2 (and Tier 1 when congested) requests to free connection slots immediately
       for (const [k, inf] of Array.from(session.inflight.entries())) {
-        if (!visibleKeys.has(k) && inf.tier === 2) {
+        if (!visibleKeys.has(k) && (inf.tier === 2 || (inf.tier === 1 && session.inflight.size >= 4))) {
           inf.ac.abort()
           session.inflight.delete(k)
         }
@@ -1370,6 +1602,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         grid,
         visibleKeys,
         failedKeys: new Set<string>(),
+        retryCounts: new Map<string, number>(),
         inflight: new Map(),
         completedTiles,
         queue,
@@ -1381,23 +1614,42 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     [abortTileSession, mountCachedTilesForNode, pumpTileSession, updateQualityState]
   )
 
-  const prewarmInitialTilesForNode = useCallback((token: string, grid: GeoTileGrid, maxTiles = 6) => {
-    const coords = getInitialCenterTileCoords(grid.cols, grid.rows, maxTiles)
-    const ac = new AbortController()
-    activeAbortControllersRef.current.add(ac)
-    const timer = setTimeout(() => {
-      activeAbortControllersRef.current.delete(ac)
-      prewarmTimersRef.current.delete(timer)
-    }, 15_000)
-    prewarmTimersRef.current.add(timer)
-    for (const { col, row } of coords) {
-      const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&tileCol=${col}&tileRow=${row}&v=2`
-      void prewarmTileUrl(url, ac.signal)
-    }
-  }, [])
+  const prewarmInitialTilesForNode = useCallback(
+    (
+      token: string,
+      grid: GeoTileGrid,
+      maxTiles = 6,
+      viewOpts?: { yawDeg?: number; pitchDeg?: number; fovDeg?: number }
+    ) => {
+      const coords =
+        typeof viewOpts?.yawDeg === 'number' && Number.isFinite(viewOpts.yawDeg)
+          ? getPrioritizedTileCoordsForView({
+              yawDeg: viewOpts.yawDeg,
+              pitchDeg: viewOpts.pitchDeg ?? 0,
+              fovDeg: viewOpts.fovDeg ?? 74,
+              aspect: sceneTexRef.current.aspect,
+              cols: grid.cols,
+              rows: grid.rows,
+              maxTiles,
+            })
+          : getInitialCenterTileCoords(grid.cols, grid.rows, maxTiles)
+      const ac = new AbortController()
+      activeAbortControllersRef.current.add(ac)
+      const timer = setTimeout(() => {
+        activeAbortControllersRef.current.delete(ac)
+        prewarmTimersRef.current.delete(timer)
+      }, 15_000)
+      prewarmTimersRef.current.add(timer)
+      for (const { col, row } of coords) {
+        const url = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&tileCol=${col}&tileRow=${row}&v=2`
+        void prewarmTileUrl(url, ac.signal)
+      }
+    },
+    []
+  )
 
   const fetchNodeSdTexture = useCallback(
-    (nodeId: string, token: string): Promise<Texture | null> => {
+    (nodeId: string, token: string, priority: GeoFetchPriority = 'high'): Promise<Texture | null> => {
       const cached = texCacheRef.current.get(nodeId)
       if (cached) {
         cached.lastUsed = Date.now()
@@ -1420,6 +1672,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         maxAllowedDim,
         preset,
         maxGpuAniso: ctx.maxGpuAniso,
+        priority,
         yieldBeforeGpu: true,
         forceNoMipmaps: imageQualityRef.current === 'eco',
       })
@@ -1525,10 +1778,32 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         }
       }
 
-      // Limit neighbor SD preloading to 2 concurrent, starting with the forward-aligned neighbor
+      // Limit neighbor SD preloading to 2 concurrent, starting with the forward-aligned neighbor + 2-hop lookahead
       const pendingSdTargets = quadrantPicks
         .map(edge => g.nodes[edge.to])
         .filter((t): t is GeoStreetGraphClient['nodes'][string] => Boolean(t && !texCacheRef.current.has(t.id)))
+
+      const topAlignedEdge = byAngle[0]
+      const topTarget = topAlignedEdge ? g.nodes[topAlignedEdge.to] : null
+      let hop2Target: GeoStreetGraphClient['nodes'][string] | null = null
+      if (topTarget && topTarget.neighbors.length > 0) {
+        const hop2Edge = [...topTarget.neighbors]
+          .filter(e => e.to !== nodeId && !usedIds.has(e.to))
+          .sort((a, b) => {
+            const da = Math.abs(angleDeltaSigned(a.bearingDeg, topAlignedEdge.bearingDeg))
+            const db = Math.abs(angleDeltaSigned(b.bearingDeg, topAlignedEdge.bearingDeg))
+            return da - db
+          })[0]
+        if (hop2Edge) {
+          const h2 = g.nodes[hop2Edge.to] || null
+          if (h2) {
+            hop2Target = h2
+            if (!texCacheRef.current.has(h2.id) && !pendingSdTargets.some(p => p.id === h2.id)) {
+              pendingSdTargets.push(h2)
+            }
+          }
+        }
+      }
 
       const runSdQueue = async () => {
         let cursor = 0
@@ -1537,7 +1812,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
             if (activeNodeIdRef.current !== nodeId) return
             const target = pendingSdTargets[cursor++]
             if (!target || texCacheRef.current.has(target.id)) continue
-            await fetchNodeSdTexture(target.id, target.mediaToken)
+            await fetchNodeSdTexture(target.id, target.mediaToken, 'low')
           }
         }
         await Promise.all(Array.from({ length: Math.min(2, pendingSdTargets.length) }, () => worker()))
@@ -1552,8 +1827,6 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       const qMode = imageQualityRef.current
       const isCurrentHd = qualityStateRef.current === 'hd' || texCacheRef.current.get(nodeId)?.quality === 'hd'
       const shouldPrewarmHd = qMode !== 'eco' && (qMode === 'ultra' || isCurrentHd)
-      const topAlignedEdge = byAngle[0]
-      const topTarget = topAlignedEdge ? g.nodes[topAlignedEdge.to] : null
       if (
         shouldPrewarmHd &&
         topTarget &&
@@ -1562,13 +1835,18 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       ) {
         const targetGrid = topTarget.tileGrid || tileGridsByNodeRef.current.get(topTarget.id) || null
         if (targetGrid) {
-          // Prewarm ONLY the 4 front-center tiles (~250 KB) into browser HTTP cache
-          prewarmInitialTilesForNode(topTarget.mediaToken, targetGrid, 4)
+          // Heading-aware prewarm of the 6 viewport tiles the player will look at after stepping
+          const expectedYaw = angleDeltaSigned(lookDeg, topTarget.headingDeg || 0)
+          prewarmInitialTilesForNode(topTarget.mediaToken, targetGrid, 6, {
+            yawDeg: expectedYaw,
+            pitchDeg: pitchRef.current,
+            fovDeg: fovRef.current,
+          })
         } else {
           const ctx = sceneTexRef.current
           const preset = QUALITY_PRESETS[qMode] || QUALITY_PRESETS.balanced
           const maxAllowedDim = Math.min(ctx.maxGpuTex, preset.maxTexDim)
-          const maxW = qMode === 'ultra' ? 6144 : 4096
+          const maxW = qMode === 'ultra' ? 6144 : 5760
           const ac = new AbortController()
           hdPrewarmAbortRef.current = ac
           const hdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(topTarget.mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
@@ -1578,11 +1856,12 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
             maxAllowedDim,
             preset,
             maxGpuAniso: ctx.maxGpuAniso,
+            priority: 'low',
             yieldBeforeGpu: true,
           })
             .then(res => {
               if (ac.signal.aborted || !res.texture || res.skipped || res.servedQuality !== 'hd') {
-                res.texture?.dispose()
+                disposeTextureWithBitmap(res.texture)
                 return
               }
               const prev = texCacheRef.current.get(topTarget.id)
@@ -1594,7 +1873,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
                 lastUsed: Date.now(),
               })
               if (prev && prev.tex !== res.texture && prev.tex !== ctx.currentTex && prev.tex !== ctx.transitionTex) {
-                prev.tex.dispose()
+                disposeTextureWithBitmap(prev.tex)
               }
               evictCacheIfNeeded()
             })
@@ -1607,6 +1886,10 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
       if (node.canExpand) {
         onExpandRef.current?.(node.id)
+      } else if (topTarget?.canExpand) {
+        onExpandRef.current?.(topTarget.id)
+      } else if (hop2Target?.canExpand) {
+        onExpandRef.current?.(hop2Target.id)
       } else {
         const expandableNeighbor = quadrantPicks.find(e => g.nodes[e.to]?.canExpand)
         if (expandableNeighbor) {
@@ -1640,7 +1923,14 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     ) => {
       const g = graphRef.current
       const ctx = sceneTexRef.current
-      if ((!allowStreetWalk && !opts?.isRemoteMirror) || !g || !ctx.mat || transitionActiveRef.current) return
+      if ((!allowStreetWalk && !opts?.isRemoteMirror) || !g || !ctx.mat) return
+      if (transitionActiveRef.current) {
+        if (!opts?.isRemoteMirror) {
+          queuedStepRef.current = { nodeId: targetNodeId }
+        }
+        return
+      }
+      stopInertia()
       const fromId = activeNodeIdRef.current
       if (targetNodeId === fromId) return
       const fromNode = g.nodes[fromId]
@@ -1688,10 +1978,11 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       const reduced =
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      const durationMs = reduced ? 90 : 210
+      const durationMs = reduced ? 85 : 180
       const startTime = performance.now()
       const startBaseFov = baseFovRef.current
-      const pushDepth = reduced ? 0 : Math.min(9, Math.max(0, startBaseFov - minFovRef.current))
+      const distPush = Math.min(9, Math.max(4, stepDistM * 0.22))
+      const pushDepth = reduced ? 0 : Math.min(distPush, Math.max(0, startBaseFov - minFovRef.current))
       transitionActiveRef.current = true
 
       const finishTransition = () => {
@@ -1761,6 +2052,17 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           preloadNeighbors(targetNodeId)
           scheduleHdUpgradeForNode(targetNodeId, toNode.mediaToken, toNode.hasHd)
         }
+
+        // Flush queued rapid step (1-step input buffer)
+        const queued = queuedStepRef.current
+        if (queued && !opts?.isRemoteMirror) {
+          queuedStepRef.current = null
+          if (queued.nodeId && queued.nodeId !== targetNodeId) {
+            void stepToNodeRef.current?.(queued.nodeId)
+          } else if (queued.dir) {
+            stepByDirectionRef.current?.(queued.dir)
+          }
+        }
       }
 
       if (transitionRafRef.current) cancelAnimationFrame(transitionRafRef.current)
@@ -1800,13 +2102,19 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       resolveTileGridForNode,
       scheduleDeferredNeighborPreload,
       scheduleHdUpgradeForNode,
+      stopInertia,
       syncOverlayDom,
       updateQualityState,
     ]
   )
+  stepToNodeRef.current = stepToNode
 
   const stepByDirection = useCallback(
     (dir: 'forward' | 'backward' | 'left' | 'right') => {
+      if (transitionActiveRef.current && allowStreetWalk) {
+        queuedStepRef.current = { dir }
+        return
+      }
       const g = graphRef.current
       const lookDeg = (((headingRef.current + yawRef.current) % 360) + 360) % 360
       const cur = g?.nodes[activeNodeIdRef.current]
@@ -1854,6 +2162,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     },
     [allowStreetWalk, animateCameraYawTo, stepToNode]
   )
+  stepByDirectionRef.current = stepByDirection
 
   useEffect(() => {
     if (!streetGraph || !allowStreetWalk) return
@@ -1873,6 +2182,23 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         lastUsed: Date.now(),
       })
     }
+    // Late tileGrid discovery: if streetGraph supplies a tileGrid for rootNode that wasn't initially known, upgrade now
+    if (
+      activeNodeIdRef.current === streetGraph.rootNodeId &&
+      rootNode?.tileGrid &&
+      imageQualityRef.current !== 'eco' &&
+      !deferHdUpgradeRef.current &&
+      !pendingTileSessionRef.current &&
+      qualityStateRef.current !== 'hd'
+    ) {
+      tileGridsByNodeRef.current.set(streetGraph.rootNodeId, rootNode.tileGrid)
+      startTiledHdForNode(
+        streetGraph.rootNodeId,
+        rootNode.mediaToken || mediaToken,
+        rootNode.tileGrid
+      )
+    }
+
     // Defer neighbor preload if current node is still actively streaming Tier 0 HD tiles
     const curSession = pendingTileSessionRef.current
     if (curSession && !curSession.isDoneHdBadge) {
@@ -2146,20 +2472,29 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         camera.updateProjectionMatrix()
       }
 
-      // Adaptive bicubic magnification & CAS sharpening driven by zoom and SD/HD state
+      // Adaptive texel-density bicubic magnification & CAS sharpening driven by display DPR, zoom, and SD/HD state
       const zoomNorm = MathUtils.clamp((74 - fovRef.current) / 46, 0, 1)
       const isHd = qualityStateRef.current === 'hd'
       const isTransitioning = mat.uniforms.uMix.value > 0.001
-      const bicubicW = isTransitioning ? 0 : MathUtils.clamp(zoomNorm * 1.15, 0, 1)
-      const sharpHd = 0.28 + zoomNorm * 0.24
+      const physH = Math.max(1, renderer.domElement.height || container.clientHeight || 600)
+      let effSphereH = Math.max(512, mat.uniforms.uTexSizeA.value.y || 1024)
+      if (activeTileMeshesRef.current.size > 0 && pendingTileSessionRef.current?.grid) {
+        const firstTile = activeTileMeshesRef.current.values().next().value
+        const sampleTileH = Math.max(256, firstTile?.mat?.uniforms?.uTexSize?.value?.y || 720)
+        effSphereH = pendingTileSessionRef.current.grid.rows * sampleTileH
+      }
+      const visibleVertTexels = effSphereH * (fovRef.current / 180)
+      const magRatio = physH / Math.max(1, visibleVertTexels)
+      const bicubicW = isTransitioning ? 0 : MathUtils.clamp((magRatio - 0.85) / 0.85, 0, 1)
+      const sharpHd = 0.42 + zoomNorm * 0.48
       mat.uniforms.uBicubicWeight.value = bicubicW
-      mat.uniforms.uSharpness.value = isTransitioning ? 0 : isHd ? sharpHd : 0.36 + zoomNorm * 0.22
-      mat.uniforms.uLodBias.value = isHd ? -0.6 : -0.45
+      mat.uniforms.uSharpness.value = isTransitioning ? 0 : isHd ? sharpHd : 0.45 + zoomNorm * 0.30
+      mat.uniforms.uLodBias.value = isHd ? -0.85 : -0.55
 
       for (const tm of activeTileMeshesRef.current.values()) {
         tm.mat.uniforms.uBicubicWeight.value = bicubicW
         tm.mat.uniforms.uSharpness.value = sharpHd
-        tm.mat.uniforms.uLodBias.value = -0.6
+        tm.mat.uniforms.uLodBias.value = -0.85
       }
 
       camera.lookAt(x, y, z)
@@ -2230,15 +2565,64 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false)
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false)
 
+    const animateFovTo = (nextTarget: number, biasClientX?: number, biasClientY?: number) => {
+      const clamped = Math.max(minFovRef.current, Math.min(maxFov, nextTarget))
+      const zoomingIn = clamped < targetFovRef.current - 0.5
+      targetFovRef.current = clamped
+      baseFovRef.current = clamped
+      setFovUi(Math.round(clamped))
+
+      // Subtle Google Street View-style nudge toward cursor when zooming in
+      if (zoomingIn && typeof biasClientX === 'number' && typeof biasClientY === 'number') {
+        const rect = container.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) {
+          const normX = (biasClientX - rect.left) / rect.width - 0.5
+          const normY = (biasClientY - rect.top) / rect.height - 0.5
+          const aspect = rect.width / rect.height
+          const vFovRad = (fovRef.current * Math.PI) / 180
+          const hFovDeg = (2 * Math.atan(Math.tan(vFovRad / 2) * aspect) * 180) / Math.PI
+          yawRef.current += normX * hFovDeg * 0.12
+          pitchRef.current = Math.max(-72, Math.min(72, pitchRef.current - normY * fovRef.current * 0.12))
+        }
+      }
+
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      if (reduced) {
+        fovRef.current = clamped
+        scheduleRender()
+        emitLocalPov(false)
+        return
+      }
+      if (fovAnimRafRef.current) return
+      let lastT = performance.now()
+      const stepFov = (now: number) => {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000))
+        lastT = now
+        const diff = targetFovRef.current - fovRef.current
+        if (Math.abs(diff) < 0.08) {
+          fovRef.current = targetFovRef.current
+          fovAnimRafRef.current = 0
+          scheduleRender()
+          emitLocalPov(true)
+          return
+        }
+        const alpha = 1 - Math.exp(-16 * dt)
+        fovRef.current += diff * alpha
+        scheduleRender()
+        emitLocalPov(false)
+        fovAnimRafRef.current = requestAnimationFrame(stepFov)
+      }
+      fovAnimRafRef.current = requestAnimationFrame(stepFov)
+    }
+
     const onWheel = (e: WheelEvent) => {
       if (spectatorFollowLockedRef.current || contextLost) return
       e.preventDefault()
-      const next = Math.max(minFovRef.current, Math.min(maxFov, fovRef.current + (e.deltaY > 0 ? 4 : -4)))
-      fovRef.current = next
-      baseFovRef.current = next
-      setFovUi(Math.round(next))
-      scheduleRender()
-      emitLocalPov(false)
+      stopInertia()
+      const step = Math.sign(e.deltaY) * Math.min(12, Math.max(4, Math.abs(e.deltaY) * 0.08))
+      animateFovTo(targetFovRef.current + step, e.clientX, e.clientY)
     }
     container.addEventListener('wheel', onWheel, { passive: false })
 
@@ -2254,6 +2638,14 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       if (yawAnimRafRef.current) {
         cancelAnimationFrame(yawAnimRafRef.current)
         yawAnimRafRef.current = 0
+      }
+      if (inertiaRafRef.current) {
+        cancelAnimationFrame(inertiaRafRef.current)
+        inertiaRafRef.current = 0
+      }
+      if (fovAnimRafRef.current) {
+        cancelAnimationFrame(fovAnimRafRef.current)
+        fovAnimRafRef.current = 0
       }
       if (hdTimerRef.current) clearTimeout(hdTimerRef.current)
       if (tileFadeRafRef.current) {
@@ -2276,7 +2668,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       ro.disconnect()
       detachActiveTileMeshes()
       for (const entry of tileTexCacheRef.current.values()) {
-        entry.tex.dispose()
+        disposeTextureWithBitmap(entry.tex)
       }
       tileTexCacheRef.current.clear()
       for (const g of tileGeoCacheRef.current.values()) {
@@ -2284,11 +2676,11 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       }
       tileGeoCacheRef.current.clear()
       for (const entry of texCacheRef.current.values()) {
-        entry.tex.dispose()
+        disposeTextureWithBitmap(entry.tex)
       }
       texCacheRef.current.clear()
       inflightSdRef.current.clear()
-      sceneTexRef.current.currentTex?.dispose()
+      disposeTextureWithBitmap(sceneTexRef.current.currentTex)
       placeholderTex.dispose()
       mesh.geometry.dispose()
       mat.dispose()
@@ -2361,6 +2753,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       yawRef.current = 0
       pitchRef.current = 0
       fovRef.current = 74
+      targetFovRef.current = 74
       baseFovRef.current = 74
       setFovUi(74)
       headingRef.current = headingDeg || 0
@@ -2373,7 +2766,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
     const preset = QUALITY_PRESETS[imageQuality] || QUALITY_PRESETS.balanced
     const maxAllowedDim = Math.min(ctx.maxGpuTex, preset.maxTexDim)
-    const maxW = imageQuality === 'ultra' ? 6144 : 4096
+    const maxW = imageQuality === 'ultra' ? 6144 : 5760
     const sdUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&v=2`
     const hdStrictUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
     const hdWithFallbackUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&maxW=${maxW}&v=2`
@@ -2408,7 +2801,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       notifyReady: boolean
     ) => {
       if (cancelled) {
-        tex.dispose()
+        disposeTextureWithBitmap(tex)
         return
       }
       if (activeNodeIdRef.current !== 'n0' && !notifyReady) {
@@ -2421,7 +2814,11 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       texCacheRef.current.set('n0', { tex, quality: nextQuality, width, height, lastUsed: Date.now() })
       ctx.currentTex = tex
       ctx.currentTexKey = 'n0'
-      qualityStateRef.current = nextQuality
+      const keepHdState =
+        nextQuality === 'sd' &&
+        (pendingTileSessionRef.current?.nodeId === 'n0' && pendingTileSessionRef.current?.isDoneHdBadge)
+      const effectiveQuality: 'sd' | 'hd' = keepHdState ? 'hd' : nextQuality
+      qualityStateRef.current = effectiveQuality
       if (ctx.mat) {
         ctx.mat.uniforms.uTexA.value = tex
         ctx.mat.uniforms.uTexSizeA.value.set(width, height)
@@ -2429,14 +2826,14 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         ctx.mat.uniforms.uOffsetB.value = 0
       }
       if (prev && prev !== tex && prev !== ctx.transitionTex && prev !== ctx.placeholderTex) {
-        prev.dispose()
+        disposeTextureWithBitmap(prev)
       }
       evictCacheIfNeeded()
       loadedRootTokenRef.current = mediaToken
       ctx.renderFrame()
       syncOverlayDom()
-      updateQualityState(nextQuality)
-      if (notifyReady) {
+      updateQualityState(effectiveQuality)
+      if (notifyReady && notifiedReadyTokenRef.current !== mediaToken) {
         setLoading(false)
         notifiedReadyTokenRef.current = mediaToken
         onReadyRef.current?.(mediaToken)
@@ -2590,15 +2987,42 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           }
         }
 
-        // 'balanced': fast SD preview first, then viewport-prioritized HD tiles (or optimized monolithic fallback)
+        // 'balanced': parallel fast SD base + viewport-prioritized HD tiles (zero waterfall when grid is known)
         let resolvedGrid: GeoTileGrid | null =
           rootTileGridPropRef.current || tileGridsByNodeRef.current.get('n0') || null
+        let tiledAlreadyStarted = false
         if (!isSameTokenRendered) {
+          if (resolvedGrid) {
+            if (!deferHdUpgradeRef.current) {
+              tiledAlreadyStarted = true
+              startTiledHdForNode('n0', mediaToken, resolvedGrid, () => {
+                if (cancelled) return
+                const hasTilesReady =
+                  activeTileMeshesRef.current.size > 0 ||
+                  (pendingTileSessionRef.current?.completedTiles.size ?? 0) > 0
+                if (hasTilesReady && notifiedReadyTokenRef.current !== mediaToken) {
+                  loadedRootTokenRef.current = mediaToken
+                  setLoading(false)
+                  notifiedReadyTokenRef.current = mediaToken
+                  ctx.renderFrame()
+                  syncOverlayDom()
+                  onReadyRef.current?.(mediaToken)
+                }
+              })
+            } else {
+              prewarmInitialTilesForNode(mediaToken, resolvedGrid, 6)
+            }
+          }
           const sdRes = await loadSdWithRetry(12_000)
           if (cancelled) return
           if (sdRes.skipped || !sdRes.texture) {
-            setLoading(false)
-            setLoadFailedToken(mediaToken)
+            const hasTilesReady =
+              activeTileMeshesRef.current.size > 0 ||
+              (pendingTileSessionRef.current?.completedTiles.size ?? 0) > 0
+            if (!hasTilesReady) {
+              setLoading(false)
+              setLoadFailedToken(mediaToken)
+            }
             return
           }
           if (sdRes.tileGrid) {
@@ -2622,7 +3046,9 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
         pendingHdTokenRef.current = ''
         if (resolvedGrid) {
-          startTiledHdForNode('n0', mediaToken, resolvedGrid)
+          if (!tiledAlreadyStarted) {
+            startTiledHdForNode('n0', mediaToken, resolvedGrid)
+          }
           return
         }
 
@@ -2639,13 +3065,13 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
             })
           )
           if (cancelled || controller.signal.aborted) {
-            hdRes.texture?.dispose()
+            disposeTextureWithBitmap(hdRes.texture)
             return
           }
           if (!hdRes.skipped && hdRes.texture && hdRes.servedQuality === 'hd') {
             applyTexture(hdRes.texture, hdRes.width, hdRes.height, 'hd', false)
           } else {
-            hdRes.texture?.dispose()
+            disposeTextureWithBitmap(hdRes.texture)
             updateQualityState('sd')
           }
         } catch {
@@ -2702,7 +3128,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
     const preset = QUALITY_PRESETS[imageQuality] || QUALITY_PRESETS.balanced
     const maxAllowedDim = Math.min(ctx.maxGpuTex, preset.maxTexDim)
-    const maxW = imageQuality === 'ultra' ? 6144 : 4096
+    const maxW = imageQuality === 'ultra' ? 6144 : 5760
     const hdStrictUrl = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary&quality=hd&strict=1&maxW=${maxW}&v=2`
     const controller = new AbortController()
     let cancelled = false
@@ -2783,14 +3209,42 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
 
   const adjustFov = useCallback(
     (delta: number) => {
-      const next = Math.max(minFov, Math.min(maxFov, fovRef.current + delta))
-      fovRef.current = next
+      stopInertia()
+      const next = Math.max(minFov, Math.min(maxFov, targetFovRef.current + delta))
+      targetFovRef.current = next
       baseFovRef.current = next
       setFovUi(Math.round(next))
-      sceneTexRef.current.scheduleRender()
-      emitLocalPov(false)
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      if (reduced) {
+        fovRef.current = next
+        sceneTexRef.current.scheduleRender()
+        emitLocalPov(false)
+        return
+      }
+      if (fovAnimRafRef.current) return
+      let lastT = performance.now()
+      const stepFov = (now: number) => {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000))
+        lastT = now
+        const diff = targetFovRef.current - fovRef.current
+        if (Math.abs(diff) < 0.08) {
+          fovRef.current = targetFovRef.current
+          fovAnimRafRef.current = 0
+          sceneTexRef.current.scheduleRender()
+          emitLocalPov(true)
+          return
+        }
+        const alpha = 1 - Math.exp(-16 * dt)
+        fovRef.current += diff * alpha
+        sceneTexRef.current.scheduleRender()
+        emitLocalPov(false)
+        fovAnimRafRef.current = requestAnimationFrame(stepFov)
+      }
+      fovAnimRafRef.current = requestAnimationFrame(stepFov)
     },
-    [minFov, maxFov, emitLocalPov]
+    [minFov, maxFov, emitLocalPov, stopInertia]
   )
 
   const findRoadNeighborForClick = useCallback((clientX: number, clientY: number) => {
@@ -2878,7 +3332,9 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           downPtrRef.current = null
           return
         }
+        stopInertia()
         lastPtrRef.current = { x: e.clientX, y: e.clientY }
+        lastMoveTsRef.current = performance.now()
         downPtrRef.current = { x: e.clientX, y: e.clientY, moved: 0, id: e.pointerId, targetTag }
         if (targetTag !== 'BUTTON') {
           try {
@@ -2907,13 +3363,20 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
           return
         }
         if (activePointersRef.current.size === 1 && downPtrRef.current) {
+          const now = performance.now()
+          const dtSec = Math.max(0.008, Math.min(0.08, (now - (lastMoveTsRef.current || now)) / 1000))
+          lastMoveTsRef.current = now
           const dx = e.clientX - lastPtrRef.current.x
           const dy = e.clientY - lastPtrRef.current.y
           lastPtrRef.current = { x: e.clientX, y: e.clientY }
           downPtrRef.current.moved += Math.hypot(dx, dy)
           const sens = fovRef.current / 560
-          yawRef.current -= dx * sens
-          pitchRef.current = Math.max(-72, Math.min(72, pitchRef.current + dy * sens))
+          const dYaw = -dx * sens
+          const dPitch = dy * sens
+          yawRef.current += dYaw
+          pitchRef.current = Math.max(-72, Math.min(72, pitchRef.current + dPitch))
+          panVelRef.current.yaw = panVelRef.current.yaw * 0.4 + (dYaw / dtSec) * 0.6
+          panVelRef.current.pitch = panVelRef.current.pitch * 0.4 + (dPitch / dtSec) * 0.6
           hideHoverHint()
           sceneTexRef.current.scheduleRender()
           emitLocalPov(false)
@@ -2963,7 +3426,39 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
         ) {
           const best = findRoadNeighborForClick(e.clientX, e.clientY)
           if (best) {
+            triggerClickRipple(e.clientX, e.clientY)
             void stepToNode(best.to)
+          }
+        } else if (down && down.id === e.pointerId && down.moved >= moveThreshold && !spectatorFollowLocked) {
+          const reduced =
+            typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+          const ageMs = performance.now() - lastMoveTsRef.current
+          if (
+            !reduced &&
+            ageMs < 90 &&
+            (Math.abs(panVelRef.current.yaw) > 8 || Math.abs(panVelRef.current.pitch) > 8)
+          ) {
+            let lastT = performance.now()
+            const glide = (now: number) => {
+              const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000))
+              lastT = now
+              const decay = Math.exp(-10 * dt)
+              panVelRef.current.yaw *= decay
+              panVelRef.current.pitch *= decay
+              if (Math.abs(panVelRef.current.yaw) < 0.8 && Math.abs(panVelRef.current.pitch) < 0.8) {
+                inertiaRafRef.current = 0
+                emitLocalPov(true)
+                return
+              }
+              yawRef.current += panVelRef.current.yaw * dt
+              pitchRef.current = Math.max(-72, Math.min(72, pitchRef.current + panVelRef.current.pitch * dt))
+              sceneTexRef.current.scheduleRender()
+              emitLocalPov(false)
+              inertiaRafRef.current = requestAnimationFrame(glide)
+            }
+            if (inertiaRafRef.current) cancelAnimationFrame(inertiaRafRef.current)
+            inertiaRafRef.current = requestAnimationFrame(glide)
           }
         }
       }}
@@ -3008,6 +3503,12 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
       />
 
       {/* Subtle Street View hover disc on road (imperative DOM, zero React re-renders) */}
+      <div
+        ref={clickRippleElRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 z-[10] w-14 h-14 rounded-full border-2 border-emerald-300/90 bg-emerald-400/20 will-change-transform"
+        style={{ opacity: 0 }}
+      />
       <div
         ref={hoverHintElRef}
         aria-hidden="true"
@@ -3252,6 +3753,7 @@ export const GeoPanorama360Stage: React.FC<GeoPanorama360StageProps> = React.mem
             yawRef.current = 0
             pitchRef.current = 0
             fovRef.current = 74
+            targetFovRef.current = 74
             baseFovRef.current = 74
             setFovUi(74)
             sceneTexRef.current.scheduleRender()

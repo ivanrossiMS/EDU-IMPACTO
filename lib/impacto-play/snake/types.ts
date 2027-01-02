@@ -916,3 +916,135 @@ export interface SnakeMatchResultSummary {
   isDraw?: boolean
   earlyExit?: boolean
 }
+
+export type SnakeConcreteMusicTrackId =
+  | 'neon_bounce'
+  | 'turbo_hyperdrive'
+  | 'cosmic_groove'
+  | 'carnaval_arcade'
+  | 'pixel_cobra'
+  | 'boss_colosso'
+
+export type SnakeMusicTrackId = SnakeConcreteMusicTrackId | 'aleatorio'
+
+export const DEFAULT_SNAKE_MUSIC_TRACK_ID: SnakeConcreteMusicTrackId = 'neon_bounce'
+
+export const CONCRETE_SNAKE_MUSIC_TRACK_IDS: SnakeConcreteMusicTrackId[] = [
+  'neon_bounce',
+  'turbo_hyperdrive',
+  'cosmic_groove',
+  'carnaval_arcade',
+  'pixel_cobra',
+  'boss_colosso',
+]
+
+export const ALL_SNAKE_MUSIC_TRACK_IDS: SnakeMusicTrackId[] = [
+  ...CONCRETE_SNAKE_MUSIC_TRACK_IDS,
+  'aleatorio',
+]
+
+export interface SnakeMusicTrackOption {
+  id: SnakeMusicTrackId
+  label: string
+  shortLabel: string
+  emoji: string
+  style: string
+  bpmLabel: string
+  mood: string
+  description: string
+  recommended?: boolean
+  previewable: boolean
+}
+
+export const SNAKE_MUSIC_TRACK_OPTIONS: SnakeMusicTrackOption[] = [
+  {
+    id: 'neon_bounce',
+    label: 'Neon Bounce',
+    shortLabel: 'Neon Funk',
+    emoji: '⚡',
+    style: 'Arcade Funk',
+    bpmLabel: '124 BPM',
+    mood: 'Contagiante',
+    description:
+      'Grooves saltitantes de baixo funk, marimba neon e batida viciante feita sob medida para a arena.',
+    recommended: true,
+    previewable: true,
+  },
+  {
+    id: 'turbo_hyperdrive',
+    label: 'Turbo Hyperdrive',
+    shortLabel: 'Hyperdrive',
+    emoji: '🚀',
+    style: 'Synthwave',
+    bpmLabel: '132 BPM',
+    mood: 'Adrenalina',
+    description:
+      'Sintetizadores futuristas, baixo pulsante em oitavas e arpejos elétricos para perseguições em alta velocidade.',
+    previewable: true,
+  },
+  {
+    id: 'cosmic_groove',
+    label: 'Cosmic Groove',
+    shortLabel: 'Cosmic',
+    emoji: '🪐',
+    style: 'Future Bass',
+    bpmLabel: '116 BPM',
+    mood: 'Futurista & Leve',
+    description:
+      'Acordes espaciais suaves, kalimba cristalina com eco estéreo e balanço envolvente que não cansa os ouvidos.',
+    previewable: true,
+  },
+  {
+    id: 'carnaval_arcade',
+    label: 'Festa na Arena',
+    shortLabel: 'Festa',
+    emoji: '🎉',
+    style: 'Samba-Electro',
+    bpmLabel: '128 BPM',
+    mood: 'Super Divertida',
+    description:
+      'Mistura alegre de percussão brasileira sincopada, marimba vibrante e clima de gincana escolar.',
+    previewable: true,
+  },
+  {
+    id: 'pixel_cobra',
+    label: 'Pixel Cobra 16-Bit',
+    shortLabel: '16-Bit',
+    emoji: '🕹️',
+    style: 'Chiptune Pop',
+    bpmLabel: '138 BPM',
+    mood: 'Retrô Gamer',
+    description:
+      'Energia clássica de videogame 16-bit com linha de baixo rápida, melodias empolgantes e arpejos brilhantes.',
+    previewable: true,
+  },
+  {
+    id: 'boss_colosso',
+    label: 'Arena dos Titãs',
+    shortLabel: 'Titãs',
+    emoji: '🔥',
+    style: 'Electro Épico',
+    bpmLabel: '126 BPM',
+    mood: 'Competitiva',
+    description:
+      'Trilha de campeonato com metais sintéticos heroicos e batida de estádio para batalhas de turmas e duelos.',
+    previewable: true,
+  },
+  {
+    id: 'aleatorio',
+    label: 'Rotação Aleatória',
+    shortLabel: 'Aleatória',
+    emoji: '🎲',
+    style: 'Variada',
+    bpmLabel: '6 Trilhas',
+    mood: 'Surpresa',
+    description:
+      'Sorteia automaticamente uma das 6 trilhas musicais a cada partida para renovar a experiência.',
+    previewable: false,
+  },
+]
+
+export function normalizeSnakeMusicTrackId(raw: unknown): SnakeMusicTrackId {
+  const val = String(raw ?? '').trim() as SnakeMusicTrackId
+  return ALL_SNAKE_MUSIC_TRACK_IDS.includes(val) ? val : DEFAULT_SNAKE_MUSIC_TRACK_ID
+}

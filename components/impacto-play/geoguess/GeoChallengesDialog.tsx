@@ -3,13 +3,16 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
+  AlertCircle,
   CalendarDays,
   Check,
   ChevronDown,
   Compass,
   Dices,
+  Eye,
   Loader2,
   Lock,
+  Orbit,
   Play,
   RotateCcw,
   Search,
@@ -29,7 +32,6 @@ import {
   GEOGUESS_EVENTS,
   GEOGUESS_MODES,
   type GeoChallengeCategory,
-  type GeoDifficulty,
   type GeoEventId,
   type GeoModeDefinition,
   type GeoModeId,
@@ -73,7 +75,7 @@ interface GeoChallengesDialogProps {
 }
 
 type CategoryTab = 'all' | GeoChallengeCategory
-type QuickFilter = 'all' | 'easy' | 'medium' | 'hard' | 'medaled' | 'unmedaled'
+type QuickFilter = 'all' | 'medaled' | 'unmedaled'
 
 const CATEGORY_TABS: Array<{ id: CategoryTab; label: string }> = [
   { id: 'all', label: 'Todos' },
@@ -88,12 +90,6 @@ const CATEGORY_LABEL_MAP: Record<GeoChallengeCategory, string> = {
   arquitetura: 'Arquitetura & Patrimônio',
   esportes: 'Esportes & Arenas',
   cultura_lazer: 'Cultura & Lazer',
-}
-
-const DIFFICULTY_META: Record<GeoDifficulty, { label: string; dotClass: string }> = {
-  easy: { label: 'Fácil', dotClass: 'bg-emerald-400' },
-  medium: { label: 'Médio', dotClass: 'bg-amber-400' },
-  hard: { label: 'Difícil', dotClass: 'bg-rose-400' },
 }
 
 const ROUND_OPTIONS = [3, 5, 6, 8, 10] as const
@@ -255,6 +251,9 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
   onStart,
 }) => {
   const dlgRef = useRef<HTMLDialogElement | null>(null)
+  const visionCardRef = useRef<HTMLDivElement | null>(null)
+  const visionFirstBtnRef = useRef<HTMLButtonElement | null>(null)
+  const visionErrorId = useId()
   const prefersReducedMotion = Boolean(useReducedMotion())
 
   const thematicChallenges = useMemo(
@@ -294,11 +293,16 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
   })
   const [roundCount, setRoundCount] = useState<number>(5)
   const [roundDurationSec, setRoundDurationSec] = useState<number>(55)
-  const [useInfinite, setUseInfinite] = useState<boolean>(defaultUseInfinite)
-  const [allowStreetWalk, setAllowStreetWalk] = useState<boolean>(true)
+  const [useInfinite, setUseInfinite] = useState<boolean | null>(null)
+  const [allowStreetWalk, setAllowStreetWalk] = useState<boolean>(false)
+  const [visionError, setVisionError] = useState<boolean>(false)
   const lightningDurationSec = normalizeGeoEventEffects(eventEffects).lightningDurationSec
-  const [powersEnabled, setPowersEnabled] = useState<boolean>(false)
-  const [eventsEnabled, setEventsEnabled] = useState<boolean>(false)
+  const [powersEnabled, setPowersEnabled] = useState<boolean>(
+    () => schoolPowersEnabled && schoolPowerPool.length > 0
+  )
+  const [eventsEnabled, setEventsEnabled] = useState<boolean>(
+    () => schoolEventsEnabled && schoolEventPool.length > 0
+  )
   const [diceSpinKey, setDiceSpinKey] = useState(0)
 
   const selectedMode: GeoModeDefinition = useMemo(() => {
@@ -326,8 +330,11 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
     setSearch('')
     setQuickFilter('all')
     setCategory('all')
-    setPowersEnabled(false)
-    setEventsEnabled(false)
+    setUseInfinite(null)
+    setAllowStreetWalk(false)
+    setVisionError(false)
+    setPowersEnabled(schoolPowersEnabled && schoolPowerPool.length > 0)
+    setEventsEnabled(schoolEventsEnabled && schoolEventPool.length > 0)
     const target =
       (initialChallengeId && thematicChallenges.find(c => c.id === initialChallengeId)) ||
       thematicChallenges[0]
@@ -335,11 +342,7 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
       setSelectedId(target.id)
       applyModeDefaults(target)
     }
-  }, [open, initialChallengeId, thematicChallenges, applyModeDefaults])
-
-  useEffect(() => {
-    setUseInfinite(defaultUseInfinite)
-  }, [defaultUseInfinite])
+  }, [open, initialChallengeId, thematicChallenges, applyModeDefaults, schoolPowersEnabled, schoolPowerPool.length, schoolEventsEnabled, schoolEventPool.length])
 
   useEffect(() => {
     if (!schoolPowersEnabled || schoolPowerPool.length === 0) {
@@ -449,12 +452,6 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
     const q = normalizeText(search)
     return thematicChallenges.filter(c => {
       if (category !== 'all' && c.challengeCategory !== category) return false
-      if (
-        (quickFilter === 'easy' || quickFilter === 'medium' || quickFilter === 'hard') &&
-        c.challengeDifficulty !== quickFilter
-      ) {
-        return false
-      }
       if (quickFilter === 'medaled') {
         const rec = normalizedSoloMedals[`challenge:${c.id}`]
         if (!rec || rec.medal === 'none') return false
@@ -474,15 +471,20 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
   const selectedRecord = normalizedSoloMedals[`challenge:${selectedMode.id}`]
   const selectedMedalMeta = selectedRecord ? getMedalMeta(selectedRecord.medal) : null
   const selectedNextMedal = getNextMedalInfo(selectedRecord?.bestPct || 0)
-  const selectedDiffMeta = DIFFICULTY_META[selectedMode.challengeDifficulty || 'medium']
   const selectedCatLabel = CATEGORY_LABEL_MAP[selectedMode.challengeCategory || 'natureza']
   const forcedEventDef = selectedMode.forcedEventId
     ? GEOGUESS_EVENTS[selectedMode.forcedEventId]
     : null
   const isLightningMode = selectedMode.forcedEventId === 'destino_relampago'
   const effectiveDuration = isLightningMode ? lightningDurationSec : roundDurationSec
+  const requiresVisionSelection = !selectedMode.useCuratedOnly && infiniteEnabled
+  const visionSelectionMissing = requiresVisionSelection && useInfinite === null
   const effectiveInfinite =
-    !selectedMode.useCuratedOnly && infiniteEnabled && useInfinite
+    !selectedMode.useCuratedOnly && infiniteEnabled && useInfinite === true
+
+  useEffect(() => {
+    if (!requiresVisionSelection) setVisionError(false)
+  }, [requiresVisionSelection])
   const powersAvailable = schoolPowersEnabled && schoolPowerPool.length > 0
   const eventsAvailable = schoolEventsEnabled && schoolEventPool.length > 0
   const effectivePowersOn = powersEnabled && powersAvailable
@@ -493,6 +495,9 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
   const handleSelectChallenge = (mode: GeoModeDefinition) => {
     playSfx.click()
     setSelectedId(mode.id)
+    setUseInfinite(null)
+    setAllowStreetWalk(false)
+    setVisionError(false)
     applyModeDefaults(mode)
   }
 
@@ -506,10 +511,25 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
     playSfx.click()
     setDiceSpinKey(k => k + 1)
     setSelectedId(picked.id)
+    setUseInfinite(null)
+    setAllowStreetWalk(false)
+    setVisionError(false)
     applyModeDefaults(picked)
   }
 
   const handleLaunch = (targetMode: GeoModeDefinition = selectedMode, isDailyDirect = false) => {
+    if (!isDailyDirect && !targetMode.useCuratedOnly && infiniteEnabled && useInfinite === null) {
+      playSfx.click()
+      setVisionError(true)
+      window.requestAnimationFrame(() => {
+        visionCardRef.current?.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'center',
+        })
+        visionFirstBtnRef.current?.focus({ preventScroll: true })
+      })
+      return
+    }
     const dlg = dlgRef.current
     if (dlg?.open) {
       dlg.removeAttribute('data-closing')
@@ -533,8 +553,8 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
       roundCount,
       roundDurationSec:
         targetMode.forcedEventId === 'destino_relampago' ? lightningDurationSec : roundDurationSec,
-      useInfiniteEngine: !targetMode.useCuratedOnly && infiniteEnabled && useInfinite,
-      allowStreetWalk: !targetMode.useCuratedOnly && infiniteEnabled && useInfinite ? allowStreetWalk : false,
+      useInfiniteEngine: !targetMode.useCuratedOnly && infiniteEnabled && useInfinite === true,
+      allowStreetWalk: !targetMode.useCuratedOnly && infiniteEnabled && useInfinite === true,
       powersEnabled: effectivePowersOn,
       eventsEnabled: effectiveEventsOn,
       allowedPowers: effectivePowersOn ? schoolPowerPool : [],
@@ -696,15 +716,6 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
                     <option value="medaled" className="bg-[#0f172a] text-slate-100">
                       Com medalha
                     </option>
-                    <option value="easy" className="bg-[#0f172a] text-slate-100">
-                      Fácil
-                    </option>
-                    <option value="medium" className="bg-[#0f172a] text-slate-100">
-                      Médio
-                    </option>
-                    <option value="hard" className="bg-[#0f172a] text-slate-100">
-                      Difícil
-                    </option>
                   </select>
                   <ChevronDown
                     size={14}
@@ -785,7 +796,6 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
                     const enabled = isStaff || allowedSet.has(m.id)
                     const rec = normalizedSoloMedals[`challenge:${m.id}`]
                     const medalMeta = rec ? getMedalMeta(rec.medal) : null
-                    const diffMeta = DIFFICULTY_META[m.challengeDifficulty || 'medium']
                     const bestPct = rec?.bestPct || 0
 
                     return (
@@ -849,12 +859,6 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
 
                         {/* Bottom row */}
                         <div className="flex items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
-                          <span
-                            aria-hidden="true"
-                            className={cn('w-1.5 h-1.5 rounded-full shrink-0', diffMeta.dotClass)}
-                          />
-                          <span>{diffMeta.label}</span>
-                          <span className="text-slate-600" aria-hidden="true">·</span>
                           <span>
                             {m.defaultRounds}r · {m.defaultDurationSec}s
                           </span>
@@ -901,14 +905,6 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400">
                       <span>{selectedCatLabel}</span>
-                      <span className="text-slate-600" aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1">
-                        <span
-                          aria-hidden="true"
-                          className={cn('w-1.5 h-1.5 rounded-full', selectedDiffMeta.dotClass)}
-                        />
-                        {selectedDiffMeta.label}
-                      </span>
                       {selectedMode.useCuratedOnly && (
                         <>
                           <span className="text-slate-600" aria-hidden="true">·</span>
@@ -1091,34 +1087,132 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
                   )}
                 </div>
 
+                {/* Modo de Visão */}
+                {!selectedMode.useCuratedOnly && (
+                  infiniteEnabled ? (
+                    <div
+                      ref={visionCardRef}
+                      className={cn(
+                        'rounded-xl border p-2.5 space-y-2 transition-colors',
+                        visionError
+                          ? 'bg-rose-950/20 border-rose-400/70 ring-2 ring-rose-400/25'
+                          : 'bg-white/[0.025] border-white/[0.07]'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Modo de Visão
+                        </span>
+                        {useInfinite === null ? (
+                          <span
+                            className={cn(
+                              'px-2 py-0.5 rounded-full border text-[9.5px] font-bold uppercase tracking-wide shrink-0',
+                              visionError
+                                ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                                : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                            )}
+                          >
+                            Obrigatório
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-400/35 text-emerald-200 text-[9.5px] font-bold uppercase tracking-wide shrink-0">
+                            <Check size={10} strokeWidth={3} aria-hidden="true" />
+                            <span>Selecionado</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        role="radiogroup"
+                        aria-label="Modo de visão do desafio"
+                        aria-required="true"
+                        aria-invalid={visionError ? 'true' : 'false'}
+                        aria-describedby={visionError ? visionErrorId : undefined}
+                        className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-950/70 border border-white/[0.08]"
+                      >
+                        <button
+                          ref={visionFirstBtnRef}
+                          type="button"
+                          role="radio"
+                          title="Andar 360°"
+                          aria-checked={useInfinite === true}
+                          onClick={() => {
+                            playSfx.click()
+                            setUseInfinite(true)
+                            setAllowStreetWalk(true)
+                            setVisionError(false)
+                          }}
+                          className={cn(
+                            'px-2 py-2 rounded-md border text-left flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300',
+                            useInfinite === true
+                              ? 'bg-cyan-500/20 border-cyan-400/60 text-white'
+                              : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                          )}
+                        >
+                          <Orbit
+                            size={15}
+                            className={useInfinite === true ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 leading-tight">
+                            <span className="block text-[11px] font-bold truncate">Andar 360°</span>
+                            <span className="block text-[9.5px] opacity-75 truncate">Ruas reais 360°</span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="radio"
+                          title="Sem Mover"
+                          aria-checked={useInfinite === false}
+                          onClick={() => {
+                            playSfx.click()
+                            setUseInfinite(false)
+                            setAllowStreetWalk(false)
+                            setVisionError(false)
+                          }}
+                          className={cn(
+                            'px-2 py-2 rounded-md border text-left flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300',
+                            useInfinite === false
+                              ? 'bg-amber-500/20 border-amber-400/60 text-amber-50'
+                              : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
+                          )}
+                        >
+                          <Eye
+                            size={15}
+                            className={useInfinite === false ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 leading-tight">
+                            <span className="block text-[11px] font-bold truncate">Sem Mover</span>
+                            <span className="block text-[9.5px] opacity-75 truncate">Imagens 2D c/ zoom</span>
+                          </span>
+                        </button>
+                      </div>
+
+                      {visionError && (
+                        <p
+                          id={visionErrorId}
+                          role="alert"
+                          className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5"
+                        >
+                          <AlertCircle size={13} className="shrink-0" aria-hidden="true" />
+                          <span>Selecione um modo de visão (Andar 360° ou Sem Mover) para continuar.</span>
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-white/[0.025] border border-white/[0.07] px-3 py-2 text-[11px] text-slate-300 flex items-center gap-2 leading-snug">
+                      <Eye size={14} className="text-amber-300 shrink-0" aria-hidden="true" />
+                      <span>
+                        Modo de Visão: <strong className="text-white">Sem Mover (2D)</strong> — 360° desativado pela coordenação escolar.
+                      </span>
+                    </div>
+                  )
+                )}
+
                 {/* Toggles */}
                 <div className="grid grid-cols-2 gap-1.5 md:block md:space-y-0 md:rounded-xl md:bg-white/[0.025] md:border md:border-white/[0.07] md:divide-y md:divide-white/[0.06] overflow-hidden">
-                  {!selectedMode.useCuratedOnly && (
-                    <CompactSwitchRow
-                      title="Street View 360°"
-                      description={
-                        infiniteEnabled
-                          ? 'Exploração panorâmica com fallback automático'
-                          : 'Desativado pela coordenação escolar'
-                      }
-                      checked={effectiveInfinite}
-                      disabled={!infiniteEnabled}
-                      onChange={setUseInfinite}
-                    />
-                  )}
-
-                  {!selectedMode.useCuratedOnly && effectiveInfinite && (
-                    <CompactSwitchRow
-                      title="Andar no 360°"
-                      description={
-                        allowStreetWalk
-                          ? 'Caminhada livre pelas ruas panorâmicas'
-                          : 'Modo Fixo (No Move) — apenas girar 360°'
-                      }
-                      checked={allowStreetWalk}
-                      onChange={setAllowStreetWalk}
-                    />
-                  )}
 
                   {powersAvailable && (
                   <CompactSwitchRow
@@ -1184,8 +1278,12 @@ export const GeoChallengesDialog: React.FC<GeoChallengesDialogProps> = ({
             <button
               type="button"
               disabled={!isSelectedEnabled || launching}
+              aria-disabled={visionSelectionMissing || undefined}
               onClick={() => handleLaunch(selectedMode, false)}
-              className="flex-1 sm:flex-initial h-9 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-amber-300 focus-visible:outline-offset-2"
+              className={cn(
+                'flex-1 sm:flex-initial h-9 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-amber-300 focus-visible:outline-offset-2',
+                visionSelectionMissing && 'opacity-75 hover:opacity-95'
+              )}
             >
               {launching ? (
                 <Loader2 size={15} className="animate-spin shrink-0" aria-hidden="true" />

@@ -53,13 +53,6 @@ export async function GET(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
   if (errorResponse || !actor) return errorResponse!
 
-  if (actor.isStaff) {
-    return NextResponse.json(
-      { error: 'Docentes e administradores não possuem perfil de jogador ou loja de avatares.' },
-      { status: 403 }
-    )
-  }
-
   try {
     const sb = getAdminClient()
     const [profile, cfg, , passiveData, snakeStats] = await Promise.all([
@@ -67,7 +60,9 @@ export async function GET(request: Request) {
       getImpactoPlayConfig(),
       ensurePlayAvatarCatalogSeeded(sb),
       getPlayerPassiveData(sb, actor.playerId),
-      getPlayerSnakeStats(sb, actor.playerId),
+      actor.isStaff
+        ? Promise.resolve({ wins: 0 })
+        : getPlayerSnakeStats(sb, actor.playerId),
     ])
 
     const [{ data: catalog }, { data: owned }] = await Promise.all([
@@ -109,8 +104,9 @@ export async function GET(request: Request) {
     return NextResponse.json({
       profile: {
         ...profile,
-        snake_wins: snakeStats.wins,
-        total_wins: getTotalCompetitiveWins(profile.duel_wins, snakeStats.wins),
+        ...(actor.isStaff ? { xp: 0, level: 1, streak: 0, duel_wins: 0, duels_played: 0 } : {}),
+        snake_wins: actor.isStaff ? 0 : snakeStats.wins,
+        total_wins: actor.isStaff ? 0 : getTotalCompetitiveWins(profile.duel_wins, snakeStats.wins),
         equipped_sticker_urls: effectiveEquippedStickers,
         equipped_passive_powers: effectiveEquippedPassives,
       },
@@ -126,7 +122,8 @@ export async function GET(request: Request) {
       maxEquippedStickers,
       isReadOnly: actor.isGuardianReadOnly,
       isMirrorSession: Boolean(actor.isMirrorSession),
-      shopEnabled: cfg.rules.avatarShopEnabled,
+      isStaffNoXp: actor.isStaff,
+      shopEnabled: actor.isStaff ? true : cfg.rules.avatarShopEnabled,
       shopPriceAdjustPct: cfg.shopPriceAdjustPct,
     })
   } catch (err: any) {
@@ -147,13 +144,6 @@ export async function POST(request: Request) {
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem comprar ou alterar o avatar do aluno.' }, { status: 403 })
-  }
-
-  if (actor.isStaff) {
-    return NextResponse.json(
-      { error: 'Docentes e administradores não possuem perfil de jogador ou avatar.' },
-      { status: 403 }
-    )
   }
 
   try {

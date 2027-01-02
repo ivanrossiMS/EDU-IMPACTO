@@ -300,6 +300,9 @@ export function getScopeKey(scope?: GeoScopeSelection | null, fallbackMode?: str
   if (scope?.type === 'challenge' && scope.value) {
     return `challenge:${scope.value}`
   }
+  if (scope?.type === 'famous') {
+    return 'famous'
+  }
   if (scope?.type === 'world') {
     return 'world'
   }
@@ -668,6 +671,21 @@ export function resolveGeoScopeConfig(
   scope?: GeoScopeSelection | null,
   fallbackMapScope: 'world' | 'brazil' = 'world'
 ): ResolvedGeoScopeConfig {
+  if (scope?.type === 'famous') {
+    return {
+      scopeKey: 'famous',
+      scopeLabel: scope.label || 'Lugares Famosos',
+      mapScope: 'world',
+      bounds: null,
+      bbox: null,
+      decayKm: 1950,
+      perfectKm: 25,
+      cityThresholdKm: 120,
+      countryThresholdKm: 520,
+      botMaxKmByDifficulty: { easy: 3600, medium: 1650, hard: 550 },
+    }
+  }
+
   if (scope?.type === 'brazil_region' && scope.value) {
     const reg = BRAZIL_REGIONS.find(r => r.id.toLowerCase() === scope.value.toLowerCase())
     if (reg) {

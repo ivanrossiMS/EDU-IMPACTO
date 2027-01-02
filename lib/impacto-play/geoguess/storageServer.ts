@@ -14,10 +14,16 @@ import {
   isValidCompletedGeoMatch,
 } from '@/lib/impacto-play/achievementsEngine'
 import { GEOGUESS_DESTINATIONS_SEED } from './destinationsSeed'
-import { warmGeoMediaUrl } from './mediaProxyCache'
+import { warmGeoMediaTiles, warmGeoMediaUrl } from './mediaProxyCache'
+import { isSafeGeoDestinationPhoto } from './photoQualityGuard'
 import {
+  enrichNoMove2dSpotsForScope,
+  fetchMapillaryStreetGraph,
+  fetchPanoramaxStreetGraph,
   generateInfiniteMatchDestinations,
   hashGeoSpotUrl,
+  parsePanoramaxItemIds,
+  tryEnrichFamousLandmarkWithGoogleSv2d,
   warmInfiniteCityFactsInBackground,
 } from './infiniteEngine'
 import {
@@ -57,11 +63,6 @@ import {
   computeTrafficDetectiveClue,
 } from './geoIntelMeta'
 import { resolveStudentSegment, turmaMatchesAllowed } from './scoring'
-import {
-  GEO_DIFFICULTY_META,
-  getGeoDifficultyRewardMultiplier,
-  normalizeGeoDifficulty,
-} from './difficultyEngine'
 import {
   bearingToCardinalPt,
   computeBearingDegrees,
@@ -677,6 +678,9 @@ export function sanitizeDestinationForClient(params: {
   const isContinentalExp = params.eventId === 'expedicao_continental'
   const hasTimedClues =
     params.eventId === 'sinal_intermitente' || params.eventId === 'chefao_geografico'
+  const isPanoClient = params.stepState
+    ? params.stepState.isPanorama360
+    : Boolean(params.destination.isPanorama360)
   return {
     roundIndex: params.roundIndex,
     mediaToken: createGeoMediaToken(
@@ -698,7 +702,8 @@ export function sanitizeDestinationForClient(params: {
     isMysteryZoom: Boolean(modeDef.isMysteryZoom),
     isHistoricalMode: useHistorical,
     isAerialMode: Boolean(modeDef.isAerialMode),
-    isPanorama360: params.stepState ? params.stepState.isPanorama360 : Boolean(params.destination.isPanorama360),
+    isPanorama360: isPanoClient,
+    fitMode: isPanoClient ? 'cover' : modeDef.isMysteryZoom || useHistorical ? 'cover' : 'contain',
     headingDeg: params.stepState ? params.stepState.headingDeg : (params.destination.headingDeg ?? null),
     sourceProvider: params.destination.sourceProvider || 'curated',
     hasPrevStep: Boolean(params.stepState ? params.stepState.prevUrl : params.destination.streetPrevUrl),
@@ -1275,11 +1280,27 @@ export async function saveGeoPassport(
     )
   }
 
-  await sb
+  const { data: profRoleRow } = await sb
     .from('play_profiles')
-    .update({ geo_explorer_xp: passport.geoXp, geo_explorer_title: rankTitle })
+    .select('role')
     .eq('player_id', playerId)
-    .then(() => undefined, () => undefined)
+    .maybeSingle()
+    .then((r: any) => r, () => ({ data: null }))
+  const isStaffProfile = Boolean(profRoleRow && profRoleRow.role !== 'student')
+
+  if (isStaffProfile) {
+    await sb
+      .from('play_profiles')
+      .update({ geo_explorer_xp: 0 })
+      .eq('player_id', playerId)
+      .then(() => undefined, () => undefined)
+  } else {
+    await sb
+      .from('play_profiles')
+      .update({ geo_explorer_xp: passport.geoXp, geo_explorer_title: rankTitle })
+      .eq('player_id', playerId)
+      .then(() => undefined, () => undefined)
+  }
 }
 
 export interface PlayerGeoStatsSnapshot {
@@ -2269,7 +2290,6 @@ export async function listVisibleGeoRooms(
         unlimitedRounds: Boolean(r.room_config?.unlimitedRounds),
         totalTimeSec: r.room_config?.totalTimeSec ?? null,
         noRoundTimer: Boolean(r.room_config?.noRoundTimer),
-        difficulty: normalizeGeoDifficulty(r.room_config?.difficulty, 'medium'),
         geoScopeLabel: scopeLabel,
         isInvited:
           r.room_config?.invitedPlayerId === actor.playerId ||
@@ -2362,7 +2382,6 @@ export async function createGeoRoom(params: {
   allowBots?: boolean
   botCount?: number
   botDifficulty?: GeoDifficulty
-  difficulty?: GeoDifficulty
   allowedContinents?: GeoContinent[]
   selectedDestinationIds?: string[]
   excludeDestinationIds?: string[]
@@ -2384,6 +2403,7 @@ export async function createGeoRoom(params: {
   teacherThemeLabel?: string | null
   autoStart?: boolean
   isLobbyRoom?: boolean
+  hostParticipates?: boolean
   useInfiniteEngine?: boolean
   allowStreetWalk?: boolean
   geoScope?: GeoScopeSelection | null
@@ -2396,6 +2416,11 @@ export async function createGeoRoom(params: {
   cfg?: ImpactoPlayConfig
 }): Promise<StoredGeoRoom> {
   const modeDef = GEOGUESS_MODES.find(m => m.id === params.mode) || GEOGUESS_MODES[0]
+  const isStaffHost = params.host.role !== 'student'
+  const hostParticipates =
+    typeof params.hostParticipates === 'boolean'
+      ? params.hostParticipates
+      : true
   const canTryInfiniteEarly =
     Boolean(params.useInfiniteEngine) &&
     params.mode !== 'desafio_diario' &&
@@ -2404,7 +2429,7 @@ export async function createGeoRoom(params: {
   const [cfg, allDests, passport, earlyUsageSummary] = await Promise.all([
     params.cfg ? Promise.resolve(params.cfg) : getImpactoPlayConfig(),
     loadAllGeoDestinations(params.sb),
-    params.host.role === 'student'
+    hostParticipates
       ? loadGeoPassport(params.sb, params.host.playerId)
       : Promise.resolve(createEmptyGeoPassport()),
     canTryInfiniteEarly ? getGeoApiUsageSummary(params.sb) : Promise.resolve(null),
@@ -2530,8 +2555,10 @@ export async function createGeoRoom(params: {
         ? Math.min(20, Math.max(15, Number(params.roundDurationSec || 20)))
         : Math.max(15, Math.min(120, Number(params.roundDurationSec || modeDef.defaultDurationSec)))
 
+  const isFamousScope = effectiveScope?.type === 'famous'
   const canUseInfinite =
     !isDaily &&
+    !isFamousScope &&
     Boolean(params.useInfiniteEngine) &&
     cfg.rules.geoguessInfiniteModeEnabled !== false &&
     !modeDef.useCuratedOnly &&
@@ -2541,15 +2568,15 @@ export async function createGeoRoom(params: {
   const stepStates: NonNullable<GeoRoomConfig['stepStates']> = {}
   let selectedRounds: Array<{ destination: GeoDestination; eventId: GeoEventId | null }>
 
-  const effectiveDifficulty: GeoDifficulty =
-    modeDef.requiredDifficulty || normalizeGeoDifficulty(params.difficulty, 'medium')
   const combinedHistory = getCombinedRecentGeoHistory(params.host.playerId, passport.stats)
   if (canUseInfinite) {
     const usageSummary = earlyUsageSummary || (await getGeoApiUsageSummary(params.sb))
     const targetBrCanon = targetBrazilRegion ? resolveBrazilRegion(targetBrazilRegion) : null
-    const approvedPool = allDests.filter(
+    const rawApprovedPool = allDests.filter(
       d => d.isActive !== false && (d.approvalStatus || 'approved') === 'approved'
     )
+    const safeApprovedPool = rawApprovedPool.filter(d => isSafeGeoDestinationPhoto(d))
+    const approvedPool = safeApprovedPool.length > 0 ? safeApprovedPool : rawApprovedPool
     const fallbackPool = targetBrazilRegion
       ? approvedPool.filter(d => {
           if (d.countryCode.toUpperCase() !== 'BR') return false
@@ -2576,8 +2603,7 @@ export async function createGeoRoom(params: {
       recentUrlHashes: combinedHistory.urlHashes,
       recentCollectionIds: combinedHistory.collections,
       recentCountryCodes: combinedHistory.countries,
-      difficulty: effectiveDifficulty,
-      roundOffset: 0,
+      allowStreetWalk: params.allowStreetWalk !== false,
       fastTimeoutMs: isGlobalRace ? 3400 : 3800,
       providerPref: cfg.rules.geoguessStreetViewProvider || 'auto_free',
       googleMonthlyCap: cfg.rules.geoguessGoogleMonthlyCap ?? 4500,
@@ -2615,9 +2641,9 @@ export async function createGeoRoom(params: {
     }
     recordDealtHistoryForPlayer(
       params.sb,
-      params.host.role === 'student' ? params.host.playerId : null,
+      hostParticipates ? params.host.playerId : null,
       selectedRounds.map(s => s.destination),
-      { persistAsync: params.host.role === 'student' }
+      { persistAsync: hostParticipates }
     )
     warmInfiniteCityFactsInBackground(
       params.sb,
@@ -2637,15 +2663,104 @@ export async function createGeoRoom(params: {
       discoveredIds: passport.discoveredDestinations,
       recentIds: combinedHistory.ids,
       recentCountryCodes: combinedHistory.countries,
-      difficulty: effectiveDifficulty,
-      roundOffset: 0,
       eventsEnabled: effectiveEventsEnabled,
       allowedEvents: params.allowedEvents,
       schoolAllowedEvents: effectiveSchoolAllowedEvents,
       eventEffects: effectiveEventEffects,
       isUnlimitedMode: unlimitedRounds,
+      isFamousMode: isFamousScope,
       seed,
     })
+
+    const providerPref = cfg.rules.geoguessStreetViewProvider || 'auto_free'
+    const googleCap = cfg.rules.geoguessGoogleMonthlyCap ?? 4500
+    const needsGoogleCheck =
+      providerPref === 'google_capped' && Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim())
+    const shouldEnrichCountry2d = Boolean(
+      !isDaily &&
+        !isFamousScope &&
+        targetCountryCode &&
+        resolvedScope.bbox &&
+        (selectedRounds.length < roundCount ||
+          selectedRounds.some(r => r.destination.countryCode.toUpperCase() !== targetCountryCode))
+    )
+
+    if (isFamousScope && needsGoogleCheck) {
+      const usageSummary = earlyUsageSummary || (await getGeoApiUsageSummary(params.sb))
+      let remainingGoogleBudget = Math.max(0, googleCap - Number(usageSummary.googleMonthCalls || 0))
+      if (remainingGoogleBudget > 0) {
+        const usageDeltas: Record<string, number> = {}
+        const enriched = await Promise.all(
+          selectedRounds.map(async (item, idx) => {
+            if (idx >= remainingGoogleBudget) return item
+            const upgraded = await tryEnrichFamousLandmarkWithGoogleSv2d(item.destination, {
+              providerPref,
+              remainingGoogleBudget: remainingGoogleBudget - idx,
+              onUsage: metric => {
+                usageDeltas[metric] = (usageDeltas[metric] || 0) + 1
+              },
+            })
+            if (!upgraded) return item
+            return { ...item, destination: upgraded }
+          })
+        )
+        selectedRounds = enriched.map(item => {
+          if (item.destination.id.startsWith('inf_')) {
+            dynamicDestinations[item.destination.id] = item.destination
+          }
+          return item
+        })
+        for (const [m, count] of Object.entries(usageDeltas)) {
+          void recordGeoApiUsage(m as any, count)
+        }
+      }
+    } else if (shouldEnrichCountry2d && targetCountryCode && resolvedScope.bbox) {
+      const exactMatches = selectedRounds.filter(
+        r => r.destination.countryCode.toUpperCase() === targetCountryCode
+      )
+      const missingCount = Math.max(0, roundCount - exactMatches.length)
+      if (missingCount > 0) {
+        const usageSummary = needsGoogleCheck
+          ? earlyUsageSummary || (await getGeoApiUsageSummary(params.sb))
+          : null
+        const remainingGoogleBudget = usageSummary
+          ? Math.max(0, googleCap - Number(usageSummary.googleMonthCalls || 0))
+          : 0
+        const existingUrls = new Set(exactMatches.map(r => r.destination.imageUrl))
+        const firstMatch = exactMatches[0]?.destination
+        const usageDeltas: Record<string, number> = {}
+        const extra = await enrichNoMove2dSpotsForScope({
+          count: missingCount,
+          targetCountryCode,
+          countryBbox: resolvedScope.bbox,
+          countryName: firstMatch?.country || resolvedScope.scopeLabel || targetCountryCode,
+          continent: firstMatch?.continent || 'Europa',
+          seed: `${seed}:nm2d`,
+          existingUrls,
+          providerPref,
+          remainingGoogleBudget,
+          onUsage: metric => {
+            usageDeltas[metric] = (usageDeltas[metric] || 0) + 1
+          },
+        })
+        if (extra.destinations.length > 0) {
+          const merged = [
+            ...exactMatches,
+            ...extra.destinations.map(d => ({ destination: d, eventId: null as GeoEventId | null })),
+          ].slice(0, roundCount)
+          merged.forEach(item => {
+            if (item.destination.id.startsWith('inf_')) {
+              dynamicDestinations[item.destination.id] = item.destination
+            }
+          })
+          selectedRounds = merged
+        }
+        for (const [m, count] of Object.entries(usageDeltas)) {
+          void recordGeoApiUsage(m as any, count)
+        }
+      }
+    }
+
     if (params.mode !== 'desafio_diario') {
       recordDealtHistoryForPlayer(
         params.sb,
@@ -2693,12 +2808,12 @@ export async function createGeoRoom(params: {
   const participants: GeoRoomParticipantState[] = []
   const hostUsesTeam = roomUsesTeams(params.mode, teamFormat)
 
-  if (params.host.role === 'student') {
+  if (hostParticipates) {
     participants.push({
       playerId: params.host.playerId,
       playerName: params.host.displayName,
-      turma: params.host.turma || '',
-      serie: params.host.serie || '',
+      turma: isStaffHost ? '' : params.host.turma || '',
+      serie: isStaffHost ? '' : params.host.serie || '',
       team: hostUsesTeam ? (params.hostPreferredTeam || 'Equipe Azul') : null,
       avatarUrl: params.host.avatarUrl || '/play/avatars/default-impacto.png',
       markerId: params.host.geoCosmetics?.markerId || 'marker_pin_cyan',
@@ -2802,7 +2917,6 @@ export async function createGeoRoom(params: {
       eventEffects: effectiveEventEffects,
       botCount: 0,
       botDifficulty: params.botDifficulty || 'medium',
-      difficulty: effectiveDifficulty,
       dailyDateKey: dailyKey,
       teacherThemeLabel: params.teacherThemeLabel || null,
       useInfiniteEngine: canUseInfinite,
@@ -2866,6 +2980,7 @@ export async function addOrRefreshGeoRoomParticipant(params: {
   cfg?: ImpactoPlayConfig
   preferredTeam?: 'Equipe Azul' | 'Equipe Âmbar' | null
   skipScheduleChecks?: boolean
+  asSpectator?: boolean
   profileLoader?: (actor: any) => Promise<{
     profile: any
     cosmetics: GeoCosmeticsSelection
@@ -2918,8 +3033,18 @@ export async function addOrRefreshGeoRoomParticipant(params: {
   }
 
   const isReadOnlyViewer = Boolean(actor.isGuardianReadOnly || actor.isMirrorSession)
-  if (!actor.isStaff && !isReadOnlyViewer && !alreadyIn) {
+  const wantSpectator = Boolean(actor.isStaff && params.asSpectator)
+  if (!isReadOnlyViewer && !alreadyIn && !wantSpectator) {
     if (room.status !== 'waiting') {
+      // Colaborador tentando abrir uma sala já em andamento entra como espectador docente sem erro 409
+      if (actor.isStaff) {
+        return {
+          ok: true,
+          shouldSave,
+          joinedAsNewParticipant: false,
+          leftMatchSpectating: false,
+        }
+      }
       return {
         ok: false,
         status: 409,
@@ -2927,7 +3052,7 @@ export async function addOrRefreshGeoRoomParticipant(params: {
       }
     }
 
-    if (!params.skipScheduleChecks) {
+    if (!params.skipScheduleChecks && !actor.isStaff) {
       const cfg = params.cfg || (await getImpactoPlayConfig())
       if (!cfg.rules.geoguessEnabled) {
         return {
@@ -3036,8 +3161,8 @@ export async function addOrRefreshGeoRoomParticipant(params: {
     participants.push({
       playerId: actor.playerId,
       playerName: actor.displayName,
-      turma: actor.turma || '',
-      serie: actor.serie || '',
+      turma: actor.isStaff ? '' : actor.turma || '',
+      serie: actor.isStaff ? '' : actor.serie || '',
       team: assignedTeam,
       avatarUrl: profile?.selected_avatar_url || '/play/avatars/default-impacto.png',
       markerId: cosmetics.markerId,
@@ -3473,7 +3598,6 @@ export async function resolveOrCreateGeoRematchRoom(params: {
       schoolAllowedEvents: cfg.rules.geoguessEventsEnabled ? schoolAllowedEvents : [],
       eventEffects: oldRoom.room_config?.eventEffects ?? cfg.rules.geoguessEventEffects,
       teacherThemeLabel: oldRoom.room_config?.teacherThemeLabel || null,
-      difficulty: normalizeGeoDifficulty(oldRoom.room_config?.difficulty, 'medium'),
       autoStart: false,
       isLobbyRoom: true,
       useInfiniteEngine:
@@ -3591,9 +3715,11 @@ export async function ensureUnlimitedRoundsBuffer(
       const cfg = cfgBuf
       const usageSummary = await getGeoApiUsageSummary(sb)
       const targetBrCanon = targetBrazilRegion ? resolveBrazilRegion(targetBrazilRegion) : null
-      const approvedPool = allDests.filter(
+      const rawApprovedPool = allDests.filter(
         d => d.isActive !== false && (d.approvalStatus || 'approved') === 'approved'
       )
+      const safeApprovedPool = rawApprovedPool.filter(d => isSafeGeoDestinationPhoto(d))
+      const approvedPool = safeApprovedPool.length > 0 ? safeApprovedPool : rawApprovedPool
       const fallbackPool = targetBrazilRegion
         ? approvedPool.filter(d => {
             if (d.countryCode.toUpperCase() !== 'BR') return false
@@ -3620,8 +3746,7 @@ export async function ensureUnlimitedRoundsBuffer(
         recentUrlHashes: combinedBufUrls,
         recentCollectionIds: combinedBufCols,
         recentCountryCodes: hostHistory.countries,
-        difficulty: normalizeGeoDifficulty(room.room_config?.difficulty, 'medium'),
-        roundOffset: room.rounds_payload.length,
+        allowStreetWalk: room.room_config?.allowStreetWalk !== false,
         fastTimeoutMs: 2200,
         providerPref: cfg.rules.geoguessStreetViewProvider || 'auto_free',
         googleMonthlyCap: cfg.rules.geoguessGoogleMonthlyCap ?? 4500,
@@ -3651,8 +3776,6 @@ export async function ensureUnlimitedRoundsBuffer(
       excludeDestinationIds: existingIds,
       recentIds: hostHistory.ids,
       recentCountryCodes: hostHistory.countries,
-      difficulty: normalizeGeoDifficulty(room.room_config?.difficulty, 'medium'),
-      roundOffset: room.rounds_payload.length,
       eventsEnabled: !isGlobalRace && room.room_config?.eventsEnabled === true,
       allowedEvents: room.room_config?.allowedEvents,
       schoolAllowedEvents: schoolEvsBuf,
@@ -4611,11 +4734,6 @@ export async function sanitizeRoomForClient(
       : [],
     invitedPlayerId: room.room_config?.invitedPlayerId || null,
     invitedPlayerName: room.room_config?.invitedPlayerName || null,
-    difficulty: room.room_config?.difficulty || modeDef.requiredDifficulty || 'medium',
-    difficultyMeta:
-      GEO_DIFFICULTY_META[
-        normalizeGeoDifficulty(room.room_config?.difficulty || modeDef.requiredDifficulty, 'medium')
-      ],
     rematchRoom,
     isRematch: Boolean(room.room_config?.rematchSourceRoomId),
     rematchCount: Number(room.room_config?.rematchCount || 0),
@@ -4674,6 +4792,14 @@ export async function sanitizeRoomForClient(
               (nextRaceDest.tileTemplate && nextRaceDest.tileCols && nextRaceDest.tileRows)
           )
         : false,
+    nextRoundTileGrid:
+      isGlobalRace &&
+      room.status === 'playing' &&
+      nextRaceDest?.tileTemplate &&
+      nextRaceDest.tileCols &&
+      nextRaceDest.tileRows
+        ? { cols: nextRaceDest.tileCols, rows: nextRaceDest.tileRows }
+        : null,
     liveRaceBoard,
     botCount,
     botDifficulty: room.bot_difficulty || 'medium',
@@ -5377,15 +5503,20 @@ export async function finalizeGeoMatchForPlayer(params: {
     matchMoments.add('GLOBAL_DOMINATION')
   }
 
-  const [cfg, passport, allDests, prevStats] = await Promise.all([
+  const [cfg, passport, allDests, prevStats, profileRoleRow] = await Promise.all([
     getImpactoPlayConfig({ bypassCache: true }),
     loadGeoPassport(sb, playerId),
     loadAllGeoDestinations(sb),
     getPlayerGeoStats(sb, playerId),
+    sb
+      .from('play_profiles')
+      .select('role')
+      .eq('player_id', playerId)
+      .maybeSingle()
+      .then((r: any) => r?.data || null, () => null),
   ])
+  const isStaffNoXp = Boolean(profileRoleRow && profileRoleRow.role !== 'student')
   const mult = getEffectiveRewardMultipliers(cfg, 'geoguess')
-  const matchDifficulty = normalizeGeoDifficulty(room.room_config?.difficulty, 'medium')
-  const diffMult = getGeoDifficultyRewardMultiplier(matchDifficulty)
   const careerCfg = cfg.rules.geoguessCareer
   const matchPreview = {
     mode: room.mode,
@@ -5403,22 +5534,13 @@ export async function finalizeGeoMatchForPlayer(params: {
   const rawCoins = isValidGeoMatch
     ? Math.min(95, Math.round(8 + me.totalScore / 540 + countriesHit * 4 + perfectGuesses * 8 + (isQualifiedWin ? 18 : 0)))
     : Math.min(5, Math.round(me.totalScore / 500))
-  const xpAwarded = applyRewardMultiplier(
-    rawXp,
-    mult.xpMultiplier * (isValidGeoMatch ? diffMult.xpMultiplier : 1)
-  )
-  const coinsAwarded = applyRewardMultiplier(
-    rawCoins,
-    mult.coinsMultiplier * (isValidGeoMatch ? diffMult.coinsMultiplier : 1)
-  )
+  const xpAwarded = isStaffNoXp ? 0 : applyRewardMultiplier(rawXp, mult.xpMultiplier)
+  const coinsAwarded = applyRewardMultiplier(rawCoins, mult.coinsMultiplier)
   const geoXpGainFactor = Math.max(0.1, (100 + Number(careerCfg?.geoXpGainAdjustPct || 0)) / 100)
   const baseGeoXp = isValidGeoMatch
     ? Math.round(35 + me.totalScore / 135 + perfectGuesses * 20 + (isQualifiedWin ? 30 : 0))
     : 0
-  const geoXpAwarded = Math.max(
-    0,
-    Math.round(baseGeoXp * geoXpGainFactor * (isValidGeoMatch ? diffMult.xpMultiplier : 1))
-  )
+  const geoXpAwarded = isStaffNoXp ? 0 : Math.max(0, Math.round(baseGeoXp * geoXpGainFactor))
 
   // Capture career progress BEFORE updating passport
   const prevCareer = evaluateGeoCareerProgress(passport, careerCfg)
@@ -5509,7 +5631,7 @@ export async function finalizeGeoMatchForPlayer(params: {
     }
   }
 
-  passport.geoXp += geoXpAwarded
+  passport.geoXp = isStaffNoXp ? 0 : passport.geoXp + geoXpAwarded
   passport.discoveredDestinations = Array.from(discoveredSet)
   passport.discoveredCountries = Array.from(countryMap.values())
   passport.discoveredMonuments = Array.from(monumentMap.values())
@@ -5601,7 +5723,7 @@ export async function finalizeGeoMatchForPlayer(params: {
   let rankBonusXp = 0
   let rankBonusCoins = 0
   let newlyReachedRankLevel: number | null = null
-  if (nextCareer.rank.level > prevRankLevel) {
+  if (!isStaffNoXp && nextCareer.rank.level > prevRankLevel) {
     newlyReachedRankLevel = nextCareer.rank.level
     if (careerCfg?.rankUpRewardsEnabled !== false) {
       for (const r of nextCareer.ranks) {
@@ -5715,9 +5837,13 @@ export async function finalizeGeoMatchForPlayer(params: {
     updated_at: new Date().toISOString(),
   }
 
-  const { error: gsErr } = await sb.from('play_player_game_stats').upsert(nextStats, { onConflict: 'player_id,game_id' })
+  let gsErr: any = null
+  if (!isStaffNoXp) {
+    const res = await sb.from('play_player_game_stats').upsert(nextStats, { onConflict: 'player_id,game_id' })
+    gsErr = res?.error || null
+  }
 
-  if (mpErr || gsErr) {
+  if (!isStaffNoXp && (mpErr || gsErr)) {
     try {
       const { data: existing } = await sb
         .from('configuracoes')
@@ -5739,8 +5865,8 @@ export async function finalizeGeoMatchForPlayer(params: {
     } catch {}
   }
 
-  // Update GeoGuess missions cleanly
-  try {
+  // Update GeoGuess missions cleanly (skipped completely in collaborator mode)
+  if (!isStaffNoXp) try {
     const missionsCatalog = await getCachedMissionsCatalog(sb)
     const activeIds = getActiveMissionIdSetForPeriod(missionsCatalog || [])
     const missionDiffPct = Number(cfg.rules.missionDifficultyAdjustPct || 0)
@@ -5810,9 +5936,9 @@ export async function finalizeGeoMatchForPlayer(params: {
   } catch {}
 
   const progressRes = await awardPlayProgress(playerId, {
-    xpToAdd: xpAwarded + rankBonusXp,
+    xpToAdd: isStaffNoXp ? 0 : xpAwarded + rankBonusXp,
     coinsToAdd: coinsAwarded + rankBonusCoins,
-    applyStreakBonus: isValidGeoMatch,
+    applyStreakBonus: !isStaffNoXp && isValidGeoMatch,
   })
 
   const effectiveSoloCrate = isSolo || participants.length <= 1
@@ -5978,8 +6104,7 @@ export async function finalizeGeoMatchForPlayer(params: {
     xpAwarded,
     coinsAwarded,
     geoXpAwarded,
-    difficulty: matchDifficulty,
-    difficultyXpMultiplier: diffMult.xpMultiplier,
+    isStaffNoXp,
     geoRankUp: geoRankUpPayload,
     newlyDiscoveredCountries,
     newContinentsCompleted,
@@ -6071,8 +6196,7 @@ export async function finalizeGeoMatchForPlayer(params: {
     xpAwarded,
     coinsAwarded,
     geoXpAwarded,
-    difficulty: matchDifficulty,
-    difficultyXpMultiplier: diffMult.xpMultiplier,
+    isStaffNoXp,
     geoRankUp: geoRankUpPayload,
     newlyDiscoveredCountries,
     newContinentsCompleted,
@@ -6320,6 +6444,7 @@ export async function buildGeoMatchSummaryReadOnly(params: {
     xpAwarded: Number(receipt?.xpAwarded || 0),
     coinsAwarded: Number(receipt?.coinsAwarded || 0),
     geoXpAwarded: Number(receipt?.geoXpAwarded || 0),
+    isStaffNoXp: Boolean(receipt?.isStaffNoXp),
     geoRankUp: receipt?.geoRankUp || null,
     newlyDiscoveredCountries: Number(receipt?.newlyDiscoveredCountries || 0),
     newContinentsCompleted: Array.isArray(receipt?.newContinentsCompleted) ? receipt.newContinentsCompleted : [],
@@ -7157,6 +7282,72 @@ export async function getGeoInfiniteProviderStatus(sb: any, cfg: any) {
     hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
     googleMonthCalls: usage.googleMonthCalls || 0,
     googleMonthlyCap: Number(cfg?.rules?.geoguessGoogleMonthlyCap ?? 4500),
+  }
+}
+
+export async function prewarmInitialRoundResources(sb: any, room: StoredGeoRoom): Promise<void> {
+  try {
+    const r0 = room.rounds_payload?.[0]
+    const r1 = room.rounds_payload?.[1]
+    if (r0) {
+      const d0 = await resolveRoomDestination(sb, room, r0.destinationId).catch(() => null)
+      if (d0) {
+        warmGeoMediaTiles(d0, 6)
+      }
+    }
+    if (r1) {
+      const d1 = await resolveRoomDestination(sb, room, r1.destinationId).catch(() => null)
+      if (d1) {
+        warmGeoMediaTiles(d1, 4)
+      }
+    }
+    if (
+      r0 &&
+      room.room_config?.useInfiniteEngine &&
+      room.room_config?.allowStreetWalk !== false
+    ) {
+      const destId = r0.destinationId
+      const dyn = room.room_config?.dynamicDestinations?.[destId]
+      const existingGraph = room.room_config?.streetGraphs?.[destId]
+      if (dyn?.isPanorama360 && (!existingGraph || Object.keys(existingGraph.nodes || {}).length <= 1)) {
+        const parsedItem = parsePanoramaxItemIds(dyn.panoramaxItemUrl)
+        const anchor = {
+          nodeId: 'n0',
+          lat: dyn.lat,
+          lng: dyn.lng,
+          imageUrl: dyn.imageUrl,
+          imageHdUrl: dyn.imageHdUrl || null,
+          tileTemplate: dyn.tileTemplate || null,
+          tileCols: dyn.tileCols ?? null,
+          tileRows: dyn.tileRows ?? null,
+          headingDeg: dyn.headingDeg ?? 0,
+          stacId: parsedItem?.itemId,
+          collectionId: parsedItem?.collectionId,
+          prevUrl: dyn.streetPrevUrl || null,
+          nextUrl: dyn.streetNextUrl || null,
+        }
+        const provider: 'panoramax' | 'mapillary' =
+          dyn.sourceProvider === 'mapillary' ? 'mapillary' : 'panoramax'
+        const built =
+          provider === 'mapillary'
+            ? await fetchMapillaryStreetGraph({ anchor, maxTotalNodes: 160, maxAddedNodes: 48 })
+            : await fetchPanoramaxStreetGraph({ anchor, maxTotalNodes: 160, maxAddedNodes: 48 })
+        if (Object.keys(built.nodes || {}).length > 1) {
+          cacheStreetGraphMedia(room.id, destId, built)
+          await withRoomLock(room.id, async () => {
+            const fresh = await loadGeoRoom(sb, room.id)
+            if (!fresh) return
+            fresh.room_config.streetGraphs = fresh.room_config.streetGraphs || {}
+            if (!fresh.room_config.streetGraphs[destId]) {
+              fresh.room_config.streetGraphs[destId] = built
+              await saveGeoRoom(sb, fresh)
+            }
+          })
+        }
+      }
+    }
+  } catch {
+    // Non-blocking background prewarm
   }
 }
 

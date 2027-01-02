@@ -12,6 +12,7 @@ import {
   type SnakeGameMode,
   type SnakeLobbyState,
   type SnakeMovementSpeedConfig,
+  type SnakeMusicTrackId,
   type SnakeTeamColor,
 } from '@/lib/impacto-play/snake/types'
 import type { PassivePowerId } from '@/lib/impacto-play/passivePowers'
@@ -25,6 +26,7 @@ function SnakeMatchInner() {
   const matchId = decodeURIComponent(String(params?.matchId || 'arena'))
   const modeParam = (searchParams?.get('mode') || 'arena_global') as SnakeGameMode
   const tokenParam = searchParams?.get('token') || null
+  const spectateParam = searchParams?.get('spectate') === '1'
 
   const [readyData, setReadyData] = useState<{
     room: any
@@ -41,6 +43,8 @@ function SnakeMatchInner() {
       powerEffects?: Partial<import('@/lib/impacto-play/snake/snakeArenaConfig').SnakePowerEffectsConfig>
       arenaElements?: Partial<import('@/lib/impacto-play/snake/snakeArenaConfig').SnakeArenaElementsConfig>
       specialEvents?: Partial<import('@/lib/impacto-play/snake/snakeArenaConfig').SnakeSpecialEventsConfig>
+      musicEnabled?: boolean
+      musicTrack?: SnakeMusicTrackId
     } | null
     player: {
       playerId: string
@@ -55,6 +59,7 @@ function SnakeMatchInner() {
       stickerUrls?: string[]
       passivePowers?: PassivePowerId[]
       isStaffSpectator?: boolean
+      isStaffPlayer?: boolean
       isGuardianReadOnly?: boolean
     }
   } | null>(null)
@@ -81,7 +86,7 @@ function SnakeMatchInner() {
 
     const boot = async () => {
       try {
-        if (matchId !== 'arena' && !matchId.endsWith('-arena')) {
+        if (!spectateParam && matchId !== 'arena' && !matchId.endsWith('-arena')) {
           try {
             const rawCached = sessionStorage.getItem(`impacto_snake_preboot_${matchId}`)
             if (rawCached) {
@@ -122,8 +127,8 @@ function SnakeMatchInner() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(
             matchId === 'arena' || matchId.endsWith('-arena')
-              ? { mode: modeParam, quickMatch: true }
-              : { roomId: matchId, mode: modeParam }
+              ? { mode: modeParam, quickMatch: true, asSpectator: spectateParam }
+              : { roomId: matchId, mode: modeParam, asSpectator: spectateParam }
           ),
         })
         const json = await joinRes.json().catch(() => ({}))
@@ -162,7 +167,7 @@ function SnakeMatchInner() {
     return () => {
       cancelled = true
     }
-  }, [matchId, modeParam])
+  }, [matchId, modeParam, spectateParam])
 
   if (errorMsg) {
     return (

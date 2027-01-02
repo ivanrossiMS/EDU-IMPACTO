@@ -110,7 +110,7 @@ export async function POST(request: Request) {
       })
     }
 
-    if (actor.isStaff) {
+    if (actor.isStaff && body?.asSpectator === true) {
       const pCfg = await loadMatchPowerConfig(sb, room, room.mode)
       return NextResponse.json({
         room: sanitizeRoomForClient({ ...room, powers_enabled: pCfg.powersEnabled, allowed_powers: pCfg.allowedPowers }),
@@ -208,6 +208,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       room: sanitizeRoomForClient({ ...finalRoom, powers_enabled: pCfg.powersEnabled, allowed_powers: pCfg.allowedPowers }),
       player: insertedPlayer,
+      isStaffPlayer: Boolean(actor.isStaff),
     })
   } catch (err: any) {
     console.error('[impacto-play/rooms/join]', err)

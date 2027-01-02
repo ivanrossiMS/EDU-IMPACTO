@@ -331,8 +331,8 @@ const VERIFIED_WIKIMEDIA_MEDIA: Record<string, VerifiedMediaEntry> = {
   "ec_galapagos": {
     "lat": -0.5,
     "lng": -90.5,
-    "imageUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/64/Lobo_marino_%28Zalophus_californianus_wollebaeki%29%2C_Punta_Pitt%2C_isla_de_San_Crist%C3%B3bal%2C_islas_Gal%C3%A1pagos%2C_Ecuador%2C_2015-07-24%2C_DD_11.JPG/1280px-Lobo_marino_%28Zalophus_californianus_wollebaeki%29%2C_Punta_Pitt%2C_isla_de_San_Crist%C3%B3bal%2C_islas_Gal%C3%A1pagos%2C_Ecuador%2C_2015-07-24%2C_DD_11.JPG",
-    "imageSecondaryUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0e/Gal%C3%A1pagos_Inseln%2C_Ecuador_%2813899318252%29.jpg/1280px-Gal%C3%A1pagos_Inseln%2C_Ecuador_%2813899318252%29.jpg",
+    "imageUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0e/Gal%C3%A1pagos_Inseln%2C_Ecuador_%2813899318252%29.jpg/1280px-Gal%C3%A1pagos_Inseln%2C_Ecuador_%2813899318252%29.jpg",
+    "imageSecondaryUrl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/Final_land_excursion_to_Isla_Bartomome_and_the_lava_beds_on_the_E_coast_of_Isla_San_Salvadore_-_iconic_Pinnacle_rock_on_Isla_Bartolome_-_loading_up_to_return_to_Isla_Bartomolme_%2816691243795%29.jpg/1280px-thumbnail.jpg",
     "imageHistoricalUrl": null,
     "imageAttribution": "Wikipedia / Wikimedia Commons",
     "imageLicense": "CC / Public Domain",

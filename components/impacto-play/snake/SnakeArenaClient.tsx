@@ -14,6 +14,7 @@ import {
   Crown,
   Eye,
   LogOut,
+  Music,
   Swords,
   User,
   Volume2,
@@ -32,11 +33,13 @@ import {
   SNAKE_SKINS,
   SNAKE_TEAM_META,
   normalizeSnakeBotDifficulty,
+  normalizeSnakeMusicTrackId,
   type SnakeArenaWeatherId,
   type SnakeCosmeticsSelection,
   type SnakeGameMode,
   type SnakeMatchResultSummary,
   type SnakeMovementSpeedConfig,
+  type SnakeMusicTrackId,
   type SnakePowerId,
   type SnakeRoomConfig,
   type SnakeSkillComboId,
@@ -155,6 +158,17 @@ import {
 } from '@/lib/impacto-play/snake/touchSteer'
 import { SnakeRealtimeBridge, type SnakeRemoteStatePacket } from '@/lib/impacto-play/snake/realtime'
 import { snakeSfx } from '@/lib/impacto-play/snake/soundEffects'
+import {
+  duckSnakeMusicBriefly,
+  isSnakeMusicMuted,
+  resolveSnakeMusicIntensity,
+  setSnakeMusicDucked,
+  setSnakeMusicIntensity,
+  setSnakeMusicMuted,
+  startSnakeMusic,
+  stopSnakeMusic,
+  unlockSnakeMusicAudio,
+} from '@/lib/impacto-play/snake/musicEngine'
 import { isPlayMuted, setPlayMuted } from '@/lib/impacto-play/soundEffects'
 import { apiFetch } from '@/lib/api/apiClient'
 import { usePlayContextParams } from '@/lib/impacto-play/guardianModeClient'
@@ -248,6 +262,7 @@ interface SnakeArenaClientProps {
     stickerUrls?: string[]
     passivePowers?: PassivePowerId[]
     isStaffSpectator?: boolean
+    isStaffPlayer?: boolean
     isGuardianReadOnly?: boolean
   }
   cosmetics: SnakeCosmeticsSelection
@@ -261,6 +276,8 @@ interface SnakeArenaClientProps {
     powerEffects?: Partial<SnakePowerEffectsConfig>
     arenaElements?: Partial<SnakeArenaElementsConfig>
     specialEvents?: Partial<SnakeSpecialEventsConfig>
+    musicEnabled?: boolean
+    musicTrack?: SnakeMusicTrackId
   }
   lobbyHref?: string
 }
@@ -438,7 +455,14 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     [allowedPowers]
   )
 
+  const snakeMusicEnabled = runtimeRules?.musicEnabled !== false
+  const snakeMusicTrack = useMemo(
+    () => normalizeSnakeMusicTrackId(runtimeRules?.musicTrack),
+    [runtimeRules?.musicTrack]
+  )
+
   const [muted, setMuted] = useState(false)
+  const [musicMuted, setMusicMuted] = useState(false)
   const [hudState, setHudState] = useState({
     mass: startingMass,
     score: startingMass,
@@ -542,6 +566,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
   const [finishResult, setFinishResult] = useState<{
     xpAwarded: number
     coinsAwarded: number
+    isStaffNoXp?: boolean
     leveledUp?: boolean
     oldLevel?: number
     newLevel?: number
@@ -629,15 +654,127 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
     }
   }, [introCountdownActive, matchFinished, player.isStaffSpectator])
 
+  const currentMusicIntensityRef = useRef<'chill' | 'normal' | 'hype' | 'boss' | 'final_rush' | 'off'>('chill')
+
   const mutedToggle = useCallback(() => {
     const next = !isPlayMuted()
     setPlayMuted(next)
     setMuted(next)
-  }, [])
+    if (next) {
+      stopSnakeMusic(0.1)
+    } else if (
+      snakeMusicEnabled &&
+      !isSnakeMusicMuted() &&
+      !matchFinished &&
+      !player.isGuardianReadOnly &&
+      currentMusicIntensityRef.current !== 'off'
+    ) {
+      unlockSnakeMusicAudio()
+      startSnakeMusic({
+        enabled: true,
+        track: snakeMusicTrack,
+        intensity: currentMusicIntensityRef.current,
+      })
+    }
+  }, [matchFinished, player.isGuardianReadOnly, snakeMusicEnabled, snakeMusicTrack])
+
+  const musicMutedToggle = useCallback(() => {
+    const next = !isSnakeMusicMuted()
+    setSnakeMusicMuted(next)
+    setMusicMuted(next)
+    if (
+      !next &&
+      snakeMusicEnabled &&
+      !isPlayMuted() &&
+      !matchFinished &&
+      !player.isGuardianReadOnly &&
+      currentMusicIntensityRef.current !== 'off'
+    ) {
+      unlockSnakeMusicAudio()
+      startSnakeMusic({
+        enabled: true,
+        track: snakeMusicTrack,
+        intensity: currentMusicIntensityRef.current,
+      })
+    }
+  }, [matchFinished, player.isGuardianReadOnly, snakeMusicEnabled, snakeMusicTrack])
 
   useEffect(() => {
     setMuted(isPlayMuted())
+    setMusicMuted(isSnakeMusicMuted())
   }, [])
+
+  // Unlock Web Audio on first user gesture (Safari/iOS/Chrome autoplay policies) & clean up on unmount
+  useEffect(() => {
+    const handleUnlock = () => {
+      unlockSnakeMusicAudio()
+    }
+    window.addEventListener('pointerdown', handleUnlock, { passive: true })
+    window.addEventListener('keydown', handleUnlock, { passive: true })
+    window.addEventListener('touchstart', handleUnlock, { passive: true })
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock)
+      window.removeEventListener('keydown', handleUnlock)
+      window.removeEventListener('touchstart', handleUnlock)
+      stopSnakeMusic(0.15)
+    }
+  }, [])
+
+  // Adaptive background soundtrack synced to live game state
+  useEffect(() => {
+    const desiredIntensity = resolveSnakeMusicIntensity({
+      introCountdownActive,
+      matchFinished,
+      isTimedMode: room.mode !== 'sobrevivencia',
+      timeLeftSec: hudState.timeLeftSec,
+      stormPct: hudState.stormPct,
+      goldenPinataActive: hudState.goldenPinataActive,
+      hasActivePower: Boolean(hudState.activePower),
+      killStreak: hudState.killStreak,
+      weatherId: hudState.weatherId,
+      hasSpecialEvent: Boolean(hudState.specialEvent),
+    })
+    currentMusicIntensityRef.current = desiredIntensity
+
+    if (
+      !snakeMusicEnabled ||
+      player.isGuardianReadOnly ||
+      muted ||
+      musicMuted ||
+      desiredIntensity === 'off'
+    ) {
+      stopSnakeMusic(matchFinished ? 0.5 : 0.15)
+      return
+    }
+
+    startSnakeMusic({
+      enabled: true,
+      track: snakeMusicTrack,
+      intensity: desiredIntensity,
+    })
+    setSnakeMusicIntensity(desiredIntensity)
+  }, [
+    hudState.activePower,
+    hudState.goldenPinataActive,
+    hudState.killStreak,
+    hudState.specialEvent,
+    hudState.stormPct,
+    hudState.timeLeftSec,
+    hudState.weatherId,
+    introCountdownActive,
+    matchFinished,
+    musicMuted,
+    muted,
+    player.isGuardianReadOnly,
+    room.mode,
+    snakeMusicEnabled,
+    snakeMusicTrack,
+  ])
+
+  // Duck music softly when leave confirmation dialog is open
+  useEffect(() => {
+    setSnakeMusicDucked(leaveConfirmOpen)
+  }, [leaveConfirmOpen])
 
   // Notify Play layout that we are inside an immersive full-screen match
   useEffect(() => {
@@ -826,6 +963,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       accentValue?: string
     }) => {
       if (bossCinematicTimerRef.current) clearTimeout(bossCinematicTimerRef.current)
+      duckSnakeMusicBriefly(0.45)
       setBossCinematic({ id: `${Date.now()}-${Math.random()}`, ...payload })
       bossCinematicTimerRef.current = setTimeout(() => {
         setBossCinematic(null)
@@ -1035,7 +1173,8 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
       const durationSeconds = Math.max(10, Math.round((Date.now() - world.startedAt) / 1000))
       const finalMass = Math.round(explicitResult?.snapshotMass ?? ls.maxMass)
 
-      // Play match finish celebration sound once, then silence remaining match activity
+      // Fade out background music cleanly, play celebration fanfare once
+      stopSnakeMusic(0.45)
       snakeSfx.matchFinish(isWinner, rank <= 3)
 
       // Notify connected peers if this client closed the room, then disconnect realtime cleanly
@@ -1116,6 +1255,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               summary,
               cosmetics,
               closeRoom: Boolean(explicitResult?.closeRoom),
+              wasSpectator: Boolean(player.isStaffSpectator),
             }),
           })
           const json = await res.json().catch(() => ({}))
@@ -1142,10 +1282,12 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
               }
             : summary
 
+          const isStaffNoXpResult = Boolean(json?.isStaffNoXp || player.isStaffPlayer)
           setFinishResult({
-            xpAwarded: Number(json?.xpAwarded || 0),
+            xpAwarded: isStaffNoXpResult ? 0 : Number(json?.xpAwarded || 0),
             coinsAwarded: Number(json?.coinsAwarded || 0),
-            leveledUp: Boolean(json?.leveledUp),
+            isStaffNoXp: isStaffNoXpResult,
+            leveledUp: isStaffNoXpResult ? false : Boolean(json?.leveledUp),
             oldLevel: Number(json?.oldLevel || player.level),
             newLevel: Number(json?.newLevel || player.level),
             summary: effectiveSummary,
@@ -1169,7 +1311,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
             }
           }
 
-          if (json?.leveledUp && Number(json.newLevel) > Number(json.oldLevel || player.level)) {
+          if (!isStaffNoXpResult && json?.leveledUp && Number(json.newLevel) > Number(json.oldLevel || player.level)) {
             triggerLevelUpCinematic({
               playerId: player.playerId,
               oldLevel: Number(json.oldLevel || player.level),
@@ -2833,6 +2975,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
         }
 
         if (victim.isLocal) {
+          duckSnakeMusicBriefly(0.45)
           snakeSfx.phoenixRevive()
           if (wasPhoenix) {
             w.camShakeTicks = 20
@@ -7152,6 +7295,25 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
 
               {/* Right: Audio & Exit Controls */}
               <div className="flex items-center gap-1.5 shrink-0">
+                {snakeMusicEnabled && (
+                  <button
+                    type="button"
+                    onClick={musicMutedToggle}
+                    aria-label={musicMuted || muted ? 'Ativar música de fundo' : 'Silenciar música de fundo'}
+                    title={musicMuted || muted ? 'Ativar música de fundo' : 'Silenciar apenas a música'}
+                    className={cn(
+                      "relative w-9 h-9 min-[375px]:w-10 min-[375px]:h-10 rounded-xl border flex items-center justify-center cursor-pointer transition after:content-[''] after:absolute after:-inset-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300",
+                      musicMuted || muted
+                        ? 'bg-white/[0.04] hover:bg-white/[0.1] border-white/10 text-slate-500'
+                        : 'bg-cyan-500/18 hover:bg-cyan-500/28 border-cyan-400/35 text-cyan-200'
+                    )}
+                  >
+                    <Music size={15} />
+                    {(musicMuted || muted) && (
+                      <span aria-hidden="true" className="absolute w-5 h-[1.5px] bg-slate-400 rotate-45 rounded-full" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={mutedToggle}
@@ -7253,6 +7415,25 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {snakeMusicEnabled && (
+                    <button
+                      type="button"
+                      onClick={musicMutedToggle}
+                      aria-label={musicMuted || muted ? 'Ativar música de fundo' : 'Silenciar música de fundo'}
+                      title={musicMuted || muted ? 'Ativar música de fundo' : 'Silenciar apenas a música'}
+                      className={cn(
+                        'relative w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300',
+                        musicMuted || muted
+                          ? 'bg-white/[0.04] hover:bg-white/[0.1] border-white/10 text-slate-500'
+                          : 'bg-cyan-500/18 hover:bg-cyan-500/28 border-cyan-400/35 text-cyan-200'
+                      )}
+                    >
+                      <Music size={14} />
+                      {(musicMuted || muted) && (
+                        <span aria-hidden="true" className="absolute w-4 h-[1.5px] bg-slate-400 rotate-45 rounded-full" />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={mutedToggle}
@@ -8068,6 +8249,7 @@ export const SnakeArenaClient: React.FC<SnakeArenaClientProps> = ({
           }
           xpAwarded={finishResult?.xpAwarded || 0}
           coinsAwarded={finishResult?.coinsAwarded || 0}
+          isStaffNoXp={Boolean(player.isStaffPlayer || finishResult?.isStaffNoXp)}
           leveledUp={finishResult?.leveledUp}
           oldLevel={finishResult?.oldLevel}
           newLevel={finishResult?.newLevel}

@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
-  if (actor.isStaff || actor.isGuardianReadOnly || actor.isMirrorSession) {
+  if (actor.isGuardianReadOnly || actor.isMirrorSession) {
     return NextResponse.json({ error: 'Modo somente leitura não pode comprar ou equipar cosméticos.' }, { status: 403 })
   }
 
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     let coins = Number(profile.coins || 0)
 
     if (!unlockedSet.has(item.id) && !item.isFree) {
-      if (!cfg.rules.geoguessShopEnabled) {
+      if (!actor.isStaff && !cfg.rules.geoguessShopEnabled) {
         return NextResponse.json({ error: 'A Loja de Explorador está pausada pela coordenação.' }, { status: 403 })
       }
       if (coins < item.priceCoins) {

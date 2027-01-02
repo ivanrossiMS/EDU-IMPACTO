@@ -642,7 +642,7 @@ export async function resolvePlayActor(req: Request, requestedAlunoId?: string |
 }
 
 export async function ensurePlayProfileExists(actor: PlayActorContext): Promise<void> {
-  if (actor.isStaff || actor.isMirrorSession) return
+  if (actor.isMirrorSession) return
   const cache = getProfileExistsCache()
   const syncKey = buildActorProfileSyncKey(actor)
   const cached = cache.get(actor.playerId)
@@ -653,9 +653,6 @@ export async function ensurePlayProfileExists(actor: PlayActorContext): Promise<
 }
 
 export async function ensurePlayProfile(actor: PlayActorContext): Promise<PlayProfile> {
-  if (actor.isStaff) {
-    throw new Error('Docentes e administradores não possuem perfil de jogador.')
-  }
   const sb = getAdminClient()
 
   const { data: existing } = await sb
@@ -665,21 +662,42 @@ export async function ensurePlayProfile(actor: PlayActorContext): Promise<PlayPr
     .maybeSingle()
 
   if (existing) {
-    const needsSync =
-      (actor.turma && existing.turma !== actor.turma) ||
-      (actor.serie && existing.serie !== actor.serie) ||
-      existing.display_name !== actor.displayName
+    const needsSync = actor.isStaff
+      ? existing.display_name !== actor.displayName ||
+        (actor.unidade && existing.unidade !== actor.unidade) ||
+        (existing.role !== 'teacher' && existing.role !== 'admin')
+      : (actor.turma && existing.turma !== actor.turma) ||
+        (actor.serie && existing.serie !== actor.serie) ||
+        existing.display_name !== actor.displayName
 
     if (needsSync && !actor.isGuardianReadOnly && !actor.isMirrorSession) {
       await sb
         .from('play_profiles')
-        .update({
-          display_name: actor.displayName,
-          turma: actor.turma || existing.turma,
-          serie: actor.serie || existing.serie,
-          unidade: actor.unidade || existing.unidade,
-          updated_at: new Date().toISOString(),
-        })
+        .update(
+          actor.isStaff
+            ? {
+                role: actor.actorRole === 'admin' ? 'admin' : 'teacher',
+                display_name: actor.displayName,
+                aluno_id: null,
+                turma: '',
+                serie: '',
+                unidade: actor.unidade || existing.unidade,
+                xp: 0,
+                level: 1,
+                streak: 0,
+                best_streak: 0,
+                duel_wins: 0,
+                duels_played: 0,
+                updated_at: new Date().toISOString(),
+              }
+            : {
+                display_name: actor.displayName,
+                turma: actor.turma || existing.turma,
+                serie: actor.serie || existing.serie,
+                unidade: actor.unidade || existing.unidade,
+                updated_at: new Date().toISOString(),
+              }
+        )
         .eq('player_id', actor.playerId)
     }
 
@@ -690,21 +708,43 @@ export async function ensurePlayProfile(actor: PlayActorContext): Promise<PlayPr
       expiresAt: Date.now() + PROFILE_EXISTS_CACHE_TTL_MS,
     })
 
+    if (actor.isStaff) {
+      return {
+        ...existing,
+        role: actor.actorRole === 'admin' ? 'admin' : 'teacher',
+        display_name: actor.displayName,
+        aluno_id: null,
+        turma: '',
+        serie: '',
+        xp: 0,
+        level: 1,
+        streak: 0,
+        best_streak: 0,
+        duel_wins: 0,
+        duels_played: 0,
+      } as PlayProfile
+    }
+
     return existing as PlayProfile
   }
 
   const cfg = await getImpactoPlayConfig()
-  const profileRole: 'student' | 'teacher' | 'admin' =
-    actor.actorRole === 'guardian' ? 'student' : actor.actorRole
+  const profileRole: 'student' | 'teacher' | 'admin' = actor.isStaff
+    ? actor.actorRole === 'admin'
+      ? 'admin'
+      : 'teacher'
+    : actor.actorRole === 'guardian'
+      ? 'student'
+      : actor.actorRole
 
   const initialRow = {
     player_id: actor.playerId,
     auth_user_id: actor.authUserId,
     role: profileRole,
     display_name: actor.displayName,
-    aluno_id: actor.alunoId || null,
-    turma: actor.turma || '',
-    serie: actor.serie || '',
+    aluno_id: actor.isStaff ? null : actor.alunoId || null,
+    turma: actor.isStaff ? '' : actor.turma || '',
+    serie: actor.isStaff ? '' : actor.serie || '',
     unidade: actor.unidade || '',
     level: 1,
     xp: 0,
@@ -801,7 +841,44 @@ export async function awardPlayProgress(
     criteriaUpdates.length > 0 ? getCachedMissionsCatalog(sb) : Promise.resolve([] as any[]),
   ])
 
-  if (!profile || profile.role !== 'student') return null
+  if (!profile) return null
+
+  // Modo Colaborador (teacher/admin): credita apenas moedas para personalização.
+  // NUNCA altera XP, nível, ofensiva, vitórias, partidas, missões ou conquistas.
+  if (profile.role !== 'student') {
+    const coinsDelta = Math.max(0, Math.round(Number(params.coinsToAdd || 0)))
+    let finalProfile = profile as PlayProfile
+    if (coinsDelta > 0) {
+      const nextCoins = Math.max(0, Number(profile.coins || 0) + coinsDelta)
+      const { data: updated } = await sb
+        .from('play_profiles')
+        .update({
+          coins: nextCoins,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('player_id', playerId)
+        .select('*')
+        .maybeSingle()
+      if (updated) finalProfile = updated as PlayProfile
+    }
+    return {
+      profile: {
+        ...finalProfile,
+        xp: 0,
+        level: 1,
+        streak: 0,
+        best_streak: 0,
+        duel_wins: 0,
+        duels_played: 0,
+      } as PlayProfile,
+      leveledUp: false,
+      oldLevel: 1,
+      newLevel: 1,
+      newlyUnlockedAchievements: [] as string[],
+      newlyUnlockedAchievementDetails: [] as any[],
+      isStaffNoXp: true,
+    }
+  }
 
   const isGameplayActivity = Boolean(
     params.duelCompleted || (params.correctCount || 0) > 0 || params.applyStreakBonus

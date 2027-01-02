@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     }
 
     const sb = getAdminClient()
-    const profile = actor.isStaff ? null : await ensurePlayProfile(actor)
+    const profile = await ensurePlayProfile(actor)
     const cosmeticsRes = await loadSnakeCosmeticsSafe(sb, actor.playerId, profile)
 
     const roomId = body?.roomId ? String(body.roomId).trim() : ''
@@ -240,13 +240,20 @@ export async function POST(request: Request) {
     let lobbyState = null
     let team: string | null = null
 
+    const asSpectator = Boolean(
+      actor.isStaff &&
+        (body?.asSpectator === true ||
+          (String(room.host_player_id) === String(actor.playerId) &&
+            room.room_config?.spectatorHost === true))
+    )
+
     if (room.status === 'waiting' || mode === 'equipes') {
-      if (!actor.isStaff) {
+      if (!asSpectator) {
         lobbyState = await upsertPlayerInSnakeLobby(sb, room, {
           playerId: actor.playerId,
           displayName: actor.displayName,
           level: profile?.level || 1,
-          turma: actor.turma || '',
+          turma: actor.isStaff ? '' : actor.turma || '',
           avatarUrl: profile?.selected_avatar_url || '/play/avatars/default-impacto.png',
           backgroundUrl: profile?.selected_background_url || null,
           borderUrl: profile?.selected_border_url || null,
@@ -265,7 +272,10 @@ export async function POST(request: Request) {
     }
 
     if (mode === 'batalha_turmas') {
-      team = actor.turma || 'Impacto'
+      team =
+        actor.turma ||
+        (Array.isArray(room.room_config?.allowedTurmas) && room.room_config.allowedTurmas[0]) ||
+        'Equipe Docente'
     }
 
     const enrichedRoom = enrichSnakeRoomWithTiming(room, Date.now())
@@ -285,22 +295,25 @@ export async function POST(request: Request) {
         powerEffects: cfg.rules.snakePowerEffects,
         arenaElements: cfg.rules.snakeArenaElements,
         specialEvents: cfg.rules.snakeSpecialEvents,
+        musicEnabled: cfg.rules.snakeMusicEnabled !== false,
+        musicTrack: cfg.rules.snakeMusicTrack,
       },
       cosmetics: cosmeticsRes.cosmetics,
       unlockedCosmetics: cosmeticsRes.unlockedCosmetics,
       player: {
         playerId: actor.playerId,
         displayName: actor.displayName,
-        turma: actor.turma || '',
+        turma: actor.isStaff ? '' : actor.turma || '',
         team,
-        level: profile?.level || 1,
-        xp: profile?.xp || 0,
+        level: actor.isStaff ? 1 : profile?.level || 1,
+        xp: actor.isStaff ? 0 : profile?.xp || 0,
         avatarUrl: profile?.selected_avatar_url || '/play/avatars/default-impacto.png',
         backgroundUrl: profile?.selected_background_url || null,
         borderUrl: profile?.selected_border_url || null,
         stickerUrls: Array.isArray(profile?.equipped_sticker_urls) ? profile.equipped_sticker_urls : [],
         passivePowers: Array.isArray(profile?.equipped_passive_powers) ? profile.equipped_passive_powers : [],
-        isStaffSpectator: actor.isStaff,
+        isStaffSpectator: asSpectator,
+        isStaffPlayer: Boolean(actor.isStaff && !asSpectator),
         isGuardianReadOnly: actor.isGuardianReadOnly,
       },
     })

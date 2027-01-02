@@ -38,9 +38,9 @@ export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
-  if (actor.isStaff || actor.isGuardianReadOnly || actor.isMirrorSession) {
+  if (actor.isGuardianReadOnly || actor.isMirrorSession) {
     return NextResponse.json(
-      { error: 'Modo somente leitura ou docente não pode comprar/alterar itens.' },
+      { error: 'Modo somente leitura não pode comprar/alterar itens.' },
       { status: 403 }
     )
   }
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
     ])
     const currentState = await loadSnakeCosmeticsSafe(sb, actor.playerId, profile)
     const unlockedSet = new Set(currentState.unlockedCosmetics)
-    const snakeShopEnabled = cfg.rules.snakeShopEnabled !== false
+    const snakeShopEnabled = actor.isStaff || cfg.rules.snakeShopEnabled !== false
     const snakeShopPriceAdjustPct = Number(cfg.rules.snakeShopPriceAdjustPct || 0)
     const effectivePrice = (basePrice: number) =>
       basePrice <= 0 ? 0 : applyShopPriceMultiplier(basePrice, snakeShopPriceAdjustPct)

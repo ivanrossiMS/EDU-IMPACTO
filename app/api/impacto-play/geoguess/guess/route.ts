@@ -213,24 +213,22 @@ export async function POST(request: Request) {
           }
 
           let matchSummary = null
-          if (!actor.isStaff) {
-            const profile = await ensurePlayProfile(actor)
-            const cosRes = await loadGeoCosmeticsSafe(sb, actor.playerId, profile)
-            matchSummary = await finalizeGeoMatchForPlayer({
-              sb,
-              room,
-              playerId: actor.playerId,
-              playerName: actor.displayName,
-              turma: actor.turma,
-              avatarCompose: {
-                avatarUrl: profile?.selected_avatar_url,
-                backgroundUrl: profile?.selected_background_url,
-                borderUrl: profile?.selected_border_url,
-                stickerUrls: profile?.equipped_sticker_urls,
-              },
-              geoCosmetics: cosRes.cosmetics,
-            })
-          }
+          const profile = await ensurePlayProfile(actor)
+          const cosRes = await loadGeoCosmeticsSafe(sb, actor.playerId, profile)
+          matchSummary = await finalizeGeoMatchForPlayer({
+            sb,
+            room,
+            playerId: actor.playerId,
+            playerName: actor.displayName,
+            turma: actor.isStaff ? '' : actor.turma,
+            avatarCompose: {
+              avatarUrl: profile?.selected_avatar_url,
+              backgroundUrl: profile?.selected_background_url,
+              borderUrl: profile?.selected_border_url,
+              stickerUrls: profile?.equipped_sticker_urls,
+            },
+            geoCosmetics: cosRes.cosmetics,
+          })
           if (!matchSummary) {
             matchSummary = await buildGeoMatchSummaryReadOnly({ sb, room, viewerPlayerId: actor.playerId })
           }
@@ -248,24 +246,22 @@ export async function POST(request: Request) {
 
       if (!isGlobalRace && room.status === 'finished') {
         let matchSummary = null
-        if (!actor.isStaff) {
-          const profile = await ensurePlayProfile(actor)
-          const cosRes = await loadGeoCosmeticsSafe(sb, actor.playerId, profile)
-          matchSummary = await finalizeGeoMatchForPlayer({
-            sb,
-            room,
-            playerId: actor.playerId,
-            playerName: actor.displayName,
-            turma: actor.turma,
-            avatarCompose: {
-              avatarUrl: profile?.selected_avatar_url,
-              backgroundUrl: profile?.selected_background_url,
-              borderUrl: profile?.selected_border_url,
-              stickerUrls: profile?.equipped_sticker_urls,
-            },
-            geoCosmetics: cosRes.cosmetics,
-          })
-        }
+        const profile = await ensurePlayProfile(actor)
+        const cosRes = await loadGeoCosmeticsSafe(sb, actor.playerId, profile)
+        matchSummary = await finalizeGeoMatchForPlayer({
+          sb,
+          room,
+          playerId: actor.playerId,
+          playerName: actor.displayName,
+          turma: actor.isStaff ? '' : actor.turma,
+          avatarCompose: {
+            avatarUrl: profile?.selected_avatar_url,
+            backgroundUrl: profile?.selected_background_url,
+            borderUrl: profile?.selected_border_url,
+            stickerUrls: profile?.equipped_sticker_urls,
+          },
+          geoCosmetics: cosRes.cosmetics,
+        })
         if (!matchSummary) {
           matchSummary = await buildGeoMatchSummaryReadOnly({ sb, room, viewerPlayerId: actor.playerId })
         }
@@ -506,11 +502,11 @@ export async function POST(request: Request) {
           ? await resolveRoomDestination(sb, room, nextMeta.destinationId)
           : null
         if (nextPreloadedDest?.imageUrl) {
-          warmGeoMediaTiles(nextPreloadedDest, 4)
+          warmGeoMediaTiles(nextPreloadedDest, 6)
         }
         if (nextAfterMeta) {
           void resolveRoomDestination(sb, room, nextAfterMeta.destinationId)
-            .then(d => warmGeoMediaTiles(d, 4))
+            .then(d => warmGeoMediaTiles(d, 6))
             .catch(() => undefined)
         }
 
@@ -606,7 +602,7 @@ export async function POST(request: Request) {
       if (shouldFinish) {
         const [, profile] = await Promise.all([
           saveGeoRoom(sb, room),
-          !actor.isStaff ? ensurePlayProfile(actor) : Promise.resolve(null),
+          ensurePlayProfile(actor),
         ])
         tSave = performance.now()
         const [, cosRes] = await Promise.all([
@@ -614,17 +610,17 @@ export async function POST(request: Request) {
             onlyLeftParticipants: true,
             excludePlayerIds: [actor.playerId],
           }),
-          !actor.isStaff && profile
+          profile
             ? loadGeoCosmeticsSafe(sb, actor.playerId, profile)
             : Promise.resolve(null),
         ])
-        if (!actor.isStaff && profile && cosRes) {
+        if (profile && cosRes) {
           matchSummary = await finalizeGeoMatchForPlayer({
             sb,
             room,
             playerId: actor.playerId,
             playerName: actor.displayName,
-            turma: actor.turma,
+            turma: actor.isStaff ? '' : actor.turma,
             avatarCompose: {
               avatarUrl: profile?.selected_avatar_url,
               backgroundUrl: profile?.selected_background_url,
@@ -644,6 +640,12 @@ export async function POST(request: Request) {
       } else {
         await saveGeoRoom(sb, room)
         tSave = performance.now()
+        const nextMeta = room.rounds_payload[roundIndex + 1]
+        if (nextMeta) {
+          void resolveRoomDestination(sb, room, nextMeta.destinationId)
+            .then(d => warmGeoMediaTiles(d, 6))
+            .catch(() => undefined)
+        }
       }
 
       const reveal = buildRoundReveal({

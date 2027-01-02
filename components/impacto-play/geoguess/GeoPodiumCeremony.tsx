@@ -72,6 +72,7 @@ export interface GeoPodiumCeremonyProps {
     xpAwarded: number
     coinsAwarded: number
     geoXpAwarded: number
+    isStaffNoXp?: boolean
     geoRankUp?: { level?: number; title: string; emoji: string; bonusXp?: number; bonusCoins?: number } | null
     newlyDiscoveredCountries: number
     newContinentsCompleted: GeoContinent[]
@@ -1203,12 +1204,16 @@ export const GeoPodiumCeremony: React.FC<GeoPodiumCeremonyProps> = ({
                       style={{ '--sibling-index': 3 } as React.CSSProperties}
                     >
                       <div className="text-2xl">🎁</div>
-                      <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">Recompensas</div>
+                      <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                        {summary.isStaffNoXp ? 'Modo Colaborador' : 'Recompensas'}
+                      </div>
                       <div className="text-xl font-black text-amber-200 tabular-nums">
-                        +{xpAwarded} XP
+                        {summary.isStaffNoXp ? `+${coinsAwarded} moedas` : `+${xpAwarded} XP`}
                       </div>
                       <div className="text-[11px] text-slate-300 tabular-nums">
-                        +{coinsAwarded} moedas • +{geoXpAwarded} Geo XP
+                        {summary.isStaffNoXp
+                          ? 'Sem XP • Fora do Ranking'
+                          : `+${coinsAwarded} moedas • +${geoXpAwarded} Geo XP`}
                       </div>
                     </div>
                   </div>
@@ -2259,6 +2264,23 @@ export const GeoPodiumCeremony: React.FC<GeoPodiumCeremonyProps> = ({
 
           {/* Animated Rewards Vault */}
           <div className="relative z-10 space-y-2.5 sm:space-y-3 pt-0.5">
+            {summary.isStaffNoXp ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+                <div className="rounded-xl sm:rounded-2xl bg-gradient-to-b from-amber-500/20 to-amber-950/35 border border-amber-400/45 p-3 sm:p-4 text-center shadow-lg">
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center mx-auto mb-1">
+                    <Coins className="w-4 h-4 text-amber-200" aria-hidden="true" />
+                  </div>
+                  <div className="text-base sm:text-xl font-black text-amber-200 tabular-nums leading-tight">+{animatedCoins}</div>
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-200/85">Moedas ganhas p/ personalização</div>
+                </div>
+                <div className="rounded-xl sm:rounded-2xl bg-slate-900/75 border border-white/15 p-3 sm:p-4 text-center flex flex-col items-center justify-center gap-1 shadow-lg">
+                  <div className="text-xs sm:text-sm font-black text-slate-100">👤 Modo Colaborador</div>
+                  <div className="text-[10.5px] font-semibold text-slate-300">
+                    Partida sem XP, sem Geo XP e fora do ranking escolar.
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="grid grid-cols-3 gap-2 sm:gap-3">
               <div className="rounded-xl sm:rounded-2xl bg-gradient-to-b from-cyan-500/18 to-cyan-950/35 border border-cyan-400/35 p-2 sm:p-3.5 text-center transition hover:-translate-y-0.5 hover:border-cyan-300/60 shadow-lg">
                 <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-cyan-400/20 border border-cyan-300/40 flex items-center justify-center mx-auto mb-1 shadow-[0_0_16px_rgba(34,211,238,0.28)]">
@@ -2284,6 +2306,7 @@ export const GeoPodiumCeremony: React.FC<GeoPodiumCeremonyProps> = ({
                 <div className="text-[9px] sm:text-[10px] font-black uppercase tracking-wide sm:tracking-wider text-emerald-200/80">Geo XP</div>
               </div>
             </div>
+            )}
 
             {/* Highlights */}
             {(summary.geoRankUp ||

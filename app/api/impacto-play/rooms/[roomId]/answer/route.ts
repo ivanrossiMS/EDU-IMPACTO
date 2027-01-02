@@ -322,10 +322,6 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
     return NextResponse.json({ error: 'Responsáveis não podem responder partidas.' }, { status: 403 })
   }
 
-  if (actor.isStaff) {
-    return NextResponse.json({ error: 'Docentes e administradores não participam como jogadores.' }, { status: 403 })
-  }
-
   try {
     const { roomId } = await ctx.params
     const body = await request.json()

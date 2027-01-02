@@ -207,7 +207,7 @@ export const SnakeRoomsTabPanel: React.FC<SnakeRoomsTabPanelProps> = ({
             ) : (
               <Plus size={14} strokeWidth={2.75} className="shrink-0" aria-hidden="true" />
             )}
-            <span className="truncate">{isStaff ? 'Abrir Lousa' : 'Criar Sala'}</span>
+            <span className="truncate">Criar Sala</span>
           </button>
         )}
 
@@ -465,12 +465,23 @@ export const SnakeRoomsTabPanel: React.FC<SnakeRoomsTabPanelProps> = ({
                   </div>
                   <div className="text-[10px] text-slate-500 truncate">Host: {r.host_name}</div>
                 </div>
-                <Link
-                  href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=${encodeURIComponent(r.mode)}`)}
-                  className="min-h-[38px] inline-flex items-center justify-center rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 px-3.5 py-2 text-xs font-black text-cyan-100 shrink-0 transition"
-                >
-                  {isWaitingLobby ? 'Lobby' : 'Entrar'}
-                </Link>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 shrink-0">
+                  <Link
+                    href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=${encodeURIComponent(r.mode)}`)}
+                    className="min-h-[38px] inline-flex items-center justify-center rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 px-3.5 py-2 text-xs font-black text-cyan-100 shrink-0 transition"
+                  >
+                    {isWaitingLobby ? 'Lobby' : isStaff ? 'Jogar' : 'Entrar'}
+                  </Link>
+                  {isStaff && (
+                    <Link
+                      href={withPlayContext(`/impacto-play/snake/${encodeURIComponent(r.id)}?mode=${encodeURIComponent(r.mode)}&spectate=1`)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 px-3 py-2 text-[11px] font-bold text-slate-200 shrink-0 transition"
+                    >
+                      <Tv size={12} aria-hidden="true" />
+                      <span>Assistir</span>
+                    </Link>
+                  )}
+                </div>
               </div>
             )
           })}

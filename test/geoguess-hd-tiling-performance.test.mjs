@@ -364,3 +364,145 @@ test('CDN cache poisoning protection & mobile full-bleed viewport/HUD layout con
     'GeoPanorama360Stage must forward compassTopClass to GeoDestinationStage fallbacks'
   )
 })
+
+test('panoTiling: highest-res tileMatrix selection & getPrioritizedTileCoordsForView', async () => {
+  const { extractPanoramaxTileMeta, getPrioritizedTileCoordsForView } = await import(
+    '../lib/impacto-play/geoguess/panoTiling.ts'
+  )
+
+  const multiMatrixFeature = {
+    asset_templates: {
+      tiles: {
+        href: 'https://panoramax.openstreetmap.fr/derivates/mm/tiles/{TileCol}_{TileRow}.jpg',
+      },
+    },
+    properties: {
+      'tiles:tile_matrix_sets': {
+        geovisio: {
+          tileMatrix: [
+            { matrixWidth: 4, matrixHeight: 2, tileWidth: 512, tileHeight: 512 },
+            { matrixWidth: 8, matrixHeight: 4, tileWidth: 720, tileHeight: 720 },
+            { matrixWidth: 8, matrixHeight: 4, tileWidth: 512, tileHeight: 512 },
+          ],
+        },
+      },
+    },
+  }
+
+  const meta = extractPanoramaxTileMeta(multiMatrixFeature)
+  assert.deepEqual(meta, {
+    tileTemplate: 'https://panoramax.openstreetmap.fr/derivates/mm/tiles/{TileCol}_{TileRow}.jpg',
+    tileCols: 8,
+    tileRows: 4,
+  })
+
+  const forward = getPrioritizedTileCoordsForView({ yawDeg: 0, cols: 8, rows: 4, maxTiles: 6 })
+  assert.equal(forward.length, 6)
+  assert.ok(forward.some(t => t.col === 3 || t.col === 4))
+
+  const rear = getPrioritizedTileCoordsForView({ yawDeg: 180, cols: 8, rows: 4, maxTiles: 6 })
+  assert.equal(rear.length, 6)
+  assert.ok(rear.some(t => t.col === 0), 'Rear view must prioritize seam col 0')
+  assert.ok(rear.some(t => t.col === 7), 'Rear view must prioritize seam col 7')
+})
+
+test('clientMediaCache: fetchGeoTileBlob coalesces, caches headers, honors ref-counted abort, and shares with prewarmTileUrl', async () => {
+  const { fetchGeoTileBlob, prewarmTileUrl, clearGeoClientMediaCache } = await import(
+    '../lib/impacto-play/geoguess/clientMediaCache.ts'
+  )
+  clearGeoClientMediaCache()
+
+  let fetchCalls = 0
+  let capturedSignal = null
+  let resolveFetch = null
+  const mockFetcher = (_url, init) => {
+    fetchCalls += 1
+    capturedSignal = init?.signal || null
+    return new Promise((resolve, reject) => {
+      resolveFetch = resolve
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    })
+  }
+
+  const acA = new AbortController()
+  const acB = new AbortController()
+  const pA = fetchGeoTileBlob('/api/test-tile-1', { signal: acA.signal, priority: 'high', fetcher: mockFetcher })
+  const pB = fetchGeoTileBlob('/api/test-tile-1', { signal: acB.signal, priority: 'low', fetcher: mockFetcher })
+  assert.equal(fetchCalls, 1, 'Concurrent tile fetches must coalesce')
+
+  acA.abort()
+  await assert.rejects(pA, { name: 'AbortError' })
+  assert.equal(capturedSignal.aborted, false, 'Must keep tile fetch alive while subscriber B remains')
+
+  resolveFetch(
+    new Response(new Uint8Array([10, 20, 30, 40]), {
+      status: 200,
+      headers: {
+        'content-type': 'image/jpeg',
+        'X-Geo-Tile': '4_1',
+        'X-Geo-Quality': 'hd',
+      },
+    })
+  )
+  const resB = await pB
+  assert.equal(resB.skipped, false)
+  assert.equal(resB.headers.get('X-Geo-Tile'), '4_1')
+  assert.equal(resB.blob.size, 4)
+
+  // Cached hit should not re-fetch
+  const resCached = await fetchGeoTileBlob('/api/test-tile-1', { fetcher: mockFetcher })
+  assert.equal(fetchCalls, 1, 'Cached tile hit must skip network')
+  assert.equal(resCached.headers.get('X-Geo-Tile'), '4_1')
+
+  // prewarmTileUrl shares the same cache entry when already fetched
+  const origFetch = globalThis.fetch
+  let globalCalls = 0
+  globalThis.fetch = async () => {
+    globalCalls += 1
+    return new Response(new Uint8Array([1, 2]), { status: 200, headers: { 'X-Geo-Tile': '3_1' } })
+  }
+  try {
+    await prewarmTileUrl('/api/test-tile-1')
+    assert.equal(globalCalls, 0, 'prewarmTileUrl must reuse cached tile from fetchGeoTileBlob')
+    await prewarmTileUrl('/api/test-tile-2')
+    assert.equal(globalCalls, 1)
+    const hit2 = await fetchGeoTileBlob('/api/test-tile-2')
+    assert.equal(globalCalls, 1, 'fetchGeoTileBlob must hit tile prewarmed by prewarmTileUrl')
+    assert.equal(hit2.headers.get('X-Geo-Tile'), '3_1')
+  } finally {
+    globalThis.fetch = origFetch
+  }
+
+  clearGeoClientMediaCache()
+})
+
+test('sharpness & speed overhaul wiring contracts', async () => {
+  const { getGeoMediaCacheLimits } = await import('../lib/impacto-play/geoguess/mediaProxyCache.ts')
+  const { buildGeoPanoramaHdUrl } = await import('../lib/impacto-play/geoguess/mediaUrl.ts')
+
+  assert.ok(getGeoMediaCacheLimits().maxItems >= 2048, 'Proxy cache maxItems should support >= 2048 tiles')
+  assert.ok(buildGeoPanoramaHdUrl('tok', 'balanced').includes('maxW=5760'))
+  assert.ok(buildGeoPanoramaHdUrl('tok', 'ultra').includes('maxW=6144'))
+
+  const panoSrc = readRepo('components/impacto-play/geoguess/GeoPanorama360Stage.tsx')
+  assert.ok(panoSrc.includes('sampleBicubic5Tap(tex, cUv, safeSize, invSize, uLodBias)'))
+  assert.ok(panoSrc.includes('sampleTileBicubic5Tap(uTex, cUv, safeSize, invSize, uLodBias)'))
+  assert.ok(panoSrc.includes('noiseGate'))
+  assert.ok(panoSrc.includes('createImageBitmap'))
+  assert.ok(panoSrc.includes('fetchGeoTileBlob'))
+  assert.ok(panoSrc.includes('getPrioritizedTileCoordsForView'))
+  assert.ok(panoSrc.includes('tiledAlreadyStarted'))
+
+  const mediaSrc = readRepo('app/api/impacto-play/geoguess/media/route.ts')
+  assert.ok(mediaSrc.includes('__impactoGeoResolvedMediaInflight'))
+
+  const guessSrc = readRepo('app/api/impacto-play/geoguess/guess/route.ts')
+  assert.ok(guessSrc.includes('room.rounds_payload[roundIndex + 1]'))
+
+  const storageSrc = readRepo('lib/impacto-play/geoguess/storageServer.ts')
+  assert.ok(storageSrc.includes('nextRoundTileGrid:'))
+
+  const mapStyleSrc = readRepo('lib/impacto-play/geoguess/mapStyleCache.ts')
+  assert.ok(mapStyleSrc.includes('ensureMapOriginPreconnect'))
+  assert.ok(mapStyleSrc.includes("'preconnect'"))
+})

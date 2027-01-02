@@ -74,7 +74,7 @@ export type GeoModeId =
 
 export type GeoChallengeCategory = 'natureza' | 'arquitetura' | 'esportes' | 'cultura_lazer'
 
-export type GeoScopeType = 'world' | 'continent' | 'brazil_region' | 'country' | 'challenge'
+export type GeoScopeType = 'world' | 'continent' | 'brazil_region' | 'country' | 'challenge' | 'famous'
 
 export interface GeoScopeSelection {
   type: GeoScopeType
@@ -473,10 +473,8 @@ export interface GeoModeDefinition {
   isInterclasses?: boolean
   isMultiplayer?: boolean
   requiredCategory?: GeoCategoryTag
-  requiredDifficulty?: GeoDifficulty
   forcedEventId?: GeoEventId
   challengeCategory?: GeoChallengeCategory
-  challengeDifficulty?: GeoDifficulty
   useCuratedOnly?: boolean
   isNew?: boolean
   mechanicsHighlight?: string
@@ -542,7 +540,7 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     gradient: 'from-rose-500/25 via-pink-950/40 to-slate-950',
     badge: '1×1',
     defaultRounds: 5,
-    defaultDurationSec: 45,
+    defaultDurationSec: 60,
     mapScope: 'world',
     isMultiplayer: true,
   },
@@ -557,7 +555,7 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     gradient: 'from-violet-500/25 via-purple-950/40 to-slate-950',
     badge: 'X×X',
     defaultRounds: 6,
-    defaultDurationSec: 45,
+    defaultDurationSec: 60,
     mapScope: 'world',
     supportsTeams: true,
     isMultiplayer: true,
@@ -573,7 +571,7 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     gradient: 'from-red-500/25 via-orange-950/40 to-slate-950',
     badge: 'Ilimitado',
     defaultRounds: 6,
-    defaultDurationSec: 40,
+    defaultDurationSec: 60,
     mapScope: 'world',
     isElimination: true,
     isMultiplayer: true,
@@ -610,7 +608,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'praias_paradisiacas',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Praias paradisíacas, baías turquesa e falésias costeiras dos cinco oceanos',
     searchKeywords: ['praia', 'praias', 'mar', 'litoral', 'costa', 'baia', 'oceano', 'paraiso'],
@@ -630,7 +627,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'ilhas_mundo',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Arquipélagos, ilhas vulcânicas, atóis e santuários oceânicos',
     searchKeywords: ['ilha', 'ilhas', 'arquipelago', 'atol', 'oceano', 'caribe', 'pacifico'],
@@ -650,7 +646,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'vulcoes',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Vulcões icônicos ativos e adormecidos em todos os continentes',
     searchKeywords: ['vulcao', 'vulcoes', 'lava', 'cratera', 'caldeira', 'erupcao', 'geologia'],
@@ -670,7 +665,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'montanhas_famosas',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Alpes, Andes, Himalaia, Rochosas e os picos mais célebres da Terra',
     searchKeywords: ['montanha', 'montanhas', 'pico', 'cume', 'cordilheira', 'alpes', 'andes', 'himalaia'],
@@ -690,7 +684,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'cachoeiras',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'As cataratas e quedas d’água mais impressionantes do mundo',
     searchKeywords: ['cachoeira', 'cachoeiras', 'cataratas', 'queda', 'agua', 'cascata', 'salto'],
@@ -710,7 +703,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'desertos',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Saara, Atacama, Namibe, Wadi Rum, Gobi e desertos extremos',
     searchKeywords: ['deserto', 'desertos', 'arido', 'saara', 'atacama', 'oasis', 'salar', 'canyon'],
@@ -730,7 +722,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'lagos_rios',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Lagos alpinos, rios históricos, deltas e bacias hidrográficas famosas',
     searchKeywords: ['lago', 'lagos', 'rio', 'rios', 'hidrografia', 'lagoa', 'agua', 'delta'],
@@ -750,7 +741,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'florestas_tropicais',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Amazônia, Mata Atlântica, Bornéu, Congo e florestas tropicais preservadas',
     searchKeywords: ['floresta', 'florestas', 'tropical', 'tropicais', 'selva', 'amazonia', 'mata', 'verde'],
@@ -770,7 +760,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'cavernas',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Grutas, cavernas marinhas, cenotes e salões subterrâneos naturais',
     searchKeywords: ['caverna', 'cavernas', 'gruta', 'grutas', 'cenote', 'subterraneo', 'estalactite'],
@@ -790,7 +779,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'parques_nacionais',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Parques nacionais e reservas naturais emblemáticas ao redor do globo',
     searchKeywords: ['parque', 'parques', 'nacional', 'nacionais', 'reserva', 'natureza', 'ecoturismo'],
@@ -810,7 +798,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'geleiras',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Perito Moreno, Vatnajökull, Ilulissat e geleiras polares e alpinas',
     searchKeywords: ['geleira', 'geleiras', 'glaciar', 'gelo', 'iceberg', 'polar', 'neve', 'fiorde'],
@@ -830,7 +817,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'dunas',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Lençóis Maranhenses, Sossusvlei, Pilat, Huacachina e grandes campos de dunas',
     searchKeywords: ['duna', 'dunas', 'areia', 'lencois', 'deserto', 'vento', 'costeira'],
@@ -850,7 +836,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'maravilhas_naturais',
     challengeCategory: 'natureza',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Grand Canyon, Baía de Ha Long, Grande Barreira de Coral e maravilhas da Terra',
     searchKeywords: ['maravilha', 'maravilhas', 'natural', 'naturais', 'natureza', 'canyon', 'coral'],
@@ -872,7 +857,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'torres_famosas',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Eiffel, Pisa, CN Tower, Tokyo Skytree, Belém e torres icônicas globais',
     searchKeywords: ['torre', 'torres', 'tower', 'mirante', 'eiffel', 'pisa', 'sino', 'observatorio'],
@@ -892,7 +876,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'pontes_famosas',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Golden Gate, Brooklyn, Tower Bridge, Rialto, Hercílio Luz e obras de engenharia',
     searchKeywords: ['ponte', 'pontes', 'bridge', 'viaduto', 'pensil', 'travessia', 'engenharia'],
@@ -912,7 +895,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'arranha_ceus',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Burj Khalifa, Merdeka 118, Shanghai Tower, Taipei 101, Empire State e maiores prédios',
     searchKeywords: ['arranha-ceu', 'arranha ceu', 'predio', 'predios', 'maior', 'maiores predios', 'edificio', 'torre', 'skyline'],
@@ -932,7 +914,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'monumentos_historicos',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Cristo Redentor, Estátua da Liberdade, Arco do Triunfo, Moais e grandes monumentos',
     searchKeywords: ['monumento', 'monumentos', 'estatua', 'memorial', 'arco', 'obelisco', 'historico'],
@@ -952,7 +933,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'castelos',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Neuschwanstein, Edimburgo, Himeji, Pena, Chambord e fortalezas lendárias',
     searchKeywords: ['castelo', 'castelos', 'fortaleza', 'forte', 'medieval', 'muralha', 'cidadela'],
@@ -972,7 +952,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'palacios',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Versalhes, Buckingham, Cidade Proibida, Topkapı, Schönbrunn e palácios reais',
     searchKeywords: ['palacio', 'palacios', 'real', 'imperio', 'imperial', 'rei', 'rainha', 'versalhes'],
@@ -992,7 +971,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'catedrais_igrejas',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Notre-Dame, Sagrada Família, Basílica de São Pedro, Duomo e igrejas históricas',
     searchKeywords: ['catedral', 'catedrais', 'igreja', 'igrejas', 'basilica', 'capela', 'gotico', 'barroco'],
@@ -1012,7 +990,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'templos_religiosos',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Angkor Wat, Partenon, Mesquita Azul, Fushimi Inari, Borobudur e santuários globais',
     searchKeywords: ['templo', 'templos', 'mesquita', 'pagode', 'santuario', 'religiao', 'espiritual', 'mosteiro'],
@@ -1032,7 +1009,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'pracas_famosas',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Times Square, Praça Vermelha, São Marcos, Grand Place, Zócalo e largos icônicos',
     searchKeywords: ['praca', 'pracas', 'plaza', 'piazza', 'square', 'fonte', 'centro', 'largo'],
@@ -1052,7 +1028,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'museus',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Louvre, MASP, British Museum, Prado, Met, Guggenheim e grandes acervos mundiais',
     searchKeywords: ['museu', 'museus', 'arte', 'galeria', 'ciencia', 'exposicao', 'louvre', 'masp'],
@@ -1072,7 +1047,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'piramides',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Gizé, Saqqara, Teotihuacan, Chichén Itzá, Tikal, Méroe e pirâmides antigas',
     searchKeywords: ['piramide', 'piramides', 'egito', 'gize', 'maia', 'asteca', 'farao', 'antigo'],
@@ -1092,7 +1066,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'patrimonios_unesco',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Monumentos, cidades históricas e reservas reconhecidos oficialmente pela UNESCO',
     searchKeywords: ['unesco', 'patrimonio', 'patrimonios', 'humanidade', 'tombado', 'mundial'],
@@ -1112,7 +1085,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'maravilhas_mundo',
     challengeCategory: 'arquitetura',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Acervo exato com as 14 maravilhas: os 7 sítios antigos e as 7 novas maravilhas',
     searchKeywords: ['maravilha', 'maravilhas', 'sete maravilhas', '7 maravilhas', 'antiga', 'antigas', 'nova', 'novas', 'moderno'],
@@ -1134,7 +1106,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'estadios_futebol',
     challengeCategory: 'esportes',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Maracanã, Camp Nou, Bernabéu, Wembley, San Siro, La Bombonera e mais',
     searchKeywords: ['estadio', 'estadios', 'futebol', 'gramado', 'campo', 'torcida', 'gol', 'arena'],
@@ -1154,7 +1125,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'estadios_olimpicos',
     challengeCategory: 'esportes',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Ninho de Pássaro, Atenas, Londres, Tóquio, Berlim, Munique e sedes olímpicas',
     searchKeywords: ['olimpico', 'olimpicos', 'olimpiada', 'olimpiadas', 'estadio', 'jogos', 'atletismo'],
@@ -1174,7 +1144,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'autodromos_f1',
     challengeCategory: 'esportes',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Interlagos, Monza, Mônaco, Silverstone, Spa, Suzuka e circuitos reais de F1',
     searchKeywords: ['f1', 'formula 1', 'formula um', 'autodromo', 'autodromos', 'corrida', 'circuito', 'pista', 'gp'],
@@ -1194,7 +1163,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'arenas_esportivas',
     challengeCategory: 'esportes',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Madison Square Garden, O2 Arena, Ibirapuera, Chase Center e arenas mundiais',
     searchKeywords: ['arena', 'arenas', 'ginasio', 'basquete', 'nba', 'volei', 'esportes', 'estadio'],
@@ -1214,7 +1182,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'quadras_tenis',
     challengeCategory: 'esportes',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Wimbledon, Roland Garros, Arthur Ashe, Rod Laver, Foro Italico e mais',
     searchKeywords: ['tenis', 'quadra', 'quadras', 'wimbledon', 'roland garros', 'grand slam', 'saibro', 'raquete'],
@@ -1234,7 +1201,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'estadios_copa',
     challengeCategory: 'esportes',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Maracanã, Azteca, Centenario, Lusail, Soccer City, Luzhniki e finais de Copa',
     searchKeywords: ['copa', 'copa do mundo', 'fifa', 'mundial', 'estadio', 'estadios', 'selecao', 'futebol'],
@@ -1254,7 +1220,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'centros_esportivos',
     challengeCategory: 'esportes',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Parques olímpicos, centros paralímpicos e complexos de treinamento famosos',
     searchKeywords: ['centro', 'centros', 'esportivo', 'esportivos', 'complexo', 'parque olimpico', 'treino', 'ct'],
@@ -1276,7 +1241,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'shoppings',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Dubai Mall, Galleria Vittorio Emanuele, GUM, Galeries Lafayette, Iguatemi e mais',
     searchKeywords: ['shopping', 'shoppings', 'mall', 'galeria', 'lojas', 'compras', 'centro comercial'],
@@ -1296,7 +1260,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'parques_diversoes',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'easy',
     useCuratedOnly: true,
     mechanicsHighlight: 'Magic Kingdom, DisneySea, Universal, Beto Carrero, Europa-Park e Tivoli',
     searchKeywords: ['parque', 'parques', 'diversao', 'diversoes', 'disney', 'universal', 'montanha russa', 'tematico'],
@@ -1316,7 +1279,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'parques_aquaticos',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Beach Park, Thermas dos Laranjais, Hot Park, Aquaventure, Siam Park e Volcano Bay',
     searchKeywords: ['aquatico', 'aquaticos', 'parque aquatico', 'toboagua', 'piscina', 'termas', 'agua'],
@@ -1336,7 +1298,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'cenarios_filmes',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Hobbiton, Dubrovnik, Wadi Rum, Glenfinnan, Aït Benhaddou e locações reais',
     searchKeywords: ['filme', 'filmes', 'cenario', 'cenarios', 'cinema', 'serie', 'locacao', 'hollywood'],
@@ -1356,7 +1317,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'locais_historicos',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Pompeia, Acrópole, Ouro Preto, Pelourinho, Stonehenge, Petra e sítios clássicos',
     searchKeywords: ['local', 'locais', 'historico', 'historicos', 'historia', 'ruinas', 'antigo', 'colonial'],
@@ -1376,7 +1336,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'universidades_famosas',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Oxford, Cambridge, Harvard, MIT, Coimbra, Bolonha, USP, Sorbonne e mais',
     searchKeywords: ['universidade', 'universidades', 'faculdade', 'campus', 'oxford', 'harvard', 'usp', 'educacao'],
@@ -1396,7 +1355,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'zoologicos',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'San Diego Zoo, Schönbrunn, Londres, Singapura, Taronga, Zoo SP e Parque das Aves',
     searchKeywords: ['zoologico', 'zoologicos', 'zoo', 'animais', 'fauna', 'conservacao', 'safari'],
@@ -1416,7 +1374,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'aquarios',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Bioparque Pantanal, Oceanário de Lisboa, Georgia, Churaumi, AquaRio e mais',
     searchKeywords: ['aquario', 'aquarios', 'oceanario', 'peixe', 'marinho', 'tubarao', 'oceano'],
@@ -1436,7 +1393,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'teatros',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Sydney Opera House, Amazonas, Colón, La Scala, Palais Garnier e Epidauro',
     searchKeywords: ['teatro', 'teatros', 'opera', 'palco', 'concerto', 'show', 'musica', 'anfiteatro'],
@@ -1456,7 +1412,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'restaurantes_iconicos',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Confeitaria Colombo, Café Tortoni, Botín, Café de Flore, Florian e salões históricos',
     searchKeywords: ['restaurante', 'restaurantes', 'cafe', 'confeitaria', 'gastronomia', 'comida', 'culinaria'],
@@ -1476,7 +1431,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'mercados_tradicionais',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'medium',
     useCuratedOnly: true,
     mechanicsHighlight: 'Ver-o-Peso, Mercadão SP, Grand Bazaar, Boqueria, Pike Place e Khan el-Khalili',
     searchKeywords: ['mercado', 'mercados', 'feira', 'bazar', 'especiarias', 'tradicional', 'tradicionais'],
@@ -1496,7 +1450,6 @@ export const GEOGUESS_MODES: GeoModeDefinition[] = [
     mapScope: 'world',
     requiredCategory: 'acontecimentos_historicos',
     challengeCategory: 'cultura_lazer',
-    challengeDifficulty: 'hard',
     useCuratedOnly: true,
     mechanicsHighlight: 'Ipiranga, Muro de Berlim, Hiroshima, Normandia, Cabo Canaveral e Robben Island',
     searchKeywords: ['acontecimento', 'acontecimentos', 'evento', 'guerra', 'independencia', 'tratado', 'historia', 'historico'],
@@ -2670,6 +2623,7 @@ export interface GeoDestination {
   timesPlayed?: number
   avgErrorKm?: number
   isPanorama360?: boolean
+  fitMode?: 'contain' | 'cover'
   headingDeg?: number | null
   sourceProvider?: GeoSourceProvider
   streetPrevUrl?: string | null
@@ -2745,6 +2699,7 @@ export interface GeoDestinationClient {
   isHistoricalMode: boolean
   isAerialMode: boolean
   isPanorama360?: boolean
+  fitMode?: 'contain' | 'cover'
   headingDeg?: number | null
   sourceProvider?: GeoSourceProvider
   hasPrevStep?: boolean
@@ -3038,7 +2993,6 @@ export interface GeoRoomConfig {
   }
   botCount?: number
   botDifficulty?: GeoDifficulty
-  difficulty?: GeoDifficulty
   dailyDateKey?: string | null
   teacherThemeLabel?: string | null
   isLobbyRoom?: boolean

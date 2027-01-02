@@ -99,17 +99,26 @@ async function applyCompletedDuelRewards(params: {
   const cfg = await getImpactoPlayConfig({ bypassCache: true })
   const rewards = calcScaledDuelRewards(duel.difficulty, duel.question_count, cfg, 'duels')
   const sb = getAdminClient()
-  const passivesMap = await loadPlayerPassivesBatch(
-    sb,
-    [duel.challenger_id, duel.challenged_id].filter(Boolean).map(String),
-    {
+  const sideIds = [duel.challenger_id, duel.challenged_id].filter(Boolean).map(String)
+  const [passivesMap, roleRowsRes] = await Promise.all([
+    loadPlayerPassivesBatch(sb, sideIds, {
       passivePowersEnabled: cfg.rules.passivePowersEnabled,
       maxActive: cfg.rules.maxActivePassivePowers,
-    }
+    }),
+    sb.from('play_profiles').select('player_id, role').in('player_id', sideIds),
+  ])
+  const roleByPlayerId = new Map<string, string>(
+    (roleRowsRes?.data || []).map((r: any) => [String(r.player_id), String(r.role || 'student')])
   )
+  const isSideStaffNoXp = (playerId: string | null | undefined) => {
+    if (!playerId) return false
+    const role = roleByPlayerId.get(String(playerId)) || 'student'
+    return role !== 'student'
+  }
 
   const calcSideReward = (playerId: string | null | undefined, correctCount: number) => {
     if (!playerId) return { xp: 0, coins: 0 }
+    const sideNoXp = isSideStaffNoXp(playerId)
     const baseXp =
       winnerId === playerId ? rewards.winXP : winnerId === 'draw' ? rewards.drawXP : rewards.loseXP
     const baseCoins =
@@ -117,11 +126,13 @@ async function applyCompletedDuelRewards(params: {
     const rawCoins = baseCoins + correctCount * rewards.coinsPerCorrect
     const sidePassives = passivesMap.get(String(playerId)) || []
     return {
-      xp: baseXp + correctCount * rewards.xpPerCorrect,
+      xp: sideNoXp ? 0 : baseXp + correctCount * rewards.xpPerCorrect,
       coins: applyMidasCoinBonus(rawCoins, sidePassives, cfg.rules.passivePowerEffects).finalCoins,
     }
   }
 
+  const cNoXp = isSideStaffNoXp(duel.challenger_id)
+  const dNoXp = isSideStaffNoXp(duel.challenged_id)
   const cReward = calcSideReward(duel.challenger_id, cCorrect)
   const dReward = calcSideReward(duel.challenged_id, dCorrect)
 
@@ -133,40 +144,42 @@ async function applyCompletedDuelRewards(params: {
       xpToAdd: cReward.xp,
       coinsToAdd: cReward.coins,
       correctCount: cCorrect,
-      isWin: winnerId === duel.challenger_id,
-      isPerfectMatch: totalQCount >= 5 && cCorrect >= totalQCount,
-      duelCompleted: true,
+      isWin: cNoXp ? false : winnerId === duel.challenger_id,
+      isPerfectMatch: cNoXp ? false : totalQCount >= 5 && cCorrect >= totalQCount,
+      duelCompleted: !cNoXp,
       duelMode: 'challenge',
-      applyStreakBonus: true,
+      applyStreakBonus: !cNoXp,
     }),
     duel.challenged_id
       ? awardPlayProgress(duel.challenged_id, {
           xpToAdd: dReward.xp,
           coinsToAdd: dReward.coins,
           correctCount: dCorrect,
-          isWin: winnerId === duel.challenged_id,
-          isPerfectMatch: totalQCount >= 5 && dCorrect >= totalQCount,
-          duelCompleted: true,
+          isWin: dNoXp ? false : winnerId === duel.challenged_id,
+          isPerfectMatch: dNoXp ? false : totalQCount >= 5 && dCorrect >= totalQCount,
+          duelCompleted: !dNoXp,
           duelMode: 'challenge',
-          applyStreakBonus: true,
+          applyStreakBonus: !dNoXp,
         })
       : Promise.resolve(null),
-    recordQuizMatchStats(sb, {
-      playerId: String(duel.challenger_id),
-      matchId: String(duel.id),
-      mode: 'challenge',
-      isWin: winnerId === duel.challenger_id,
-      isDraw: winnerId === 'draw',
-      isLoss: winnerId !== duel.challenger_id && winnerId !== 'draw',
-      xpAwarded: cReward.xp,
-      coinsAwarded: cReward.coins,
-      correctCount: cCorrect,
-      questionsCount: totalQCount || cAns.length || 5,
-      detailedScore: cScore,
-      powersUsedCount: cAns.filter(a => Boolean(a?.powerUsed)).length,
-      playTimeSeconds: Math.round(cAns.reduce((s, a) => s + Math.max(0, Number(a?.timeUsed || 0)), 0)),
-    }),
-    duel.challenged_id
+    cNoXp
+      ? Promise.resolve(null)
+      : recordQuizMatchStats(sb, {
+          playerId: String(duel.challenger_id),
+          matchId: String(duel.id),
+          mode: 'challenge',
+          isWin: winnerId === duel.challenger_id,
+          isDraw: winnerId === 'draw',
+          isLoss: winnerId !== duel.challenger_id && winnerId !== 'draw',
+          xpAwarded: cReward.xp,
+          coinsAwarded: cReward.coins,
+          correctCount: cCorrect,
+          questionsCount: totalQCount || cAns.length || 5,
+          detailedScore: cScore,
+          powersUsedCount: cAns.filter(a => Boolean(a?.powerUsed)).length,
+          playTimeSeconds: Math.round(cAns.reduce((s, a) => s + Math.max(0, Number(a?.timeUsed || 0)), 0)),
+        }),
+    duel.challenged_id && !dNoXp
       ? recordQuizMatchStats(sb, {
           playerId: String(duel.challenged_id),
           matchId: String(duel.id),
@@ -186,6 +199,7 @@ async function applyCompletedDuelRewards(params: {
   ])
 
   const myIsChallenger = actorPlayerId === duel.challenger_id
+  const myIsStaffNoXp = myIsChallenger ? cNoXp : dNoXp
   const myReward = myIsChallenger ? cReward : dReward
   const myProg = myIsChallenger ? cProg : dProg
   const myCorrect = myIsChallenger ? cCorrect : dCorrect
@@ -216,13 +230,14 @@ async function applyCompletedDuelRewards(params: {
     winnerId,
     completedAt: new Date().toISOString(),
     myRewardSummary: {
-      xpEarned: myReward.xp,
+      xpEarned: myIsStaffNoXp ? 0 : myReward.xp,
       coinsEarned: myReward.coins,
-      leveledUp: Boolean(myProg?.leveledUp),
+      isStaffNoXp: myIsStaffNoXp,
+      leveledUp: myIsStaffNoXp ? false : Boolean(myProg?.leveledUp),
       oldLevel: myProg?.oldLevel || 1,
       newLevel: myProg?.newLevel || 1,
       totalXp: myProg?.profile?.xp,
-      newlyUnlockedAchievementDetails: myProg?.newlyUnlockedAchievementDetails || [],
+      newlyUnlockedAchievementDetails: myIsStaffNoXp ? [] : myProg?.newlyUnlockedAchievementDetails || [],
       crateEligible: crateDrop.eligible,
       crateChancePct: crateDrop.chancePct,
       crateTier: crateDrop.tier ?? null,
@@ -276,10 +291,10 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       loadDuelBalanceConfigsBatch(sb, [duel]),
       getImpactoPlayConfig({ bypassCache: isCompleted }),
       loadPlayerPassivesBatch(sb, profileIds),
-      !actor.isStaff && isParticipant
+      isParticipant && !actor.isGuardianReadOnly && !actor.isMirrorSession
         ? loadMatchPassiveRuntime(sb, { matchId: duel.id, playerId: actor.playerId, mode: duel.mode || 'challenge' })
         : Promise.resolve({ activePassives: [], state: null }),
-      !actor.isStaff && isParticipant
+      isParticipant && !actor.isGuardianReadOnly && !actor.isMirrorSession
         ? loadTimeBombRuntime(sb, duel.id, actor.playerId)
         : Promise.resolve(null),
     ])
@@ -301,7 +316,6 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
     const duelCrateDrop =
       isCompleted &&
       isParticipant &&
-      !actor.isStaff &&
       !actor.isGuardianReadOnly &&
       !actor.isMirrorSession &&
       duel.mode !== 'solo'
@@ -353,6 +367,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       myPlayerId: actor.playerId,
       isReadOnly: actor.isGuardianReadOnly,
       isMirrorSession: Boolean(actor.isMirrorSession),
+      isStaffNoXp: Boolean(actor.isStaff),
       challengerProfile: {
         ...challengerProfile,
         equipped_sticker_urls: capEquippedStickers(
@@ -407,13 +422,6 @@ export async function POST(request: NextRequest, ctx: RouteContext<'/api/impacto
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem jogar duelos.' }, { status: 403 })
-  }
-
-  if (actor.isStaff) {
-    return NextResponse.json(
-      { error: 'Perfis docentes e administrativos não participam de duelos de jogadores.' },
-      { status: 403 }
-    )
   }
 
   try {

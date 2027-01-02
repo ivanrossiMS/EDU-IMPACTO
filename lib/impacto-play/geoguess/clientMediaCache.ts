@@ -2,11 +2,19 @@
 
 import type { GeoTileGrid } from './panoTiling'
 
+export type GeoFetchPriority = 'high' | 'auto' | 'low'
+
 export interface GeoPanoramaBlobResult {
   blob: Blob
   servedQuality: 'sd' | 'hd'
   skipped: boolean
   tileGrid: GeoTileGrid | null
+}
+
+export interface GeoTileBlobResult {
+  blob: Blob
+  headers: Headers
+  skipped: boolean
 }
 
 interface CachedPanoramaBlob {
@@ -16,20 +24,33 @@ interface CachedPanoramaBlob {
   expiresAt: number
 }
 
-interface InflightPanoFetchEntry {
-  promise: Promise<GeoPanoramaBlobResult>
+interface CachedTileBlob {
+  blob: Blob
+  headers: Headers
+  expiresAt: number
+}
+
+interface InflightEntry<T> {
+  promise: Promise<T>
   controller: AbortController
   subscribers: number
   abortedBySubscribers: boolean
 }
 
-const MAX_CLIENT_PANO_CACHE = 8
+const MAX_CLIENT_PANO_CACHE = 16
 const CLIENT_PANO_TTL_MS = 5 * 60_000
 
+const MAX_CLIENT_TILE_CACHE = 96
+const MAX_CLIENT_TILE_BYTES = 12 * 1024 * 1024
+const MAX_CLIENT_TILE_ITEM_BYTES = 2 * 1024 * 1024
+const CLIENT_TILE_TTL_MS = 5 * 60_000
+
 const panoBlobCache = new Map<string, CachedPanoramaBlob>()
-const inflightPanoFetches = new Map<string, InflightPanoFetchEntry>()
-const prewarmedTileUrls = new Set<string>()
-const MAX_PREWARMED_TILE_URLS = 160
+const inflightPanoFetches = new Map<string, InflightEntry<GeoPanoramaBlobResult>>()
+
+const tileBlobCache = new Map<string, CachedTileBlob>()
+let tileBlobCacheBytes = 0
+const inflightTileFetches = new Map<string, InflightEntry<GeoTileBlobResult>>()
 
 function pruneClientPanoCache(): void {
   const now = Date.now()
@@ -40,6 +61,25 @@ function pruneClientPanoCache(): void {
     const oldest = panoBlobCache.keys().next().value
     if (!oldest) break
     panoBlobCache.delete(oldest)
+  }
+}
+
+function evictTileBlobKey(key: string): void {
+  const existing = tileBlobCache.get(key)
+  if (!existing) return
+  tileBlobCache.delete(key)
+  tileBlobCacheBytes = Math.max(0, tileBlobCacheBytes - existing.blob.size)
+}
+
+function pruneClientTileCache(): void {
+  const now = Date.now()
+  for (const [k, v] of tileBlobCache.entries()) {
+    if (now >= v.expiresAt) evictTileBlobKey(k)
+  }
+  while (tileBlobCache.size > MAX_CLIENT_TILE_CACHE || tileBlobCacheBytes > MAX_CLIENT_TILE_BYTES) {
+    const oldest = tileBlobCache.keys().next().value
+    if (!oldest) break
+    evictTileBlobKey(oldest)
   }
 }
 
@@ -55,10 +95,66 @@ function parseTileGridHeaders(headers: Headers): GeoTileGrid | null {
   return { cols, rows }
 }
 
+function cloneTileHeaders(headers: Headers): Headers {
+  const cloned = new Headers()
+  const tile = headers.get('X-Geo-Tile')
+  const contentType = headers.get('Content-Type')
+  const quality = headers.get('X-Geo-Quality')
+  if (tile) cloned.set('X-Geo-Tile', tile)
+  if (contentType) cloned.set('Content-Type', contentType)
+  if (quality) cloned.set('X-Geo-Quality', quality)
+  return cloned
+}
+
+function subscribeToInflight<T>(
+  map: Map<string, InflightEntry<T>>,
+  url: string,
+  entry: InflightEntry<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  entry.subscribers += 1
+  let detached = false
+  const detach = () => {
+    if (detached) return
+    detached = true
+    entry.subscribers = Math.max(0, entry.subscribers - 1)
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      detach()
+      if (entry.subscribers <= 0) {
+        entry.abortedBySubscribers = true
+        if (map.get(url) === entry) {
+          map.delete(url)
+        }
+        entry.controller.abort()
+      }
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    entry.promise.then(
+      val => {
+        if (signal) signal.removeEventListener('abort', onAbort)
+        detach()
+        resolve(val)
+      },
+      err => {
+        if (signal) signal.removeEventListener('abort', onAbort)
+        detach()
+        reject(err)
+      }
+    )
+  })
+}
+
 export function fetchGeoPanoramaBlob(
   url: string,
   signal?: AbortSignal,
-  fetcher?: typeof fetch
+  fetcher?: typeof fetch,
+  opts?: { priority?: GeoFetchPriority }
 ): Promise<GeoPanoramaBlobResult> {
   pruneClientPanoCache()
   const hit = panoBlobCache.get(url)
@@ -82,7 +178,7 @@ export function fetchGeoPanoramaBlob(
   if (!entry) {
     const controller = new AbortController()
     const doFetch = fetcher || fetch
-    const newEntry: InflightPanoFetchEntry = {
+    const newEntry: InflightEntry<GeoPanoramaBlobResult> = {
       controller,
       subscribers: 0,
       abortedBySubscribers: false,
@@ -94,10 +190,12 @@ export function fetchGeoPanoramaBlob(
       }),
     }
     newEntry.promise = (async (): Promise<GeoPanoramaBlobResult> => {
-      const res = await doFetch(url, {
+      const init: RequestInit & { priority?: GeoFetchPriority } = {
         credentials: 'same-origin',
+        priority: opts?.priority ?? 'high',
         signal: controller.signal,
-      })
+      }
+      const res = await doFetch(url, init)
       const tileGrid = parseTileGridHeaders(res.headers)
       if (res.status === 204) {
         return { blob: new Blob(), servedQuality: 'sd' as const, skipped: true, tileGrid }
@@ -127,89 +225,113 @@ export function fetchGeoPanoramaBlob(
     entry = newEntry
   }
 
-  entry.subscribers += 1
-  let detached = false
-  const detach = () => {
-    if (detached) return
-    detached = true
-    entry!.subscribers = Math.max(0, entry!.subscribers - 1)
+  return subscribeToInflight(inflightPanoFetches, url, entry, signal)
+}
+
+export function fetchGeoTileBlob(
+  url: string,
+  opts?: { signal?: AbortSignal; priority?: GeoFetchPriority; fetcher?: typeof fetch }
+): Promise<GeoTileBlobResult> {
+  pruneClientTileCache()
+  const hit = tileBlobCache.get(url)
+  if (hit && Date.now() < hit.expiresAt) {
+    tileBlobCache.delete(url)
+    tileBlobCache.set(url, hit)
+    return Promise.resolve({
+      blob: hit.blob,
+      headers: cloneTileHeaders(hit.headers),
+      skipped: false,
+    })
   }
 
-  return new Promise<GeoPanoramaBlobResult>((resolve, reject) => {
-    const onAbort = () => {
-      detach()
-      if (entry!.subscribers <= 0) {
-        entry!.abortedBySubscribers = true
-        if (inflightPanoFetches.get(url) === entry) {
-          inflightPanoFetches.delete(url)
-        }
-        entry!.controller.abort()
-      }
-      reject(new DOMException('Aborted', 'AbortError'))
+  if (opts?.signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  }
+
+  let entry = inflightTileFetches.get(url)
+  if (!entry) {
+    const controller = new AbortController()
+    const doFetch = opts?.fetcher || fetch
+    const newEntry: InflightEntry<GeoTileBlobResult> = {
+      controller,
+      subscribers: 0,
+      abortedBySubscribers: false,
+      promise: Promise.resolve({
+        blob: new Blob(),
+        headers: new Headers(),
+        skipped: true,
+      }),
     }
-    if (signal) {
-      signal.addEventListener('abort', onAbort, { once: true })
-    }
-    entry!.promise.then(
-      val => {
-        if (signal) signal.removeEventListener('abort', onAbort)
-        detach()
-        resolve(val)
-      },
-      err => {
-        if (signal) signal.removeEventListener('abort', onAbort)
-        detach()
-        reject(err)
+    newEntry.promise = (async (): Promise<GeoTileBlobResult> => {
+      const init: RequestInit & { priority?: GeoFetchPriority } = {
+        credentials: 'same-origin',
+        priority: opts?.priority ?? 'auto',
+        signal: controller.signal,
       }
-    )
-  })
+      const res = await doFetch(url, init)
+      const safeHeaders = cloneTileHeaders(res.headers)
+      if (res.status === 204) {
+        return { blob: new Blob(), headers: safeHeaders, skipped: true }
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`)
+      }
+      const blob = await res.blob()
+      if (blob.size > 0 && blob.size <= MAX_CLIENT_TILE_ITEM_BYTES) {
+        if (tileBlobCache.has(url)) evictTileBlobKey(url)
+        tileBlobCache.set(url, {
+          blob,
+          headers: safeHeaders,
+          expiresAt: Date.now() + CLIENT_TILE_TTL_MS,
+        })
+        tileBlobCacheBytes += blob.size
+        pruneClientTileCache()
+      }
+      return { blob, headers: cloneTileHeaders(safeHeaders), skipped: false }
+    })().finally(() => {
+      if (inflightTileFetches.get(url) === newEntry) {
+        inflightTileFetches.delete(url)
+      }
+    })
+    inflightTileFetches.set(url, newEntry)
+    entry = newEntry
+  }
+
+  return subscribeToInflight(inflightTileFetches, url, entry, opts?.signal)
 }
 
 export function preloadGeoPanoramaBlob(url: string, signal?: AbortSignal): Promise<void> {
   if (!url || (typeof window === 'undefined' && typeof fetch === 'undefined')) {
     return Promise.resolve()
   }
-  return fetchGeoPanoramaBlob(url, signal)
+  return fetchGeoPanoramaBlob(url, signal, undefined, { priority: 'low' })
     .then(() => undefined)
     .catch(() => undefined)
 }
 
 /**
- * Warms a single tile into the browser HTTP cache without keeping blobs in JS heap.
+ * Warms a single tile into the coalesced client tile LRU cache + browser HTTP cache.
  */
 export function prewarmTileUrl(url: string, signal?: AbortSignal): Promise<void> {
-  if (!url || typeof fetch === 'undefined' || prewarmedTileUrls.has(url)) {
+  if (!url || typeof fetch === 'undefined') {
     return Promise.resolve()
   }
   if (signal?.aborted) return Promise.resolve()
-  if (prewarmedTileUrls.size >= MAX_PREWARMED_TILE_URLS) {
-    const oldest = prewarmedTileUrls.values().next().value
-    if (oldest) prewarmedTileUrls.delete(oldest)
-  }
-  prewarmedTileUrls.add(url)
-  const init: RequestInit & { priority?: 'low' | 'high' | 'auto' } = {
-    credentials: 'same-origin',
-    priority: 'low',
-    signal,
-  }
-  return fetch(url, init)
-    .then(res => {
-      if (!res.ok) {
-        prewarmedTileUrls.delete(url)
-        return
-      }
-      return res.arrayBuffer().then(() => undefined)
-    })
-    .catch(() => {
-      prewarmedTileUrls.delete(url)
-    })
+  return fetchGeoTileBlob(url, { signal, priority: 'low' })
+    .then(() => undefined)
+    .catch(() => undefined)
 }
 
 export function clearGeoClientMediaCache(): void {
   for (const entry of inflightPanoFetches.values()) {
     entry.controller.abort()
   }
+  for (const entry of inflightTileFetches.values()) {
+    entry.controller.abort()
+  }
   panoBlobCache.clear()
   inflightPanoFetches.clear()
-  prewarmedTileUrls.clear()
+  tileBlobCache.clear()
+  tileBlobCacheBytes = 0
+  inflightTileFetches.clear()
 }

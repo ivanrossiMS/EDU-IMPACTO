@@ -1,8 +1,17 @@
 'use client'
 
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import {
+  Globe,
+  LocateFixed,
+  Map as MapIcon,
+  Minus,
+  Mountain,
+  Plus,
+  Satellite,
+} from 'lucide-react'
 import type {
   GeoContinent,
   GeoEventId,
@@ -12,10 +21,47 @@ import type {
 } from '@/lib/impacto-play/geoguess/types'
 import { formatDistanceKm } from '@/lib/impacto-play/geoguess/scoring'
 import {
+  type GeoMapVisualMode,
   ensureMapLibrePrewarmed,
   getCachedGeoMapStyle,
   getGeoMapStyleUrl,
 } from '@/lib/impacto-play/geoguess/mapStyleCache'
+
+const MAP_MODE_STORAGE_KEY = 'impacto_geo_map_mode'
+
+const MAP_VISUAL_MODE_OPTIONS: Array<{
+  id: GeoMapVisualMode
+  label: string
+  compactLabel: string
+  title: string
+}> = [
+  { id: 'geoguessr', label: 'Mapa', compactLabel: 'Mapa', title: 'Mapa moderno detalhado' },
+  { id: 'terrain', label: 'Relevo', compactLabel: 'Relevo', title: 'Mapa físico com relevo sombreado' },
+  { id: 'satellite', label: 'Satélite', compactLabel: 'Sat.', title: 'Imagem de satélite com rótulos híbridos' },
+]
+
+const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M12 2v7M12 15v7M2 12h7M15 12h7" stroke="#020617" stroke-width="3.2" stroke-linecap="round"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.2" fill="#22d3ee" stroke="#020617" stroke-width="1"/></svg>'
+)}") 12 12, crosshair`
+
+function formatGeoCoords(lat: number, lng: number): string {
+  const absLat = Math.abs(lat).toFixed(2).replace('.', ',')
+  const absLng = Math.abs(lng).toFixed(2).replace('.', ',')
+  const latHem = lat >= 0 ? 'N' : 'S'
+  const lngHem = lng >= 0 ? 'L' : 'O'
+  return `${absLat}° ${latHem} · ${absLng}° ${lngHem}`
+}
+
+function collapseAttribControl(container: HTMLElement | null): void {
+  if (!container) return
+  try {
+    const attrib = container.querySelector('.maplibregl-ctrl-attrib')
+    if (attrib) {
+      attrib.classList.remove('maplibregl-compact-show')
+      attrib.removeAttribute('open')
+    }
+  } catch {}
+}
 
 interface HintCircle {
   centerLat: number
@@ -410,6 +456,7 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
   const markersRef = useRef<maplibregl.Marker[]>([])
   const [activeSlot, setActiveSlot] = useState<1 | 2>(1)
   const [globeMode, setGlobeMode] = useState(false)
+  const [visualMode, setVisualMode] = useState<GeoMapVisualMode>('geoguessr')
   const [mapInstanceReady, setMapInstanceReady] = useState(false)
   const [styleVersion, setStyleVersion] = useState(0)
   const [mapReady, setMapReady] = useState(false)
@@ -417,6 +464,54 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
 
   const isSilentMap = eventId === 'mapa_silencioso'
   const isBorderless = eventId === 'sem_fronteiras'
+
+  const visualModeRef = useRef<GeoMapVisualMode>(visualMode)
+  const appliedVisualModeRef = useRef<GeoMapVisualMode | null>(null)
+  visualModeRef.current = visualMode
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(MAP_MODE_STORAGE_KEY)
+      if (saved === 'terrain' || saved === 'satellite') {
+        setVisualMode(saved)
+      }
+    } catch {}
+  }, [])
+
+  const handleSelectVisualMode = useCallback((next: GeoMapVisualMode) => {
+    setVisualMode(next)
+    try {
+      window.localStorage.setItem(MAP_MODE_STORAGE_KEY, next)
+    } catch {}
+  }, [])
+
+  const handleZoomIn = useCallback(() => {
+    try {
+      mapRef.current?.zoomIn({ duration: 200 })
+    } catch {}
+  }, [])
+
+  const handleZoomOut = useCallback(() => {
+    try {
+      mapRef.current?.zoomOut({ duration: 200 })
+    } catch {}
+  }, [])
+
+  const handleResetView = useCallback(() => {
+    const map = mapRef.current
+    if (!map) return
+    try {
+      if (scopeBounds) {
+        map.fitBounds(scopeBounds, { padding: 24, maxZoom: 8, duration: 420 })
+      } else {
+        map.flyTo({
+          center: mapScope === 'brazil' ? [-52.5, -14.8] : [-15, 18],
+          zoom: mapScope === 'brazil' ? 3.5 : 1.5,
+          duration: 420,
+        })
+      }
+    } catch {}
+  }, [mapScope, scopeBounds])
 
   const disabledRef = useRef(disabled)
   const doubleGuessActiveRef = useRef(doubleGuessActive)
@@ -537,25 +632,28 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
         ensureMapLibrePrewarmed(maplibregl)
 
         let styleSpec: string | maplibregl.StyleSpecification
+        const initialMode = visualModeRef.current
         if (provider === 'osm_raster') {
           styleSpec = buildRasterStyle(isSilentMapRef.current)
+          appliedVisualModeRef.current = null
         } else {
-          const cachedStyle = await getCachedGeoMapStyle(provider)
+          const cachedStyle = await getCachedGeoMapStyle(provider, initialMode)
           if (cancelled) return
           styleSpec = cachedStyle || getGeoMapStyleUrl(provider) || 'https://tiles.openfreemap.org/styles/liberty'
+          appliedVisualModeRef.current = cachedStyle ? initialMode : null
         }
 
         if (cancelled) return
         map = new maplibregl.Map({
           container: el,
           style: styleSpec as any,
-          center: mapScope === 'brazil' ? [-51.5, -14.2] : [-10, 18],
-          zoom: mapScope === 'brazil' ? 3.2 : 1.35,
+          center: mapScope === 'brazil' ? [-52.5, -14.8] : [-15, 18],
+          zoom: mapScope === 'brazil' ? 3.5 : 1.5,
           attributionControl: { compact: true },
           validateStyle: false,
-          fadeDuration: 120,
+          fadeDuration: 80,
           cancelPendingTileRequestsWhileZooming: true,
-          maxTileCacheZoomLevels: 4,
+          maxTileCacheZoomLevels: 6,
           refreshExpiredTiles: false,
           pitchWithRotate: false,
           touchPitch: false,
@@ -577,7 +675,8 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
           map?.resize()
         } catch {}
       })
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
+      map.addControl(new maplibregl.ScaleControl({ maxWidth: 88, unit: 'metric' }), 'bottom-left')
+      collapseAttribControl(el)
 
       map.on('error', () => {
         if (!map || loaded) return
@@ -615,6 +714,7 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
       map.on('style.load', () => {
         origLayerVisRef.current.clear()
         if (map) applyLayerModifiers(map)
+        collapseAttribControl(el)
         setStyleVersion(v => v + 1)
         notifyReady()
         requestAnimationFrame(() => {
@@ -627,6 +727,7 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
       map.on('load', () => {
         loaded = true
         if (map) applyLayerModifiers(map)
+        collapseAttribControl(el)
         setStyleVersion(v => (v === 0 ? 1 : v))
         notifyReady()
       })
@@ -795,12 +896,32 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
     applyLayerModifiers(map)
   }, [isSilentMap, isBorderless, provider, mapReady, styleVersion])
 
-  // Interactive crosshair cursor when placing pins
+  // Switch visual cartography mode (Mapa / Relevo / Satélite) instantaneously using cached base style
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapInstanceReady || provider === 'osm_raster') return
+    if (appliedVisualModeRef.current === visualMode) return
+    let cancelled = false
+    const runSwitch = async () => {
+      try {
+        const nextStyle = await getCachedGeoMapStyle(provider, visualMode)
+        if (cancelled || !nextStyle || !mapRef.current) return
+        appliedVisualModeRef.current = visualMode
+        mapRef.current.setStyle(nextStyle)
+      } catch {}
+    }
+    void runSwitch()
+    return () => {
+      cancelled = true
+    }
+  }, [visualMode, mapInstanceReady, provider])
+
+  // Interactive high-contrast crosshair cursor when placing pins
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapInstanceReady) return
     try {
-      map.getCanvas().style.cursor = disabled ? 'grab' : 'crosshair'
+      map.getCanvas().style.cursor = disabled ? 'grab' : CROSSHAIR_CURSOR
     } catch {}
   }, [disabled, mapInstanceReady])
 
@@ -2284,7 +2405,7 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
 
   return (
     <div
-      className={`relative rounded-2xl overflow-hidden border bg-slate-950 transition-shadow duration-300 ${
+      className={`geo-map-modern relative rounded-2xl overflow-hidden border bg-[#061224] transition-shadow duration-300 ${
         mapPowerPulse ? 'border-white/70' : 'border-white/15'
       } ${className}`}
       style={{
@@ -2308,15 +2429,60 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
         </div>
       )}
 
-      {/* Controles flutuantes */}
-      <div className="absolute top-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1.5 pointer-events-auto">
+      {/* Controles flutuantes superiores (esquerda): headerControls + seletor visual + Globo */}
+      <div className="absolute top-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-56px)] pointer-events-auto">
         {headerControls}
+        {provider !== 'osm_raster' && (
+          <div
+            role="group"
+            aria-label="Estilo do mapa"
+            className="inline-flex items-center rounded-xl bg-slate-950/88 border border-white/15 p-0.5 shadow-[0_8px_24px_rgba(2,6,23,0.55)] backdrop-blur-md"
+          >
+            {MAP_VISUAL_MODE_OPTIONS.map(opt => {
+              const active = visualMode === opt.id
+              const Icon = opt.id === 'terrain' ? Mountain : opt.id === 'satellite' ? Satellite : MapIcon
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.title}
+                  aria-pressed={active}
+                  onClick={() => handleSelectVisualMode(opt.id)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 min-h-[30px] sm:min-h-[26px] rounded-[9px] text-[10.5px] sm:text-[10px] font-black transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-cyan-400 text-slate-950 shadow-sm'
+                      : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Icon size={11} className="shrink-0" aria-hidden="true" />
+                  <span>{compact ? opt.compactLabel : opt.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setGlobeMode(v => !v)}
-          className="px-3 py-1.5 sm:px-2.5 sm:py-1 min-h-[34px] sm:min-h-0 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-cyan-400/40 text-[11px] sm:text-[10px] font-black text-cyan-200 shadow-lg backdrop-blur-md cursor-pointer"
+          aria-pressed={globeMode}
+          title={globeMode ? 'Voltar para mapa 2D' : 'Alternar para globo 3D'}
+          className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-[34px] sm:min-h-[30px] rounded-xl border text-[11px] sm:text-[10px] font-black shadow-[0_8px_24px_rgba(2,6,23,0.55)] backdrop-blur-md transition-colors cursor-pointer ${
+            globeMode
+              ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+              : 'bg-slate-950/88 hover:bg-slate-900 border-cyan-400/40 text-cyan-200'
+          }`}
         >
-          {globeMode ? '🗺️ 2D' : '🌐 Globo'}
+          {globeMode ? (
+            <>
+              <MapIcon size={11} className="shrink-0" aria-hidden="true" />
+              <span>2D</span>
+            </>
+          ) : (
+            <>
+              <Globe size={11} className="shrink-0" aria-hidden="true" />
+              <span>Globo</span>
+            </>
+          )}
         </button>
 
         {!compact && isSilentMap && (
@@ -2348,6 +2514,49 @@ export const GeoInteractiveMap: React.FC<GeoInteractiveMapProps> = React.memo(({
           </div>
         )}
       </div>
+
+      {/* Controles táticos superiores (direita): Zoom + / - / Recentralizar */}
+      <div className="absolute top-2.5 right-2.5 z-10 flex flex-col rounded-xl bg-slate-950/88 border border-white/15 backdrop-blur-md shadow-[0_8px_24px_rgba(2,6,23,0.55)] overflow-hidden divide-y divide-white/10 pointer-events-auto">
+        <button
+          type="button"
+          onClick={handleZoomIn}
+          aria-label="Aproximar mapa"
+          title="Aproximar mapa"
+          className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center text-slate-100 hover:text-cyan-300 hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
+        >
+          <Plus size={15} strokeWidth={2.5} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={handleZoomOut}
+          aria-label="Afastar mapa"
+          title="Afastar mapa"
+          className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center text-slate-100 hover:text-cyan-300 hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
+        >
+          <Minus size={15} strokeWidth={2.5} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={handleResetView}
+          aria-label="Centralizar mapa"
+          title="Centralizar mapa"
+          className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center text-slate-200 hover:text-cyan-300 hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
+        >
+          <LocateFixed size={14} strokeWidth={2.25} aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Telemetria de coordenadas do pin selecionado (acima da escala métrica) */}
+      {!revealTarget &&
+        !compassDirection &&
+        selectedPin &&
+        Number.isFinite(selectedPin.lat) &&
+        Number.isFinite(selectedPin.lng) && (
+          <div className="pointer-events-none absolute bottom-9 left-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/88 border border-cyan-400/35 text-[10px] font-bold text-slate-100 tabular-nums shadow-[0_6px_18px_rgba(2,6,23,0.6)] backdrop-blur-md">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
+            <span>{formatGeoCoords(selectedPin.lat, selectedPin.lng)}</span>
+          </div>
+        )}
 
       {/* Eliminador crossed-out continents / Brazil regions */}
       {(eliminatedContinents.length > 0 || eliminatedBrazilRegions.length > 0) && !revealTarget && (

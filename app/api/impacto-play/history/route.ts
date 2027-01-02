@@ -54,27 +54,27 @@ export async function GET(request: Request) {
     const sb = getAdminClient()
 
     const playerGeoRoomsState =
-      effectiveScope === 'mine' && !actor.isStaff
+      effectiveScope === 'mine'
         ? await reconcileAndLoadPlayerGeoRooms(sb, actor.playerId)
         : { pendingMatches: [], recentSettledMatches: [] }
 
     const [{ data: myDuels }, { data: myPlayerEntries }, snakeMatches, snakeSnapshot, geoMatches, geoSnapshot] = await Promise.all([
-      actor.isStaff
-        ? Promise.resolve({ data: [] as any[] })
-        : sb
+      effectiveScope === 'mine'
+        ? sb
             .from('play_duels')
             .select('*')
             .or(`challenger_id.eq."${actor.playerId}",challenged_id.eq."${actor.playerId}"`)
             .order('created_at', { ascending: false })
-            .limit(180),
-      actor.isStaff
-        ? Promise.resolve({ data: [] as any[] })
-        : sb
+            .limit(180)
+        : Promise.resolve({ data: [] as any[] }),
+      effectiveScope === 'mine'
+        ? sb
             .from('play_live_players')
             .select('room_id')
             .eq('player_id', actor.playerId)
             .order('joined_at', { ascending: false })
-            .limit(250),
+            .limit(250)
+        : Promise.resolve({ data: [] as any[] }),
       loadSnakeRecentMatchesSafe(
         sb,
         effectiveScope === 'all' ? null : actor.playerId,

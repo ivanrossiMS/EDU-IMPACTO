@@ -95,14 +95,11 @@ export async function POST(request: Request) {
       )
     }
 
-    if (!actor.isStaff) {
-      await ensurePlayProfile(actor)
-    }
-
     const sb = getAdminClient()
-    const profile = !actor.isStaff ? await ensurePlayProfile(actor) : null
+    const profile = await ensurePlayProfile(actor)
     const code = generatePinCode()
     const rawCfg = body?.roomConfig || {}
+    const spectatorHost = Boolean(actor.isStaff && body?.spectatorHost === true)
 
     // 1. Batalha de Turmas:
     // - Aluno: vem sempre travado na própria turma (sem possibilidade de editar)
@@ -222,7 +219,7 @@ export async function POST(request: Request) {
         ? rawCfg.startingMass
         : defaultMass
 
-    const roomConfig: SnakeRoomConfig = {
+    const roomConfig: SnakeRoomConfig & { spectatorHost?: boolean } = {
       startingMass: effectiveStartingMass,
       botCount: allowBots
         ? Math.max(0, Math.min(18, Number.isFinite(requestedBotCount) ? requestedBotCount : defaultBotCount))
@@ -237,6 +234,7 @@ export async function POST(request: Request) {
           ? Boolean(rawCfg.minesEnabled)
           : cfg.rules.snakeMinesEnabledByDefault !== false,
       allowedPowers: powersEnabled ? allowedPowers : [],
+      ...(spectatorHost ? { spectatorHost: true } : {}),
       ...(allowedTurmas.length > 0 ? { allowedTurmas } : {}),
       ...(invitedPlayerId ? { invitedPlayerId, invitedPlayerName } : {}),
       ...(rawMode === 'equipes' ? { activeTeams, teamsLocked: false } : {}),
@@ -289,14 +287,14 @@ export async function POST(request: Request) {
       .then(() => undefined, () => undefined)
 
     if (startsInLobby) {
-      const initialPlayers = actor.isStaff
+      const initialPlayers = spectatorHost
         ? []
         : [
             {
               playerId: actor.playerId,
               displayName: actor.displayName,
               level: Number(profile?.level || 1),
-              turma: actor.turma || '',
+              turma: actor.isStaff ? '' : actor.turma || '',
               avatarUrl: profile?.selected_avatar_url || '/play/avatars/default-impacto.png',
               backgroundUrl: profile?.selected_background_url || null,
               borderUrl: profile?.selected_border_url || null,
@@ -341,7 +339,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       room,
       sessionToken,
-      isSpectatorHost: actor.isStaff,
+      isSpectatorHost: spectatorHost,
     })
   } catch (err: any) {
     console.error('[impacto-play/snake/rooms POST]', err)

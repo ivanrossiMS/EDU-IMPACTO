@@ -1089,6 +1089,49 @@ function ImpactoPlayHubInner() {
           </div>
         </div>
 
+        {/* Barra compacta do Modo Colaborador */}
+        <section
+          aria-label="Modo Colaborador"
+          className="play-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 border border-amber-400/30 bg-gradient-to-r from-amber-500/10 via-slate-950/75 to-indigo-500/10 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <Link href="/impacto-play/avatar" onClick={() => playSfx.click()} className="shrink-0">
+              <AvatarComposer
+                avatarUrl={profile?.selected_avatar_url}
+                backgroundUrl={profile?.selected_background_url}
+                borderUrl={profile?.selected_border_url}
+                stickerUrls={profile?.equipped_sticker_urls || []}
+                passivePowerIds={profile?.equipped_passive_powers || []}
+                size="xs"
+                animate={false}
+              />
+            </Link>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs sm:text-sm font-black text-white">
+                  Modo Colaborador
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/35 px-2.5 py-0.5 text-[10px] font-black text-amber-200 tabular-nums">
+                  <Coins size={11} className="text-amber-300" aria-hidden="true" />
+                  {Number(profile?.coins || 0).toLocaleString('pt-BR')} moedas
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                Modo Colaborador: ganhe moedas sem XP e fora do ranking
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/impacto-play/avatar"
+            onClick={() => playSfx.click()}
+            className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/40 px-3.5 py-2 text-xs font-black text-amber-100 transition whitespace-nowrap"
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>Capivara &amp; Loja</span>
+          </Link>
+        </section>
+
         {/* Portais dos Jogos no Hub Docente */}
         <section aria-label="Jogos disponíveis" className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Impacto - Quiz */}

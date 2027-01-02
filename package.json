@@ -10,7 +10,7 @@
     "lint": "tsc --noEmit",
     "type-check": "tsc --noEmit",
     "test:impacto-play": "npx tsx --test test/impacto-play-selection.test.mjs",
-    "test:geoguess": "npx tsx --test test/geoguess-difficulty-system.test.mjs test/geoguess-audit-hardening.test.mjs test/geoguess-distribution-and-dedup.test.mjs test/geoguess-hd-tiling-performance.test.mjs test/geoguess-modes-logic.test.mjs test/impacto-play-geo-music.test.mjs test/impacto-play-geoguess.test.mjs",
+    "test:geoguess": "npx tsx --test test/geoguess-audit-hardening.test.mjs test/geoguess-distribution-and-dedup.test.mjs test/geoguess-hd-tiling-performance.test.mjs test/geoguess-modes-logic.test.mjs test/impacto-play-geo-music.test.mjs test/impacto-play-geoguess.test.mjs",
     "sync:maplibre-worker": "node -e \"const fs=require('fs'); const s=fs.readFileSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs','utf8').replace(/\\/\\/# sourceMappingURL=.*$/m,''); fs.writeFileSync('public/maplibre-gl-worker.mjs', s);\"",
     "test:auth": "node --experimental-strip-types --test test/auth-resilience.test.mjs",
     "test:notifications": "node --test test/notification-module-guard.test.mjs",

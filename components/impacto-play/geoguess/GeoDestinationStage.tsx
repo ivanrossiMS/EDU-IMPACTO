@@ -25,6 +25,7 @@ interface GeoDestinationStageProps {
   fragmentedInitialBlocks?: number
   imageQuality?: GeoImageQuality
   allowFallback?: boolean
+  fitMode?: 'contain' | 'cover'
   onZoomChange?: (zoom: number) => void
   onToggleSecondary?: () => void
   onReady?: (mediaToken?: string) => void
@@ -59,6 +60,7 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   fragmentedInitialBlocks = 4,
   imageQuality = 'balanced',
   allowFallback = false,
+  fitMode = 'contain',
   onZoomChange,
   onToggleSecondary,
   onReady,
@@ -94,10 +96,13 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [compareSlider, setCompareSlider] = useState(isHistoricalMode ? 100 : 0)
 
-  const maxZoom = superZoomUnlocked ? 4.5 : 3.6
+  const maxZoom = superZoomUnlocked ? 6 : 5
   const mysteryMinZoom = isMysteryZoom && !isRevealed ? Math.max(1, Number((3.8 - elapsedRatio * 2.8).toFixed(2))) : 1
   const minZoomRef = useRef(mysteryMinZoom)
   minZoomRef.current = mysteryMinZoom
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  const isContainMode = fitMode === 'contain' && !isMysteryZoom && !(isHistoricalMode && !isRevealed)
 
   const handleSnapToNorth = useCallback(() => {
     setPan({ x: 0, y: 0 })
@@ -106,13 +111,58 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   const clampPan = useCallback((x: number, y: number, z: number) => {
     if (z <= 1.02) return { x: 0, y: 0 }
     const rect = stageRef.current?.getBoundingClientRect()
-    const maxX = rect ? (rect.width * (z - 1)) / 2 : 320
-    const maxY = rect ? (rect.height * (z - 1)) / 2 : 220
+    if (!rect) {
+      const maxX = 320
+      const maxY = 220
+      return {
+        x: Math.max(-maxX, Math.min(maxX, x)),
+        y: Math.max(-maxY, Math.min(maxY, y)),
+      }
+    }
+    let renderedW = rect.width
+    let renderedH = rect.height
+    const img = imgRef.current
+    if (isContainMode && img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const natRatio = img.naturalWidth / img.naturalHeight
+      const boxRatio = rect.width / Math.max(1, rect.height)
+      if (natRatio > boxRatio) {
+        renderedW = rect.width
+        renderedH = rect.width / natRatio
+      } else {
+        renderedH = rect.height
+        renderedW = rect.height * natRatio
+      }
+    }
+    const maxX = Math.max(0, (renderedW * z - rect.width) / 2)
+    const maxY = Math.max(0, (renderedH * z - rect.height) / 2)
     return {
       x: Math.max(-maxX, Math.min(maxX, x)),
       y: Math.max(-maxY, Math.min(maxY, y)),
     }
-  }, [])
+  }, [isContainMode])
+
+  const zoomAtPoint = useCallback(
+    (nextRaw: number, clientX?: number, clientY?: number) => {
+      const next = Math.max(minZoomRef.current, Math.min(maxZoom, Number(nextRaw.toFixed(2))))
+      const prev = zoomRef.current
+      if (next <= 1.02) {
+        setZoom(next)
+        setPan({ x: 0, y: 0 })
+        return
+      }
+      const rect = stageRef.current?.getBoundingClientRect()
+      setZoom(next)
+      if (rect && typeof clientX === 'number' && typeof clientY === 'number' && prev > 0) {
+        const cx = clientX - (rect.left + rect.width / 2)
+        const cy = clientY - (rect.top + rect.height / 2)
+        const ratio = next / prev
+        setPan(p => clampPan(cx - (cx - p.x) * ratio, cy - (cy - p.y) * ratio, next))
+      } else {
+        setPan(p => clampPan(p.x, p.y, next))
+      }
+    },
+    [maxZoom, clampPan]
+  )
 
   // Reset on new round image
   useEffect(() => {
@@ -121,22 +171,40 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
     setCompareSlider(isHistoricalMode ? 100 : 0)
   }, [mediaToken, isMysteryZoom, isHistoricalMode])
 
-  // Mouse wheel zoom (non-passive so browser doesn't scroll)
+  // Mouse wheel zoom focused at cursor (non-passive so browser doesn't scroll)
   useEffect(() => {
     const el = stageRef.current
     if (!el || spectatorFollowLocked) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
-      const delta = e.deltaY < 0 ? 0.35 : -0.35
-      setZoom(prev => {
-        const next = Math.max(minZoomRef.current, Math.min(maxZoom, Number((prev + delta).toFixed(2))))
-        setPan(p => clampPan(p.x, p.y, next))
-        return next
-      })
+      const factor = e.deltaY < 0 ? 1.24 : 1 / 1.24
+      zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY)
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [maxZoom, clampPan, spectatorFollowLocked])
+  }, [zoomAtPoint, spectatorFollowLocked])
+
+  // Keyboard zoom shortcuts (+ / =, -, 0 / R)
+  useEffect(() => {
+    if (isRevealed || spectatorFollowLocked) return
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        zoomAtPoint(zoomRef.current + 0.5)
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault()
+        zoomAtPoint(zoomRef.current - 0.5)
+      } else if (e.key === '0' || e.key === 'r' || e.key === 'R') {
+        e.preventDefault()
+        setZoom(minZoomRef.current)
+        setPan({ x: 0, y: 0 })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isRevealed, spectatorFollowLocked, zoomAtPoint])
 
   // Zoom Misterioso progressively zooms out over time
   useEffect(() => {
@@ -234,10 +302,11 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   const slot = useSignedSecondary ? 'secondary' : isHistoricalMode && hasHistoricalImage ? 'historical' : 'primary'
   const activeToken = useSignedSecondary ? secondaryMediaToken! : mediaToken
   const useImmediateFallback = slot === 'primary' && allowFallback
-  const qualityParam = slot === 'primary' && !useImmediateFallback && imageQuality !== 'eco' ? '&quality=hd' : ''
+  const maxHdW = imageQuality === 'ultra' ? 6144 : 5760
+  const qualityParam = slot === 'primary' && !useImmediateFallback && imageQuality !== 'eco' ? `&quality=hd&maxW=${maxHdW}` : ''
   const immediateFallbackParam = useImmediateFallback ? '&allowFallback=1' : ''
   const imgSrc = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(activeToken)}&slot=${slot}${qualityParam}${immediateFallbackParam}`
-  const presentQualityParam = imageQuality !== 'eco' ? '&quality=hd' : ''
+  const presentQualityParam = imageQuality !== 'eco' ? `&quality=hd&maxW=${maxHdW}` : ''
   const presentSrc = `/api/impacto-play/geoguess/media?t=${encodeURIComponent(mediaToken)}&slot=primary${presentQualityParam}`
   const displaySrc = isRevealed && isHistoricalMode ? presentSrc : imgSrc
   const effectiveDisplaySrc = (() => {
@@ -328,6 +397,8 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   }, [loading, effectiveDisplaySrc, mediaToken, imgError, clearRetryTimer, triggerImageFailure])
 
   const isFragmented = eventId === 'imagem_fragmentada' && !isRevealed
+  const isNightMystery = !isRevealed && eventId === 'misterio_noturno'
+  const isGrayscaleActive = !isRevealed && eventId === 'mundo_sem_cores' && elapsedRatio < 0.5
   const initBlocks = Math.min(8, Math.max(1, Math.round(fragmentedInitialBlocks || 4)))
   const revealedBlocks = Math.min(
     12,
@@ -338,17 +409,14 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
   return (
     <div
       ref={stageRef}
-      className={`relative overflow-hidden bg-slate-950 select-none touch-none ${
+      className={`relative overflow-hidden ${isContainMode ? 'geo-2d-stage-base' : 'bg-slate-950'} select-none touch-none ${
         fullBleed ? 'rounded-none border-0' : 'rounded-3xl border border-white/15'
       } ${className}`}
-      onDoubleClick={() => {
+      onDoubleClick={e => {
         if (spectatorFollowLocked) return
-        setZoom(z => {
-          const minZ = minZoomRef.current
-          const next = z > minZ + 0.3 ? minZ : Math.min(maxZoom, Math.max(2.2, minZ + 0.6))
-          setPan(next <= 1.02 ? { x: 0, y: 0 } : p => clampPan(p.x, p.y, next))
-          return next
-        })
+        const minZ = minZoomRef.current
+        const next = zoomRef.current > minZ + 0.3 ? minZ : Math.min(maxZoom, Math.max(2.4, minZ + 0.8))
+        zoomAtPoint(next, e.clientX, e.clientY)
       }}
       onPointerDown={e => {
         if (spectatorFollowLocked) return
@@ -434,8 +502,32 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
         </div>
       )}
 
-      {/* Main Image with smooth zoom/parallax */}
+      {/* Main Image with smooth zoom/pan — fitted to screen (object-contain) in 2D modes */}
       <div className="relative w-full h-full overflow-hidden">
+        {isContainMode && !imgError && (
+          <>
+            <img
+              aria-hidden="true"
+              src={effectiveDisplaySrc}
+              alt=""
+              fetchPriority="low"
+              draggable={false}
+              decoding="async"
+              data-night={isNightMystery ? 'true' : undefined}
+              data-grayscale={isGrayscaleActive ? 'true' : undefined}
+              className={`geo-2d-ambient-img pointer-events-none absolute inset-0 w-full h-full object-cover ${
+                loading ? 'opacity-0' : isFragmented ? 'opacity-65' : 'opacity-95'
+              }`}
+            />
+            {!isNightMystery && (
+              <div aria-hidden="true" className="geo-2d-ambient-glow pointer-events-none absolute inset-0" />
+            )}
+            {!isNightMystery && (
+              <div aria-hidden="true" className="geo-2d-ambient-texture pointer-events-none absolute inset-0" />
+            )}
+            <div aria-hidden="true" className="geo-2d-ambient-scrim pointer-events-none absolute inset-0" />
+          </>
+        )}
         {imgError ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#020617] bg-[radial-gradient(circle_at_50%_45%,rgba(56,189,248,0.14),rgba(2,6,23,0.98)_65%)] gap-3 px-6 text-center">
             <div className="w-12 h-12 rounded-2xl bg-slate-900/90 border border-cyan-400/30 flex items-center justify-center text-cyan-300 shadow-lg">
@@ -467,36 +559,54 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
             </button>
           </div>
         ) : (
-          <img
-            key={effectiveDisplaySrc}
-            ref={imgRef}
-            src={effectiveDisplaySrc}
-            alt="Cenário real do destino misterioso"
-            fetchPriority="high"
-            decoding="async"
-            draggable={false}
-            onLoad={() => {
-              clearRetryTimer()
-              setImgError(false)
-              setLoading(false)
-              onReadyRef.current?.(mediaToken)
-            }}
-            onError={() => {
-              triggerImageFailure()
-            }}
-            className={`w-full h-full object-cover transition-[transform,filter] duration-300 ease-out ${
-              zoom > 1.05 ? 'cursor-grab active:cursor-grabbing' : ''
-            } ${
-              !isRevealed && eventId === 'misterio_noturno'
-                ? 'brightness-[0.32] contrast-[1.32] saturate-[0.72] hue-rotate-[8deg]'
-                : !isRevealed && eventId === 'mundo_sem_cores'
-                  ? `duration-[1400ms] ${elapsedRatio < 0.5 ? 'grayscale contrast-[1.12]' : 'grayscale-0'}`
-                  : ''
+          <div
+            className={`relative w-full h-full flex items-center justify-center ${
+              isContainMode && zoom <= 1.02
+                ? fullBleed
+                  ? 'pt-[calc(var(--geo-hud-top,14px)+96px)] pb-[calc(var(--geo-hud-bottom,14px)+56px)] px-3 sm:px-6 transition-[padding] duration-200'
+                  : 'p-2.5 sm:p-4 transition-[padding] duration-200'
+                : 'p-0 transition-[padding] duration-200'
             }`}
-            style={{
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-            }}
-          />
+          >
+            <img
+              key={effectiveDisplaySrc}
+              ref={imgRef}
+              src={effectiveDisplaySrc}
+              alt="Cenário real do destino misterioso"
+              fetchPriority="high"
+              decoding="async"
+              draggable={false}
+              onLoad={() => {
+                clearRetryTimer()
+                setImgError(false)
+                setLoading(false)
+                onReadyRef.current?.(mediaToken)
+              }}
+              onError={() => {
+                triggerImageFailure()
+              }}
+              className={`${
+                isContainMode
+                  ? `max-w-full max-h-full w-auto h-auto object-contain ${zoom <= 1.02 ? 'rounded-2xl geo-2d-photo-frame' : 'rounded-none'}`
+                  : 'w-full h-full object-cover'
+              } ${
+                dragging || activePointersRef.current.size >= 2
+                  ? 'transition-none'
+                  : 'transition-[transform,filter] duration-200 ease-out'
+              } ${
+                zoom > 1.05 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
+              } ${
+                !isRevealed && eventId === 'misterio_noturno'
+                  ? 'brightness-[0.32] contrast-[1.32] saturate-[0.72] hue-rotate-[8deg]'
+                  : !isRevealed && eventId === 'mundo_sem_cores'
+                    ? `duration-[1400ms] ${elapsedRatio < 0.5 ? 'grayscale contrast-[1.12]' : 'grayscale-0'}`
+                    : ''
+              }`}
+              style={{
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              }}
+            />
+          </div>
         )}
 
         {/* Passado e Presente comparison slider on reveal */}
@@ -644,13 +754,7 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
         )}
         <button
           type="button"
-          onClick={() =>
-            setZoom(z => {
-              const next = Math.max(minZoomRef.current, Number((z - 0.5).toFixed(2)))
-              setPan(p => clampPan(p.x, p.y, next))
-              return next
-            })
-          }
+          onClick={() => zoomAtPoint(zoomRef.current - 0.5)}
           className="w-8 h-8 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
           aria-label="Reduzir zoom"
         >
@@ -661,12 +765,32 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
         </span>
         <button
           type="button"
-          onClick={() => setZoom(z => Math.min(maxZoom, Number((z + 0.5).toFixed(2))))}
+          onClick={() => zoomAtPoint(zoomRef.current + 0.5)}
           className="w-8 h-8 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
           aria-label="Aumentar zoom"
         >
           <Plus size={13} />
         </button>
+        <div className="hidden sm:flex items-center gap-0.5 pl-0.5 border-l border-white/15">
+          {[1, 2, 3].map(preset => {
+            const active = Math.abs(zoom - preset) < 0.15
+            return (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => zoomAtPoint(Math.max(minZoomRef.current, preset))}
+                className={`px-1.5 h-7 rounded-lg text-[10px] font-black tabular-nums cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-cyan-400/30 text-cyan-100 border border-cyan-300/50'
+                    : 'bg-white/[0.06] hover:bg-white/15 text-slate-300 border border-transparent'
+                }`}
+                aria-label={`Zoom ${preset} vezes`}
+              >
+                {preset}×
+              </button>
+            )
+          })}
+        </div>
         <button
           type="button"
           onClick={() => {
@@ -675,7 +799,8 @@ export const GeoDestinationStage: React.FC<GeoDestinationStageProps> = React.mem
             setPan({ x: 0, y: 0 })
           }}
           className="w-8 h-8 sm:w-7 sm:h-7 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
-          aria-label="Resetar visão"
+          title="Ajustar à tela (0 / R)"
+          aria-label="Ajustar à tela"
         >
           <RotateCcw size={12} />
         </button>

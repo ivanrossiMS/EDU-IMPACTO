@@ -10,6 +10,7 @@ import {
   type GeoMusicTrackId,
 } from '@/lib/impacto-play/geoguess/types'
 import { previewGeoMusicTrack, stopGeoMusicPreview } from '@/lib/impacto-play/geoguess/soundEngine'
+import { stopSnakeMusicPreview } from '@/lib/impacto-play/snake/musicEngine'
 import type { ImpactoPlayConfig } from '@/lib/impacto-play/playConfig'
 
 interface GeoMusicConfigSectionProps {
@@ -58,6 +59,7 @@ export const GeoMusicConfigSection: React.FC<GeoMusicConfigSectionProps> = ({
       setPreviewingId(null)
       return
     }
+    stopSnakeMusicPreview()
     setPreviewingRandom(false)
     setPreviewingId(trackId)
     previewGeoMusicTrack(trackId, previewMode)
@@ -70,6 +72,7 @@ export const GeoMusicConfigSection: React.FC<GeoMusicConfigSectionProps> = ({
       setPreviewingRandom(false)
       return
     }
+    stopSnakeMusicPreview()
     const pool =
       CONCRETE_GEO_MUSIC_TRACK_IDS.length > 1 && previewingId
         ? CONCRETE_GEO_MUSIC_TRACK_IDS.filter(id => id !== previewingId)

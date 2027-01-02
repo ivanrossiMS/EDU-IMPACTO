@@ -50,8 +50,6 @@ import {
   waitForPendingGeoExit,
 } from '@/lib/impacto-play/geoguess/lobbyCache'
 import { reconcileSoloMedals, type GeoScopeSelection } from '@/lib/impacto-play/geoguess/scopes'
-import { GeoDifficultyBadge } from '@/components/impacto-play/geoguess/GeoDifficultySelector'
-import type { GeoDifficulty } from '@/lib/impacto-play/geoguess/types'
 import { CRATE_TIER_META, type CrateTier } from '@/lib/impacto-play/rewardCrate'
 
 const GeoCreateRoomDialog = dynamic(
@@ -448,7 +446,6 @@ function GeoGuessLobbyInner() {
       geoScope?: GeoScopeSelection | null
       roundCount?: number
       roundDurationSec?: number
-      difficulty?: GeoDifficulty
       useInfiniteOverride?: boolean
       allowStreetWalk?: boolean
       powersEnabled?: boolean
@@ -510,13 +507,12 @@ function GeoGuessLobbyInner() {
         signal: controller.signal,
         body: JSON.stringify({
           mode,
-          isLobbyRoom: Boolean(data?.actor?.isStaff) || isMulti,
+          isLobbyRoom: isMulti,
           allowBots: false,
           botCount: 0,
           geoScope: opts?.geoScope || null,
           roundCount: opts?.roundCount,
           roundDurationSec: opts?.roundDurationSec,
-          ...(opts?.difficulty ? { difficulty: opts.difficulty } : {}),
           useInfiniteEngine: is360,
           allowStreetWalk: is360 ? opts?.allowStreetWalk !== false : false,
           powersEnabled: Boolean(opts?.powersEnabled),
@@ -778,6 +774,8 @@ function GeoGuessLobbyInner() {
           frameId={data.cosmetics?.frameId}
           cosmetics={data.cosmetics || undefined}
           avatarCompose={avatarCompose}
+          isStaffMode={isStaff}
+          coins={Number(data.profile?.coins || 0)}
           asMainHeading
           headerAction={
             isStaff ? (
@@ -819,7 +817,7 @@ function GeoGuessLobbyInner() {
               disabled={Boolean(launchingMode)}
               onClick={() => {
                 setSoloSetupTab('world')
-                setSoloSetupScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
+                setSoloSetupScope(null)
                 setSoloSetupOpen(true)
               }}
               className="play-power-sheen w-full lg:w-auto shrink-0 min-h-[42px] sm:min-h-[44px] px-2.5 sm:px-4 lg:px-5 py-2 rounded-xl sm:rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 font-black text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 sm:gap-2 shadow-[0_8px_20px_-6px_rgba(34,211,238,0.45)] transition cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
@@ -1140,13 +1138,16 @@ function GeoGuessLobbyInner() {
                   const canClose = isStaff || r.host_player_id === data.actor?.playerId
                   const ageLabel = formatRelativeAge(r.created_at)
                   const isWaiting = r.status === 'waiting'
-                  const ctaLabel = isStaff
-                    ? 'Espectar Sala →'
-                    : !isWaiting
-                      ? 'Retomar Partida →'
-                      : r.isHost || r.isParticipant
-                        ? 'Voltar ao Lobby →'
-                        : 'Entrar Agora →'
+                  const ctaLabel =
+                    isStaff && !isWaiting && !r.isParticipant
+                      ? 'Assistir Sala →'
+                      : !isWaiting
+                        ? 'Retomar Partida →'
+                        : r.isHost || r.isParticipant
+                          ? 'Voltar ao Lobby →'
+                          : isStaff
+                            ? 'Jogar Agora →'
+                            : 'Entrar Agora →'
                   return (
                     <div key={r.id} className="rounded-2xl bg-slate-950/75 border border-white/12 p-4 space-y-2.5 flex flex-col justify-between">
                       <div className="space-y-2">
@@ -1154,7 +1155,6 @@ function GeoGuessLobbyInner() {
                           <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/35">
                             {rMode?.emoji} {rMode?.shortName || r.mode}
                           </span>
-                          <GeoDifficultyBadge difficulty={r.difficulty} compact />
                           <span className={`px-2 py-0.5 rounded-full border ${
                             isWaiting
                               ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
@@ -1220,6 +1220,16 @@ function GeoGuessLobbyInner() {
                         >
                           {ctaLabel}
                         </button>
+                        {isStaff && isWaiting && !r.isParticipant && (
+                          <button
+                            type="button"
+                            onClick={() => router.push(withPlayContext(`/impacto-play/geo/${r.id}?spectate=1`))}
+                            title="Entrar apenas como espectador / telão"
+                            className="px-3 py-2.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-black cursor-pointer transition"
+                          >
+                            Assistir
+                          </button>
+                        )}
                         {canClose && (
                           <button
                             type="button"
@@ -1292,7 +1302,7 @@ function GeoGuessLobbyInner() {
         <GeoTipsGuide
           onStartPractice={() => {
             setSoloSetupTab('world')
-            setSoloSetupScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
+            setSoloSetupScope(null)
             setSoloSetupOpen(true)
           }}
         />
@@ -1374,7 +1384,6 @@ function GeoGuessLobbyInner() {
         soloMedals={soloMedals}
         infiniteEnabled={rules.infiniteModeEnabled !== false}
         defaultUseInfinite={useInfiniteEngine}
-        defaultDifficulty="easy"
         schoolPowersEnabled={rules.powersEnabled !== false}
         schoolEventsEnabled={rules.eventsEnabled !== false}
         availablePowers={rules.allowedPowers}
@@ -1387,7 +1396,6 @@ function GeoGuessLobbyInner() {
             geoScope: payload.geoScope,
             roundCount: payload.roundCount,
             roundDurationSec: payload.roundDurationSec,
-            difficulty: payload.difficulty,
             useInfiniteOverride: payload.useInfiniteEngine,
             allowStreetWalk: payload.allowStreetWalk,
             powersEnabled: payload.powersEnabled,

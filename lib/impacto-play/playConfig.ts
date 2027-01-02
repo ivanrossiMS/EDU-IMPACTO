@@ -13,13 +13,16 @@ import { PLAY_POWERS, type PlayPowerType } from './types'
 import {
   ALL_SNAKE_POWER_IDS,
   DEFAULT_SNAKE_BOT_DIFFICULTY,
+  DEFAULT_SNAKE_MUSIC_TRACK_ID,
   SNAKE_MODES,
   SNAKE_POWER_BANNER_MS,
   SNAKE_POWER_DURATION_MS,
   normalizeSnakeBotDifficulty,
+  normalizeSnakeMusicTrackId,
   type SnakeBotDifficulty,
   type SnakeGameMode,
   type SnakeMovementSpeedConfig,
+  type SnakeMusicTrackId,
   type SnakePowerId,
 } from './snake/types'
 import {
@@ -195,6 +198,8 @@ export interface PlayGameplayRulesConfig {
   snakePowerEffects: SnakePowerEffectsConfig
   snakeArenaElements: SnakeArenaElementsConfig
   snakeSpecialEvents: SnakeSpecialEventsConfig
+  snakeMusicEnabled: boolean
+  snakeMusicTrack: SnakeMusicTrackId
   snakeShopEnabled: boolean
   snakeShopPriceAdjustPct: number
   geoguessEnabled: boolean
@@ -599,6 +604,8 @@ export function createDefaultImpactoPlayConfig(): ImpactoPlayConfig {
       snakePowerEffects: createDefaultSnakePowerEffects(),
       snakeArenaElements: createDefaultSnakeArenaElements(),
       snakeSpecialEvents: createDefaultSnakeSpecialEvents(),
+      snakeMusicEnabled: true,
+      snakeMusicTrack: DEFAULT_SNAKE_MUSIC_TRACK_ID,
       snakeShopEnabled: true,
       snakeShopPriceAdjustPct: 0,
       geoguessEnabled: true,
@@ -858,6 +865,16 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       ? snakeArenaElements.enabled && snakeArenaElements.enabledElements.includes('cosmic_weathers')
       : rawRules.snakeWeathersEnabled !== false
   const snakeSpecialEvents = normalizeSnakeSpecialEvents(rawRules.snakeSpecialEvents)
+  const rawSnakeMusicTrackStr = String(rawRules.snakeMusicTrack ?? '').trim()
+  const snakeMusicEnabled =
+    typeof rawRules.snakeMusicEnabled === 'boolean'
+      ? rawRules.snakeMusicEnabled
+      : rawSnakeMusicTrackStr === 'silencio'
+        ? false
+        : true
+  const snakeMusicTrack: SnakeMusicTrackId = normalizeSnakeMusicTrackId(
+    rawRules.snakeMusicTrack
+  )
 
   const rawModesCatalogVersion = Number(rawRules.geoguessModesCatalogVersion || 1)
   const geoAllowedModesParsed: GeoModeId[] = Array.isArray(rawRules.geoguessAllowedModes)
@@ -1034,6 +1051,8 @@ export function normalizeImpactoPlayConfig(raw: any): ImpactoPlayConfig {
       snakePowerEffects,
       snakeArenaElements,
       snakeSpecialEvents,
+      snakeMusicEnabled,
+      snakeMusicTrack,
       snakeShopEnabled: rawRules.snakeShopEnabled !== false,
       snakeShopPriceAdjustPct: clampInt(
         rawRules.snakeShopPriceAdjustPct,

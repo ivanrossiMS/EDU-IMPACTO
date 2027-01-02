@@ -1365,7 +1365,10 @@ export function rollCrateReward(params: {
     kind: 'coins',
     rarity,
     name: `Coleção Completa! +${dupCoins} Moedas`,
-    subtitle: `Item convertido em +${dupCoins} Moedas e +${dupXp} XP`,
+    subtitle:
+      dupXp > 0
+        ? `Item convertido em +${dupCoins} Moedas e +${dupXp} XP`
+        : `Item convertido em +${dupCoins} Moedas`,
     amount: dupCoins,
     duplicateFallback: { coins: dupCoins, xp: dupXp },
   }

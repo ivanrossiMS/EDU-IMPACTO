@@ -152,13 +152,6 @@ export async function POST(request: Request) {
       mode,
     })
 
-    if (mode !== 'classroom' && actor.isStaff) {
-      return NextResponse.json(
-        { error: 'Docentes e administradores podem criar apenas Arenas da Turma (Modo Kahoot).' },
-        { status: 403 }
-      )
-    }
-
     if (mode === 'classroom' && !actor.canHostClassroom) {
       return NextResponse.json(
         { error: 'Apenas professores e administradores podem criar uma Arena da Turma (Modo Kahoot).' },
@@ -173,7 +166,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const profile = actor.isStaff ? null : await ensurePlayProfile(actor)
+    const profile = actor.isStaff && mode === 'classroom' ? null : await ensurePlayProfile(actor)
     const sb = getAdminClient()
 
     const needsPin = mode === 'classroom' || isPrivate

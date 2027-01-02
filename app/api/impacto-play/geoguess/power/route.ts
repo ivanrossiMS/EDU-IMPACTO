@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
-  if (actor.isStaff || actor.isGuardianReadOnly || actor.isMirrorSession) {
+  if (actor.isGuardianReadOnly || actor.isMirrorSession) {
     return NextResponse.json({ error: 'Apenas jogadores ativos podem usar poderes.' }, { status: 403 })
   }
 

@@ -40,13 +40,6 @@ export async function POST(request: Request) {
     )
   }
 
-  if (actor.isStaff) {
-    return NextResponse.json(
-      { error: 'Perfis docentes e administrativos não participam do modo jogador (Treino Solo).' },
-      { status: 403 }
-    )
-  }
-
   try {
     const cfg = await getImpactoPlayConfig()
     if (!actor.isStaff && !cfg.rules.soloEnabled) {
@@ -81,7 +74,7 @@ export async function POST(request: Request) {
     const sb = getAdminClient()
 
     const gradeInfo = resolveStudentGradeInfo({
-      serie: actor.serie,
+      serie: actor.serie || (actor.isStaff ? String(body.grade || '9º Ano') : ''),
       turma: actor.turma,
       profileSerie: profile.serie,
     })

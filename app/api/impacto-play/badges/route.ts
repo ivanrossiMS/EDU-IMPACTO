@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { syncAndEvaluateAchievements } from '@/lib/impacto-play/achievementsEngine'
 import { getImpactoPlayConfig } from '@/lib/impacto-play/playConfigServer'
+import { loadPlayerPassivesBatch } from '@/lib/impacto-play/passivePowersServer'
 import { getLevelProgress } from '@/lib/impacto-play/rewards'
 import { ensurePlayProfile, resolvePlayActor } from '@/lib/impacto-play/serverAuth'
 import { getPlaySidebarBadgeCounts } from '@/lib/impacto-play/sidebarBadges'
@@ -83,20 +84,42 @@ export async function GET(request: Request) {
     let levelProgress: any = null
     let totalWins: number | null = null
 
-    if (includeHud && !actor.isStaff) {
-      const [{ data: existingProf }, snakeStats, geoStats] = await Promise.all([
-        sb
-          .from('play_profiles')
-          .select('*')
-          .eq('player_id', actor.playerId)
-          .maybeSingle(),
-        getPlayerSnakeStats(sb, actor.playerId),
-        getPlayerGeoStats(sb, actor.playerId),
-      ])
+    if (includeHud) {
+      if (actor.isStaff) {
+        const [baseProf, passivesMap] = await Promise.all([
+          ensurePlayProfile(actor),
+          loadPlayerPassivesBatch(sb, [actor.playerId], {
+            passivePowersEnabled: cfg.rules.passivePowersEnabled,
+            maxActive: cfg.rules.maxActivePassivePowers,
+          }),
+        ])
+        profile = {
+          ...baseProf,
+          xp: 0,
+          level: 1,
+          streak: 0,
+          best_streak: 0,
+          duel_wins: 0,
+          duels_played: 0,
+          equipped_passive_powers: passivesMap.get(actor.playerId) || [],
+        }
+        levelProgress = null
+        totalWins = null
+      } else {
+        const [{ data: existingProf }, snakeStats, geoStats] = await Promise.all([
+          sb
+            .from('play_profiles')
+            .select('*')
+            .eq('player_id', actor.playerId)
+            .maybeSingle(),
+          getPlayerSnakeStats(sb, actor.playerId),
+          getPlayerGeoStats(sb, actor.playerId),
+        ])
 
-      profile = existingProf || (await ensurePlayProfile(actor))
-      levelProgress = getLevelProgress(profile?.xp || 0)
-      totalWins = getTotalCompetitiveWins(profile?.duel_wins, snakeStats.wins, geoStats.wins)
+        profile = existingProf || (await ensurePlayProfile(actor))
+        levelProgress = getLevelProgress(profile?.xp || 0)
+        totalWins = getTotalCompetitiveWins(profile?.duel_wins, snakeStats.wins, geoStats.wins)
+      }
     }
 
     const snakeActivePowersCount = cfg.rules.snakePowersEnabled !== false

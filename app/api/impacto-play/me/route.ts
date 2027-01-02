@@ -84,7 +84,19 @@ export async function GET(request: Request) {
     }
 
     if (actor.isStaff) {
-      const [enrichedOpenRooms, { count: activeQuestionsCount }, openSnakeRoomsRes] = await Promise.all([
+      const baseProfile = await ensurePlayProfile(actor)
+      const [
+        passivesMap,
+        snakeCosmeticsRes,
+        enrichedOpenRooms,
+        { count: activeQuestionsCount },
+        openSnakeRoomsRes,
+      ] = await Promise.all([
+        loadPlayerPassivesBatch(sb, [actor.playerId], {
+          passivePowersEnabled: cfg.rules.passivePowersEnabled,
+          maxActive: cfg.rules.maxActivePassivePowers,
+        }),
+        loadSnakeCosmeticsSafe(sb, actor.playerId, baseProfile),
         getVisibleLiveRoomsForActor(sb, actor, { includePowerConfig: true, limit: 24 }),
         sb
           .from('play_question_bank')
@@ -99,6 +111,26 @@ export async function GET(request: Request) {
           .then((r: any) => r, () => ({ data: [] })),
       ])
 
+      const staffProfile = {
+        ...baseProfile,
+        xp: 0,
+        level: 1,
+        streak: 0,
+        best_streak: 0,
+        duel_wins: 0,
+        duels_played: 0,
+        equipped_sticker_urls: capEquippedStickers(
+          baseProfile.equipped_sticker_urls,
+          cfg.rules.maxEquippedStickers
+        ),
+        equipped_passive_powers: passivesMap.get(actor.playerId) || [],
+        selected_snake_skin_id: snakeCosmeticsRes.cosmetics.skinId,
+        selected_snake_head_id: snakeCosmeticsRes.cosmetics.headId,
+        selected_snake_hat_id: snakeCosmeticsRes.cosmetics.hatId,
+        selected_snake_trail_id: snakeCosmeticsRes.cosmetics.trailId,
+        snake_unlocked_cosmetics: snakeCosmeticsRes.unlockedCosmetics,
+      }
+
       const [sidebarCounts, openSnakeRooms, openGeoGuessRooms] = await Promise.all([
         getPlaySidebarBadgeCounts(sb, actor, {
           cfg,
@@ -111,7 +143,7 @@ export async function GET(request: Request) {
       const res = NextResponse.json(
         {
           actor,
-          profile: null,
+          profile: staffProfile,
           levelProgress: null,
           tierInfo: null,
           playConfigSummary,
@@ -125,6 +157,8 @@ export async function GET(request: Request) {
           openRooms: enrichedOpenRooms,
           openSnakeRooms,
           openGeoGuessRooms,
+          snakeCosmetics: snakeCosmeticsRes.cosmetics,
+          snakeUnlockedCosmetics: snakeCosmeticsRes.unlockedCosmetics,
           sidebarCounts,
         },
         { headers: NO_CACHE_HEADERS }

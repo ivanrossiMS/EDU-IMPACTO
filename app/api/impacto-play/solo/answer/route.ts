@@ -62,10 +62,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Modo somente leitura para responsável.' }, { status: 403 })
   }
 
-  if (actor.isStaff) {
-    return NextResponse.json({ error: 'Perfis docentes e administrativos não participam do modo jogador.' }, { status: 403 })
-  }
-
   try {
     const body = await request.json()
     const {
@@ -615,6 +611,7 @@ export async function POST(request: Request) {
     let rewardSummary: {
       xpEarned: number
       coinsEarned: number
+      isStaffNoXp?: boolean
       leveledUp: boolean
       oldLevel: number
       newLevel: number
@@ -633,14 +630,15 @@ export async function POST(request: Request) {
         getImpactoPlayConfig({ bypassCache: true }),
         sb
           .from('play_profiles')
-          .select('solo_duels_today, solo_duels_date, level')
+          .select('solo_duels_today, solo_duels_date, level, role')
           .eq('player_id', actor.playerId)
           .maybeSingle(),
       ])
 
+      const isStaffNoXp = Boolean(actor.isStaff || (prof?.role && prof.role !== 'student'))
       const today = getPeriodKey('daily')
       const todayCount = prof?.solo_duels_date === today ? (prof?.solo_duels_today || 0) : 0
-      const withinDailyCap = cfg.soloDailyLimit === 0 || todayCount < cfg.soloDailyLimit
+      const withinDailyCap = isStaffNoXp || cfg.soloDailyLimit === 0 || todayCount < cfg.soloDailyLimit
 
       const scaled = calcScaledSoloRewards(
         {
@@ -650,7 +648,7 @@ export async function POST(request: Request) {
         },
         cfg
       )
-      const xpEarned = scaled.xpEarned
+      const xpEarned = isStaffNoXp ? 0 : scaled.xpEarned
       const coinsEarned = applyMidasCoinBonus(
         scaled.coinsEarned,
         activePassives,
@@ -658,13 +656,15 @@ export async function POST(request: Request) {
       ).finalCoins
 
       await Promise.all([
-        sb
-          .from('play_profiles')
-          .update({
-            solo_duels_today: todayCount + 1,
-            solo_duels_date: today,
-          })
-          .eq('player_id', actor.playerId),
+        isStaffNoXp
+          ? Promise.resolve(null)
+          : sb
+              .from('play_profiles')
+              .update({
+                solo_duels_today: todayCount + 1,
+                solo_duels_date: today,
+              })
+              .eq('player_id', actor.playerId),
         sb
           .from('play_duels')
           .update({
@@ -683,23 +683,27 @@ export async function POST(request: Request) {
           xpToAdd: xpEarned,
           coinsToAdd: coinsEarned,
           correctCount: totalCorrect,
-          isPerfectMatch: Number(duel.question_count || 0) >= 5 && totalCorrect >= Number(duel.question_count || 0),
-          duelCompleted: true,
+          isPerfectMatch: isStaffNoXp
+            ? false
+            : Number(duel.question_count || 0) >= 5 && totalCorrect >= Number(duel.question_count || 0),
+          duelCompleted: !isStaffNoXp,
           duelMode: 'solo',
-          applyStreakBonus: true,
+          applyStreakBonus: !isStaffNoXp,
         }),
-        recordQuizMatchStats(sb, {
-          playerId: actor.playerId,
-          matchId: String(duelId),
-          mode: 'solo',
-          xpAwarded: xpEarned,
-          coinsAwarded: coinsEarned,
-          correctCount: totalCorrect,
-          questionsCount: Number(duel.question_count || nextAnswers.length || 5),
-          detailedScore: totalDetailed,
-          powersUsedCount: nextAnswers.filter(a => Boolean(a.powerUsed)).length,
-          playTimeSeconds: Math.round(nextAnswers.reduce((s, a) => s + Math.max(0, Number(a.timeUsed || 0)), 0)),
-        }),
+        isStaffNoXp
+          ? Promise.resolve(null)
+          : recordQuizMatchStats(sb, {
+              playerId: actor.playerId,
+              matchId: String(duelId),
+              mode: 'solo',
+              xpAwarded: xpEarned,
+              coinsAwarded: coinsEarned,
+              correctCount: totalCorrect,
+              questionsCount: Number(duel.question_count || nextAnswers.length || 5),
+              detailedScore: totalDetailed,
+              powersUsedCount: nextAnswers.filter(a => Boolean(a.powerUsed)).length,
+              playTimeSeconds: Math.round(nextAnswers.reduce((s, a) => s + Math.max(0, Number(a.timeUsed || 0)), 0)),
+            }),
         resolveOrRollCrateDrop({
           sb,
           playerId: actor.playerId,
@@ -721,12 +725,13 @@ export async function POST(request: Request) {
       rewardSummary = {
         xpEarned,
         coinsEarned,
-        leveledUp: Boolean(progResult?.leveledUp),
+        isStaffNoXp,
+        leveledUp: isStaffNoXp ? false : Boolean(progResult?.leveledUp),
         oldLevel: progResult?.oldLevel || 1,
         newLevel: progResult?.newLevel || 1,
         totalXp: progResult?.profile?.xp,
         limitReached: !withinDailyCap,
-        newlyUnlockedAchievementDetails: progResult?.newlyUnlockedAchievementDetails || [],
+        newlyUnlockedAchievementDetails: isStaffNoXp ? [] : progResult?.newlyUnlockedAchievementDetails || [],
         crateEligible: crateDrop.eligible,
         crateChancePct: crateDrop.chancePct,
         crateTier: crateDrop.tier ?? null,

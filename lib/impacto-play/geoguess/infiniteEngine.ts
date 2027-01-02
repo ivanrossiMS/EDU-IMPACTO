@@ -15,15 +15,6 @@ import {
   type GeoStreetViewProvider,
 } from './types'
 import { computeBearingDegrees, haversineDistanceKm, resolveBrazilRegion, seededHash } from './scoring'
-import type { GeoDifficulty } from './types'
-import {
-  adjustHeadingTowardLandmark,
-  buildAnchorMicroBbox,
-  buildRoundDifficultyCurve,
-  type GeoFameTier,
-  type GeoTouristAnchor,
-  type RoundDifficultySlot,
-} from './difficultyEngine'
 import {
   normalizeGeoEventEffects,
   type GeoEventEffectsConfig,
@@ -36,6 +27,7 @@ import {
 } from './infiniteZones'
 import { isUnhealthyGeoMediaHost, probeGeoMediaImageUrl } from './imageMime'
 import { extractPanoramaxTileMeta } from './panoTiling'
+import { evaluateGeoPhotoQuality, isSafeGeoDestinationPhoto } from './photoQualityGuard'
 
 export { INFINITE_BRAZIL_ZONES, INFINITE_WORLD_ZONES, type InfiniteZone } from './infiniteZones'
 
@@ -109,6 +101,7 @@ const COUNTRY_EDU_META: Record<
   IS: { language: 'Islandês', currency: 'Coroa Islandesa (ISK)', continent: 'Europa', biome: 'Tundra / Campos Vulcânicos', climate: 'Subpolar Oceânico' },
   RO: { language: 'Romeno', currency: 'Leu Romeno (RON)', continent: 'Europa', biome: 'Floresta Temperada / Cárpatos', climate: 'Continental Temperado' },
   BG: { language: 'Búlgaro', currency: 'Lev Búlgaro (BGN)', continent: 'Europa', biome: 'Floresta Temperada / Mar Negro', climate: 'Continental / Mediterrâneo' },
+  LU: { language: 'Luxemburguês / Francês / Alemão', currency: 'Euro (EUR)', continent: 'Europa', biome: 'Floresta Temperada / Ardenas', climate: 'Oceânico Temperado' },
 }
 
 export const COUNTRY_SIGN_CLUES: Record<string, { original: string; translated: string }> = {
@@ -176,6 +169,7 @@ export const COUNTRY_SIGN_CLUES: Record<string, { original: string; translated: 
   IS: { original: 'STÖÐVA • Þ • Ð • Vegur', translated: 'Sinalização nórdica com letras islandesas exclusivas (þ, ð) em paisagem vulcânica.' },
   RO: { original: 'OPRIRE • Strada • Ieșire', translated: 'Placas viárias em romeno com letras ă, â, î, ș e ț no leste europeu.' },
   BG: { original: 'СТОП • Улица • Изход', translated: 'Sinalização em alfabeto cirílico búlgaro frequentemente com transcrição latina.' },
+  LU: { original: 'STOP • Rue / Straße • Sortie', translated: 'Sinalização multilíngue em francês, alemão e luxemburguês com placas amarelas.' },
 }
 
 const POLAR_ZONES = new Set(['no_oslo', 'se_stockholm', 'ch_zurich', 'ch_geneva', 'ca_vancouver', 'ca_montreal', 'gb_edinburgh', 'fi_helsinki', 'dk_copenhagen', 'ee_tallinn', 'is_iceland'])
@@ -250,7 +244,7 @@ interface PanoramaxZoneCacheEntry {
   expiresAt: number
 }
 
-const PANORAMAX_MAX_CONCURRENT = 3
+const PANORAMAX_MAX_CONCURRENT = 5
 const PANORAMAX_POOL_TTL_MS = 45 * 60_000
 const PANORAMAX_NEG_TTL_MS = 20 * 60_000
 const PANORAMAX_POOL_MAX_ZONES = 150
@@ -373,10 +367,7 @@ export function clusterAndRankPanoramaxFeatures(
     minDistanceM?: number
     maxPerCollection?: number
     allowNight?: boolean
-    crowdPreference?: 'high' | 'balanced' | 'low'
-    anchorPoint?: { lat: number; lng: number } | null
-    avoidAnchors?: Array<{ lat: number; lng: number; radiusM?: number }>
-    avoidRadiusM?: number
+    requireWalkable?: boolean
   }
 ): RawStreetSpot[] {
   const excludeUrls = opts?.excludeUrlHashes || new Set<string>()
@@ -471,9 +462,10 @@ export function clusterAndRankPanoramaxFeatures(
     if (prevUrl && nextUrl) score += 35
     else if (hasSeq) score += 20
 
-    if (sensorW >= 7680) score += 40
-    else if (sensorW >= 5700) score += 30
-    else if (sensorW >= 3840) score += 15
+    if (sensorW >= 7680) score += 48
+    else if (sensorW >= 5700) score += 34
+    else if (sensorW >= 3840) score += 16
+    else if (sensorW > 0 && sensorW < 3840) score -= 12
 
     if (hdHref) score += 20
 
@@ -490,7 +482,11 @@ export function clusterAndRankPanoramaxFeatures(
       score += 10
     }
 
+    if (Number.isFinite(pxDensity) && pxDensity >= 20) score += 18
+    else if (Number.isFinite(pxDensity) && pxDensity >= 14) score += 10
+
     const tileMeta = extractPanoramaxTileMeta(f, isUnhealthyGeoMediaHost)
+    if (tileMeta) score += 35
     return {
       sourceProvider: 'panoramax',
       lat: Number(lat),
@@ -519,52 +515,43 @@ export function clusterAndRankPanoramaxFeatures(
     .map(parseAndScore)
     .filter((s): s is RawStreetSpot & { qualityScore: number; hasSeq: boolean } => Boolean(s))
 
-  // Compute local tourism/crowd density (distinct collections within 300m) & apply difficulty anchor weighting
-  const crowdPref = opts?.crowdPreference || 'balanced'
-  const anchorPt = opts?.anchorPoint || null
-  const avoidAnchors = opts?.avoidAnchors || []
-  const avoidRadiusM = Number(opts?.avoidRadiusM || 0)
+  // Compute local walkability weighting
+  const requireWalkable = Boolean(opts?.requireWalkable)
 
   const adjustedAll = parsedAll.map(cand => {
     let nextScore = cand.qualityScore
-    if (crowdPref !== 'balanced' || anchorPt || (avoidAnchors.length > 0 && avoidRadiusM > 0)) {
-      const nearbyCols = new Set<string>()
-      if (cand.collectionId) nearbyCols.add(cand.collectionId)
-      if (crowdPref !== 'balanced') {
-        for (const other of parsedAll) {
-          if (!other.collectionId || nearbyCols.has(other.collectionId)) continue
-          if (haversineDistanceKm(cand.lat, cand.lng, other.lat, other.lng) * 1000 <= 300) {
-            nearbyCols.add(other.collectionId)
-          }
-        }
-      }
-      const crowdCount = Math.max(1, nearbyCols.size)
-      if (crowdPref === 'high') {
-        nextScore += Math.min(45, (crowdCount - 1) * 15)
-        if (anchorPt) {
-          const distAnchorM = haversineDistanceKm(cand.lat, cand.lng, anchorPt.lat, anchorPt.lng) * 1000
-          if (distAnchorM <= 250) nextScore += 35
-          else if (distAnchorM <= 500) nextScore += 20
-        }
-      } else if (crowdPref === 'low') {
-        if (crowdCount === 1) nextScore += 25
-        else if (crowdCount >= 3) nextScore -= 20
-      }
+    let sameColCount = 0
+    let nearbyAnyCount = 0
 
-      if (avoidAnchors.length > 0 && avoidRadiusM > 0) {
-        const insideHotspot = avoidAnchors.some(a => {
-          const lim = Math.max(avoidRadiusM, Number(a.radiusM || 0))
-          return haversineDistanceKm(cand.lat, cand.lng, a.lat, a.lng) * 1000 < lim
-        })
-        if (insideHotspot) nextScore -= 85
+    for (const other of parsedAll) {
+      if (other === cand) continue
+      const distM = haversineDistanceKm(cand.lat, cand.lng, other.lat, other.lng) * 1000
+      if (cand.collectionId && other.collectionId === cand.collectionId && distM <= 250) {
+        sameColCount += 1
+      }
+      if (distM <= 60) {
+        nearbyAnyCount += 1
       }
     }
-    return { ...cand, qualityScore: nextScore }
+
+    const isWalkable = cand.hasSeq || sameColCount >= 2 || nearbyAnyCount >= 2
+    if (requireWalkable && cand.prevUrl && cand.nextUrl) {
+      nextScore += 30
+    }
+    if (sameColCount >= 4) {
+      nextScore += 25
+    }
+
+    return { ...cand, qualityScore: nextScore, isWalkable }
   })
 
+  // Strict walkable mode: never allow isolated single-shot 360° captures with no links or nearby neighbors
+  const walkablePool = requireWalkable ? adjustedAll.filter(s => s.isWalkable) : adjustedAll
+  if (walkablePool.length === 0) return []
+
   // Prefer true road sequences: drop standalone single-shot uploads whenever any sequence exists in batch
-  const hasAnySequence = adjustedAll.some(s => s.hasSeq)
-  const ranked = (hasAnySequence ? adjustedAll.filter(s => s.hasSeq) : adjustedAll).sort(
+  const hasAnySequence = walkablePool.some(s => s.hasSeq)
+  const ranked = (hasAnySequence ? walkablePool.filter(s => s.hasSeq) : walkablePool).sort(
     (a, b) => b.qualityScore - a.qualityScore
   )
 
@@ -617,20 +604,16 @@ export async function fetchPanoramaxSpot(
     excludeUrlHashes?: Set<string>
     excludeCollections?: Set<string>
     allowNight?: boolean
-    difficultyCacheTag?: string
-    crowdPreference?: 'high' | 'balanced' | 'low'
-    anchorPoint?: { lat: number; lng: number } | null
-    avoidAnchors?: Array<{ lat: number; lng: number; radiusM?: number }>
-    avoidRadiusM?: number
+    requireWalkable?: boolean
     onApiCall?: () => void
     fetcher?: typeof fetch
     skipProbe?: boolean
   }
 ): Promise<RawStreetSpot | null> {
   const allowNight = Boolean(opts?.allowNight)
+  const requireWalkable = Boolean(opts?.requireWalkable)
   const baseZoneKey = opts?.zoneCacheKey || bbox.map(n => n.toFixed(3)).join(',')
-  const diffTag = opts?.difficultyCacheTag ? `:${opts.difficultyCacheTag}` : ''
-  const zoneKey = `${baseZoneKey}:${allowNight ? 'night' : 'day'}${diffTag}`
+  const zoneKey = `${baseZoneKey}:${allowNight ? 'night' : 'day'}:${requireWalkable ? 'walk' : 'any'}`
   const excludeUrls = opts?.excludeUrlHashes || new Set<string>()
   const excludeCols = opts?.excludeCollections || new Set<string>()
   const doFetch = opts?.fetcher || fetch
@@ -715,10 +698,14 @@ export async function fetchPanoramaxSpot(
   const strategyStart = cached ? cached.nextStrategyIdx % 2 : 0
   const sliceIdx = Math.floor(seededHash(`${seed}:dtslice`) * PANORAMAX_DATETIME_SLICES.length)
   const dtSlice = PANORAMAX_DATETIME_SLICES[(sliceIdx + (cached?.nextStrategyIdx || 0)) % PANORAMAX_DATETIME_SLICES.length]
-  const subBbox = jitterSubBbox(bbox, `${seed}:sub:${cached?.nextStrategyIdx || 0}`)
+  const isMicroBbox = Math.abs(bbox[2] - bbox[0]) <= 0.03 && Math.abs(bbox[3] - bbox[1]) <= 0.03
+  const subBbox = isMicroBbox ? bbox : jitterSubBbox(bbox, `${seed}:sub:${cached?.nextStrategyIdx || 0}`)
 
-  const queryUrls =
-    strategyStart === 0
+  const queryUrls = isMicroBbox
+    ? [
+        `https://api.panoramax.xyz/api/search?bbox=${bbox.join(',')}&filter=field_of_view%3D360&limit=100`,
+      ]
+    : strategyStart === 0
       ? [
           `https://api.panoramax.xyz/api/search?bbox=${subBbox.join(',')}&filter=field_of_view%3D360&limit=100`,
           `https://api.panoramax.xyz/api/search?bbox=${bbox.join(',')}&filter=field_of_view%3D360${dtSlice ? `&datetime=${encodeURIComponent(dtSlice)}` : ''}&limit=100`,
@@ -765,10 +752,7 @@ export async function fetchPanoramaxSpot(
     const existingSpots = cached?.spots || []
     const clustered = clusterAndRankPanoramaxFeatures(mergedRawFeatures, {
       allowNight,
-      crowdPreference: opts?.crowdPreference,
-      anchorPoint: opts?.anchorPoint,
-      avoidAnchors: opts?.avoidAnchors,
-      avoidRadiusM: opts?.avoidRadiusM,
+      requireWalkable,
     })
     if (clustered.length > 0) {
       const seenHashes = new Set<string>()
@@ -1100,7 +1084,16 @@ export function buildStreetGraphExpansion(params: {
     }
   }
 
-  // 1) Primary sequence: anchor's own collection (Smart Stride >= 12m)
+  // 1) Primary sequence: anchor's own collection (adaptive stride: 6m on short pedestrian plazas, 12m on roads)
+  const computeAdaptiveStride = (seq: RawGraphCandidate[], defaultStrideM: number): number => {
+    if (seq.length < 2) return defaultStrideM
+    let spanM = 0
+    for (let i = 1; i < seq.length; i++) {
+      spanM += haversineDistanceKm(seq[i - 1].lat, seq[i - 1].lng, seq[i].lat, seq[i].lng) * 1000
+    }
+    return spanM > 0 && spanM < 90 ? 6 : defaultStrideM
+  }
+
   const anchorColId = anchorNode.collectionId
   if (anchorColId && byCollection.has(anchorColId)) {
     const seq = byCollection.get(anchorColId)!
@@ -1116,7 +1109,7 @@ export function buildStreetGraphExpansion(params: {
       }
     }
     if (anchorIdx >= 0) {
-      walkCollectionOutward(seq, anchorIdx, anchorNode.id, 12)
+      walkCollectionOutward(seq, anchorIdx, anchorNode.id, computeAdaptiveStride(seq, 12))
     }
   }
 
@@ -1411,20 +1404,26 @@ export async function fetchPanoramaxStreetGraph(params: {
     }
   }
 
-  if (dedup.size <= 2 && directFetched.length > 0) {
-    const hop2Urls = new Set<string>()
-    for (const c of directFetched) {
+  let frontier = directFetched
+  for (let hop = 2; hop <= 3; hop++) {
+    if (dedup.size > 3 || frontier.length === 0) break
+    const nextUrls = new Set<string>()
+    for (const c of frontier) {
       for (const linkUrl of [c.prevUrl, c.nextUrl]) {
         if (!linkUrl) continue
         const lid = extractItemIdFromUrl(linkUrl)
         if (lid && lid !== anchor.stacId && !dedup.has(lid)) {
-          hop2Urls.add(linkUrl)
+          nextUrls.add(linkUrl)
         }
       }
     }
-    if (hop2Urls.size > 0) {
-      const hop2 = await Promise.all(Array.from(hop2Urls).map(u => fetchDirectItem(u)))
-      for (const c of hop2) upsertCandidate(c)
+    if (nextUrls.size === 0) break
+    const fetchedHop = await Promise.all(Array.from(nextUrls).map(u => fetchDirectItem(u)))
+    frontier = []
+    for (const c of fetchedHop) {
+      if (!c) continue
+      upsertCandidate(c)
+      frontier.push(c)
     }
   }
 
@@ -1581,7 +1580,7 @@ export async function fetchMapillarySpot(
   const token = process.env.MAPILLARY_ACCESS_TOKEN?.trim()
   if (!token) return null
   try {
-    const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(token)}&bbox=${bbox.join(',')}&fields=id,thumb_2048_url,thumb_original_url,computed_geometry,is_pano,compass_angle&limit=12`
+    const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(token)}&bbox=${bbox.join(',')}&is_pano=true&fields=id,thumb_2048_url,thumb_original_url,computed_geometry,is_pano,compass_angle&limit=24`
     const res = await fetch(url, {
       headers: { 'User-Agent': UA, Accept: 'application/json' },
       signal: AbortSignal.timeout(3800),
@@ -1589,10 +1588,15 @@ export async function fetchMapillarySpot(
     if (!res.ok) return null
     const data = await res.json()
     const rows: any[] = Array.isArray(data?.data) ? data.data : []
-    const valid = rows.filter(r => r?.thumb_2048_url && Array.isArray(r?.computed_geometry?.coordinates))
+    const valid = rows.filter(
+      r =>
+        Boolean(r?.is_pano) &&
+        r?.thumb_2048_url &&
+        Array.isArray(r?.computed_geometry?.coordinates) &&
+        !isUnhealthyGeoMediaHost(String(r.thumb_2048_url))
+    )
     if (valid.length === 0) return null
-    const panos = valid.filter(r => Boolean(r.is_pano))
-    const chosen = pickRandom(panos.length > 0 ? panos : valid, `${seed}:mpl`)
+    const chosen = pickRandom(valid, `${seed}:mpl`)
     const [lng, lat] = chosen.computed_geometry.coordinates
     const sdUrl = String(chosen.thumb_2048_url)
     const origUrl = chosen.thumb_original_url ? String(chosen.thumb_original_url) : null
@@ -1615,7 +1619,8 @@ export async function fetchMapillarySpot(
 
 export async function fetchGoogleStreetViewSpot(
   centerLat: number,
-  centerLng: number
+  centerLng: number,
+  opts?: { headingDeg?: number | null; size?: string }
 ): Promise<RawStreetSpot | null> {
   const apiKey = process.env.GOOGLE_MAPS_API_KEY?.trim()
   if (!apiKey) return null
@@ -1626,8 +1631,13 @@ export async function fetchGoogleStreetViewSpot(
     const meta = await metaRes.json()
     if (meta?.status !== 'OK' || !meta?.pano_id || !meta?.location) return null
 
+    const safeSize = opts?.size && /^\d{3,4}x\d{3,4}$/.test(opts.size) ? opts.size : '640x480'
+    const headingParam =
+      typeof opts?.headingDeg === 'number' && Number.isFinite(opts.headingDeg)
+        ? `&heading=${Math.round(((opts.headingDeg % 360) + 360) % 360)}`
+        : ''
     // Never persist the raw Google Maps API key in room_config JSONB; media/route.ts injects it server-side only
-    const imageUrl = `https://maps.googleapis.com/maps/api/streetview?size=640x360&scale=2&fov=95&pitch=0&pano=${encodeURIComponent(String(meta.pano_id))}`
+    const imageUrl = `https://maps.googleapis.com/maps/api/streetview?size=${safeSize}&scale=2&fov=95&pitch=0${headingParam}&pano=${encodeURIComponent(String(meta.pano_id))}`
     return {
       sourceProvider: 'google_sv',
       lat: Number(meta.location.lat),
@@ -1635,7 +1645,10 @@ export async function fetchGoogleStreetViewSpot(
       imageUrl,
       imageHdUrl: null,
       isPanorama360: false,
-      headingDeg: 0,
+      headingDeg:
+        typeof opts?.headingDeg === 'number' && Number.isFinite(opts.headingDeg)
+          ? ((opts.headingDeg % 360) + 360) % 360
+          : 0,
       attribution: '© Google Street View',
       license: 'Google Maps Platform',
       sourceUrl: 'https://maps.google.com',
@@ -1672,7 +1685,8 @@ export async function fetchWikimediaGeoSpot(
       (h: any) => {
         const l = String(h?.title || '').toLowerCase()
         if (!l.endsWith('.jpg') && !l.endsWith('.jpeg')) return false
-        return !BAD_WIKI_TOKENS.some(tok => l.includes(tok))
+        if (BAD_WIKI_TOKENS.some(tok => l.includes(tok))) return false
+        return evaluateGeoPhotoQuality({ title: String(h?.title || '') }).ok
       }
     )
     if (hits.length === 0) return null
@@ -1686,8 +1700,9 @@ export async function fetchWikimediaGeoSpot(
     })
     if (!infoRes.ok) return null
     const infoJson = await infoRes.json()
-    // MediaWiki returns pages sorted by numeric pageid; re-shuffle to avoid always picking the oldest image
+    // MediaWiki returns pages sorted by numeric pageid; score all passing candidates and pick from the elite outdoor tier
     const pages = shuffleWithSeed(Object.values(infoJson?.query?.pages || {}) as any[], `${seed}:wgsp`)
+    const validCandidates: Array<{ spot: RawStreetSpot; score: number }> = []
     for (const p of pages) {
       const info = p?.imageinfo?.[0]
       if (!info || info.mime !== 'image/jpeg') continue
@@ -1700,6 +1715,22 @@ export async function fetchWikimediaGeoSpot(
       if (!imgUrl.startsWith('https://')) continue
       const urlHash = hashGeoSpotUrl(imgUrl)
       if (excludeUrlHashes?.has(urlHash)) continue
+
+      const categories = String(info.extmetadata?.Categories?.value || '')
+      const description = String(info.extmetadata?.ImageDescription?.value || '').replace(/<[^>]+>/g, ' ')
+      const objectName = String(info.extmetadata?.ObjectName?.value || '')
+      const q = evaluateGeoPhotoQuality({
+        url: imgUrl,
+        title: String(p.title || ''),
+        description,
+        categories,
+        objectName,
+        width: w,
+        height: h,
+        mime: info.mime,
+      })
+      if (!q.ok) continue
+
       const origUrl = String(info.url || '').split('?')[0]
       const imageHdUrl =
         origUrl.startsWith('https://') &&
@@ -1709,21 +1740,27 @@ export async function fetchWikimediaGeoSpot(
         byteSize <= 6_000_000
           ? origUrl
           : null
-      return {
-        sourceProvider: 'wikimedia_geo',
-        lat: matchHit?.lat ?? centerLat,
-        lng: matchHit?.lon ?? centerLng,
-        imageUrl: imgUrl,
-        imageHdUrl,
-        isPanorama360: false,
-        headingDeg: null,
-        attribution: String(info.extmetadata?.Artist?.value || 'Wikimedia Commons').replace(/<[^>]+>/g, '').trim().slice(0, 90),
-        license: String(info.extmetadata?.LicenseShortName?.value || 'CC / Public Domain').replace(/<[^>]+>/g, '').trim().slice(0, 40),
-        sourceUrl: info.descriptionurl || 'https://commons.wikimedia.org',
-        urlHash,
-      }
+      validCandidates.push({
+        score: q.score,
+        spot: {
+          sourceProvider: 'wikimedia_geo',
+          lat: matchHit?.lat ?? centerLat,
+          lng: matchHit?.lon ?? centerLng,
+          imageUrl: imgUrl,
+          imageHdUrl,
+          isPanorama360: false,
+          headingDeg: null,
+          attribution: String(info.extmetadata?.Artist?.value || 'Wikimedia Commons').replace(/<[^>]+>/g, '').trim().slice(0, 90),
+          license: String(info.extmetadata?.LicenseShortName?.value || 'CC / Public Domain').replace(/<[^>]+>/g, '').trim().slice(0, 40),
+          sourceUrl: info.descriptionurl || 'https://commons.wikimedia.org',
+          urlHash,
+        },
+      })
     }
-    return null
+    if (validCandidates.length === 0) return null
+    const maxScore = Math.max(...validCandidates.map(c => c.score))
+    const elite = validCandidates.filter(c => c.score >= maxScore - 15)
+    return pickRandom(elite, `${seed}:wgspick`).spot
   } catch {
     return null
   }
@@ -1744,7 +1781,7 @@ function getNominatimCache(): Map<string, { data: any; expiresAt: number }> {
   return gNominatim.__impactoGeoNominatimCache
 }
 
-async function reverseGeocodeNominatim(lat: number, lng: number) {
+async function reverseGeocodeNominatim(lat: number, lng: number, timeoutMs = 1800) {
   const nominatimCache = getNominatimCache()
   const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}`
   const cached = nominatimCache.get(cacheKey)
@@ -1762,7 +1799,7 @@ async function reverseGeocodeNominatim(lat: number, lng: number) {
     const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}&accept-language=pt-BR`
     const res = await fetch(url, {
       headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(1800),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) return null
     const j = await res.json()
@@ -1840,8 +1877,6 @@ export function selectBalancedInfiniteZones(params: {
   isBrazilMode?: boolean
   recentZoneIds?: string[]
   recentCountryCodes?: string[]
-  difficulty?: GeoDifficulty
-  roundOffset?: number
   seed: string
 }): InfiniteZone[] {
   const target = Math.max(0, Math.round(params.roundCount))
@@ -1849,22 +1884,6 @@ export function selectBalancedInfiniteZones(params: {
 
   const recentZones = params.recentZoneIds || []
   const recentCountries = params.recentCountryCodes || []
-  const difficultyCurve = params.difficulty
-    ? buildRoundDifficultyCurve(params.difficulty, target, { roundOffset: params.roundOffset })
-    : null
-
-  const rankByFameSlot = (list: InfiniteZone[], slot: RoundDifficultySlot | null): InfiniteZone[] => {
-    if (!slot) return list
-    const fameOrder = slot.preferredZoneFame
-    return [...list]
-      .map((z, idx) => {
-        const fTier: GeoFameTier = z.fameTier || 'regional'
-        const rank = fameOrder.indexOf(fTier)
-        return { z, rank: rank >= 0 ? rank : fameOrder.length, idx }
-      })
-      .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
-      .map(x => x.z)
-  }
 
   if (!params.isWorldMode) {
     // Prefer verified 360° zones when available; in Brazil Explorer include all 5 regions when high/medium count < target
@@ -1881,21 +1900,24 @@ export function selectBalancedInfiniteZones(params: {
       const chosen: InfiniteZone[] = []
       const usedIds = new Set<string>()
       const usedRegions = new Set<string>()
-      for (let i = 0; i < target; i++) {
-        const slot = difficultyCurve?.[i] || null
-        const rankedList = rankByFameSlot(ordered, slot)
-        const pick =
-          rankedList.find(z => {
-            const reg = String(z.region || '').toLowerCase()
-            return !usedIds.has(z.id) && Boolean(reg && !usedRegions.has(reg))
-          }) ||
-          rankedList.find(z => !usedIds.has(z.id)) ||
-          rankedList[i % rankedList.length]
-        if (!pick) break
-        chosen.push(pick)
-        usedIds.add(pick.id)
-        const reg = String(pick.region || '').toLowerCase()
-        if (reg) usedRegions.add(reg)
+      for (const z of ordered) {
+        if (chosen.length >= target) break
+        const reg = String(z.region || '').toLowerCase()
+        if (!reg || usedRegions.has(reg)) continue
+        chosen.push(z)
+        usedIds.add(z.id)
+        usedRegions.add(reg)
+      }
+      for (const z of ordered) {
+        if (chosen.length >= target) break
+        if (usedIds.has(z.id)) continue
+        chosen.push(z)
+        usedIds.add(z.id)
+      }
+      let cycle = 0
+      while (chosen.length < target) {
+        chosen.push(ordered[cycle % ordered.length])
+        cycle += 1
       }
       return chosen
     }
@@ -1903,22 +1925,29 @@ export function selectBalancedInfiniteZones(params: {
     const chosen: InfiniteZone[] = []
     const usedIds = new Set<string>()
     const usedCountries = new Set<string>()
-    for (let i = 0; i < target; i++) {
-      const slot = difficultyCurve?.[i] || null
-      const rankedList = rankByFameSlot(ordered, slot)
-      const pick =
-        rankedList.find(z => !usedIds.has(z.id) && !usedCountries.has(z.countryCode.toUpperCase())) ||
-        rankedList.find(z => !usedIds.has(z.id)) ||
-        rankedList[i % rankedList.length]
-      if (!pick) break
-      chosen.push(pick)
-      usedIds.add(pick.id)
-      usedCountries.add(pick.countryCode.toUpperCase())
+    for (const z of ordered) {
+      if (chosen.length >= target) break
+      const cc = z.countryCode.toUpperCase()
+      if (usedCountries.has(cc)) continue
+      chosen.push(z)
+      usedIds.add(z.id)
+      usedCountries.add(cc)
+    }
+    for (const z of ordered) {
+      if (chosen.length >= target) break
+      if (usedIds.has(z.id)) continue
+      chosen.push(z)
+      usedIds.add(z.id)
+    }
+    let cycle = 0
+    while (chosen.length < target) {
+      chosen.push(ordered[cycle % ordered.length])
+      cycle += 1
     }
     return chosen
   }
 
-  // World Mode: STRICTLY prefer verified 360° zones (high/medium) and enforce balanced continental quotas
+  // World Mode: STRICTLY prefer verified 360° zones (high/medium)
   const verifiedWorld = params.zones.filter(z => z.coverage360 !== 'low')
   const worldPool = verifiedWorld.length >= target ? verifiedWorld : params.zones
 
@@ -1947,9 +1976,7 @@ export function selectBalancedInfiniteZones(params: {
 
   const takeFromContinent = (cont: GeoContinent, strictCountry: boolean, strictCap: boolean): boolean => {
     if (strictCap && (contCounts.get(cont) || 0) >= maxPerContinent(cont)) return false
-    const rawList = byContinent.get(cont) || []
-    const slotForPick = difficultyCurve?.[chosen.length] || null
-    const list = rankByFameSlot(rawList, slotForPick)
+    const list = byContinent.get(cont) || []
     const pick = list.find(z => {
       if (usedZoneIds.has(z.id)) return false
       const cc = z.countryCode.toUpperCase()
@@ -2032,30 +2059,182 @@ export function selectBalancedInfiniteZones(params: {
     }
   }
 
-  // When a difficulty curve is active (easy/medium/hard), preserve the progressive fame order
-  if (difficultyCurve && params.difficulty === 'medium') {
-    const fameRank = (z: InfiniteZone): number => {
-      const f = z.fameTier || 'regional'
-      return f === 'iconic' ? 0 : f === 'famous' ? 1 : f === 'regional' ? 2 : 3
-    }
-    return [...chosen].sort((a, b) => fameRank(a) - fameRank(b))
+  return shuffleWithSeed(chosen, `${params.seed}:finalzorder`)
+}
+
+/**
+ * Enriquece partidas Sem Mover (2D) quando o país escolhido possui poucos destinos curados.
+ * Mantido propositalmente antes de generateInfiniteMatchDestinations para nunca poluir o motor 360°.
+ */
+export async function enrichNoMove2dSpotsForScope(params: {
+  count: number
+  targetCountryCode: string
+  countryBbox: [number, number, number, number]
+  countryName: string
+  continent: GeoContinent
+  seed: string
+  existingUrls?: Set<string>
+  providerPref?: GeoStreetViewProvider
+  remainingGoogleBudget?: number
+  onUsage?: (metric: 'google_sv_calls' | 'wikimedia_geo_calls') => void
+}): Promise<{ destinations: GeoDestination[]; googleUsed: number }> {
+  const needed = Math.max(0, Math.round(params.count))
+  const cc = params.targetCountryCode.trim().toUpperCase()
+  if (needed === 0 || !cc) return { destinations: [], googleUsed: 0 }
+
+  const edu = COUNTRY_EDU_META[cc] || {
+    language: 'Idioma local',
+    currency: 'Moeda local',
+    continent: params.continent,
+    biome: 'Urbano / Regional',
+    climate: 'Regional',
   }
-  if (difficultyCurve && params.difficulty === 'easy') {
-    const fameRank = (z: InfiniteZone): number => {
-      const f = z.fameTier || 'regional'
-      return f === 'iconic' ? 0 : f === 'famous' ? 1 : f === 'regional' ? 2 : 3
-    }
-    return [...chosen].sort((a, b) => fameRank(a) - fameRank(b))
-  }
-  if (difficultyCurve && params.difficulty === 'hard') {
-    const fameRank = (z: InfiniteZone): number => {
-      const f = z.fameTier || 'regional'
-      return f === 'obscure' ? 0 : f === 'regional' ? 1 : f === 'famous' ? 2 : 3
-    }
-    return [...chosen].sort((a, b) => fameRank(a) - fameRank(b))
+  const signClue = COUNTRY_SIGN_CLUES[cc] || {
+    original: `Sinalização local (${edu.language})`,
+    translated: `Idioma predominante: ${edu.language} • Contexto regional de ${edu.continent}.`,
   }
 
-  return shuffleWithSeed(chosen, `${params.seed}:finalzorder`)
+  const seenUrls = new Set<string>(params.existingUrls || [])
+  const excludeHashes = new Set<string>()
+  for (const u of seenUrls) excludeHashes.add(hashGeoSpotUrl(u))
+
+  let googleBudget =
+    params.providerPref === 'google_capped' && process.env.GOOGLE_MAPS_API_KEY?.trim()
+      ? Math.max(0, params.remainingGoogleBudget ?? 0)
+      : 0
+  let googleUsed = 0
+  const destinations: GeoDestination[] = []
+
+  const maxAttempts = Math.min(needed * 3, 12)
+  for (let i = 0; i < maxAttempts && destinations.length < needed; i++) {
+    const subBbox = jitterSubBbox(params.countryBbox, `${params.seed}:nm2d:${i}`)
+    const centerLat = (subBbox[1] + subBbox[3]) / 2
+    const centerLng = (subBbox[0] + subBbox[2]) / 2
+    let spot: RawStreetSpot | null = null
+
+    if (googleBudget > 0) {
+      spot = await fetchGoogleStreetViewSpot(centerLat, centerLng, {
+        headingDeg: Math.floor(seededHash(`${params.seed}:nmh:${i}`) * 360),
+        size: '640x480',
+      })
+      if (spot) {
+        googleBudget -= 1
+        googleUsed += 1
+        params.onUsage?.('google_sv_calls')
+      }
+    }
+
+    if (!spot) {
+      spot = await fetchWikimediaGeoSpot(
+        centerLat,
+        centerLng,
+        `${params.seed}:nmw:${i}`,
+        excludeHashes
+      )
+      if (spot) {
+        params.onUsage?.('wikimedia_geo_calls')
+      }
+    }
+
+    if (!spot || seenUrls.has(spot.imageUrl)) continue
+    seenUrls.add(spot.imageUrl)
+    excludeHashes.add(spot.urlHash || hashGeoSpotUrl(spot.imageUrl))
+
+    const idHash = crypto
+      .createHash('sha1')
+      .update(`${spot.imageUrl}:${cc}:${params.seed}:${i}`)
+      .digest('hex')
+      .slice(0, 10)
+    destinations.push({
+      id: `inf_2d_${idHash}`,
+      name: `${params.countryName} (${destinations.length + 1})`,
+      city: params.countryName,
+      country: params.countryName,
+      countryCode: cc,
+      continent: edu.continent,
+      lat: spot.lat,
+      lng: spot.lng,
+      difficulty: 'medium',
+      segments: ['ef1', 'ef2', 'em'],
+      categories: cc === 'BR' ? ['brasil', 'urbano'] : ['urbano'],
+      disciplines: ['geografia', 'cartografia', 'cultura'],
+      biome: edu.biome,
+      climate: edu.climate,
+      languageName: edu.language,
+      currencyName: edu.currency,
+      curiosity: `Registro fotográfico real capturado em ${params.countryName}. Observe a arquitetura, a vegetação e a sinalização típica da região!`,
+      culturalFact: `${params.countryName} tem como idioma predominante ${edu.language} e moeda ${edu.currency}.`,
+      historicalFact: `A paisagem de ${params.countryName} revela marcas culturais e geográficas próprias do país.`,
+      environmentalFact: `A região apresenta clima ${edu.climate.toLowerCase()} e contexto ambiental de ${edu.biome.toLowerCase()}.`,
+      signClueOriginal: signClue.original,
+      signClueTranslated: signClue.translated,
+      imageUrl: spot.imageUrl,
+      imageHdUrl: spot.imageHdUrl || null,
+      imageSecondaryUrl: null,
+      imageHistoricalUrl: null,
+      imageAttribution: spot.attribution,
+      imageLicense: spot.license,
+      imageSourceUrl: spot.sourceUrl,
+      approvalStatus: 'approved',
+      isActive: true,
+      createdBy: `nomove2d:${spot.sourceProvider}`,
+      isPanorama360: false,
+      headingDeg: spot.headingDeg,
+      sourceProvider: spot.sourceProvider,
+    })
+  }
+
+  return { destinations, googleUsed }
+}
+
+/**
+ * Tenta enriquecer um destino de Lugares Famosos com captura 2D do Google Street View
+ * (somente quando GOOGLE_MAPS_API_KEY + provider google_capped + orçamento disponíveis).
+ */
+export async function tryEnrichFamousLandmarkWithGoogleSv2d(
+  dest: GeoDestination,
+  opts: {
+    providerPref: GeoStreetViewProvider
+    remainingGoogleBudget: number
+    onUsage?: (metric: 'google_sv_calls') => void
+  }
+): Promise<GeoDestination | null> {
+  if (
+    opts.providerPref !== 'google_capped' ||
+    opts.remainingGoogleBudget <= 0 ||
+    !process.env.GOOGLE_MAPS_API_KEY?.trim() ||
+    !Number.isFinite(dest.lat) ||
+    !Number.isFinite(dest.lng)
+  ) {
+    return null
+  }
+  const offsetLat = dest.lat - 0.00055
+  const offsetLng = dest.lng
+  const headingDeg = computeBearingDegrees(offsetLat, offsetLng, dest.lat, dest.lng)
+  const sv = await fetchGoogleStreetViewSpot(offsetLat, offsetLng, {
+    headingDeg,
+    size: '640x480',
+  })
+  if (!sv) return null
+  opts.onUsage?.('google_sv_calls')
+  const idHash = crypto
+    .createHash('sha1')
+    .update(`${dest.id}:${sv.imageUrl}`)
+    .digest('hex')
+    .slice(0, 10)
+  return {
+    ...dest,
+    id: `inf_fam_${idHash}`,
+    imageUrl: sv.imageUrl,
+    imageHdUrl: null,
+    imageSecondaryUrl: dest.imageUrl,
+    imageAttribution: sv.attribution,
+    imageLicense: sv.license,
+    imageSourceUrl: sv.sourceUrl,
+    isPanorama360: false,
+    headingDeg: sv.headingDeg,
+    sourceProvider: 'google_sv',
+  }
 }
 
 export async function generateInfiniteMatchDestinations(params: {
@@ -2080,12 +2259,14 @@ export async function generateInfiniteMatchDestinations(params: {
   schoolAllowedEvents?: GeoEventId[]
   eventEffects?: GeoEventEffectsConfig | null
   isUnlimitedMode?: boolean
-  difficulty?: GeoDifficulty
-  roundOffset?: number
+  allowStreetWalk?: boolean
   fallbackCurated: GeoDestination[]
   seed: string
+  fetcher?: typeof fetch
+  skipProbe?: boolean
   onUsage?: (metric: 'panoramax_calls' | 'mapillary_calls' | 'google_sv_calls' | 'wikimedia_geo_calls' | 'nominatim_calls') => void
 }): Promise<Array<{ destination: GeoDestination; eventId: GeoEventId | null }>> {
+  const requireWalkable = params.allowStreetWalk !== false
   const isBrazil =
     params.mode === 'brasil_explorer' ||
     params.targetCountryCode?.toUpperCase() === 'BR' ||
@@ -2170,13 +2351,6 @@ export async function generateInfiniteMatchDestinations(params: {
     }
   }
 
-  const difficultyCurve = params.difficulty
-    ? buildRoundDifficultyCurve(params.difficulty, params.roundCount, {
-        roundOffset: params.roundOffset,
-        isUnlimitedMode: params.isUnlimitedMode,
-      })
-    : null
-
   const chosenZones = selectBalancedInfiniteZones({
     zones: zonePool,
     roundCount: params.roundCount,
@@ -2184,8 +2358,6 @@ export async function generateInfiniteMatchDestinations(params: {
     isBrazilMode: isBrazil && !targetBrRegion,
     recentZoneIds,
     recentCountryCodes,
-    difficulty: params.difficulty,
-    roundOffset: params.roundOffset,
     seed: `${params.seed}:zones`,
   })
 
@@ -2213,7 +2385,21 @@ export async function generateInfiniteMatchDestinations(params: {
         ? params.fallbackCurated.filter(d => params.allowedContinents!.includes(d.continent))
         : params.fallbackCurated
 
-  const baseFallback = scopedFallback.length > 0 ? scopedFallback : params.fallbackCurated
+  const safeScopedFallback = scopedFallback.filter(d => isSafeGeoDestinationPhoto(d))
+  const safeGlobalFallback = params.fallbackCurated.filter(d => isSafeGeoDestinationPhoto(d))
+  const baseFallback =
+    safeScopedFallback.length > 0
+      ? safeScopedFallback
+      : scopedFallback.length > 0
+        ? scopedFallback
+        : safeGlobalFallback.length > 0
+          ? safeGlobalFallback
+          : params.fallbackCurated
+  const isNonChallengeExplore =
+    params.mode === 'explorador_mundial' ||
+    params.mode === 'brasil_explorer' ||
+    params.mode === 'corrida_global' ||
+    params.mode === 'sobrevivencia'
 
   const recentDestIdxMap = new Map<string, number>()
   recentDestIds.forEach((id, i) => {
@@ -2239,34 +2425,33 @@ export async function generateInfiniteMatchDestinations(params: {
   const usedFallbackIds = new Set<string>()
   const usedPivotCountries = new Set<string>(chosenZones.map(z => z.countryCode.toUpperCase()))
 
-  const pickScopedCuratedFallback = (
-    preferredContinent: GeoContinent,
-    slot?: RoundDifficultySlot | null
-  ): GeoDestination => {
-    const matchSlotDiff = (list: GeoDestination[]): GeoDestination | undefined => {
-      if (!slot) return list.find(d => !usedImageUrls.has(d.imageUrl))
-      for (const dTier of slot.preferredCurated) {
-        const hit = list.find(d => d.difficulty === dTier && !usedImageUrls.has(d.imageUrl))
-        if (hit) return hit
-      }
-      return list.find(d => !usedImageUrls.has(d.imageUrl))
+  const pickScopedCuratedFallback = (preferredContinent: GeoContinent): GeoDestination => {
+    const preferCore = (list: GeoDestination[]) => {
+      if (!isNonChallengeExplore) return list
+      const core = list.filter(d => !d.id.startsWith('ch_'))
+      return core.length > 0 ? core : list
     }
-    // 1st priority: same continent, not yet used in this match, respecting LRU & difficulty slot
+    const safePool = baseFallback.filter(d => isSafeGeoDestinationPhoto(d))
+    const activePool = safePool.length > 0 ? safePool : baseFallback
+    // 1st priority: same continent, iconic core landmarks first, not yet used in this match, respecting LRU & exclusions
     if (!isStrictCountryOrRegion) {
+      const sameContAll = activePool.filter(d => d.continent === preferredContinent && !usedFallbackIds.has(d.id))
       const sameCont = orderFallbackWithLru(
-        baseFallback.filter(d => d.continent === preferredContinent && !usedFallbackIds.has(d.id)),
+        preferCore(sameContAll),
         `${params.seed}:fbc:${preferredContinent}`
       )
-      const pick = matchSlotDiff(sameCont)
+      const pick = sameCont.find(d => !usedImageUrls.has(d.imageUrl))
       if (pick) {
         usedImageUrls.add(pick.imageUrl)
         usedFallbackIds.add(pick.id)
         return pick
       }
     }
-    const unusedGlobal = orderedGlobalFallback.filter(d => !usedFallbackIds.has(d.id))
+    const unusedGlobal = preferCore(orderedGlobalFallback.filter(d => !usedFallbackIds.has(d.id) && isSafeGeoDestinationPhoto(d)))
+    const unusedAny = orderedGlobalFallback.filter(d => !usedFallbackIds.has(d.id))
     const anyPick =
-      matchSlotDiff(unusedGlobal) ||
+      unusedGlobal.find(d => !usedImageUrls.has(d.imageUrl)) ||
+      unusedAny.find(d => !usedImageUrls.has(d.imageUrl)) ||
       orderedGlobalFallback[0] ||
       params.fallbackCurated[0]
     if (anyPick) {
@@ -2276,36 +2461,21 @@ export async function generateInfiniteMatchDestinations(params: {
     return anyPick
   }
 
-  const collectZoneAnchors = (z: InfiniteZone): GeoTouristAnchor[] => {
-    const anchors: GeoTouristAnchor[] = [...(z.touristAnchors || [])]
-    const [minLng, minLat, maxLng, maxLat] = z.bbox
-    for (const d of baseFallback) {
-      if (d.difficulty !== 'easy') continue
-      if (d.lat >= minLat && d.lat <= maxLat && d.lng >= minLng && d.lng <= maxLng) {
-        if (!anchors.some(a => haversineDistanceKm(a.lat, a.lng, d.lat, d.lng) < 0.15)) {
-          anchors.push({ name: d.name, lat: d.lat, lng: d.lng, radiusM: 500 })
-        }
-      }
-      if (anchors.length >= 6) break
-    }
-    return anchors
-  }
+  const allowNightForMode = Boolean(
+    GEOGUESS_MODES.find(m => m.id === params.mode)?.forcedEventId === 'misterio_noturno'
+  )
 
   const tryFetchSpotForZone = async (
     targetZone: InfiniteZone,
-    attemptSeed: string,
-    slot?: RoundDifficultySlot | null
+    attemptSeed: string
   ): Promise<RawStreetSpot | null> => {
     const subBbox = jitterSubBbox(targetZone.bbox, attemptSeed)
     const centerLat = (subBbox[1] + subBbox[3]) / 2
     const centerLng = (subBbox[0] + subBbox[2]) / 2
-    const zoneAnchors = slot ? collectZoneAnchors(targetZone) : []
-    const allowNight = Boolean(
-      GEOGUESS_MODES.find(m => m.id === params.mode)?.forcedEventId === 'misterio_noturno'
-    )
-    const diffCacheTag = slot ? `t${slot.tier}` : undefined
 
+    // In walkable 360° mode, never short-circuit to static 2D Google Street View imagery
     const canGoogle =
+      !requireWalkable &&
       params.providerPref === 'google_capped' &&
       Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim()) &&
       remainingGoogleBudget > 0
@@ -2325,46 +2495,8 @@ export async function generateInfiniteMatchDestinations(params: {
       if (spot) params.onUsage?.('mapillary_calls')
     }
 
-    // Easy / start-of-Medium: try tight micro-bbox around a famous landmark anchor & aim camera at it
-    if (!spot && slot?.useTouristAnchors && zoneAnchors.length > 0) {
-      const pickedAnchor = pickRandom(zoneAnchors, `${attemptSeed}:anchor`)
-      const microBbox = buildAnchorMicroBbox(
-        pickedAnchor.lat,
-        pickedAnchor.lng,
-        pickedAnchor.radiusM || slot.anchorRadiusM || 500
-      )
-      const anchorSpot = await fetchPanoramaxSpot(
-        microBbox,
-        `${attemptSeed}:micro`,
-        true,
-        Math.min(spotTimeoutMs, 2600),
-        {
-          zoneCacheKey: `${targetZone.id}:a:${pickedAnchor.lat.toFixed(3)},${pickedAnchor.lng.toFixed(3)}`,
-          difficultyCacheTag: diffCacheTag,
-          crowdPreference: 'high',
-          anchorPoint: pickedAnchor,
-          excludeUrlHashes: excludedUrlHashes,
-          excludeCollections: excludedCollections,
-          allowNight,
-          onApiCall: () => params.onUsage?.('panoramax_calls'),
-        }
-      )
-      if (anchorSpot) {
-        spot = {
-          ...anchorSpot,
-          headingDeg: adjustHeadingTowardLandmark(
-            anchorSpot.lat,
-            anchorSpot.lng,
-            pickedAnchor.lat,
-            pickedAnchor.lng,
-            anchorSpot.headingDeg ?? 0
-          ),
-        }
-      }
-    }
-
     if (!spot) {
-      // Primary R$ 0 engine: strict 360° Panoramax with zone pool cache, tourism weighting & anti-429 throttling
+      // Primary R$ 0 engine: strict 360° Panoramax with zone pool cache, walkability enforcement & anti-429 throttling
       spot = await fetchPanoramaxSpot(
         targetZone.bbox,
         attemptSeed,
@@ -2372,13 +2504,12 @@ export async function generateInfiniteMatchDestinations(params: {
         Math.min(spotTimeoutMs, 3200),
         {
           zoneCacheKey: targetZone.id,
-          difficultyCacheTag: diffCacheTag,
-          crowdPreference: slot?.crowdPreference,
-          avoidAnchors: slot && slot.avoidHotspotRadiusM > 0 ? zoneAnchors : undefined,
-          avoidRadiusM: slot?.avoidHotspotRadiusM,
+          requireWalkable,
           excludeUrlHashes: excludedUrlHashes,
           excludeCollections: excludedCollections,
-          allowNight,
+          allowNight: allowNightForMode,
+          fetcher: params.fetcher,
+          skipProbe: params.skipProbe,
           onApiCall: () => params.onUsage?.('panoramax_calls'),
         }
       )
@@ -2393,10 +2524,9 @@ export async function generateInfiniteMatchDestinations(params: {
   }
 
   const resolveSlot = async (initialZone: InfiniteZone, idx: number): Promise<GeoDestination> => {
-    const slot = difficultyCurve?.[idx] || null
     const slotSeed = `${params.seed}:r${idx}:${initialZone.id}`
     let activeZone = initialZone
-    let spot = await tryFetchSpotForZone(initialZone, slotSeed, slot)
+    let spot = await tryFetchSpotForZone(initialZone, slotSeed)
 
     // Smart 360° pivot: keep SAME continent first using verified high/medium zones before falling back
     if (!spot && !targetCC && !targetBrRegion) {
@@ -2407,11 +2537,11 @@ export async function generateInfiniteMatchDestinations(params: {
             !chosenZoneIds.has(z.id) &&
             z.continent === initialZone.continent
         )
-        .slice(0, 2)
+        .slice(0, 5)
 
       for (const pz of sameContPivots) {
         chosenZoneIds.add(pz.id)
-        const s = await tryFetchSpotForZone(pz, `${slotSeed}:piv:${pz.id}`, slot)
+        const s = await tryFetchSpotForZone(pz, `${slotSeed}:piv:${pz.id}`)
         if (s) {
           spot = s
           activeZone = pz
@@ -2428,11 +2558,11 @@ export async function generateInfiniteMatchDestinations(params: {
             !chosenZoneIds.has(z.id) &&
             !usedPivotCountries.has(z.countryCode.toUpperCase())
         )
-        .slice(0, 2)
+        .slice(0, 5)
       for (const pz of otherPivots) {
         chosenZoneIds.add(pz.id)
         usedPivotCountries.add(pz.countryCode.toUpperCase())
-        const s = await tryFetchSpotForZone(pz, `${slotSeed}:opiv:${pz.id}`, slot)
+        const s = await tryFetchSpotForZone(pz, `${slotSeed}:opiv:${pz.id}`)
         if (s) {
           spot = s
           activeZone = pz
@@ -2441,26 +2571,65 @@ export async function generateInfiniteMatchDestinations(params: {
       }
     }
 
+    // Final 360° rescue: allow a real verified 360° Panoramax capture even without walk graph before falling back to 2D
+    if (!spot && requireWalkable) {
+      const rescueZone =
+        (isStrictCountryOrRegion
+          ? initialZone
+          : verifiedPivotPool.find(z => z.coverage360 === 'high' && z.continent === initialZone.continent) ||
+            verifiedPivotPool.find(z => z.coverage360 === 'high') ||
+            initialZone)
+      if (rescueZone) {
+        const rescued = await fetchPanoramaxSpot(
+          rescueZone.bbox,
+          `${slotSeed}:rescue360`,
+          true,
+          Math.min(spotTimeoutMs, 3200),
+          {
+            zoneCacheKey: rescueZone.id,
+            requireWalkable: false,
+            excludeUrlHashes: excludedUrlHashes,
+            excludeCollections: excludedCollections,
+            allowNight: allowNightForMode,
+            fetcher: params.fetcher,
+            skipProbe: params.skipProbe,
+            onApiCall: () => params.onUsage?.('panoramax_calls'),
+          }
+        )
+        if (rescued) {
+          spot = rescued
+          activeZone = rescueZone
+        }
+      }
+    }
+
     if (!spot) {
-      return pickScopedCuratedFallback(initialZone.continent, slot)
+      return pickScopedCuratedFallback(initialZone.continent)
     }
 
     const finalSpot = spot
     const urlHash = finalSpot.urlHash || hashGeoSpotUrl(finalSpot.imageUrl)
     if (usedImageUrls.has(finalSpot.imageUrl)) {
-      return pickScopedCuratedFallback(activeZone.continent, slot)
+      return pickScopedCuratedFallback(activeZone.continent)
     }
     // Reserve immediately before awaiting Nominatim to prevent concurrent duplicate picks
     usedImageUrls.add(finalSpot.imageUrl)
 
-    const geo = await reverseGeocodeNominatim(finalSpot.lat, finalSpot.lng)
-    if (geo) params.onUsage?.('nominatim_calls')
+    let geo: any = null
+    const nomKey = `${finalSpot.lat.toFixed(3)},${finalSpot.lng.toFixed(3)}`
+    const nomCached = getNominatimCache().get(nomKey)
+    if (nomCached && Date.now() < nomCached.expiresAt) {
+      geo = nomCached.data
+    } else if (targetCC || idx === 0) {
+      geo = await reverseGeocodeNominatim(finalSpot.lat, finalSpot.lng, 1400)
+      if (geo) params.onUsage?.('nominatim_calls')
+    }
 
     const geoCC = geo?.countryCode && /^[A-Z]{2}$/.test(geo.countryCode) ? geo.countryCode.toUpperCase() : ''
     // Reject cross-border leak when playing a strict single-country scope
     if (targetCC && geoCC && geoCC !== targetCC) {
       usedImageUrls.delete(finalSpot.imageUrl)
-      return pickScopedCuratedFallback(activeZone.continent, slot)
+      return pickScopedCuratedFallback(activeZone.continent)
     }
 
     excludedUrlHashes.add(urlHash)
@@ -2505,13 +2674,7 @@ export async function generateInfiniteMatchDestinations(params: {
       continent: edu.continent,
       lat: finalSpot.lat,
       lng: finalSpot.lng,
-      difficulty: slot
-        ? slot.tier === 'S' || slot.tier === 'A'
-          ? 'easy'
-          : slot.tier === 'D'
-            ? 'hard'
-            : 'medium'
-        : 'medium',
+      difficulty: 'medium',
       segments: ['ef1', 'ef2', 'em'],
       categories: resolveZoneCategories(activeZone, isBrazil),
       disciplines: ['geografia', 'cartografia', 'cultura'],
@@ -2549,9 +2712,9 @@ export async function generateInfiniteMatchDestinations(params: {
     }
   }
 
-  // Run slots in small batches of 3 to respect Panoramax rate limits while staying fast
+  // Run slots in a single wave of 5 to match Panoramax concurrency and speed up room creation
   const dests: GeoDestination[] = []
-  const batchSize = 3
+  const batchSize = 5
   for (let i = 0; i < chosenZones.length; i += batchSize) {
     const slice = chosenZones.slice(i, i + batchSize)
     const resolved = await Promise.all(slice.map((zone, offset) => resolveSlot(zone, i + offset)))

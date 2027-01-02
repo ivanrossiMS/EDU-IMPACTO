@@ -3,17 +3,20 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
   ChevronDown,
   Compass,
+  Eye,
   Flag,
   Footprints,
   Globe,
   Landmark,
   Layers,
   Loader2,
+  Maximize2,
   Orbit,
   Play,
   Search,
@@ -44,20 +47,14 @@ import {
   GEOGUESS_POWERS,
   countryCodeToFlagEmoji,
   type GeoContinent,
-  type GeoDifficulty,
   type GeoEventId,
   type GeoModeId,
   type GeoPowerId,
 } from '@/lib/impacto-play/geoguess/types'
-import { GEO_DIFFICULTY_META } from '@/lib/impacto-play/geoguess/difficultyEngine'
-import {
-  GeoDifficultyBadge,
-  GeoDifficultySelector,
-} from './GeoDifficultySelector'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 import { cn } from '@/lib/utils'
 
-export type GeoSoloSetupTab = 'world' | 'continents' | 'countries'
+export type GeoSoloSetupTab = 'world' | 'famous' | 'continents' | 'countries'
 
 type SoloWizardStep = 1 | 2 | 3
 
@@ -139,7 +136,6 @@ interface GeoSoloSetupDialogProps {
   soloMedals?: Record<string, GeoSoloMedalRecord>
   infiniteEnabled?: boolean
   defaultUseInfinite?: boolean
-  defaultDifficulty?: GeoDifficulty
   schoolPowersEnabled?: boolean
   schoolEventsEnabled?: boolean
   availablePowers?: GeoPowerId[]
@@ -151,7 +147,6 @@ interface GeoSoloSetupDialogProps {
     geoScope: GeoScopeSelection
     roundCount: number
     roundDurationSec: number
-    difficulty: GeoDifficulty
     useInfiniteEngine: boolean
     allowStreetWalk: boolean
     powersEnabled: boolean
@@ -201,8 +196,8 @@ const SOLO_ROUND_PACE_TAGS: Record<number, string> = {
 
 const SOLO_DURATION_PACE_TAGS: Record<number, string> = {
   30: 'Relâmpago',
-  45: 'Padrão',
-  60: 'Tático',
+  45: 'Ágil',
+  60: 'Padrão',
   90: 'Calmo',
   120: 'Relaxado',
 }
@@ -389,7 +384,6 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   soloMedals = {},
   infiniteEnabled = true,
   defaultUseInfinite = true,
-  defaultDifficulty = 'easy',
   schoolPowersEnabled = true,
   schoolEventsEnabled = true,
   availablePowers,
@@ -400,33 +394,36 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
 }) => {
   const dlgRef = useRef<HTMLDialogElement | null>(null)
   const bodyScrollRef = useRef<HTMLDivElement | null>(null)
+  const scopeSectionRef = useRef<HTMLDivElement | null>(null)
+  const scopeFirstTabRef = useRef<HTMLButtonElement | null>(null)
+  const focusScopePendingRef = useRef(false)
+  const visionCardRef = useRef<HTMLDivElement | null>(null)
+  const visionFirstBtnRef = useRef<HTMLButtonElement | null>(null)
+  const focusVisionPendingRef = useRef(false)
   const powerPickerId = useId()
   const eventPickerId = useId()
   const roundSelectId = useId()
   const durationSelectId = useId()
+  const scopeErrorId = useId()
+  const visionErrorId = useId()
   const prefersReducedMotion = Boolean(useReducedMotion())
 
   const [step, setStep] = useState<SoloWizardStep>(1)
-  const [tab, setTab] = useState<GeoSoloSetupTab>(initialTab)
-  const [selectedScope, setSelectedScope] = useState<GeoScopeSelection>(() =>
-    initialScope || {
-      type: 'world',
-      value: 'world',
-      label: 'Todo o Mundo',
-    }
-  )
+  const [tab, setTab] = useState<GeoSoloSetupTab | null>(null)
+  const [selectedScope, setSelectedScope] = useState<GeoScopeSelection | null>(null)
+  const [scopeError, setScopeError] = useState(false)
   const [countrySearch, setCountrySearch] = useState('')
   const [continentFilter, setContinentFilter] = useState<'all' | GeoContinent>('all')
   const [countrySort, setCountrySort] = useState<CountrySortFilter>('all')
   const [roundCount, setRoundCount] = useState(5)
-  const [roundDurationSec, setRoundDurationSec] = useState(45)
-  const [difficulty, setDifficulty] = useState<GeoDifficulty>(defaultDifficulty)
-  const [useInfinite, setUseInfinite] = useState(defaultUseInfinite)
-  const [allowStreetWalk, setAllowStreetWalk] = useState(true)
+  const [roundDurationSec, setRoundDurationSec] = useState(60)
+  const [useInfinite, setUseInfinite] = useState<boolean | null>(null)
+  const [allowStreetWalk, setAllowStreetWalk] = useState(false)
+  const [visionError, setVisionError] = useState(false)
 
-  useEffect(() => {
-    setDifficulty(defaultDifficulty)
-  }, [defaultDifficulty])
+  const scopeSelectionMissing = selectedScope === null
+  const requiresVisionSelection = selectedScope?.type !== 'famous' && infiniteEnabled
+  const visionSelectionMissing = requiresVisionSelection && useInfinite === null
 
   const schoolPowerPool = useMemo<GeoPowerId[]>(() => {
     if (Array.isArray(availablePowers)) {
@@ -503,39 +500,32 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     return map
   }, [countries])
 
-  const totalTargets = 1 + ALL_GEO_CONTINENTS.length + countries.length
+  const totalTargets = 2 + ALL_GEO_CONTINENTS.length + countries.length
   const matchMaxPossible = roundCount * 5000
 
   useEffect(() => {
     if (!open) return
     setStep(1)
-    setTab(initialTab)
+    setTab(null)
+    setSelectedScope(null)
+    setScopeError(false)
+    focusScopePendingRef.current = false
     setCountrySearch('')
-    setDifficulty(defaultDifficulty)
     setRoundCount(5)
-    setRoundDurationSec(45)
+    setRoundDurationSec(60)
     setPowersEnabled(false)
     setShowPowerPicker(false)
     setEventsEnabled(false)
     setShowEventPicker(false)
-    if (initialScope) {
-      setSelectedScope(initialScope)
-    } else if (initialTab === 'world') {
-      setSelectedScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
-    } else if (initialTab === 'continents' && selectedScope.type !== 'continent') {
-      setSelectedScope({ type: 'continent', value: 'América do Sul', label: 'América do Sul' })
-    } else if (initialTab === 'countries' && selectedScope.type !== 'country') {
-      setSelectedScope({
-        type: 'country',
-        value: 'BR',
-        label: countriesByCode.get('BR')?.name || 'Brasil',
-        countryCode: 'BR',
-      })
-    }
+    setUseInfinite(null)
+    setAllowStreetWalk(false)
+    setVisionError(false)
+    focusVisionPendingRef.current = false
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab, initialScope])
 
   useEffect(() => {
+    if ((focusVisionPendingRef.current && step === 2) || (focusScopePendingRef.current && step === 1)) return
     bodyScrollRef.current?.scrollTo({
       top: 0,
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
@@ -543,8 +533,8 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   }, [step, prefersReducedMotion])
 
   useEffect(() => {
-    setUseInfinite(defaultUseInfinite)
-  }, [defaultUseInfinite])
+    if (!requiresVisionSelection) setVisionError(false)
+  }, [requiresVisionSelection])
 
   // Native top-layer showModal / animated close fallback (Firefox & Safari)
   useEffect(() => {
@@ -644,7 +634,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
       })
     }
 
-    if (!useInfinite) {
+    if (useInfinite === false) {
       return [...list].sort((a, b) => {
         if (a.code === 'BR') return -1
         if (b.code === 'BR') return 1
@@ -676,13 +666,22 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     }).length
   }, [normalizedSoloMedals])
 
-  const selectedKey =
-    selectedScope.type === 'country' && selectedScope.countryCode
+  const selectedKey = selectedScope
+    ? selectedScope.type === 'country' && selectedScope.countryCode
       ? `country:${selectedScope.countryCode.toUpperCase()}`
       : selectedScope.type === 'continent'
         ? `continent:${selectedScope.value}`
-        : 'world'
-  const selectedRecord = normalizedSoloMedals[selectedKey]
+        : selectedScope.type === 'famous'
+          ? 'famous'
+          : 'world'
+    : null
+  const selectedRecord = selectedKey ? normalizedSoloMedals[selectedKey] : undefined
+  const famousRecord = normalizedSoloMedals.famous
+  const famousBestPct = famousRecord?.bestPct || 0
+  const famousNextInfo = getNextMedalInfo(famousBestPct)
+  const famousNextPctGap = famousNextInfo.nextTier
+    ? Math.max(1, famousNextInfo.minPct - famousBestPct)
+    : 0
   const worldRecord = normalizedSoloMedals.world
   const worldBestPct = worldRecord?.bestPct || 0
   const worldNextInfo = getNextMedalInfo(worldBestPct)
@@ -699,6 +698,10 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     : 0
 
   const selectedBadgeIcon = useMemo(() => {
+    if (!selectedScope) return '🧭'
+    if (selectedScope.type === 'famous') {
+      return '🏛️'
+    }
     if (selectedScope.type === 'country' && selectedScope.countryCode) {
       return countryCodeToFlagEmoji(selectedScope.countryCode)
     }
@@ -710,10 +713,14 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   }, [selectedScope])
 
   const selectedSubMeta = useMemo(() => {
+    if (!selectedScope) return null
+    if (selectedScope.type === 'famous') {
+      return 'Monumentos e ícones mundiais • 2D com zoom'
+    }
     if (selectedScope.type === 'country' && selectedScope.countryCode) {
       const info = countriesByCode.get(selectedScope.countryCode.toUpperCase())
       if (!info) return null
-      return useInfinite && info.infiniteCount > 0
+      return useInfinite !== false && infiniteEnabled && info.infiniteCount > 0
         ? `${info.continent} • ${info.curatedCount} famosos · ${info.infiniteCount} zonas 360°`
         : `${info.continent} • ${info.curatedCount} famosos`
     }
@@ -724,33 +731,24 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
         : null
     }
     return 'Planeta inteiro'
-  }, [selectedScope, countriesByCode, continentStats, useInfinite])
+  }, [selectedScope, countriesByCode, continentStats, useInfinite, infiniteEnabled])
 
   const handleTabChange = useCallback(
     (nextTab: GeoSoloSetupTab) => {
+      playSfx.click()
       setTab(nextTab)
+      setScopeError(false)
       if (nextTab === 'world') {
         setSelectedScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
+      } else if (nextTab === 'famous') {
+        setSelectedScope({ type: 'famous', value: 'famous', label: 'Lugares Famosos' })
       } else if (nextTab === 'continents') {
-        setSelectedScope(prev =>
-          prev.type === 'continent'
-            ? prev
-            : { type: 'continent', value: 'América do Sul', label: 'América do Sul' }
-        )
+        setSelectedScope(prev => (prev?.type === 'continent' ? prev : null))
       } else if (nextTab === 'countries') {
-        setSelectedScope(prev =>
-          prev.type === 'country'
-            ? prev
-            : {
-                type: 'country',
-                value: 'BR',
-                label: countriesByCode.get('BR')?.name || 'Brasil',
-                countryCode: 'BR',
-              }
-        )
+        setSelectedScope(prev => (prev?.type === 'country' ? prev : null))
       }
     },
-    [countriesByCode]
+    []
   )
 
   // Power toggles & presets
@@ -838,18 +836,71 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     setSelectedEvents(next)
   }
 
+  const promptScopeSelection = () => {
+    setScopeError(true)
+    if (step !== 1) {
+      focusScopePendingRef.current = true
+      setStep(1)
+      return
+    }
+    window.requestAnimationFrame(() => {
+      scopeSectionRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      })
+      scopeFirstTabRef.current?.focus({ preventScroll: true })
+    })
+  }
+
+  const promptVisionSelection = () => {
+    setVisionError(true)
+    if (step !== 2) {
+      focusVisionPendingRef.current = true
+      setStep(2)
+      return
+    }
+    window.requestAnimationFrame(() => {
+      visionCardRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      })
+      visionFirstBtnRef.current?.focus({ preventScroll: true })
+    })
+  }
+
   const handleStepChange = (nextStep: SoloWizardStep) => {
     if (nextStep === step) return
+    if (nextStep > 1 && scopeSelectionMissing) {
+      playSfx.click()
+      promptScopeSelection()
+      return
+    }
+    if (nextStep === 3 && visionSelectionMissing) {
+      playSfx.click()
+      promptVisionSelection()
+      return
+    }
     playSfx.click()
     setStep(nextStep)
   }
 
   const handleLaunch = () => {
+    if (!selectedScope) {
+      playSfx.click()
+      promptScopeSelection()
+      return
+    }
+    if (visionSelectionMissing) {
+      playSfx.click()
+      promptVisionSelection()
+      return
+    }
     const dlg = dlgRef.current
     if (dlg?.open) {
       dlg.removeAttribute('data-closing')
       dlg.close()
     }
+    const isFamousScope = selectedScope.type === 'famous'
     const wantsBrazil =
       selectedScope.type === 'country' && selectedScope.countryCode === 'BR'
     const brazilAllowed =
@@ -857,14 +908,14 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
     const mode: GeoModeId = wantsBrazil && brazilAllowed ? 'brasil_explorer' : 'explorador_mundial'
     const finalPowersOn = powersEnabled && schoolPowersEnabled && selectedPowers.length > 0
     const finalEventsOn = eventsEnabled && schoolEventsEnabled && selectedEvents.length > 0
+    const effective360 = !isFamousScope && infiniteEnabled && useInfinite === true
     onStart({
       mode,
       geoScope: selectedScope,
       roundCount,
       roundDurationSec,
-      difficulty,
-      useInfiniteEngine: infiniteEnabled && useInfinite,
-      allowStreetWalk: infiniteEnabled && useInfinite ? allowStreetWalk : false,
+      useInfiniteEngine: effective360,
+      allowStreetWalk: effective360,
       powersEnabled: finalPowersOn,
       eventsEnabled: finalEventsOn,
       allowedPowers: finalPowersOn ? selectedPowers : [],
@@ -874,6 +925,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
 
   const tabs: Array<{ id: GeoSoloSetupTab; label: string; mobileLabel: string; icon: React.ReactNode; count?: number }> = [
     { id: 'world', label: 'Todo o Mundo', mobileLabel: 'Mundo', icon: <Globe size={13} className="shrink-0" /> },
+    { id: 'famous', label: 'Lugares Famosos', mobileLabel: 'Famosos', icon: <Landmark size={13} className="shrink-0" /> },
     { id: 'continents', label: 'Continentes', mobileLabel: 'Continentes', icon: <Compass size={13} className="shrink-0" />, count: ALL_GEO_CONTINENTS.length },
     { id: 'countries', label: 'Países', mobileLabel: 'Países', icon: <Flag size={13} className="shrink-0" />, count: countries.length },
   ]
@@ -888,11 +940,6 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
   const eventsAvailable = schoolEventsEnabled && schoolEventPool.length > 0
 
   const activeStepMeta = WIZARD_STEPS.find(s => s.id === step) || WIZARD_STEPS[0]
-  const diffMeta = GEO_DIFFICULTY_META[difficulty]
-  const diffMultLabel =
-    diffMeta.xpMultiplier === 1
-      ? '1× XP'
-      : `${diffMeta.xpMultiplier.toFixed(2).replace(/\.?0+$/, '')}× XP`
   const progressPct = (step / 3) * 100
 
   return (
@@ -1098,69 +1145,164 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                 className="space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-5 h-5 rounded-md bg-cyan-500/20 border border-cyan-400/45 text-[10px] font-black text-cyan-200 inline-flex items-center justify-center tabular-nums shrink-0">
                       1
                     </span>
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-200">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-200 truncate">
                       Onde você quer explorar?
                     </h3>
+                    {selectedScope === null ? (
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-full border text-[9.5px] font-black uppercase tracking-wide shrink-0',
+                          scopeError
+                            ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                            : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                        )}
+                      >
+                        Obrigatório
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-400/35 text-emerald-200 text-[9.5px] font-black uppercase tracking-wide shrink-0">
+                        <Check size={10} strokeWidth={3} aria-hidden="true" />
+                        <span>Selecionado</span>
+                      </span>
+                    )}
                   </div>
-                  <span className="text-[10px] font-bold text-slate-500 hidden sm:inline">
+                  <span className="text-[10px] font-bold text-slate-500 hidden sm:inline shrink-0">
                     Medalha & recorde próprio por destino
                   </span>
                 </div>
 
                 {/* Animated Segmented Tabs */}
-                <div
-                  role="tablist"
-                  aria-label="Tipo de destino"
-                  className="grid grid-cols-3 p-1 rounded-2xl bg-slate-950/85 border border-white/10 gap-1"
-                >
-                  {tabs.map(t => {
-                    const active = tab === t.id
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => handleTabChange(t.id)}
-                        className={`relative z-10 px-1.5 sm:px-3 py-2 min-h-[40px] rounded-xl text-[11px] sm:text-xs font-black inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                          active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId="geo-solo-tab-pill"
-                            transition={motionSpring}
-                            aria-hidden="true"
-                            className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-cyan-500/30 via-sky-500/25 to-emerald-500/25 border border-cyan-400/55 shadow-[0_0_24px_rgba(34,211,238,0.22)]"
-                          />
-                        )}
-                        <span className={active ? 'text-cyan-300 hidden min-[390px]:inline-flex' : 'text-slate-400 hidden min-[390px]:inline-flex'}>
-                          {t.icon}
-                        </span>
-                        <span className="sm:hidden">{t.mobileLabel}</span>
-                        <span className="hidden sm:inline">{t.label}</span>
-                        {typeof t.count === 'number' && (
-                          <span
-                            className={`px-1 sm:px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black tabular-nums leading-none ${
-                              active
-                                ? 'bg-cyan-400/25 text-cyan-100'
-                                : 'bg-white/[0.06] text-slate-400'
-                            }`}
-                          >
-                            {t.count}
+                <div ref={scopeSectionRef} className="space-y-2">
+                  <div
+                    role="tablist"
+                    aria-label="Tipo de destino"
+                    aria-invalid={scopeError ? 'true' : 'false'}
+                    aria-describedby={scopeError ? scopeErrorId : undefined}
+                    className={cn(
+                      'grid grid-cols-2 sm:grid-cols-4 p-1 rounded-2xl bg-slate-950/85 border gap-1 transition-colors',
+                      scopeError
+                        ? 'border-rose-400/70 ring-2 ring-rose-400/25'
+                        : 'border-white/10'
+                    )}
+                  >
+                    {tabs.map((t, idx) => {
+                      const active = tab === t.id
+                      return (
+                        <button
+                          key={t.id}
+                          ref={
+                            idx === 0
+                              ? el => {
+                                  scopeFirstTabRef.current = el
+                                  if (el && focusScopePendingRef.current) {
+                                    focusScopePendingRef.current = false
+                                    scopeSectionRef.current?.scrollIntoView({
+                                      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+                                      block: 'center',
+                                    })
+                                    el.focus({ preventScroll: true })
+                                  }
+                                }
+                              : undefined
+                          }
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleTabChange(t.id)}
+                          className={`relative z-10 px-1.5 sm:px-3 py-2 min-h-[40px] rounded-xl text-[11px] sm:text-xs font-black inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                            active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="geo-solo-tab-pill"
+                              transition={motionSpring}
+                              aria-hidden="true"
+                              className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-cyan-500/30 via-sky-500/25 to-emerald-500/25 border border-cyan-400/55 shadow-[0_0_24px_rgba(34,211,238,0.22)]"
+                            />
+                          )}
+                          <span className={active ? 'text-cyan-300 hidden min-[390px]:inline-flex' : 'text-slate-400 hidden min-[390px]:inline-flex'}>
+                            {t.icon}
                           </span>
-                        )}
-                      </button>
-                    )
-                  })}
+                          <span className="sm:hidden">{t.mobileLabel}</span>
+                          <span className="hidden sm:inline">{t.label}</span>
+                          {typeof t.count === 'number' && (
+                            <span
+                              className={`px-1 sm:px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-black tabular-nums leading-none ${
+                                active
+                                  ? 'bg-cyan-400/25 text-cyan-100'
+                                  : 'bg-white/[0.06] text-slate-400'
+                              }`}
+                            >
+                              {t.count}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {scopeError && (
+                    <p
+                      id={scopeErrorId}
+                      role="alert"
+                      className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5"
+                    >
+                      <AlertCircle size={13} className="shrink-0" aria-hidden="true" />
+                      <span>
+                        {tab === 'continents'
+                          ? 'Selecione um continente para continuar.'
+                          : tab === 'countries'
+                            ? 'Selecione um país para continuar.'
+                            : 'Escolha onde você quer explorar para continuar.'}
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 {/* Tab Content */}
                 <AnimatePresence mode="wait" initial={false}>
+                {tab === null && (
+                  <motion.div
+                    key="tab-empty"
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                    transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                    className={cn(
+                      'rounded-2xl sm:rounded-3xl border border-dashed py-12 px-5 text-center space-y-3 transition-colors',
+                      scopeError
+                        ? 'bg-rose-950/15 border-rose-400/60'
+                        : 'bg-slate-900/45 border-white/15'
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'mx-auto w-12 h-12 rounded-2xl border flex items-center justify-center',
+                        scopeError
+                          ? 'bg-rose-500/15 border-rose-400/40 text-rose-300'
+                          : 'bg-cyan-500/12 border-cyan-400/30 text-cyan-300'
+                      )}
+                    >
+                      <Compass size={24} />
+                    </span>
+                    <div className="space-y-1 max-w-sm mx-auto">
+                      <h4 className="text-sm font-black text-white">
+                        Selecione um destino acima
+                      </h4>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Escolha <strong className="text-slate-200">Todo o Mundo</strong>,{' '}
+                        <strong className="text-slate-200">Lugares Famosos</strong>, um{' '}
+                        <strong className="text-slate-200">Continente</strong> ou um{' '}
+                        <strong className="text-slate-200">País</strong> para continuar.
+                      </p>
+                    </div>
+                  </motion.div>
+                )}
                 {/* TAB: TODO O MUNDO */}
                 {tab === 'world' && (
                   <motion.div
@@ -1173,11 +1315,12 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setScopeError(false)
                         setSelectedScope({ type: 'world', value: 'world', label: 'Todo o Mundo' })
-                      }
+                      }}
                       className={`group relative w-full text-left rounded-2xl sm:rounded-3xl p-4 sm:p-5 border overflow-hidden transition cursor-pointer bg-gradient-to-br from-cyan-500/20 via-[#0a1d35]/92 to-emerald-950/60 ${
-                        selectedScope.type === 'world'
+                        selectedScope?.type === 'world'
                           ? 'border-cyan-300/80 ring-2 ring-cyan-400/35 shadow-[0_18px_48px_rgba(6,182,212,0.22)]'
                           : 'border-white/15 hover:border-cyan-400/55'
                       }`}
@@ -1202,7 +1345,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-400/20 border border-cyan-300/40 text-[10px] font-black uppercase tracking-wider text-cyan-100">
                                 <Sparkles size={10} /> Desafio Global
                               </span>
-                              {selectedScope.type === 'world' && (
+                              {selectedScope?.type === 'world' && (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-300/45 text-[10px] font-black text-emerald-100">
                                   <Check size={10} /> Selecionado
                                 </span>
@@ -1368,6 +1511,117 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                   </motion.div>
                 )}
 
+                {/* TAB: LUGARES FAMOSOS (2D ajustado à tela com zoom) */}
+                {tab === 'famous' && (
+                  <motion.div
+                    key="tab-famous"
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+                    transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+                    className="space-y-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScopeError(false)
+                        setSelectedScope({ type: 'famous', value: 'famous', label: 'Lugares Famosos' })
+                      }}
+                      className={`group relative w-full text-left rounded-2xl sm:rounded-3xl p-4 sm:p-5 border overflow-hidden transition cursor-pointer bg-gradient-to-br from-amber-500/20 via-[#1d1607]/90 to-orange-950/55 ${
+                        selectedScope?.type === 'famous'
+                          ? 'border-amber-300/80 ring-2 ring-amber-400/35 shadow-[0_18px_48px_rgba(245,158,11,0.22)]'
+                          : 'border-white/15 hover:border-amber-400/55'
+                      }`}
+                    >
+                      <div className="relative z-10 space-y-3.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="space-y-1 max-w-md">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xl" aria-hidden="true">🏛️</span>
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-[10px] font-black uppercase tracking-wider text-amber-100">
+                                <Landmark size={10} /> Monumentos & Pontos Icônicos • 2D
+                              </span>
+                              {selectedScope?.type === 'famous' && (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-300/45 text-[10px] font-black text-emerald-100">
+                                  <Check size={10} /> Selecionado
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="text-xl sm:text-2xl font-black text-white play-display tracking-tight">
+                              Lugares Famosos
+                            </h3>
+                            <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
+                              Reconheça monumentos e cartões-postais em fotos 2D reais ajustadas à tela (sem cortes), com lupa e controles de zoom.
+                            </p>
+                          </div>
+                          <MedalBadge record={famousRecord} />
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="rounded-xl bg-slate-950/70 border border-white/10 p-2.5 min-w-0">
+                            <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
+                              Recorde Máximo
+                            </div>
+                            <div className="mt-0.5 text-sm sm:text-lg font-black text-emerald-300 tabular-nums leading-tight truncate">
+                              {formatPts(famousRecord?.bestScore || 0)}{' '}
+                              <span className="hidden sm:inline text-[10px] font-bold text-slate-400">pts</span>
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-slate-950/70 border border-white/10 p-2.5 min-w-0">
+                            <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
+                              Melhor Precisão
+                            </div>
+                            <div className="mt-0.5 text-sm sm:text-lg font-black text-amber-200 tabular-nums leading-tight">
+                              {famousBestPct}%
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-slate-950/70 border border-white/10 p-2.5 min-w-0">
+                            <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
+                              Expedições
+                            </div>
+                            <div className="mt-0.5 text-sm sm:text-lg font-black text-white tabular-nums leading-tight">
+                              {famousRecord?.attempts || 0}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <ScoreProgressBar pct={famousBestPct} accentColor="#f59e0b" size="sm" showTicks />
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold text-slate-300">
+                            <span>
+                              {famousRecord?.medal === 'platinum' || !famousNextInfo.nextTier
+                                ? '💎 Platina Máxima alcançada em Lugares Famosos!'
+                                : famousBestPct > 0
+                                  ? `Faltam +${famousNextPctGap}% para ${famousNextInfo.emoji} ${famousNextInfo.label} (meta ≥${famousNextInfo.minPct}%)`
+                                  : `Alcance ≥${famousNextInfo.minPct}% para ${famousNextInfo.emoji} ${famousNextInfo.label}`}
+                            </span>
+                            <span className="tabular-nums text-amber-200 shrink-0">{famousBestPct}%</span>
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+
+                    <section aria-label="Metas de medalhas em Lugares Famosos" className="rounded-xl bg-slate-950/45 border border-white/[0.06] px-2.5 py-2 space-y-1.5">
+                      <ul className="grid grid-cols-4 gap-1.5">
+                        {GEO_MEDAL_TIERS.map(m => {
+                          const requiredPts = Math.ceil((matchMaxPossible * m.minPct) / 100)
+                          const achieved = famousRecord && GEO_MEDAL_ORDER[famousRecord.medal] >= GEO_MEDAL_ORDER[m.id]
+                          return (
+                            <li key={m.id} className={`relative rounded-lg border px-1.5 py-1.5 text-center overflow-hidden min-w-0 ${achieved ? 'bg-white/[0.045] text-white' : 'bg-slate-950/55 border-white/[0.06] text-slate-300'}`}>
+                              <div className="inline-flex items-center justify-center gap-0.5 max-w-full">
+                                <span className="text-[11px]" aria-hidden="true">{m.emoji}</span>
+                                <span className="text-[10px] font-bold truncate" style={{ color: achieved ? '#ffffff' : `${m.color}cc` }}>{m.label}</span>
+                              </div>
+                              <div className="text-[10.5px] font-black text-white/95 tabular-nums">≥{m.minPct}%</div>
+                              <div className="text-[9px] font-semibold text-slate-400 tabular-nums">{formatPts(requiredPts)} pts</div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </section>
+                  </motion.div>
+                )}
+
                 {/* TAB: CONTINENTES */}
                 {tab === 'continents' && (
                   <motion.div
@@ -1400,7 +1654,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                         const key = `continent:${cont}`
                         const rec = normalizedSoloMedals[key]
                         const active =
-                          selectedScope.type === 'continent' && selectedScope.value === cont
+                          selectedScope?.type === 'continent' && selectedScope.value === cont
                         const hasPts = (rec?.bestScore || 0) > 0
 
                         return (
@@ -1414,13 +1668,14 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                               delay: prefersReducedMotion ? 0 : Math.min(idx * 0.03, 0.22),
                               ease: [0.16, 1, 0.3, 1],
                             }}
-                            onClick={() =>
+                            onClick={() => {
+                              setScopeError(false)
                               setSelectedScope({
                                 type: 'continent',
                                 value: cont,
                                 label: cont,
                               })
-                            }
+                            }}
                             className={`group relative text-left rounded-2xl p-3.5 min-w-0 border overflow-hidden transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
                               active
                                 ? 'bg-gradient-to-br from-cyan-500/22 via-slate-900/95 to-emerald-950/45 border-cyan-300 ring-2 ring-cyan-400/35 shadow-[0_12px_32px_rgba(6,182,212,0.2)]'
@@ -1625,7 +1880,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                           const key = `country:${c.code}`
                           const rec = normalizedSoloMedals[key]
                           const active =
-                            selectedScope.type === 'country' && selectedScope.countryCode === c.code
+                            selectedScope?.type === 'country' && selectedScope.countryCode === c.code
                           const hasPts = (rec?.bestScore || 0) > 0
                           const contMeta = CONTINENT_META[c.continent]
 
@@ -1633,14 +1888,15 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                             <button
                               key={c.code}
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                setScopeError(false)
                                 setSelectedScope({
                                   type: 'country',
                                   value: c.code,
                                   label: c.name,
                                   countryCode: c.code,
                                 })
-                              }
+                              }}
                               className={`group text-left rounded-2xl p-3 min-h-[84px] border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                                 active
                                   ? 'bg-gradient-to-br from-cyan-500/22 via-slate-900/95 to-sky-950/60 border-cyan-300 ring-2 ring-cyan-400/35 shadow-[0_10px_28px_rgba(6,182,212,0.2)]'
@@ -1661,7 +1917,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                                     </div>
                                     <div className="text-[10px] font-semibold text-slate-400 truncate mt-0.5">
                                       {contMeta?.short || c.continent} •{' '}
-                                      {useInfinite && c.infiniteCount > 0
+                                      {useInfinite !== false && infiniteEnabled && c.infiniteCount > 0
                                         ? `${c.curatedCount} famosos · ${c.infiniteCount} zonas 360°`
                                         : `${c.curatedCount} famosos`}
                                     </div>
@@ -1743,33 +1999,96 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                       </h3>
                     </div>
                     <p className="text-[11px] text-slate-400 font-medium pl-7">
-                      Escolha visão, dificuldade, rodadas, tempo, poderes e efeitos da partida.
+                      Escolha visão, rodadas, tempo, poderes e efeitos da partida.
                     </p>
                   </div>
                   <SlidersHorizontal size={15} className="text-cyan-300/80 shrink-0 mt-0.5" aria-hidden="true" />
                 </div>
 
                 {/* Modo de Visão */}
-                {infiniteEnabled && (
-                  <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5 space-y-2.5">
-                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                      Modo de Visão
+                {selectedScope?.type === 'famous' ? (
+                  <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-3.5 flex items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-200 shrink-0"
+                    >
+                      <Maximize2 size={18} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-amber-100">
+                        Lugares Famosos · Imagens 2D Ajustadas à Tela com Zoom
+                      </div>
+                      <p className="text-[11px] text-amber-100/75 leading-snug mt-0.5">
+                        A foto inteira aparece sem cortes na tela com controles rápidos de zoom (1×, 2×, 3×, lupa e roda do mouse).
+                      </p>
+                    </div>
+                  </div>
+                ) : infiniteEnabled && (
+                  <div
+                    ref={visionCardRef}
+                    className={cn(
+                      'rounded-2xl border p-3.5 space-y-2.5 transition-colors',
+                      visionError
+                        ? 'bg-rose-950/20 border-rose-400/70 ring-2 ring-rose-400/25'
+                        : 'bg-slate-900/70 border-white/10'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Modo de Visão
+                      </div>
+                      {useInfinite === null ? (
+                        <span
+                          className={cn(
+                            'px-2 py-0.5 rounded-full border text-[9.5px] font-black uppercase tracking-wide',
+                            visionError
+                              ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                              : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                          )}
+                        >
+                          Obrigatório
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-400/35 text-emerald-200 text-[9.5px] font-black uppercase tracking-wide">
+                          <Check size={10} strokeWidth={3} aria-hidden="true" />
+                          <span>Selecionado</span>
+                        </span>
+                      )}
                     </div>
                     <div
                       role="radiogroup"
                       aria-label="Modo de visão da expedição"
+                      aria-required="true"
+                      aria-invalid={visionError ? 'true' : 'false'}
+                      aria-describedby={visionError ? visionErrorId : undefined}
                       className="grid grid-cols-2 p-1 rounded-xl bg-slate-950/85 border border-white/10 gap-1"
                     >
                       <button
+                        ref={el => {
+                          visionFirstBtnRef.current = el
+                          if (el && focusVisionPendingRef.current) {
+                            focusVisionPendingRef.current = false
+                            visionCardRef.current?.scrollIntoView({
+                              behavior: prefersReducedMotion ? 'auto' : 'smooth',
+                              block: 'center',
+                            })
+                            el.focus({ preventScroll: true })
+                          }
+                        }}
                         type="button"
                         role="radio"
-                        aria-checked={useInfinite}
-                        onClick={() => setUseInfinite(true)}
-                        className={`relative z-10 px-2.5 py-2.5 min-h-[46px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
-                          useInfinite ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                        aria-checked={useInfinite === true}
+                        onClick={() => {
+                          playSfx.click()
+                          setUseInfinite(true)
+                          setAllowStreetWalk(true)
+                          setVisionError(false)
+                        }}
+                        className={`relative z-10 px-2.5 py-2.5 min-h-[52px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
+                          useInfinite === true ? 'text-white' : 'text-slate-400 hover:text-slate-200'
                         }`}
                       >
-                        {useInfinite && (
+                        {useInfinite === true && (
                           <motion.span
                             layoutId="geo-solo-engine-pill"
                             transition={motionSpring}
@@ -1779,15 +2098,15 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                         )}
                         <Orbit
                           size={17}
-                          className={useInfinite ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          className={useInfinite === true ? 'text-cyan-300 shrink-0' : 'text-slate-500 shrink-0'}
                           aria-hidden="true"
                         />
                         <span className="min-w-0 leading-tight">
                           <span className="block text-[11px] sm:text-xs font-black truncate">
-                            Street View 360°
+                            Andar 360°
                           </span>
                           <span className="block text-[9.5px] font-bold opacity-75 truncate">
-                            Ruas reais
+                            Ruas reais 360° · Caminhada livre
                           </span>
                         </span>
                       </button>
@@ -1795,13 +2114,18 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                       <button
                         type="button"
                         role="radio"
-                        aria-checked={!useInfinite}
-                        onClick={() => setUseInfinite(false)}
-                        className={`relative z-10 px-2.5 py-2.5 min-h-[46px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
-                          !useInfinite ? 'text-amber-50' : 'text-slate-400 hover:text-slate-200'
+                        aria-checked={useInfinite === false}
+                        onClick={() => {
+                          playSfx.click()
+                          setUseInfinite(false)
+                          setAllowStreetWalk(false)
+                          setVisionError(false)
+                        }}
+                        className={`relative z-10 px-2.5 py-2.5 min-h-[52px] rounded-lg text-left flex items-center gap-2 transition-colors cursor-pointer ${
+                          useInfinite === false ? 'text-amber-50' : 'text-slate-400 hover:text-slate-200'
                         }`}
                       >
-                        {!useInfinite && (
+                        {useInfinite === false && (
                           <motion.span
                             layoutId="geo-solo-engine-pill"
                             transition={motionSpring}
@@ -1809,58 +2133,33 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                             className="absolute inset-0 -z-10 rounded-lg bg-gradient-to-r from-amber-500/35 to-orange-500/25 border border-amber-400/60 shadow-[0_0_20px_rgba(251,191,36,0.2)]"
                           />
                         )}
-                        <Landmark
+                        <Eye
                           size={17}
-                          className={!useInfinite ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
+                          className={useInfinite === false ? 'text-amber-300 shrink-0' : 'text-slate-500 shrink-0'}
                           aria-hidden="true"
                         />
                         <span className="min-w-0 leading-tight">
                           <span className="block text-[11px] sm:text-xs font-black truncate">
-                            Lugares Famosos
+                            Sem Mover
                           </span>
                           <span className="block text-[9.5px] font-bold opacity-75 truncate">
-                            Monumentos
+                            Imagens 2D reais · Ajustado c/ zoom
                           </span>
                         </span>
                       </button>
                     </div>
-
-                    {useInfinite && (
-                      <div className="mt-1 rounded-xl bg-slate-950/65 border border-white/[0.08] overflow-hidden">
-                        <GeoOptionSwitchRow
-                          icon={
-                            <Footprints
-                              size={16}
-                              className={allowStreetWalk ? 'text-emerald-300' : 'text-slate-500'}
-                            />
-                          }
-                          iconContainerClass={
-                            allowStreetWalk
-                              ? 'bg-emerald-500/18 border-emerald-400/40'
-                              : 'bg-slate-950/70 border-white/10'
-                          }
-                          title="Andar no 360°"
-                          description={
-                            allowStreetWalk
-                              ? 'Caminhada livre pelas ruas em 360°'
-                              : 'Modo Fixo (No Move) — gire sem sair do lugar'
-                          }
-                          checked={allowStreetWalk}
-                          onColorClass="bg-emerald-400"
-                          onChange={setAllowStreetWalk}
-                        />
-                      </div>
+                    {visionError && (
+                      <p
+                        id={visionErrorId}
+                        role="alert"
+                        className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5"
+                      >
+                        <AlertCircle size={13} className="shrink-0" aria-hidden="true" />
+                        <span>Selecione um modo de visão (Andar 360° ou Sem Mover) para continuar.</span>
+                      </p>
                     )}
                   </div>
                 )}
-
-                {/* Dificuldade dos Locais */}
-                <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3.5">
-                  <GeoDifficultySelector
-                    value={difficulty}
-                    onChange={setDifficulty}
-                  />
-                </div>
 
                 {/* Ritmo da Partida (Rodadas + Tempo) */}
                 <div className="rounded-2xl bg-gradient-to-b from-slate-900/80 to-slate-950/85 border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-3.5 space-y-3">
@@ -2290,7 +2589,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-sm font-black text-white truncate">
-                            {selectedScope.label}
+                            {selectedScope?.label || ''}
                           </span>
                           <MedalBadge record={selectedRecord} compact />
                         </div>
@@ -2329,26 +2628,18 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                           Visão
                         </div>
                         <div className="text-xs font-black text-white truncate mt-0.5">
-                          {infiniteEnabled && useInfinite ? 'Street View 360°' : 'Lugares Famosos'}
+                          {selectedScope?.type === 'famous'
+                            ? 'Lugares Famosos (2D)'
+                            : infiniteEnabled && useInfinite === true
+                              ? 'Andar 360°'
+                              : 'Sem Mover (2D)'}
                         </div>
                         <div className="text-[10px] font-semibold text-slate-400 truncate">
-                          {infiniteEnabled && useInfinite
-                            ? allowStreetWalk
-                              ? 'Andar livre'
-                              : 'Modo fixo'
-                            : 'Monumentos'}
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2 min-w-0">
-                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
-                          Dificuldade
-                        </div>
-                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                          <GeoDifficultyBadge difficulty={difficulty} compact />
-                          <span className="text-[10px] font-black text-slate-300 tabular-nums">
-                            {diffMultLabel}
-                          </span>
+                          {selectedScope?.type === 'famous'
+                            ? 'Ajustado à tela c/ zoom'
+                            : infiniteEnabled && useInfinite === true
+                              ? 'Ruas reais · Caminhada livre'
+                              : 'Ajustado à tela c/ zoom'}
                         </div>
                       </div>
 
@@ -2364,7 +2655,7 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
                         </div>
                       </div>
 
-                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2 min-w-0">
+                      <div className="col-span-2 rounded-xl bg-slate-950/60 border border-white/[0.08] px-3 py-2 min-w-0">
                         <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400">
                           Extras
                         </div>
@@ -2467,15 +2758,28 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
           {step === 1 && (
             <div className="flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs font-black text-white max-w-[160px] sm:max-w-[240px]"
-                  title={selectedScope.label}
-                >
-                  <span className="text-base leading-none shrink-0" aria-hidden="true">
-                    {selectedBadgeIcon}
+                {selectedScope ? (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.06] border border-white/12 text-xs font-black text-white max-w-[160px] sm:max-w-[240px]"
+                    title={selectedScope.label}
+                  >
+                    <span className="text-base leading-none shrink-0" aria-hidden="true">
+                      {selectedBadgeIcon}
+                    </span>
+                    <span className="truncate">{selectedScope.label}</span>
                   </span>
-                  <span className="truncate">{selectedScope.label}</span>
-                </span>
+                ) : (
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold max-w-[180px] sm:max-w-[240px]',
+                      scopeError
+                        ? 'bg-rose-500/15 border-rose-400/45 text-rose-200'
+                        : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                    )}
+                  >
+                    <span className="truncate">Escolha um destino</span>
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={onClose}
@@ -2486,8 +2790,12 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
               </div>
               <button
                 type="button"
+                aria-disabled={scopeSelectionMissing || undefined}
                 onClick={() => handleStepChange(2)}
-                className="min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                className={cn(
+                  'min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2',
+                  scopeSelectionMissing && 'opacity-75 hover:opacity-95'
+                )}
               >
                 <span>Próximo: Configurar</span>
                 <ArrowRight size={16} aria-hidden="true" />
@@ -2507,8 +2815,12 @@ export const GeoSoloSetupDialog: React.FC<GeoSoloSetupDialogProps> = ({
               </button>
               <button
                 type="button"
+                aria-disabled={visionSelectionMissing || undefined}
                 onClick={() => handleStepChange(3)}
-                className="flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2"
+                className={cn(
+                  'flex-1 sm:flex-initial min-h-[46px] px-5 sm:px-6 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(34,211,238,0.28)] transition cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 focus-visible:outline-offset-2',
+                  visionSelectionMissing && 'opacity-75 hover:opacity-95'
+                )}
               >
                 <span>Próximo: Resumo</span>
                 <ArrowRight size={16} aria-hidden="true" />

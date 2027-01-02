@@ -54,7 +54,7 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: 'Sala não encontrada ou já encerrada.' }, { status: 404 })
         }
         const anyMatchSub = participants.some(p => Object.keys(p.roundSubmissions || {}).length > 0)
-        if (!actor.isStaff && existingMe && room.started_at && anyMatchSub) {
+        if (existingMe && room.started_at && anyMatchSub) {
           try {
             const { data: existingReceipt } = await sb
               .from('configuracoes')
@@ -86,7 +86,7 @@ export async function POST(request: Request) {
         return NextResponse.json({
           room: sanitized,
           sessionToken,
-          isSpectator: actor.isStaff || Boolean(existingMe?.hasLeft),
+          isSpectator: !existingMe || Boolean(existingMe?.hasLeft),
           actor: {
             playerId: actor.playerId,
             displayName: actor.displayName,
@@ -115,11 +115,13 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Este duelo é exclusivo para o jogador desafiado.' }, { status: 403 })
       }
 
+      const asSpectator = Boolean(actor.isStaff && body?.asSpectator === true)
       const joinRes = await addOrRefreshGeoRoomParticipant({
         sb,
         room,
         actor,
         nowMs,
+        asSpectator,
       })
       if (!joinRes.ok) {
         return NextResponse.json({ error: joinRes.error }, { status: joinRes.status })
@@ -147,14 +149,17 @@ export async function POST(request: Request) {
 
       const sessionToken = createGeoSessionToken(actor.playerId, room.id)
       const sanitized = await sanitizeRoomForClient(sb, room, actor.playerId)
+      const isActiveParticipant = (room.room_config?.participants || []).some(
+        p => !p.isBot && !p.hasLeft && p.playerId === actor.playerId
+      )
       return NextResponse.json({
         room: sanitized,
         sessionToken,
         isSpectator:
-          actor.isStaff ||
-          actor.isGuardianReadOnly ||
-          actor.isMirrorSession ||
-          joinRes.leftMatchSpectating,
+          Boolean(actor.isGuardianReadOnly) ||
+          Boolean(actor.isMirrorSession) ||
+          joinRes.leftMatchSpectating ||
+          !isActiveParticipant,
         ...(joinRes.leftMatchSpectating ? { leftMatchSpectating: true } : {}),
         actor: {
           playerId: actor.playerId,

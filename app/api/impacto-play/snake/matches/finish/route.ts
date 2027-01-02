@@ -14,9 +14,9 @@ export async function POST(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request)
   if (errorResponse || !actor) return errorResponse!
 
-  if (actor.isStaff || actor.isGuardianReadOnly || actor.isMirrorSession) {
+  const body = await request.json().catch(() => ({}))
+  if (actor.isGuardianReadOnly || actor.isMirrorSession || Boolean(body?.wasSpectator)) {
     try {
-      const body = await request.json().catch(() => ({}))
       if (body?.closeRoom && body?.summary?.roomId) {
         await closeSnakeRoomInStore(getAdminClient(), String(body.summary.roomId))
       }
@@ -35,7 +35,6 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json()
     const summary = body?.summary as SnakeMatchResultSummary | undefined
     const sessionToken = String(body?.sessionToken || '')
     const closeRoom = Boolean(body?.closeRoom)
@@ -103,7 +102,7 @@ export async function POST(request: Request) {
     const outcome = await recordSnakeMatchOutcome({
       playerId: actor.playerId,
       playerName: actor.displayName,
-      turma: actor.turma,
+      turma: actor.isStaff ? '' : actor.turma,
       summary: { ...summary, mode: validMode },
       avatarCompose: {
         avatarUrl: profile.selected_avatar_url || '/play/avatars/default-impacto.png',
@@ -113,6 +112,7 @@ export async function POST(request: Request) {
       },
       cosmetics: body?.cosmetics,
       sessionVerified,
+      isStaffPlayer: Boolean(actor.isStaff),
     })
 
     return NextResponse.json({

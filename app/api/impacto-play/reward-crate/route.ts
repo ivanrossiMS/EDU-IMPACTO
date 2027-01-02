@@ -47,7 +47,7 @@ export async function GET(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
   if (errorResponse || !actor) return errorResponse!
 
-  if (actor.isStaff && !requestedAlunoId) {
+  if (actor.isGuardianReadOnly && !requestedAlunoId) {
     return NextResponse.json({
       crates: [],
       summary: {
@@ -148,9 +148,6 @@ export async function POST(request: Request) {
   }
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem abrir caixas de recompensa.' }, { status: 403 })
-  }
-  if (actor.isStaff) {
-    return NextResponse.json({ error: 'Perfis docentes/administrativos não recebem caixas de jogador.' }, { status: 403 })
   }
 
   try {
@@ -820,6 +817,7 @@ export async function POST(request: Request) {
       return dynamicCopy ? { ...p, ...dynamicCopy } : p
     })
 
+    const effectiveXpMult = actor.isStaff ? 0 : crateMultipliers.xpMultiplier
     const winner = rollCrateReward({
       evaluation,
       source,
@@ -831,7 +829,7 @@ export async function POST(request: Request) {
       passiveCatalog: effectivePassiveCatalog,
       ownedPassiveIds: ownedPassiveSet,
       passivePowersEnabled,
-      xpMultiplier: crateMultipliers.xpMultiplier,
+      xpMultiplier: effectiveXpMult,
       coinsMultiplier: crateMultipliers.coinsMultiplier,
     })
 
@@ -844,7 +842,7 @@ export async function POST(request: Request) {
       includeSnakeItems,
       passiveCatalog: effectivePassiveCatalog,
       passivePowersEnabled,
-      xpMultiplier: crateMultipliers.xpMultiplier,
+      xpMultiplier: effectiveXpMult,
       coinsMultiplier: crateMultipliers.coinsMultiplier,
     })
 
@@ -887,25 +885,27 @@ export async function POST(request: Request) {
     let levelUpInfo: { leveledUp: boolean; oldLevel: number; newLevel: number; totalXp?: number } | null = null
 
     if (winner.kind === 'xp' && winner.amount) {
-      const prog = await awardPlayProgress(actor.playerId, {
-        xpToAdd: winner.amount,
-        lightweightAchievements: true,
-      })
-      if (prog?.leveledUp) {
-        levelUpInfo = {
-          leveledUp: true,
-          oldLevel: prog.oldLevel,
-          newLevel: prog.newLevel,
-          totalXp: prog.profile?.xp,
+      if (!actor.isStaff) {
+        const prog = await awardPlayProgress(actor.playerId, {
+          xpToAdd: winner.amount,
+          lightweightAchievements: true,
+        })
+        if (prog?.leveledUp) {
+          levelUpInfo = {
+            leveledUp: true,
+            oldLevel: prog.oldLevel,
+            newLevel: prog.newLevel,
+            totalXp: prog.profile?.xp,
+          }
         }
       }
     } else if (winner.kind === 'coins' && winner.amount) {
       const prog = await awardPlayProgress(actor.playerId, {
         coinsToAdd: winner.amount,
-        xpToAdd: winner.duplicateFallback?.xp || 0,
+        xpToAdd: actor.isStaff ? 0 : winner.duplicateFallback?.xp || 0,
         lightweightAchievements: true,
       })
-      if (prog?.leveledUp) {
+      if (!actor.isStaff && prog?.leveledUp) {
         levelUpInfo = {
           leveledUp: true,
           oldLevel: prog.oldLevel,

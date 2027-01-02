@@ -28,19 +28,24 @@ export async function finalizeLiveRoomRewards(roomId: string) {
   const isDraw = players.length > 1 && topPlayers.length > 1 && topScore > 0
 
   const allowPassives = isPassiveAllowedInMode(room.mode)
-  const passivesMap = allowPassives
-    ? await loadPlayerPassivesBatch(
-        sb,
-        players.map((p: any) => String(p.player_id)),
-        {
+  const playerIds = players.map((p: any) => String(p.player_id))
+  const [passivesMap, roleRowsRes] = await Promise.all([
+    allowPassives
+      ? loadPlayerPassivesBatch(sb, playerIds, {
           passivePowersEnabled: cfg.rules.passivePowersEnabled,
           maxActive: cfg.rules.maxActivePassivePowers,
-        }
-      )
-    : new Map()
+        })
+      : Promise.resolve(new Map()),
+    sb.from('play_profiles').select('player_id, role').in('player_id', playerIds),
+  ])
+  const roleByPlayerId = new Map<string, string>(
+    (roleRowsRes?.data || []).map((r: any) => [String(r.player_id), String(r.role || 'student')])
+  )
 
   await Promise.all(
     players.map(async (p, i) => {
+      const playerRole = roleByPlayerId.get(String(p.player_id)) || 'student'
+      const isStaffNoXp = playerRole !== 'student'
       const ansArr: PlayAnswerData[] = Array.isArray(p.answer_data) ? p.answer_data : []
       const correctCount = ansArr.filter(a => a.isCorrect).length
       const hasForfeit = Boolean(p.has_forfeit)
@@ -66,9 +71,11 @@ export async function finalizeLiveRoomRewards(roomId: string) {
         }
       }
 
-      const xp = hasForfeit
-        ? applyRewardMultiplier(cfg.forfeitXp, liveMult.xpMultiplier)
-        : baseXp + correctCount * rewards.xpPerCorrect
+      const xp = isStaffNoXp
+        ? 0
+        : hasForfeit
+          ? applyRewardMultiplier(cfg.forfeitXp, liveMult.xpMultiplier)
+          : baseXp + correctCount * rewards.xpPerCorrect
       const rawCoins = hasForfeit ? 0 : baseCoins + correctCount * rewards.coinsPerCorrect
       const playerPassives = allowPassives ? passivesMap.get(String(p.player_id)) || [] : []
       const coins =
@@ -80,13 +87,16 @@ export async function finalizeLiveRoomRewards(roomId: string) {
         xpToAdd: xp,
         coinsToAdd: coins,
         correctCount,
-        isWin: isWinner,
-        isPerfectMatch:
-          !hasForfeit && Number(room.total_questions || 0) >= 5 && correctCount >= Number(room.total_questions || 0),
-        duelCompleted: true,
+        isWin: isStaffNoXp ? false : isWinner,
+        isPerfectMatch: isStaffNoXp
+          ? false
+          : !hasForfeit && Number(room.total_questions || 0) >= 5 && correctCount >= Number(room.total_questions || 0),
+        duelCompleted: !isStaffNoXp,
         duelMode: 'realtime',
-        applyStreakBonus: true,
+        applyStreakBonus: !isStaffNoXp,
       })
+
+      if (isStaffNoXp) return null
 
       return recordQuizMatchStats(sb, {
         playerId: String(p.player_id),

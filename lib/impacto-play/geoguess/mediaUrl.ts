@@ -10,7 +10,7 @@ export function buildGeoPanoramaHdUrl(
   quality: GeoImageQuality,
   opts?: { strict?: boolean }
 ): string {
-  const maxW = quality === 'ultra' ? 6144 : 4096
+  const maxW = quality === 'ultra' ? 6144 : 5760
   const strictParam = opts?.strict ? '&strict=1' : ''
   return `/api/impacto-play/geoguess/media?t=${encodeURIComponent(token)}&slot=primary&quality=hd${strictParam}&maxW=${maxW}&v=2`
 }

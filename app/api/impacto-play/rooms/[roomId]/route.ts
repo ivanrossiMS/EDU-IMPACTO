@@ -130,13 +130,17 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       }
     })
 
+    const isClassroomHost = room.mode === 'classroom' && isHost
+    const meRowInRoom = enrichedPlayers.find((p: any) => p.player_id === actor.playerId)
+    const isActivePlayerInRoom = Boolean(meRowInRoom && !isClassroomHost && !actor.isGuardianReadOnly && !actor.isMirrorSession)
+
     const [powerConfig, cfg, passiveRuntime, timeBombState] = await Promise.all([
       loadMatchPowerConfig(sb, room, room.mode),
       getImpactoPlayConfig({ bypassCache: room.status === 'finished' }),
-      !actor.isStaff && isPassiveAllowedInMode(room.mode)
+      isActivePlayerInRoom && isPassiveAllowedInMode(room.mode)
         ? loadMatchPassiveRuntime(sb, { matchId: room.id, playerId: actor.playerId, mode: room.mode })
         : Promise.resolve({ activePassives: [], state: null }),
-      !actor.isStaff
+      isActivePlayerInRoom
         ? loadTimeBombRuntime(sb, room.id, actor.playerId)
         : Promise.resolve(null),
     ])
@@ -152,16 +156,14 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       }
     })
 
-    const isClassroomHost = room.mode === 'classroom' && isHost
-    const meRowInRoom = finalPlayers.find((p: any) => p.player_id === actor.playerId)
+    const meFinalRowInRoom = finalPlayers.find((p: any) => p.player_id === actor.playerId)
     const arenaCrateDrop =
       room.status === 'finished' &&
       !isClassroomHost &&
-      !actor.isStaff &&
       !actor.isGuardianReadOnly &&
       !actor.isMirrorSession &&
-      meRowInRoom &&
-      !meRowInRoom.has_forfeit
+      meFinalRowInRoom &&
+      !meFinalRowInRoom.has_forfeit
         ? await (() => {
             const { sorted: canonicalSorted, winners, isDraw, teamSummary } = resolveRoomWinners(
               finalPlayers,
@@ -229,6 +231,9 @@ export async function GET(request: NextRequest, ctx: RouteContext<'/api/impacto-
       }),
       isHost,
       isStaff: actor.isStaff,
+      isPlayerInRoom: Boolean(meRowInRoom),
+      isStaffObserver: Boolean(actor.isStaff && !meRowInRoom && !isClassroomHost),
+      isStaffNoXp: Boolean(actor.isStaff),
       myPlayerId: actor.playerId,
       myProfileTelemetry,
       myActivePassives: passiveRuntime.activePassives,

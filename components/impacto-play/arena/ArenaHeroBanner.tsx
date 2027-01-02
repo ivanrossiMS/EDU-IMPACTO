@@ -61,7 +61,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
   const isGuardian = Boolean(me?.actor?.isGuardianReadOnly)
   const isStaff = Boolean(me?.actor?.isStaff)
   const canHostClassroom = Boolean(me?.actor?.canHostClassroom)
-  const profile = isStaff ? null : me?.profile
+  const profile = me?.profile
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const order: ArenaTab[] = ['abertas', 'historico']
@@ -213,7 +213,7 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
                 </h1>
                 <p className="text-[11px] sm:text-sm text-slate-300 mt-0.5 sm:mt-1 max-w-2xl leading-snug sm:leading-relaxed line-clamp-2 sm:line-clamp-none">
                   {isStaff
-                    ? 'Entre em uma sala via PIN ou acompanhe as salas abertas na escola em tempo real.'
+                    ? 'Crie ou entre em salas 1v1 e 2v2 no Modo Colaborador (moedas sem XP e fora do ranking), ou entre via PIN para projetar/acompanhar.'
                     : 'Participe das batalhas em tempo real da escola! Entre na Arena Kahoot da turma com PIN ou desafie colegas em salas 1v1 e 2v2 com poderes táticos.'}
                 </p>
               </div>
@@ -248,9 +248,8 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
             </div>
           </div>
 
-          {/* Right: Player Badge + Action Command Panel (hidden for staff view) */}
-          {!isStaff && (
-            <div className="hidden md:block w-full xl:w-[350px] shrink-0 rounded-3xl bg-slate-950/75 border border-violet-400/35 p-4 sm:p-5 space-y-4 shadow-[0_14px_40px_-16px_rgba(139,92,246,0.45)]">
+          {/* Right: Player Badge + Action Command Panel */}
+          <div className="hidden md:block w-full xl:w-[350px] shrink-0 rounded-3xl bg-slate-950/75 border border-violet-400/35 p-4 sm:p-5 space-y-4 shadow-[0_14px_40px_-16px_rgba(139,92,246,0.45)]">
               {profile ? (
                 <div className="flex items-center gap-3">
                   <AvatarComposer
@@ -264,16 +263,27 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-black text-white truncate">{profile.display_name}</div>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                      <TierBadge wins={me?.tierInfo?.totalWins ?? profile.duel_wins ?? 0} size="xs" />
-                      <span className="px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 text-[10px] font-black tabular-nums">
-                        Nív. {profile.level || 1}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-lg bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[10px] font-black inline-flex items-center gap-0.5 tabular-nums">
-                        <Flame size={10} className="text-orange-400" aria-hidden="true" />
-                        {profile.streak || 0}d
-                      </span>
-                    </div>
+                    {isStaff ? (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="px-2 py-0.5 rounded-lg bg-amber-500/18 border border-amber-400/35 text-amber-200 text-[10px] font-black">
+                          Colaborador • Sem XP
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-amber-500/12 border border-amber-400/25 text-amber-300 text-[10px] font-black tabular-nums">
+                          {Number(profile.coins || 0).toLocaleString('pt-BR')} 🪙
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <TierBadge wins={me?.tierInfo?.totalWins ?? profile.duel_wins ?? 0} size="xs" />
+                        <span className="px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 text-[10px] font-black tabular-nums">
+                          Nív. {profile.level || 1}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[10px] font-black inline-flex items-center gap-0.5 tabular-nums">
+                          <Flame size={10} className="text-orange-400" aria-hidden="true" />
+                          {profile.streak || 0}d
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -364,7 +374,6 @@ export const ArenaHeroBanner: React.FC<ArenaHeroBannerProps> = ({
                 </button>
               )}
             </div>
-          )}
         </div>
       </div>
     </header>

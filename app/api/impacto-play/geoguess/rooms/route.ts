@@ -9,13 +9,13 @@ import {
   listVisibleGeoRooms,
   loadActiveGeoRoomsSnapshot,
   loadGeoCosmeticsSafe,
+  prewarmInitialRoundResources,
   reconcileAndLoadPlayerGeoRooms,
   resolveRoomDestination,
   sanitizeRoomForClient,
 } from '@/lib/impacto-play/geoguess/storageServer'
 import { warmGeoMediaTiles } from '@/lib/impacto-play/geoguess/mediaProxyCache'
 import { GEOGUESS_MODES, type GeoEventId, type GeoModeId, type GeoPowerId } from '@/lib/impacto-play/geoguess/types'
-import { normalizeGeoDifficulty } from '@/lib/impacto-play/geoguess/difficultyEngine'
 import { notifyGeoDuelCreated } from '@/lib/impacto-play/pushEngine'
 
 export const dynamic = 'force-dynamic'
@@ -41,9 +41,7 @@ export async function GET(request: Request) {
     const prefetchedActiveRooms = await loadActiveGeoRoomsSnapshot(sb)
     const [rooms, playerRoomsState] = await Promise.all([
       listVisibleGeoRooms(sb, actor, { prefetchedActiveRooms }),
-      !actor.isStaff
-        ? reconcileAndLoadPlayerGeoRooms(sb, actor.playerId, { prefetchedActiveRooms })
-        : Promise.resolve({ pendingMatches: [], recentSettledMatches: [] }),
+      reconcileAndLoadPlayerGeoRooms(sb, actor.playerId, { prefetchedActiveRooms }),
     ])
     return NextResponse.json({
       rooms,
@@ -68,7 +66,7 @@ export async function POST(request: Request) {
     const sb = getAdminClient()
     const [cfg, profile] = await Promise.all([
       getImpactoPlayConfig(),
-      !actor.isStaff ? ensurePlayProfile(actor) : Promise.resolve(null),
+      ensurePlayProfile(actor),
     ])
 
     if (!actor.isStaff && !cfg.rules.geoguessEnabled) {
@@ -171,18 +169,15 @@ export async function POST(request: Request) {
       invitedPlayerName = String(oppRow.nome || body?.invitedPlayerName || 'Desafiado').trim()
     }
 
-    const difficulty = modeDef.requiredDifficulty
-      ? modeDef.requiredDifficulty
-      : normalizeGeoDifficulty(body?.difficulty, studentSegment === 'ef1' ? 'easy' : 'medium')
-
+    const playAsSpectator = Boolean(actor.isStaff && isMultiplayerRoom && body?.playAsSpectator === true)
     const room = await createGeoRoom({
       sb,
       host: {
         playerId: actor.playerId,
         displayName: actor.displayName,
         role: actor.isStaff ? (actor.actorRole === 'admin' ? 'admin' : 'teacher') : 'student',
-        turma: actor.turma,
-        serie: actor.serie,
+        turma: actor.isStaff ? '' : actor.turma,
+        serie: actor.isStaff ? '' : actor.serie,
         avatarUrl: profile?.selected_avatar_url || '/play/avatars/default-impacto.png',
         geoCosmetics: cosRes?.cosmetics,
       },
@@ -201,7 +196,6 @@ export async function POST(request: Request) {
       allowBots: false,
       botCount: 0,
       botDifficulty: body?.botDifficulty || 'medium',
-      difficulty,
       allowedContinents: Array.isArray(body?.allowedContinents) ? body.allowedContinents : undefined,
       selectedDestinationIds:
         actor.isStaff && Array.isArray(body?.selectedDestinationIds)
@@ -218,8 +212,9 @@ export async function POST(request: Request) {
       schoolAllowedEvents: cfg.rules.geoguessEventsEnabled ? schoolAllowedEvents : [],
       eventEffects: cfg.rules.geoguessEventEffects,
       teacherThemeLabel: actor.isStaff ? body?.teacherThemeLabel || null : null,
-      autoStart: !isMultiplayerRoom && !actor.isStaff,
+      autoStart: !isMultiplayerRoom,
       isLobbyRoom: isMultiplayerRoom,
+      hostParticipates: !playAsSpectator,
       useInfiniteEngine: Boolean(body?.useInfiniteEngine) && cfg.rules.geoguessInfiniteModeEnabled !== false,
       allowStreetWalk: body?.allowStreetWalk !== false,
       geoScope: body?.geoScope || null,
@@ -245,6 +240,7 @@ export async function POST(request: Request) {
       void resolveRoomDestination(sb, room, r0Meta.destinationId)
         .then(d => warmGeoMediaTiles(d, 4))
         .catch(() => undefined)
+      void prewarmInitialRoundResources(sb, room)
     }
 
     const sessionToken = createGeoSessionToken(actor.playerId, room.id)

@@ -85,6 +85,8 @@ export interface GeoPassportHeroCardProps {
   headerAction?: React.ReactNode
   readOnlyFamily?: boolean
   studentFirstName?: string
+  isStaffMode?: boolean
+  coins?: number
 }
 
 interface GeoPassportPanelProps {
@@ -309,6 +311,8 @@ export const GeoPassportHeroCard: React.FC<GeoPassportHeroCardProps> = ({
   headerAction,
   readOnlyFamily = false,
   studentFirstName,
+  isStaffMode = false,
+  coins = 0,
 }) => {
   const studentLabel = studentFirstName?.trim() || playerName.split(' ')[0] || 'o estudante'
   const reducedMotion = useReducedMotion()
@@ -564,7 +568,23 @@ export const GeoPassportHeroCard: React.FC<GeoPassportHeroCardProps> = ({
             </div>
           </div>
 
-          {/* Geo XP Holographic Vault */}
+          {/* Geo XP Holographic Vault OR Collaborator Coin Vault */}
+          {isStaffMode ? (
+            <div
+              className={`play-power-sheen shrink-0 rounded-2xl border bg-gradient-to-br px-5 py-3.5 lg:min-w-[235px] ${theme.xpGlow}`}
+            >
+              <div className="flex items-center justify-between lg:justify-end gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-amber-200">
+                <Sparkles size={12} className="text-amber-300" aria-hidden="true" />
+                <span>Modo Colaborador</span>
+              </div>
+              <div className="mt-1 text-2xl sm:text-3xl font-black bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-400 bg-clip-text text-transparent lg:text-right leading-none py-0.5 tabular-nums">
+                🪙 {Number(coins || 0).toLocaleString('pt-BR')}
+              </div>
+              <div className="mt-1.5 text-[11px] font-bold text-slate-300 lg:text-right">
+                Moedas p/ personalização • <span className="text-amber-200">Sem XP / Ranking</span>
+              </div>
+            </div>
+          ) : (
           <div
             className={`play-power-sheen shrink-0 rounded-2xl border bg-gradient-to-br px-5 py-3.5 lg:min-w-[235px] ${theme.xpGlow}`}
           >
@@ -602,9 +622,11 @@ export const GeoPassportHeroCard: React.FC<GeoPassportHeroCardProps> = ({
               )}
             </div>
           </div>
+          )}
         </div>
 
         {/* Band 3: Rank Journey Progress Track */}
+        {!isStaffMode && (
         <div className="space-y-2 rounded-2xl bg-black/25 border border-white/[0.08] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
             <span className="text-slate-200 flex items-center gap-1.5">
@@ -641,6 +663,7 @@ export const GeoPassportHeroCard: React.FC<GeoPassportHeroCardProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Band 4: Compact Quiet-Luxury KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">

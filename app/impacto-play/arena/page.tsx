@@ -186,7 +186,7 @@ function ArenaLobbyInner() {
     }
   }
 
-  const handleJoinRoom = async (roomId: string) => {
+  const handleJoinRoom = async (roomId: string, opts?: { asSpectator?: boolean }) => {
     if ((me?.actor as any)?.isMirrorSession) {
       toast.info('Modo Espelhar (somente leitura): não é possível entrar em salas pela conta do aluno.')
       return
@@ -197,7 +197,7 @@ function ArenaLobbyInner() {
       const res = await apiFetch('/api/impacto-play/rooms/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId }),
+        body: JSON.stringify({ roomId, asSpectator: Boolean(opts?.asSpectator) }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Não foi possível entrar')
@@ -358,7 +358,7 @@ function ArenaLobbyInner() {
 
   return (
     <div className="space-y-6">
-      {!me?.actor?.isStaff && !isGuardianReadOnly && (
+      {!isGuardianReadOnly && (
         <div className="flex items-center justify-between gap-3">
           <Link
             href={withPlayContext('/impacto-play/quiz', alunoId)}
@@ -559,26 +559,13 @@ function ArenaLobbyInner() {
                         </h3>
                         <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto leading-relaxed">
                           {isStaff
-                            ? 'Nenhuma sala pública aberta neste instante. Digite um PIN acima para acompanhar uma partida ou consulte o Histórico das Salas.'
+                            ? 'Nenhuma sala pública aberta neste instante. Crie uma sala 1v1/2v2 (moedas sem XP e fora do ranking), entre via PIN ou consulte o Histórico.'
                             : 'Nenhuma sala pública aberta neste instante. Escolha um formato rápido abaixo para abrir sua sala em segundos ou pratique no Treino Solo.'}
                         </p>
                       </div>
                     </div>
 
-                    {isStaff ? (
-                      <div className="flex flex-wrap items-center justify-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playSfx.click()
-                            setArenaTab('historico')
-                          }}
-                          className="px-5 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-black inline-flex items-center gap-2 cursor-pointer"
-                        >
-                          <History size={15} aria-hidden="true" /> Consultar Histórico das Salas
-                        </button>
-                      </div>
-                    ) : !isGuardianReadOnly ? (
+                    {!isGuardianReadOnly ? (
                       <>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
                           {quickPresets.map(preset => (
@@ -632,6 +619,18 @@ function ArenaLobbyInner() {
                           >
                             <Zap size={14} className="text-cyan-300" aria-hidden="true" /> Ir para Treino Solo
                           </Link>
+                          {isStaff && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSfx.click()
+                                setArenaTab('historico')
+                              }}
+                              className="px-5 py-2.5 rounded-2xl bg-cyan-600/85 hover:bg-cyan-500 text-white text-xs font-black inline-flex items-center gap-2 cursor-pointer"
+                            >
+                              <History size={15} aria-hidden="true" /> Histórico das Salas
+                            </button>
+                          )}
                         </div>
                       </>
                     ) : (
@@ -683,6 +682,7 @@ function ArenaLobbyInner() {
                       confirmCancelId={confirmCancelId}
                       cancellingId={cancellingId}
                       onJoinRoom={handleJoinRoom}
+                      onSpectateRoom={roomId => void handleJoinRoom(roomId, { asSpectator: true })}
                       onRequestCancel={setConfirmCancelId}
                       onConfirmCancel={handleCancelLobbyRoom}
                     />

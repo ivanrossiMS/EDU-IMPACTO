@@ -67,18 +67,43 @@ export const PlaySidebarHud: React.FC<PlaySidebarHudProps> = ({
 }) => {
   if (isStaff) {
     const openRoomsCount = telemetry?.openRoomsCount ?? 0
+    const staffProfile = telemetry?.profile
+    const staffCoins = Number(staffProfile?.coins ?? 0)
     if (collapsed) {
       return (
         <div
           className="mx-auto flex flex-col items-center gap-1.5 py-2"
-          title={openRoomsCount > 0 ? `${openRoomsCount} sala(s) ao vivo` : 'Radar Docente ativo'}
+          title={`${displayNameFallback} • ${staffCoins.toLocaleString('pt-BR')} moedas${openRoomsCount > 0 ? ` • ${openRoomsCount} sala(s) ao vivo` : ''}`}
         >
-          <div className="relative w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500/25 to-violet-600/25 border border-indigo-400/35 flex items-center justify-center shadow-lg shadow-indigo-950/50">
-            <ShieldCheck size={20} className="text-indigo-200" aria-hidden="true" />
+          <Link
+            href="/impacto-play/avatar"
+            onClick={() => {
+              playSfx.click()
+              onNavigate?.()
+            }}
+            className="relative group focus-visible:outline-2 focus-visible:outline-indigo-300 rounded-2xl"
+          >
+            {staffProfile ? (
+              <div className="p-0.5 rounded-2xl border border-indigo-400/35 bg-indigo-500/15 shadow-lg shadow-indigo-950/50 transition-transform duration-200 group-hover:scale-105">
+                <AvatarComposer
+                  avatarUrl={staffProfile.selected_avatar_url}
+                  backgroundUrl={staffProfile.selected_background_url}
+                  borderUrl={staffProfile.selected_border_url}
+                  stickerUrls={staffProfile.equipped_sticker_urls || []}
+                  passivePowerIds={staffProfile.equipped_passive_powers || []}
+                  size="xs"
+                  animate={false}
+                />
+              </div>
+            ) : (
+              <div className="relative w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500/25 to-violet-600/25 border border-indigo-400/35 flex items-center justify-center shadow-lg shadow-indigo-950/50">
+                <ShieldCheck size={20} className="text-indigo-200" aria-hidden="true" />
+              </div>
+            )}
             {openRoomsCount > 0 && (
               <span className="play-arena-beacon absolute -top-1 -right-1 w-3 h-3 rounded-full bg-rose-500 text-rose-500 ring-2 ring-[#070b1a]" />
             )}
-          </div>
+          </Link>
           {openRoomsCount > 0 && (
             <span className="text-[10px] font-black text-rose-300 tabular-nums">{openRoomsCount} LIVE</span>
           )}
@@ -87,17 +112,43 @@ export const PlaySidebarHud: React.FC<PlaySidebarHudProps> = ({
     }
 
     return (
-      <div className="rounded-2xl border border-indigo-400/25 bg-gradient-to-br from-indigo-500/14 via-slate-900/80 to-violet-600/10 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+      <div className="rounded-2xl border border-indigo-400/25 bg-gradient-to-br from-indigo-500/14 via-slate-900/80 to-violet-600/10 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500/30 to-violet-500/25 border border-indigo-300/35 flex items-center justify-center shrink-0">
-              <ShieldCheck size={17} className="text-indigo-200" aria-hidden="true" />
-            </div>
+            <Link
+              href="/impacto-play/avatar"
+              onClick={() => {
+                playSfx.click()
+                onNavigate?.()
+              }}
+              aria-label="Personalizar Capivara e Loja"
+              className="relative shrink-0 group focus-visible:outline-2 focus-visible:outline-indigo-300 rounded-xl"
+            >
+              {staffProfile ? (
+                <div className="rounded-xl p-0.5 border border-indigo-300/35 bg-indigo-500/20 transition-transform duration-200 group-hover:scale-105">
+                  <AvatarComposer
+                    avatarUrl={staffProfile.selected_avatar_url}
+                    backgroundUrl={staffProfile.selected_background_url}
+                    borderUrl={staffProfile.selected_border_url}
+                    stickerUrls={staffProfile.equipped_sticker_urls || []}
+                    passivePowerIds={staffProfile.equipped_passive_powers || []}
+                    size="xs"
+                    animate={false}
+                  />
+                </div>
+              ) : (
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500/30 to-violet-500/25 border border-indigo-300/35 flex items-center justify-center shrink-0">
+                  <ShieldCheck size={17} className="text-indigo-200" aria-hidden="true" />
+                </div>
+              )}
+            </Link>
             <div className="min-w-0">
               <div className="text-[10px] font-black uppercase tracking-wider text-indigo-300">
                 {isAdmin ? 'Comando Admin' : 'Comando Docente'}
               </div>
-              <div className="text-xs font-extrabold text-white truncate">{displayNameFallback}</div>
+              <div className="text-xs font-extrabold text-white truncate">
+                {staffProfile?.display_name || displayNameFallback}
+              </div>
             </div>
           </div>
 
@@ -117,6 +168,16 @@ export const PlaySidebarHud: React.FC<PlaySidebarHudProps> = ({
             <Radio size={11} className={openRoomsCount > 0 ? 'text-rose-400' : 'text-slate-400'} aria-hidden="true" />
             <span className="tabular-nums">{openRoomsCount > 0 ? `${openRoomsCount} Ao Vivo` : 'Radar'}</span>
           </Link>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/55 border border-white/10 px-2.5 py-1.5">
+          <span className="inline-flex items-center gap-1 text-[11px] font-black text-amber-200 tabular-nums">
+            <Coins size={12} className="text-amber-300 shrink-0" aria-hidden="true" />
+            <span>{staffCoins.toLocaleString('pt-BR')}</span>
+          </span>
+          <span className="text-[10px] font-bold text-slate-400 truncate">
+            Sem XP • Fora do Ranking
+          </span>
         </div>
       </div>
     )

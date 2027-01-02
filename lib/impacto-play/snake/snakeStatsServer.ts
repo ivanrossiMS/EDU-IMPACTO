@@ -350,9 +350,21 @@ export async function recordSnakeMatchOutcome(params: {
   avatarCompose?: Record<string, any> | null
   cosmetics?: SnakeCosmeticsSelection
   sessionVerified: boolean
+  isStaffPlayer?: boolean
 }) {
   const sb = getAdminClient()
-  const cfg = await getImpactoPlayConfig({ bypassCache: true })
+  const [cfg, profRoleRes] = await Promise.all([
+    getImpactoPlayConfig({ bypassCache: true }),
+    sb
+      .from('play_profiles')
+      .select('role')
+      .eq('player_id', params.playerId)
+      .maybeSingle()
+      .then((r: any) => r?.data || null, () => null),
+  ])
+  const effectiveIsStaff = Boolean(
+    params.isStaffPlayer || (profRoleRes && profRoleRes.role !== 'student')
+  )
   const { playerId, summary } = params
 
   // Anti-cheat & minimum valid match validation
@@ -435,7 +447,7 @@ export async function recordSnakeMatchOutcome(params: {
         )
 
   const snakeMult = getEffectiveRewardMultipliers(cfg, 'snake')
-  const xpAwarded = applyRewardMultiplier(rawXp, snakeMult.xpMultiplier)
+  const xpAwarded = effectiveIsStaff ? 0 : applyRewardMultiplier(rawXp, snakeMult.xpMultiplier)
   const coinsAwarded = applyRewardMultiplier(rawCoins, snakeMult.coinsMultiplier)
 
   // 1. Insert match record (graceful fallback if SQL migration hasn't run yet)
@@ -565,11 +577,14 @@ export async function recordSnakeMatchOutcome(params: {
     updated_at: new Date().toISOString(),
   }
 
-  const { error: statsUpsertErr } = await sb
-    .from('play_player_game_stats')
-    .upsert(nextStats, { onConflict: 'player_id,game_id' })
+  const statsUpsertRes = effectiveIsStaff
+    ? { error: null }
+    : await sb
+        .from('play_player_game_stats')
+        .upsert(nextStats, { onConflict: 'player_id,game_id' })
+  const statsUpsertErr = statsUpsertRes?.error || null
 
-  if (matchInsertErr || statsUpsertErr) {
+  if (!effectiveIsStaff && (matchInsertErr || statsUpsertErr)) {
     try {
       const { data: existingCfg } = await sb
         .from('configuracoes')
@@ -602,94 +617,96 @@ export async function recordSnakeMatchOutcome(params: {
     }
   }
 
-  // 3. Increment Snake-specific & Cross-game missions cleanly (restricted to active rotated missions)
-  const missionsCatalog = await getCachedMissionsCatalog(sb)
-  const rotatedMissionIds = getActiveMissionIdSetForPeriod(missionsCatalog || [])
-  const isSnakePodium =
-    !summary.earlyExit && countsAsCompletedMatch && (effectiveIsWinner || Number(summary.finalRank || 99) <= 3)
-  const isSnakeUndefeatedWin =
-    effectiveIsWinner && countsAsCompletedMatch && safeDeaths === 0
-  const snakeCriteriaIncrements: Record<string, number> = {
-    snake_match_completed: countsAsCompletedMatch ? 1 : 0,
-    snake_win: effectiveIsWinner ? 1 : 0,
-    snake_podium: isSnakePodium ? 1 : 0,
-    snake_undefeated_win: isSnakeUndefeatedWin ? 1 : 0,
-    snake_elimination: safeElims,
-    snake_gems_eaten: safeGems,
-    snake_powers_used: safePowers,
-    snake_mega_cores: safeMega,
-    snake_max_mass: countsAsActivity ? safeMass : 0,
-    snake_survivor_win: effectiveIsWinner && summary.mode === 'sobrevivencia' ? 1 : 0,
-    snake_regicide: safeRegicides,
-    snake_mystery_boxes: safeMysteryBoxes,
-    snake_butterflies: safeButterflies,
-    snake_chambers_opened: safeChambers,
-  }
-
-  const matchingMissions = (missionsCatalog || []).filter(
-    (m: any) =>
-      m.is_active !== false &&
-      rotatedMissionIds.has(m.id) &&
-      snakeCriteriaIncrements[m.criteria] > 0
-  )
-  if (matchingMissions.length > 0) {
-    const { data: existingRows } = await sb
-      .from('play_student_missions')
-      .select('*')
-      .eq('player_id', playerId)
-      .in(
-        'mission_id',
-        matchingMissions.map((m: any) => m.id)
-      )
-
-    const byKey = new Map<string, any>()
-    for (const r of existingRows || []) {
-      byKey.set(`${r.mission_id}:${r.period_key}`, r)
+  // 3. Increment Snake-specific & Cross-game missions cleanly (skipped completely in collaborator mode)
+  if (!effectiveIsStaff) {
+    const missionsCatalog = await getCachedMissionsCatalog(sb)
+    const rotatedMissionIds = getActiveMissionIdSetForPeriod(missionsCatalog || [])
+    const isSnakePodium =
+      !summary.earlyExit && countsAsCompletedMatch && (effectiveIsWinner || Number(summary.finalRank || 99) <= 3)
+    const isSnakeUndefeatedWin =
+      effectiveIsWinner && countsAsCompletedMatch && safeDeaths === 0
+    const snakeCriteriaIncrements: Record<string, number> = {
+      snake_match_completed: countsAsCompletedMatch ? 1 : 0,
+      snake_win: effectiveIsWinner ? 1 : 0,
+      snake_podium: isSnakePodium ? 1 : 0,
+      snake_undefeated_win: isSnakeUndefeatedWin ? 1 : 0,
+      snake_elimination: safeElims,
+      snake_gems_eaten: safeGems,
+      snake_powers_used: safePowers,
+      snake_mega_cores: safeMega,
+      snake_max_mass: countsAsActivity ? safeMass : 0,
+      snake_survivor_win: effectiveIsWinner && summary.mode === 'sobrevivencia' ? 1 : 0,
+      snake_regicide: safeRegicides,
+      snake_mystery_boxes: safeMysteryBoxes,
+      snake_butterflies: safeButterflies,
+      snake_chambers_opened: safeChambers,
     }
 
-    const nowIso = new Date().toISOString()
-    const upserts: Array<{
-      player_id: string
-      mission_id: string
-      period_key: string
-      current_count: number
-      completed_at: string | null
-    }> = []
-
-    for (const m of matchingMissions) {
-      const pKey = getPeriodKey(m.type)
-      const prevRow = byKey.get(`${m.id}:${pKey}`)
-      if (prevRow?.claimed_at) continue
-      const target = Math.max(1, Number(m.target_count || 1))
-      if (prevRow?.completed_at && Number(prevRow.current_count || 0) >= target) continue
-      const inc = snakeCriteriaIncrements[m.criteria] || 0
-      const nextCount =
-        m.criteria === 'snake_max_mass'
-          ? Math.max(Number(prevRow?.current_count || 0), inc)
-          : Number(prevRow?.current_count || 0) + inc
-      upserts.push({
-        player_id: playerId,
-        mission_id: m.id,
-        period_key: pKey,
-        current_count: nextCount,
-        completed_at: nextCount >= target ? nowIso : null,
-      })
-    }
-
-    if (upserts.length > 0) {
-      await sb
+    const matchingMissions = (missionsCatalog || []).filter(
+      (m: any) =>
+        m.is_active !== false &&
+        rotatedMissionIds.has(m.id) &&
+        snakeCriteriaIncrements[m.criteria] > 0
+    )
+    if (matchingMissions.length > 0) {
+      const { data: existingRows } = await sb
         .from('play_student_missions')
-        .upsert(upserts, { onConflict: 'player_id,mission_id,period_key' })
-        .then(() => undefined, () => undefined)
+        .select('*')
+        .eq('player_id', playerId)
+        .in(
+          'mission_id',
+          matchingMissions.map((m: any) => m.id)
+        )
+
+      const byKey = new Map<string, any>()
+      for (const r of existingRows || []) {
+        byKey.set(`${r.mission_id}:${r.period_key}`, r)
+      }
+
+      const nowIso = new Date().toISOString()
+      const upserts: Array<{
+        player_id: string
+        mission_id: string
+        period_key: string
+        current_count: number
+        completed_at: string | null
+      }> = []
+
+      for (const m of matchingMissions) {
+        const pKey = getPeriodKey(m.type)
+        const prevRow = byKey.get(`${m.id}:${pKey}`)
+        if (prevRow?.claimed_at) continue
+        const target = Math.max(1, Number(m.target_count || 1))
+        if (prevRow?.completed_at && Number(prevRow.current_count || 0) >= target) continue
+        const inc = snakeCriteriaIncrements[m.criteria] || 0
+        const nextCount =
+          m.criteria === 'snake_max_mass'
+            ? Math.max(Number(prevRow?.current_count || 0), inc)
+            : Number(prevRow?.current_count || 0) + inc
+        upserts.push({
+          player_id: playerId,
+          mission_id: m.id,
+          period_key: pKey,
+          current_count: nextCount,
+          completed_at: nextCount >= target ? nowIso : null,
+        })
+      }
+
+      if (upserts.length > 0) {
+        await sb
+          .from('play_student_missions')
+          .upsert(upserts, { onConflict: 'player_id,mission_id,period_key' })
+          .then(() => undefined, () => undefined)
+      }
     }
   }
 
   // 4. Award shared XP, Coins & Streak on play_profiles WITHOUT modifying Quiz duel_wins / duels_played!
-  // awardPlayProgress already evaluates all achievements (including Snake stats) once and returns newly unlocked trophies.
+  // For collaborator accounts (role !== 'student'), awardPlayProgress credits coins ONLY (0 XP / 0 streak / 0 achievements).
   const progressRes = await awardPlayProgress(playerId, {
-    xpToAdd: xpAwarded,
+    xpToAdd: effectiveIsStaff ? 0 : xpAwarded,
     coinsToAdd: coinsAwarded,
-    applyStreakBonus: true,
+    applyStreakBonus: !effectiveIsStaff,
   })
 
   // Server-authoritative Reward Crate eligibility & tier calibration for Snake match end:
@@ -807,12 +824,13 @@ export async function recordSnakeMatchOutcome(params: {
   return {
     xpAwarded,
     coinsAwarded,
+    isStaffNoXp: effectiveIsStaff,
     profile: progressRes?.profile || null,
-    leveledUp: Boolean(progressRes?.leveledUp),
-    oldLevel: progressRes?.oldLevel || 1,
-    newLevel: progressRes?.newLevel || 1,
-    newlyUnlockedAchievements: progressRes?.newlyUnlockedAchievements || [],
-    newlyUnlockedAchievementDetails: progressRes?.newlyUnlockedAchievementDetails || [],
+    leveledUp: effectiveIsStaff ? false : Boolean(progressRes?.leveledUp),
+    oldLevel: effectiveIsStaff ? 1 : progressRes?.oldLevel || 1,
+    newLevel: effectiveIsStaff ? 1 : progressRes?.newLevel || 1,
+    newlyUnlockedAchievements: effectiveIsStaff ? [] : progressRes?.newlyUnlockedAchievements || [],
+    newlyUnlockedAchievementDetails: effectiveIsStaff ? [] : progressRes?.newlyUnlockedAchievementDetails || [],
     snakeStats: nextStats,
     isWinner: effectiveIsWinner,
     crateEligible,

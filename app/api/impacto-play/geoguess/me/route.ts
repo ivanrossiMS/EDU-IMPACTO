@@ -31,7 +31,7 @@ export async function GET(request: Request) {
   try {
     const sb = getAdminClient()
     const cfgPromise = getImpactoPlayConfig()
-    const profilePromise = !actor.isStaff ? ensurePlayProfile(actor) : Promise.resolve(null)
+    const profilePromise = ensurePlayProfile(actor)
     const activeRoomsPromise = loadActiveGeoRoomsSnapshot(sb)
 
     const [
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
       destinations,
       openRooms,
       tournaments,
-      passport,
+      passportRaw,
       stats,
       cosmeticsRes,
       infiniteEngine,
@@ -49,24 +49,21 @@ export async function GET(request: Request) {
     ] = await Promise.all([
       cfgPromise,
       profilePromise,
-      !actor.isStaff
-        ? activeRoomsPromise.then(active =>
-            reconcileAndLoadPlayerGeoRooms(sb, actor.playerId, { prefetchedActiveRooms: active })
-          )
-        : Promise.resolve({ pendingMatches: [], recentSettledMatches: [] }),
+      activeRoomsPromise.then(active =>
+        reconcileAndLoadPlayerGeoRooms(sb, actor.playerId, { prefetchedActiveRooms: active })
+      ),
       loadAllGeoDestinations(sb),
       activeRoomsPromise.then(active =>
         listVisibleGeoRooms(sb, actor, { prefetchedActiveRooms: active })
       ),
       loadGeoTournaments(sb),
-      actor.isStaff ? Promise.resolve(createEmptyGeoPassport()) : loadGeoPassport(sb, actor.playerId),
+      loadGeoPassport(sb, actor.playerId),
       actor.isStaff ? Promise.resolve(createEmptyGeoStats()) : getPlayerGeoStats(sb, actor.playerId),
-      actor.isStaff
-        ? Promise.resolve({ cosmetics: null, unlockedCosmetics: [] as string[] })
-        : profilePromise.then(p => loadGeoCosmeticsSafe(sb, actor.playerId, p)),
+      profilePromise.then(p => loadGeoCosmeticsSafe(sb, actor.playerId, p)),
       cfgPromise.then(c => getGeoInfiniteProviderStatus(sb, c)),
-      actor.isStaff ? Promise.resolve([] as any[]) : loadGeoRecentMatchesSafe(sb, actor.playerId, 40),
+      loadGeoRecentMatchesSafe(sb, actor.playerId, 40),
     ])
+    const passport = actor.isStaff ? { ...passportRaw, geoXp: 0 } : passportRaw
 
     const approvedDests = destinations.filter(d => d.isActive !== false && (d.approvalStatus || 'approved') === 'approved')
     const continentProgress = approvedDests.reduce<Record<string, { total: number; discovered: number }>>((acc, d) => {

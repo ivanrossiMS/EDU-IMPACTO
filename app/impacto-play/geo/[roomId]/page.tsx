@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import {
   ArrowLeft,
   ArrowRight,
@@ -48,6 +48,10 @@ import {
 import { GeoMovementRuleNotice } from '@/components/impacto-play/geoguess/GeoMovementRuleNotice'
 import { GeoSpectatorDirectorBar } from '@/components/impacto-play/geoguess/GeoSpectatorDirectorBar'
 import {
+  GeoUrgentClockReplacement,
+  GeoUrgentCountdownOverlay,
+} from '@/components/impacto-play/geoguess/GeoUrgentCountdownOverlay'
+import {
   GeoEventAtmosphereLayer,
   GeoEventIntroSplash,
   GeoPowerActivationCinematic,
@@ -58,7 +62,8 @@ import type { GeoPerfect5kData } from '@/components/impacto-play/geoguess/GeoPer
 import type { GeoSurvivalEliminatedData } from '@/components/impacto-play/geoguess/GeoSurvivalEliminatedCinematic'
 import type { GeoSurvivalVictoryData } from '@/components/impacto-play/geoguess/GeoSurvivalVictoryCinematic'
 import { warmGeoMapResources } from '@/lib/impacto-play/geoguess/mapStyleCache'
-import { buildGeoPreloadUrl } from '@/lib/impacto-play/geoguess/mediaUrl'
+import { buildGeoPanoramaTileUrl, buildGeoPreloadUrl } from '@/lib/impacto-play/geoguess/mediaUrl'
+import { getInitialCenterTileCoords } from '@/lib/impacto-play/geoguess/panoTiling'
 
 const GeoPanorama360Stage = dynamic(
   () => import('@/components/impacto-play/geoguess/GeoPanorama360Stage').then(m => m.GeoPanorama360Stage),
@@ -119,7 +124,7 @@ import {
   type GeoSpectatorPovFrame,
   type GeoTeamPinProposal,
 } from '@/lib/impacto-play/geoguess/realtime'
-import { preloadGeoPanoramaBlob } from '@/lib/impacto-play/geoguess/clientMediaCache'
+import { preloadGeoPanoramaBlob, prewarmTileUrl } from '@/lib/impacto-play/geoguess/clientMediaCache'
 import {
   applyOptimisticGeoRoomExit,
   registerPendingGeoExit,
@@ -315,6 +320,7 @@ function clearActiveTakeoffMeta() {
 
 function GeoGuessArenaInner() {
   const params = useParams<{ roomId: string }>()
+  const searchParams = useSearchParams()
   const router = useRouter()
   const { withPlayContext } = usePlayContextParams()
   const roomId = decodeURIComponent(String(params?.roomId || ''))
@@ -351,16 +357,23 @@ function GeoGuessArenaInner() {
   const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(() =>
     Boolean(initialPreboot?.actor?.isGuardianReadOnly)
   )
-  const [isStaffSpectator, setIsStaffSpectator] = useState(() =>
+  const [isStaffActor, setIsStaffActor] = useState(() =>
     Boolean(initialPreboot?.actor?.isStaff)
   )
-  const [isSpectator, setIsSpectator] = useState(() =>
-    Boolean(initialPreboot?.actor?.isStaff || initialPreboot?.actor?.isGuardianReadOnly)
+  const [explicitSpectatorMode, setExplicitSpectatorMode] = useState(() =>
+    Boolean(searchParams?.get('spectate') === '1')
   )
   const [isMirrorSession, setIsMirrorSession] = useState(() =>
     Boolean(initialPreboot?.actor?.isMirrorSession)
   )
   const isReadOnlyViewer = isGuardianReadOnly || isMirrorSession
+  const isMeParticipantInRoom = Boolean(
+    room?.participants?.some((p: any) => !p.isBot && p.playerId === effectiveMyPlayerId)
+  )
+  const isStaffSpectator = Boolean(
+    isStaffActor && (explicitSpectatorMode || (room && !isMeParticipantInRoom))
+  )
+  const isSpectator = Boolean(isReadOnlyViewer || isStaffSpectator)
   const isEffectiveSpectatorRole = isStaffSpectator || isReadOnlyViewer
   const isCrateReadOnly = isEffectiveSpectatorRole
   const applyActorSummary = useCallback((actorLike: any) => {
@@ -369,19 +382,13 @@ function GeoGuessArenaInner() {
     if (pid) setMyPlayerId(pid)
     if (actorLike.displayName) setMyDisplayName(String(actorLike.displayName))
     if (typeof actorLike.isStaff === 'boolean') {
-      setIsStaffSpectator(actorLike.isStaff)
+      setIsStaffActor(actorLike.isStaff)
     }
     if (typeof actorLike.isGuardianReadOnly === 'boolean') {
       setIsGuardianReadOnly(actorLike.isGuardianReadOnly)
     }
     if (typeof actorLike.isMirrorSession === 'boolean') {
       setIsMirrorSession(actorLike.isMirrorSession)
-    }
-    if (
-      typeof actorLike.isStaff === 'boolean' ||
-      typeof actorLike.isGuardianReadOnly === 'boolean'
-    ) {
-      setIsSpectator(Boolean(actorLike.isStaff || actorLike.isGuardianReadOnly || actorLike.isMirrorSession))
     }
     return pid
   }, [])
@@ -1380,19 +1387,35 @@ function GeoGuessArenaInner() {
   const preloadMediaToken = useCallback(
     (
       token: string | null | undefined,
-      opts?: { isPanorama360?: boolean; isHistoricalMode?: boolean; hasHistoricalImage?: boolean; isMysteryZoom?: boolean; hasTileGrid?: boolean }
+      opts?: {
+        isPanorama360?: boolean
+        isHistoricalMode?: boolean
+        hasHistoricalImage?: boolean
+        isMysteryZoom?: boolean
+        tileGrid?: { cols: number; rows: number } | null
+        hasTileGrid?: boolean
+        qualityOverride?: GeoImageQuality
+      }
     ) => {
       if (!token) return
+      const grid = opts?.tileGrid || null
+      const effQuality = opts?.qualityOverride || imageQuality
       const { url, mode } = buildGeoPreloadUrl(token, {
         isPanorama360: Boolean(opts?.isPanorama360),
         isHistoricalMode: Boolean(opts?.isHistoricalMode),
         hasHistoricalImage: Boolean(opts?.hasHistoricalImage),
         isMysteryZoom: Boolean(opts?.isMysteryZoom),
-        imageQuality,
-        hasTileGrid: Boolean(opts?.hasTileGrid),
+        imageQuality: effQuality,
+        hasTileGrid: Boolean(opts?.hasTileGrid || grid),
       })
       if (mode === 'pano') {
         void preloadGeoPanoramaBlob(url)
+        if (grid && effQuality !== 'eco') {
+          const coords = getInitialCenterTileCoords(grid.cols, grid.rows, 6)
+          for (const { col, row } of coords) {
+            void prewarmTileUrl(buildGeoPanoramaTileUrl(token, col, row))
+          }
+        }
       } else {
         const img = new Image()
         img.src = url
@@ -1463,8 +1486,10 @@ function GeoGuessArenaInner() {
     if (!nextToken) return
     preloadMediaToken(nextToken, {
       isPanorama360: Boolean(room?.nextRoundIsPanorama360),
+      tileGrid: room?.nextRoundTileGrid || null,
+      hasTileGrid: Boolean(room?.nextRoundTileGrid),
     })
-  }, [room?.mode, room?.status, room?.nextRoundMediaToken, room?.nextRoundIsPanorama360, preloadMediaToken])
+  }, [room?.mode, room?.status, room?.nextRoundMediaToken, room?.nextRoundIsPanorama360, room?.nextRoundTileGrid, preloadMediaToken])
 
   useEffect(() => {
     setMusicMuted(isGeoMusicMuted())
@@ -2012,7 +2037,10 @@ function GeoGuessArenaInner() {
             apiFetch(withPlayContextRef.current('/api/impacto-play/geoguess/rooms/join'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ roomId }),
+              body: JSON.stringify({
+                roomId,
+                asSpectator: searchParams?.get('spectate') === '1',
+              }),
               signal: controller.signal,
             }),
           ])
@@ -2026,6 +2054,9 @@ function GeoGuessArenaInner() {
             pid = applyActorSummary(joinJson.actor) || pid
           } else if (meJson?.actor?.playerId) {
             pid = String(meJson.actor.playerId)
+          }
+          if (typeof joinJson?.isSpectator === 'boolean') {
+            setExplicitSpectatorMode(joinJson.isSpectator && Boolean(joinJson?.actor?.isStaff))
           }
           if (!joinRes.ok) throw new Error(joinJson.error || 'Sala não encontrada.')
           loadedRoom = joinJson.room
@@ -2119,28 +2150,16 @@ function GeoGuessArenaInner() {
               loadedRoom.myHasLeft))
         if (loadedRoom.status === 'playing' && loadedRoom.currentRoundClient && !skipTakeoffForWaiter) {
           if (loadedRoom.currentRoundClient.mediaToken) {
-            const preloadSlot =
-              loadedRoom.currentRoundClient.isHistoricalMode && loadedRoom.currentRoundClient.hasHistoricalImage
-                ? 'historical'
-                : 'primary'
             const effQuality = (preboot?.rules?.imageQuality as GeoImageQuality) || imageQuality
-            const { url: preloadUrl, mode: preloadMode } = buildGeoPreloadUrl(
-              loadedRoom.currentRoundClient.mediaToken,
-              {
-                isPanorama360: Boolean(loadedRoom.currentRoundClient.isPanorama360),
-                isHistoricalMode: Boolean(loadedRoom.currentRoundClient.isHistoricalMode),
-                hasHistoricalImage: Boolean(loadedRoom.currentRoundClient.hasHistoricalImage),
-                isMysteryZoom: Boolean(loadedRoom.currentRoundClient.isMysteryZoom),
-                imageQuality: effQuality,
-                hasTileGrid: Boolean(loadedRoom.currentRoundClient.tileGrid),
-              }
-            )
-            if (preloadMode === 'pano') {
-              void preloadGeoPanoramaBlob(preloadUrl)
-            } else {
-              const img = new Image()
-              img.src = preloadUrl
-            }
+            preloadMediaToken(loadedRoom.currentRoundClient.mediaToken, {
+              isPanorama360: Boolean(loadedRoom.currentRoundClient.isPanorama360),
+              isHistoricalMode: Boolean(loadedRoom.currentRoundClient.isHistoricalMode),
+              hasHistoricalImage: Boolean(loadedRoom.currentRoundClient.hasHistoricalImage),
+              isMysteryZoom: Boolean(loadedRoom.currentRoundClient.isMysteryZoom),
+              tileGrid: loadedRoom.currentRoundClient.tileGrid || null,
+              hasTileGrid: Boolean(loadedRoom.currentRoundClient.tileGrid),
+              qualityOverride: effQuality,
+            })
           }
           if (preboot?.room) {
             const isGlobalRace = loadedRoom.mode === 'corrida_global'
@@ -2941,6 +2960,7 @@ function GeoGuessArenaInner() {
               isHistoricalMode: Boolean(j.room.currentRoundClient.isHistoricalMode),
               hasHistoricalImage: Boolean(j.room.currentRoundClient.hasHistoricalImage),
               isMysteryZoom: Boolean(j.room.currentRoundClient.isMysteryZoom),
+              tileGrid: j.room.currentRoundClient.tileGrid || null,
               hasTileGrid: Boolean(j.room.currentRoundClient.tileGrid),
             })
           }
@@ -3727,6 +3747,7 @@ function GeoGuessArenaInner() {
                 nextRoundMediaToken: j.room.nextRoundMediaToken ?? prev.nextRoundMediaToken,
                 nextRoundIsPanorama360: j.room.nextRoundIsPanorama360 ?? prev.nextRoundIsPanorama360,
                 nextRoundHasHdImage: j.room.nextRoundHasHdImage ?? prev.nextRoundHasHdImage,
+                nextRoundTileGrid: j.room.nextRoundTileGrid ?? prev.nextRoundTileGrid,
                 humanCount: j.room.humanCount,
                 myRaceFinished: j.room.myRaceFinished ?? prev.myRaceFinished,
                 waitingForRaceFinishers:
@@ -4700,23 +4721,14 @@ function GeoGuessArenaInner() {
 
       // Non-blocking warm-up of next destination image while the stage & map mount
       if (nextRoundClient?.mediaToken) {
-        const { url: nextPreloadUrl, mode: nextPreloadMode } = buildGeoPreloadUrl(
-          nextRoundClient.mediaToken,
-          {
-            isPanorama360: Boolean(nextRoundClient.isPanorama360),
-            isHistoricalMode: Boolean(nextRoundClient.isHistoricalMode),
-            hasHistoricalImage: Boolean(nextRoundClient.hasHistoricalImage),
-            isMysteryZoom: Boolean(nextRoundClient.isMysteryZoom),
-            imageQuality,
-            hasTileGrid: Boolean(nextRoundClient.tileGrid),
-          }
-        )
-        if (nextPreloadMode === 'pano') {
-          void preloadGeoPanoramaBlob(nextPreloadUrl)
-        } else {
-          const img = new Image()
-          img.src = nextPreloadUrl
-        }
+        preloadMediaToken(nextRoundClient.mediaToken, {
+          isPanorama360: Boolean(nextRoundClient.isPanorama360),
+          isHistoricalMode: Boolean(nextRoundClient.isHistoricalMode),
+          hasHistoricalImage: Boolean(nextRoundClient.hasHistoricalImage),
+          isMysteryZoom: Boolean(nextRoundClient.isMysteryZoom),
+          tileGrid: nextRoundClient.tileGrid || null,
+          hasTileGrid: Boolean(nextRoundClient.tileGrid),
+        })
       }
 
       setMapReadyTimedOutRoundKey('')
@@ -5092,7 +5104,6 @@ function GeoGuessArenaInner() {
           geoScope: room.geoScope || null,
           roundCount: room.roundCount,
           roundDurationSec: room.baseRoundDurationSec || room.roundDurationSec,
-          ...(room.difficulty ? { difficulty: room.difficulty } : {}),
           powersEnabled: Boolean(room.powersEnabled),
           eventsEnabled: Boolean(room.eventsEnabled),
           allowedPowers: Array.isArray(room.allowedPowers) ? room.allowedPowers : undefined,
@@ -5557,6 +5568,35 @@ function GeoGuessArenaInner() {
       ? 'w-[640px] h-[430px] opacity-100'
       : 'w-[470px] h-[315px] opacity-100'
     : 'w-[300px] h-[196px] opacity-92'
+
+  const urgentCountdownState = (() => {
+    if (
+      room.status !== 'playing' ||
+      Boolean(reveal) ||
+      Boolean(raceReveal) ||
+      showTakeoff ||
+      isWaitingForFinalResults ||
+      !rc ||
+      isEffectiveSpectator ||
+      isPostGuessSpectating ||
+      waitingForOthers ||
+      hasLeftMatch ||
+      submitting
+    ) {
+      return { active: false, secondsLeft: 0 }
+    }
+    if (room.mode === 'corrida_global') {
+      const sec = raceRemainingSec ?? Number(room.raceTotalTimeSec || 180)
+      return {
+        active: isRacePlayable && !isRaceClockPausedForUi && sec > 0 && sec <= 10,
+        secondsLeft: sec,
+      }
+    }
+    return {
+      active: isRoundPlayable && remainingSec > 0 && remainingSec <= 10,
+      secondsLeft: remainingSec,
+    }
+  })()
 
   // =========================================================================
   // UNIFIED STAGE — Seamless full-screen overlays across Reveal -> Next Round
@@ -6027,6 +6067,7 @@ function GeoGuessArenaInner() {
           elapsedRatio={elapsedRatio}
           fragmentedInitialBlocks={room.eventEffects?.fragmentedInitialBlocks}
           imageQuality={imageQuality}
+          fitMode={rc.isMysteryZoom || rc.isHistoricalMode ? 'cover' : 'contain'}
           onZoomChange={setZoomScale}
           onToggleSecondary={handleToggleSecondaryImg}
           onReady={handleStageReady}
@@ -6058,6 +6099,12 @@ function GeoGuessArenaInner() {
         signalPulseNonce={signalPulseNonce}
       />
 
+      {/* Full-Screen 10s Urgent Red Countdown Overlay */}
+      <GeoUrgentCountdownOverlay
+        active={urgentCountdownState.active}
+        secondsLeft={urgentCountdownState.secondsLeft}
+      />
+
       {/* Centered Movement Rule Notice at Match Start */}
       <GeoMovementRuleNotice
         visible={moveRuleNoticeOpen}
@@ -6072,7 +6119,11 @@ function GeoGuessArenaInner() {
       {/* Mobile-only top status bar scrim (keeps clock/5G/battery crisp over bright sky panoramas) */}
       <div
         aria-hidden="true"
-        className="sm:hidden pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--geo-hud-top)+58px)] bg-gradient-to-b from-slate-950/75 via-slate-950/35 to-transparent"
+        className={`sm:hidden pointer-events-none absolute inset-x-0 top-0 z-10 h-[calc(var(--geo-hud-top)+58px)] bg-gradient-to-b ${
+          is360Stage
+            ? 'from-slate-950/75 via-slate-950/35 to-transparent'
+            : 'from-slate-950/35 via-slate-950/12 to-transparent'
+        }`}
       />
 
       {/* 2. TOP FLOATING HUD */}
@@ -6157,7 +6208,12 @@ function GeoGuessArenaInner() {
 
           {/* Top-Center: True-Centered Ultra-Modern Animated Chronometer Capsule */}
           <div className="pointer-events-auto relative z-10 justify-self-center flex flex-col items-center shrink-0">
-          {room.mode === 'corrida_global' ? (() => {
+          {urgentCountdownState.active ? (
+            <GeoUrgentClockReplacement
+              secondsLeft={urgentCountdownState.secondsLeft}
+              isRaceMode={room.mode === 'corrida_global'}
+            />
+          ) : room.mode === 'corrida_global' ? (() => {
             const raceSecVal = raceRemainingSec ?? Number(room.raceTotalTimeSec || 180)
             const racePct = Math.max(
               0,

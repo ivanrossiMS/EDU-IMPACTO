@@ -3,9 +3,10 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowLeft, Sparkles } from 'lucide-react'
+import { ArrowLeft, Coins, Sparkles, Swords, Tv, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api/apiClient'
+import { AvatarComposer } from '@/components/impacto-play/AvatarComposer'
 import { TiersAndLevelsModal } from '@/components/impacto-play/TiersAndLevelsModal'
 import { getTotalCompetitiveWins } from '@/lib/impacto-play/types'
 import { HubSkeleton } from '@/components/impacto-play/hub/HubSkeleton'
@@ -234,6 +235,7 @@ function ImpactoQuizPortalInner() {
 
   if (data.actor?.isStaff) {
     const isAdmin = data.actor?.actorRole === 'admin' || Boolean(data.playConfigSummary?.isAdmin)
+    const staffCoins = Number(data.profile?.coins || 0)
     return (
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -247,6 +249,75 @@ function ImpactoQuizPortalInner() {
             <Sparkles size={13} aria-hidden="true" /> IMPACTO - Quiz (Visão Docente)
           </span>
         </div>
+
+        {/* Barra de Jogo no Modo Colaborador */}
+        <section
+          aria-label="Jogar no Modo Colaborador"
+          className="play-card rounded-3xl p-4 sm:p-5 border border-amber-400/30 bg-gradient-to-r from-amber-500/10 via-slate-950/80 to-violet-500/12 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-3.5 min-w-0">
+            <Link href="/impacto-play/avatar" onClick={() => playSfx.click()} className="shrink-0">
+              <AvatarComposer
+                avatarUrl={data.profile?.selected_avatar_url}
+                backgroundUrl={data.profile?.selected_background_url}
+                borderUrl={data.profile?.selected_border_url}
+                stickerUrls={data.profile?.equipped_sticker_urls || []}
+                passivePowerIds={data.profile?.equipped_passive_powers || []}
+                size="sm"
+                animate={false}
+              />
+            </Link>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm sm:text-base font-black text-white">
+                  Jogar no Modo Colaborador
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-black text-amber-200 tabular-nums">
+                  <Coins size={11} className="text-amber-300" aria-hidden="true" />
+                  {staffCoins.toLocaleString('pt-BR')} moedas
+                </span>
+              </div>
+              <p className="text-xs text-slate-300">
+                Ganhe moedas jogando • Sem XP e fora do ranking
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/impacto-play/solo"
+              onClick={() => playSfx.click()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/40 px-3.5 py-2 text-xs font-black text-cyan-100 transition"
+            >
+              <Zap size={13} aria-hidden="true" />
+              <span>Treino Solo</span>
+            </Link>
+            <Link
+              href="/impacto-play/arena"
+              onClick={() => playSfx.click()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 px-3.5 py-2 text-xs font-black text-violet-100 transition"
+            >
+              <Tv size={13} aria-hidden="true" />
+              <span>Arena 1v1 / 2v2</span>
+            </Link>
+            <Link
+              href="/impacto-play/duelos"
+              onClick={() => playSfx.click()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-pink-500/18 hover:bg-pink-500/28 border border-pink-400/40 px-3.5 py-2 text-xs font-black text-pink-100 transition"
+            >
+              <Swords size={13} aria-hidden="true" />
+              <span>Duelos 1v1</span>
+            </Link>
+            <Link
+              href="/impacto-play/avatar"
+              onClick={() => playSfx.click()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/40 px-3.5 py-2 text-xs font-black text-amber-100 transition"
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span>Capivara &amp; Loja</span>
+            </Link>
+          </div>
+        </section>
 
         <TeacherDashboardHub
           actor={data.actor}

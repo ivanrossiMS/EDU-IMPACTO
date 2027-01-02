@@ -163,6 +163,7 @@ export interface DuelResultCinematicProps {
   secondaryScore?: number
   xpEarned?: number
   coinsEarned?: number
+  isStaffNoXp?: boolean
   accuracy?: number
   durationMs?: number
   continueLabel?: string
@@ -184,6 +185,7 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
   secondaryScore,
   xpEarned,
   coinsEarned,
+  isStaffNoXp = false,
   accuracy,
   continueLabel = 'Continuar',
   onDismiss,
@@ -435,10 +437,16 @@ export const DuelResultCinematic: React.FC<DuelResultCinematicProps> = ({
                   <Target size={13} /> Precisão: {accuracy}%
                 </span>
               )}
-              {typeof xpEarned === 'number' && xpEarned > 0 && (
-                <span className="px-3.5 py-1.5 rounded-xl bg-violet-500/25 border border-violet-400/50 text-xs font-black text-violet-100 inline-flex items-center gap-1.5">
-                  <Sparkles size={13} /> +<AnimatedNumber to={xpEarned} /> XP
+              {isStaffNoXp ? (
+                <span className="px-3.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/45 text-xs font-black text-amber-100 inline-flex items-center gap-1.5">
+                  <Sparkles size={13} className="text-amber-300" /> Modo Colaborador • Sem XP / Fora do Ranking
                 </span>
+              ) : (
+                typeof xpEarned === 'number' && xpEarned > 0 && (
+                  <span className="px-3.5 py-1.5 rounded-xl bg-violet-500/25 border border-violet-400/50 text-xs font-black text-violet-100 inline-flex items-center gap-1.5">
+                    <Sparkles size={13} /> +<AnimatedNumber to={xpEarned} /> XP
+                  </span>
+                )
               )}
               {typeof coinsEarned === 'number' && coinsEarned > 0 && (
                 <span className="px-3.5 py-1.5 rounded-xl bg-amber-500/25 border border-amber-400/50 text-xs font-black text-amber-100 inline-flex items-center gap-1.5">

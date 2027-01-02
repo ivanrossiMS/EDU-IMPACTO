@@ -187,15 +187,11 @@ export async function GET(request: Request) {
   const { actor, errorResponse } = await resolvePlayActor(request, requestedAlunoId)
   if (errorResponse || !actor) return errorResponse!
 
-  if (actor.isStaff) {
-    return NextResponse.json(
-      { error: 'Perfis docentes e administrativos não participam de duelos de jogadores.' },
-      { status: 403 }
-    )
-  }
-
   try {
     const sb = getAdminClient()
+    if (actor.isStaff && !actor.isGuardianReadOnly) {
+      await ensurePlayProfile(actor).catch(() => {})
+    }
 
     const duelsPromise = sb
       .from('play_duels')
@@ -277,6 +273,7 @@ export async function GET(request: Request) {
         myPlayerId: actor.playerId,
         isReadOnly: actor.isGuardianReadOnly,
         isMirrorSession: Boolean(actor.isMirrorSession),
+        isStaffNoXp: Boolean(actor.isStaff),
       })
     }
 
@@ -329,6 +326,7 @@ export async function GET(request: Request) {
       myPlayerId: actor.playerId,
       isReadOnly: actor.isGuardianReadOnly,
       isMirrorSession: Boolean(actor.isMirrorSession),
+      isStaffNoXp: Boolean(actor.isStaff),
     })
   } catch (err: any) {
     console.error('[impacto-play/duels GET]', err)
@@ -349,13 +347,6 @@ export async function POST(request: Request) {
 
   if (actor.isGuardianReadOnly) {
     return NextResponse.json({ error: 'Responsáveis não podem criar desafios.' }, { status: 403 })
-  }
-
-  if (actor.isStaff) {
-    return NextResponse.json(
-      { error: 'Perfis docentes e administrativos não participam de duelos de jogadores.' },
-      { status: 403 }
-    )
   }
 
   try {

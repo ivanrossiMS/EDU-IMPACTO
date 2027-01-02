@@ -77,7 +77,7 @@ import {
   createInitialTimeBombState,
   type TimeBombState,
 } from '@/lib/impacto-play/timeBomb'
-import { triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
+import { notifyPlayHudRefresh, triggerLevelUpCinematic } from '@/lib/impacto-play/hudEvents'
 import { playSfx } from '@/lib/impacto-play/soundEffects'
 
 type Phase = 'setup' | 'loading' | 'game' | 'result'
@@ -95,6 +95,7 @@ function SoloPlayPageInner() {
   const { alunoId: ctxAlunoId, mirrorResponsavelId, withPlayContext } = usePlayContextParams()
   const alunoId = searchParams?.get('alunoId') || ctxAlunoId || ''
   const [isGuardianReadOnly, setIsGuardianReadOnly] = useState(false)
+  const [isStaffActor, setIsStaffActor] = useState(false)
   const backUrl = withPlayContext(isGuardianReadOnly ? '/impacto-play' : '/impacto-play/quiz', alunoId)
 
   const [phase, setPhase] = useState<Phase>('setup')
@@ -230,6 +231,7 @@ function SoloPlayPageInner() {
   const [finalSummary, setFinalSummary] = useState<{
     xpEarned: number
     coinsEarned: number
+    isStaffNoXp?: boolean
     leveledUp?: boolean
     oldLevel?: number
     newLevel?: number
@@ -318,6 +320,7 @@ function SoloPlayPageInner() {
       if (json.profile) setProfile(json.profile)
       setIsGuardianReadOnly(Boolean(json.actor?.isGuardianReadOnly))
       setIsMirrorSession(Boolean(json.actor?.isMirrorSession))
+      setIsStaffActor(Boolean(json.actor?.isStaff))
       const cfgSum = json.playConfigSummary
       if (cfgSum) {
         const isStaffUser = Boolean(json.actor?.isStaff)
@@ -660,6 +663,7 @@ function SoloPlayPageInner() {
 
         if (json.rewardSummary) {
           setFinalSummary(json.rewardSummary)
+          notifyPlayHudRefresh()
         }
         if (json.pirateProgress?.unlocked) {
           showBanner(
@@ -1413,6 +1417,7 @@ function SoloPlayPageInner() {
     const accuracy = questions.length > 0 ? Math.round((totalCorrect / questions.length) * 100) : 0
     const wonSolo = isSoloCrateVictory(totalCorrect, questions.length)
     const canClaimSoloCrate = Boolean(duelId && finalSummary?.crateEligible)
+    const effectiveStaffNoXp = Boolean(finalSummary?.isStaffNoXp || isStaffActor)
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
         <DuelResultCinematic
@@ -1436,8 +1441,9 @@ function SoloPlayPageInner() {
           primaryCorrect={totalCorrect}
           totalQuestions={questions.length}
           accuracy={accuracy}
-          xpEarned={finalSummary?.xpEarned}
+          xpEarned={effectiveStaffNoXp ? 0 : finalSummary?.xpEarned}
           coinsEarned={finalSummary?.coinsEarned}
+          isStaffNoXp={effectiveStaffNoXp}
           onDismiss={() => {
             setShowSoloCinematic(false)
             const openSoloCrateIfPending = () => {
@@ -1448,6 +1454,7 @@ function SoloPlayPageInner() {
             }
             const showAchievementsOrCrate = () => {
               if (
+                !effectiveStaffNoXp &&
                 !achievementsShownRef.current &&
                 finalSummary?.newlyUnlockedAchievementDetails &&
                 finalSummary.newlyUnlockedAchievementDetails.length > 0
@@ -1458,7 +1465,7 @@ function SoloPlayPageInner() {
                 openSoloCrateIfPending()
               }
             }
-            if (finalSummary?.leveledUp && finalSummary.newLevel) {
+            if (!effectiveStaffNoXp && finalSummary?.leveledUp && finalSummary.newLevel) {
               triggerLevelUpCinematic({
                 playerId: profile?.player_id,
                 oldLevel: finalSummary.oldLevel ?? Math.max(1, finalSummary.newLevel - 1),
@@ -1617,12 +1624,23 @@ function SoloPlayPageInner() {
 
           {finalSummary && (
             <div className="rounded-2xl bg-gradient-to-r from-violet-500/20 via-indigo-500/15 to-amber-500/20 border border-violet-400/40 p-4 flex items-center justify-around">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 block">XP Ganho</span>
-                <span className="text-xl font-black text-cyan-300">
-                  +<AnimatedNumber to={finalSummary.xpEarned} /> XP
-                </span>
-              </div>
+              {effectiveStaffNoXp ? (
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block">
+                    Modo Colaborador
+                  </span>
+                  <span className="text-sm font-black text-slate-200">
+                    Sem XP • Fora do Ranking
+                  </span>
+                </div>
+              ) : (
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 block">XP Ganho</span>
+                  <span className="text-xl font-black text-cyan-300">
+                    +<AnimatedNumber to={finalSummary.xpEarned} /> XP
+                  </span>
+                </div>
+              )}
               <div className="h-8 w-px bg-white/10" />
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 block">Moedas</span>
@@ -1630,7 +1648,7 @@ function SoloPlayPageInner() {
                   +<AnimatedNumber to={finalSummary.coinsEarned} /> 🪙
                 </span>
               </div>
-              {finalSummary.leveledUp && finalSummary.newLevel && (
+              {!effectiveStaffNoXp && finalSummary.leveledUp && finalSummary.newLevel && (
                 <>
                   <div className="h-8 w-px bg-white/10" />
                   <button

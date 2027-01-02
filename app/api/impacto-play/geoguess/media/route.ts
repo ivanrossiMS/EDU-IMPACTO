@@ -43,6 +43,10 @@ const RESOLVED_MEDIA_CACHE_TTL_MS = 10 * 60_000
 const RESOLVED_MEDIA_CACHE_MAX = 600
 const gGeoResolvedMedia = globalThis as unknown as {
   __impactoGeoResolvedMediaCache?: Map<string, ResolvedMediaCacheEntry>
+  __impactoGeoResolvedMediaInflight?: Map<
+    string,
+    Promise<Omit<ResolvedMediaCacheEntry, 'expiresAt'> | null>
+  >
 }
 const gGeoLegacyUpgradeInflight = globalThis as unknown as {
   __impactoGeoLegacyTileUpgrades?: Set<string>
@@ -53,6 +57,16 @@ function getResolvedMediaCache(): Map<string, ResolvedMediaCacheEntry> {
     gGeoResolvedMedia.__impactoGeoResolvedMediaCache = new Map()
   }
   return gGeoResolvedMedia.__impactoGeoResolvedMediaCache
+}
+
+function getResolvedMediaInflight(): Map<
+  string,
+  Promise<Omit<ResolvedMediaCacheEntry, 'expiresAt'> | null>
+> {
+  if (!gGeoResolvedMedia.__impactoGeoResolvedMediaInflight) {
+    gGeoResolvedMedia.__impactoGeoResolvedMediaInflight = new Map()
+  }
+  return gGeoResolvedMedia.__impactoGeoResolvedMediaInflight
 }
 
 function getLegacyUpgradeInflight(): Set<string> {
@@ -184,7 +198,7 @@ export async function GET(request: Request) {
   const tileCol = hasTileRequest ? Number(rawTileCol) : -1
   const tileRow = hasTileRequest ? Number(rawTileRow) : -1
   const rawMaxW = searchParams.get('maxW')
-  const requestedMaxW = rawMaxW ? Math.max(2048, Math.min(8192, Math.round(Number(rawMaxW) || 4096))) : 4096
+  const requestedMaxW = rawMaxW ? Math.max(2048, Math.min(8192, Math.round(Number(rawMaxW) || 5760))) : 5760
 
   if (
     hasTileRequest &&
@@ -225,120 +239,138 @@ export async function GET(request: Request) {
       }
     }
 
-    if (!base && verified.roomId && verified.nodeId) {
-      let nodeMedia = getCachedStreetNodeMedia(verified.roomId, verified.destId, verified.nodeId)
-      if (!nodeMedia) {
-        const room = await loadGeoRoom(sb, verified.roomId, { allowHotCacheMs: 5_000 })
-        const storedGraph = room?.room_config?.streetGraphs?.[verified.destId]
-        if (storedGraph) {
-          cacheStreetGraphMedia(verified.roomId, verified.destId, storedGraph)
-          const node = storedGraph.nodes?.[verified.nodeId]
-          if (node?.imageUrl) {
-            nodeMedia = {
-              sdUrl: node.imageUrl,
-              hdUrl: node.imageHdUrl || null,
-              tileTemplate: node.tileTemplate || null,
-              tileCols: node.tileCols ?? null,
-              tileRows: node.tileRows ?? null,
+    if (!base) {
+      const inflightMap = getResolvedMediaInflight()
+      let resolveTask = inflightMap.get(baseCacheKey)
+      if (!resolveTask) {
+        resolveTask = (async (): Promise<Omit<ResolvedMediaCacheEntry, 'expiresAt'> | null> => {
+          let resolvedBase: Omit<ResolvedMediaCacheEntry, 'expiresAt'> | null = null
+
+          if (verified.roomId && verified.nodeId) {
+            let nodeMedia = getCachedStreetNodeMedia(verified.roomId, verified.destId, verified.nodeId)
+            if (!nodeMedia) {
+              const room = await loadGeoRoom(sb, verified.roomId, { allowHotCacheMs: 5_000 })
+              const storedGraph = room?.room_config?.streetGraphs?.[verified.destId]
+              if (storedGraph) {
+                cacheStreetGraphMedia(verified.roomId, verified.destId, storedGraph)
+                const node = storedGraph.nodes?.[verified.nodeId]
+                if (node?.imageUrl) {
+                  nodeMedia = {
+                    sdUrl: node.imageUrl,
+                    hdUrl: node.imageHdUrl || null,
+                    tileTemplate: node.tileTemplate || null,
+                    tileCols: node.tileCols ?? null,
+                    tileRows: node.tileRows ?? null,
+                  }
+                }
+              }
+            }
+            if (nodeMedia) {
+              resolvedBase = {
+                sdUrl: nodeMedia.sdUrl,
+                hdUrl: nodeMedia.hdUrl || null,
+                tileTemplate: nodeMedia.tileTemplate || null,
+                tileCols: nodeMedia.tileCols ?? null,
+                tileRows: nodeMedia.tileRows ?? null,
+                destLat: null,
+                destLng: null,
+                sourceProvider: null,
+                panoramaxItemUrl: null,
+              }
             }
           }
-        }
-      }
-      if (nodeMedia) {
-        base = {
-          sdUrl: nodeMedia.sdUrl,
-          hdUrl: nodeMedia.hdUrl || null,
-          tileTemplate: nodeMedia.tileTemplate || null,
-          tileCols: nodeMedia.tileCols ?? null,
-          tileRows: nodeMedia.tileRows ?? null,
-          destLat: null,
-          destLng: null,
-          sourceProvider: null,
-          panoramaxItemUrl: null,
-        }
-      }
-    }
 
-    if (!base && verified.roomId) {
-      const room = await loadGeoRoom(sb, verified.roomId, { allowHotCacheMs: 5_000 })
-      const dyn = room?.room_config?.dynamicDestinations?.[verified.destId]
-      if (room && dyn) {
-        const roundEntry = room.rounds_payload.find(r => r.destinationId === verified.destId)
-        const rIdxStr = roundEntry ? String(roundEntry.roundIndex) : null
-        const stepState = rIdxStr
-          ? (verified.stepPlayerId
-              ? room.room_config?.stepStates?.[`${verified.stepPlayerId}:${rIdxStr}`]
-              : null) ||
-            room.room_config?.stepStates?.[rIdxStr] ||
-            null
-          : null
+          if (!resolvedBase && verified.roomId) {
+            const room = await loadGeoRoom(sb, verified.roomId, { allowHotCacheMs: 5_000 })
+            const dyn = room?.room_config?.dynamicDestinations?.[verified.destId]
+            if (room && dyn) {
+              const roundEntry = room.rounds_payload.find(r => r.destinationId === verified.destId)
+              const rIdxStr = roundEntry ? String(roundEntry.roundIndex) : null
+              const stepState = rIdxStr
+                ? (verified.stepPlayerId
+                    ? room.room_config?.stepStates?.[`${verified.stepPlayerId}:${rIdxStr}`]
+                    : null) ||
+                  room.room_config?.stepStates?.[rIdxStr] ||
+                  null
+                : null
 
-        const sdUrl =
-          slot === 'satellite' && Number.isFinite(dyn.lat) && Number.isFinite(dyn.lng)
-            ? buildSatelliteUrl(verified.destId, dyn.lat, dyn.lng)
-            : slot === 'primary'
-              ? stepState?.currentImageUrl || dyn.imageUrl
-              : dyn.imageUrl
-        const stepHdUrl = stepState
-          ? stepState.currentImageHdUrl || (stepState.stepCount === 0 ? dyn.imageHdUrl : null) || null
-          : dyn.imageHdUrl || null
-        const stepTileTemplate = stepState
-          ? stepState.currentTileTemplate || (stepState.stepCount === 0 ? dyn.tileTemplate : null) || null
-          : dyn.tileTemplate || null
-        const stepTileCols = stepState
-          ? stepState.currentTileCols ?? (stepState.stepCount === 0 ? dyn.tileCols : null) ?? null
-          : dyn.tileCols ?? null
-        const stepTileRows = stepState
-          ? stepState.currentTileRows ?? (stepState.stepCount === 0 ? dyn.tileRows : null) ?? null
-          : dyn.tileRows ?? null
-        const itemUrlForLegacy =
-          dyn.sourceProvider === 'panoramax' && dyn.panoramaxItemUrl && (!stepState || stepState.stepCount === 0)
-            ? dyn.panoramaxItemUrl
-            : null
+              const sdUrl =
+                slot === 'satellite' && Number.isFinite(dyn.lat) && Number.isFinite(dyn.lng)
+                  ? buildSatelliteUrl(verified.destId, dyn.lat, dyn.lng)
+                  : slot === 'primary'
+                    ? stepState?.currentImageUrl || dyn.imageUrl
+                    : dyn.imageUrl
+              const stepHdUrl = stepState
+                ? stepState.currentImageHdUrl || (stepState.stepCount === 0 ? dyn.imageHdUrl : null) || null
+                : dyn.imageHdUrl || null
+              const stepTileTemplate = stepState
+                ? stepState.currentTileTemplate || (stepState.stepCount === 0 ? dyn.tileTemplate : null) || null
+                : dyn.tileTemplate || null
+              const stepTileCols = stepState
+                ? stepState.currentTileCols ?? (stepState.stepCount === 0 ? dyn.tileCols : null) ?? null
+                : dyn.tileCols ?? null
+              const stepTileRows = stepState
+                ? stepState.currentTileRows ?? (stepState.stepCount === 0 ? dyn.tileRows : null) ?? null
+                : dyn.tileRows ?? null
+              const itemUrlForLegacy =
+                dyn.sourceProvider === 'panoramax' && dyn.panoramaxItemUrl && (!stepState || stepState.stepCount === 0)
+                  ? dyn.panoramaxItemUrl
+                  : null
 
-        base = {
-          sdUrl,
-          hdUrl: slot === 'primary' ? stepHdUrl : null,
-          tileTemplate: slot === 'primary' ? stepTileTemplate : null,
-          tileCols: slot === 'primary' ? stepTileCols : null,
-          tileRows: slot === 'primary' ? stepTileRows : null,
-          destLat: Number.isFinite(dyn.lat) ? dyn.lat : null,
-          destLng: Number.isFinite(dyn.lng) ? dyn.lng : null,
-          sourceProvider: dyn.sourceProvider || null,
-          panoramaxItemUrl: itemUrlForLegacy,
-        }
+              resolvedBase = {
+                sdUrl,
+                hdUrl: slot === 'primary' ? stepHdUrl : null,
+                tileTemplate: slot === 'primary' ? stepTileTemplate : null,
+                tileCols: slot === 'primary' ? stepTileCols : null,
+                tileRows: slot === 'primary' ? stepTileRows : null,
+                destLat: Number.isFinite(dyn.lat) ? dyn.lat : null,
+                destLng: Number.isFinite(dyn.lng) ? dyn.lng : null,
+                sourceProvider: dyn.sourceProvider || null,
+                panoramaxItemUrl: itemUrlForLegacy,
+              }
+            }
+          }
+
+          if (!resolvedBase) {
+            const destMap = await loadAllGeoDestinationsMap(sb)
+            const dest = destMap.get(verified.destId)
+            if (dest) {
+              let sdUrl = dest.imageUrl
+              if (slot === 'satellite' && Number.isFinite(dest.lat) && Number.isFinite(dest.lng)) {
+                sdUrl = buildSatelliteUrl(verified.destId, dest.lat, dest.lng)
+              } else if (slot === 'historical' && dest.imageHistoricalUrl) {
+                sdUrl = dest.imageHistoricalUrl
+              } else if (slot === 'secondary' && dest.imageSecondaryUrl) {
+                sdUrl = dest.imageSecondaryUrl
+              }
+              resolvedBase = {
+                sdUrl,
+                hdUrl: slot === 'primary' ? dest.imageHdUrl || null : null,
+                tileTemplate: slot === 'primary' ? dest.tileTemplate || null : null,
+                tileCols: slot === 'primary' ? dest.tileCols ?? null : null,
+                tileRows: slot === 'primary' ? dest.tileRows ?? null : null,
+                destLat: Number.isFinite(dest.lat) ? dest.lat : null,
+                destLng: Number.isFinite(dest.lng) ? dest.lng : null,
+                sourceProvider: dest.sourceProvider || null,
+                panoramaxItemUrl: null,
+              }
+            }
+          }
+
+          if (resolvedBase) {
+            setResolvedMediaCache(baseCacheKey, resolvedBase)
+          }
+          return resolvedBase
+        })().finally(() => {
+          inflightMap.delete(baseCacheKey)
+        })
+        inflightMap.set(baseCacheKey, resolveTask)
       }
+      base = await resolveTask
     }
 
     if (!base) {
-      const destMap = await loadAllGeoDestinationsMap(sb)
-      const dest = destMap.get(verified.destId)
-      if (!dest) {
-        return NextResponse.json({ error: 'Destino não encontrado.' }, { status: 404 })
-      }
-      let sdUrl = dest.imageUrl
-      if (slot === 'satellite' && Number.isFinite(dest.lat) && Number.isFinite(dest.lng)) {
-        sdUrl = buildSatelliteUrl(verified.destId, dest.lat, dest.lng)
-      } else if (slot === 'historical' && dest.imageHistoricalUrl) {
-        sdUrl = dest.imageHistoricalUrl
-      } else if (slot === 'secondary' && dest.imageSecondaryUrl) {
-        sdUrl = dest.imageSecondaryUrl
-      }
-      base = {
-        sdUrl,
-        hdUrl: slot === 'primary' ? dest.imageHdUrl || null : null,
-        tileTemplate: slot === 'primary' ? dest.tileTemplate || null : null,
-        tileCols: slot === 'primary' ? dest.tileCols ?? null : null,
-        tileRows: slot === 'primary' ? dest.tileRows ?? null : null,
-        destLat: Number.isFinite(dest.lat) ? dest.lat : null,
-        destLng: Number.isFinite(dest.lng) ? dest.lng : null,
-        sourceProvider: dest.sourceProvider || null,
-        panoramaxItemUrl: null,
-      }
-    }
-
-    if (!cachedMedia) {
-      setResolvedMediaCache(baseCacheKey, base)
+      return NextResponse.json({ error: 'Destino não encontrado.' }, { status: 404 })
     }
 
     // Legacy room auto-upgrade: populate missing Panoramax HD/tile metadata in background (never blocks SD)

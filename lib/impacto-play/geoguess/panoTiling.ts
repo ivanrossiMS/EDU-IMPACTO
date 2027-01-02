@@ -40,25 +40,44 @@ export function extractPanoramaxTileMeta(
     if (isUnhealthyHost(sampleUrl)) return null
   }
 
-  const tm = feature?.properties?.['tiles:tile_matrix_sets']?.geovisio?.tileMatrix?.[0]
-  if (!tm) return null
-  const cols = Number(tm.matrixWidth)
-  const rows = Number(tm.matrixHeight)
-  if (
-    !Number.isInteger(cols) ||
-    !Number.isInteger(rows) ||
-    cols < MIN_COLS ||
-    cols > MAX_COLS ||
-    rows < MIN_ROWS ||
-    rows > MAX_ROWS
-  ) {
-    return null
+  const tileMatrix = feature?.properties?.['tiles:tile_matrix_sets']?.geovisio?.tileMatrix
+  if (!Array.isArray(tileMatrix) || tileMatrix.length === 0) return null
+
+  let bestCols = 0
+  let bestRows = 0
+  let bestGridArea = 0
+  let bestTileArea = -1
+  for (const tm of tileMatrix) {
+    if (!tm) continue
+    const cols = Number(tm.matrixWidth)
+    const rows = Number(tm.matrixHeight)
+    if (
+      !Number.isInteger(cols) ||
+      !Number.isInteger(rows) ||
+      cols < MIN_COLS ||
+      cols > MAX_COLS ||
+      rows < MIN_ROWS ||
+      rows > MAX_ROWS
+    ) {
+      continue
+    }
+    const gridArea = cols * rows
+    const tw = Number(tm.tileWidth)
+    const th = Number(tm.tileHeight)
+    const tileArea = Number.isFinite(tw) && Number.isFinite(th) && tw > 0 && th > 0 ? tw * th : 0
+    if (gridArea > bestGridArea || (gridArea === bestGridArea && tileArea > bestTileArea)) {
+      bestCols = cols
+      bestRows = rows
+      bestGridArea = gridArea
+      bestTileArea = tileArea
+    }
   }
+  if (bestGridArea === 0) return null
 
   return {
     tileTemplate: tpl,
-    tileCols: cols,
-    tileRows: rows,
+    tileCols: bestCols,
+    tileRows: bestRows,
   }
 }
 
@@ -214,4 +233,27 @@ export function computePrioritizedTilesForCamera(params: {
   })
 
   return { visibleKeys, queue }
+}
+
+export function getPrioritizedTileCoordsForView(params: {
+  yawDeg: number
+  pitchDeg?: number
+  fovDeg?: number
+  aspect?: number
+  cols: number
+  rows: number
+  maxTiles?: number
+}): Array<{ col: number; row: number }> {
+  const { cols, rows } = params
+  const maxTiles = params.maxTiles ?? 6
+  if (cols < MIN_COLS || rows < MIN_ROWS || maxTiles <= 0) return []
+  const { queue } = computePrioritizedTilesForCamera({
+    yawDeg: params.yawDeg,
+    pitchDeg: params.pitchDeg ?? 0,
+    fovDeg: params.fovDeg ?? 74,
+    aspect: params.aspect ?? 16 / 9,
+    cols,
+    rows,
+  })
+  return queue.slice(0, maxTiles).map(({ col, row }) => ({ col, row }))
 }
