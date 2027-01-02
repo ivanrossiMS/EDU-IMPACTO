@@ -4,7 +4,11 @@ import { dbGetEmprestimoById, dbSaveEmprestimo } from '@/lib/credimpacto/db'
 import { resolveCredImpactoUser } from '@/lib/credimpacto/authHelper'
 import { generateContractHtml } from '@/lib/credimpacto/contractTemplate'
 import { createClient } from '@supabase/supabase-js'
-import { sanitizeCaptchaToken, isSupabaseCaptchaError } from '@/lib/server/turnstile'
+import {
+  sanitizeCaptchaToken,
+  isSupabaseCaptchaError,
+  getSupabaseCaptchaErrorMessage,
+} from '@/lib/server/turnstile'
 import crypto from 'crypto'
 
 export const dynamic = 'force-dynamic'
@@ -148,7 +152,13 @@ export async function POST(request: Request) {
       if (signInError) {
         if (isSupabaseCaptchaError(signInError)) {
           return NextResponse.json(
-            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            {
+              error: getSupabaseCaptchaErrorMessage(
+                cleanCaptchaToken,
+                'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.'
+              ),
+              captchaFailed: true,
+            },
             { status: 400 }
           )
         }

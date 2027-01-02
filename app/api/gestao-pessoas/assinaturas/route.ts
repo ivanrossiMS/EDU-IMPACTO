@@ -6,6 +6,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import {
   sanitizeCaptchaToken,
   isSupabaseCaptchaError,
+  getSupabaseCaptchaErrorMessage,
   verifyRecentPasswordProof,
 } from '@/lib/server/turnstile'
 import crypto from 'crypto'
@@ -124,7 +125,13 @@ export async function POST(request: Request) {
       if (signInError) {
         if (isSupabaseCaptchaError(signInError)) {
           return NextResponse.json(
-            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            {
+              error: getSupabaseCaptchaErrorMessage(
+                cleanCaptchaToken,
+                'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.'
+              ),
+              captchaFailed: true,
+            },
             { status: 400 }
           )
         }

@@ -34,7 +34,11 @@ import {
   attachEditCookieHeader,
 } from '@/lib/server/gpFormSecurity'
 import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
-import { sanitizeCaptchaToken, isSupabaseCaptchaError } from '@/lib/server/turnstile'
+import {
+  sanitizeCaptchaToken,
+  isSupabaseCaptchaError,
+  getSupabaseCaptchaErrorMessage,
+} from '@/lib/server/turnstile'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -464,7 +468,13 @@ export async function POST(
       if (authError || !authData.user) {
         if (isSupabaseCaptchaError(authError)) {
           return NextResponse.json(
-            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            {
+              error: getSupabaseCaptchaErrorMessage(
+                cleanCaptchaToken,
+                'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.'
+              ),
+              captchaFailed: true,
+            },
             { status: 400 }
           )
         }

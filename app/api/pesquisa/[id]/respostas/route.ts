@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server'
 import { getAuthenticatedUser, createAdminClient } from '@/lib/server/supabaseServerFactory'
 import { createClient } from '@supabase/supabase-js'
-import { sanitizeCaptchaToken, isSupabaseCaptchaError } from '@/lib/server/turnstile'
+import {
+  sanitizeCaptchaToken,
+  isSupabaseCaptchaError,
+  getSupabaseCaptchaErrorMessage,
+} from '@/lib/server/turnstile'
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -52,7 +56,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (authError || !authData.user) {
         if (isSupabaseCaptchaError(authError)) {
           return NextResponse.json(
-            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            {
+              error: getSupabaseCaptchaErrorMessage(
+                cleanCaptchaToken,
+                'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.'
+              ),
+              captchaFailed: true,
+            },
             { status: 400 }
           )
         }

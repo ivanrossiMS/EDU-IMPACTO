@@ -3,7 +3,11 @@ import { createClient } from '@supabase/supabase-js'
 import { requireAuth } from '@/lib/server/authGuard'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { createProtectedClient } from '@/lib/server/supabaseServerFactory'
-import { sanitizeCaptchaToken, isSupabaseCaptchaError } from '@/lib/server/turnstile'
+import {
+  sanitizeCaptchaToken,
+  isSupabaseCaptchaError,
+  getSupabaseCaptchaErrorMessage,
+} from '@/lib/server/turnstile'
 
 export const dynamic = 'force-dynamic'
 
@@ -63,7 +67,10 @@ export async function POST(request: Request) {
       if (isSupabaseCaptchaError(verifyErr)) {
         return NextResponse.json(
           {
-            error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.',
+            error: getSupabaseCaptchaErrorMessage(
+              cleanCaptchaToken,
+              'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.'
+            ),
             captchaFailed: true,
           },
           { status: 400 }

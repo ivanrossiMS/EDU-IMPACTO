@@ -20,7 +20,7 @@ interface TurnstileApi {
       action?: string
       callback?: (token: string) => void
       'expired-callback'?: () => void
-      'error-callback'?: () => void
+      'error-callback'?: (errorCode?: string | number) => void
       'timeout-callback'?: () => void
     }
   ) => string
@@ -80,6 +80,7 @@ function loadTurnstileScript(): Promise<TurnstileApi> {
     script.defer = true
     script.onload = waitForGlobal
     script.onerror = () => {
+      script.remove()
       window.__EDU_TURNSTILE_PROMISE__ = undefined
       reject(new Error('Falha ao carregar script do Cloudflare Turnstile.'))
     }
@@ -103,7 +104,7 @@ export function TurnstileWidget({
   onToken,
   resetKey = 0,
   theme = 'auto',
-  appearance = 'interaction-only',
+  appearance = 'always',
   size = 'flexible',
   action,
   className,
@@ -113,6 +114,7 @@ export function TurnstileWidget({
   const onTokenRef = useRef(onToken)
   const prevResetKeyRef = useRef(resetKey)
   const [hasError, setHasError] = useState(false)
+  const [errorCode, setErrorCode] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [isCompactLayout, setIsCompactLayout] = useState(size === 'compact')
 
@@ -124,6 +126,7 @@ export function TurnstileWidget({
     if (!TURNSTILE_SITE_KEY) return
     let cancelled = false
     setHasError(false)
+    setErrorCode(null)
 
     loadTurnstileScript()
       .then((api) => {
@@ -152,6 +155,7 @@ export function TurnstileWidget({
           callback: (token: string) => {
             if (!cancelled) {
               setHasError(false)
+              setErrorCode(null)
               onTokenRef.current(token)
             }
           },
@@ -165,8 +169,10 @@ export function TurnstileWidget({
               onTokenRef.current(null)
             }
           },
-          'error-callback': () => {
+          'error-callback': (code?: string | number) => {
+            console.warn('[Turnstile] error-callback:', code)
             if (!cancelled) {
+              setErrorCode(code != null ? String(code) : null)
               setHasError(true)
               onTokenRef.current(null)
             }
@@ -198,18 +204,22 @@ export function TurnstileWidget({
     prevResetKeyRef.current = resetKey
     onTokenRef.current(null)
     setHasError(false)
+    setErrorCode(null)
     if (widgetIdRef.current && window.turnstile) {
       try {
         window.turnstile.reset(widgetIdRef.current)
       } catch {
         setRetryCount((c) => c + 1)
       }
+    } else {
+      setRetryCount((c) => c + 1)
     }
   }, [resetKey])
 
   const handleRetry = useCallback(() => {
     onTokenRef.current(null)
     setHasError(false)
+    setErrorCode(null)
     if (widgetIdRef.current && window.turnstile) {
       try {
         window.turnstile.reset(widgetIdRef.current)
@@ -230,7 +240,7 @@ export function TurnstileWidget({
       <div
         ref={containerRef}
         className={isCompactLayout ? 'edu-turnstile-mount edu-turnstile-mount--compact' : 'edu-turnstile-mount'}
-        style={{ width: '100%', display: isCompactLayout ? 'flex' : 'block', justifyContent: isCompactLayout ? 'center' : undefined, minHeight: 0 }}
+        style={{ width: '100%', display: isCompactLayout ? 'flex' : 'block', justifyContent: isCompactLayout ? 'center' : undefined, minHeight: appearance === 'always' ? (isCompactLayout ? 140 : 65) : 0 }}
       />
       {hasError && (
         <div
@@ -249,7 +259,13 @@ export function TurnstileWidget({
             color: isDark ? '#fca5a5' : '#b91c1c',
           }}
         >
-          <span>Falha na verificação de segurança.</span>
+          <span>
+            {errorCode === '110200'
+              ? 'Domínio não autorizado no Cloudflare Turnstile (erro 110200). Libere este host (ex: localhost) no painel do Cloudflare.'
+              : errorCode
+                ? `Falha na verificação de segurança (código ${errorCode}).`
+                : 'Falha na verificação de segurança.'}
+          </span>
           <button
             type="button"
             onClick={handleRetry}

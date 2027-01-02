@@ -12,6 +12,7 @@ import { quotePostgrestValue } from '@/lib/server/postgrestSanitize'
 import {
   sanitizeCaptchaToken,
   isSupabaseCaptchaError,
+  getSupabaseCaptchaErrorMessage,
   signRecentPasswordProof,
 } from '@/lib/server/turnstile'
 
@@ -277,7 +278,7 @@ export async function POST(request: NextRequest) {
     if (error && isSupabaseCaptchaError(error)) {
       return NextResponse.json(
         {
-          error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Aguarde um instante e tente novamente.',
+          error: getSupabaseCaptchaErrorMessage(cleanCaptchaToken),
           captchaFailed: true,
         },
         { status: 400 }

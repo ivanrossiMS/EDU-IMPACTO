@@ -92,6 +92,23 @@ export function isSupabaseCaptchaError(error: any): boolean {
   return msg.includes('captcha') || code.includes('captcha')
 }
 
+export function getSupabaseCaptchaErrorMessage(
+  cleanCaptchaToken?: string,
+  fallbackMessage = 'Verificação de segurança (CAPTCHA) expirada ou inválida. Aguarde um instante e tente novamente.'
+): string {
+  const hasSiteKey = Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim())
+  if (!cleanCaptchaToken && !hasSiteKey) {
+    console.error(
+      '[Turnstile] Supabase Auth rejeitou a autenticação por falta de CAPTCHA, mas NEXT_PUBLIC_TURNSTILE_SITE_KEY não está configurada neste ambiente.'
+    )
+    if (process.env.NODE_ENV !== 'production') {
+      return 'O Supabase Auth exige CAPTCHA, mas NEXT_PUBLIC_TURNSTILE_SITE_KEY não está configurada no .env.local. Adicione as chaves do Cloudflare Turnstile e reinicie o servidor.'
+    }
+    return 'Verificação de segurança (CAPTCHA) indisponível neste ambiente. Recarregue a página ou contate o suporte.'
+  }
+  return fallbackMessage
+}
+
 function getActiveProofSecret(): string {
   const secret = (process.env.APP_HMAC_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
   if (!secret) {
