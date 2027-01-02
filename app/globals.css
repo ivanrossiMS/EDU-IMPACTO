@@ -158,7 +158,7 @@
 }
 
 [data-theme='light'] .form-input:not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *):not(.rfid-discrete-input):not(#test-rfid-input),
-[data-theme='light'] input:not([type="checkbox"]):not([type="radio"]):not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *):not(.rfid-discrete-input):not(#test-rfid-input),
+[data-theme='light'] input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *):not(.rfid-discrete-input):not(#test-rfid-input),
 [data-theme='light'] select:not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *),
 [data-theme='light'] textarea:not(.login-wrapper *):not(.login-card *):not(.auth-card *):not(.play-root *) {
   background: white !important;
@@ -173,9 +173,9 @@
   color-scheme: dark !important;
 }
 
-.login-wrapper input:not([type="checkbox"]):not([type="radio"]),
-.login-card input:not([type="checkbox"]):not([type="radio"]),
-.auth-card input:not([type="checkbox"]):not([type="radio"]),
+.login-wrapper input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+.login-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+.auth-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
 .login-input {
   background: rgba(15, 23, 42, 0.65) !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
@@ -184,9 +184,9 @@
   color-scheme: dark !important;
 }
 
-.login-wrapper input:not([type="checkbox"]):not([type="radio"]):focus,
-.login-card input:not([type="checkbox"]):not([type="radio"]):focus,
-.auth-card input:not([type="checkbox"]):not([type="radio"]):focus,
+.login-wrapper input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
+.login-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
+.auth-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
 .login-input:focus {
   background: rgba(15, 23, 42, 0.85) !important;
   border-color: rgba(96, 165, 250, 0.7) !important;
@@ -757,7 +757,7 @@ button.no-click-anim:hover {
 /* --- Forms --- */
 @layer base {
   .form-input, 
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]), 
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]), 
   select, 
   textarea {
     background: hsl(var(--bg-elevated));
@@ -791,7 +791,32 @@ input[type="radio"] {
 }
 
 .form-input::placeholder, input::placeholder, textarea::placeholder { color: #94a3b8; }
-.form-input:focus, input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus { border-color: hsl(var(--brand-primary)); box-shadow: 0 0 0 3px rgba(59,130,246,0.15); outline: none; }
+.form-input:focus, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus, select:focus, textarea:focus { border-color: hsl(var(--brand-primary)); box-shadow: 0 0 0 3px rgba(59,130,246,0.15); outline: none; }
+
+/* Cloudflare Turnstile — evita compressão por display:flex (shrink-to-fit) em size="flexible" */
+.edu-turnstile-mount {
+  display: block;
+  width: 100%;
+  min-height: 0;
+}
+.edu-turnstile-mount > div {
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+.edu-turnstile-mount iframe {
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+.edu-turnstile-mount--compact {
+  display: flex;
+  justify-content: center;
+}
+.edu-turnstile-mount--compact > div,
+.edu-turnstile-mount--compact iframe {
+  width: auto !important;
+}
 
 select:not(.play-root *):not(.geo-modern-select) option {
   color: #0f172a !important;

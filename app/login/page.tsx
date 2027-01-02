@@ -1625,7 +1625,7 @@ export default function LoginPage() {
                 <span>Reenviar novo código em <strong style={{ color:'rgba(255,255,255,0.65)' }}>{faOtpCooldown}s</strong></span>
               </span>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, width: '100%' }}>
                 <TurnstileWidget
                   theme="dark"
                   action="first_access_resend"
@@ -2405,16 +2405,16 @@ export default function LoginPage() {
         @keyframes shimmerBtn { 0%{background-position:-200% 0} 100%{background-position:200% 0} }
         @keyframes progressFill { from{width:0%} to{width:100%} }
         @keyframes gradientBG { 0% { background-position: 0% 50% } 50% { background-position: 100% 50% } 100% { background-position: 0% 50% } }
-        .login-card input:not([type="checkbox"]):not([type="radio"]),
-        .login-wrapper input:not([type="checkbox"]):not([type="radio"]),
+        .login-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+        .login-wrapper input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
         .login-input {
           background: rgba(15, 23, 42, 0.65) !important;
           border: 1px solid rgba(255, 255, 255, 0.12) !important;
           color: #ffffff !important;
           box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25) !important;
         }
-        .login-card input:not([type="checkbox"]):not([type="radio"]):focus,
-        .login-wrapper input:not([type="checkbox"]):not([type="radio"]):focus,
+        .login-card input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
+        .login-wrapper input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):focus,
         .login-input:focus {
           background: rgba(15, 23, 42, 0.85) !important;
           border-color: rgba(96, 165, 250, 0.7) !important;

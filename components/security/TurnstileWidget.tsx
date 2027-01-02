@@ -16,6 +16,7 @@ interface TurnstileApi {
       theme?: 'light' | 'dark' | 'auto'
       appearance?: 'always' | 'execute' | 'interaction-only'
       size?: 'normal' | 'compact' | 'flexible'
+      language?: string
       action?: string
       callback?: (token: string) => void
       'expired-callback'?: () => void
@@ -113,6 +114,7 @@ export function TurnstileWidget({
   const prevResetKeyRef = useRef(resetKey)
   const [hasError, setHasError] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
+  const [isCompactLayout, setIsCompactLayout] = useState(size === 'compact')
 
   useEffect(() => {
     onTokenRef.current = onToken
@@ -133,11 +135,19 @@ export function TurnstileWidget({
           widgetIdRef.current = null
         }
 
+        const containerWidth = containerRef.current.getBoundingClientRect().width
+        const effectiveSize: 'normal' | 'compact' | 'flexible' =
+          size === 'flexible' && containerWidth > 0 && containerWidth < 290
+            ? 'compact'
+            : size
+        setIsCompactLayout(effectiveSize === 'compact')
+
         const id = api.render(containerRef.current, {
           sitekey: TURNSTILE_SITE_KEY,
           theme,
           appearance,
-          size,
+          size: effectiveSize,
+          language: 'pt-BR',
           ...(action ? { action } : {}),
           callback: (token: string) => {
             if (!cancelled) {
@@ -217,7 +227,11 @@ export function TurnstileWidget({
 
   return (
     <div className={className} style={{ width: '100%' }}>
-      <div ref={containerRef} style={{ width: '100%', display: 'flex', justifyContent: 'center' }} />
+      <div
+        ref={containerRef}
+        className={isCompactLayout ? 'edu-turnstile-mount edu-turnstile-mount--compact' : 'edu-turnstile-mount'}
+        style={{ width: '100%', display: isCompactLayout ? 'flex' : 'block', justifyContent: isCompactLayout ? 'center' : undefined, minHeight: 0 }}
+      />
       {hasError && (
         <div
           role="alert"
