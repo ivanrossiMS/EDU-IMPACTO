@@ -4,6 +4,7 @@ import { dbGetEmprestimoById, dbSaveEmprestimo } from '@/lib/credimpacto/db'
 import { resolveCredImpactoUser } from '@/lib/credimpacto/authHelper'
 import { generateContractHtml } from '@/lib/credimpacto/contractTemplate'
 import { createClient } from '@supabase/supabase-js'
+import { sanitizeCaptchaToken, isSupabaseCaptchaError } from '@/lib/server/turnstile'
 import crypto from 'crypto'
 
 export const dynamic = 'force-dynamic'
@@ -14,7 +15,8 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json()
-    const { emprestimoId, senha, termoAceito, cpf, chavePix, tipoChavePix } = body
+    const { emprestimoId, senha, termoAceito, cpf, chavePix, tipoChavePix, captchaToken } = body
+    const cleanCaptchaToken = sanitizeCaptchaToken(captchaToken)
 
     if (!emprestimoId) {
       return NextResponse.json({ error: 'Identificador do empréstimo é obrigatório.' }, { status: 400 })
@@ -140,9 +142,16 @@ export async function POST(request: Request) {
       const isShortPassword = String(senha).length > 0 && String(senha).length < 6
       const { error: signInError } = await supabaseAnon.auth.signInWithPassword({
         email: user.email,
-        password: isShortPassword ? `${senha}::imp6` : String(senha)
+        password: isShortPassword ? `${senha}::imp6` : String(senha),
+        ...(cleanCaptchaToken ? { options: { captchaToken: cleanCaptchaToken } } : {}),
       })
       if (signInError) {
+        if (isSupabaseCaptchaError(signInError)) {
+          return NextResponse.json(
+            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            { status: 400 }
+          )
+        }
         return NextResponse.json({ error: 'Senha incorreta para validação da assinatura eletrônica.' }, { status: 401 })
       }
     }

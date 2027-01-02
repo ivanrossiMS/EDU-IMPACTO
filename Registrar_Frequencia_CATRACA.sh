@@ -1,10 +1,14 @@
 #!/bin/bash
 
 # ============================================================
-#  CONFIGURAÇÕES — edite apenas estas duas linhas
+#  CONFIGURAÇÕES — configure via variáveis de ambiente
 # ============================================================
-URL="https://SEU-SITE.netlify.app"
-TOKEN="1081"
+URL="${SERVER_URL:-https://impacto-edu.net}"
+TOKEN="${API_TOTEM_SECRET:-}"
+if [ -z "$TOKEN" ]; then
+  echo "  [ERRO] Defina a variável de ambiente API_TOTEM_SECRET antes de executar."
+  exit 1
+fi
 # ============================================================
 
 mostrar_menu() {

@@ -10,6 +10,7 @@ import {
   syncStudentAndGuardiansAccess,
 } from '@/lib/server/studentStatusHelper'
 import { invalidateAlunosCache } from '@/lib/server/turmasGruposCache'
+import { quotePostgrestValue } from '@/lib/server/postgrestSanitize'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,7 +32,7 @@ export async function POST(request: Request) {
       const { data: student } = await supabase
         .from('alunos')
         .select('*')
-        .or(`id.eq.${cleanId},matricula.eq.${cleanId}`)
+        .or(`id.eq.${quotePostgrestValue(cleanId)},matricula.eq.${quotePostgrestValue(cleanId)}`)
         .limit(1)
         .maybeSingle()
 

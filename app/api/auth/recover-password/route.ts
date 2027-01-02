@@ -6,7 +6,8 @@ import {
   findAuthUserByEmail,
   invalidateAuthUsersCache,
 } from '@/lib/server/supabaseAdminSingleton'
-import { clearAuthGuardCache } from '@/lib/server/authGuard'
+import { clearAuthGuardCache, resolveUserRole } from '@/lib/server/authGuard'
+import { extractClientIp, isTurnstileEnabled, verifyTurnstileToken } from '@/lib/server/turnstile'
 import { enviarEmailRecuperacaoSenha } from '@/lib/server/emailService'
 import { isNonDeliverableTestEmail } from '@/lib/utils/emailValidation'
 import {
@@ -14,8 +15,15 @@ import {
   isResponsavelAccessBlocked,
   checkResponsavelHasActiveStudent,
 } from '@/lib/server/studentStatusHelper'
+import { quotePostgrestValue } from '@/lib/server/postgrestSanitize'
 
 export const dynamic = 'force-dynamic'
+
+const RECOVER_IP_WINDOW_MS = 5 * 60 * 1000
+const RECOVER_IP_MAX = 5
+const RECOVER_EMAIL_COOLDOWN_MS = 60 * 1000
+const recoverIpMap = new Map<string, { count: number; resetAt: number }>()
+const recoverEmailMap = new Map<string, number>()
 
 const isValidEmail = (email: string) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && !email.endsWith('@impactoedu.local')
@@ -115,6 +123,51 @@ export async function POST(request: Request) {
       )
     }
 
+    const clientIp = extractClientIp(request) || 'unknown'
+    const roleCtx = await resolveUserRole(request).catch(() => null)
+    const isAuthedStaff = Boolean(roleCtx && !roleCtx.errorResponse && roleCtx.isStaff)
+    if (!isAuthedStaff) {
+      const captchaCheck = await verifyTurnstileToken(
+        body.captchaToken,
+        clientIp !== 'unknown' ? clientIp : undefined
+      )
+      if (!captchaCheck.ok) {
+        return NextResponse.json(
+          { error: captchaCheck.error, captchaFailed: true },
+          { status: 400 }
+        )
+      }
+    }
+
+    const nowMs = Date.now()
+    if (recoverIpMap.size > 2000) recoverIpMap.clear()
+    if (recoverEmailMap.size > 2000) recoverEmailMap.clear()
+
+    if (clientIp !== 'unknown') {
+      const ipEntry = recoverIpMap.get(clientIp)
+      if (!ipEntry || ipEntry.resetAt <= nowMs) {
+        recoverIpMap.set(clientIp, { count: 1, resetAt: nowMs + RECOVER_IP_WINDOW_MS })
+      } else if (ipEntry.count >= RECOVER_IP_MAX) {
+        const waitSecs = Math.max(1, Math.ceil((ipEntry.resetAt - nowMs) / 1000))
+        return NextResponse.json(
+          { error: `Muitas solicitações de recuperação. Aguarde ${waitSecs} segundos e tente novamente.` },
+          { status: 429 }
+        )
+      } else {
+        ipEntry.count += 1
+      }
+    }
+
+    const emailCooldownUntil = recoverEmailMap.get(cleanEmail) || 0
+    if (emailCooldownUntil > nowMs) {
+      const waitSecs = Math.max(1, Math.ceil((emailCooldownUntil - nowMs) / 1000))
+      return NextResponse.json(
+        { error: `Aguarde ${waitSecs} segundos antes de solicitar outro link de recuperação.` },
+        { status: 429 }
+      )
+    }
+    recoverEmailMap.set(cleanEmail, nowMs + RECOVER_EMAIL_COOLDOWN_MS)
+
     const baseOrigin = resolveSafeOrigin(request, body.origin)
     const supabaseAdmin = getAdminClient()
 
@@ -133,7 +186,7 @@ export async function POST(request: Request) {
       supabaseAdmin
         .from('alunos')
         .select('id, nome, email, matricula, dados, status')
-        .or(`email.ilike.${cleanEmail},dados->>email.ilike.${cleanEmail}`)
+        .or(`email.ilike.${quotePostgrestValue(cleanEmail)},dados->>email.ilike.${quotePostgrestValue(cleanEmail)}`)
         .limit(1),
       findAuthUserByEmail(cleanEmail),
     ])
@@ -252,11 +305,6 @@ export async function POST(request: Request) {
           error:
             'Você ainda não realizou o seu Primeiro Acesso. Para cadastrar sua senha pela primeira vez, volte para a tela de login, clique em "Primeiro Acesso" e siga as instruções enviadas para o seu e-mail.',
           needsFirstAccess: true,
-          user: {
-            nome: nomeDestinatario || '',
-            email: cleanEmail,
-            cargo: effectiveSysUser?.cargo || (respUser ? 'Responsável' : alunoUser ? 'Aluno' : 'Usuário'),
-          },
         },
         { status: 403 }
       )
@@ -311,6 +359,13 @@ export async function POST(request: Request) {
     })
 
     if (!emailResult.success) {
+      if (isTurnstileEnabled()) {
+        console.warn('[API recover-password] Falha no envio SMTP direto (Turnstile ativo, fallback resetPasswordForEmail ignorado):', emailResult.error)
+        return NextResponse.json(
+          { error: 'Não foi possível enviar o e-mail de recuperação no momento. Tente novamente em instantes.' },
+          { status: 500 }
+        )
+      }
       console.warn(
         '[API recover-password] Falha no envio SMTP direto, acionando fallback Supabase:',
         emailResult.error
@@ -393,7 +448,7 @@ export async function PUT(request: Request) {
         supabaseAdmin
           .from('alunos')
           .select('id, status, dados')
-          .or(`email.ilike.${userEmail},dados->>email.ilike.${userEmail}`)
+          .or(`email.ilike.${quotePostgrestValue(userEmail)},dados->>email.ilike.${quotePostgrestValue(userEmail)}`)
           .limit(1),
       ])
 

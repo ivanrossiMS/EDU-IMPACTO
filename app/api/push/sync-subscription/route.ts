@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { resolveUserRole } from '@/lib/server/authGuard'
+import { resolveUserRole, resolveFamilyScope } from '@/lib/server/authGuard'
+import { quotePostgrestValue } from '@/lib/server/postgrestSanitize'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import {
   isStudentInactiveStatus,
@@ -77,11 +78,10 @@ export async function POST(request: NextRequest) {
     addId(user.id)
     addId(dbUser?.id)
     addId(dbUser?.auth_id)
-    addId(user.user_metadata?.responsavel_id)
-    addId(user.user_metadata?.aluno_id)
-    addId(user.user_metadata?.colaborador_id)
-    addId(user.user_metadata?.system_user_id)
-    addId(user.user_metadata?.uid_legacy)
+    addId(user.app_metadata?.responsavel_id)
+    addId(user.app_metadata?.aluno_id)
+    addId(user.app_metadata?.colaborador_id)
+    addId(user.app_metadata?.system_user_id)
     addId(dbUser?.dados?.responsavel_id)
     addId(dbUser?.dados?.aluno_id)
     addId(dbUser?.dados?.colaborador_id)
@@ -91,69 +91,51 @@ export async function POST(request: NextRequest) {
     const supabase = getAdminClient()
     const userEmail = (user.email || dbUser?.email || '').trim().toLowerCase()
 
-    // Resolver vínculos reais no banco para responsáveis, alunos e colaboradores
+    // Resolver vínculos reais e autoritativos no banco via resolveFamilyScope (nunca confia em body.alunoId ou user_metadata)
+    const familyScope = await resolveFamilyScope(user)
+    const respIds: string[] = Array.from(familyScope.responsavelIds)
+    const linkedStudentIdCandidates = new Set<string>(Array.from(familyScope.alunoIds))
+
+    for (const rid of respIds) addId(rid)
+    for (const aid of linkedStudentIdCandidates) addId(aid)
+
     const orFilters = [
-      `id.eq.${user.id}`,
-      `dados->>auth_id.eq.${user.id}`,
-      `dados->>user_id.eq.${user.id}`,
+      `id.eq.${quotePostgrestValue(user.id)}`,
+      `dados->>auth_id.eq.${quotePostgrestValue(user.id)}`,
+      `dados->>user_id.eq.${quotePostgrestValue(user.id)}`,
     ]
-    if (userEmail) orFilters.push(`email.ilike.${userEmail}`)
+    if (userEmail) orFilters.push(`email.ilike.${quotePostgrestValue(userEmail)}`)
 
     const [{ data: respRows }, { data: alunoRows }] = await Promise.all([
       supabase.from('responsaveis').select('id, email, dados').or(orFilters.join(',')),
-      supabase.from('alunos').select('id, status, matricula, dados').or(`id.eq.${user.id},dados->>auth_id.eq.${user.id},dados->>user_id.eq.${user.id},dados->>email.ilike.${userEmail || '__none__'}`),
+      supabase.from('alunos').select('id, status, matricula, dados').or(`id.eq.${quotePostgrestValue(user.id)},dados->>auth_id.eq.${quotePostgrestValue(user.id)},dados->>user_id.eq.${quotePostgrestValue(user.id)},dados->>email.ilike.${quotePostgrestValue(userEmail || '__none__')}`),
     ])
 
-    const respIds: string[] = []
-    const linkedStudentIdCandidates = new Set<string>()
     for (const r of respRows || []) {
-      addId(r.id)
-      addId(r.dados?.auth_id)
-      addId(r.dados?.user_id)
+      const rId = String(r.id || '').trim()
+      if (!rId || (!familyScope.responsavelIds.has(rId) && rId !== String(user.id) && String(r.dados?.auth_id || '') !== String(user.id))) {
+        continue
+      }
+      addId(rId)
       addEmail(r.email || r.dados?.email)
-      if (r.id) respIds.push(String(r.id))
-      if (Array.isArray(r.dados?.alunosVinculados)) {
-        r.dados.alunosVinculados.forEach((aid: unknown) => {
-          addId(aid)
-          if (aid && typeof aid === 'string' && aid.trim()) linkedStudentIdCandidates.add(aid.trim())
-        })
-      }
-    }
-    if (user.user_metadata?.responsavel_id) {
-      respIds.push(String(user.user_metadata.responsavel_id))
-    }
-    if (user.user_metadata?.aluno_id) {
-      linkedStudentIdCandidates.add(String(user.user_metadata.aluno_id).trim())
-    }
-    if (alunoId) {
-      linkedStudentIdCandidates.add(String(alunoId).trim())
-    }
-
-    if (respIds.length > 0) {
-      const { data: vinculos } = await supabase
-        .from('aluno_responsavel')
-        .select('aluno_id, responsavel_id')
-        .in('responsavel_id', Array.from(new Set(respIds)))
-      for (const v of vinculos || []) {
-        addId(v.aluno_id)
-        addId(v.responsavel_id)
-        if (v.aluno_id) linkedStudentIdCandidates.add(String(v.aluno_id).trim())
-      }
+      if (!respIds.includes(rId)) respIds.push(rId)
     }
 
     const allLinkedStudentMap = new Map<string, any>()
     for (const a of alunoRows || []) {
-      addId(a.id)
-      addEmail(a.dados?.email)
-      if (a.id) allLinkedStudentMap.set(String(a.id).trim(), a)
+      const aId = String(a.id || '').trim()
+      if (!aId || !familyScope.alunoIds.has(aId)) continue
+      addId(aId)
+      if (aId) allLinkedStudentMap.set(aId, a)
     }
 
     const missingStudentIds = Array.from(linkedStudentIdCandidates).filter(id => !allLinkedStudentMap.has(id))
     if (missingStudentIds.length > 0) {
+      const quotedIds = missingStudentIds.map(quotePostgrestValue).join(',')
       const { data: extraAlunos } = await supabase
         .from('alunos')
         .select('id, status, matricula, dados')
-        .or(`id.in.(${missingStudentIds.join(',')}),matricula.in.(${missingStudentIds.join(',')})`)
+        .or(`id.in.(${quotedIds}),matricula.in.(${quotedIds})`)
       for (const ea of extraAlunos || []) {
         addId(ea.id)
         if (ea.id) allLinkedStudentMap.set(String(ea.id).trim(), ea)
@@ -196,7 +178,7 @@ export async function POST(request: NextRequest) {
     }
 
     const isAdmin = isStaff && ['administrador', 'administrador master', 'admin', 'diretor', 'diretor geral', 'master'].includes(
-      String(dbUser?.perfil || dbUser?.cargo || user.user_metadata?.perfil || '').toLowerCase().trim()
+      String(dbUser?.perfil || dbUser?.cargo || '').toLowerCase().trim()
     )
 
     if (!isAdmin) {

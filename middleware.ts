@@ -398,23 +398,24 @@ export async function middleware(request: NextRequest) {
               return NextResponse.redirect(new URL(redirectParam, request.url))
             }
 
+            const appRoleType = String(data.user.app_metadata?.role_type || '').toLowerCase()
             const perfil = data.user.user_metadata?.perfil || ''
             const cargo = data.user.user_metadata?.cargo || ''
-            const appRoleType = data.user.app_metadata?.role_type || ''
-            const hasOnlyFamilyIds = Boolean(data.user.user_metadata?.aluno_id || data.user.user_metadata?.responsavel_id) &&
-              !data.user.user_metadata?.system_user_id &&
-              !data.user.user_metadata?.colaborador_id &&
-              !data.user.user_metadata?.hasDualRole
-            const isFamilyOrStudent = (
-              appRoleType === 'aluno' ||
-              appRoleType === 'responsavel' ||
-              perfil === 'Família' ||
-              perfil === 'Responsável' ||
-              perfil === 'Aluno' ||
-              cargo === 'Responsável' ||
-              cargo === 'Aluno' ||
-              hasOnlyFamilyIds
-            )
+            const hasOnlyFamilyIds = Boolean(data.user.app_metadata?.aluno_id || data.user.app_metadata?.responsavel_id) &&
+              !data.user.app_metadata?.system_user_id &&
+              !data.user.app_metadata?.colaborador_id
+            const isFamilyOrStudent = appRoleType === 'staff'
+              ? false
+              : (appRoleType === 'aluno' || appRoleType === 'responsavel')
+                ? true
+                : (
+                    perfil === 'Família' ||
+                    perfil === 'Responsável' ||
+                    perfil === 'Aluno' ||
+                    cargo === 'Responsável' ||
+                    cargo === 'Aluno' ||
+                    hasOnlyFamilyIds
+                  )
 
             if (isFamilyOrStudent) {
               return NextResponse.redirect(new URL('/agenda-digital', request.url))
@@ -593,9 +594,9 @@ export async function middleware(request: NextRequest) {
       return redirectResponse
     }
 
-    // Se o cliente possui cookie de sessão do projeto / app móvel Capacitor,
-    // permite o carregamento da página para que o client-side restaure do Keychain/Preferences
-    if (hasAuthCookie || isCapacitorClient) {
+    // Apenas permite bypass client-side se existir cookie real de sessão do projeto
+    // (evita bypass de páginas protegidas por forjamento de User-Agent: Capacitor sem cookie)
+    if (hasAuthCookie) {
       return response
     }
 
@@ -612,23 +613,24 @@ export async function middleware(request: NextRequest) {
   }
 
   // ── Usuário autenticado: verificar se não é família/aluno tentando acessar rotas do ERP ──
+  const appRoleType = String(user.app_metadata?.role_type || '').toLowerCase()
   const perfil = user.user_metadata?.perfil || ''
   const cargo = user.user_metadata?.cargo || ''
-  const appRoleType = user.app_metadata?.role_type || ''
-  const hasOnlyFamilyIds = Boolean(user.user_metadata?.aluno_id || user.user_metadata?.responsavel_id) &&
-    !user.user_metadata?.system_user_id &&
-    !user.user_metadata?.colaborador_id &&
-    !user.user_metadata?.hasDualRole
-  const isFamilyOrStudent = (
-    appRoleType === 'aluno' ||
-    appRoleType === 'responsavel' ||
-    perfil === 'Família' ||
-    perfil === 'Responsável' ||
-    perfil === 'Aluno' ||
-    cargo === 'Responsável' ||
-    cargo === 'Aluno' ||
-    hasOnlyFamilyIds
-  )
+  const hasOnlyFamilyIds = Boolean(user.app_metadata?.aluno_id || user.app_metadata?.responsavel_id) &&
+    !user.app_metadata?.system_user_id &&
+    !user.app_metadata?.colaborador_id
+  const isFamilyOrStudent = appRoleType === 'staff'
+    ? false
+    : (appRoleType === 'aluno' || appRoleType === 'responsavel')
+      ? true
+      : (
+          perfil === 'Família' ||
+          perfil === 'Responsável' ||
+          perfil === 'Aluno' ||
+          cargo === 'Responsável' ||
+          cargo === 'Aluno' ||
+          hasOnlyFamilyIds
+        )
 
   // Família/Aluno só pode acessar /agenda-digital e suas APIs
   if (isFamilyOrStudent) {

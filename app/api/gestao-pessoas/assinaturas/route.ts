@@ -3,6 +3,11 @@ import { requireStaff, requireAdminOrDirecao } from '@/lib/server/authGuard'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { createClient } from '@supabase/supabase-js'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import {
+  sanitizeCaptchaToken,
+  isSupabaseCaptchaError,
+  verifyRecentPasswordProof,
+} from '@/lib/server/turnstile'
 import crypto from 'crypto'
 
 export const dynamic = 'force-dynamic'
@@ -87,26 +92,44 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json()
-    const { senha, entidade_id, entidade_tipo } = body
+    const { senha, entidade_id, entidade_tipo, captchaToken, recentPasswordProof } = body
+    const cleanCaptchaToken = sanitizeCaptchaToken(captchaToken)
 
-    if (!senha || !entidade_id || !entidade_tipo) {
+    if (!entidade_id || !entidade_tipo) {
       return NextResponse.json({ error: 'Dados incompletos' }, { status: 400 })
     }
 
-    // 1. Validar a senha autenticando com o supabase anon client
-    const supabaseAnon = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    const proofAlreadyVerified = Boolean(
+      recentPasswordProof && user?.id && verifyRecentPasswordProof(recentPasswordProof, user.id)
     )
-    
-    const isShortPassword = String(senha).length > 0 && String(senha).length < 6
-    const { error: signInError } = await supabaseAnon.auth.signInWithPassword({
-      email: user?.email || '',
-      password: isShortPassword ? `${senha}::imp6` : String(senha)
-    })
 
-    if (signInError) {
-      return NextResponse.json({ error: 'Senha incorreta' }, { status: 401 })
+    if (!proofAlreadyVerified) {
+      if (!senha) {
+        return NextResponse.json({ error: 'Dados incompletos' }, { status: 400 })
+      }
+
+      // 1. Validar a senha autenticando com o supabase anon client
+      const supabaseAnon = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+      )
+
+      const isShortPassword = String(senha).length > 0 && String(senha).length < 6
+      const { error: signInError } = await supabaseAnon.auth.signInWithPassword({
+        email: user?.email || '',
+        password: isShortPassword ? `${senha}::imp6` : String(senha),
+        ...(cleanCaptchaToken ? { options: { captchaToken: cleanCaptchaToken } } : {}),
+      })
+
+      if (signInError) {
+        if (isSupabaseCaptchaError(signInError)) {
+          return NextResponse.json(
+            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            { status: 400 }
+          )
+        }
+        return NextResponse.json({ error: 'Senha incorreta' }, { status: 401 })
+      }
     }
 
     // 2. Registrar assinatura

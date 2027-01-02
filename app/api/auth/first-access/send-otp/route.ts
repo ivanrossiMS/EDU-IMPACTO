@@ -11,6 +11,8 @@ import {
   isResponsavelAccessBlocked,
   checkResponsavelHasActiveStudent,
 } from '@/lib/server/studentStatusHelper'
+import { quotePostgrestValue } from '@/lib/server/postgrestSanitize'
+import { extractClientIp, verifyTurnstileToken } from '@/lib/server/turnstile'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +24,7 @@ const otpSendCooldownMap = new Map<string, number>()
 
 export async function POST(request: Request) {
   try {
-    const { query } = await request.json().catch(() => ({}))
+    const { query, captchaToken } = await request.json().catch(() => ({}))
 
     if (!query || typeof query !== 'string' || !query.trim()) {
       return NextResponse.json({ error: 'Informe seu e-mail cadastrado.' }, { status: 400 })
@@ -37,7 +39,18 @@ export async function POST(request: Request) {
       )
     }
 
-    const clientIp = (request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown').split(',')[0].trim()
+    const clientIp = extractClientIp(request) || 'unknown'
+    const captchaCheck = await verifyTurnstileToken(
+      captchaToken,
+      clientIp !== 'unknown' ? clientIp : undefined
+    )
+    if (!captchaCheck.ok) {
+      return NextResponse.json(
+        { error: captchaCheck.error, captchaFailed: true },
+        { status: 400 }
+      )
+    }
+
     const nowMs = Date.now()
     for (const [k, exp] of otpSendCooldownMap.entries()) {
       if (exp <= nowMs) otpSendCooldownMap.delete(k)
@@ -231,7 +244,7 @@ export async function POST(request: Request) {
     const { data: alunosRows } = await supabaseAdmin
       .from('alunos')
       .select('id, nome, email, matricula, telefone, dados, status')
-      .or(`email.ilike.${q},dados->>email.ilike.${q}`)
+      .or(`email.ilike.${quotePostgrestValue(q)},dados->>email.ilike.${quotePostgrestValue(q)}`)
       .limit(1)
 
     const aluno = alunosRows?.[0]

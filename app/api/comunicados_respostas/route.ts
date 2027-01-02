@@ -419,7 +419,8 @@ export async function POST(request: Request) {
   const { user, errorResponse } = await requireAuth(request)
   if (errorResponse) return errorResponse
 
-  const supabase = await createProtectedClient();
+  // Usa admin client após validação autoritativa de escopo/remetente (RLS bloqueia escrita direta por não-staff)
+  const supabase = getAdminClient();
   try {
     const body = await request.json();
     const { searchParams } = new URL(request.url);

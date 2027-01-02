@@ -3,6 +3,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { triggerCalendarRemindersIfDue } from '@/lib/server/calendarReminders'
 import { triggerBirthdayAnnouncementsIfDue } from '@/lib/server/aniversarioHelper'
 import { recordPortariaMovimentacao, hasRecentPortariaMovimentacao } from '@/lib/server/portariaMovimentacoesLogger'
+import { timingSafeTokenEqual } from '@/lib/server/postgrestSanitize'
 
 /**
  * GET /api/portaria/cron-push
@@ -24,11 +25,11 @@ import { recordPortariaMovimentacao, hasRecentPortariaMovimentacao } from '@/lib
  */
 export async function GET(req: Request) {
   const supabase = getAdminClient()
-  // Verificar se é uma chamada autorizada do Vercel Cron
-  const authHeader = req.headers.get('authorization')
-  const isCronSecretValid = Boolean(process.env.CRON_SECRET && authHeader === `Bearer ${process.env.CRON_SECRET}`)
-  const isVercelCronWithoutSecret = !process.env.CRON_SECRET && req.headers.get('x-vercel-cron') === '1'
-  if (!isCronSecretValid && !isVercelCronWithoutSecret) {
+  // Verificar se é uma chamada autorizada do Cron (fail-closed em produção)
+  const authHeader = req.headers.get('authorization') || ''
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
+  const isCronSecretValid = Boolean(process.env.CRON_SECRET && timingSafeTokenEqual(bearer, process.env.CRON_SECRET))
+  if (!isCronSecretValid) {
     // Permitir chamadas locais de teste apenas em ambiente de desenvolvimento
     const host = req.headers.get('host') || ''
     const isLocalDev = process.env.NODE_ENV === 'development' && (host.includes('localhost') || host.includes('127.0.0.1'))

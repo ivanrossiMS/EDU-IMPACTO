@@ -6,8 +6,13 @@ import {
   isResponsavelAccessBlocked,
   checkResponsavelHasActiveStudent,
 } from '@/lib/server/studentStatusHelper'
+import { extractClientIp, verifyTurnstileToken } from '@/lib/server/turnstile'
 
 export const dynamic = 'force-dynamic'
+
+const VERIFY_FA_WINDOW_MS = 5 * 60 * 1000
+const VERIFY_FA_MAX_PER_IP = 10
+const verifyFaIpMap = new Map<string, { count: number; resetAt: number }>()
 
 // Consistent with login/update-password: valid email must have TLD of >=2 chars
 const isValidEmail = (email: string) =>
@@ -15,10 +20,36 @@ const isValidEmail = (email: string) =>
 
 export async function POST(request: Request) {
   try {
-    const { query } = await request.json()
+    const clientIp = (request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown').split(',')[0].trim()
+    if (clientIp !== 'unknown') {
+      const nowMs = Date.now()
+      if (verifyFaIpMap.size > 2000) verifyFaIpMap.clear()
+      const entry = verifyFaIpMap.get(clientIp)
+      if (!entry || entry.resetAt <= nowMs) {
+        verifyFaIpMap.set(clientIp, { count: 1, resetAt: nowMs + VERIFY_FA_WINDOW_MS })
+      } else if (entry.count >= VERIFY_FA_MAX_PER_IP) {
+        const waitSecs = Math.max(1, Math.ceil((entry.resetAt - nowMs) / 1000))
+        return NextResponse.json(
+          { error: `Muitas tentativas. Aguarde ${waitSecs} segundos e tente novamente.` },
+          { status: 429 }
+        )
+      } else {
+        entry.count += 1
+      }
+    }
+
+    const { query, captchaToken } = await request.json()
     
     if (!query) {
       return NextResponse.json({ error: 'E-mail, matrícula ou CPF obrigatório' }, { status: 400 })
+    }
+
+    const captchaCheck = await verifyTurnstileToken(captchaToken, extractClientIp(request))
+    if (!captchaCheck.ok) {
+      return NextResponse.json(
+        { error: captchaCheck.error, captchaFailed: true },
+        { status: 400 }
+      )
     }
 
     const q = query.trim().toLowerCase()
@@ -52,7 +83,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ 
           error: "Sua senha já foi configurada. Use o Login normal ou 'Esqueci minha senha' para receber um link por e-mail.",
           alreadyConfigured: true,
-          user: userPayload
+          emailMasked: userPayload.emailMasked
         }, { status: 409 })
       }
       return NextResponse.json({ user: userPayload })
@@ -128,7 +159,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ 
           error: "Sua senha já foi configurada. Use o Login normal ou 'Esqueci minha senha' para receber um link por e-mail.",
           alreadyConfigured: true,
-          user: userPayload
+          emailMasked: userPayload.emailMasked
         }, { status: 409 })
       }
 
@@ -218,7 +249,7 @@ export async function POST(request: Request) {
           return NextResponse.json({ 
             error: "Sua senha já foi configurada. Use o Login normal ou 'Esqueci minha senha' para receber um link por e-mail.",
             alreadyConfigured: true,
-            user: userPayload
+            emailMasked: userPayload.emailMasked
           }, { status: 409 })
         }
       }

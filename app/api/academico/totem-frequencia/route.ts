@@ -13,6 +13,7 @@ import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
 import { getResponsavelIdsForTargets } from '@/lib/server/notificationHelper'
+import { timingSafeTokenEqual } from '@/lib/server/postgrestSanitize'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,9 +21,9 @@ export const dynamic = 'force-dynamic'
 function validarToken(request: Request): boolean {
   const authHeader = request.headers.get('Authorization') || ''
   const token = authHeader.replace(/^Bearer\s+/i, '').trim()
-  const secret = process.env.API_TOTEM_SECRET || (process.env.NODE_ENV !== 'production' ? '1081' : '')
-  if (!secret) return false
-  return token === secret
+  const secret = process.env.API_TOTEM_SECRET || ''
+  if (!secret || !token) return false
+  return timingSafeTokenEqual(token, secret)
 }
 
 // ── Normaliza data para YYYY-MM-DD ────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
+import { timingSafeTokenEqual } from '@/lib/server/postgrestSanitize'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,14 +14,19 @@ const FALLBACK_KEY = 'matriculas_contratos_list'
 export async function POST(request: Request) {
   try {
     const webhookSecret = process.env.ZAPSIGN_WEBHOOK_SECRET
-    if (webhookSecret) {
+    if (!webhookSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        console.error('[ZapSign Webhook] ZAPSIGN_WEBHOOK_SECRET não configurado em produção.')
+        return NextResponse.json({ error: 'Webhook secret não configurado.' }, { status: 503 })
+      }
+    } else {
       const url = new URL(request.url)
       const provided =
         request.headers.get('x-zapsign-secret') ||
         request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ||
         url.searchParams.get('secret') ||
         ''
-      if (provided !== webhookSecret) {
+      if (!timingSafeTokenEqual(provided, webhookSecret)) {
         return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
       }
     }

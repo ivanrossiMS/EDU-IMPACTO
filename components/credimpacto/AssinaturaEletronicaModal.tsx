@@ -18,6 +18,7 @@ import {
 import { CredImpactoEmprestimo } from '@/types/credimpacto'
 import { formatBrl } from '@/lib/credimpacto/engine'
 import { toast } from 'sonner'
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget'
 
 interface AssinaturaEletronicaModalProps {
   loan: CredImpactoEmprestimo | null
@@ -36,6 +37,8 @@ export function AssinaturaEletronicaModal({
   const [tipoChavePix, setTipoChavePix] = useState<TipoChavePix>('cpf')
   const [chavePix, setChavePix] = useState('')
   const [senha, setSenha] = useState('')
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [captchaResetKey, setCaptchaResetKey] = useState(0)
   const [aceitoContrato, setAceitoContrato] = useState(false)
   const [aceitoDesconto, setAceitoDesconto] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -151,6 +154,11 @@ export function AssinaturaEletronicaModal({
       }
     }
 
+    if (isTurnstileClientEnabled() && !captchaToken) {
+      toast.error('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de assinar.')
+      return
+    }
+
     setIsSubmitting(true)
     try {
       const formattedCpf = formatCpfMask(cpf)
@@ -163,7 +171,8 @@ export function AssinaturaEletronicaModal({
           chavePix: cleanPix,
           tipoChavePix,
           senha,
-          termoAceito: true
+          termoAceito: true,
+          captchaToken: captchaToken || undefined,
         })
       })
 
@@ -181,6 +190,8 @@ export function AssinaturaEletronicaModal({
       toast.success('Assinatura eletrônica autenticada e certificada com sucesso!')
       onSignatureSuccess()
     } catch (err: any) {
+      setCaptchaToken(null)
+      setCaptchaResetKey(k => k + 1)
       toast.error(err.message || 'Falha ao autenticar assinatura.')
     } finally {
       setIsSubmitting(false)
@@ -436,6 +447,14 @@ export function AssinaturaEletronicaModal({
               <p className="text-[10px] text-slate-400 dark:text-slate-500">
                 A validação de senha garante a autenticidade jurídica da assinatura eletrônica.
               </p>
+              <div className="pt-2">
+                <TurnstileWidget
+                  theme="auto"
+                  action="credimpacto_sign"
+                  resetKey={captchaResetKey}
+                  onToken={setCaptchaToken}
+                />
+              </div>
             </div>
 
             {(() => {

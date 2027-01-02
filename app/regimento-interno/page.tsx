@@ -4,6 +4,7 @@ import React from 'react';
 import { Book, Search, FileText, ShieldCheck, ArrowUp, Printer, Bookmark, CheckCircle2, ChevronDown, ChevronUp, X, Lock, Trash2 } from "lucide-react";
 import styles from "./regimento.module.css";
 import { supabase } from '@/lib/supabase';
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget';
 
 const regimentoData = [
   {
@@ -540,6 +541,10 @@ export default function RegimentoInternoPage() {
   const [modalPassword, setModalPassword] = React.useState('');
   const [signLoading, setSignLoading] = React.useState(false);
   const [modalError, setModalError] = React.useState('');
+  const [signCaptchaToken, setSignCaptchaToken] = React.useState<string | null>(null);
+  const [signCaptchaResetKey, setSignCaptchaResetKey] = React.useState(0);
+  const [forgotCaptchaToken, setForgotCaptchaToken] = React.useState<string | null>(null);
+  const [forgotCaptchaResetKey, setForgotCaptchaResetKey] = React.useState(0);
   const [signSuccess, setSignSuccess] = React.useState(false);
   const [clientIp, setClientIp] = React.useState('');
 
@@ -687,13 +692,18 @@ export default function RegimentoInternoPage() {
 
   const handleModalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isTurnstileClientEnabled() && !signCaptchaToken) {
+      setModalError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de continuar.');
+      return;
+    }
     setSignLoading(true);
     setModalError('');
 
     try {
       let activeUser = user;
+      let recentPasswordProof: string | undefined;
 
-      // Se não estiver logado, faz login primeiro
+      // Se não estiver logado, faz login primeiro (token Turnstile é de uso único; o login retorna recentPasswordProof)
       if (!activeUser) {
         if (!modalEmail || !modalPassword) {
           throw new Error('E-mail e senha são necessários.');
@@ -702,7 +712,11 @@ export default function RegimentoInternoPage() {
         const loginRes = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: modalEmail, password: modalPassword })
+          body: JSON.stringify({
+            email: modalEmail,
+            password: modalPassword,
+            captchaToken: signCaptchaToken || undefined,
+          })
         });
 
         if (!loginRes.ok) {
@@ -714,6 +728,7 @@ export default function RegimentoInternoPage() {
         if (loginData.error) {
           throw new Error(loginData.error);
         }
+        recentPasswordProof = loginData.recentPasswordProof;
         const meta = loginData.user?.user_metadata || {};
         activeUser = {
           id: loginData.user.id,
@@ -732,7 +747,10 @@ export default function RegimentoInternoPage() {
         body: JSON.stringify({
           senha: modalPassword,
           entidade_id: 'regimento_interno',
-          entidade_tipo: 'regimento_interno'
+          entidade_tipo: 'regimento_interno',
+          ...(recentPasswordProof
+            ? { recentPasswordProof }
+            : { captchaToken: signCaptchaToken || undefined }),
         })
       });
 
@@ -756,6 +774,8 @@ export default function RegimentoInternoPage() {
     } catch (err: any) {
       setModalError(err.message || 'Ocorreu um erro.');
     } finally {
+      setSignCaptchaToken(null);
+      setSignCaptchaResetKey(k => k + 1);
       setSignLoading(false);
     }
   };
@@ -948,6 +968,11 @@ export default function RegimentoInternoPage() {
     setFaLoading(true); setFaError(''); setFaNeedsFirstAccess(false);
     
     if (modalStep === 'forgot_password') {
+      if (isTurnstileClientEnabled() && !forgotCaptchaToken) {
+        setFaError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de continuar.');
+        setFaLoading(false);
+        return;
+      }
       try {
         const res = await fetch('/api/auth/recover-password', {
           method: 'POST',
@@ -955,6 +980,7 @@ export default function RegimentoInternoPage() {
           body: JSON.stringify({
             email: faQuery.trim().toLowerCase(),
             origin: window.location.origin,
+            captchaToken: forgotCaptchaToken || undefined,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -977,6 +1003,8 @@ export default function RegimentoInternoPage() {
       } catch (err: any) {
         setFaError(err.message || 'Erro ao enviar instruções. Verifique o e-mail digitado.');
       } finally {
+        setForgotCaptchaToken(null);
+        setForgotCaptchaResetKey(k => k + 1);
         setFaLoading(false);
       }
     } else {
@@ -1718,6 +1746,15 @@ export default function RegimentoInternoPage() {
                     </div>
                   )}
 
+                  <div className="mt-4">
+                    <TurnstileWidget
+                      theme="light"
+                      action="regimento_sign"
+                      resetKey={signCaptchaResetKey}
+                      onToken={setSignCaptchaToken}
+                    />
+                  </div>
+
                   <button
                     type="submit"
                     disabled={signLoading}
@@ -1821,6 +1858,15 @@ export default function RegimentoInternoPage() {
                           </button>
                         )}
                       </div>
+                    )}
+
+                    {modalStep === 'forgot_password' && (
+                      <TurnstileWidget
+                        theme="light"
+                        action="recover_password"
+                        resetKey={forgotCaptchaResetKey}
+                        onToken={setForgotCaptchaToken}
+                      />
                     )}
 
                     <button

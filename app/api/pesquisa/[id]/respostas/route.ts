@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server'
 import { getAuthenticatedUser, createAdminClient } from '@/lib/server/supabaseServerFactory'
 import { createClient } from '@supabase/supabase-js'
+import { sanitizeCaptchaToken, isSupabaseCaptchaError } from '@/lib/server/turnstile'
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id: pesquisa_id } = await params
     const body = await req.json()
-    const { email, password, respostas_json } = body
+    const { email, password, respostas_json, captchaToken } = body
+    const cleanCaptchaToken = sanitizeCaptchaToken(captchaToken)
 
     // 1. Tenta obter o usuário da sessão atual
     let userId: string | null = null
@@ -44,9 +46,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const { data: authData, error: authError } = await authClient.auth.signInWithPassword({
         email,
         password,
+        ...(cleanCaptchaToken ? { options: { captchaToken: cleanCaptchaToken } } : {}),
       })
 
       if (authError || !authData.user) {
+        if (isSupabaseCaptchaError(authError)) {
+          return NextResponse.json(
+            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            { status: 400 }
+          )
+        }
         return NextResponse.json({ error: 'Credenciais incorretas. Assinatura inválida.' }, { status: 401 })
       }
 

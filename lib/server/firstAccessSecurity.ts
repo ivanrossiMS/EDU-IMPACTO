@@ -12,6 +12,7 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 function getHmacSecret(): string {
   const secret =
     process.env.FIRST_ACCESS_HMAC_SECRET ||
+    process.env.APP_HMAC_SECRET ||
     process.env.JWT_SECRET_KEY ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.NEXTAUTH_SECRET

@@ -9,10 +9,18 @@ import {
 import { formatarCPF, formatTimestampSelo, validarCPF } from '@/lib/contracts/sealUtils'
 import { getOcorrenciaAnexo, parseOcorrenciaDados, type OcorrenciaAnexoInfo } from '@/lib/utils/ocorrenciaAnexo'
 
-const OC_SIGN_HMAC_SECRET =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.NEXTAUTH_SECRET ||
-  'impacto-edu-ocorrencias-sign-hmac-2026'
+function getOcorrenciaHmacSecrets(): string[] {
+  const ordered = [
+    process.env.OCORRENCIA_HMAC_SECRET,
+    process.env.APP_HMAC_SECRET,
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
+    process.env.LEGACY_HMAC_SECRET,
+    process.env.LEGACY_SUPABASE_SERVICE_ROLE_KEY,
+    process.env.NEXTAUTH_SECRET,
+  ]
+  const unique = Array.from(new Set(ordered.filter((s): s is string => Boolean(s && s.trim())).map(s => s.trim())))
+  return unique.length > 0 ? unique : ['impacto-edu-ocorrencias-sign-hmac-2026']
+}
 
 const MAX_ATTACHMENT_HASH_BYTES = 25 * 1024 * 1024
 
@@ -46,8 +54,18 @@ export interface OcorrenciaAssinaturaDigital {
   userAgent: string
 }
 
-function createHmacHex(data: string): string {
-  return crypto.createHmac('sha256', OC_SIGN_HMAC_SECRET).update(data, 'utf8').digest('hex').toUpperCase()
+function createHmacHex(data: string, secret?: string): string {
+  const key = secret || getOcorrenciaHmacSecrets()[0]
+  return crypto.createHmac('sha256', key).update(data, 'utf8').digest('hex').toUpperCase()
+}
+
+function verifyHmacHexWithRotation(data: string, actualHex: string): boolean {
+  for (const secret of getOcorrenciaHmacSecrets()) {
+    if (safeTimingEqualHex(createHmacHex(data, secret), actualHex)) {
+      return true
+    }
+  }
+  return false
 }
 
 function safeTimingEqualHex(expectedHex: string, actualHex: string): boolean {
@@ -256,8 +274,7 @@ export function verifyOcorrenciaAssinaturaDigital(oc: any): {
     return { hasSignature: true, valid: false, reason: 'Hash da assinatura divergente.' }
   }
 
-  const expectedHmac = createHmacHex(expectedSigHash)
-  if (!safeTimingEqualHex(expectedHmac, String(sig.seloHmacSha256 || ''))) {
+  if (!verifyHmacHexWithRotation(expectedSigHash, String(sig.seloHmacSha256 || ''))) {
     return { hasSignature: true, valid: false, reason: 'Selo HMAC inválido.' }
   }
 

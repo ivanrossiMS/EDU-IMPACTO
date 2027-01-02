@@ -34,6 +34,7 @@ import {
   attachEditCookieHeader,
 } from '@/lib/server/gpFormSecurity'
 import { getFormClosureState } from '@/lib/gestao-pessoas/formStatusUtils'
+import { sanitizeCaptchaToken, isSupabaseCaptchaError } from '@/lib/server/turnstile'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -137,10 +138,12 @@ export async function POST(
       answers,
       email,
       password,
+      captchaToken,
       manualRespondent,
       bulkRows,
       completionTimeSeconds,
     } = body
+    const cleanCaptchaToken = sanitizeCaptchaToken(captchaToken)
 
     const forms = await loadAllGPForms()
     const formIdx = forms.findIndex(f => f.id === formId)
@@ -455,9 +458,16 @@ export async function POST(
         await authClient.auth.signInWithPassword({
           email: String(email).trim(),
           password: String(password),
+          ...(cleanCaptchaToken ? { options: { captchaToken: cleanCaptchaToken } } : {}),
         })
 
       if (authError || !authData.user) {
+        if (isSupabaseCaptchaError(authError)) {
+          return NextResponse.json(
+            { error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.', captchaFailed: true },
+            { status: 400 }
+          )
+        }
         return NextResponse.json(
           { error: 'E-mail ou senha incorretos. Faça login com sua conta institucional.' },
           { status: 401 }

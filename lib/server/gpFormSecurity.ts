@@ -192,6 +192,7 @@ const FILE_TOKEN_TTL_MS = 6 * 60 * 60 * 1000 // 6 horas
 function getFileTokenHmacSecret(): string {
   const base =
     process.env.FORM_FILE_HMAC_SECRET ||
+    process.env.APP_HMAC_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     'impacto-gp-form-file-secret'

@@ -1,18 +1,25 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient, findAuthUserByEmail, getAllAuthUsersCached, invalidateAuthUsersCache } from '@/lib/server/supabaseAdminSingleton'
-import { requireStaff, clearAuthGuardCache } from '@/lib/server/authGuard'
+import { requireStaff, requireAdminOrDirecao, clearAuthGuardCache } from '@/lib/server/authGuard'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireStaff(request)
-  if (errorResponse) return errorResponse
-
   try {
     const { type, id } = await request.json()
 
     if (!type || !id) {
       return NextResponse.json({ error: 'Tipo e ID são obrigatórios' }, { status: 400 })
+    }
+
+    let callerPerfil = ''
+    if (type === 'system_user') {
+      const adminCheck = await requireAdminOrDirecao(request)
+      if (adminCheck.errorResponse) return adminCheck.errorResponse
+      callerPerfil = String(adminCheck.perfil || '').toLowerCase()
+    } else {
+      const { errorResponse } = await requireStaff(request)
+      if (errorResponse) return errorResponse
     }
 
     const supabaseAdmin = getAdminClient()
@@ -132,13 +139,22 @@ export async function POST(request: Request) {
       // Find system user
       const { data: sysUser, error: dbErr } = await supabaseAdmin
         .from('system_users')
-        .select('id, email, auth_id')
+        .select('id, email, auth_id, perfil')
         .eq('id', id)
         .maybeSingle()
 
       if (dbErr) throw dbErr
       if (!sysUser) {
         return NextResponse.json({ error: 'Usuário do sistema não encontrado' }, { status: 404 })
+      }
+      if (
+        String(sysUser.perfil || '').toLowerCase().includes('master') &&
+        !callerPerfil.includes('master')
+      ) {
+        return NextResponse.json(
+          { error: 'Apenas um Administrador Master pode reiniciar o acesso de outro Master.' },
+          { status: 403 }
+        )
       }
 
       // Para system_users, o ID do banco ou auth_id pode ser usado diretamente

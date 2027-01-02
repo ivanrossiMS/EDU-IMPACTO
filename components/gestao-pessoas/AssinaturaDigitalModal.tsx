@@ -3,11 +3,12 @@
 import React, { useState } from 'react'
 import { motion } from 'framer-motion'
 import { X, Lock, CheckCircle, ShieldCheck } from 'lucide-react'
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget'
 
 type Props = {
   isOpen: boolean
   onClose: () => void
-  onSign: (senha: string) => Promise<boolean>
+  onSign: (senha: string, captchaToken?: string) => Promise<boolean>
   title: string
   subtitle?: string
 }
@@ -17,28 +18,47 @@ export function AssinaturaDigitalModal({ isOpen, onClose, onSign, title, subtitl
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [captchaResetKey, setCaptchaResetKey] = useState(0)
 
   if (!isOpen) return null
 
+  const handleClose = () => {
+    setCaptchaToken(null)
+    setCaptchaResetKey(k => k + 1)
+    setError('')
+    onClose()
+  }
+
   const handleSign = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (isTurnstileClientEnabled() && !captchaToken) {
+      setError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de assinar.')
+      return
+    }
     setLoading(true)
     setError('')
     
     try {
-      const isSuccess = await onSign(senha)
+      const isSuccess = await onSign(senha, captchaToken || undefined)
       if (isSuccess) {
         setSuccess(true)
         setTimeout(() => {
           onClose()
           setSuccess(false)
           setSenha('')
+          setCaptchaToken(null)
+          setCaptchaResetKey(k => k + 1)
         }, 2000)
       } else {
-        setError('Senha incorreta. Tente novamente.')
+        setError('Senha incorreta ou verificação expirada. Tente novamente.')
+        setCaptchaToken(null)
+        setCaptchaResetKey(k => k + 1)
       }
     } catch (e) {
       setError('Erro ao processar assinatura.')
+      setCaptchaToken(null)
+      setCaptchaResetKey(k => k + 1)
     } finally {
       setLoading(false)
     }
@@ -62,7 +82,7 @@ export function AssinaturaDigitalModal({ isOpen, onClose, onSign, title, subtitl
         }}
       >
         <button
-          onClick={onClose}
+          onClick={handleClose}
           style={{
             position: 'absolute', top: 24, right: 24,
             background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8'
@@ -118,6 +138,15 @@ export function AssinaturaDigitalModal({ isOpen, onClose, onSign, title, subtitl
                   />
                 </div>
                 {error && <div style={{ color: '#ef4444', fontSize: 12, fontWeight: 500, marginTop: 8 }}>{error}</div>}
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <TurnstileWidget
+                  theme="light"
+                  action="gp_sign"
+                  resetKey={captchaResetKey}
+                  onToken={setCaptchaToken}
+                />
               </div>
 
               <button

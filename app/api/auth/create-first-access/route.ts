@@ -7,7 +7,7 @@ import {
   syncAlunoAuthOnEmailChange,
   syncResponsavelAuthOnEmailChange,
 } from '@/lib/server/supabaseAdminSingleton'
-import { requireStaff, clearAuthGuardCache } from '@/lib/server/authGuard'
+import { requireStaff, requireAdminOrDirecao, clearAuthGuardCache } from '@/lib/server/authGuard'
 import { invalidateColaboradoresCache } from '@/lib/server/colaboradoresCache'
 import { enviarEmailCredenciaisPrimeiroAcesso } from '@/lib/server/emailService'
 import {
@@ -113,15 +113,22 @@ function resolveBaseOrigin(request: Request, clientOrigin?: string): string {
 }
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireStaff(request)
-  if (errorResponse) return errorResponse
-
   try {
     const body = await request.json().catch(() => ({}))
     const { type, id, email: rawCustomEmail, password: rawPassword, sendEmail = false, origin } = body
 
     if (!type || !id) {
       return NextResponse.json({ error: 'Tipo e ID do usuário são obrigatórios.' }, { status: 400 })
+    }
+
+    let callerPerfil = ''
+    if (type === 'system_user') {
+      const adminCheck = await requireAdminOrDirecao(request)
+      if (adminCheck.errorResponse) return adminCheck.errorResponse
+      callerPerfil = String(adminCheck.perfil || '').toLowerCase()
+    } else {
+      const { errorResponse } = await requireStaff(request)
+      if (errorResponse) return errorResponse
     }
 
     const finalPassword =
@@ -150,6 +157,15 @@ export async function POST(request: Request) {
       if (dbErr) throw dbErr
       if (!sysUser) {
         return NextResponse.json({ error: 'Colaborador não encontrado.' }, { status: 404 })
+      }
+      if (
+        String(sysUser.perfil || '').toLowerCase().includes('master') &&
+        !callerPerfil.includes('master')
+      ) {
+        return NextResponse.json(
+          { error: 'Apenas um Administrador Master pode gerenciar credenciais de outro Master.' },
+          { status: 403 }
+        )
       }
       if (String(sysUser.status || 'ativo').trim().toLowerCase() === 'inativo') {
         return NextResponse.json(

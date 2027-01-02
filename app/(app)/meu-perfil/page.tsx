@@ -10,6 +10,7 @@ import {
 // Retirado imports de Server Actions para evitar erros de registro no servidor (usando endpoints HTTP tradicionais)
 import { uploadFileToSupabase } from '@/lib/upload/uploadClient'
 import { compressImage } from '@/lib/mediaCompressor'
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget'
 
 const MEU_PERFIL_STYLES = `
   .meu-perfil-container {
@@ -185,6 +186,8 @@ const PasswordChangeCard = React.memo(function PasswordChangeCard({ userId }: { 
   const [pwError, setPwError] = useState('')
   const [pwSuccess, setPwSuccess] = useState(false)
   const [isChangingPw, setIsChangingPw] = useState(false)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [captchaResetKey, setCaptchaResetKey] = useState(0)
   const pwTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -202,6 +205,9 @@ const PasswordChangeCard = React.memo(function PasswordChangeCard({ userId }: { 
     if (!pwForm.nova) return setPwError('Informe a nova senha')
     if (pwForm.nova !== pwForm.confirmar) return setPwError('As senhas não coincidem')
     if (pwForm.atual === pwForm.nova) return setPwError('A nova senha deve ser diferente da senha atual')
+    if (isTurnstileClientEnabled() && !captchaToken) {
+      return setPwError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de alterar a senha.')
+    }
 
     setIsChangingPw(true)
     try {
@@ -211,6 +217,7 @@ const PasswordChangeCard = React.memo(function PasswordChangeCard({ userId }: { 
         body: JSON.stringify({
           currentPassword: pwForm.atual,
           newPassword: pwForm.nova,
+          captchaToken: captchaToken || undefined,
         }),
       })
 
@@ -228,6 +235,8 @@ const PasswordChangeCard = React.memo(function PasswordChangeCard({ userId }: { 
     } catch (err: any) {
       setPwError(err?.message || 'Erro de conexão ao tentar alterar a senha.')
     } finally {
+      setCaptchaToken(null)
+      setCaptchaResetKey(k => k + 1)
       setIsChangingPw(false)
     }
   }
@@ -337,6 +346,13 @@ const PasswordChangeCard = React.memo(function PasswordChangeCard({ userId }: { 
             <div style={{ fontSize: 11, color: '#10b981', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}><Check size={10} />Senhas coincidem</div>
           )}
         </div>
+
+        <TurnstileWidget
+          theme="light"
+          action="change_password"
+          resetKey={captchaResetKey}
+          onToken={setCaptchaToken}
+        />
 
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button

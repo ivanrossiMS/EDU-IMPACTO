@@ -240,3 +240,94 @@ test('Auditoria 2026-10-17 - Hardening de Matrículas Digitais (OTP Brute-Force)
   )
 })
 
+test('Auditoria 2027-01-02 - Blindagem P0/P1: escalação vertical, portaria sync-queue, saida/calls, IDOR push, segredos e Capacitor', () => {
+  const createFirstAccess = readRepoFile('app/api/auth/create-first-access/route.ts')
+  assert.ok(createFirstAccess.includes('requireAdminOrDirecao'), 'create-first-access deve exigir requireAdminOrDirecao para system_user')
+  assert.ok(createFirstAccess.includes('Apenas um Administrador Master'), 'create-first-access deve impedir não-Master de alterar Master')
+
+  const resetAccess = readRepoFile('app/api/auth/reset-access/route.ts')
+  assert.ok(resetAccess.includes('requireAdminOrDirecao'), 'reset-access deve exigir requireAdminOrDirecao para system_user')
+
+  const updatePassword = readRepoFile('app/api/auth/update-password/route.ts')
+  assert.ok(updatePassword.includes('requireAdminOrDirecao'), 'update-password deve exigir requireAdminOrDirecao para system_user')
+
+  const syncQueue = readRepoFile('app/api/portaria/sync-queue/route.ts')
+  assert.ok(syncQueue.includes('authorizePortariaDaemonOrStaff'), 'portaria/sync-queue deve autenticar daemon ou staff em GET/POST')
+  assert.ok(!syncQueue.includes('await requireAuth(req)'), 'portaria/sync-queue PUT/DELETE deve exigir requireStaff, não requireAuth')
+
+  const saidaCalls = readRepoFile('app/api/saida/calls/route.ts')
+  assert.ok(saidaCalls.includes('dateParam.trim() !== todayStr'), 'saida/calls deve proteger consultas históricas via ?date=')
+
+  const syncPush = readRepoFile('app/api/push/sync-subscription/route.ts')
+  assert.ok(syncPush.includes('resolveFamilyScope(user)'), 'push/sync-subscription deve usar resolveFamilyScope autoritativo')
+  assert.ok(!syncPush.includes('user.user_metadata?.aluno_id'), 'push/sync-subscription não deve confiar em user_metadata.aluno_id')
+
+  const migrateRoute = readRepoFile('app/api/auth/migrate/route.ts')
+  assert.ok(!migrateRoute.includes('ChangeMe123!'), 'migrate legado não deve conter senha hardcoded ChangeMe123!')
+  assert.ok(migrateRoute.includes('status: 410'), 'migrate legado deve retornar HTTP 410 Gone')
+
+  const envExample = readRepoFile('.env.example')
+  assert.ok(!envExample.includes('API_TOTEM_SECRET=1081'), '.env.example não deve expor TOKEN 1081')
+
+  const catracaSh = readRepoFile('Registrar_Frequencia_CATRACA.sh')
+  assert.ok(!catracaSh.includes('TOKEN="1081"'), 'Registrar_Frequencia_CATRACA.sh não deve ter token 1081 hardcoded')
+
+  const catracaBat = readRepoFile('Registrar_Frequencia_CATRACA.bat')
+  assert.ok(!catracaBat.includes('set TOKEN=1081'), 'Registrar_Frequencia_CATRACA.bat não deve ter token 1081 hardcoded')
+
+  const catracaPy = readRepoFile('Sincronizar_Catraca.py')
+  assert.ok(!catracaPy.includes('Pass1081'), 'Sincronizar_Catraca.py não deve conter senha hardcoded das catracas')
+
+  const receiptToken = readRepoFile('lib/server/receiptToken.ts')
+  assert.ok(receiptToken.includes('LEGACY_HMAC_SECRET'), 'receiptToken deve suportar rotação via LEGACY_HMAC_SECRET')
+
+  const capacitorCfg = readRepoFile('capacitor.config.ts')
+  assert.ok(capacitorCfg.includes('cleartext: false'), 'capacitor.config.ts deve desabilitar cleartext HTTP')
+
+  const emergencyMigration = readRepoFile('supabase/migrations/20270102140000_emergency_security_and_perf_hardening.sql')
+  assert.ok(emergencyMigration.includes('public.get_my_aluno_ids()'), 'Migration deve criar helper get_my_aluno_ids()')
+  assert.ok(emergencyMigration.includes('system_users'), 'Migration deve endurecer system_users')
+})
+
+test('CAPTCHA Cloudflare Turnstile - CSP, helpers, zero-duplo-consumo e rotas protegidas', () => {
+  const nextConfig = readRepoFile('next.config.ts')
+  for (const directive of ['script-src', 'connect-src', 'frame-src']) {
+    const line = nextConfig.split('\n').find(l => l.includes(`"${directive} `))
+    assert.ok(line && line.includes('https://challenges.cloudflare.com'), `next.config.ts deve liberar challenges.cloudflare.com em ${directive}`)
+  }
+
+  const turnstileServer = readRepoFile('lib/server/turnstile.ts')
+  assert.ok(turnstileServer.includes('export async function verifyTurnstileToken'), 'Deve exportar verifyTurnstileToken')
+  assert.ok(turnstileServer.includes('export function isTurnstileEnabled'), 'Deve exportar isTurnstileEnabled')
+  assert.ok(turnstileServer.includes('export function signRecentPasswordProof'), 'Deve exportar signRecentPasswordProof')
+  assert.ok(turnstileServer.includes('export function verifyRecentPasswordProof'), 'Deve exportar verifyRecentPasswordProof')
+
+  const turnstileWidget = readRepoFile('components/security/TurnstileWidget.tsx')
+  assert.ok(turnstileWidget.includes('NEXT_PUBLIC_TURNSTILE_SITE_KEY'), 'TurnstileWidget deve ler NEXT_PUBLIC_TURNSTILE_SITE_KEY')
+  assert.ok(turnstileWidget.includes('if (!TURNSTILE_SITE_KEY)'), 'TurnstileWidget deve degradar graciosamente sem site key')
+
+  const changePasswordRoute = readRepoFile('app/api/auth/change-password/route.ts')
+  assert.ok(changePasswordRoute.includes("type: 'magiclink'") && changePasswordRoute.includes('verifyOtp'), 'change-password deve renovar sessão via generateLink + verifyOtp sem segundo signInWithPassword')
+  assert.ok((changePasswordRoute.match(/signInWithPassword/g) || []).length === 1, 'change-password deve chamar signInWithPassword apenas 1 vez')
+
+  for (const routePath of [
+    'app/api/auth/login/route.ts',
+    'app/api/credimpacto/assinar/route.ts',
+    'app/api/gestao-pessoas/assinaturas/route.ts',
+    'app/api/gestao-pessoas/formularios/[id]/respostas/route.ts',
+    'app/api/pesquisa/[id]/respostas/route.ts',
+  ]) {
+    const src = readRepoFile(routePath)
+    assert.ok(src.includes('captchaToken'), `${routePath} deve repassar captchaToken`)
+  }
+
+  for (const routePath of [
+    'app/api/auth/recover-password/route.ts',
+    'app/api/auth/first-access/send-otp/route.ts',
+    'app/api/auth/verify-first-access/route.ts',
+  ]) {
+    const src = readRepoFile(routePath)
+    assert.ok(src.includes('verifyTurnstileToken'), `${routePath} deve validar token com verifyTurnstileToken`)
+  }
+})
+

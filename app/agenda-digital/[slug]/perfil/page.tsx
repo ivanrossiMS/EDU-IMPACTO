@@ -28,6 +28,7 @@ import { AutorizacaoSaidaSozinhoSection } from '@/app/agenda-digital/components/
 import { AlunoFotoSection } from '@/app/agenda-digital/components/AlunoFotoSection'
 import { ImpactoPlayPushToggle } from '@/components/impacto-play/ImpactoPlayPushToggle'
 import { useAgendaDigital } from '@/lib/agendaDigitalContext'
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget'
 
 const PERFIL_PAGE_STYLES = `
   .avatar-edit-overlay:hover {
@@ -525,6 +526,8 @@ export default function ADPerfilPage() {
   const [pwError, setPwError] = useState('')
   const [pwSuccess, setPwSuccess] = useState(false)
   const [isChangingPw, setIsChangingPw] = useState(false)
+  const [pwCaptchaToken, setPwCaptchaToken] = useState<string | null>(null)
+  const [pwCaptchaResetKey, setPwCaptchaResetKey] = useState(0)
   const pwSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -565,6 +568,10 @@ export default function ADPerfilPage() {
       setPwError('A nova senha deve ser diferente da senha atual.')
       return
     }
+    if (isTurnstileClientEnabled() && !pwCaptchaToken) {
+      setPwError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de alterar a senha.')
+      return
+    }
 
     setIsChangingPw(true)
     try {
@@ -574,6 +581,7 @@ export default function ADPerfilPage() {
         body: JSON.stringify({
           currentPassword: pwForm.atual,
           newPassword: pwForm.nova,
+          captchaToken: pwCaptchaToken || undefined,
         }),
       })
 
@@ -602,6 +610,8 @@ export default function ADPerfilPage() {
       setPwError(msg)
       toast.error(msg)
     } finally {
+      setPwCaptchaToken(null)
+      setPwCaptchaResetKey(k => k + 1)
       setIsChangingPw(false)
     }
   }
@@ -2056,6 +2066,13 @@ export default function ADPerfilPage() {
                         )}
                       </div>
                     </div>
+
+                    <TurnstileWidget
+                      theme="auto"
+                      action="change_password"
+                      resetKey={pwCaptchaResetKey}
+                      onToken={setPwCaptchaToken}
+                    />
 
                     <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
                       <button

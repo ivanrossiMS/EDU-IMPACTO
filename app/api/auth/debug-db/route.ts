@@ -5,6 +5,10 @@ import { requireProfile } from '@/lib/server/authGuard'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
+  if (process.env.NODE_ENV === 'production') {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+
   try {
     const { errorResponse } = await requireProfile(['Master', 'Diretor Geral', 'Administrador', 'Administrador Master'], request)
     if (errorResponse) return errorResponse

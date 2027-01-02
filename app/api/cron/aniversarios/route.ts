@@ -3,17 +3,15 @@ import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { requireAuth } from '@/lib/server/authGuard'
 import { getCampoGrandeDateStr } from '@/lib/server/calendarReminders'
 import { runBirthdayAnnouncementsForDate } from '@/lib/server/aniversarioHelper'
+import { timingSafeTokenEqual } from '@/lib/server/postgrestSanitize'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 async function verifyCallerAuth(request: Request): Promise<{ authorized: boolean; reason?: string; userId?: string }> {
-  const authHeader = request.headers.get('authorization')
-  if (process.env.CRON_SECRET && authHeader === `Bearer ${process.env.CRON_SECRET}`) {
-    return { authorized: true }
-  }
-
-  if (!process.env.CRON_SECRET && request.headers.get('x-vercel-cron') === '1') {
+  const authHeader = request.headers.get('authorization') || ''
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : ''
+  if (process.env.CRON_SECRET && timingSafeTokenEqual(bearer, process.env.CRON_SECRET)) {
     return { authorized: true }
   }
 

@@ -330,7 +330,7 @@ export default function Treinamentos() {
         onClose={() => setAssinaturaData(null)}
         title={assinaturaData?.title || ''}
         subtitle="Lista de Presença do Treinamento"
-        onSign={async (senha) => {
+        onSign={async (senha, captchaToken) => {
           try {
             const res = await fetch('/api/gestao-pessoas/assinaturas', {
               method: 'POST',
@@ -338,7 +338,8 @@ export default function Treinamentos() {
               body: JSON.stringify({
                 senha,
                 entidade_id: assinaturaData?.id,
-                entidade_tipo: 'treinamento'
+                entidade_tipo: 'treinamento',
+                captchaToken: captchaToken || undefined,
               })
             })
             return res.ok

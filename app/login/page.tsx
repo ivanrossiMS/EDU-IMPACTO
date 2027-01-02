@@ -54,22 +54,10 @@ const TESTIMONIALS = [
 interface SysUser { id: string; nome: string; email: string; cargo: string; perfil: string; status: string; ultimoAcesso: string }
 type FoundUser  = { id: string; nome: string; email: string; cargo: string; perfil: string; userType?: string; matricula?: string; realId?: string }
 
-// ── Senha storage ─────────────────────────────────────────────────────────────
-const PASS_KEY = 'edu-user-passwords'
-function getSenhas(): Record<string, string> {
-  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return {}
-  try { return JSON.parse(localStorage.getItem(PASS_KEY) ?? '{}') } catch { return {} }
-}
-function setSenha(uid: string, senha: string) {
-  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return
-  const all = getSenhas(); all[uid] = senha; localStorage.setItem(PASS_KEY, JSON.stringify(all))
-}
-function verificarSenha(uid: string, senha: string): boolean { return getSenhas()[uid] === senha }
-function temSenha(uid: string): boolean { return !!getSenhas()[uid] }
-
 import { BackgroundEffects } from '@/components/ui/LoginBackground'
 import { BemEstarCheckinModal } from '@/components/login/BemEstarCheckinModal'
 import { useIsMobileVersion } from '@/lib/utils/isMobileVersion'
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget'
 
 const ModernLoadingSpinner = ({ size = 46 }: { size?: number }) => (
   <div style={{ width: size, height: size, borderRadius: Math.round(size * 0.3), background: "rgba(255,255,255,0.1)", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -152,6 +140,12 @@ export default function LoginPage() {
   const [showPw, setShowPw]     = useState(false)
   const [loginLoading, setLoginLoading] = useState(false)
   const [loginError, setLoginError]     = useState('')
+  const [loginCaptchaToken, setLoginCaptchaToken] = useState<string | null>(null)
+  const [loginCaptchaResetKey, setLoginCaptchaResetKey] = useState(0)
+  const [faCaptchaToken, setFaCaptchaToken] = useState<string | null>(null)
+  const [faCaptchaResetKey, setFaCaptchaResetKey] = useState(0)
+  const [resendCaptchaToken, setResendCaptchaToken] = useState<string | null>(null)
+  const [resendCaptchaResetKey, setResendCaptchaResetKey] = useState(0)
 
   // ── primeiro acesso — verificação
   const [faQuery, setFaQuery]   = useState('')
@@ -604,6 +598,10 @@ export default function LoginPage() {
       setLoginError('Informe um e-mail válido (ex: seu.nome@exemplo.com).')
       return
     }
+    if (isTurnstileClientEnabled() && !loginCaptchaToken) {
+      setLoginError('Aguarde ou conclua a verificação de segurança antes de entrar.')
+      return
+    }
     setLoginLoading(true); setLoginError('')
 
     const controller = new AbortController()
@@ -620,7 +618,8 @@ export default function LoginPage() {
         body: JSON.stringify({ 
           email: cleanEmail, 
           password: cleanPassword,
-          keepConnected: keepConnected
+          keepConnected: keepConnected,
+          captchaToken: loginCaptchaToken || undefined,
         })
       })
 
@@ -662,6 +661,8 @@ export default function LoginPage() {
     } catch (fetchErr: any) {
       clearTimeout(timeoutId)
       setLoginLoading(false)
+      setLoginCaptchaToken(null)
+      setLoginCaptchaResetKey(k => k + 1)
       if (fetchErr.name === 'AbortError') {
         setLoginError('Tempo limite de conexão excedido. O banco de dados (Supabase) não respondeu a tempo.')
       } else {
@@ -875,13 +876,17 @@ export default function LoginPage() {
       setFaError('Informe um e-mail válido (ex: seu.nome@exemplo.com).')
       return
     }
+    if (isTurnstileClientEnabled() && !faCaptchaToken) {
+      setFaError('Aguarde ou conclua a verificação de segurança antes de enviar o código.')
+      return
+    }
     setFaLoading(true); setFaError(''); setFaAlreadyConfiguredUser(null)
     
     try {
       const res = await fetch('/api/auth/first-access/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q })
+        body: JSON.stringify({ query: q, captchaToken: faCaptchaToken || undefined })
       })
 
       const data = await res.json().catch(() => ({}))
@@ -890,11 +895,17 @@ export default function LoginPage() {
         if (data.alreadyConfigured && data.user) {
           setFaAlreadyConfiguredUser(data.user)
           setFaError(data.error || 'Sua senha já foi configurada para este cadastro.')
+          setFaCaptchaToken(null)
+          setFaCaptchaResetKey(k => k + 1)
           return
         }
         throw new Error(data.error || 'Nenhum cadastro encontrado. Verifique com a secretaria escolar.')
       }
 
+      setFaCaptchaToken(null)
+      setFaCaptchaResetKey(k => k + 1)
+      setResendCaptchaToken(null)
+      setResendCaptchaResetKey(k => k + 1)
       setFaUser(data.user)
       setFaOtpToken(data.otpToken || '')
       setFaEmailMasked(data.emailMasked || '')
@@ -910,6 +921,8 @@ export default function LoginPage() {
       }, 250)
     } catch (err: any) {
       setFaError(err.message)
+      setFaCaptchaToken(null)
+      setFaCaptchaResetKey(k => k + 1)
     } finally {
       setFaLoading(false)
     }
@@ -1025,6 +1038,10 @@ export default function LoginPage() {
 
   const handleResendOtp = async () => {
     if (faOtpCooldown > 0 || faResendLoading) return
+    if (isTurnstileClientEnabled() && !resendCaptchaToken) {
+      setFaOtpError('Aguarde ou conclua a verificação de segurança antes de reenviar o código.')
+      return
+    }
     setFaResendLoading(true)
     setFaOtpError('')
     setFaResendSuccess('')
@@ -1033,7 +1050,10 @@ export default function LoginPage() {
       const res = await fetch('/api/auth/first-access/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: faQuery.trim().toLowerCase() }),
+        body: JSON.stringify({
+          query: faQuery.trim().toLowerCase(),
+          captchaToken: resendCaptchaToken || undefined,
+        }),
       })
 
       const data = await res.json().catch(() => ({}))
@@ -1042,6 +1062,8 @@ export default function LoginPage() {
         throw new Error(data.error || 'Falha ao reenviar código.')
       }
 
+      setResendCaptchaToken(null)
+      setResendCaptchaResetKey(k => k + 1)
       setFaOtpToken(data.otpToken)
       setFaOtpDigits(['', '', '', '', '', ''])
       setFaOtpCooldown(data.cooldownSeconds || 60)
@@ -1050,6 +1072,8 @@ export default function LoginPage() {
       setTimeout(() => otpInputRefs.current[0]?.focus(), 150)
     } catch (err: any) {
       setFaOtpError(err.message)
+      setResendCaptchaToken(null)
+      setResendCaptchaResetKey(k => k + 1)
     } finally {
       setFaResendLoading(false)
     }
@@ -1273,6 +1297,13 @@ export default function LoginPage() {
             </div>
           ) : null}
 
+          <TurnstileWidget
+            theme="dark"
+            action="login"
+            resetKey={loginCaptchaResetKey}
+            onToken={setLoginCaptchaToken}
+          />
+
           <button type="submit" disabled={loginLoading} style={{...btnBase(loginLoading), marginTop: 6, padding: '16px', background: loginLoading ? 'rgba(255,255,255,0.05)' : 'linear-gradient(90deg, #2563eb 0%, #a855f7 100%)', borderRadius: 16, boxShadow: loginLoading ? 'none' : '0 8px 32px rgba(139,92,246,0.4)'}}
             onMouseEnter={e=>{if(!loginLoading){e.currentTarget.style.transform='translateY(-2px)';e.currentTarget.style.boxShadow='0 12px 40px rgba(139,92,246,0.6)'}}}
             onMouseLeave={e=>{e.currentTarget.style.transform='';e.currentTarget.style.boxShadow='0 8px 32px rgba(139,92,246,0.4)'}}>
@@ -1430,6 +1461,12 @@ export default function LoginPage() {
           ) : (
             <ErrorBox msg={faError} />
           )}
+          <TurnstileWidget
+            theme="dark"
+            action="first_access_otp"
+            resetKey={faCaptchaResetKey}
+            onToken={setFaCaptchaToken}
+          />
           <button type="submit" disabled={faLoading||!faQuery.trim()} style={btnBase(faLoading||!faQuery.trim())}
             onMouseEnter={e=>{if(!faLoading){e.currentTarget.style.transform='translateY(-2px)'}}}
             onMouseLeave={e=>{e.currentTarget.style.transform=''}}>
@@ -1588,30 +1625,38 @@ export default function LoginPage() {
                 <span>Reenviar novo código em <strong style={{ color:'rgba(255,255,255,0.65)' }}>{faOtpCooldown}s</strong></span>
               </span>
             ) : (
-              <button
-                type="button"
-                onClick={handleResendOtp}
-                disabled={faResendLoading}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#60a5fa',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '6px 12px',
-                  borderRadius: 8,
-                  transition: 'all 0.2s',
-                }}
-                onMouseEnter={e => (e.currentTarget.style.background = 'rgba(59,130,246,0.1)')}
-                onMouseLeave={e => (e.currentTarget.style.background = 'none')}
-              >
-                {faResendLoading ? <Spinner /> : <span>🔄</span>}
-                <span>Não recebeu? Reenviar código</span>
-              </button>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                <TurnstileWidget
+                  theme="dark"
+                  action="first_access_resend"
+                  resetKey={resendCaptchaResetKey}
+                  onToken={setResendCaptchaToken}
+                />
+                <button
+                  type="button"
+                  onClick={handleResendOtp}
+                  disabled={faResendLoading}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#60a5fa',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '6px 12px',
+                    borderRadius: 8,
+                    transition: 'all 0.2s',
+                  }}
+                  onMouseEnter={e => (e.currentTarget.style.background = 'rgba(59,130,246,0.1)')}
+                  onMouseLeave={e => (e.currentTarget.style.background = 'none')}
+                >
+                  {faResendLoading ? <Spinner /> : <span>🔄</span>}
+                  <span>Não recebeu? Reenviar código</span>
+                </button>
+              </div>
             )}
           </div>
         </form>

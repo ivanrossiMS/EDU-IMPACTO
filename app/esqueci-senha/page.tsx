@@ -7,6 +7,7 @@ import { Mail, ArrowLeft, Send, CheckCircle2, AlertCircle, Shield, Lock, HelpCir
 import { BackgroundEffects } from '@/components/ui/LoginBackground';
 import { getWhatsAppShareUrl } from '@/lib/whatsapp';
 import { isNonDeliverableTestEmail } from '@/lib/utils/emailValidation';
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget';
 
 export default function EsqueciSenha() {
   const [email, setEmail] = useState('');
@@ -16,6 +17,8 @@ export default function EsqueciSenha() {
     usuario?: { nome?: string; email?: string; cargo?: string }
   } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const router = useRouter();
 
   useEffect(() => {
@@ -43,6 +46,15 @@ export default function EsqueciSenha() {
       return;
     }
 
+    if (isTurnstileClientEnabled() && !captchaToken) {
+      setMensagem({
+        tipo: 'erro',
+        texto: 'Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de continuar.',
+      });
+      setLoading(false);
+      return;
+    }
+
     try {
       const res = await fetch('/api/auth/recover-password', {
         method: 'POST',
@@ -50,6 +62,7 @@ export default function EsqueciSenha() {
         body: JSON.stringify({
           email: emailLimpo,
           origin: window.location.origin,
+          captchaToken: captchaToken || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -82,6 +95,8 @@ export default function EsqueciSenha() {
       });
     }
     
+    setCaptchaToken(null);
+    setCaptchaResetKey((k) => k + 1);
     setLoading(false);
   };
 
@@ -298,6 +313,13 @@ export default function EsqueciSenha() {
                 />
               </div>
             </div>
+
+            <TurnstileWidget
+              theme="dark"
+              action="recover_password"
+              resetKey={captchaResetKey}
+              onToken={setCaptchaToken}
+            />
 
             {/* Submit Button */}
             <button

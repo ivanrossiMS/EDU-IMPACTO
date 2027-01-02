@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getAdminClient, findAuthUserByEmail as findAuthUserByEmailFast, invalidateAuthUsersCache } from '@/lib/server/supabaseAdminSingleton'
-import { clearAuthGuardCache, requireStaff } from '@/lib/server/authGuard'
+import { clearAuthGuardCache, requireStaff, requireAdminOrDirecao } from '@/lib/server/authGuard'
 import { verifyCreationToken } from '@/lib/server/firstAccessSecurity'
 import {
   isStudentAccessBlocked,
@@ -50,11 +50,19 @@ export async function POST(request: Request) {
     }
 
     if (!isAuthorized) {
-      const staffCheck = await requireStaff(request)
-      if (staffCheck.errorResponse) {
+      const legacyIdStr = String(userIdLegacy || '')
+      const targetsSystemUser =
+        legacyIdStr.length > 0 &&
+        !legacyIdStr.startsWith('aluno-') &&
+        !legacyIdStr.startsWith('responsavel-') &&
+        !legacyIdStr.startsWith('virtual-')
+      const authCheck = targetsSystemUser
+        ? await requireAdminOrDirecao(request)
+        : await requireStaff(request)
+      if (authCheck.errorResponse) {
         return NextResponse.json(
           { error: 'Não autorizado. Utilize o fluxo oficial de Primeiro Acesso com verificação por código (OTP).' },
-          { status: 401 }
+          { status: targetsSystemUser && authCheck.user ? 403 : 401 }
         )
       }
     }

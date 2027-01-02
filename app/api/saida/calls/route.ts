@@ -158,6 +158,13 @@ export async function GET(request: Request) {
     })
     const todayStr = formatter.format(new Date())
 
+    // Bloqueia consulta histórica via ?date=YYYY-MM-DD (quando diferente de hoje) para não-staff
+    if (!studentId && !(fromDate || toDate) && dateParam && dateParam.trim() !== todayStr) {
+      const { requireStaff } = await import('@/lib/server/authGuard')
+      const { errorResponse } = await requireStaff(request)
+      if (errorResponse) return errorResponse
+    }
+
     // Define os limites de data considerando fuso America/Campo_Grande (-04:00)
     const effectiveFrom = fromDate || dateParam || (!toDate ? todayStr : null)
     const targetDate = effectiveFrom || todayStr

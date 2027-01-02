@@ -9,6 +9,7 @@ import {
   isResponsavelAccessBlocked,
   checkResponsavelHasActiveStudent,
 } from '@/lib/server/studentStatusHelper';
+import { quotePostgrestValue } from '@/lib/server/postgrestSanitize';
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -145,7 +146,7 @@ export async function GET(request: Request) {
       const { data } = await supabaseAdmin
         .from('system_users')
         .select('*')
-        .or(`id.eq.${user.id},auth_id.eq.${user.id},email.eq.${user.email}`)
+        .or(`id.eq.${quotePostgrestValue(user.id)},auth_id.eq.${quotePostgrestValue(user.id)}${user.email ? `,email.eq.${quotePostgrestValue(user.email)}` : ''}`)
         .maybeSingle();
       if (data && (isVirtualStudentEmail || !data.email || String(data.email).trim().toLowerCase() === cleanUserEmail)) {
         return data;

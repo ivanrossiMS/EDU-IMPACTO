@@ -145,20 +145,22 @@ for arg in sys.argv:
     if arg.startswith("--server="):
         SERVER_URL = arg.split("=", 1)[1].strip()
 
-NETLIFY_URL   = SERVER_URL.rstrip('/')
-CATRACA_SENHA = "Pass1081$"
-CATRACA_LOGIN = "admin"
+NETLIFY_URL        = SERVER_URL.rstrip('/')
+CATRACA_SENHA      = os.environ.get("CATRACA_SENHA", "")
+CATRACA_LOGIN      = os.environ.get("CATRACA_LOGIN", "admin")
+PORTARIA_SYNC_TOKEN = os.environ.get("PORTARIA_SYNC_TOKEN", "").strip()
+PORTARIA_WEBHOOK_TOKEN = os.environ.get("PORTARIA_WEBHOOK_TOKEN", "").strip()
 
 CATRACAS = [
     # Mestre iD Next (Centraliza todos os cadastros, biometrias e logs de Entrada [Portal 2 / Comp 810373889] e Saída Rua das Garças [Portal 1 / Comp 810373890])
-    {"nome": "Portaria Médio - PRINCIPAL", "ip": "192.168.1.150", "id": "0M0200/02638E", "porta": 80, "tipo": "mestre", "senha": "Pass1081$"},
+    {"nome": "Portaria Médio - PRINCIPAL", "ip": "192.168.1.150", "id": "0M0200/02638E", "porta": 80, "tipo": "mestre", "senha": os.environ.get("CATRACA_SENHA_MEDIO", CATRACA_SENHA)},
     # Catraca Bidirecional FUND1 (Entrada [Portal 2 / Comp 810373889] e Saída [Portal 1 / Comp 810373890] - lados invertidos idênticos à .150)
-    {"nome": "Portaria FUND1- PRINCIPAL",  "ip": "192.168.1.155", "id": "0M0200/02639C", "porta": 80, "tipo": "mestre", "senha": "Pass1081$"},
+    {"nome": "Portaria FUND1- PRINCIPAL",  "ip": "192.168.1.155", "id": "0M0200/02639C", "porta": 80, "tipo": "mestre", "senha": os.environ.get("CATRACA_SENHA_FUND1", CATRACA_SENHA)},
     # Catraca Autônoma de Entrada
     {"nome": "Portaria PRINCIPAL -INF",   "ip": "192.168.1.105", "id": "0M0200/0262CE", "porta": 80, "tipo": "entrada"},
 ]
 
-WEBHOOK_URL = f"{NETLIFY_URL}/api/portaria/webhook"
+WEBHOOK_URL = f"{NETLIFY_URL}/api/portaria/webhook" + (f"?token={PORTARIA_WEBHOOK_TOKEN}" if PORTARIA_WEBHOOK_TOKEN else "")
 
 SSL_CTX = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 SSL_CTX.check_hostname = False
@@ -400,13 +402,19 @@ def salvar_estado_catracas(estado):
         pass
 
 
-def post_json(url, body, cookie=None, timeout=6):
+def post_json(url, body, cookie=None, timeout=6, extra_headers=None):
     """Executa requisição HTTP POST JSON com timeout otimizado."""
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
     if cookie:
         req.add_header("Cookie", f"session={cookie}")
+    if extra_headers:
+        for hk, hv in extra_headers.items():
+            if hv:
+                req.add_header(hk, hv)
+    elif PORTARIA_SYNC_TOKEN and "/api/portaria/sync-queue" in url:
+        req.add_header("X-Sync-Token", PORTARIA_SYNC_TOKEN)
     try:
         ctx = SSL_CTX if url.startswith("https") else None
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
@@ -477,10 +485,11 @@ def autenticar_catraca(cat):
         senhas.append(cat["senha"])
     if cat.get("password"):
         senhas.append(cat["password"])
-    if CATRACA_SENHA not in senhas:
+    if CATRACA_SENHA and CATRACA_SENHA not in senhas:
         senhas.append(CATRACA_SENHA)
-    if "Pass1081" not in senhas:
-        senhas.append("Pass1081")
+    if not senhas:
+        print("  [ERRO SEGURANCA] Defina a variavel de ambiente CATRACA_SENHA antes de iniciar o daemon.")
+        return None, None
 
     for url in candidatos:
         for pwd in senhas:
@@ -1122,6 +1131,8 @@ def sincronizar_bloqueio_saida_em_lote(catracas):
     try:
         req = urllib.request.Request(url_rules, method="GET")
         req.add_header("User-Agent", "EduImpacto Local Sync Daemon")
+        if PORTARIA_SYNC_TOKEN:
+            req.add_header("X-Sync-Token", PORTARIA_SYNC_TOKEN)
         ctx = SSL_CTX if url_rules.startswith("https") else None
         with urllib.request.urlopen(req, timeout=10, context=ctx) as r:
             data = json.loads(r.read().decode("utf-8", errors="replace"))
@@ -1229,6 +1240,8 @@ def carregar_registrados_do_erp():
     try:
         req = urllib.request.Request(url_queue, method="GET")
         req.add_header("User-Agent", "EduImpacto Local Sync Daemon")
+        if PORTARIA_SYNC_TOKEN:
+            req.add_header("X-Sync-Token", PORTARIA_SYNC_TOKEN)
         ctx = SSL_CTX if url_queue.startswith("https") else None
         with urllib.request.urlopen(req, timeout=6, context=ctx) as r:
             data = json.loads(r.read().decode("utf-8", errors="replace"))
@@ -1251,6 +1264,8 @@ def processar_fila_pendencias_erp():
     try:
         req = urllib.request.Request(url_queue, method="GET")
         req.add_header("User-Agent", "EduImpacto Local Sync Daemon")
+        if PORTARIA_SYNC_TOKEN:
+            req.add_header("X-Sync-Token", PORTARIA_SYNC_TOKEN)
         ctx = SSL_CTX if url_queue.startswith("https") else None
         with urllib.request.urlopen(req, timeout=6, context=ctx) as r:
             data = json.loads(r.read().decode("utf-8", errors="replace"))
@@ -1485,6 +1500,8 @@ def reconciliar_alunos_faltantes_catracas(catracas):
     try:
         req = urllib.request.Request(url_active, method="GET")
         req.add_header("User-Agent", "EduImpacto Local Sync Daemon")
+        if PORTARIA_SYNC_TOKEN:
+            req.add_header("X-Sync-Token", PORTARIA_SYNC_TOKEN)
         ctx = SSL_CTX if url_active.startswith("https") else None
         with urllib.request.urlopen(req, timeout=12, context=ctx) as r:
             data = json.loads(r.read().decode("utf-8", errors="replace"))

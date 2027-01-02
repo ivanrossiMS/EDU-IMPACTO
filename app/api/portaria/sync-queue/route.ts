@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { requireAuth, resolveUserRole } from '@/lib/server/authGuard'
+import { requireStaff, resolveUserRole } from '@/lib/server/authGuard'
+import { timingSafeTokenEqual } from '@/lib/server/postgrestSanitize'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { resolveStudentAutorizadoSairSozinho, resolveStudentNumericId, isStudentActiveStatus } from '@/lib/portariaUtils'
 import {
@@ -148,7 +149,47 @@ async function getActiveStudentsForReconciliation(): Promise<{
   }
 }
 
+function isValidDaemonSyncToken(req: NextRequest): boolean {
+  const { searchParams } = new URL(req.url)
+  const rawAuth = req.headers.get('authorization') || ''
+  const bearerToken = rawAuth.toLowerCase().startsWith('bearer ') ? rawAuth.slice(7).trim() : rawAuth.trim()
+  const provided =
+    req.headers.get('x-sync-token')?.trim() ||
+    bearerToken ||
+    searchParams.get('token')?.trim() ||
+    ''
+  if (!provided) return false
+  const candidates = [process.env.PORTARIA_SYNC_TOKEN, process.env.CRON_SECRET].filter(
+    (s): s is string => Boolean(s && s.trim())
+  )
+  return candidates.some(secret => timingSafeTokenEqual(provided, secret))
+}
+
+async function authorizePortariaDaemonOrStaff(req: NextRequest): Promise<{
+  authorized: boolean
+  isDaemon: boolean
+  errorResponse: NextResponse | null
+}> {
+  if (isValidDaemonSyncToken(req)) {
+    return { authorized: true, isDaemon: true, errorResponse: null }
+  }
+  const { isStaff, errorResponse } = await resolveUserRole(req)
+  if (!errorResponse && isStaff) {
+    return { authorized: true, isDaemon: false, errorResponse: null }
+  }
+  return {
+    authorized: false,
+    isDaemon: false,
+    errorResponse:
+      errorResponse ||
+      NextResponse.json({ error: 'Não autorizado. Token do daemon ou sessão de colaborador obrigatória.' }, { status: 401 }),
+  }
+}
+
 export async function GET(req: NextRequest) {
+  const auth = await authorizePortariaDaemonOrStaff(req)
+  if (!auth.authorized) return auth.errorResponse!
+
   try {
     const { searchParams } = new URL(req.url)
     const dispositivoId = searchParams.get('dispositivo_id')
@@ -181,13 +222,7 @@ export async function GET(req: NextRequest) {
       .from('portaria_dispositivos')
       .select('id, nome, ip, porta, modelo, status, configuracao')
 
-    const syncTokenHeader = req.headers.get('x-sync-token') || req.headers.get('authorization') || searchParams.get('token')
-    const expectedSyncToken = process.env.PORTARIA_SYNC_TOKEN || process.env.CRON_SECRET
-    let isAuthorizedDaemon = Boolean(expectedSyncToken && syncTokenHeader && syncTokenHeader.includes(expectedSyncToken))
-    if (!isAuthorizedDaemon) {
-      const { isStaff } = await resolveUserRole(req)
-      if (isStaff) isAuthorizedDaemon = true
-    }
+    const isAuthorizedDaemon = auth.isDaemon || auth.authorized
 
     const dispositivos = (activeDevices || []).map(d => ({
       id: d.id,
@@ -410,6 +445,9 @@ export async function GET(req: NextRequest) {
  * Body: { aluno_id, dispositivo_id, status: 'sincronizado' | 'erro', erro_detalhe?, foto_enviada? }
  */
 export async function POST(req: NextRequest) {
+  const auth = await authorizePortariaDaemonOrStaff(req)
+  if (!auth.authorized) return auth.errorResponse!
+
   try {
     const body = await req.json().catch(() => ({}))
 
@@ -569,7 +607,7 @@ export async function POST(req: NextRequest) {
  * Força o re-enfileiramento de TODOS os alunos ativos para todos os leitores iDFace.
  */
 export async function PUT(req: NextRequest) {
-  const { user, errorResponse } = await requireAuth(req)
+  const { user, errorResponse } = await requireStaff(req)
   if (errorResponse) return errorResponse
 
   try {
@@ -653,7 +691,7 @@ export async function PUT(req: NextRequest) {
  * Enfileira a exclusão de TODOS os alunos inativos, cancelados ou removidos das catracas.
  */
 export async function DELETE(req: NextRequest) {
-  const { user, errorResponse } = await requireAuth(req)
+  const { user, errorResponse } = await requireStaff(req)
   if (errorResponse) return errorResponse
 
   try {

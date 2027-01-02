@@ -42,6 +42,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget'
 import {
   GPForm,
   FormField,
@@ -303,6 +304,8 @@ export function FormRenderer({
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false)
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
+  const [authCaptchaToken, setAuthCaptchaToken] = useState<string | null>(null)
+  const [authCaptchaResetKey, setAuthCaptchaResetKey] = useState(0)
   const [showAuthPassword, setShowAuthPassword] = useState(false)
   const [authLoading, setAuthLoading] = useState(false)
   const [authError, setAuthError] = useState('')
@@ -370,6 +373,8 @@ export function FormRenderer({
   // Inline Login State when collaborator is not logged in
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
+  const [loginCaptchaToken, setLoginCaptchaToken] = useState<string | null>(null)
+  const [loginCaptchaResetKey, setLoginCaptchaResetKey] = useState(0)
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -813,6 +818,10 @@ export function FormRenderer({
       setAuthError('Informe seu e-mail e sua senha de acesso.')
       return
     }
+    if (isTurnstileClientEnabled() && !authCaptchaToken) {
+      setAuthError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de entrar.')
+      return
+    }
     setAuthLoading(true)
     setAuthError('')
     try {
@@ -824,6 +833,7 @@ export function FormRenderer({
           email: authEmail.trim(),
           password: authPassword,
           keepConnected: true,
+          captchaToken: authCaptchaToken || undefined,
         }),
       })
 
@@ -878,6 +888,8 @@ export function FormRenderer({
       setTimeout(() => setAuthSuccessToast(''), 3500)
     } catch (err: any) {
       setAuthError(err.message || 'Erro ao realizar login no sistema.')
+      setAuthCaptchaToken(null)
+      setAuthCaptchaResetKey(k => k + 1)
     } finally {
       setAuthLoading(false)
     }
@@ -1210,6 +1222,10 @@ export function FormRenderer({
         setSubmitError('Informe seu e-mail e senha corporativos para confirmar o envio.')
         return
       }
+      if (isTurnstileClientEnabled() && !loginCaptchaToken) {
+        setSubmitError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de enviar.')
+        return
+      }
     }
 
     if (isPreview) {
@@ -1274,6 +1290,10 @@ export function FormRenderer({
             legacyProtocol: activeLocalResp?.protocol || undefined,
             email: !effectiveUser && !isManualMode && !isPublicForm ? loginEmail : undefined,
             password: !effectiveUser && !isManualMode && !isPublicForm ? loginPassword : undefined,
+            captchaToken:
+              !effectiveUser && !isManualMode && !isPublicForm
+                ? (loginCaptchaToken || undefined)
+                : undefined,
             manualRespondent: isManualMode
               ? {
                   id: selectedColabId || undefined,
@@ -1330,6 +1350,10 @@ export function FormRenderer({
           return
         }
         setSubmitError(data.error || 'Não foi possível registrar a resposta.')
+        if (!effectiveUser && !isManualMode && !isPublicForm) {
+          setLoginCaptchaToken(null)
+          setLoginCaptchaResetKey(k => k + 1)
+        }
         setIsSubmitting(false)
         return
       }
@@ -1378,6 +1402,10 @@ export function FormRenderer({
       }
     } catch (err: any) {
       setSubmitError('Erro de conexão ao enviar respostas. Tente novamente.')
+      if (!effectiveUser && !isManualMode && !isPublicForm) {
+        setLoginCaptchaToken(null)
+        setLoginCaptchaResetKey(k => k + 1)
+      }
     } finally {
       setIsSubmitting(false)
     }
@@ -5043,6 +5071,14 @@ export function FormRenderer({
                 />
               </div>
             </div>
+            <div style={{ marginTop: 12 }}>
+              <TurnstileWidget
+                theme="dark"
+                action="form_submit"
+                resetKey={loginCaptchaResetKey}
+                onToken={setLoginCaptchaToken}
+              />
+            </div>
           </div>
         )}
 
@@ -5543,6 +5579,13 @@ export function FormRenderer({
                         </button>
                       </div>
                     </div>
+
+                    <TurnstileWidget
+                      theme="light"
+                      action="form_login"
+                      resetKey={authCaptchaResetKey}
+                      onToken={setAuthCaptchaToken}
+                    />
 
                     <button
                       type="submit"

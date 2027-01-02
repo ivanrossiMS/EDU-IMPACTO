@@ -1,5 +1,6 @@
 import { NextResponse, after } from 'next/server'
 import { resolveUserRole, getAuthorizedAlunoIdsForUser } from '@/lib/server/authGuard'
+import { getAdminClient } from '@/lib/server/supabaseAdminSingleton'
 import { createProtectedClient } from '@/lib/server/supabaseAuthFactory'
 import { getLoggedUserAccessStartDate } from '@/lib/server/visibility'
 import { sendAgendaPushNotification } from '@/lib/server/agendaNotifications'
@@ -386,7 +387,8 @@ export async function POST(request: Request) {
       }
     }
 
-    const { data, error } = await supabase.from('ocorrencias').upsert(row).select().single()
+    const writeClient = !isStaff && isCienciaAction ? getAdminClient() : supabase
+    const { data, error } = await writeClient.from('ocorrencias').upsert(row).select().single()
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 
     // Disparar push em background para não bloquear o response (single)

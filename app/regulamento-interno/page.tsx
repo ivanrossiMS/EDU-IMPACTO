@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import styles from "./regulamento.module.css";
 import { supabase } from '@/lib/supabase';
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget';
 
 interface Chapter {
   id: string;
@@ -367,6 +368,8 @@ export default function RegulamentoInternoPage() {
   const [modalPassword, setModalPassword] = useState('');
   const [modalError, setModalError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
 
   // Admin Report Modal State
   const [isAdminReportOpen, setIsAdminReportOpen] = useState(false);
@@ -626,13 +629,22 @@ export default function RegulamentoInternoPage() {
       let userDept = authUser?.user_metadata?.departamento || 'Geral';
 
       if (!authUser && modalEmail && modalPassword) {
+        if (isTurnstileClientEnabled() && !captchaToken) {
+          setModalError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de continuar.');
+          setAuthLoading(false);
+          return;
+        }
         const { data, error } = await supabase.auth.signInWithPassword({
           email: modalEmail.trim(),
-          password: modalPassword.trim()
+          password: modalPassword.trim(),
+          ...(captchaToken ? { options: { captchaToken } } : {}),
         });
 
         if (error && !modalEmail.includes('@colaborador.local')) {
-          setModalError("E-mail ou senha incorretos.");
+          const isCaptchaErr = String(error.message || '').toLowerCase().includes('captcha');
+          setModalError(isCaptchaErr ? 'Verificação de segurança (CAPTCHA) expirada ou inválida. Tente novamente.' : 'E-mail ou senha incorretos.');
+          setCaptchaToken(null);
+          setCaptchaResetKey(k => k + 1);
           setAuthLoading(false);
           return;
         }
@@ -1189,6 +1201,13 @@ export default function RegulamentoInternoPage() {
                       />
                     </div>
                   </div>
+
+                  <TurnstileWidget
+                    theme="light"
+                    action="regulamento_sign"
+                    resetKey={captchaResetKey}
+                    onToken={setCaptchaToken}
+                  />
                 </>
               )}
 

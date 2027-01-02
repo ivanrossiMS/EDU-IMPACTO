@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'out',
   server: {
     url: 'https://impacto-edu.net',
-    cleartext: true,
+    cleartext: false,
     errorPath: 'offline-retry.html',
   },
   plugins: {

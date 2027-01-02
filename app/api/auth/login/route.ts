@@ -8,6 +8,12 @@ import {
   isResponsavelAccessBlocked,
   checkResponsavelHasActiveStudent,
 } from '@/lib/server/studentStatusHelper'
+import { quotePostgrestValue } from '@/lib/server/postgrestSanitize'
+import {
+  sanitizeCaptchaToken,
+  isSupabaseCaptchaError,
+  signRecentPasswordProof,
+} from '@/lib/server/turnstile'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,7 +51,8 @@ function recordLoginFailure(key: string) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { email: rawLogin, password, keepConnected } = await request.json()
+    const { email: rawLogin, password, keepConnected, captchaToken } = await request.json()
+    const cleanCaptchaToken = sanitizeCaptchaToken(captchaToken)
     
     if (!rawLogin || !password) {
       return NextResponse.json({ error: 'E-mail e senha são obrigatórios' }, { status: 400 })
@@ -155,9 +162,28 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Se o usuário está ativo no banco, mas possui banimento anterior no Auth (ex: aluno reativado), desbloqueia antes do signIn
+    // Pré-resolve o e-mail real existente no Auth antes do único signInWithPassword
+    // (tokens do Cloudflare Turnstile são de uso único e não podem ser reaproveitados no fallback)
     if (isPreStaffActive || responsavelRecord || alunoRecord) {
-      const existingAuth = await findAuthUserByEmail(resolvedEmail)
+      let existingAuth = await findAuthUserByEmail(resolvedEmail)
+
+      if (!existingAuth) {
+        const candidateAluno = alunoRecord || preAlunoRows[0] || null
+        if (candidateAluno) {
+          const matricula = candidateAluno.matricula || candidateAluno.dados?.codigo || candidateAluno.id
+          if (matricula) {
+            const virtualEmail = `aluno.${matricula}@impactoedu.local`
+            const virtualAuth = await findAuthUserByEmail(virtualEmail)
+            if (virtualAuth) {
+              existingAuth = virtualAuth
+              resolvedEmail = virtualEmail
+              alunoRecord = candidateAluno
+              userType = 'aluno'
+            }
+          }
+        }
+      }
+
       if (existingAuth?.banned_until && new Date(existingAuth.banned_until) > new Date()) {
         await supabaseAdmin.auth.admin
           .updateUserById(existingAuth.id, {
@@ -228,7 +254,11 @@ export async function POST(request: NextRequest) {
     const primaryPassword = isShortPassword ? `${password}::imp6` : password
     try {
       signInResult = await Promise.race([
-        supabase.auth.signInWithPassword({ email: resolvedEmail, password: primaryPassword }),
+        supabase.auth.signInWithPassword({
+          email: resolvedEmail,
+          password: primaryPassword,
+          ...(cleanCaptchaToken ? { options: { captchaToken: cleanCaptchaToken } } : {}),
+        }),
         new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT_SUPABASE')), 18000))
       ])
     } catch (e: any) {
@@ -244,14 +274,25 @@ export async function POST(request: NextRequest) {
     let session = signInResult?.data?.session
     let error = signInResult?.error
 
-    // FALLBACK for students: If login failed, their Auth user might still be on their virtual email
-    if (error) {
+    if (error && isSupabaseCaptchaError(error)) {
+      return NextResponse.json(
+        {
+          error: 'Verificação de segurança (CAPTCHA) expirada ou inválida. Aguarde um instante e tente novamente.',
+          captchaFailed: true,
+        },
+        { status: 400 }
+      )
+    }
+
+    // FALLBACK for students: somente quando não há captchaToken (pois o token Turnstile é de uso único
+    // e o pré-resolve acima já direcionou para o e-mail virtual quando ele existe no Auth)
+    if (error && !cleanCaptchaToken) {
       let studentToTry = alunoRecord
       if (!studentToTry) {
         const { data: matchAlunos } = await supabaseAdmin
           .from('alunos')
           .select('id, nome, email, matricula, dados, status, foto')
-          .or(`email.ilike.${loginInput},dados->>email.ilike.${loginInput}`)
+          .or(`email.ilike.${quotePostgrestValue(loginInput)},dados->>email.ilike.${quotePostgrestValue(loginInput)}`)
           .limit(1)
         studentToTry = matchAlunos?.[0] || null
       }
@@ -459,7 +500,7 @@ export async function POST(request: NextRequest) {
           supabaseAdmin
             .from('alunos')
             .select('id, nome, email, matricula, status, foto, dados')
-            .or(`email.ilike.${resolvedEmail},dados->>email.ilike.${resolvedEmail}`)
+            .or(`email.ilike.${quotePostgrestValue(resolvedEmail)},dados->>email.ilike.${quotePostgrestValue(resolvedEmail)}`)
             .limit(1)
             .then(r => r.data?.[0] || null)
         ])
@@ -606,7 +647,19 @@ export async function POST(request: NextRequest) {
       user_metadata: { ...user?.user_metadata, ...userMetadataUpdate, hasDualRole: Boolean(hasDualRole) }
     }
 
-    const response = NextResponse.json({ user: enrichedUser, session: session }, { status: 200 })
+    let recentPasswordProof: string | undefined
+    try {
+      recentPasswordProof = signRecentPasswordProof(user.id)
+    } catch {}
+
+    const response = NextResponse.json(
+      {
+        user: enrichedUser,
+        session: session,
+        ...(recentPasswordProof ? { recentPasswordProof } : {}),
+      },
+      { status: 200 }
+    )
     response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
     response.headers.set('Pragma', 'no-cache')
 

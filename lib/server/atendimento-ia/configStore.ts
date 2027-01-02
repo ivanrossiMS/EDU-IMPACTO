@@ -34,17 +34,23 @@ const EMPTY_SECRETS: AtendimentoSecretsPlain = {
   whatsappVerifyToken: '',
 }
 
-function getEncryptionKey(): Buffer {
-  const material =
-    process.env.JWT_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'impacto-edu-atendimento-ia-fallback-key-change-me'
-  return crypto.createHash('sha256').update(material).digest()
+function getEncryptionKeys(): Buffer[] {
+  const ordered = [
+    process.env.ATENDIMENTO_IA_ENCRYPTION_KEY,
+    process.env.APP_ENCRYPTION_KEY,
+    process.env.JWT_SECRET,
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
+    process.env.LEGACY_ENCRYPTION_KEY,
+    process.env.LEGACY_SUPABASE_SERVICE_ROLE_KEY,
+  ]
+  const unique = Array.from(new Set(ordered.filter((s): s is string => Boolean(s && s.trim())).map(s => s.trim())))
+  const materials = unique.length > 0 ? unique : ['impacto-edu-atendimento-ia-fallback-key-change-me']
+  return materials.map(m => crypto.createHash('sha256').update(m).digest())
 }
 
 export function encryptSecretString(plain: string): string {
   if (!plain) return ''
-  const key = getEncryptionKey()
+  const key = getEncryptionKeys()[0]
   const iv = crypto.randomBytes(12)
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv)
   const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
@@ -55,19 +61,22 @@ export function encryptSecretString(plain: string): string {
 export function decryptSecretString(payload: string): string {
   if (!payload || typeof payload !== 'string') return ''
   if (!payload.startsWith('enc:v1:')) return payload
-  try {
-    const [, , ivB64, tagB64, dataB64] = payload.split(':')
-    const key = getEncryptionKey()
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'))
-    decipher.setAuthTag(Buffer.from(tagB64, 'base64'))
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataB64, 'base64')),
-      decipher.final(),
-    ])
-    return decrypted.toString('utf8')
-  } catch {
-    return ''
+  const [, , ivB64, tagB64, dataB64] = payload.split(':')
+  if (!ivB64 || !tagB64 || !dataB64) return ''
+  const iv = Buffer.from(ivB64, 'base64')
+  const tag = Buffer.from(tagB64, 'base64')
+  const encrypted = Buffer.from(dataB64, 'base64')
+  for (const key of getEncryptionKeys()) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
+      decipher.setAuthTag(tag)
+      const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()])
+      return decrypted.toString('utf8')
+    } catch {
+      // Try next key in rotation chain
+    }
   }
+  return ''
 }
 
 export function maskSecretValue(val: string): string {

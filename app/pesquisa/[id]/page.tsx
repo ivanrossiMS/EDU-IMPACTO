@@ -6,6 +6,7 @@ import { PieChart, Lock, CheckCircle2, AlertTriangle, Send } from 'lucide-react'
 import { use } from 'react'
 import { useRouter } from 'next/navigation'
 import { useApp } from '@/lib/context'
+import { TurnstileWidget, isTurnstileClientEnabled } from '@/components/security/TurnstileWidget'
 
 export default function ResponderPesquisaPage({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter()
@@ -19,6 +20,8 @@ export default function ResponderPesquisaPage({ params }: { params: Promise<{ id
   const [respostas, setRespostas] = useState<Record<string, any>>({})
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [captchaResetKey, setCaptchaResetKey] = useState(0)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [sucesso, setSucesso] = useState(false)
   const [error, setError] = useState('')
@@ -61,6 +64,12 @@ export default function ResponderPesquisaPage({ params }: { params: Promise<{ id
       }
     }
 
+    if (!currentUser && isTurnstileClientEnabled() && !captchaToken) {
+      setError('Aguarde ou conclua a verificação de segurança (CAPTCHA) antes de enviar.')
+      setIsSubmitting(false)
+      return
+    }
+
     try {
       const res = await fetch(`/api/pesquisa/${id}/respostas`, {
         method: 'POST',
@@ -68,7 +77,8 @@ export default function ResponderPesquisaPage({ params }: { params: Promise<{ id
         body: JSON.stringify({
           respostas_json: respostas,
           email: currentUser ? undefined : email,
-          password: currentUser ? undefined : password
+          password: currentUser ? undefined : password,
+          captchaToken: currentUser ? undefined : (captchaToken || undefined),
         })
       })
 
@@ -78,9 +88,17 @@ export default function ResponderPesquisaPage({ params }: { params: Promise<{ id
         setSucesso(true)
       } else {
         setError(data.error || 'Erro ao enviar respostas.')
+        if (!currentUser) {
+          setCaptchaToken(null)
+          setCaptchaResetKey(k => k + 1)
+        }
       }
     } catch (e) {
       setError('Erro de conexão com o servidor.')
+      if (!currentUser) {
+        setCaptchaToken(null)
+        setCaptchaResetKey(k => k + 1)
+      }
     } finally {
       setIsSubmitting(false)
     }
@@ -357,6 +375,14 @@ export default function ResponderPesquisaPage({ params }: { params: Promise<{ id
                     onBlur={e => e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)'}
                   />
                 </label>
+                <div style={{ zIndex: 1 }}>
+                  <TurnstileWidget
+                    theme="dark"
+                    action="pesquisa_sign"
+                    resetKey={captchaResetKey}
+                    onToken={setCaptchaToken}
+                  />
+                </div>
               </motion.div>
             )}
             

@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { isValidStudentPhoto } from '@/lib/utils'
 import { triggerCalendarRemindersIfDue } from '@/lib/server/calendarReminders'
 import { recordPortariaMovimentacao } from '@/lib/server/portariaMovimentacoesLogger'
+import { quotePostgrestValue } from '@/lib/server/postgrestSanitize'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -54,10 +55,12 @@ async function handlePushRequest(req: Request) {
     let dispositivoNome = ''
     let dispositivoIp = ''
     if (deviceSerial) {
+      const qSerial = quotePostgrestValue(deviceSerial)
+      const qSerialAlt = quotePostgrestValue(serialAlt)
       const { data: dev } = await supabase
         .from('portaria_dispositivos')
         .select('id, nome, ip')
-        .or(`id.eq.${deviceSerial},id.eq.${serialAlt},configuracao->>serial.eq.${deviceSerial},configuracao->>serial.eq.${serialAlt}`)
+        .or(`id.eq.${qSerial},id.eq.${qSerialAlt},configuracao->>serial.eq.${qSerial},configuracao->>serial.eq.${qSerialAlt}`)
         .limit(1)
         .maybeSingle()
 

@@ -3,10 +3,15 @@ chcp 65001 >nul
 title Sistema de Frequência — EDU IMPACTO
 
 :: ============================================================
-::  CONFIGURAÇÕES — edite apenas estas duas linhas
+::  CONFIGURAÇÕES — configure via variáveis de ambiente
 :: ============================================================
-set URL=https://resilient-cuchufli-2b4125.netlify.app
-set TOKEN=1081
+if "%URL%"=="" set URL=https://impacto-edu.net
+if "%TOKEN%"=="" set TOKEN=%API_TOTEM_SECRET%
+if "%TOKEN%"=="" (
+    echo  [ERRO] Defina a variavel de ambiente API_TOTEM_SECRET antes de executar.
+    pause
+    exit /b 1
+)
 :: ============================================================
 
 :MENU
